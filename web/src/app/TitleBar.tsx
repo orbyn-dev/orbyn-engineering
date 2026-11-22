@@ -5,7 +5,8 @@ import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
 import { SyncTitleButton, useSignedInAccount } from "../features/account";
 import { attentionRank, EnvironmentIdentity } from "../features/workspace";
 import { useAsync } from "../lib/useAsync";
-import { navigate } from "../product/state/route";
+import { navigate, useRoute } from "../product/state/route";
+import type { Route } from "../product/state/route";
 import { useReadingNav } from "./readingNav";
 import { toggleSidebarDrawer, useSidebarDrawer } from "../product/shell/sidebarDrawer";
 import type { LayoutWidth } from "../lib/useLayout";
@@ -13,6 +14,12 @@ import { useUi } from "../product/state/ui";
 import { useWorkspace } from "../product/state/workspace";
 import { goBack, goForward, useNavHistory } from "./navHistory";
 import { attachBarDrag } from "./barDrag";
+import { useWindowChrome, WindowChrome } from "./WindowChrome";
+
+const LOCATION_TITLES: Record<Route["name"], string> = {
+  home: "New thread", thread: "Thread", new: "New thread", project: "Project", trust: "Trust this folder", settings: "Settings",
+  usage: "Usage", welcome: "Welcome", skills: "Skills", tasks: "Scheduled tasks", crew: "Crew", pulls: "Pull requests", issues: "Issues",
+};
 
 const INTERACTIVE =
   "a,button,input,select,textarea,summary,label,[role=button],[role=tab],[role=menuitem],[contenteditable=true],[tabindex]:not([tabindex='-1'])";
@@ -47,23 +54,35 @@ function useDragStrip(layer: React.RefObject<HTMLDivElement | null>) {
  * Publishes the width the bar's right end takes (the environment pill, the ledger's waiting count) as `--bar-end-w`,
  * so a page header's own right-hand actions stop short of it instead of sitting under it.
  */
-function useBarEndWidth(node: React.RefObject<HTMLSpanElement | null>) {
+function useBarEndWidth(node: React.RefObject<HTMLSpanElement | null>, windows = false) {
   useEffect(() => {
     const element = node.current;
     if (!element) return;
     const root = document.documentElement;
-    const publish = () => root.style.setProperty("--bar-end-w", `${element.children.length > 0 ? Math.ceil(element.getBoundingClientRect().width) : 0}px`);
+    const bar = element.closest("header");
+    const publish = () => {
+      root.style.setProperty("--bar-end-w", `${element.children.length > 0 ? Math.ceil(element.getBoundingClientRect().width) : 0}px`);
+      const brand = bar?.querySelector<HTMLElement>(".window-brand");
+      if (windows && brand && bar) {
+        const rect = brand.getBoundingClientRect();
+        const buttons = bar.querySelectorAll(".tbi");
+        const navigation = buttons[buttons.length - 1]?.getBoundingClientRect();
+        bar.toggleAttribute("data-crowded", rect.right + 12 > element.getBoundingClientRect().left || !!navigation && rect.left < navigation.right + 12);
+      }
+    };
     publish();
     const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publish);
     watch?.observe(element);
+    if (bar) watch?.observe(bar);
     const mutations = new MutationObserver(publish);
     mutations.observe(element, { childList: true, subtree: true });
     return () => {
       watch?.disconnect();
       mutations.disconnect();
       root.style.removeProperty("--bar-end-w");
+      bar?.removeAttribute("data-crowded");
     };
-  }, [node]);
+  }, [node, windows]);
 }
 
 /** True in the desktop app on macOS, where the window's traffic lights sit over the title bar. */
@@ -101,6 +120,13 @@ function useWaitingCount(): number {
 
 /** The window's top line: the brand, the page it is on and page-level status. */
 export function TitleBar({ layout }: { layout: LayoutWidth }) {
+  const chrome = useWindowChrome();
+  const route = useRoute();
+  const currentThread = useWorkspace((state) => route.name === "thread" ? state.threads[route.id] : undefined);
+  const projectId = currentThread?.project_id ?? ("projectId" in route ? route.projectId : route.name === "pulls" ? route.project : null);
+  const currentProject = useWorkspace((state) => state.projects.data?.find(project => project.id === projectId));
+  const pageTitle = currentThread?.title || LOCATION_TITLES[route.name];
+  const location = currentProject ? route.name === "project" ? currentProject.name : `${currentProject.name} / ${pageTitle}` : pageTitle;
   const phone = layout === "phone";
   const small = layout === "small";
   const drawerOpen = useSidebarDrawer((state) => state.open);
@@ -134,7 +160,7 @@ export function TitleBar({ layout }: { layout: LayoutWidth }) {
   // Only where the system bar is gone: Windows and Linux keep their native frame, and a drag band there would be a second one.
   useEffect(() => (lights && dragLayer.current ? attachBarDrag(dragLayer.current) : undefined), [lights]);
   const end = useRef<HTMLSpanElement>(null);
-  useBarEndWidth(end);
+  useBarEndWidth(end, !!chrome);
   const sidebarLabel = shown ? "Hide sidebar" : "Show sidebar";
 
   // One 44px bar in every layout (the v60 frames): it floats over the top of the page, where the page's own header
@@ -143,6 +169,9 @@ export function TitleBar({ layout }: { layout: LayoutWidth }) {
   const row = phone;
   return (
     <header className="titlebar"
+      data-windows={chrome ? "" : undefined}
+      aria-label={chrome ? "Window toolbar" : undefined}
+      {...chrome?.dragProps}
       data-nav={shown && !small ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}
@@ -175,6 +204,8 @@ export function TitleBar({ layout }: { layout: LayoutWidth }) {
       <button type="button" className="tbi" aria-label="Forward" aria-disabled={!trail.forward} data-dim={!trail.forward || undefined} onClick={() => trail.forward && goForward()}>
         <ChevronRight size={16} aria-hidden />
       </button>
+      {chrome ? <span className="window-location" aria-label="Location" title={location}>{location}</span> : null}
+      {chrome ? <span className="window-brand"><img src="/favicon.svg" alt="" />Orbyn Engineering</span> : null}
       <span ref={end} className="titlebar-end">
         {account && (small || phone) ? <SyncTitleButton view={account.view} reload={account.reload} /> : null}
         <EnvironmentIdentity />
@@ -185,6 +216,7 @@ export function TitleBar({ layout }: { layout: LayoutWidth }) {
           </span>
         ) : null}
       </span>
+      {chrome ? <WindowChrome chrome={chrome} /> : null}
     </header>
   );
 }

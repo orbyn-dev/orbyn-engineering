@@ -7,6 +7,7 @@ import { navigate, routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { canPickFolder, pickFolder } from "../../../api/folderPicker";
 import { FolderBrowser } from "../../../product/ui/FolderBrowser";
 import { dropTrailingSlash, expandHome, replaceHomePrefix, shortenHome, splitPath, withSlash } from "./pathInput";
 import { trackClone } from "../app-chrome/CloneJobs";
@@ -59,7 +60,7 @@ function Folders({
 }: {
   onNew(): void;
   onClone(): void;
-  onBrowse(): void;
+  onBrowse(path: string | null): void;
   onClose(): void;
   added: readonly Project[];
   onAdded?(project: Project): void;
@@ -70,11 +71,19 @@ function Folders({
   const [active, setActive] = useState(-1);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const nativePending = useRef(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
 
   useEffect(() => {
     const abort = new AbortController();
     api.browse(null, abort.signal).then(
-      (listing) => setHome(listing.path),
+      (listing) => { if (!abort.signal.aborted) setHome(listing.path); },
       (failure: unknown) => {
         if (!abort.signal.aborted) setError(toFailure(failure).message);
       },
@@ -83,7 +92,7 @@ function Folders({
   }, []);
 
   const { dir, leaf } = splitPath(value);
-  const expanded = home === null ? null : expandHome(dir, home);
+  const expanded = home === null && /^~(?:[\\/]|$)/.test(dir) ? null : expandHome(dir, home ?? "");
   const listing = useAsync(`palette-browse:${expanded ?? ""}`, (signal) =>
     expanded === null ? Promise.resolve(null) : api.browse(expanded, signal),
   );
@@ -93,10 +102,36 @@ function Folders({
   }, [listing.data, leaf]);
   const parent = listing.data?.parent ?? null;
   const folderRows = entries.length + (parent ? 1 : 0);
+  const browse = async () => {
+    if (nativePending.current || busy) return;
+    // The current typed parent is the OS hint. The shell ignores relative hints.
+    const initialPath = expanded || home;
+    if (!canPickFolder()) {
+      onBrowse(initialPath);
+      return;
+    }
+    nativePending.current = true;
+    setPicking(true);
+    setError(null);
+    try {
+      const chosen = await pickFolder(initialPath);
+      if (!live.current) return;
+      if (chosen !== null) enter(chosen);
+      input.current?.focus();
+    } catch (failure) {
+      if (!live.current) return;
+      setActive(-1);
+      setError(failure instanceof Error ? failure.message : "The folder dialog did not open. Type the path instead.");
+      input.current?.focus();
+    } finally {
+      nativePending.current = false;
+      if (live.current) setPicking(false);
+    }
+  };
   const actions = [
     { key: "new", run: onNew },
     { key: "clone", run: onClone },
-    { key: "browse", run: onBrowse },
+    { key: "browse", run: () => void browse() },
   ];
   const rows = folderRows + actions.length;
 
@@ -106,6 +141,7 @@ function Folders({
     setError(null);
   };
   const add = async (path: string) => {
+    if (busy || nativePending.current) return;
     setBusy(true);
     setError(null);
     try {
@@ -117,7 +153,7 @@ function Folders({
   };
   const addTyped = () => {
     const typed = value.trim();
-    if (busy || (home === null && typed.startsWith("~"))) return;
+    if (busy || nativePending.current || (home === null && typed.startsWith("~"))) return;
     void add(dropTrailingSlash(expandHome(typed, home ?? "")));
   };
   const folderAt = (at: number) => {
@@ -128,7 +164,9 @@ function Folders({
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "o") {
       event.preventDefault();
       event.stopPropagation();
-      onBrowse();
+      void browse();
+    } else if (busy || nativePending.current) {
+      return;
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setActive(Math.min(rows - 1, Math.max(-1, active + (event.key === "ArrowDown" ? 1 : -1))));
@@ -150,6 +188,8 @@ function Folders({
         <Folder size={16} aria-hidden />
         <input
           autoFocus
+          ref={input}
+          readOnly={busy || picking}
           className="add-project-path"
           aria-label="Folder path"
           placeholder="Enter a folder path"
@@ -170,48 +210,51 @@ function Folders({
           {error}
         </p>
       ) : null}
-      <div className="palette-list">
-        {listing.status === "error" ? <p className="sidebar-empty">{listing.error.message}</p> : null}
-        {/* Until the home folder is known nothing was listed, so nothing is empty yet. */}
-        {listing.status === "ready" && listing.data !== null && folderRows === 0 ? <p className="sidebar-empty">No folders here</p> : null}
-        {added.length > 0 ? (
-          <>
-            <div className="palette-group">Added</div>
-            {added.map((project) => (
-              <div key={project.id} className="add-project-added">
-                <SquareCheck size={14} aria-hidden />
-                <span className="palette-title add-project-path-row">{home ? shortenHome(project.path, home) : project.path}</span>
-                <span className="add-project-hint">{project.is_git ? "Git" : "Folder"}</span>
-              </div>
-            ))}
-            <div className="add-project-sep" role="separator" />
-          </>
-        ) : null}
-        {folderRows > 0 ? <div className="palette-group">Folders</div> : null}
-        {parent ? (
-          <button type="button" data-active={active === 0 || undefined} onMouseMove={() => setActive(0)} onClick={() => enter(parent)}>
-            <ArrowUp size={16} aria-hidden />
-            <span className="palette-title">..</span>
-          </button>
-        ) : null}
-        {entries.map((entry, at) => {
-          const row = at + (parent ? 1 : 0);
-          return (
-            <button
-              key={entry.path}
-              type="button"
-              data-active={active === row || undefined}
-              onMouseMove={() => setActive(row)}
-              onClick={() => enter(entry.path)}
-            >
-              {entry.is_git ? <GitBranch size={16} aria-hidden /> : <Folder size={16} aria-hidden />}
-              <span className="palette-title add-project-path-row">{home ? shortenHome(entry.path, home) : entry.path}</span>
-              <span className="add-project-hint" aria-hidden>
-                {entry.is_git ? "Git" : "Folder"}
-              </span>
+      <div className="palette-list add-project-list">
+        <div className="add-project-folders">
+          {listing.status === "error" ? <p className="sidebar-empty">{listing.error.message}</p> : null}
+          {/* Until the home folder is known nothing was listed, so nothing is empty yet. */}
+          {listing.status === "ready" && listing.data !== null && folderRows === 0 ? <p className="sidebar-empty">No folders here</p> : null}
+          {added.length > 0 ? (
+            <>
+              <div className="palette-group">Added</div>
+              {added.map((project) => (
+                <div key={project.id} className="add-project-added">
+                  <SquareCheck size={14} aria-hidden />
+                  <span className="palette-title add-project-path-row">{home ? shortenHome(project.path, home) : project.path}</span>
+                  <span className="add-project-hint">{project.is_git ? "Git" : "Folder"}</span>
+                </div>
+              ))}
+              <div className="add-project-sep" role="separator" />
+            </>
+          ) : null}
+          {folderRows > 0 ? <div className="palette-group">Folders</div> : null}
+          {parent ? (
+            <button type="button" disabled={busy || picking} data-active={active === 0 || undefined} onMouseMove={() => setActive(0)} onClick={() => enter(parent)}>
+              <ArrowUp size={16} aria-hidden />
+              <span className="palette-title">..</span>
             </button>
-          );
-        })}
+          ) : null}
+          {entries.map((entry, at) => {
+            const row = at + (parent ? 1 : 0);
+            return (
+              <button
+                key={entry.path}
+                type="button"
+                disabled={busy || picking}
+                data-active={active === row || undefined}
+                onMouseMove={() => setActive(row)}
+                onClick={() => enter(entry.path)}
+              >
+                {entry.is_git ? <GitBranch size={16} aria-hidden /> : <Folder size={16} aria-hidden />}
+                <span className="palette-title add-project-path-row">{home ? shortenHome(entry.path, home) : entry.path}</span>
+                <span className="add-project-hint" aria-hidden>
+                  {entry.is_git ? "Git" : "Folder"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
         <div className="add-project-sep" role="separator" />
         {[
           { icon: <Plus size={16} aria-hidden />, title: "New project", hint: "README and first commit" },
@@ -221,6 +264,7 @@ function Folders({
           <button
             key={action.title}
             type="button"
+            disabled={busy || picking}
             data-active={active === folderRows + at || undefined}
             onMouseMove={() => setActive(folderRows + at)}
             onClick={actions[at]?.run}
@@ -342,18 +386,20 @@ export function AddProjectPalette({
   onSubdialog(open: boolean): void;
 }) {
   const [view, setView] = useState<AddProjectView>(initialView);
-  const [browsing, setBrowsing] = useState(false);
+  const [browser, setBrowser] = useState<{ path: string | null } | null>(null);
+  const [browseBusy, setBrowseBusy] = useState(false);
+  const browsePending = useRef(false);
   const [browseError, setBrowseError] = useState<string | null>(null);
   const finishAdd = useFinish(onClose, onAdded);
   // A dialog that added something is done; where the flow goes on, the palette is what is left.
   const finish = (project: Project) => {
     setView("folders");
-    setBrowsing(false);
+    setBrowser(null);
     finishAdd(project);
   };
   const base = useBaseDirectory();
   const home = useAsync("add-project-home", (signal) => api.browse(null, signal)).data?.path ?? null;
-  const sub = view !== "folders" || browsing;
+  const sub = view !== "folders" || browser !== null;
   useEffect(() => {
     onSubdialog(sub);
     return () => onSubdialog(false);
@@ -362,7 +408,7 @@ export function AddProjectPalette({
   const cancel = () => (initialView === "folders" ? setView("folders") : onClose());
   return (
     <>
-      <Folders onNew={() => setView("new")} onClone={() => setView("clone")} onBrowse={() => setBrowsing(true)} onClose={onClose} added={added} onAdded={onAdded} />
+      <Folders onNew={() => setView("new")} onClone={() => setView("clone")} onBrowse={(path) => { setBrowseError(null); setBrowser({ path }); }} onClose={onClose} added={added} onAdded={onAdded} />
       {view === "new" ? (
         <AddDialog
           title="New project"
@@ -417,21 +463,24 @@ export function AddProjectPalette({
           onCancel={cancel}
         />
       ) : null}
-      {browsing ? (
-        <Dialog title="Browse this computer" onClose={() => setBrowsing(false)} className="add-project-dialog">
-          {browseError ? (
-            <p className="field-error" role="alert">
-              {browseError}
-            </p>
-          ) : null}
-          <FolderBrowser
-            actionLabel="Add this folder"
-            onChoose={(path) => {
-              setBrowseError(null);
-              api.addProject(path).then(finish, (failure: unknown) => setBrowseError(toFailure(failure).message));
-            }}
-          />
-        </Dialog>
+      {browser ? (
+        <FolderBrowser
+          initialPath={browser.path}
+          actionLabel="Add this folder"
+          busy={browseBusy}
+          error={browseError}
+          onClose={() => setBrowser(null)}
+          onChoose={(path) => {
+            if (browsePending.current) return;
+            browsePending.current = true;
+            setBrowseBusy(true);
+            setBrowseError(null);
+            api.addProject(path).then(finish, (failure: unknown) => setBrowseError(toFailure(failure).message)).finally(() => {
+              browsePending.current = false;
+              setBrowseBusy(false);
+            });
+          }}
+        />
       ) : null}
     </>
   );

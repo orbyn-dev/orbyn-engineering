@@ -1,5 +1,5 @@
-import { bridge } from "../../api/bridge";
-import { inDesktopApp } from "../../api/shell";
+import { bridge } from "./bridge";
+import { inDesktopApp } from "./shell";
 
 /** The desktop shell command that opens the native folder dialog and answers the chosen path, or `null` when it was cancelled. */
 export const PICK_FOLDER_COMMAND = "pick_folder";
@@ -20,12 +20,14 @@ export const canPickFolder = (): boolean => inDesktopApp() && typeof bridge()?.i
  * as the path the person will read in the field: nothing here adds the folder, trusts it or runs anything in it.
  * Resolves `null` when the person cancelled.
  */
-export async function pickFolder(): Promise<string | null> {
+export async function pickFolder(initialPath?: string | null): Promise<string | null> {
   const invoke = bridge()?.invoke;
   if (!inDesktopApp() || typeof invoke !== "function") throw new FolderPickFailure();
   let answer: unknown;
   try {
-    answer = await invoke.call(bridge(), PICK_FOLDER_COMMAND);
+    answer = initialPath
+      ? await invoke.call(bridge(), PICK_FOLDER_COMMAND, { initialPath })
+      : await invoke.call(bridge(), PICK_FOLDER_COMMAND);
   } catch {
     throw new FolderPickFailure();
   }

@@ -46,6 +46,9 @@ fn set_zoom(app: &AppHandle, window: &WebviewWindow, value: f64) {
             .expect("viewer zoom")
             .set(window.label(), value);
     }
+    if window.label() == "main" {
+        crate::window_chrome::notify(app);
+    }
 }
 
 fn step_zoom(app: &AppHandle, window: &WebviewWindow, step: f64) {
@@ -308,6 +311,17 @@ fn window_submenu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
         .minimize()
         .maximize()
         .build()
+}
+
+/// The installed menu remains registered for accelerators when its main-window menubar is hidden.
+pub fn popup(
+    window: &WebviewWindow,
+    position: tauri::LogicalPosition<f64>,
+) -> Result<(), &'static str> {
+    let menu = window.menu().ok_or("unavailable")?;
+    window
+        .popup_menu_at(&menu, position)
+        .map_err(|_| "unavailable")
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {

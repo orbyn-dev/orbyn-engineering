@@ -2496,7 +2496,7 @@ ignore this native launch parameter. No viewer preferences move into Core storag
 it does not inspect, rewrite or merge older development packages' per-port WebKit
 or WebView2 stores. Those stores remain untouched.
 
-The product UI has no accepted native commands or Tauri imports. A separate static
+The product UI has no Tauri imports; its bounded native commands are listed below. A separate static
 `orbyn-startup` origin shows startup/failure with Show log, Try again and Quit. Its
 capability is exactly three commands, none taking an argument from the page:
 `restart_core` (Try again), `show_core_log` (Show log) and `quit_core` (Quit). A failed
@@ -2514,9 +2514,13 @@ characters, without words that look like a path, an address (`host:port`), an `@
 value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
-There are no default core/plugin command permissions. Of the six app-owned commands,
-the product document may call only `crew_presence`, `person_key` and `pick_folder` (the native folder dialog for the add-repository field;
-it returns the chosen path or null and reads nothing); the main window
+There are no default core/plugin command permissions. Of the seven app-owned commands,
+the product document may call only `crew_presence`, `person_key`, `pick_folder` and
+`window_chrome`. The native folder dialog accepts an optional bounded absolute initial
+path and returns the chosen path or null; it reads no directory contents and grants
+no project trust. Returning a folder fills the add-project field without selecting a
+child or adding the project; Enter confirms the returned folder. Browser-only folder
+browsing keeps an editable absolute path for switching drives. The main window
 capability and each command's runtime origin check enforce that split. The explicit
 macOS title-bar capability grants only dragging and toggle-maximize. The startup document is embedded,
 has no frames or external resources, and displays errors as text. Product actions ask
@@ -2525,6 +2529,23 @@ the service, which asks the shell over stdin/stdout; results return through
 memory changed ([Instant reads](#instant-reads)). `ShellBridge` owns this Core channel. Events wait, eight at
 most, for the first window; `GET /api/shell` counts attached windows. Lines belonging
 to app updates continue to `UpdateCenter`.
+
+On Windows, `window_chrome` provides a closed set of main-window status, readiness,
+release, caption, drag, system-menu and app-menu actions. It accepts no window handle,
+path, URL or script. The bundled product caller check and each effect run together on
+the UI thread. A document-generation lease hides the native frame and menu only after
+the toolbar is ready; navigation, release or setup failure restores the native frame.
+The app-menu button reuses the existing native menu and accelerators. Popup coordinates
+are bounded and adjusted for WebView zoom; native window state drives caption labels.
+The Snap hit-test bridge is limited to the main HWND and its same-process, same-thread
+WRY container, with teardown on navigation and destruction. It installs no global or
+foreign-window hook. This bridge has not established real pointer delivery through
+WebView2 on Windows: Snap Layouts hover is unsupported by the integrated toolbar and
+is tracked in #1104. The toolbar ships with this explicit limitation; installing a
+hook or passing a synthetic hit-test is not qualification of the OS flyout.
+Startup documents, viewers and other operating systems retain
+their existing chrome. Closing the main window still follows the existing hide-to-tray
+lifecycle.
 
 Approving a held Crew command needs the person's click in the desktop app's own dialog
 (docs/crew.md, "Approving once: local presence"). Over this channel the shell sends
@@ -2608,7 +2629,10 @@ again within 1.5 seconds. WebKit may send no keyup while Cmd stays down, so a ho
 only while key repeats keep arriving; a stop in repeats, lifting the key, blur or a late
 press starts over. The page reads the mode again as soon as Settings saves it. A service
 in remote mode refuses the `quit` action, so a remote viewer cannot stop the app. Clicking
-Quit in a menu or the tray always quits. Windows has no `Cmd+Q` and keeps tray Quit. The zoom
+Quit in a menu or the tray always quits. Windows has no `Cmd+Q` and keeps tray Quit.
+The quit-confirmation preference and its Settings search entry appear only after an
+attached macOS shell is confirmed; other platforms and unavailable platform reads
+show neither. Stored preference values are preserved. The zoom
 of the main window is kept beside its window state in the app's config folder. Native
 Reload, Force Reload, DevTools, Zoom, Paste as Text and Close Window target the focused
 application window; without one they do nothing. Viewer zoom is independent and transient.

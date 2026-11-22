@@ -10,6 +10,7 @@ fn main() {
         "crew_presence",
         "person_key",
         "pick_folder",
+        "window_chrome",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("run tauri-build");

@@ -16,6 +16,7 @@ mod restart_policy;
 mod shell_state;
 mod system;
 mod window_actions;
+mod window_chrome;
 
 use core_process::{CoreProcess, ServiceMessage};
 use links::ServicePort;
@@ -387,6 +388,11 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
             links::open_outside(&opening, &url);
             NewWindowResponse::Deny
         });
+    let builder = builder.on_page_load(|window, payload| {
+        if payload.event() == tauri::webview::PageLoadEvent::Started {
+            window_chrome::restore(&window);
+        }
+    });
     // One title bar: the web bar, with the native title bar merged into it and the traffic lights over it.
     #[cfg(target_os = "macos")]
     let builder = match chrome::frame_for(std::env::consts::OS) {
@@ -495,9 +501,10 @@ fn main() {
         .manage(Zoom::default())
         .manage(activity::KeepAwake::default())
         .manage(menu::QuitItem::default())
+        .manage(window_chrome::Chrome::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, window_chrome::window_chrome])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();
@@ -537,7 +544,11 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             WindowEvent::ThemeChanged(theme) if window.label() == "main" => sync_tray(window.app_handle(), *theme),
             // A permission is granted in System Settings, away from this window.
-            WindowEvent::Focused(true) => system::report(window.app_handle()),
+            WindowEvent::Focused(true) => {
+                window_chrome::notify(window.app_handle());
+                system::report(window.app_handle());
+            },
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } if window.label() == "main" => window_chrome::notify(window.app_handle()),
             _ => {}
         })
         .build(tauri::generate_context!())
@@ -545,6 +556,7 @@ fn main() {
 
     app.run(|app, event| match event {
         RunEvent::Exit => {
+            window_chrome::shutdown();
             app_update::shutdown(app);
             app.state::<activity::KeepAwake>().set(false);
             if let Some(core) = app.state::<Core>().0.lock().expect("core slot").take() {

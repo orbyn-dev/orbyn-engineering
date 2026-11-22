@@ -69,7 +69,7 @@ function BaseDirectory({ value, save, disabled }: { value: unknown; save(next: u
   );
 }
 
-export function GeneralSection() {
+export function GeneralSection({ quitConfirmationAvailable = false }: { quitConfirmationAvailable?: boolean } = {}) {
   const working = useUi((state) => state.workingSection);
   const projectGrouping = useUi((state) => state.projectGrouping);
   const threadSort = useUi((state) => state.threadSort);
@@ -118,7 +118,7 @@ export function GeneralSection() {
           set={(on) => setPrefs({ inAppNotifications: on })}
         />
       </SettingGroup>
-      <PreferenceGroups groups={[{ title: "", rows: [{
+      {quitConfirmationAvailable ? <PreferenceGroups groups={[{ title: "", rows: [{
         key: "quit_confirmation",
         title: settingsLabel("general-quit-confirmation"),
         description: "How ⌘Q quits the desktop app on macOS. The Quit menu item always quits.",
@@ -128,7 +128,7 @@ export function GeneralSection() {
           { value: "hold", label: "Hold ⌘Q" },
           { value: "double_press", label: "Press ⌘Q twice" },
         ],
-      }] }]} />
+      }] }]} /> : null}
       <SettingGroup>
         <SettingRow title={settingsLabel("general-project-grouping")} description="How projects in the same repository are shown">
           <Segmented

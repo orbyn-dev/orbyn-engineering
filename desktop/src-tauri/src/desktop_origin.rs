@@ -377,7 +377,8 @@ mod tests {
                 "allow-pick-folder",
                 "allow-quit-core",
                 "allow-restart-core",
-                "allow-show-core-log"
+                "allow-show-core-log",
+                "allow-window-chrome"
             ]
         );
         // The dialog plugin is used from Rust only: no capability hands its commands to a page.
@@ -401,7 +402,8 @@ mod tests {
                 "quit_core",
                 "presence::crew_presence",
                 "person_key::person_key",
-                "folder_picker::pick_folder"
+                "folder_picker::pick_folder",
+                "window_chrome::window_chrome"
             ]
         );
         // Dragging and zooming by the unified title bar is granted on macOS alone, where the system bar is gone.
@@ -461,6 +463,7 @@ mod tests {
             "crew_presence",
             "person_key",
             "pick_folder",
+            "window_chrome",
         ] {
             assert!(build.contains(&format!("\"{command}\"")), "{command}");
         }

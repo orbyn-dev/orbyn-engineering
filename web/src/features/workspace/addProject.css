@@ -78,3 +78,8 @@
   flex: none;
   color: var(--color-green);
 }
+
+/* Keep the existing actions reachable when home has many folders. */
+.palette-list.add-project-list { display: flex; flex-direction: column; overflow: hidden; }
+.add-project-folders { min-height: 0; overflow-y: auto; flex: 1 1 auto; }
+.palette-list.add-project-list > button { flex-shrink: 0; }

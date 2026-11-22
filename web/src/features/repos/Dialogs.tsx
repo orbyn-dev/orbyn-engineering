@@ -4,7 +4,7 @@ import { TRUST_CONFIRM, TRUST_DECLINE, TRUST_TITLE, TrustBody } from "../../prod
 import { ActionDialog } from "./ActionDialog";
 import { checkCloneSource, isFolderName, plain } from "./model";
 import { reposApi } from "./api";
-import { canPickFolder, pickFolder } from "./folder";
+import { canPickFolder, pickFolder } from "../../api/folderPicker";
 import type { RepoRow } from "./contract";
 
 type Done = () => void;

@@ -107,6 +107,9 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState<{ id: string } | null>(null);
   const shell = useAsync("settings-search-shell", (signal) => api.shell(signal), { keep: true });
+  const info = useAsync("settings-search-info", (signal) => api.info(signal));
+  const platform = shell.status === "ready" && info.status === "ready" ? info.data.platform : undefined;
+  const quitConfirmationAvailable = shell.data?.attached === true && platform === "macos";
   // The Account category exists only while the sign-in gate is on: no dead entry, nothing disabled-looking.
   const accountOn = useAccountAvailable();
   // Crew is Preview: its category exists only while the service says Crew is on.
@@ -144,8 +147,8 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
     for (const permission of shell.data?.facts?.permissions ?? []) {
       if (permission.id === "accessibility" || permission.id === "screen_recording") available.add(permission.id);
     }
-    return searchSettings(query, shell.data?.attached === true, available);
-  }, [query, shell.data]);
+    return searchSettings(query, shell.data?.attached === true, available, platform);
+  }, [query, shell.data, platform]);
 
   useEffect(() => {
     if (!target) return;
@@ -254,7 +257,7 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
             {current === "general" ? <p className="settings-scope"><Info size={13} aria-hidden />{shell.data?.attached ? "Desktop app · applies to this computer" : "Applies to this computer"}</p> : null}
             {current === "maintenance" ? <p className="settings-scope"><Info size={13} aria-hidden />Applies to this computer</p> : null}
             <SettingRowIds.Provider value={(title) => settingSearchId(current, title)}>
-              <SettingsSubPageContext.Provider value={open}><View key={current} /></SettingsSubPageContext.Provider>
+              <SettingsSubPageContext.Provider value={open}>{current === "general" ? <GeneralSection quitConfirmationAvailable={quitConfirmationAvailable} /> : <View key={current} />}</SettingsSubPageContext.Provider>
             </SettingRowIds.Provider>
           </div>
         </div>
