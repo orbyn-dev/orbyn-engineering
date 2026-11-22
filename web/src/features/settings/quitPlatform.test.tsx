@@ -5,6 +5,7 @@ import { api, request } from "../../api/client";
 import { SettingsPage } from "./SettingsPage";
 import { scopedFixture } from "./rows/scopedPreferenceFixture.test-support";
 import { searchSettings } from "./settingsSearch";
+import { DesktopApp } from "./sections/DesktopApp";
 
 vi.mock("../../api/client", async (original) => ({ ...(await original<object>()), request: vi.fn() }));
 afterEach(() => vi.restoreAllMocks());
@@ -37,10 +38,18 @@ it.each(platforms)("shows the quit row and search only where supported (%s, desk
   const user = userEvent.setup();
   render(<SettingsPage section="general" onClose={() => undefined} />);
   await screen.findByRole("radio", { name: "Balanced" });
+  expect(screen.queryByText(/macOS asks the first time/)).toBeNull();
   if (supported) expect(await screen.findByRole("radiogroup", { name: "Quit confirmation" })).toBeVisible();
   else expect(screen.queryByRole("radiogroup", { name: "Quit confirmation" })).toBeNull();
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Quit confirmation");
   expect(screen.queryByRole("link", { name: "Quit confirmation · General" }) !== null).toBe(supported);
+});
+
+it("keeps macOS permission guidance with the permissions it explains", async () => {
+  vi.spyOn(api, "shell").mockResolvedValue({ attached: true, windows: 1, facts: { cli: null, permissions: [{ id: "accessibility", granted: true }] } });
+  render(<DesktopApp />);
+  expect(await screen.findByText(/macOS asks the first time/)).toBeVisible();
+  expect(screen.getByText("Granted by macOS")).toBeVisible();
 });
 
 it.each(platforms)("filters the platform-specific search entry (%s, desktop %s)", (platform, attached, supported) => {
