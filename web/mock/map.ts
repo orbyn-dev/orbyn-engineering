@@ -130,7 +130,7 @@ export function mapMock(scenario: string, method: string, path: string, query: U
   if (path === "/api/crew/flow/map") {
     const list = nodes(scenario);
     const engines = [...new Set(list.map((node) => node.engine))].map((engine) => ({ engine, status: status(engine, scenario) }));
-    const body: FlowMap = { crew, nodes: list, edges: edges(scenario), engines, truncated: scenario === "crew-map-truncated" };
+    const body: FlowMap = { crew, idle: false, nodes: list, edges: edges(scenario), engines, truncated: scenario === "crew-map-truncated" };
     return { status: 200, body: hostile ? { ...body, nodes: list.map((node) => ({ ...node, thread: HOSTILE.thread, worktree: HOSTILE.worktree, tokens: HOSTILE.tokens, level: HOSTILE.level })) } : body };
   }
   if (path === "/api/crew/flow/messages") {

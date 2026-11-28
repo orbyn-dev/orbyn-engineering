@@ -11,6 +11,7 @@ use orbyn_contracts::{FlowDeliveryMode, FlowEngineStatus, FlowQuiet, FlowRole, F
 use super::scrub::Scrub;
 use crate::agents::provider_facts::{ProviderFacts, Unavailable};
 use crate::app::Core;
+use crate::crew::needs_you::Scope;
 use crate::crew::working::{flow_working, working};
 use crate::crew::{valid_id, wire_name};
 use crate::error::{CoreError, Result};
@@ -129,6 +130,7 @@ impl Core {
         let held: BTreeMap<String, u32> = held.into_iter().collect();
         let mut threads = Vec::new();
         let mut rows = Vec::new();
+        let had_tasks = !tasks.is_empty();
         for task in tasks {
             let Some(run) = self.store.crew_run(&task.id)? else {
                 continue;
@@ -279,8 +281,15 @@ impl Core {
                 engine,
             })
             .collect();
+        // Idle (M23) is a state of the whole crew: it has run work, none of it owns live work now, and the one needs-you
+        // field names nothing for it. A crew that never ran a task is not idle, it has no workers yet.
+        let idle = had_tasks
+            && !truncated
+            && nodes.iter().all(|node| node.working.is_none())
+            && self.needs_you_all(Scope::Crew(crew))?.is_empty();
         Ok(wire::FlowMap {
             crew: crew.to_owned(),
+            idle,
             nodes,
             edges,
             engines,

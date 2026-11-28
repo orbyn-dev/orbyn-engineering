@@ -53,6 +53,7 @@ const BASE: Record<string, DashboardHistory> = {
     live: {
       needs_you: [{ kind: "task_needs_person", count: 1 }, { kind: "merge_waiting", count: 1 }],
       working: [{ why: "verifying", count: 1 }, { why: "retry", count: 1 }],
+      idle: false,
       truncated: false,
     },
     truncated: false,
@@ -75,14 +76,14 @@ const BASE: Record<string, DashboardHistory> = {
       { title: "Rename a test helper", engine: "claude", at: NOW - 18 * 86_400, needed: "nothing", checks: "passed" },
       { title: "Add a seed script", engine: "codex", at: NOW - 19 * 86_400, needed: "approval", checks: "passed" },
     ] satisfies HistoryMerge[],
-    live: { needs_you: [], working: [], truncated: false },
+    live: { needs_you: [], working: [], idle: false, truncated: false },
     truncated: false,
   },
   "orbyn-engine": {
     project: "orbyn-engine", days: 60, as_of: NOW, min_rate_sample: 10, min_median_sample: 5,
     merges: 0, unaided: 0, reverted: 0, reverted_auto: 0, reverted_by_person: 0,
     cycle: null, weeks: [], engines: [], areas: [], reverts: [], recent: [],
-    live: { needs_you: [], working: [], truncated: false },
+    live: { needs_you: [], working: [], idle: false, truncated: false },
     truncated: false,
   },
   "orbyn-docs": {
@@ -96,7 +97,7 @@ const BASE: Record<string, DashboardHistory> = {
     ],
     areas: [{ name: "guides", merges: 14, unaided: 12, reverted: 0 }],
     reverts: [], recent: [],
-    live: { needs_you: [], working: [], truncated: false },
+    live: { needs_you: [], working: [], idle: false, truncated: false },
     truncated: false,
   },
 };
@@ -113,7 +114,7 @@ function withLiveScenario(answer: DashboardHistory, scenario: string): Dashboard
   if (scenario === "crew-dashboard-live-truncated") {
     return {
       ...answer,
-      live: { needs_you: answer.live?.needs_you ?? [], working: [{ why: "running", count: 1 }], truncated: true },
+      live: { needs_you: answer.live?.needs_you ?? [], working: [{ why: "running", count: 1 }], idle: false, truncated: true },
     };
   }
   return answer;
