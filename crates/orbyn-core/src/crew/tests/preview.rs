@@ -78,6 +78,7 @@ fn seen(status: u16, errors: &[&str]) -> Result<PageReport, HostFailure> {
         status,
         png: None,
         console_errors: errors.iter().map(|line| (*line).to_owned()).collect(),
+        metrics: None,
     })
 }
 

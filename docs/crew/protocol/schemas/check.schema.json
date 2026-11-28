@@ -147,11 +147,13 @@
     },
     "budget_params": {
       "type": "object",
-      "required": ["metric", "max"],
+      "required": ["serve", "url", "metric", "max"],
       "additionalProperties": false,
       "properties": {
-        "metric": { "$ref": "common.schema.json#/$defs/token" },
-        "max": { "type": "integer", "minimum": 0 }
+        "serve": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "url": { "$ref": "common.schema.json#/$defs/loopback_url" },
+        "metric": { "enum": ["total_bytes", "js_bytes", "dom_nodes", "lcp_ms"] },
+        "max": { "type": "integer", "minimum": 1 }
       }
     },
     "named_params": {

@@ -198,6 +198,10 @@ pub(super) async fn run_check_with(
                 skipped(check, started)
             }
         }
+        Ok(CheckParams::Budget(params)) => match page {
+            Some(page) => super::budget::budget(&params, page, site, description, started).await,
+            None => skipped(check, started),
+        },
         Ok(CheckParams::Preview(params)) => match page {
             Some(page) => {
                 super::preview::preview(check, &params, page, site, description, started).await
@@ -262,7 +266,7 @@ const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
     ),
     (
         CheckKind::PerformanceBudget,
-        "A performance budget needs a rendered page and a decision on the metric, how it is measured and its maximum.",
+        "A performance budget needs the desktop app's browser engine, and this device offers none. The decision is made: the key names the metric and its maximum.",
     ),
     (
         CheckKind::LicenceScan,

@@ -48,8 +48,8 @@ fn unrun_kinds() -> Vec<(&'static str, Value, &'static str)> {
         ),
         (
             "performance_budget",
-            json!({ "metric": "lcp_ms", "max": 2500 }),
-            "metric",
+            json!({ "serve": "true", "url": "http://127.0.0.1:1/", "metric": "lcp_ms", "max": 2500 }),
+            "browser engine",
         ),
         ("licence_scan", json!({}), "allowed licences"),
     ]

@@ -32,65 +32,99 @@ pub(super) async fn preview(
     description: String,
     started: Instant,
 ) -> Ran {
-    if site
-        .deadline
-        .saturating_duration_since(Instant::now())
-        .is_zero()
-    {
-        return unobserved(
-            description,
-            "The task's time budget ran out before this check could run.",
-            started,
-        );
-    }
-    let (program, args) = crate::host::terminal::shell_command(&params.serve);
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .current_dir(site.worktree)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    crate::host::child_env::for_tool(command.as_std_mut());
-    let mut child = match crate::host::process::ManagedChild::spawn(command) {
-        Ok(child) => child,
-        Err(why) => {
-            return unobserved(
-                description,
-                &format!(
-                    "{} {}",
-                    super::checks::COULD_NOT_START,
-                    why.public_message()
-                ),
-                started,
-            );
-        }
+    let mut served = match Served::start(&params.serve, site) {
+        Ok(served) => served,
+        Err(reason) => return unobserved(description, &reason, started),
     };
-    let out = drain(child.child_mut().stdout.take());
-    let err = drain(child.child_mut().stderr.take());
-    let result = observe(check, params, page, site, &mut child, &description, started).await;
-    // Every way out stops the serve command, and its tree, before the result is built.
-    drop(child);
-    let served = format!(
-        "{}{}",
-        out.await.unwrap_or_default(),
-        err.await.unwrap_or_default()
-    );
-    match result {
-        Ok(mut done) => {
-            if done.outcome != CheckOutcome::Pass && !served.trim().is_empty() {
-                done.log.push_str("\n--- serve output ---\n");
-                done.log.push_str(&tail(&served, 2000));
-            }
-            done
+    let result = observe(
+        check,
+        params,
+        page,
+        site,
+        &mut served.child,
+        &description,
+        started,
+    )
+    .await;
+    served.finish(result, description, started).await
+}
+
+/// A serve command that is running for one check. Dropping it stops its whole process tree.
+pub(super) struct Served {
+    pub(super) child: crate::host::process::ManagedChild,
+    out: tokio::task::JoinHandle<String>,
+    err: tokio::task::JoinHandle<String>,
+}
+
+impl Served {
+    /// Starts `serve` in the task's worktree like a `command` check. An `Err` is the reason it could not start.
+    pub(super) fn start(serve: &str, site: &Site<'_>) -> Result<Self, String> {
+        if site
+            .deadline
+            .saturating_duration_since(Instant::now())
+            .is_zero()
+        {
+            return Err("The task's time budget ran out before this check could run.".into());
         }
-        Err(reason) => {
-            let mut done = unobserved(description, &reason, started);
-            if !served.trim().is_empty() {
-                done.log = tail(&served, 2000);
+        let (program, args) = crate::host::terminal::shell_command(serve);
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .current_dir(site.worktree)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        crate::host::child_env::for_tool(command.as_std_mut());
+        let mut child = crate::host::process::ManagedChild::spawn(command).map_err(|why| {
+            format!(
+                "{} {}",
+                super::checks::COULD_NOT_START,
+                why.public_message()
+            )
+        })?;
+        let out = drain(child.child_mut().stdout.take());
+        let err = drain(child.child_mut().stderr.take());
+        Ok(Self { child, out, err })
+    }
+
+    /// Waits for the URL to answer (any HTTP answer within [`READY`]).
+    pub(super) async fn ready(&mut self, url: &str, site: &Site<'_>) -> Result<(), String> {
+        let left = site.deadline.saturating_duration_since(Instant::now());
+        wait_ready(url, READY.min(left), &mut self.child).await
+    }
+
+    /// Stops the serve command, then builds the result: a pass is returned as it is, anything else carries the serve
+    /// output's tail, and an `Err` becomes an `error` result.
+    pub(super) async fn finish(
+        self,
+        result: Result<Ran, String>,
+        description: String,
+        started: Instant,
+    ) -> Ran {
+        let Self { child, out, err } = self;
+        // Every way out stops the serve command, and its tree, before the result is built.
+        drop(child);
+        let served = format!(
+            "{}{}",
+            out.await.unwrap_or_default(),
+            err.await.unwrap_or_default()
+        );
+        match result {
+            Ok(mut done) => {
+                if done.outcome != CheckOutcome::Pass && !served.trim().is_empty() {
+                    done.log.push_str("\n--- serve output ---\n");
+                    done.log.push_str(&tail(&served, 2000));
+                }
+                done
             }
-            done
+            Err(reason) => {
+                let mut done = unobserved(description, &reason, started);
+                if !served.trim().is_empty() {
+                    done.log = tail(&served, 2000);
+                }
+                done
+            }
         }
     }
 }
@@ -131,8 +165,7 @@ async fn observe(
 ) -> Result<Ran, String> {
     let url = params.url.as_str();
     let left = || site.deadline.saturating_duration_since(Instant::now());
-    let ready = READY.min(left());
-    wait_ready(url, ready, child).await?;
+    wait_ready(url, READY.min(left()), child).await?;
     let allowed = left().saturating_sub(SETTLE);
     if allowed.is_zero() {
         return Err("The task's time budget ran out before the page could be loaded.".into());
@@ -144,6 +177,7 @@ async fn observe(
         screenshot: wanted,
         allowed: allowed + SETTLE,
         settle: SETTLE,
+        metrics: false,
     };
     let report = match tokio::time::timeout(allowed + SETTLE, page.host.page(request)).await {
         Ok(Ok(report)) => report,

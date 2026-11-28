@@ -59,6 +59,7 @@ fn report(status: u16, png: Option<&[u8]>) -> PageReport {
         status,
         png: png.map(<[u8]>::to_vec),
         console_errors: Vec::new(),
+        metrics: None,
     }
 }
 

@@ -114,9 +114,16 @@ pub struct VisualParams {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetParams {
+    /// The command that serves the page, as for a `preview`.
+    pub serve: String,
+    pub url: CrewLoopbackUrl,
+    /// One of [`BUDGET_METRICS`]; the unit is in its name.
     pub metric: CrewToken,
     pub max: u64,
 }
+
+/// The metrics a `performance_budget` can bound: counts and bytes, measured exactly, and `lcp_ms`, the one timing metric.
+pub const BUDGET_METRICS: [&str; 4] = ["total_bytes", "js_bytes", "dom_nodes", "lcp_ms"];
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,6 +207,18 @@ impl CrewCheck {
                 return Err(CrewError::invalid(
                     "params: a diff_size check sets max_files or max_lines",
                 ));
+            }
+            CheckParams::Budget(p) => {
+                text("serve", &p.serve, 1000)?;
+                if !BUDGET_METRICS.contains(&p.metric.as_str()) {
+                    return Err(CrewError::invalid(format!(
+                        "params: metric is one of {}",
+                        BUDGET_METRICS.join(", ")
+                    )));
+                }
+                if p.max == 0 {
+                    return Err(CrewError::invalid("params: max is at least 1"));
+                }
             }
             CheckParams::Preview(p) => text("serve", &p.serve, 1000)?,
             CheckParams::HttpProbe(p) => within("expect_status", p.expect_status.into(), 100, 599)?,
