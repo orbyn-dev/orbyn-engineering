@@ -646,6 +646,8 @@ pub struct UsageCenter {
     host_id: String,
     cache: Arc<Mutex<ScanCache>>,
     limits: limits::LimitsReads,
+    /// Replaces Cursor's own endpoint for a test with a fake server; `None` everywhere else.
+    cursor_endpoint: Option<String>,
 }
 
 impl UsageCenter {
@@ -664,7 +666,19 @@ impl UsageCenter {
             host_id,
             cache: Arc::default(),
             limits: limits::LimitsReads::default(),
+            cursor_endpoint: None,
         })
+    }
+
+    /// The Cursor endpoint a test points at a fake server.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_cursor_endpoint(mut self, base: &str) -> Self {
+        self.cursor_endpoint = Some(base.to_owned());
+        self
+    }
+
+    pub(crate) fn cursor_endpoint(&self) -> Option<&str> {
+        self.cursor_endpoint.as_deref()
     }
 
     /// Scans off the async threads, since history can run to gigabytes. Unchanged

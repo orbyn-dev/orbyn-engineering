@@ -559,15 +559,17 @@ the history. Two windows that meet or overlap are one window, because nothing be
 unread; a window with a gap between it and the stored one claims only itself, since the gap was
 never read. A day the read covers whole is what that day held, and the read replaces it, including
 with nothing; a day it covers in part keeps its other rows, because a part says nothing about the
-rest of that day. The usage reader (`agents/cursor_usage.rs`) is built against a fake server, takes the account's
-access token as an argument and has no caller yet, so both tables stay empty and no `cursor` row
-appears in `/api/usage` — the row is drawn for an engine whose window the core has read or whose
-store holds events, never as an always-empty engine; the credential read and its caller are approved by the owner
-(#911, 28 Nov 2026) on these terms: the core reads the person's own Cursor account credential on their own device at run
-time, as T3 does, only to ask Cursor's own usage endpoint for that person's billed events; the value is held in memory for
-the one read, is never written to the store, a log, an audit row or a prompt, and goes nowhere else; no agent, test or CI job
-opens or prints the real value, and development and tests use the fake server only. The source the credential is read
-from is chosen in the PR that builds the reader, from T3's `CursorAccountReader.ts`, and that PR names it. A real account run
+rest of that day. The usage reader (`agents/cursor_usage.rs`) is built against a fake server and takes the account's
+access token as an argument. Its one caller, `Core::refresh_cursor_usage`, runs before `/api/usage` and
+`/api/usage/refresh` answer and reads the credential (#911, 28 Nov 2026) from **Orbyn's own opt-in Cursor API key in the
+OS keychain**, the item Settings saves for the engine host's `CURSOR_API_KEY` (`engine_spawn_secret("cursor")`), and from no
+other source: not Cursor's own application data, not T3's, not an environment variable. With the setting off or no key saved
+it reads nothing and the usage row stays as the store holds it. The key goes only to Cursor's own
+`auth/exchange_user_api_key`, and the access token it returns only to the dashboard endpoints; both stay in memory for that
+one refresh, the key is never put in a frame, a log, an audit row or a prompt, a failure is one plain sentence the report
+ignores, and no redirect is followed. A refresh reads at most a week per window, newest first, back to the period's start
+(90 days when the report names no period), keeps each window as it lands, and asks Cursor for nothing while the stored
+window is under a minute old and reaches the period. Development and tests use the fake server only. A real account run
 remains owner work.
 Three states stay apart: no store, and a store whose account was never read and which holds no event, are no row at all; a store whose account was read is a scanned engine even with no spend on it; and a period that holds none of the stored events is a scanned engine of nothing. When the host read lands it must hand over one
 complete window, as T3 reconciles against `totalUsageEventsCount`: a report replaces the rows of
