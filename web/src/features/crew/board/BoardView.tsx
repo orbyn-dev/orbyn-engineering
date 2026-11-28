@@ -12,7 +12,7 @@ import { useTaskWrite, WriteStatus } from "../writes/TaskWrite";
 import { runWrite } from "../writes/store";
 import { CardMenu } from "./CardMenu";
 import { useBoardFocus } from "./focus";
-import { ago, checksLine, COLUMNS, modelLine, moreOf, waitingLine, workingLine, type ColumnSpec } from "./model";
+import { ago, checksLine, COLUMNS, modelLine, moreOf, stopLine, waitingLine, workingLine, type ColumnSpec } from "./model";
 import { useBoard } from "./useBoard";
 import { useNarrow } from "./useWidth";
 import "./board.css";
@@ -213,6 +213,7 @@ function Card({ card, onChanged }: { card: FlowCard; onChanged(): void }) {
       {checks ? <div className="bd-ln">{checks}</div> : null}
       {wasResumed(card) ? <div className="bd-ln bd-resumed">↻ {RESUMED_CARD}</div> : null}
       {card.could_not_start ? <div className="bd-ln">{card.reason?.trim() ? <><b>Could not start</b> · {card.reason}</> : <b>Stopped</b>}</div> : null}
+      {!card.could_not_start && !stuck && stopLine(card) ? <div className="bd-ln">{stopLine(card)}</div> : null}
       {stuck ? (
         <>
           <div className="bd-ln bd-amber"><b>Could not stop</b> · {card.reason?.trim() || WORKER_MAY_RUN}</div>

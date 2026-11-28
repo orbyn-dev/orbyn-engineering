@@ -115,6 +115,29 @@ describe("the Taskboard on the board route", () => {
     expect(bare.querySelector(".bd-amber")).toBeNull();
   });
 
+  it("draws each stopped card's sentence for its stop reason, the service's own first, and nothing for a cancelled card or an unknown reason", async () => {
+    const user = await open("crew-board-stopped-reasons");
+    await user.click(within(column(/^Stopped/)).getByRole("button", { name: /Stopped/ }));
+    await user.click(await within(column(/^Stopped/)).findByRole("button", { name: /more/ }));
+    await within(column(/^Stopped/)).findByText("Cancelled task");
+    const card = (name: string) => within(column(/^Stopped/)).getByText(name, { selector: ".bd-t" }).closest("li")!;
+    const lines = (name: string) => [...card(name).querySelectorAll(".bd-ln")].map((line) => line.textContent);
+    expect(lines("Engine task")).toContain("The worker’s engine stopped with an error.");
+    expect(lines("Twice task")).toContain("The worker’s engine stopped with an error. It had already resumed once, so it did not resume again.");
+    expect(lines("Failing task")).toContain("The same check kept failing, so the worker stopped.");
+    expect(lines("Budget task")).toContain("The task used up its budget, so the worker stopped.");
+    expect(lines("Denied task")).toContain("Too many of the worker’s actions were turned down, so it stopped.");
+    expect(lines("Injected task")).toContain("The worker stopped because something it read looked like instructions it should not follow.");
+    expect(lines("Lead task")).toContain("The lead stopped this task.");
+    expect(lines("Own sentence task")).toContain("The service says this itself.");
+    expect(card("Own sentence task")).not.toHaveTextContent("used up its budget");
+    for (const quiet of ["Cancelled task", "Unknown task"]) {
+      expect(card(quiet).textContent).not.toMatch(/stopped|something_new/);
+      expect(card(quiet).querySelector(".bd-amber")).toBeNull();
+    }
+    expect(card("Failing task").querySelector(".bd-amber")).toBeNull();
+  });
+
   it("shows a needs_person card's question read-only, in one amber line, with no Answer button", async () => {
     await open("crew");
     const needs = within(column(/^Needs you/));
