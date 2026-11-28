@@ -86,7 +86,6 @@ pub struct ThreadLifecycle {
     /// `fork`, `side` or `subagent` when `parent_thread_id` is set.
     pub relation: Option<String>,
     pub permission_mode: PermissionMode,
-    pub plan_mode: bool,
     /// Set when something ended a snooze before its time, until you dismiss it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -401,9 +400,6 @@ pub struct UpdateThread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub permission_mode: Option<PermissionMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub plan_mode: Option<bool>,
     /// An empty string goes back to the engine's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

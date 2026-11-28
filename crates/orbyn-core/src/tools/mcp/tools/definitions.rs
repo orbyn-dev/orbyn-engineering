@@ -361,13 +361,12 @@ pub(super) const TOOLS: &[Tool] = &[
     ),
     act(
         "orbyn_thread_configure",
-        "Set a thread's model, effort, permission mode or plan mode.",
+        "Set a thread's model, effort or permission mode.",
         &[
             ("thread_id", "string"),
             ("model", "string"),
             ("effort", "string"),
             ("permission_mode", "string"),
-            ("plan_mode", "boolean"),
         ],
         &["thread_id"],
     ),

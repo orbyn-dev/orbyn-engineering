@@ -14,7 +14,7 @@ position: number, parent_thread_id: string | null,
 /**
  * `fork`, `side` or `subagent` when `parent_thread_id` is set.
  */
-relation: string | null, permission_mode: PermissionMode, plan_mode: boolean, 
+relation: string | null, permission_mode: PermissionMode, 
 /**
  * Set when something ended a snooze before its time, until you dismiss it.
  */

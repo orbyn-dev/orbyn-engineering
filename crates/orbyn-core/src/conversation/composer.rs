@@ -299,8 +299,6 @@ impl Core {
                 "orbyn",
             );
         }
-        push("plan", "Plan without changing anything", "orbyn");
-        push("default", "Leave plan mode", "orbyn");
         push("usage-limits", "Show what is left of your limits", "orbyn");
         for (name, description) in self.store.engine_commands(&thread.engine)? {
             push(&name, &description, "engine");

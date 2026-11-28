@@ -1126,7 +1126,6 @@ export const lifecycle = (): NonNullable<Thread["lifecycle"]> => ({
   parent_thread_id: null,
   relation: null,
   permission_mode: "supervised",
-  plan_mode: false,
 });
 
 export const usageEngines = (): EngineUsage[] => {

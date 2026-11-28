@@ -972,12 +972,12 @@ async fn a_thread_is_organized_and_configured_inside_its_project_only() {
         &thread,
         &mut seen,
         "orbyn_thread_configure",
-        json!({ "thread_id": sibling, "plan_mode": true, "effort": "high" }),
+        json!({ "thread_id": sibling, "effort": "high" }),
     )
     .await;
     let changed = service.json(&format!("/api/threads/{sibling}")).await;
     assert_eq!(changed["effort"], "high");
-    assert_eq!(changed["lifecycle"]["plan_mode"], true);
+    assert!(changed["lifecycle"].get("plan_mode").is_none(), "{changed}");
     assert!(changed["lifecycle"]["pinned_at"].is_string(), "{changed}");
 
     let elsewhere = dir.path().join("elsewhere");

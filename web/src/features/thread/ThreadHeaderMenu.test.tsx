@@ -31,7 +31,7 @@ vi.mock("../../product/ui/copyText", () => ({ copyText: vi.fn() }));
 const base: Thread = { id: "t", project_id: "p", title: "Fix login", engine: "codex", model: null,
   cwd: "/work/app", worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: "completed", created_at: "", updated_at: "",
   lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
-    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised", plan_mode: false } };
+    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised" } };
 const child = (id: string, running: boolean): Thread => ({
   ...base, id, title: id, active_run: running ? ({ id: `r-${id}`, thread_id: id, state: "running", error: null, started_at: "", ended_at: null } as unknown as Thread["active_run"]) : null,
   lifecycle: { ...base.lifecycle!, parent_thread_id: "t", relation: "side" },
