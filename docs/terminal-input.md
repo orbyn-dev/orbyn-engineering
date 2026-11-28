@@ -1,6 +1,6 @@
 # Terminal input: typed command proposals
 
-Status: the service records the field and the web is wired to it: the terminal editor sends `purpose: "terminal_proposal"` when it starts a run as a prompt and reads the `orbyn.proposal` event for that run, so the card can show in the real app. Not observed against a real engine; a queued prompt shows no card, and there is no packaged-app observation yet.
+Status: the service records the field and the web is wired to it: the terminal editor sends `purpose: "terminal_proposal"` when it starts a run as a prompt and reads the `orbyn.proposal` event for that run, so the card can show in the real app. Observed once against a real engine on 29 Nov 2026 (OpenCode free model: real run, `orbyn.proposal`, card, Run wrote it to the shell); a queued prompt shows no card, and there is no packaged-app observation yet.
 
 ## Field
 
