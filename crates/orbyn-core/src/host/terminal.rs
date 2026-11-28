@@ -718,7 +718,10 @@ pub(crate) fn plain_quoted_invocation(command: &str) -> Option<(String, Vec<Stri
         return None;
     }
     let tail = &rest[end + 1..];
-    if tail.chars().any(|c| "&|<>^()%".contains(c) || c == '\n' || c == '\r') {
+    if tail
+        .chars()
+        .any(|c| "&|<>^()%".contains(c) || c == '\n' || c == '\r')
+    {
         return None;
     }
     // A program glued to its first argument (`"a.exe"b`) is not a plain invocation.
