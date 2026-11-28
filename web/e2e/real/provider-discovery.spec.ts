@@ -24,8 +24,8 @@ const executable = join(dirname(process.env.ORBYN_BIN ?? resolve(import.meta.dir
  * refuses a file symlink without Developer Mode (EPERM, or EACCES when a policy takes the right away). A copy runs the
  * same, so discovery reads the same on either machine.
  */
-function linkEngine(name: string): string {
-  const target = join(forgeBin, `${name}${suffix}`);
+function linkEngine(name: string, folder = forgeBin): string {
+  const target = join(folder, `${name}${suffix}`);
   if (!existsSync(target)) {
     try {
       symlinkSync(executable, target);
@@ -74,6 +74,22 @@ test("a fake engine named on PATH and a cursor-agent binary are discovered with 
 
   // Discovery installs nothing: the PATH folder holds only the two entries the spec made.
   expect(readdirSync(forgeBin).sort()).toEqual([`cline${suffix}`, `cursor-agent${suffix}`]);
+});
+
+test("an instance's program override outside PATH is the program the service uses", async () => {
+  // A folder that is not on the service's PATH: only the configured `program` can reach it, so this is the override alone.
+  const off = mkdtempSync(join(tmpdir(), "orbyn-provider-override-"));
+  const away = linkEngine("away-agent", off);
+  const lone = { id: "offpath", driver: "_local_acp", name: "Off PATH override", program: away, args: [], enabled: true };
+  await service.api("PUT", "/api/preferences", { values: { provider_instances: [lone] } });
+  const engines = await service.api<Engine[]>("GET", "/api/engines");
+  expect(engines.find((engine) => engine.id === "offpath")).toMatchObject({ id: "offpath", name: "Off PATH override", installed: true, path: away, instance_of: "_local_acp" });
+  // A program that does not exist is reported as not installed, never silently replaced by a PATH lookup.
+  const missing = { ...lone, id: "nowhere", name: "Missing override", program: join(off, `no-such-agent${suffix}`) };
+  await service.api("PUT", "/api/preferences", { values: { provider_instances: [lone, missing] } });
+  const again = await service.api<Engine[]>("GET", "/api/engines");
+  expect(again.find((engine) => engine.id === "nowhere")?.installed).toBe(false);
+  await service.api("PUT", "/api/preferences", { values: { provider_instances: [] } });
 });
 
 test("an instance's program override is the program the service uses", async () => {
