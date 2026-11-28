@@ -86,3 +86,14 @@ test("an instance's program override is the program the service uses", async () 
   // PATH folder, so the assertion is about the configured program rather than about PATH discovery.
   expect(readdirSync(forgeBin).sort()).toEqual([`cline${suffix}`, `cursor-agent${suffix}`, `custom-agent${suffix}`]);
 });
+
+test("Settings › Providers lists the engines the service found on PATH as installed", async ({ page }) => {
+  await page.goto(`${service.page}#/settings/providers`);
+  const providers = page.getByRole("table", { name: "Providers" });
+  await expect(providers).toBeVisible();
+  for (const name of ["Cline", "Cursor"]) {
+    const row = providers.getByRole("row").filter({ hasText: name }).first();
+    await expect(row).toBeVisible();
+    await expect(row).not.toContainText(/not installed/i);
+  }
+});
