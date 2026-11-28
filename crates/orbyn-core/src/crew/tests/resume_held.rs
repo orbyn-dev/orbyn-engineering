@@ -15,7 +15,7 @@ fn undecided_key() -> Value {
     json!({
         "checks": [
             { "id": "chk-probe", "kind": "preview",
-              "params": { "url": "http://127.0.0.1:9/health" },
+              "params": { "serve": "true", "url": "http://127.0.0.1:9/health" },
               "proves": "The page answers." }
         ],
         "protected_paths": []

@@ -198,6 +198,12 @@ pub(super) async fn run_check_with(
                 skipped(check, started)
             }
         }
+        Ok(CheckParams::Preview(params)) => match page {
+            Some(page) => {
+                super::preview::preview(check, &params, page, site, description, started).await
+            }
+            None => skipped(check, started),
+        },
         Ok(CheckParams::Page(params)) => match (&check.kind, page) {
             (CheckKind::ScreenshotOnly, Some(page)) => {
                 super::browser::screenshot_only(
@@ -240,7 +246,7 @@ fn skipped(check: &CrewCheck, started: Instant) -> Ran {
 const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
     (
         CheckKind::Preview,
-        "A preview needs the app's browser engine, which lives in app/transport, and a decision on who serves the page and what counts as a console error.",
+        "A preview needs the desktop app's browser engine, and this device offers none. The decision is made: the key's serve command serves the page, and an error-level console message fails it.",
     ),
     (
         CheckKind::VisualCompare,

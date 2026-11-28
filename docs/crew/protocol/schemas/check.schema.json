@@ -43,8 +43,12 @@
       "then": { "properties": { "params": { "$ref": "#/$defs/http_probe_params" } } }
     },
     {
-      "if": { "required": ["kind"], "properties": { "kind": { "enum": ["preview", "screenshot_only", "accessibility_audit"] } } },
+      "if": { "required": ["kind"], "properties": { "kind": { "enum": ["screenshot_only", "accessibility_audit"] } } },
       "then": { "properties": { "params": { "$ref": "#/$defs/page_params" } } }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "preview" } } },
+      "then": { "properties": { "params": { "$ref": "#/$defs/preview_params" } } }
     },
     {
       "if": { "required": ["kind"], "properties": { "kind": { "const": "visual_compare" } } },
@@ -111,8 +115,19 @@
         "expect_status": { "type": "integer", "minimum": 100, "maximum": 599 }
       }
     },
+    "preview_params": {
+      "description": "A page the key's own serve command serves: HTTP 200 and no error-level console message or uncaught exception in the 5 seconds after load.",
+      "type": "object",
+      "required": ["serve", "url"],
+      "additionalProperties": false,
+      "properties": {
+        "serve": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "url": { "$ref": "common.schema.json#/$defs/loopback_url" },
+        "screenshot": { "type": "boolean" }
+      }
+    },
     "page_params": {
-      "description": "A page that must load; preview also requires no console errors.",
+      "description": "A page that must load.",
       "type": "object",
       "required": ["url"],
       "additionalProperties": false,

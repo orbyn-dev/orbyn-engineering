@@ -39,6 +39,7 @@ mod needs_you;
 pub mod oracle;
 mod persist;
 mod person_check;
+mod preview;
 pub mod proposals;
 mod protect;
 mod recover;

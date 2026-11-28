@@ -32,6 +32,8 @@ pub struct PageRequest {
     pub screenshot: bool,
     /// The most the host may spend on the job.
     pub allowed: Duration,
+    /// How long to watch the page's console after load; zero when the check does not read it.
+    pub settle: Duration,
 }
 
 /// What the host saw. Plain data: no handle, no page content beyond what is named here.
@@ -41,6 +43,8 @@ pub struct PageReport {
     pub status: u16,
     /// The PNG, when one was asked for.
     pub png: Option<Vec<u8>>,
+    /// The error-level console messages and uncaught exceptions seen during `settle`, one line each. Warnings are never sent.
+    pub console_errors: Vec<String>,
 }
 
 /// Why the host could not answer.
@@ -104,6 +108,7 @@ pub(super) async fn screenshot_only(
         viewport: VIEWPORT,
         screenshot: true,
         allowed,
+        settle: Duration::ZERO,
     };
     let report = match tokio::time::timeout(allowed, page.host.page(request)).await {
         Ok(Ok(report)) => report,
@@ -156,7 +161,7 @@ pub(super) async fn screenshot_only(
 }
 
 /// Writes the image to `<dir>/<check id>.png`, replacing an earlier capture of the same check.
-fn keep(dir: &Path, check_id: &str, png: &[u8]) -> Result<(), String> {
+pub(super) fn keep(dir: &Path, check_id: &str, png: &[u8]) -> Result<(), String> {
     if check_id.is_empty()
         || !check_id
             .bytes()
@@ -168,7 +173,7 @@ fn keep(dir: &Path, check_id: &str, png: &[u8]) -> Result<(), String> {
     std::fs::write(dir.join(format!("{check_id}.png")), png).map_err(|error| error.to_string())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
@@ -176,14 +181,14 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-fn unobserved(description: String, reason: &str, started: Instant) -> Ran {
+pub(super) fn unobserved(description: String, reason: &str, started: Instant) -> Ran {
     let mut result = ran(CheckOutcome::Error, description, reason.to_owned(), started);
     result.reason = Some(reason.to_owned());
     result
 }
 
 impl Ran {
-    fn with_log(mut self, log: String) -> Self {
+    pub(super) fn with_log(mut self, log: String) -> Self {
         self.log = log;
         self
     }

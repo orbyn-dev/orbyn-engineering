@@ -28,7 +28,7 @@ fn unrun_kinds() -> Vec<(&'static str, Value, &'static str)> {
     vec![
         (
             "preview",
-            json!({ "url": "http://127.0.0.1:1/" }),
+            json!({ "serve": "true", "url": "http://127.0.0.1:1/" }),
             "browser engine",
         ),
         (
