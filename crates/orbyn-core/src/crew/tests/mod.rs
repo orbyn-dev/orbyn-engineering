@@ -26,6 +26,7 @@ mod background_start;
 mod background_watch;
 mod backtest_api;
 mod backtest_escapes;
+mod budget;
 mod bus;
 mod bus_flood;
 mod bus_guards;

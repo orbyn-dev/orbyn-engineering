@@ -34,6 +34,8 @@ pub struct PageRequest {
     pub allowed: Duration,
     /// How long to watch the page's console after load; zero when the check does not read it.
     pub settle: Duration,
+    /// Whether to measure the page (`PageReport::metrics`).
+    pub metrics: bool,
 }
 
 /// What the host saw. Plain data: no handle, no page content beyond what is named here.
@@ -45,6 +47,18 @@ pub struct PageReport {
     pub png: Option<Vec<u8>>,
     /// The error-level console messages and uncaught exceptions seen during `settle`, one line each. Warnings are never sent.
     pub console_errors: Vec<String>,
+    /// The page's measures, when asked for. A value the host could not take is `None`, never zero.
+    pub metrics: Option<PageMetrics>,
+}
+
+/// What a load of the page weighed and how long it took to paint. Loopback only: it catches a regression, it is not a field
+/// measurement.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageMetrics {
+    pub total_bytes: Option<u64>,
+    pub js_bytes: Option<u64>,
+    pub dom_nodes: Option<u64>,
+    pub lcp_ms: Option<u64>,
 }
 
 /// Why the host could not answer.
@@ -109,6 +123,7 @@ pub(super) async fn screenshot_only(
         screenshot: true,
         allowed,
         settle: Duration::ZERO,
+        metrics: false,
     };
     let report = match tokio::time::timeout(allowed, page.host.page(request)).await {
         Ok(Ok(report)) => report,
