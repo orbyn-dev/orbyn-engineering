@@ -890,7 +890,9 @@ impl IssueSource for Linear {
         if nodes.is_empty() {
             return Ok(Vec::new());
         }
-        let labels = self.label_names(scope).await.unwrap_or_default();
+        // A failed label read is the tracker's failure, not an empty label set: a template answered without its labels
+        // would create issues the person did not mean.
+        let labels = self.label_names(scope).await?;
         let mut templates = Vec::new();
         for row in nodes.iter().take(MAX_TEMPLATES) {
             if row.get("type").and_then(Value::as_str) != Some("issue")
