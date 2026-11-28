@@ -53,8 +53,8 @@ describe("a Crew notification's words", () => {
       lines: ["The merge waits for you."],
       target: NEEDS_YOU_INBOX,
     });
-    // No Merge queue tab is built yet, so the notice opens the merge's task on the Flow line whose Merge cell says
-    // "Needs you"; it must not open the Inbox, which draws no row for the kind.
+    // The Inbox has a Merges row for this kind, but the notice opens the merge's task on the Flow line whose Merge cell says
+    // "Needs you".
     expect(noticeOf(item("merge_gate_waiting", { id: "task-merged", reason: "A merge waits for your release." }))).toEqual({
       title: "A merge waits for your release",
       lines: ["A merge waits for your release."],

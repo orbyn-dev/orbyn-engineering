@@ -111,6 +111,25 @@ describe("Crew device notifications", () => {
     expect(sent.map((one) => one.options?.tag)).toEqual(["orbyn-crew:could_not_start:task-refused", "orbyn-crew:tripwire_stop:task-stopped"]);
   });
 
+  // kc10-notify-approval and kc10-notify-task-lost: one single card each, in the item's own words, tagged by its kind and id.
+  it("raises a single card for a command that waits for approval", async () => {
+    await open("crew-notify-approval");
+    await advance(CREW_NOTIFY_FIRST_POLL_MS);
+    await advance(CREW_NOTIFY_WINDOW_MS);
+    expect(sent.map((one) => one.title)).toEqual(["A command waits for your approval"]);
+    expect(sent[0]?.options?.body).toBe("A command waits for your approval.");
+    expect(sent[0]?.options?.tag).toBe("orbyn-crew:command_approval:hold-1");
+  });
+
+  it("raises a single card for a task whose worker stopped twice", async () => {
+    await open("crew-notify-task-lost");
+    await advance(CREW_NOTIFY_FIRST_POLL_MS);
+    await advance(CREW_NOTIFY_WINDOW_MS);
+    expect(sent.map((one) => one.title)).toEqual(["Stopped: its worker stopped twice"]);
+    expect(sent[0]?.options?.body).toBe("The worker stopped twice.");
+    expect(sent[0]?.options?.tag).toBe("orbyn-crew:worker_stopped_twice:task-lost");
+  });
+
   it("raises only the claimed items when another window already has some", async () => {
     await open("crew-notify-claimed");
     await advance(CREW_NOTIFY_FIRST_POLL_MS);
