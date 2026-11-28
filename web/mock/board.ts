@@ -99,6 +99,9 @@ function couldNotStart(): Row[] {
     card("needs_you", "b-refused1", "implement", "Rename returnTo to next in the session code", "codex", "GPT-5.5", "medium", "needs_person", 2, { could_not_start: true, reason: refused }),
     card("needs_you", "b-refused2", "implement", "Use next in the auth redirect when it points inside the app", "codex", "GPT-5.5", "medium", "needs_person", 3, { could_not_start: true, reason: refused }),
     card("needs_you", "b-needs", "research", "Which target wins when both next and returnTo are set?", "opencode", "DeepSeek V4", "medium", "needs_person", 5, { reason: "No check this version can run decided the task, so a person decides." }),
+    // Two the person dismissed: they sit in Stopped, one with the task's own refusal sentence and one without.
+    card("stopped_cancelled", "b-dismissed1", "implement", "Rename the cookie flag in the session code", "codex", "GPT-5.5", "medium", "needs_person", 7, { could_not_start: true, reason: refused }),
+    card("stopped_cancelled", "b-dismissed2", "implement", "Rename the cookie name in the session code", "codex", "GPT-5.5", "medium", "needs_person", 8, { could_not_start: true }),
   ];
 }
 

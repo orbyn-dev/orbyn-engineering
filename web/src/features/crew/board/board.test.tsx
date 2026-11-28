@@ -97,6 +97,24 @@ describe("the Taskboard on the board route", () => {
     expect(waiting).not.toHaveTextContent("Could not start");
   });
 
+  it("draws a dismissed could-not-start card in Stopped with the task's own sentence, muted, or plainly Stopped without one", async () => {
+    const user = await open("crew-could-not-start");
+    // The dismissed cards left Needs you: only the two still waiting are there.
+    expect(within(column(/^Needs you/)).queryByText("Rename the cookie flag in the session code")).toBeNull();
+    await user.click(within(column(/^Stopped/)).getByRole("button", { name: /Stopped/ }));
+    const stopped = within(column(/^Stopped/));
+    const refused = stopped.getByText("Rename the cookie flag in the session code").closest("li")!;
+    expect(refused).toHaveTextContent("Could not start · Crew workers on Codex are not available yet.");
+    // Muted and quiet: not amber, not a waiting card, and nothing to press.
+    expect(refused.querySelector(".bd-amber")).toBeNull();
+    expect(refused).not.toHaveAttribute("data-needs");
+    const bare = stopped.getByText("Rename the cookie name in the session code").closest("li")!;
+    expect(bare).toHaveTextContent("Stopped");
+    expect(bare).not.toHaveTextContent("Could not start");
+    expect(bare).not.toHaveTextContent("The worker never ran");
+    expect(bare.querySelector(".bd-amber")).toBeNull();
+  });
+
   it("shows a needs_person card's question read-only, in one amber line, with no Answer button", async () => {
     await open("crew");
     const needs = within(column(/^Needs you/));
