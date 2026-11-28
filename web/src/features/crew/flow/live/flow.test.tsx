@@ -465,6 +465,19 @@ describe("the Crew row of the left bar", () => {
     expect(screen.getByRole("link", { name: /Crew/ })).toHaveAttribute("aria-current", "page");
   });
 
+  it("counts what waits for the person, the Inbox's own number, and draws no count at zero", async () => {
+    useConnection.setState({ crewPreview: true });
+    mock.reset("crew-merge-gate-waiting");
+    const first = render(<CrewNavRow route={{ name: "home" }} />);
+    const count = await screen.findByLabelText("1 thing waits for you");
+    expect(count).toHaveTextContent("1");
+    first.unmount();
+    mock.reset("crew-empty");
+    render(<CrewNavRow route={{ name: "home" }} />);
+    await waitFor(() => expect(urls().some((url) => url.includes("/api/crew/needs-you"))).toBe(true));
+    expect(screen.queryByLabelText(/waits? for you|wait for you/)).toBeNull();
+  });
+
   it("draws nothing and asks no route while Crew Preview is off or not known yet", async () => {
     const { container } = render(<CrewNavRow route={{ name: "home" }} />);
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
