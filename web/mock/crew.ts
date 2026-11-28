@@ -520,7 +520,7 @@ export function createCrewMock() {
       return { status: 200, body: digest };
     }
     if (head === "autopilot" && id === "digest" && seg[4] === "schedule" && seg[5] === "set" && method === "POST") {
-      if (digestSaveFails) return { status: 500, body: { code: "internal", message: "Could not save the daily digest time." } };
+      if (digestSaveFails) return { status: 500, body: { code: "internal", message: "Orbyn hit an internal error. Check the service log." } };
       const asked = body as { time?: string; utc_offset_minutes?: number };
       if (!asked.time || typeof asked.utc_offset_minutes !== "number") return { status: 400, body: { code: "invalid_input", message: "A digest time is HH:MM and an offset in minutes east of UTC, like 17:00 and 660." } };
       digest = { time: asked.time, utc_offset_minutes: asked.utc_offset_minutes };

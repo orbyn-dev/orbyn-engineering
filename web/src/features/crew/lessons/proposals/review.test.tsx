@@ -259,6 +259,35 @@ describe("the proposed skill's review page", () => {
     await waitFor(() => expect(calls.filter(({ url }) => url.includes("/api/crew/skill-proposals?"))).toHaveLength(2));
   });
 
+  it("goes back to the Lessons page with the skill marked added when the read after an unknown outcome finds it approved", async () => {
+    // The write reached the service and the connection failed on the way back: the next read holds the proposal approved.
+    answers.write = () => {
+      answers.proposals = { status: 200, body: { proposals: [proposal({ state: "approved", skill: { name: "redirect-checks" }, rev: 2 })] } };
+      return "network";
+    };
+    const user = userEvent.setup();
+    const { container } = open();
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/crew/lessons?repo=p-app"));
+    expect(takeSkillAdded()).toEqual({ name: "redirect-checks", lessons: 3 });
+    expect(container).not.toHaveTextContent("Can’t add the skill");
+  });
+
+  it("goes back to the Lessons page, telling why, when the read finds the proposal no longer open", async () => {
+    answers.write = () => {
+      answers.proposals = { status: 200, body: { proposals: [proposal({ state: "dismissed", rev: 2 })] } };
+      return "network";
+    };
+    const user = userEvent.setup();
+    open();
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/crew/lessons?repo=p-app"));
+    expect(useUi.getState().toasts.map((one) => one.text)).toContain("This proposal is not open any more.");
+    expect(takeSkillAdded()).toBeNull();
+  });
+
   it("does not move the page when the person left while the write was still out", async () => {
     let answer: (one: Answer) => void = () => undefined;
     answers.write = () => new Promise<Answer>((resolve) => (answer = resolve));

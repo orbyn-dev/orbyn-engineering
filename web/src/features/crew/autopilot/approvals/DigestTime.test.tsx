@@ -59,6 +59,8 @@ describe("Settings › Crew › Daily digest", () => {
     fireEvent.change(field(), { target: { value: "09:30" } });
     fireEvent.blur(field());
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the daily digest time.");
+    // The service's own internal-error text is never what the row says.
+    expect(screen.queryByText(/internal error/)).toBeNull();
     expect(field()).toHaveValue("17:00");
   });
 

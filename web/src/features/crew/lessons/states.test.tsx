@@ -197,6 +197,8 @@ describe("the Add page when the projects read fails", () => {
     expect(await screen.findByText("Can’t read the projects")).toBeInTheDocument();
     expect(screen.getByText("The service is unavailable.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Lesson text" })).toBeNull();
+    // The error is not a dead end: the way back to the Lessons page stays above it.
+    expect(screen.getByRole("link", { name: "Back to Lessons" })).toHaveAttribute("href", "#/settings/crew/lessons?repo=p-app");
 
     // The shared ErrorState names its action Retry.
     await user.click(screen.getByRole("button", { name: "Retry" }));

@@ -5,6 +5,7 @@ import { useCrewPreview } from "../autopilot/approvals/useCrew";
 import { Frame } from "../shared/Frame";
 import { validLessonId } from "./api";
 import { LessonCard } from "./LessonCard";
+import { BackToLessons } from "./LessonParts";
 
 /** The page card these screens draw in, so a state before a project is known is not flush to the corner. */
 function Card({ children }: { children: ReactNode }) {
@@ -35,7 +36,12 @@ export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
   if (projects === null)
     return (
       <Card>
-        {failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} /> : <Loading label="Reading projects" rows={2} />}
+        {failure ? (
+          <>
+            <BackToLessons repo={repo ?? ""} />
+            <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} />
+          </>
+        ) : <Loading label="Reading projects" rows={2} />}
       </Card>
     );
   // A named repository must be one the person sees; only an address that names none falls back to the first project.
