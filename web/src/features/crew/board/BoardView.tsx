@@ -212,7 +212,7 @@ function Card({ card, onChanged }: { card: FlowCard; onChanged(): void }) {
       {card.owner ? <div className="bd-ln">owner {card.owner}</div> : null}
       {checks ? <div className="bd-ln">{checks}</div> : null}
       {wasResumed(card) ? <div className="bd-ln bd-resumed">↻ {RESUMED_CARD}</div> : null}
-      {card.could_not_start ? <div className="bd-ln"><b>Could not start</b> · {card.reason ?? "The worker never ran."}</div> : null}
+      {card.could_not_start ? <div className="bd-ln">{card.reason?.trim() ? <><b>Could not start</b> · {card.reason}</> : <b>Stopped</b>}</div> : null}
       {stuck ? (
         <>
           <div className="bd-ln bd-amber"><b>Could not stop</b> · {card.reason?.trim() || WORKER_MAY_RUN}</div>
