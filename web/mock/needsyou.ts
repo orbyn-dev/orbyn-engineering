@@ -11,6 +11,7 @@
  * answer 404).
  */
 import type { AutopilotReviewItem } from "../src/generated/AutopilotReviewItem.ts";
+import type { AutopilotWatch } from "../src/generated/AutopilotWatch.ts";
 import type { AutopilotReviewQueue } from "../src/generated/AutopilotReviewQueue.ts";
 import type { BackgroundCrew } from "../src/generated/BackgroundCrew.ts";
 import type { BackgroundCrewList } from "../src/generated/BackgroundCrewList.ts";
@@ -60,6 +61,32 @@ const reviewQueueItems = (): AutopilotReviewItem[] => [
   },
   { ...reviewItem(), task_id: "task-docs", risk: "medium", candidate: "crew/docs-login", watch: "green", needs_person: null, overdue: true, due_unix: NOW - 3600 },
 ];
+
+const watchRow = (id: string, sha: string, minutes: number, over: Partial<AutopilotWatch["rows"][number]> = {}): AutopilotWatch["rows"][number] => ({
+  task_id: id, merge_commit: `${sha}0ffee0123456789abcdef0123456789abcd`.slice(0, 40), risk: "medium", watch: "unknown", review_state: "waiting", merged_unix: NOW - minutes * 60, ...over,
+});
+const logRow = (kind: string, minutes: number, title: string | null): AutopilotWatch["recent"][number] => ({
+  id: minutes, task_id: "task-x", crew_id: MOCK_CREW, kind, at: new Date((NOW - minutes * 60) * 1000).toISOString(), paths: [], needs_second_engine: false, body: {}, ...(title ? { title } : {}),
+});
+/** The watch on main in the `crew-watch-*` scenarios: healthy by default, broken, bisecting, reverted, and one Crew is not certain about. */
+const watchBody = (scenario: string): AutopilotWatch => {
+  const three = [watchRow("redirect-fix", "a7e19d2", 180), watchRow("rename-helper", "9be4410", 120), watchRow("rate-limit", "f1a0c63", 60)];
+  switch (scenario) {
+    case "crew-watch-broke":
+      return { rows: three.map((row, at) => (at === 2 ? { ...row, watch: "broken" } : row)), total: 3, broken: 1, unwatched: 0, recent: [logRow("main_broken", 5, null)] };
+    case "crew-watch-bisecting":
+      return {
+        rows: three.map((row, at) => (at === 2 ? { ...row, watch: "broken" } : row)), total: 3, broken: 1, unwatched: 0, recent: [logRow("main_broken", 10, null)],
+        bisect: { phase: "bisecting", tested: 2, steps: 3, after: three[0]!.merge_commit, before: three[1]!.merge_commit, testing: three[1]!.merge_commit, checked: [{ commit: three[0]!.merge_commit, passes: true }, { commit: three[2]!.merge_commit, passes: false }] },
+      };
+    case "crew-watch-reverted":
+      return { rows: [watchRow("rename-helper", "9be4410", 120, { watch: "green", review_state: "reverted", reverted_commit: "c0ffee1" })], total: 1, broken: 0, unwatched: 0, recent: [logRow("reverted", 4, "Rename the legacy returnTo helper")] };
+    case "crew-watch-asks":
+      return { rows: three.map((row, at) => (at === 2 ? { ...row, watch: "broken", needs_person: "Main broke after this merge and the cause is not certain." } : row)), total: 3, broken: 1, unwatched: 0, recent: [logRow("main_broken", 5, null)] };
+    default:
+      return { rows: [], total: 0, broken: 0, unwatched: 2, recent: [] };
+  }
+};
 
 const crew = (): BackgroundCrew => ({
   id: "bg-ci",
@@ -252,6 +279,7 @@ export function createNeedsYouMock() {
       return { status: 200, body: { items, count: items.length } };
     }
     const empty = scenario === "crew-empty" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting";
+    if (path === "/api/crew/autopilot/watch") return { status: 200, body: watchBody(scenario) };
     if (path === "/api/crew/autopilot/review") {
       const many = scenario === "crew-review-queue";
       const list = many ? reviewQueueItems() : empty ? [] : [reviewItem()];
