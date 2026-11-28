@@ -7,6 +7,7 @@ import { useResolvedThreadPath } from "../../../product/composer/useResolvedThre
 import { IssuePanel } from "../../issues";
 import { parseFileTab, useUi, type FileTabId, type FileTarget } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { plain } from "../../repos";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { canStartThreadIn, readExplorerFile, startThreadIn, threadPathOf, useExplorer, useFileTabNames } from "../../workspace";
@@ -199,9 +200,11 @@ function MissingWorktree({ target, threadId }: { target: Extract<FileTarget, { k
 }
 
 /** What a file tab shows. With no thread open only the explorer's own tabs can show: a thread file has no thread to name it. */
-export function FileTab({ id, threadId, repoName }: { id: FileTabId; threadId: string | null; /** The repository's name for a tab that names one of a multi-repository thread's, as the panel reads it for the tab's own title. */ repoName?: string }) {
+export function FileTab({ id, threadId, repoName: named }: { id: FileTabId; threadId: string | null; /** The repository's name for a tab that names one of a multi-repository thread's, as the panel reads it for the tab's own title. */ repoName?: string }) {
   const target = parseFileTab(id);
   if (!target) return null;
+  // The name a chip and a comment carry is the one Changes uses (control characters out), so the same file is one key in Send all.
+  const repoName = named === undefined ? undefined : plain(named);
   if (target.kind === "issue") return <IssuePanel tracker={target.tracker} scope={target.scope} issueKey={target.key} />;
   if (target.kind === "worktree") return <MissingWorktree target={target} threadId={threadId} />;
   if (target.kind === "thread") {
