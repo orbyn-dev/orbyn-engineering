@@ -46,7 +46,7 @@ test("Labs has no Plan mode switch, and Shift+Tab does not switch the thread's m
   await box(page).focus();
   await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("button", { name: "Plan", exact: true })).toHaveCount(0);
-  expect((await service.api<{ lifecycle: { plan_mode: boolean } }>("GET", `/api/threads/${id}`)).lifecycle.plan_mode).toBe(false);
+  expect((await service.api<{ lifecycle: { plan_mode?: boolean } }>("GET", `/api/threads/${id}`)).lifecycle.plan_mode).toBeUndefined();
   await page.goto(`${service.page}#/settings/labs`);
   await expect(settings(page).getByRole("switch", { name: "Plan mode" })).toHaveCount(0);
 });

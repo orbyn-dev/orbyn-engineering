@@ -29,7 +29,7 @@ resume_at_reset?: boolean, unread?: boolean,
 /**
  * `null` clears the thread's own choice.
  */
-auto_settle?: AutoSettleChoice, permission_mode?: PermissionMode, plan_mode?: boolean, 
+auto_settle?: AutoSettleChoice, permission_mode?: PermissionMode, 
 /**
  * An empty string goes back to the engine's default.
  */

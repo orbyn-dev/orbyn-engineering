@@ -27,8 +27,7 @@ const lifecycle = {
   position: 0,
   parent_thread_id: null,
   relation: null,
-  permission_mode: "supervised",
-  plan_mode: false,
+  permission_mode: "supervised"
 } as NonNullable<Thread["lifecycle"]>;
 
 const thread = (

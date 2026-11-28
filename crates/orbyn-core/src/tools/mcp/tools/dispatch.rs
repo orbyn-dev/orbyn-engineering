@@ -669,7 +669,6 @@ impl Core {
                     model: string("model"),
                     effort: string("effort"),
                     permission_mode: mode,
-                    plan_mode: args.get("plan_mode").and_then(Value::as_bool),
                     ..UpdateThread::default()
                 };
                 json!(self.update_thread(&thread.id, &patch, &actor)?)

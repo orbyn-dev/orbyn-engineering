@@ -294,13 +294,6 @@ impl Store {
                 patch.effort.as_deref(),
                 patch.options.as_ref(),
             )?;
-            if let Some(plan) = patch.plan_mode {
-                tx.execute(
-                    "UPDATE threads SET plan_mode = ?2 WHERE id = ?1",
-                    params![id, plan],
-                )?;
-                notify(tx, appended, id, "plan_mode")?;
-            }
             if let Some(settled) = patch.settled {
                 if settled {
                     if busy {

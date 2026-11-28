@@ -37,7 +37,7 @@ const reset = "2100-01-01T00:00:00Z";
 const thread: Thread = { id: "t", project_id: "p", title: "Limited", engine: "codex", model: null,
   cwd: "/fixture", worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: "failed", created_at: "", updated_at: "",
   lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
-    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised", plan_mode: false,
+    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised",
     limit: { message: "Usage limit reached", stopped_at: "2026-11-01T00:00:00Z", resets_at: reset, resume_at: null } } };
 afterEach(() => { vi.restoreAllMocks(); useUi.setState({ toasts: [] }); });
 
