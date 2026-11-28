@@ -50,7 +50,7 @@ export function whyLine(working: FlowNode["working"] | undefined): string | null
   }
 }
 
-/** "4 workers · 3 working · 1 needs you" above the engines. No idle count: the service sends none. `null` when the crew has no worker. */
+/** "4 workers · 3 working · 1 needs you" above the engines. No idle count: the service sends none for workers; the crew-level `idle` flag is drawn by the Map header. `null` when the crew has no worker. */
 export function crewSummary(nodes: readonly Pick<FlowNode, "role" | "state" | "working">[]): string | null {
   const workers = nodes.filter((node) => node.role !== "lead");
   if (workers.length === 0) return null;

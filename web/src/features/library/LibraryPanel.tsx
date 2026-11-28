@@ -57,7 +57,7 @@ async function place(threadId: string, mode: Exclude<UseMode, "run">, text: stri
  * quiet button, with no design frame and no screen of its own: it saves the service's document and writes nothing. The toolbar's Import
  * reads an Orbyn library export file: the service's dry run is drawn first, with counts per kind, and nothing is written until the
  * person chooses Import. Planned, not drawn: the last run of a workflow, "changed since the last commit", another worktree's items,
- * Compare, Reveal here, applying a set to a shell, and number or yes/no parameters (the contract has text, choice and path).
+ * Compare, applying a set to a shell, and number or yes/no parameters (the contract has text, choice and path). Reveal here is rejected: a keychain secret is never shown again.
  */
 export function LibraryPanel({ threadId, typeIntoTerminal }: { threadId: string; typeIntoTerminal: TypeIntoTerminal }) {
   const { data, error, settled, reload } = useLibrary();

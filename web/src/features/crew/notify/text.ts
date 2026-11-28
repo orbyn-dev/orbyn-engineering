@@ -86,8 +86,8 @@ export function noticeOf(item: NeedsYouItem): Notice {
     case "merge_waiting":
       return { title: "The merge waits for you", lines: reasonLines(item), target: NEEDS_YOU_INBOX };
     case "merge_gate_waiting":
-      // No live Merge queue tab exists yet: the task's Flow line is where this wait shows (its Merge cell says
-      // "Needs you"), while the Inbox draws no row for the kind.
+      // The Inbox draws a Merges row for this kind (merge-gate-waiting). The notification opens the task's Flow line
+      // instead, where its Merge cell says "Needs you".
       return { title: "A merge waits for your release", lines: reasonLines(item), target: { name: "crew", tab: "flow", task: item.id } };
     case "command_approval":
       return { title: "A command waits for your approval", lines: reasonLines(item), target: APPROVALS };

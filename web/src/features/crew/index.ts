@@ -4,6 +4,7 @@ export { askCloseLead, type CloseOutcome } from "./lead/closeLead";
 export { CloseLeadDialog } from "./lead/CloseLeadDialog";
 export { useCrewNotifications } from "./notify/useCrewNotifications";
 export * from "./autopilot/approvals";
+export { NeedsYouShared } from "./needsyou/NeedsYouShared";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
 export { useCrewFlag } from "./flow/live/useCrewFlag";
 export { RunTab } from "./runpage/RunPage";
