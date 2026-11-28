@@ -53,6 +53,8 @@ export const needsApi = {
     const boards = await Promise.all(crews.map((crew) => get<FlowBoard>(`/api/crew/flow/board?crew=${encodeURIComponent(crew)}&column=needs_you&limit=50&offset=0`, signal)));
     return boards.flatMap((board) => board.columns.flatMap((column) => column.cards)).filter((card) => card.could_not_start);
   },
+  /** The first page of the after-merge Review queue, as the service sent it: the merges, the total and what waits elsewhere. */
+  reviewPage: (signal?: AbortSignal): Promise<AutopilotReviewQueue> => get<AutopilotReviewQueue>(`/api/crew/autopilot/review?limit=${PAGE}&offset=0`, signal),
   /** The after-merge Review queue. */
   reviewQueue: (signal?: AbortSignal): Promise<AutopilotReviewItem[]> =>
     pages<AutopilotReviewQueue, AutopilotReviewItem>((offset) => `/api/crew/autopilot/review?limit=${PAGE}&offset=${offset}`, (page) => page.items, signal),

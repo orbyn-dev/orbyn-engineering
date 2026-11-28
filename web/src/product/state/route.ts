@@ -33,7 +33,7 @@ export type SettingsSubPage = "theme-editor";
 const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** The Crew screens built so far; the rest join as they land. */
-export const CREW_TABS = ["approvals", "trust", "background", "inbox", "flow", "board", "map", "lanes"] as const;
+export const CREW_TABS = ["approvals", "trust", "background", "inbox", "review", "flow", "board", "map", "lanes"] as const;
 export type CrewTab = (typeof CREW_TABS)[number];
 
 export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "dashboard", "escapes", "possible", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
