@@ -279,10 +279,7 @@ impl Core {
             } else {
                 column_of(&card.state)
             };
-            let at = COLUMNS
-                .iter()
-                .position(|c| *c == column)
-                .unwrap_or(2);
+            let at = COLUMNS.iter().position(|c| *c == column).unwrap_or(2);
             grouped[at].push((urgent, card));
         }
 
