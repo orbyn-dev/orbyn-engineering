@@ -359,7 +359,7 @@ async fn command_checks_pass_on_the_expected_exit_and_fail_with_the_output() {
     assert!(reason.contains("the-visible-failure") && reason.contains("exited with 2"));
     // A kind this version does not run is skipped, never passed or failed.
     let page = check(json!({ "id": "c2", "kind": "preview", "proves": "p",
-        "params": { "url": "http://127.0.0.1:1/" } }));
+        "params": { "serve": "true", "url": "http://127.0.0.1:1/" } }));
     assert_eq!(run_check(&page, &site).await.outcome, CheckOutcome::Skipped);
 }
 

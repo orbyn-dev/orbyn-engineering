@@ -83,7 +83,19 @@ pub struct HttpProbeParams {
     pub expect_status: u16,
 }
 
-/// A page that must load; a preview also requires no console errors.
+/// A page that must load, served by the key's own command: it passes with an HTTP 200 and no error-level console message
+/// or uncaught exception in the 5 seconds after load. `serve` runs in the task's worktree like a `command` check and is
+/// stopped when the page has been seen.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewParams {
+    pub serve: String,
+    pub url: CrewLoopbackUrl,
+    #[serde(default)]
+    pub screenshot: Option<bool>,
+}
+
+/// A page that must load.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageParams {
@@ -127,6 +139,7 @@ pub enum CheckParams {
     DiffSize(DiffSizeParams),
     Schema(SchemaParams),
     HttpProbe(HttpProbeParams),
+    Preview(PreviewParams),
     Page(PageParams),
     Visual(VisualParams),
     Budget(BudgetParams),
@@ -162,7 +175,8 @@ impl CrewCheck {
             DiffSize => CheckParams::DiffSize(read(kind, params)?),
             Schema => CheckParams::Schema(read(kind, params)?),
             HttpProbe => CheckParams::HttpProbe(read(kind, params)?),
-            Preview | ScreenshotOnly | AccessibilityAudit => CheckParams::Page(read(kind, params)?),
+            Preview => CheckParams::Preview(read(kind, params)?),
+            ScreenshotOnly | AccessibilityAudit => CheckParams::Page(read(kind, params)?),
             VisualCompare => CheckParams::Visual(read(kind, params)?),
             PerformanceBudget => CheckParams::Budget(read(kind, params)?),
             RepoRequired | Manual => CheckParams::Named(read(kind, params)?),
@@ -187,6 +201,7 @@ impl CrewCheck {
                     "params: a diff_size check sets max_files or max_lines",
                 ));
             }
+            CheckParams::Preview(p) => text("serve", &p.serve, 1000)?,
             CheckParams::HttpProbe(p) => within("expect_status", p.expect_status.into(), 100, 599)?,
             CheckParams::Visual(p) => {
                 within("tolerance_permille", p.tolerance_permille.into(), 0, 1000)?

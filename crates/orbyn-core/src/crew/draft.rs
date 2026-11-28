@@ -178,7 +178,7 @@ pub(super) fn answer_key_schema() -> Value {
                                 file_scope: {only: [path]}. diff_size: {max_files?, max_lines?}. \
                                 schema: {schema, instance}: one self-contained JSON Schema and the JSON instance to validate against it. \
                                 http_probe: {url (loopback), expect_status}. \
-                                preview, screenshot_only, accessibility_audit: {url (loopback), screenshot?}. \
+                                preview: {serve (the command that serves the page), url (loopback), screenshot?}. screenshot_only, accessibility_audit: {url (loopback), screenshot?}. \
                                 visual_compare: {frame, tolerance_permille}. performance_budget: {metric, max}. \
                                 repo_required: {name?, note?}: runs the repository's own checks (.orbyn/crew.json checks[].run). \
                                 manual: {name?, note?}. secret_scan: {}: the changed files, for recognised secrets. licence_scan: {}."

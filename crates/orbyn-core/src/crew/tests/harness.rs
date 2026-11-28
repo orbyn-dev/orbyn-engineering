@@ -1002,7 +1002,7 @@ pub fn key() -> Value {
               "params": { "run": format!("echo {KEY_MARKER}") },
               "proves": "The command exits 0." },
             { "id": "chk-probe", "kind": "preview",
-              "params": { "url": "http://127.0.0.1:9/health" },
+              "params": { "serve": "true", "url": "http://127.0.0.1:9/health" },
               "proves": "The service answers." }
         ],
         "protected_paths": ["tests/**"]
