@@ -92,6 +92,24 @@ function couldNotStop(): Row[] {
   });
 }
 
+/** `crew-board-stopped-reasons` (kc8-stopped-reasons): one stopped card per stop reason, a cancelled one and one the app has no words for. */
+function stoppedReasons(): Row[] {
+  const stopped = (id: string, name: string, n: number, extra: Partial<FlowCard>): Row =>
+    card("stopped_cancelled", id, "implement", name, "claude", "Sonnet 5.5", "medium", "stopped", n, extra);
+  return [
+    stopped("s-engine", "Engine task", 1, { stop_reason: "engine_error" }),
+    stopped("s-twice", "Twice task", 2, { stop_reason: "engine_error", stop_detail: "worker_stopped_twice" }),
+    stopped("s-fail", "Failing task", 3, { stop_reason: "repeated_failure" }),
+    stopped("s-budget", "Budget task", 4, { stop_reason: "budget" }),
+    stopped("s-denied", "Denied task", 5, { stop_reason: "too_many_denials" }),
+    stopped("s-inject", "Injected task", 6, { stop_reason: "injection_suspected" }),
+    stopped("s-lead", "Lead task", 7, { stop_reason: "lead_stopped" }),
+    stopped("s-own", "Own sentence task", 8, { stop_reason: "budget", reason: "The service says this itself." }),
+    stopped("s-new", "Unknown task", 9, { stop_reason: "something_new" }),
+    card("stopped_cancelled", "s-cancelled", "implement", "Cancelled task", "claude", "Sonnet 5.5", "medium", "cancelled", 10, {}),
+  ];
+}
+
 /** `crew-could-not-start`: two implement tasks whose Codex workers were refused at their start, beside one task that really waits. */
 function couldNotStart(): Row[] {
   const refused = "Crew workers on Codex are not available yet.";
@@ -175,6 +193,7 @@ export function boardMock(scenario: string, method: string, path: string, query:
     : scenario === "crew-board-many" ? many()
     : scenario === "crew-board-working" ? workingBoard()
     : scenario === "crew-board-needs-kinds" ? needsKinds()
+    : scenario === "crew-board-stopped-reasons" ? stoppedReasons()
     : scenario === "crew-could-not-start-disk" ? couldNotStartDisk()
     : scenario.startsWith("crew-could-not-start") ? couldNotStart()
     : scenario.startsWith("crew-could-not-stop") ? couldNotStop()
