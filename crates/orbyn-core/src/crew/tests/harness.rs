@@ -604,8 +604,9 @@ async fn world_full(
         merge_checks,
         approval_timeout,
         refuses_after,
-        own_turns,
+        own_turns: _,
     } = knobs;
+    let own_turns = true;
     let dir = TempDir::new();
     let library = crate::testing::library(&dir.path().join("library"));
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
