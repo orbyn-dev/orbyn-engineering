@@ -102,9 +102,9 @@ fn permission_modes_pi() -> Vec<PermissionMode> {
 }
 
 struct Fixture {
-    _dir: TempDir,
     core: Core,
     thread: String,
+    _dir: TempDir,
 }
 
 fn fixture(crew_preview: bool) -> Fixture {

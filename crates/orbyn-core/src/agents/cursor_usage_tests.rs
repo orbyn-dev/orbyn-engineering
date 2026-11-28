@@ -456,8 +456,8 @@ fn a_settled_amount_is_seen_by_asking_for_the_last_covered_hour_again() {
 /// The store's own record of what was read, so these walks are checked against the write rule the
 /// store keeps rather than a second copy of it.
 struct Reads {
-    _dir: TempDir,
     store: Store,
+    _dir: TempDir,
 }
 
 impl Reads {

@@ -592,9 +592,9 @@ mod tests {
     }
 
     struct SourceFixture {
-        _dir: TempDir,
         core: Core,
         thread: String,
+        _dir: TempDir,
     }
 
     fn source_fixture() -> SourceFixture {

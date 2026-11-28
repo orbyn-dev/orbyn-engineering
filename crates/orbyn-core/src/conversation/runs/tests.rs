@@ -142,9 +142,9 @@ impl EngineDriver for ScriptDriver {
 }
 
 struct Fixture {
-    _dir: TempDir,
     core: Core,
     thread: String,
+    _dir: TempDir,
 }
 
 async fn fixture(script: Script) -> Fixture {

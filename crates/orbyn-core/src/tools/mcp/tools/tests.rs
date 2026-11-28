@@ -740,11 +740,11 @@ impl IssueSource for FakeIssues {
 /// A real `Core` with one git project whose origin names the forge's scope, a fake reader and
 /// the caller's MCP token. `connected` false leaves the project with no reader at all.
 struct IssueWorld {
-    _dir: TempDir,
     core: Arc<Core>,
     token: String,
     thread: String,
     reader: Arc<FakeIssues>,
+    _dir: TempDir,
 }
 
 async fn issue_world(connected: bool) -> IssueWorld {
@@ -2987,12 +2987,12 @@ fn a_crew_worker_cannot_use_the_pull_write_or_ci_tools() {
 /// A real Core with one git project, the caller's MCP token, and the device service the test
 /// asked for: the fake platform tools, or the same service with no platform tools at all.
 struct DeviceWorld {
-    _dir: TempDir,
     core: Arc<Core>,
     token: String,
     thread: String,
     binding: McpBinding,
     fake: Fake,
+    _dir: TempDir,
 }
 
 impl DeviceWorld {
