@@ -70,14 +70,14 @@ const allThreads = () => state.pulls.flatMap((entry) => entry.threads ?? []);
 const issues = () => state.issues ?? [];
 const issue = (number) => issues().find((entry) => entry.number === Number(number)) ?? fail("GraphQL: Could not resolve to an Issue with the number of " + number + ". (repository.issue)");
 /** The fields `gh issue list` and `gh issue view --json` know, as this fixture holds them. */
-const ISSUE_FIELDS = ["number", "title", "url", "author", "state", "stateReason", "createdAt", "updatedAt", "closedAt", "assignees", "labels", "comments", "body", "closedByPullRequestsReferences"];
+const ISSUE_FIELDS = ["number", "title", "url", "author", "state", "stateReason", "createdAt", "updatedAt", "closedAt", "assignees", "labels", "comments", "body", "closedByPullRequestsReferences", "reactionGroups"];
 /** One issue as gh prints it: only the fields the call asked for. A name gh does not know fails the call, as real gh does. */
 const issueView = (entry, requested) => {
   const fields = requested.length > 0 ? requested : ISSUE_FIELDS;
   const unknown = fields.find((name) => !ISSUE_FIELDS.includes(name));
   if (unknown) fail("Unknown JSON field: " + unknown);
   const out = {};
-  const list = ["comments", "assignees", "labels", "closedByPullRequestsReferences"];
+  const list = ["comments", "assignees", "labels", "closedByPullRequestsReferences", "reactionGroups"];
   for (const name of fields) out[name] = entry[name] === undefined ? (list.includes(name) ? [] : null) : entry[name];
   return out;
 };
@@ -216,6 +216,19 @@ function apiCall() {
       }
       return out({ data: { viewer: { login: state.viewer ?? "me" }, repository } });
     }
+    // The Issues client's own reaction queries: the issue's node id, then one add or remove of a reaction on it. The
+    // fixture keeps `reactionGroups` as gh prints them (content and the count of people), which the next view reads.
+    if (query.includes("OrbynIssueNode")) return out({ data: { repository: { issue: { id: `I_${issue(field("number")).number}` } } } });
+    if (query.includes("OrbynAddReaction") || query.includes("OrbynRemoveReaction")) {
+      const entry = issue(String(field("subject")).replace("I_", ""));
+      const content = field("content");
+      const groups = (entry.reactionGroups ?? []).filter((group) => group.content !== content);
+      const before = (entry.reactionGroups ?? []).find((group) => group.content === content)?.users.totalCount ?? 0;
+      const count = Math.max(0, before + (query.includes("OrbynAddReaction") ? 1 : -1));
+      entry.reactionGroups = count > 0 ? [...groups, { content, users: { totalCount: count } }] : groups;
+      save();
+      return out({ data: { [query.includes("OrbynAddReaction") ? "addReaction" : "removeReaction"]: { reaction: { content } } } });
+    }
     if (query.includes("reviewThreads")) return out(threads(field("number")));
     const thread = allThreads().find((entry) => entry.id === field("id"));
     if (thread) {
@@ -232,6 +245,35 @@ function apiCall() {
   const named = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(path)?.[1] ?? "";
   const [namedRoute] = named.split("?");
   if (namedRoute === "assignees") return out(state.people.map((login) => ({ login })));
+  // A create: one REST POST of the person's text as a JSON body. The new issue is stored as `gh issue view` reads it back and
+  // answered with the REST shape the service parses.
+  if (namedRoute === "issues" && method === "POST") {
+    const body = JSON.parse(readFileSync(0, "utf8"));
+    const number = Math.max(0, ...issues().map((entry) => entry.number)) + 1;
+    const now = new Date().toISOString();
+    const entry = {
+      number, title: body.title, url: `https://github.com/o/r/issues/${number}`, author: { login: state.viewer ?? "me" }, state: "OPEN", stateReason: "",
+      createdAt: now, updatedAt: now, closedAt: "", assignees: (body.assignees ?? []).map((login) => ({ login })),
+      labels: (body.labels ?? []).map((name) => ({ name })), comments: [], body: body.body ?? "",
+    };
+    state.issues = [...issues(), entry];
+    state.creates = [...(state.creates ?? []), body];
+    save();
+    return out({
+      number, html_url: entry.url, title: entry.title, body: entry.body, state: "open", user: { login: state.viewer ?? "me" },
+      created_at: now, updated_at: now, closed_at: null, assignees: entry.assignees, labels: entry.labels, comments: 0,
+    });
+  }
+  // The repository's issue templates are files: a listing of `.github/ISSUE_TEMPLATE` and one base64 body per file. A
+  // fixture with no `templates` has no such folder, which gh answers with its 404.
+  if (namedRoute.startsWith("contents/.github/ISSUE_TEMPLATE")) {
+    const templates = state.templates;
+    if (!Array.isArray(templates)) return fail("gh: Not Found (HTTP 404)");
+    const file = decodeURIComponent(namedRoute.slice("contents/.github/ISSUE_TEMPLATE".length).replace(/^\//, ""));
+    if (file === "") return out(templates.map((one) => ({ name: one.name, path: `.github/ISSUE_TEMPLATE/${one.name}`, type: "file" })));
+    const one = templates.find((entry) => entry.name === file) ?? fail("gh: Not Found (HTTP 404)");
+    return out({ name: one.name, path: `.github/ISSUE_TEMPLATE/${one.name}`, type: "file", encoding: "base64", content: Buffer.from(one.content).toString("base64") });
+  }
   if ((match = /^issues\/(\d+)$/.exec(namedRoute)) && method === "PATCH") {
     const entry = issue(match[1]);
     const patch = JSON.parse(readFileSync(0, "utf8"));
