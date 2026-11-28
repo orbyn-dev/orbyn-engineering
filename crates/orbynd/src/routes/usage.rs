@@ -47,6 +47,9 @@ async fn usage(
     }
     let settings = state.core.store.settings()?;
     let days = period(&query)?;
+    // Cursor bills to the account: bring its history up to date when the person saved a key. A
+    // failure leaves the report as the store holds it.
+    let _ = state.core.refresh_cursor_usage(days).await;
     Ok(Json(
         state
             .core
@@ -64,6 +67,9 @@ async fn refresh_usage(
     state.core.usage.forget();
     let settings = state.core.store.settings()?;
     let days = period(&query)?;
+    // Cursor bills to the account: bring its history up to date when the person saved a key. A
+    // failure leaves the report as the store holds it.
+    let _ = state.core.refresh_cursor_usage(days).await;
     Ok(Json(
         state
             .core

@@ -658,3 +658,158 @@ fn a_clock_that_moves_between_reads_still_walks_back_to_the_period_start() {
         "the walk reaches the period's start in {steps} reads, not only the newest window"
     );
 }
+
+const API_KEY: &str = "cursor-API-KEY-never-in-an-answer";
+const DASHBOARD_TOKEN: &str = "dashboard-ACCESS-token-456";
+
+fn exchange_server(
+    events: Vec<Value>,
+    exchange: impl Fn() -> Reply + Send + Sync + 'static,
+) -> impl std::future::Future<Output = Server> {
+    Server::start(move |request| {
+        if request.path().ends_with("/auth/exchange_user_api_key") {
+            return exchange();
+        }
+        if let Some(reply) = membership_reply(request) {
+            return reply;
+        }
+        let body = page_body(request);
+        if body.get("teamId").is_some() {
+            return page_reply(&[], 0);
+        }
+        page_reply(&events, events.len() as u64)
+    })
+}
+
+fn open_store() -> (TempDir, Store) {
+    let dir = TempDir::new();
+    let store = Store::open(&dir.path().join("orbyn.db"), "epoch-a").unwrap();
+    (dir, store)
+}
+
+/// The key is traded once for the token, only the token reaches the dashboard, the window is kept
+/// with its time, and the next refresh inside a minute asks Cursor for nothing.
+#[tokio::test]
+async fn a_refresh_trades_the_key_once_and_a_fresh_window_asks_for_nothing() {
+    let server = exchange_server(vec![event(5)], || {
+        Reply::json(&json!({ "accessToken": DASHBOARD_TOKEN }))
+    })
+    .await;
+    let (_dir, store) = open_store();
+    let now = END;
+    let period_start = SINCE;
+
+    let first =
+        refresh_billed_history(&store, API_KEY, period_start, now, Some(&server.base)).await;
+    assert_eq!(first, None);
+    let read = store
+        .account_read("cursor")
+        .unwrap()
+        .expect("the window is kept");
+    assert_eq!(
+        (read.since_ms, read.until_ms, read.fetched_at_ms),
+        (SINCE, END, END)
+    );
+    assert_eq!(store.billed_event_count("cursor").unwrap(), 1);
+
+    let seen = server.seen();
+    let exchange: Vec<_> = seen
+        .iter()
+        .filter(|request| request.path().ends_with("/auth/exchange_user_api_key"))
+        .collect();
+    assert_eq!(exchange.len(), 1, "one exchange for the whole refresh");
+    assert_eq!(
+        exchange[0].header("authorization"),
+        Some(format!("Bearer {API_KEY}").as_str())
+    );
+    for request in seen
+        .iter()
+        .filter(|request| !request.path().ends_with("/auth/exchange_user_api_key"))
+    {
+        assert_eq!(
+            request.header("authorization"),
+            Some(format!("Bearer {DASHBOARD_TOKEN}").as_str()),
+            "the dashboard sees the access token, never the key: {}",
+            request.path()
+        );
+    }
+
+    let before = server.seen().len();
+    let second = refresh_billed_history(
+        &store,
+        API_KEY,
+        period_start,
+        now + 1_000,
+        Some(&server.base),
+    )
+    .await;
+    assert_eq!(second, None);
+    assert_eq!(
+        server.seen().len(),
+        before,
+        "a window read a second ago answers the period"
+    );
+}
+
+/// A long period is read one span at a time, newest first, until the stored window reaches its start.
+#[tokio::test]
+async fn a_long_period_is_read_in_spans_back_to_its_start() {
+    let server = exchange_server(Vec::new(), || {
+        Reply::json(&json!({ "accessToken": DASHBOARD_TOKEN }))
+    })
+    .await;
+    let (_dir, store) = open_store();
+    let now = SINCE + 40 * 86_400_000;
+    let period_start = SINCE;
+
+    let error =
+        refresh_billed_history(&store, API_KEY, period_start, now, Some(&server.base)).await;
+    assert_eq!(error, None);
+    let read = store.account_read("cursor").unwrap().unwrap();
+    assert_eq!((read.since_ms, read.until_ms), (period_start, now));
+}
+
+/// A key Cursor refuses is the sign-in sentence, nothing is stored, and neither the key nor the
+/// answer's own words reach the caller.
+#[tokio::test]
+async fn a_refused_key_is_one_plain_sentence_and_stores_nothing() {
+    let server = exchange_server(Vec::new(), || {
+        Reply::raw(401, ANSWER_SECRET.as_bytes().to_vec())
+    })
+    .await;
+    let (_dir, store) = open_store();
+
+    let error = refresh_billed_history(&store, API_KEY, SINCE, END, Some(&server.base))
+        .await
+        .expect("a refused key is reported");
+    assert_eq!(error, SIGN_IN);
+    assert!(!error.contains(API_KEY) && !error.contains(ANSWER_SECRET));
+    assert!(store.account_read("cursor").unwrap().is_none());
+    assert_eq!(store.billed_event_count("cursor").unwrap(), 0);
+}
+
+/// An exchange that answers no token is the generic sentence; the dashboard is never asked.
+#[tokio::test]
+async fn an_exchange_without_a_token_asks_the_dashboard_nothing() {
+    let server = exchange_server(Vec::new(), || Reply::json(&json!({ "accessToken": "" }))).await;
+    let (_dir, store) = open_store();
+
+    let error = refresh_billed_history(&store, API_KEY, SINCE, END, Some(&server.base)).await;
+    assert_eq!(error.as_deref(), Some(GENERIC));
+    assert_eq!(server.seen().len(), 1, "only the exchange was asked");
+}
+
+/// The key is never sent over plain http to a host that is not this machine.
+#[tokio::test]
+async fn a_key_never_goes_over_plain_http_to_another_host() {
+    let (_dir, store) = open_store();
+    let error = refresh_billed_history(
+        &store,
+        API_KEY,
+        SINCE,
+        END,
+        Some("http://cursor.example.test"),
+    )
+    .await;
+    assert_eq!(error.as_deref(), Some(GENERIC));
+}
