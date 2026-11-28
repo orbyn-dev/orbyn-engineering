@@ -5,9 +5,10 @@
 //!
 //! KC3: the Needs you column reads the one needs-you field, not the task's run state. A card sits there when the field names it
 //! (a task that waits on a person, a merge that waits, a trip-wire stop), with the field's kind and reason. A task whose
-//! dismissible wait was dismissed on this device keeps its card, because its run state is still `needs_person` and the board never
-//! hides a task that still cannot run: it has no field kind and no reason, so it draws no sentence, and the Inbox and dashboard
-//! (which read only the field) do not list it. The board reads the same field they do, not necessarily the same count. A card's
+//! dismissible wait was dismissed on this device leaves the Needs you column like it leaves the Inbox and the dashboard: the field no
+//! longer names it, and the board follows the field (M23). Its run state is still `needs_person`, so the card moves to Stopped ·
+//! Cancelled with no field kind and no sentence, and stays there, still cancellable, until the person opens it. The board reads the
+//! same field the Inbox and the dashboard do, not necessarily the same count. A card's
 //! Working line comes from the one `working` function (`crew/working.rs`), never from a copy of its truth table.
 
 use std::collections::BTreeMap;
@@ -259,19 +260,20 @@ impl Core {
                     continue;
                 }
             }
-            // The field decides the column when it names the card; otherwise the task's run state does. A task whose dismissible
-            // wait was dismissed still reads needs_person and stays in Needs you, with no field kind and no sentence.
-            let at = if card.needs_you.is_some() {
-                COLUMNS
-                    .iter()
-                    .position(|c| *c == Column::NeedsYou)
-                    .unwrap_or(4)
+            // The field decides the Needs you column, and only the field: a task whose dismissible wait was dismissed still reads
+            // needs_person but the field no longer names it, so its card sits in Stopped · Cancelled with no field kind and no
+            // sentence, as the Inbox and the dashboard no longer list it.
+            let column = if card.needs_you.is_some() {
+                Column::NeedsYou
+            } else if card.state == "needs_person" {
+                Column::StoppedCancelled
             } else {
-                COLUMNS
-                    .iter()
-                    .position(|c| *c == column_of(&card.state))
-                    .unwrap_or(2)
+                column_of(&card.state)
             };
+            let at = COLUMNS
+                .iter()
+                .position(|c| *c == column)
+                .unwrap_or(2);
             grouped[at].push((urgent, card));
         }
 
