@@ -596,7 +596,7 @@ async fn the_needs_you_column_is_the_one_field_and_a_live_card_is_working() {
 }
 /// KC3 F1, ruled 29 Nov: the board follows the one field. A dismissed could-not-start wait leaves the Needs you column like it
 /// leaves the Inbox and the dashboard; the task still reads `needs_person`, so its card sits in Stopped · Cancelled with no field
-/// kind and no sentence, and the column counts agree with the Inbox's.
+/// kind and the task's own refusal sentence, and the column counts agree with the Inbox's.
 #[tokio::test]
 async fn a_dismissed_could_not_start_card_leaves_needs_you_with_the_field() {
     let w = crew(arc(|_, _| Turn::Silent)).await;
@@ -627,7 +627,7 @@ async fn a_dismissed_could_not_start_card_leaves_needs_you_with_the_field() {
             .all(|item| item.id != id)
     );
 
-    // And the board follows: no card in Needs you, the card is in Stopped · Cancelled with no field kind and no sentence.
+    // And the board follows: no card in Needs you, the card is in Stopped · Cancelled with no field kind and the refusal sentence.
     let view = board(&w, &crew_id);
     assert!(
         column(&view, Column::NeedsYou)
@@ -640,7 +640,10 @@ async fn a_dismissed_could_not_start_card_leaves_needs_you_with_the_field() {
     assert_eq!(card.state, "needs_person");
     assert!(card.could_not_start);
     assert_eq!(card.needs_you, None);
-    assert_eq!(card.reason, None);
+    assert!(
+        card.reason.as_ref().is_some_and(|r| !r.is_empty()),
+        "the card still says why it never ran"
+    );
 }
 
 /// KC3 F2: a could-not-start card carries the task's own scrubbed refusal, not only the kind's fixed words, because the one

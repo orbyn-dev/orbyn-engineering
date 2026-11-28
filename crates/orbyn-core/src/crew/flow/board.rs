@@ -7,7 +7,7 @@
 //! (a task that waits on a person, a merge that waits, a trip-wire stop), with the field's kind and reason. A task whose
 //! dismissible wait was dismissed on this device leaves the Needs you column like it leaves the Inbox and the dashboard: the field no
 //! longer names it, and the board follows the field (M23). Its run state is still `needs_person`, so the card moves to Stopped ·
-//! Cancelled with no field kind and no sentence, and stays there, still cancellable, until the person opens it. The board reads the
+//! Cancelled with no field kind and the task's own refusal sentence, and stays there, still cancellable, until the person opens it. The board reads the
 //! same field the Inbox and the dashboard do, not necessarily the same count. A card's
 //! Working line comes from the one `working` function (`crew/working.rs`), never from a copy of its truth table.
 
@@ -109,8 +109,8 @@ impl Core {
     /// One card, and whether it is urgent in the Needs you column. `wait` is the one needs-you field's item for this task,
     /// when the field names it: the column, the kind and the reason then come from that field, never from a second rule. The
     /// reason is the field's own line (a task's scrubbed result, or the core's fixed words for a merge or a stop). A card the
-    /// field does not name, because its dismissible wait was dismissed here, has no kind and no reason: its run state puts it in
-    /// Needs you and it draws no sentence.
+    /// field does not name, because its dismissible wait was dismissed here, has no kind but keeps the task's own refusal sentence:
+    /// it sits in Stopped · Cancelled and says why it never ran.
     fn board_card(
         &self,
         facts: &Facts,
@@ -118,7 +118,15 @@ impl Core {
         wait: Option<&wire::NeedsYouItem>,
     ) -> Result<(bool, wire::FlowCard)> {
         let task = &facts.task;
-        let reason = wait.and_then(|item| item.reason.clone());
+        // A card the field names carries the field's reason. A could-not-start task whose wait was dismissed is named by no item,
+        // but its refusal sentence is still the task's own latest result, so the Stopped card can say why it never ran.
+        let reason = match wait {
+            Some(item) => item.reason.clone(),
+            None if task.state == "needs_person" && facts.could_not_start() => {
+                self.needs_you_reason(facts, scrub)?.0
+            }
+            None => None,
+        };
         let overdue = facts.record.as_ref().is_some_and(|r| {
             r.review_state == "waiting"
                 && r.due_unix.is_some_and(|due| due < crate::util::unix_now())
@@ -261,8 +269,8 @@ impl Core {
                 }
             }
             // The field decides the Needs you column, and only the field: a task whose dismissible wait was dismissed still reads
-            // needs_person but the field no longer names it, so its card sits in Stopped · Cancelled with no field kind and no
-            // sentence, as the Inbox and the dashboard no longer list it.
+            // needs_person but the field no longer names it, so its card sits in Stopped · Cancelled with no field kind and the
+            // refusal sentence, as the Inbox and the dashboard no longer list it.
             let column = if card.needs_you.is_some() {
                 Column::NeedsYou
             } else if card.state == "needs_person" {
