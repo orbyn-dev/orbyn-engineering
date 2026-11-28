@@ -83,7 +83,27 @@ export function escape(selector: string) {
   // A genuine range crossing the backslash to an escaped "]" still matches one.
   // ok: orbyn-js-regex-escape-skips-backslash
   const x = selector.replace(/[A-\]]/g, '\\$&');
-  return [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x];
+  // A hyphen after a completed range is a literal: these classes match no backslash, so each is a finding.
+  // ruleid: orbyn-js-regex-escape-skips-backslash
+  const y1 = selector.replace(/[A-Z-a.]/g, '\\$&');
+  // ruleid: orbyn-js-regex-escape-skips-backslash
+  const y2 = selector.replace(/[A-Z-a-z]/g, '\\$&');
+  // ruleid: orbyn-js-regex-escape-skips-backslash
+  const y3 = selector.replace(/[A-Z-a-c]/g, "\\$&");
+  // ruleid: orbyn-js-regex-escape-skips-backslash
+  const y4 = selector.replace(/[A-Z---a]/g, '\\$&');
+  // ruleid: orbyn-js-regex-escape-skips-backslash
+  const y5 = selector.replace(/[\w-a.]/g, '\\$&');
+  // These match a backslash through a range, so prefixing one escapes it: no finding.
+  // ok: orbyn-js-regex-escape-skips-backslash
+  const z1 = selector.replace(/[-A-z]/g, '\\$&');
+  // ok: orbyn-js-regex-escape-skips-backslash
+  const z2 = selector.replace(/[A-Z-.-^]/g, '\\$&');
+  // ok: orbyn-js-regex-escape-skips-backslash
+  const z3 = selector.replace(/[A-Z--a]/g, '\\$&');
+  // ok: orbyn-js-regex-escape-skips-backslash
+  const z4 = selector.replace(/[\S]/g, '\\$&');
+  return [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y1, y2, y3, y4, y5, z1, z2, z3, z4];
 }
 
 export function names(name: string, text: string) {
