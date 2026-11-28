@@ -221,6 +221,12 @@
 .iss-new-select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .iss-new-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: var(--control-h); }
 .iss-new-chosen .iss-pick-form { flex-basis: 100%; }
+.iss-new-note { margin: 0; font-size: var(--text-meta); }
+.iss-new-ask { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--text-meta); }
+.iss-new-ask > span { flex: 1; min-width: 180px; color: var(--color-textSoft); }
+.iss-new-opt { display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow: hidden; }
+.iss-new-opt > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iss-new-opt > .iss-quiet { font-size: var(--text-meta); }
 .iss-new-error { margin: 0; color: var(--color-danger); font-size: var(--text-meta); }
 
 /* The reaction bar under the description (issue-write-reactions): the counts as text, then the one control that adds another. */
