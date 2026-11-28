@@ -8,6 +8,7 @@ import { MapView } from "../../map/MapView";
 import { CrewTabs } from "../../flow/live/CrewTabs";
 import { FlowView } from "../../flow/live/FlowView";
 import { NeedsYouInbox } from "../../needsyou/NeedsYouInbox";
+import { ReviewTab } from "../review/ReviewTab";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { BackgroundTab } from "./Background";
 import { FirstRunBanner } from "./FirstRunBanner";
@@ -15,7 +16,7 @@ import { Chip } from "./parts";
 import { TrustTab } from "./Trust";
 import { useCrewPreview } from "./useCrew";
 
-const LABEL: Record<CrewTab, string> = { approvals: "Approvals", trust: "Trust", background: "Background", inbox: "Inbox", flow: "Flow", board: "Board", map: "Map", lanes: "Lanes" };
+const LABEL: Record<CrewTab, string> = { approvals: "Approvals", trust: "Trust", background: "Background", inbox: "Inbox", review: "Review", flow: "Flow", board: "Board", map: "Map", lanes: "Lanes" };
 export const CREW_TABS: { id: CrewTab; label: string }[] = TABS.map((id) => ({ id, label: LABEL[id] }));
 
 /**
@@ -49,7 +50,7 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
       <FirstRunBanner />
       <CrewTabs tabs={CREW_TABS} active={tab} onSelect={select} base={id} />
       <div className="ap-panel" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
-        {tab === "approvals" ? <ApprovalsTab /> : tab === "trust" ? <TrustTab /> : tab === "inbox" ? <NeedsYouInbox /> : tab === "flow" ? <FlowView key={locatedTask ?? "list"} task={locatedTask} /> : tab === "board" ? <BoardView /> : tab === "map" ? <MapView /> : tab === "lanes" ? <LanesView /> : <BackgroundTab />}
+        {tab === "approvals" ? <ApprovalsTab /> : tab === "trust" ? <TrustTab /> : tab === "inbox" ? <NeedsYouInbox /> : tab === "review" ? <ReviewTab /> : tab === "flow" ? <FlowView key={locatedTask ?? "list"} task={locatedTask} /> : tab === "board" ? <BoardView /> : tab === "map" ? <MapView /> : tab === "lanes" ? <LanesView /> : <BackgroundTab />}
       </div>
     </div>
   );

@@ -47,7 +47,7 @@ export function ReviewQueue({
   onLooksGood,
 }: {
   data: QueueData;
-  onOpen(entry: QueueEntry, dialog?: OpenDialog): void;
+  onOpen?(entry: QueueEntry, dialog?: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
 }) {
   const [filter, setFilter] = useState<QueueFilter>("to-review");

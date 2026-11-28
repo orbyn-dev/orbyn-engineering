@@ -42,6 +42,25 @@ const reviewItem = (): AutopilotReviewItem => ({
   needs_person: "Main broke after this merge and the cause is not certain.",
 });
 
+/** `crew-review-queue`: a High merge with its proof inside its window, and an overdue Medium one whose record holds no proof. */
+const reviewQueueItems = (): AutopilotReviewItem[] => [
+  {
+    ...reviewItem(),
+    task_id: "task-keys",
+    candidate: "crew/keys-rotate",
+    watch: "green",
+    needs_person: null,
+    due_unix: NOW + 3 * 3600,
+    proof: {
+      task_checks: [{ check: "tests", outcome: "passed" }, { check: "types", outcome: "passed" }, { check: "lint", outcome: "failed" }],
+      reviewers: [{ lane: "correctness", engine: "claude" }, { lane: "security", engine: "codex" }, { lane: "tests", engine: "codex" }],
+      findings: { confirmed: 1, unconfirmed: 0, fixed: 2 },
+    },
+    not_verified: ["test coverage of the touched code", "the login route under load"],
+  },
+  { ...reviewItem(), task_id: "task-docs", risk: "medium", candidate: "crew/docs-login", watch: "green", needs_person: null, overdue: true, due_unix: NOW - 3600 },
+];
+
 const crew = (): BackgroundCrew => ({
   id: "bg-ci",
   project_id: "p-1",
@@ -234,7 +253,9 @@ export function createNeedsYouMock() {
     }
     const empty = scenario === "crew-empty" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting";
     if (path === "/api/crew/autopilot/review") {
-      const body: AutopilotReviewQueue = { items: empty ? [] : [reviewItem()], total: empty ? 0 : 1, next_offset: null, now_unix: NOW };
+      const many = scenario === "crew-review-queue";
+      const list = many ? reviewQueueItems() : empty ? [] : [reviewItem()];
+      const body: AutopilotReviewQueue = { items: list, total: list.length, next_offset: null, now_unix: NOW };
       return { status: 200, body };
     }
     if (path === "/api/crew/background") {
