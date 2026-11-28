@@ -80,13 +80,14 @@ describe("the delete's Undo toast", () => {
   });
 
   it("says the delete is final when the service no longer takes it back", async () => {
-    answers.write = () => ({ status: 404, body: { code: "not_found", message: "That delete is final now." } });
+    answers.write = () => ({ status: 404, body: { code: "not_found", message: "lesson not found" } });
     showLessonUndo({ id: "les-1", until: Date.now() + 10_000, seconds: 10 });
     const user = userEvent.setup();
     render(<LiveLessons view="list" />);
     const toast = await screen.findByRole("status", { name: toastName });
     await user.click(within(toast).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(useUi.getState().toasts.map((one) => one.text)).toContain("That delete is final now."));
+    expect(useUi.getState().toasts.map((one) => one.text)).not.toContain("lesson not found");
     expect(useLessonUndo.getState().pending).toBeNull();
   });
 

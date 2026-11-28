@@ -33,7 +33,8 @@ export function LessonUndoToast({ onUndone }: { onUndone?: () => void }) {
       const one = toFailure(error);
       // Only the service saying the delete is final closes the window; a lost connection or a 5xx leaves Undo to try again.
       if (one.status === 404) clearLessonUndo(pending.id);
-      useUi.getState().pushToast(one.message);
+      // The service's own 404 is the error type's ("lesson not found"): the toast says what it means for the person.
+      useUi.getState().pushToast(one.status === 404 ? "That delete is final now." : one.message);
     } finally {
       setBusy(false);
     }
