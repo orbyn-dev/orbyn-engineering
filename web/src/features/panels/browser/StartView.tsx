@@ -68,7 +68,7 @@ export function StartView({
           ))}
         </ul>
       ) : null}
-      {list.length > 0 ? <p className="muted">Listed when this tab opened. Open a new tab to look again.</p> : null}
+      {list.length > 0 ? <p>Listed when this tab opened. Open a new tab to look again.</p> : null}
       {recent.length > 0 ? (
         <ul aria-label="Recent pages">
           {recent.map((url) => (
