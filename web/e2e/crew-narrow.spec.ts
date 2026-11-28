@@ -166,3 +166,45 @@ test(`the report's two columns stack at ${NARROW}px and sit side by side at ${WI
     expect(body.children[1]!.left, "the second column sits beside the first").toBeGreaterThan(body.children[0]!.right - 1);
   }
 });
+
+/** #1667: the escape detail's two columns, and each Timeline row's time against its text, as the browser painted them. */
+async function escapeDetailBoxes(page: Page) {
+  return page.evaluate(() => {
+    const box = (node: Element | null) => {
+      if (!node) throw new Error("missing node");
+      const rect = node.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width };
+    };
+    const body = document.querySelector(".cx-t14two");
+    const doc = document.documentElement;
+    const row = document.querySelector(".cx-t14tl > div:not(.cx-h)");
+    return {
+      sideways: doc.scrollWidth - doc.clientWidth,
+      timeline: box(document.querySelector(".cx-t14tl")),
+      column: box(document.querySelector(".cx-t14col")),
+      body: box(body),
+      time: box(row?.querySelector(".cx-t") ?? null),
+      text: box(row?.lastElementChild ?? null),
+      page: box(document.querySelector(".cx-t14pg")),
+    };
+  });
+}
+
+test(`the escape detail stacks into one column, boxes first, at ${NARROW}px and sits in two at ${WIDE}px`, async ({ page }) => {
+  await page.setViewportSize({ width: NARROW, height: 900 });
+  await openCrew(page, "#/settings/crew/escapes/detail?id=esc-returnto&repo=p-app", "crew-escapes");
+  await expect(page.locator(".cx-t14two")).toBeVisible();
+  const narrow = await escapeDetailBoxes(page);
+  expectNoSidewaysScroll(narrow);
+  expect(Math.round(narrow.timeline.left), "one column").toBe(Math.round(narrow.column.left));
+  expect(narrow.timeline.top, "the boxes come before the Timeline").toBeGreaterThanOrEqual(narrow.column.bottom - 1);
+  expect(narrow.timeline.right, "the Timeline stays in the page").toBeLessThanOrEqual(narrow.page.right + 1);
+  expect(narrow.time.bottom, "the time sits on a line above the text").toBeLessThanOrEqual(narrow.text.top + 1);
+  expect(narrow.text.width, "the text is not squeezed to a character").toBeGreaterThan(150);
+
+  await page.setViewportSize({ width: WIDE, height: 900 });
+  await expect(page.locator(".cx-t14two")).toBeVisible();
+  const wide = await escapeDetailBoxes(page);
+  expect(wide.column.left, "the boxes sit beside the Timeline").toBeGreaterThan(wide.timeline.right - 1);
+  expect(wide.time.left, "the time sits in front of the text").toBeLessThan(wide.text.left);
+});

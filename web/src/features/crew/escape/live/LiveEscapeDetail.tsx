@@ -14,6 +14,7 @@ import { Planned } from "../../capacity/Planned";
 import { againstOf, checkStateLabel, eventMoment, gapLabel, gapText, nameOf, refusalOf, sourceLabel, stateLabel, WHY } from "./model";
 import { escapeApi } from "./api";
 import { CheckCard, CheckChip, Commit, short, type CheckAct } from "./check";
+import "./escape-live.css";
 import { StateChip } from "./parts";
 import { ProposeAction, type Proposal } from "./propose";
 import { useEscapeDetail, useEscapeLog } from "./useEscapes";
@@ -404,7 +405,7 @@ function NamedEscape({ id }: { id: string }) {
           <Ic n="right" sm />
           <b>{nameOf(escape)}</b>
         </div>
-        <div className="cx-t14pg">
+        <div className="cx-t14pg cx-esc-detail">
           <div className="cx-t10hd">
             <b>{nameOf(escape)}</b>
             <StateChip row={escape} />

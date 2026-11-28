@@ -1,0 +1,20 @@
+/* The escape detail below its narrow breakpoint (Crew Designs v149, frames escape-detail-narrow and escape-detail-tooling-narrow):
+   below 640 px of the page's own width (.cx-t14pg is the container, so the 322 px column Settings gives the page counts) the two
+   columns become one, the boxes come before the Timeline, and each Timeline row keeps its time on a line above the icon and text. */
+@container (max-width: 640px) {
+  .cx-esc-detail .cx-t14two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cx-esc-detail .cx-t14two > .cx-t14col {
+    order: -1;
+  }
+
+  .cx-esc-detail .cx-t14tl > div:not(.cx-h) {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+
+  .cx-esc-detail .cx-t14tl > div:not(.cx-h) > .cx-t {
+    grid-column: 1 / -1;
+  }
+}
