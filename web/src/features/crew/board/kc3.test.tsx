@@ -80,7 +80,7 @@ describe("the Taskboard's KC3 words", () => {
 
   it("says nothing waits for you in an open Needs you column with no card", async () => {
     await open("crew-board-working");
-    const line = "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.";
+    const line = "Nothing waits for you. The Inbox and the Review queue say the same.";
     expect(within(column(/^Needs you/)).getByText(line)).toBeVisible();
     expect(document.querySelectorAll(".bd-empty")).toHaveLength(1);
   });
