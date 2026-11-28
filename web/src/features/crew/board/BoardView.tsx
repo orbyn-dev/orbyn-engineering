@@ -163,7 +163,7 @@ function CrewBoard({ crew }: { crew: string }) {
                       ))}
                     </ul>
                     {spec.id === "needs_you" && count === 0 ? (
-                      <div className="bd-empty">Nothing waits for you. The Inbox and the Review queue say the same.</div>
+                      <div className="bd-empty">Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.</div>
                     ) : null}
                     {nextOf(spec.id) !== null ? (
                       <Button small busy={busy[spec.id]} onClick={() => void showMore(spec.id)}>
