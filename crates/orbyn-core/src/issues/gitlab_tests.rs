@@ -2414,6 +2414,75 @@ mod templates {
     }
 
     #[tokio::test]
+    async fn one_unreadable_body_leaves_that_template_out_not_the_whole_list() {
+        let server = Server::start(|req| {
+            let path = req.path();
+            if path.ends_with("/templates/issues") {
+                return Reply::json(&entries(3));
+            }
+            if path.ends_with("/t1") {
+                return Reply::status(404);
+            }
+            Reply::json(&json!({ "content": "Body" }))
+        })
+        .await;
+        let templates = reader(&server).templates("grp/proj").await.unwrap();
+        let ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["t0", "t2"], "the unreadable t1 is left out");
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_still_fails_the_whole_read() {
+        let server = Server::start(|req| {
+            if req.path().ends_with("/templates/issues") {
+                return Reply::json(&entries(2));
+            }
+            Reply::status(403)
+        })
+        .await;
+        assert!(reader(&server).templates("grp/proj").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn one_template_is_read_with_one_request() {
+        let server = Server::start(|req| {
+            assert_eq!(
+                req.path(),
+                "/api/v4/projects/grp%2Fproj/templates/issues/bug",
+                "only that template's body is requested"
+            );
+            Reply::json(&json!({ "name": "Bug", "content": "Steps:" }))
+        })
+        .await;
+        let source = reader(&server);
+        let found = source
+            .template("grp/proj", "bug")
+            .await
+            .unwrap()
+            .expect("the named template");
+        assert_eq!(
+            (found.id.as_str(), found.name.as_str(), found.body.as_str()),
+            ("bug", "Bug", "Steps:")
+        );
+        assert_eq!(server.seen().len(), 1);
+        // A key that is not one path segment is no template, and nothing is requested for it.
+        assert!(source.template("grp/proj", "../x").await.unwrap().is_none());
+        assert_eq!(server.seen().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_template_key_is_none() {
+        let server = Server::start(|_| Reply::status(404)).await;
+        assert!(
+            reader(&server)
+                .template("grp/proj", "nope")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn a_project_with_no_templates_answers_an_empty_list() {
         let server = Server::start(|req| {
             assert!(

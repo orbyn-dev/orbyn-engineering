@@ -719,6 +719,38 @@ fn template_segment(key: &str) -> Option<String> {
     .then(|| key.to_owned())
 }
 
+impl GitLab {
+    /// One project template with its body. GitLab's project templates carry one markdown body and no labels or
+    /// description of their own.
+    async fn template_body(
+        &self,
+        project: &str,
+        key: String,
+        listed: Option<String>,
+    ) -> Result<IssueTemplate> {
+        let content = self
+            .fetch(
+                &format!("/api/v4/projects/{project}/templates/issues/{key}"),
+                &[],
+                "template",
+            )
+            .await?;
+        let value = parse(&content.body)?;
+        // The list's name when the read came from the list, else the body read's own.
+        let name = listed.unwrap_or_else(|| {
+            let own = text(&value, "name");
+            clip(if own.is_empty() { &key } else { &own }, MAX_TITLE)
+        });
+        Ok(IssueTemplate {
+            id: key,
+            name,
+            description: None,
+            body: cut(&text(&value, "content"), MAX_TEMPLATE_BODY_BYTES).to_owned(),
+            labels: Vec::new(),
+        })
+    }
+}
+
 #[async_trait]
 impl IssueSource for GitLab {
     fn can_write(&self) -> bool {
@@ -1056,6 +1088,19 @@ impl IssueSource for GitLab {
         })
     }
 
+    /// One template by its key: a single read of its body, for a create that names it, not the whole list.
+    async fn template(&self, scope: &str, id: &str) -> Result<Option<IssueTemplate>> {
+        let project = project_segment(scope)?;
+        let Some(key) = template_segment(id) else {
+            return Ok(None);
+        };
+        match self.template_body(&project, key, None).await {
+            Ok(template) => Ok(Some(template)),
+            Err(CoreError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn templates(&self, scope: &str) -> Result<Vec<IssueTemplate>> {
         let project = project_segment(scope)?;
         // One page of 100 covers the 50 kept: GitLab pages this list at 20 by default, and a project with more
@@ -1086,22 +1131,13 @@ impl IssueSource for GitLab {
                     .unwrap_or(&key),
                 MAX_TITLE,
             );
-            // GitLab's project templates carry one markdown body and no labels or description of their own.
-            let content = self
-                .fetch(
-                    &format!("/api/v4/projects/{project}/templates/issues/{}", key),
-                    &[],
-                    "template",
-                )
-                .await?;
-            let value = parse(&content.body)?;
-            templates.push(IssueTemplate {
-                id: key,
-                name,
-                description: None,
-                body: cut(&text(&value, "content"), MAX_TEMPLATE_BODY_BYTES).to_owned(),
-                labels: Vec::new(),
-            });
+            // A template whose body cannot be read is left out, not the whole list: the others still answer. A refused or
+            // rate-limited token is the same for every one of them, so that fails the read.
+            match self.template_body(&project, key, Some(name)).await {
+                Ok(template) => templates.push(template),
+                Err(CoreError::NotFound(_) | CoreError::TrackerUnavailable(_)) => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok(templates)
     }

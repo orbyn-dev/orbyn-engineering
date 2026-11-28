@@ -230,6 +230,14 @@ pub(crate) trait IssueSource: Send + Sync {
     /// The tracker's own issue templates for one scope (docs/issues.md, "Create, comment, react, templates and
     /// project binding"). The default answers none: a tracker whose API has no template source answers `[]`, never
     /// 404. `Core::issue_templates` keeps at most 50 and cuts a body to 16 KiB.
+    async fn template(&self, scope: &str, id: &str) -> Result<Option<IssueTemplate>> {
+        Ok(self
+            .templates(scope)
+            .await?
+            .into_iter()
+            .find(|template| template.id == id))
+    }
+
     async fn templates(&self, _scope: &str) -> Result<Vec<IssueTemplate>> {
         Ok(Vec::new())
     }
@@ -1154,10 +1162,8 @@ impl Core {
         // tracker's and as untrusted as any issue text (docs/issues.md, "Issue text is untrusted").
         if let Some(id) = &input.template {
             let template = self
-                .issue_templates(input.tracker, &input.scope)
+                .issue_template(input.tracker, &input.scope, id)
                 .await?
-                .into_iter()
-                .find(|template| template.id == *id)
                 .ok_or_else(|| CoreError::Invalid("Unknown issue template.".into()))?;
             if !provided_body {
                 body = template.body;
@@ -1349,6 +1355,23 @@ impl Core {
             template.body = frame::cut(&template.body, MAX_TEMPLATE_BODY_BYTES).to_owned();
         }
         Ok(templates)
+    }
+
+    /// One template of a scope by id, read as cheaply as the tracker allows (GitLab reads only that body). A body is cut
+    /// to 16 KiB as in the list.
+    pub async fn issue_template(
+        &self,
+        tracker: TrackerKind,
+        scope: &str,
+        id: &str,
+    ) -> Result<Option<IssueTemplate>> {
+        self.require_connected(tracker).await?;
+        self.check_issue_scope(tracker, scope).await?;
+        let found = self.issue_source(tracker)?.template(scope, id).await?;
+        Ok(found.map(|mut template| {
+            template.body = frame::cut(&template.body, MAX_TEMPLATE_BODY_BYTES).to_owned();
+            template
+        }))
     }
 
     /// Binds a project to the connected tracker and scope its issues come from, or unbinds it (docs/issues.md,
