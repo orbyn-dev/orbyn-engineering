@@ -9,7 +9,7 @@ export function Segmented<T extends string>({
 }: {
   label: string;
   value: T;
-  options: { value: T; label: string; disabled?: boolean }[];
+  options: { value: T; label: string; disabled?: boolean; why?: string }[];
   onChange(value: T): void;
 }) {
   const group = useRef<HTMLDivElement>(null);
@@ -38,6 +38,7 @@ export function Segmented<T extends string>({
           role="radio"
           aria-checked={option.value === value}
           disabled={option.disabled}
+          title={option.disabled ? option.why : undefined}
           tabIndex={option.value === value || (at === 0 && !options.some((entry) => entry.value === value)) ? 0 : -1}
           onClick={() => onChange(option.value)}
         >

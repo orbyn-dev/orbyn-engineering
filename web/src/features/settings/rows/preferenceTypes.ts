@@ -19,7 +19,9 @@ export interface PreferenceRow {
   /** Only where the preference response describes the whole inheritance chain. */
   inheritance?: boolean;
   /** Value and label, for a fixed choice. */
-  options?: { value: string; label: string }[];
+  options?: { value: string; label: string; /** Not selectable; `why` is its reason, as the option's tooltip. */ disabled?: boolean; why?: string }[];
+  /** The value the control shows for the stored one, for a stored value the control does not offer. */
+  shown?(stored: unknown): string;
   /** Shows a short fixed choice side by side instead of as a menu. */
   segmented?: boolean;
   parse?(value: string): unknown;

@@ -105,7 +105,7 @@ function ValueControl({ row, value, save, control }: { row: PreferenceRow; value
     {value.mixed ? <span>Mixed</span> : null}
     {row.render(value.value, (next) => { if (!value.mixed || touched.current) save(next); }, control)}
   </div>;
-  if (row.options && row.segmented && !value.mixed) return <Segmented label={row.title} value={String(value.value ?? "")} options={row.options}
+  if (row.options && row.segmented && !value.mixed) return <Segmented label={row.title} value={row.shown ? row.shown(value.value) : String(value.value ?? "")} options={row.options}
     onChange={(next) => save(row.parse ? row.parse(next) : next)} />;
   if (row.options) return <select aria-label={row.title} value={value.mixed ? "__mixed__" : String(value.value ?? "")}
     onChange={(event) => save(row.parse ? row.parse(event.target.value) : event.target.value)}>
