@@ -150,15 +150,12 @@ impl Core {
         });
         // KC3: what waits elsewhere is read from the one needs-you field, never assembled here. The review waits this
         // queue answers (`MergeWaiting` and `BackgroundReview`) are left out: they are its own lists above. A held command
-        // and a merge-gate wait are left out too: Approvals answers holds; merge-gate release uses the Person API.
-        // Its notice opens Flow; the answering Merge queue tab is planned.
+        // and a merge-gate wait are counted: the Inbox draws a row for each (#1902), so "N more wait for you in the Inbox"
+        // includes them, and this queue answers neither.
         let mut elsewhere: BTreeMap<String, (wire::NeedsYouKind, u32)> = BTreeMap::new();
         for item in self.needs_you_all(Scope::Device)? {
             match item.kind {
-                wire::NeedsYouKind::MergeWaiting
-                | wire::NeedsYouKind::BackgroundReview
-                | wire::NeedsYouKind::CommandApproval
-                | wire::NeedsYouKind::MergeGateWaiting => {}
+                wire::NeedsYouKind::MergeWaiting | wire::NeedsYouKind::BackgroundReview => {}
                 kind => {
                     let row = elsewhere.entry(wire_name(&kind)).or_insert((kind, 0));
                     row.1 = row.1.saturating_add(1);
