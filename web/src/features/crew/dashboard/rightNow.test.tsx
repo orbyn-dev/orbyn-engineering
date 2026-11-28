@@ -110,6 +110,7 @@ describe("the Right now row", () => {
       body.live = {
         needs_you: [{ kind: "future_wait", count: 2 }] as never,
         working: [{ why: "future_why", count: 1 }] as never,
+        idle: false,
         truncated: false,
       };
       return new Response(JSON.stringify(body), { status: response.status });

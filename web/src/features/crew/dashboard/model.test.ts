@@ -136,12 +136,14 @@ describe("the Right now row", () => {
       live: {
         needs_you: [{ kind: "merge_waiting", count: 1 }, { kind: "task_needs_person", count: 2 }],
         working: [{ why: "retry", count: 1 }],
+        idle: false,
         truncated: true,
       },
     }), 60);
     expect(model.live).toEqual({
       needsYou: [{ kind: "merge_waiting", count: 1 }, { kind: "task_needs_person", count: 2 }],
       working: [{ why: "retry", count: 1 }],
+      idle: false,
       truncated: true,
     });
     expect(fromTrust(trust()).live).toBeNull();
@@ -162,6 +164,7 @@ describe("the Right now row", () => {
           { why: "running", count: -1 },
           { why: "verifying", count: 1 },
         ],
+        idle: false,
         truncated: false,
       },
     }), 60);

@@ -139,7 +139,7 @@ async fn the_map_has_a_lead_and_the_workers_and_says_how_each_message_was_delive
     assert_eq!(keys(alpha_engine), ["engine", "status"]);
     assert_eq!(
         keys(&map),
-        ["crew", "edges", "engines", "nodes", "truncated"]
+        ["crew", "edges", "engines", "idle", "nodes", "truncated"]
     );
 
     // Reading changed no row of any crew table.
@@ -669,4 +669,44 @@ async fn the_map_says_truncated_when_either_window_cuts_the_crews_traffic() {
         truncated(5000, 1).await,
         "the delivery window cut a delivery, and only that"
     );
+}
+
+/// M23: Idle is the crew's state, read at the edge: a crew that never ran a task has no workers yet, one with a worker
+/// at work is not idle, one that waits for the person is not idle, and one whose work is all finished and nothing waits is.
+#[tokio::test]
+async fn a_crew_is_idle_only_when_it_ran_work_and_nothing_waits_and_nothing_works() {
+    let d = duo().await;
+    let crew = d.w.task(&d.a).crew_id;
+    let set = |task: &str, state: &str| {
+        d.w.core
+            .store
+            .reader()
+            .execute(
+                "UPDATE crew_tasks SET state = ?2 WHERE id = ?1",
+                rusqlite::params![task, state],
+            )
+            .unwrap();
+    };
+    let map = |crew: &str| {
+        let core = d.w.core.clone();
+        let crew = crew.to_owned();
+        async move { core.crew_flow_map(&crew).await.unwrap() }
+    };
+
+    // No task in this crew yet: no workers, not idle.
+    assert!(
+        !map("nobody").await.idle,
+        "a crew that never ran has no workers yet"
+    );
+    // Both workers run.
+    assert!(!map(&crew).await.idle, "a working crew is not idle");
+    // One finished, one still working: still not idle.
+    set(&d.a, "passed");
+    assert!(!map(&crew).await.idle, "one worker still works");
+    // The other waits for the person: not idle either.
+    set(&d.b, "needs_person");
+    assert!(!map(&crew).await.idle, "a wait for the person is not idle");
+    // Everything finished and nothing waits.
+    set(&d.b, "passed");
+    assert!(map(&crew).await.idle, "finished work and no wait is idle");
 }

@@ -493,9 +493,16 @@ impl Core {
                 .cmp(&a.count)
                 .then_with(|| wire_name(&a.why).cmp(&wire_name(&b.why)))
         });
+        // Idle (M23): this repository has run Crew work, none of it owns live work now and nothing waits for the person.
+        // A repository that never ran a task has no workers yet, and a cut live read cannot say none is working.
+        let idle = !cut
+            && needs_you.is_empty()
+            && working.is_empty()
+            && self.store.crew_project_has_tasks(project)?;
         Ok(wire::CrewDashboardLive {
             needs_you,
             working,
+            idle,
             truncated: cut,
         })
     }
@@ -717,6 +724,7 @@ fn figures(
         live: wire::CrewDashboardLive {
             needs_you: Vec::new(),
             working: Vec::new(),
+            idle: false,
             truncated: false,
         },
         truncated: more_engines || more_areas || more_reverts || more_recent,

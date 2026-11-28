@@ -126,6 +126,11 @@ pub struct FlowEngineRow {
 wire! {
 pub struct FlowMap {
     pub crew: String,
+    /// Nothing waits and nothing is working (M23): the crew has run work, none of it owns live work now (the one
+    /// `working` function) and the one needs-you field names nothing for it. A crew that never ran a task is not idle,
+    /// it has no workers yet. A crew-level state: a worker's own word stays Working, Quiet or its task state.
+    #[serde(default)]
+    pub idle: bool,
     pub nodes: Vec<FlowNode>,
     pub edges: Vec<FlowEdge>,
     pub engines: Vec<FlowEngineRow>,

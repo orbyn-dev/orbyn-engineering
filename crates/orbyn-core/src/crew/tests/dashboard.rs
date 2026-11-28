@@ -1556,3 +1556,35 @@ async fn the_projects_read_answers_history_unreadable_when_the_records_cannot_be
         "{refused:?}"
     );
 }
+
+/// M23: the dashboard's Idle is the repository's state: no Crew work ever is "no workers yet", a worker at work is not
+/// idle, and finished work with nothing waiting is.
+#[tokio::test]
+async fn the_live_row_is_idle_only_after_work_that_has_finished_with_nothing_waiting() {
+    let mut r = rig().await;
+    assert!(
+        !r.read(Some(30), 0, NOW).live.idle,
+        "a repository that never ran a task has no workers yet"
+    );
+    let merged = r
+        .merge("src/idle", NOW, "alpha", with_usage(None, None, None))
+        .await;
+    // The rig leaves the worker running, so the repository is working, not idle.
+    assert!(!r.read(Some(30), 0, NOW).live.idle, "a worker is at work");
+    // Finish it and acknowledge its merge's review: nothing works and nothing waits.
+    r.w.core
+        .store
+        .reader()
+        .execute(
+            "UPDATE crew_tasks SET state = 'passed' WHERE id = ?1",
+            [&merged],
+        )
+        .unwrap();
+    let live = r.read(Some(30), 0, NOW).live;
+    assert!(live.working.is_empty(), "{live:?}");
+    assert!(live.needs_you.is_empty(), "{live:?}");
+    assert!(
+        live.idle,
+        "finished work and nothing waiting is idle: {live:?}"
+    );
+}
