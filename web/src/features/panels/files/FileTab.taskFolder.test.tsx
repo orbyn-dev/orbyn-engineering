@@ -1,5 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useEditorSessions } from "../editor/editorSessions";
@@ -70,4 +72,19 @@ it("keeps the thread's own tab when the reference resolves in its own checkout",
   expect(await screen.findByRole("textbox", { name: "Edit notes.ts" })).toBeInTheDocument();
   expect(useUi.getState().panelTabOrder).not.toContain(fileTabId({ kind: "thread", path: "notes.ts", repoId: "p" }));
   expect(readPath(asked).has("repo_id")).toBe(false);
+});
+
+it("names the primary repository on a file chip as Changes names it, so one file is one key in Send all", async () => {
+  // The repository's folder name arrives with a stray control character; Changes shows it without, and so must the chip.
+  const tab = fileTabId({ kind: "thread", path: "README.md", repoId: "p", primary: true });
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = String(input);
+    if (url.endsWith("/paths/resolve")) return new Response(JSON.stringify({ cwd: "/task", checkout_path: "README.md", repository_path: "README.md" }));
+    if (url.includes("worktrees")) return new Response(JSON.stringify({ worktrees: [] }));
+    if (url.includes("/api/editors")) return new Response("[]");
+    return new Response(JSON.stringify({ path: "README.md", revision: "r1", content: "# app\n", size: 6, binary: false, truncated: false }));
+  }));
+  render(<FileTab id={tab} threadId="t" repoName={"orbyn\u0007-app"} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Add file to message" }));
+  expect(useComposerChips.getState().chips.t![0]).toMatchObject({ kind: "file", path: "README.md", repoName: "orbyn -app" });
 });
