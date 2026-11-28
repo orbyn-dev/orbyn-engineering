@@ -409,12 +409,13 @@
   color: var(--color-textSoft);
 }
 
-/* Titled groups read as a quiet label between lists. */
+/* Titled groups take the one section-heading style (Components v30, type-scale-pages): 13/500 in ink, as Usage's sections. */
 .settings-page .setting-group > h2 {
   padding: 18px 0 4px;
-  color: var(--color-muted);
-  font-size: var(--text-label);
-  font-weight: 400;
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+  line-height: 19px;
 }
 .set-hosts-head {
   display: flex;
