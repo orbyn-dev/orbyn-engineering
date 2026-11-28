@@ -74,6 +74,47 @@ describe("pinned default-branch recovery", () => {
     )).toBe(true));
   });
 
+  it("says Confirming… while the confirmation is on its way and Default branch confirmed. once it is verified", async () => {
+    setup();
+    const user = userEvent.setup();
+    render(<PathClasses />);
+    const confirm = await screen.findByRole("button", { name: "Confirm this commit" });
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (!String(input).endsWith("/pinned-ref/confirm")) return original(input, init);
+      await held;
+      return new Response(JSON.stringify({ ...pin, stored_commit: newCommit, accepted: true, blocked: null }), { status: 200 });
+    });
+    await user.click(confirm);
+    expect(await screen.findByRole("button", { name: "Confirming…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Forget it" })).toBeDisabled();
+    answer();
+    expect(await screen.findByText("Default branch confirmed.")).toBeVisible();
+  });
+
+  it("shows a local branch as the current ref and confirms the commit it holds (classes-pinned-ref-blocked)", async () => {
+    setup({ ...pin, current_ref: "main" });
+    const user = userEvent.setup();
+    render(<PathClasses />);
+    const region = await screen.findByRole("region", { name: "Default branch changed" });
+    expect(region).toHaveAttribute("data-frame", "classes-pinned-ref-blocked");
+    expect(within(region).getByText("Remembered ref").nextSibling).toHaveTextContent("origin/main");
+    expect(within(region).getByText("Current ref").nextSibling).toHaveTextContent("main");
+    expect(within(region).getByText("Current ref").nextSibling).not.toHaveTextContent("origin/");
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).endsWith("/pinned-ref/confirm")
+        ? new Response(JSON.stringify({ ...pin, current_ref: "main", stored_commit: newCommit, accepted: true, blocked: null }), { status: 200 })
+        : original(input, init),
+    );
+    await user.click(within(region).getByRole("button", { name: "Confirm this commit" }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input, init]) =>
+      String(input).endsWith("/pinned-ref/confirm") && init?.body === JSON.stringify({ commit: newCommit }),
+    )).toBe(true));
+  });
+
   it("reports no allowed engine in a rule drawer while the pin blocks the project", async () => {
     setup(pin, {
       ...view,

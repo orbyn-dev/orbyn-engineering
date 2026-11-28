@@ -226,6 +226,12 @@ function notifyRows(scenario: string): NeedsYouItem[] {
       notifyItem({ id: "task-stopped", kind: "tripwire_stop", since: "2026-11-07T14:04:00Z", reason: "A trip wire stopped the task." }),
     ];
   }
+  if (scenario === "crew-notify-approval") {
+    return [notifyItem({ id: "hold-1", kind: "command_approval", since: "2026-11-07T14:02:00Z", reason: "A command waits for your approval." })];
+  }
+  if (scenario === "crew-notify-task-lost") {
+    return [notifyItem({ id: "task-lost", kind: "worker_stopped_twice", since: "2026-11-07T14:02:00Z", reason: "The worker stopped twice." })];
+  }
   if (scenario === "crew-notify-five") {
     return [
       question("task-q1", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z"),
