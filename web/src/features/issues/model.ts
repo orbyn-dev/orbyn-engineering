@@ -2,6 +2,7 @@ import type { PullChecks } from "../../generated/PullChecks";
 import type { IssueQuery, IssueRef, IssueState, IssueSummary, LinkedPullRequest, TrackerKind, TrackerRow, TrackerStatus } from "./contract";
 import { TRACKER_KINDS, TRACKER_NAMES } from "./contract";
 import { relativeTime } from "../../lib/format";
+import { checksWord } from "../../product/pulls/labels";
 
 /** The word the state shows: Open, Closed, or Closed as not planned when the tracker says so. Never colour alone. */
 export function stateWord(state: IssueState): string {
@@ -223,19 +224,10 @@ export interface LinkedChecksWord {
  * The checks word for a linked pull request, from the counts the tracker reported. `null` when it reported none: absent is
  * unknown, never "no checks" (docs/issues.md), so the row says nothing rather than claiming there are no checks.
  */
-export function linkedChecksWord(checks: PullChecks | null | undefined): LinkedChecksWord | null {
+export const linkedChecksWord = (checks: PullChecks | null | undefined): LinkedChecksWord | null => {
   if (!checks) return null;
-  if (checks.total === 0) return { tone: "none", label: "No checks" };
-  if (checks.failing > 0) {
-    const names = Array.isArray(checks.failing_names) ? checks.failing_names : [];
-    const first = names[0] ? capped(names[0], 60) : "";
-    const more = checks.failing - 1;
-    return { tone: "fail", label: `Failing${first ? ` · ${first}` : ""}${more > 0 && first ? ` +${more}` : ""}` };
-  }
-  if (checks.running > 0) return { tone: "running", label: `Running · ${checks.total - checks.running} of ${checks.total}` };
-  if (checks.passing === 0) return { tone: "neutral", label: "No checks ran" };
-  const skipped = checks.total - checks.passing;
-  return { tone: "pass", label: skipped > 0 ? `Passing · ${skipped} skipped` : "Passing" };
-}
+  const { tone, label } = checksWord(checks, 60);
+  return { tone, label };
+};
 
 export const capText = capped;
