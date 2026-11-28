@@ -82,6 +82,7 @@ mod merging_recovery;
 mod model_ids;
 mod needs_you;
 mod overrides;
+mod page_host;
 mod person_check;
 mod proposals;
 mod protect;

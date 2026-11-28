@@ -423,7 +423,7 @@ retries with the reason. The same failure twice means one change of approach, an
     run goes to `needs_person`.
     - `preview`: A preview needs the app's browser engine, which lives in app/transport, and a decision on who serves the page and what counts as a console error.
     - `visual_compare`: A visual compare needs that browser engine and a decision on the baseline frame, its tolerance and where the image is kept.
-    - `screenshot_only`: A screenshot needs the browser engine and a decision on where the image is stored and who reads it.
+    - `screenshot_only`: A screenshot needs the desktop app's browser engine, and this device offers none. The decision on storage is made: the image stays in the run's evidence.
     - `accessibility_audit`: An accessibility audit needs a rendered page and a decision on which accessibility bar counts as passing.
     - `performance_budget`: A performance budget needs a rendered page and a decision on the metric, how it is measured and its maximum.
     - `licence_scan`: A licence scan needs a decision on allowed licences as data the owner signs off, and an offline dependency licence source.

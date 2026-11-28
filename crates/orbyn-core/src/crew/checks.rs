@@ -143,6 +143,16 @@ pub(super) fn fix_touched(path: &str, digest: &str, site: &Site<'_>) -> Ran {
 
 /// Runs one check.
 pub async fn run_check(check: &CrewCheck, site: &Site<'_>) -> Ran {
+    run_check_with(check, site, None).await
+}
+
+/// Runs one check, with the desktop browser for the page kinds when this device has one. Without it a page kind reports
+/// `skipped` with its recorded limit, as before.
+pub(super) async fn run_check_with(
+    check: &CrewCheck,
+    site: &Site<'_>,
+    page: Option<&super::browser::PageHost>,
+) -> Ran {
     let started = Instant::now();
     let description = format!("{}: {}", kind_name(check), check.id);
     match check.typed_params() {
@@ -188,6 +198,20 @@ pub async fn run_check(check: &CrewCheck, site: &Site<'_>) -> Ran {
                 skipped(check, started)
             }
         }
+        Ok(CheckParams::Page(params)) => match (&check.kind, page) {
+            (CheckKind::ScreenshotOnly, Some(page)) => {
+                super::browser::screenshot_only(
+                    check,
+                    &params,
+                    page,
+                    site.deadline,
+                    description,
+                    started,
+                )
+                .await
+            }
+            _ => skipped(check, started),
+        },
         Ok(_) => skipped(check, started),
         Err(why) => error(description, &why.message, started),
     }
@@ -224,7 +248,7 @@ const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
     ),
     (
         CheckKind::ScreenshotOnly,
-        "A screenshot needs the browser engine and a decision on where the image is stored and who reads it.",
+        "A screenshot needs the desktop app's browser engine, and this device offers none. The decision on storage is made: the image stays in the run's evidence.",
     ),
     (
         CheckKind::AccessibilityAudit,

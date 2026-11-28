@@ -217,6 +217,8 @@ pub struct Core {
     /// objects it allows are one step, whether a member's request, a start, a correction or a
     /// release writes it.
     pub(crate) crew_lease_grants: tokio::sync::Mutex<()>,
+    /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
+    pub(crate) browser_host: std::sync::Mutex<Option<std::sync::Arc<dyn crate::crew::BrowserHost>>>,
     /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
     pub(crate) crew_bus: crate::crew::Bus,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
@@ -417,6 +419,7 @@ impl Core {
             workspace_restores: tokio::sync::Mutex::new(()),
             crew_starts: tokio::sync::Mutex::new(()),
             crew_lease_grants: tokio::sync::Mutex::new(()),
+            browser_host: std::sync::Mutex::new(None),
             crew_bus: crate::crew::Bus::default(),
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::system_credentials()),
