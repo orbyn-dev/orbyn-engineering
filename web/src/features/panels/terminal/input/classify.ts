@@ -80,19 +80,8 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\b[0-9a-f]{32,}\b/i,
-  // An assignment to a name that says it holds a secret, unless it only copies another variable. `PASS` names a secret only
-  // as a whole word, so `DB_PASS` counts and `BYPASS` does not, and `PASSPHRASE` is a name of its own. A quoted value is read
-  // inside its quotes: `"$VAR"` and `"$(command)"` copy or run and an empty or blank `""` holds nothing, while `"hunter2"` and
-  // `" hunter2"` are typed literals. An assignment whose value falls back to a default is read by `typedAssignment` below.
-  /\b[A-Z0-9_]*(?:PASSPHRASE|KEY|TOKEN|SECRET|PASSWORD|PASSWD|(?<![A-Z0-9])PASS(?![A-Z0-9]))[A-Z0-9_]*=(?:(?![`"'$])(?!\s|$)\S+|"[ \t]*(?![$`"\s])\S|'[ \t]*(?!['\s])\S)/i,
-  // A secret-named assignment with an ANSI-C literal value (`API_TOKEN=$'hunter2'`): the literal is typed, and what it
-  // holds is text even when it is a backtick or a `$` (`API_TOKEN=$'`id`'` holds the two backticks and runs nothing). A
-  // literal of blanks alone holds nothing, the same as `""`, so it only counts when a typed character follows its blanks.
-  /\b[A-Z0-9_]*(?:PASSPHRASE|KEY|TOKEN|SECRET|PASSWORD|PASSWD|(?<![A-Z0-9])PASS(?![A-Z0-9]))[A-Z0-9_]*=["']?\$'[ \t]*(?![ \t]|['"$])/i,
-  // A secret-named assignment with a locale-string value (`API_TOKEN=$"hunter2"`). A `$"..."` still expands what it
-  // holds, so one that starts with a copy or a command is only that value (`PASSPHRASE=$"`id`"`, `PASSPHRASE=$" ${VAR}"`),
-  // and one that starts with a typed character is the locale literal it says it is (`PASSPHRASE=$"hunter2"`).
-  /\b[A-Z0-9_]*(?:PASSPHRASE|KEY|TOKEN|SECRET|PASSWORD|PASSWD|(?<![A-Z0-9])PASS(?![A-Z0-9]))[A-Z0-9_]*=["']?\$"(?![ \t]*[$`"])/i,
+  // An assignment to a name that says it holds a secret is read by `secretAssignment` below: it needs the name and then the value,
+  // and a single pattern for both backtracks quadratically on one long run of name characters.
   // A flag that names a secret and carries its value (`--password hunter2`, `--passphrase hunter2`, `--token=abc`); `--password-file x` names a file, not a value; a bare `$VAR` or `"${VAR}"` copies another variable, but `$'text'` and `${VAR:-text}` carry a literal.
   /(?<![\w-])--?(?:password|passphrase|passwd|pass|token|secret|api-?key)(?:=|\s+)(?!"?\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})"?(?:\s|$)|-)\S+/i,
   // The database clients take the password glued to `-p` (`mysql -u root -pSecret`); `-p` alone or on other tools is a port or a path flag.
@@ -354,9 +343,6 @@ function typedValue(raw: string): boolean {
   return true;
 }
 
-/** A secret-named assignment on a line, with its `=`, so the value that follows can be read. */
-const SECRET_ASSIGNMENT = /\b[A-Z0-9_]*(?:PASSPHRASE|KEY|TOKEN|SECRET|PASSWORD|PASSWD|(?<![A-Z0-9])PASS(?![A-Z0-9]))[A-Z0-9_]*=/gi;
-
 /**
  * Whether a secret-named assignment's value falls back to text someone typed: `API_TOKEN=${TOKEN:-hunter2}`, a fallback
  * inside a fallback (`API_TOKEN=${TOKEN:-${OTHER:-hunter2}}` and `API_TOKEN=${TOKEN:-${OTHER-hunter2}}`), and an ANSI-C or
@@ -365,7 +351,7 @@ const SECRET_ASSIGNMENT = /\b[A-Z0-9_]*(?:PASSPHRASE|KEY|TOKEN|SECRET|PASSWORD|P
  * `${TOKEN:- }`) is not.
  */
 function typedAssignment(line: string): boolean {
-  for (const found of line.matchAll(SECRET_ASSIGNMENT)) {
+  for (const found of secretNamed(line)) {
     // The readers above call each other once per nesting level, so a value nested thousands deep would overflow the stack
     // (and a long one is read again for each assignment). Only the first MAX_VALUE characters are read: a secret-named
     // assignment whose value runs past that is no copy or command of a few words, so it is read as a typed secret.
@@ -381,12 +367,49 @@ function typedAssignment(line: string): boolean {
 /** The longest assignment value `typedAssignment` reads in full; a longer one counts as a typed secret. */
 const MAX_VALUE = 1024;
 
+/** The words that make an assignment's name say it holds a secret. `PASS` counts only as a whole word, so `DB_PASS` does and `BYPASS` does not. */
+const SECRET_WORD = /(?:PASSPHRASE|KEY|TOKEN|SECRET|PASSWORD|PASSWD|(?<![A-Z0-9])PASS(?![A-Z0-9]))/i;
+
+/** A name and its `=`. `\b` allows one attempt per word, so a long run of name characters is read once. */
+const NAME_ASSIGNMENT = /\b[A-Za-z0-9_]+=/g;
+
+/**
+ * What can follow the `=` of a secret-named assignment for it to hold text someone typed, tried at the `=`. A value that is not a
+ * copy: unless it only copies another variable. A quoted value is read inside its quotes: `"$VAR"` and `"$(command)"` copy or run
+ * and an empty or blank `""` holds nothing, while `"hunter2"` and `" hunter2"` are typed literals. An assignment whose value falls
+ * back to a default is read by `typedAssignment` below.
+ */
+const PLAIN_VALUE = /(?:(?![`"'$])(?!\s|$)\S+|"[ \t]*(?![$`"\s])\S|'[ \t]*(?!['\s])\S)/y;
+/** An ANSI-C literal value (`API_TOKEN=$'hunter2'`): typed text even when it is a backtick or a `$`; blanks alone hold nothing. */
+const ANSI_C_VALUE = /["']?\$'[ \t]*(?![ \t]|['"$])/y;
+/** A locale-string value (`API_TOKEN=$"hunter2"`): one that starts with a copy or a command is only that value, one that starts with a typed character is the literal it says it is. */
+const LOCALE_VALUE = /["']?\$"(?![ \t]*[$`"])/y;
+
+/** The secret-named assignments on a line, each as the name's match with its `=`. */
+function secretNamed(line: string): RegExpMatchArray[] {
+  return [...line.matchAll(NAME_ASSIGNMENT)].filter((found) => SECRET_WORD.test(found[0].slice(0, -1)));
+}
+
+function startsAt(pattern: RegExp, text: string, at: number): boolean {
+  pattern.lastIndex = at;
+  return pattern.test(text);
+}
+
+/** Whether the line assigns a typed-looking value to a secret-named variable. */
+function secretAssignment(line: string): boolean {
+  return secretNamed(line).some((found) => {
+    const at = (found.index ?? 0) + found[0].length;
+    return startsAt(PLAIN_VALUE, line, at) || startsAt(ANSI_C_VALUE, line, at) || startsAt(LOCALE_VALUE, line, at);
+  });
+}
+
 /**
  * Whether the text looks like a credential. This is a local heuristic, not the Settings › Secrets rules (those live in
  * the service); it is only used to keep such a line in the shell and out of any prompt.
  */
 export function looksSecret(text: string): boolean {
   if (SECRET_PATTERNS.some((pattern) => pattern.test(text))) return true;
+  if (secretAssignment(text)) return true;
   if (typedAssignment(text)) return true;
   return text
     .split(/\s+/)
