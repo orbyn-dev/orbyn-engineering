@@ -516,6 +516,88 @@ mod tests {
         }
     }
 
+    /// Drives `crates/orbynd/tests/fixtures/mcp-app-server.js` over stdio, one JSON-RPC line at a time, and hands its answers to the
+    /// host's own parsers: the descriptor from `tools/list` names a `ui://` page, the finished call item makes an app target, and
+    /// `resources/read` is a page the host accepts. A person with a real Codex sign-in registers the same file as an MCP server.
+    #[test]
+    fn an_mcp_app_fixture_server_serves_a_page_the_host_accepts() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../orbynd/tests/fixtures/mcp-app-server.js"
+        );
+        let Ok(mut child) = Command::new("node")
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+        else {
+            eprintln!("node is not installed here: the MCP app fixture server was not driven");
+            return;
+        };
+        let mut stdin = child.stdin.take().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut call = |id: u64, method: &str, params: Value| -> Value {
+            let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+            writeln!(stdin, "{request}").unwrap();
+            let line = lines.next().expect("an answer").expect("a readable line");
+            serde_json::from_str(&line).unwrap()
+        };
+
+        let hello = call(1, "initialize", json!({ "protocolVersion": "2025-06-18" }));
+        assert_eq!(hello["result"]["serverInfo"]["name"], "demo");
+
+        let listed = call(2, "tools/list", json!({}));
+        let tool = &listed["result"]["tools"][0];
+        assert_eq!(tool["name"], "show_widget");
+        let uri = tool["_meta"]["ui"]["resourceUri"].as_str().unwrap();
+        assert!(uri.starts_with(RESOURCE_SCHEME), "{uri}");
+
+        let called = call(
+            3,
+            "tools/call",
+            json!({ "name": "show_widget", "arguments": { "text": "hello" } }),
+        );
+        let finished = item(json!({
+            "mcpAppUi": { "resourceUri": uri },
+            "result": { "structuredContent": called["result"]["structuredContent"] },
+        }));
+        assert_eq!(
+            codex_app_target(&finished),
+            Some((
+                "demo".into(),
+                "show_widget".into(),
+                uri.into(),
+                "inline".into()
+            ))
+        );
+        assert_eq!(
+            structured_output(&finished),
+            Some(json!({ "text": "hello" }))
+        );
+
+        let read = call(4, "resources/read", json!({ "uri": uri }));
+        let (html, border) = page_from_read(&read["result"], uri).expect("a page the host accepts");
+        assert!(
+            html.contains("ui/initialize"),
+            "the page asks the host to initialize"
+        );
+        assert!(border);
+        assert_eq!(
+            call(
+                5,
+                "resources/read",
+                json!({ "uri": "ui://demo/other.html" })
+            )["error"]["code"],
+            -32002,
+            "another resource is not found"
+        );
+        drop(stdin);
+        let _ = child.wait();
+    }
+
     #[test]
     fn the_page_is_the_html_text_for_the_asked_uri() {
         let read = json!({ "contents": [

@@ -2251,6 +2251,16 @@ says while a note is waiting and can drop it (`DELETE /api/threads/:id/mcp-app-c
 note is held in memory, so a service restart forgets an unsent one. Setting a note needs no
 confirmation: it changes nothing until the person's next message, which shows it was sent.
 
+### Trying a real Codex
+
+`crates/orbynd/tests/fixtures/mcp-app-server.js` is a dependency-free MCP server over stdio that serves one app: the tool
+`show_widget` whose descriptor carries `_meta.ui.resourceUri` = `ui://demo/widget.html`, and that page (`text/html;profile=mcp-app`,
+`prefersBorder`). The core test `an_mcp_app_fixture_server_serves_a_page_the_host_accepts` drives it and hands its answers to the
+host's own parsers (`codex_app_target`, `structured_output`, `page_from_read`), so the fixture is kept to the shape the host reads.
+To see the host bridge answer a real app, a person with a signed-in Codex adds it as an MCP server (`node <path to the file>`),
+asks a thread to call `show_widget`, and opens the render. That step uses their own Codex sign-in and usage, so no agent runs it;
+until someone has, the row R3 stays partial for a real Codex and a real MCP server.
+
 ## Approval lifecycle
 
 ```text
