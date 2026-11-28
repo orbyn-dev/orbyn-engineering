@@ -134,14 +134,25 @@ describe("the section-heading style", () => {
 });
 
 describe("the Settings group label", () => {
-  it("keeps the quiet label the settings frames draw instead of a section heading", () => {
-    // Engineer Designs v27 draws a titled settings group as a quiet label between lists (the s-labs and s-x-keys-*
-    // frames among others, which is why the rule sits in settingsDesign.css and not pages.css). It labels the group
-    // rather than heading a section, so it stays 11.5px, weight 400 and muted as drawn; changing it would be a design
-    // change, not this issue's one section-heading rule (#1115 reports the difference without a design ruling).
+  it("is the section-heading style: 13px at medium weight in ink, not the quiet label it was", () => {
+    // Components v30 (type-scale-pages) rules one section heading on every page: Settings Maintenance, Labs and Secrets adopt
+    // Usage's 13/500 in ink and no longer draw 11.5/400 muted (#1115).
     const body = rule("features/settings/settingsDesign.css", ".settings-page .setting-group > h2").body;
-    expect(declaration(body, "font-size")).toBe("var(--text-label)");
-    expect(declaration(body, "font-weight")).toBe("400");
-    expect(declaration(body, "color")).toBe("var(--color-muted)");
+    expect(declaration(body, "font-size")).toBe("var(--text-small)");
+    expect(declaration(body, "font-weight")).toBe("500");
+    expect(declaration(body, "color")).toBe("var(--color-text)");
+  });
+});
+
+describe("the base heading", () => {
+  it("draws an h1 as the page title, so a page that styles none still reads 22/500 with the same tracking", () => {
+    // base.css names h1 twice: in the margin reset list and in the one rule that sizes it.
+    const sizing = RULES.filter((one) => one.file === "styles/base.css" && one.selector === "h1" && declaration(one.body, "font-size") !== undefined);
+    expect(sizing).toHaveLength(1);
+    const body = (sizing[0] as Rule).body;
+    expect(declaration(body, "font-size"), "font-size").toBe("var(--text-page)");
+    expect(declaration(body, "font-weight"), "font-weight").toBe("500");
+    expect(declaration(body, "line-height"), "line-height").toBe("28px");
+    expect(em(declaration(body, "letter-spacing")), "letter-spacing").toBeCloseTo(-0.015, 5);
   });
 });

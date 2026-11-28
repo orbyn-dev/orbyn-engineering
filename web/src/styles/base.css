@@ -71,10 +71,12 @@ ul,
 ol {
   list-style: none;
 }
+/* The one page-title style (Components v30, type-scale-pages): 22/500/28 with the tracking pages.css gives every page title. */
 h1 {
-  font-size: var(--text-heading);
+  font-size: var(--text-page);
   font-weight: 500;
-  line-height: 1.3;
+  line-height: 28px;
+  letter-spacing: -0.015em;
 }
 h2,
 h3 {
