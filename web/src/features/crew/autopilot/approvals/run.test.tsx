@@ -85,6 +85,15 @@ describe("a background run's own page", () => {
     expect(screen.queryByRole("region", { name: "Main build run" })).toBeNull();
   });
 
+  it("opens the run the change row names, not the crew's newest run", async () => {
+    const { user } = await openWatch("crew-background-run-named");
+    await user.click(screen.getByRole("button", { name: "Open the run" }));
+    await screen.findByRole("region", { name: "Main build run" });
+    const asked = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
+    expect(asked).toContain("/api/crew/background/runs/r-main-1");
+    expect(asked).not.toContain("/api/crew/background/runs/r-main-2");
+  });
+
   it("leaves a run's page when another project is picked, and shows that project's list", async () => {
     const { user } = await openWatch("crew-background-run-detail");
     await user.click(screen.getByRole("button", { name: "Open the run" }));

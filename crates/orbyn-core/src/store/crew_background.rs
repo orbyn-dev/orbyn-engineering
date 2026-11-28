@@ -107,6 +107,8 @@ pub struct NewWatchChange<'a> {
     pub action: &'a str,
     /// Why a template start was refused, in the fixed codes `crate::crew::watch` owns; only a refused start carries one.
     pub reason_code: Option<&'a str>,
+    /// The run a started template created; only a `started_template` row carries one.
+    pub run_id: Option<&'a str>,
     pub at_unix: i64,
     pub exit_code: Option<i64>,
     pub tail: Option<&'a str>,
@@ -120,6 +122,8 @@ pub struct WatchChangeRow {
     pub action: String,
     /// Why a template start was refused, in the fixed codes `crate::crew::watch` owns; None on every other row.
     pub reason_code: Option<String>,
+    /// The run a started template created; None on every other row and on a row written before migration 94.
+    pub run_id: Option<String>,
     pub at_unix: i64,
     pub exit_code: Option<i64>,
     pub tail: Option<String>,
@@ -161,6 +165,7 @@ fn watch_change_row(row: &Row<'_>) -> rusqlite::Result<WatchChangeRow> {
         kind: row.get("kind")?,
         action: row.get("action")?,
         reason_code: row.get("reason_code")?,
+        run_id: row.get("run_id")?,
         at_unix: row.get("at_unix")?,
         exit_code: row.get("exit_code")?,
         tail: row.get("tail")?,
@@ -1466,8 +1471,8 @@ impl Store {
             )?;
             if let Some(change) = change {
                 tx.execute(
-                    "INSERT INTO crew_watch_changes (background_id, kind, at_unix, exit_code, action, tail, reason_code)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO crew_watch_changes (background_id, kind, at_unix, exit_code, action, tail, reason_code, run_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         state.background_id,
                         change.kind,
@@ -1476,6 +1481,7 @@ impl Store {
                         change.action,
                         change.tail,
                         change.reason_code,
+                        change.run_id,
                     ],
                 )?;
             }
