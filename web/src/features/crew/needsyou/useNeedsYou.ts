@@ -6,7 +6,7 @@ import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, rank, secondEngineItems, stopItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, mergeGateItems, rank, secondEngineItems, stopItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
@@ -129,6 +129,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
       ...(refused.data ? couldNotStartItems(refused.data) : []),
       ...(shared.data ? couldNotStopItems(shared.data.stopped) : []),
+      ...(shared.data ? mergeGateItems(shared.data.gate) : []),
       ...(review.data ? mainItems(review.data) : []),
       ...(background.data ? backgroundItems(background.data) : []),
       ...(shared.data ? watchItems(shared.data.watch) : []),

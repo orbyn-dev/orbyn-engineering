@@ -140,6 +140,23 @@ const workerStoppedTwiceRows = (reason: string | null = "The worker’s engine s
   },
 ];
 
+/** The one item of `crew-merge-gate-waiting` (needs-one-source-inbox): a merge the queue holds for the person's release. */
+const mergeGateRows = (): NeedsYouItem[] => [
+  {
+    id: "rotate-key",
+    kind: "merge_gate_waiting",
+    project_id: "p-app",
+    crew_id: MOCK_CREW,
+    since: "2026-11-07T14:40:00Z",
+    dismissible: false,
+    reason: "A merge waits for your release.",
+    name: "Rotate the signing key",
+    engine: "claude",
+    model: "Opus 5.5",
+    question_hidden: false,
+  },
+];
+
 /** One KC10 item, with every field the card reads. */
 const notifyItem = (over: Partial<NeedsYouItem> & Pick<NeedsYouItem, "id" | "kind" | "since">): NeedsYouItem => ({
   project_id: "p-app",
@@ -212,10 +229,10 @@ export function createNeedsYouMock() {
         const items = notifyRows(scenario);
         return { status: 200, body: { items, count: items.length } };
       }
-      const items = scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : [];
+      const items = scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : [];
       return { status: 200, body: { items, count: items.length } };
     }
-    const empty = scenario === "crew-empty" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice");
+    const empty = scenario === "crew-empty" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting";
     if (path === "/api/crew/autopilot/review") {
       const body: AutopilotReviewQueue = { items: empty ? [] : [reviewItem()], total: empty ? 0 : 1, next_offset: null, now_unix: NOW };
       return { status: 200, body };
