@@ -205,9 +205,10 @@ export function useNeedsYou(project: string | null): NeedsState {
   ];
   const failed = reads.filter((one) => one.failed);
   // The held read has no loading flag of its own: the inbox waits for the other sources, and held commands join when they arrive.
-  // Without a repository there is no areas read to wait for.
-  const loading = stops.status === "loading" && review.status === "loading" && background.status === "loading" && shared.status === "loading" && refused.status === "loading" && notices.status === "loading" && (project === null || areas.status === "loading");
+  // Without a repository there is no areas read to wait for. While any source is still reading and nothing is listed yet the inbox is
+  // loading, never empty: a first read that answered "nothing" must not say "Nothing needs you" before the others have answered.
+  const pending = [stops, review, background, shared, refused, notices].some((read) => read.status === "loading") || (project !== null && areas.status === "loading");
   if (failed.length === reads.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
-  if (loading) return { status: "loading" };
+  if (pending && items.length === 0) return { status: "loading" };
   return { status: "ready", items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
 }

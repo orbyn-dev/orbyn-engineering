@@ -199,7 +199,8 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
   if (read.status === "loading") return slow ? <Skeleton /> : <span className="sr-only" role="status">Reading the history</span>;
   if (read.status === "error") return <><Failure failure={read.error} onRetry={() => void read.reload()} /><Unread /></>;
   const model = read.data;
-  if (model.merges === 0) return <Empty name={name} />;
+  // Right now ignores the window: a repository with no merges still shows what waits for the person and what works.
+  if (model.merges === 0) return <>{!compact && model.live ? <RightNow live={model.live} /> : null}<Empty name={name} /></>;
   if (metric && model.weeks && model.weeks.length > 0 && !compact) return <MetricView model={model} metric={metric} onBack={() => onMetric(null)} />;
   const few = model.merges < model.minRate;
   return (
