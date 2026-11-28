@@ -3,6 +3,7 @@
 // the guards that already exist. Every Crew route answers 404 while Crew Preview is off.
 import { ApiFailure, request } from "../../../api/client";
 import type { AutopilotReviewItem } from "../../../generated/AutopilotReviewItem";
+import type { AutopilotWatch } from "../../../generated/AutopilotWatch";
 import type { AutopilotReviewQueue } from "../../../generated/AutopilotReviewQueue";
 import type { BackgroundCrew } from "../../../generated/BackgroundCrew";
 import type { BackgroundCrewList } from "../../../generated/BackgroundCrewList";
@@ -55,6 +56,8 @@ export const needsApi = {
   },
   /** The first page of the after-merge Review queue, as the service sent it: the merges, the total and what waits elsewhere. */
   reviewPage: (signal?: AbortSignal): Promise<AutopilotReviewQueue> => get<AutopilotReviewQueue>(`/api/crew/autopilot/review?limit=${PAGE}&offset=0`, signal),
+  /** What the watch on main found: the merges with their watch state, the latest breaks and reverts, and a bisect in progress. */
+  watch: (signal?: AbortSignal): Promise<AutopilotWatch> => get<AutopilotWatch>(`/api/crew/autopilot/watch?limit=${PAGE}&offset=0`, signal),
   /** The after-merge Review queue. */
   reviewQueue: (signal?: AbortSignal): Promise<AutopilotReviewItem[]> =>
     pages<AutopilotReviewQueue, AutopilotReviewItem>((offset) => `/api/crew/autopilot/review?limit=${PAGE}&offset=${offset}`, (page) => page.items, signal),
