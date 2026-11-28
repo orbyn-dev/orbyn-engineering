@@ -48,4 +48,22 @@ describe("the live Review queue", () => {
     expect(await screen.findByText("Nothing to review")).toBeVisible();
     expect(screen.queryByRole("list", { name: "Merges to review" })).toBeNull();
   });
+
+  it("says how many more wait in the Inbox, with a link there, beside a queue or an empty one, and says nothing at zero", async () => {
+    mock.reset("crew-review-queue");
+    const first = render(<ReviewTab />);
+    const line = await screen.findByTestId("waiting-elsewhere");
+    expect(line).toHaveTextContent("5 more wait for you in the Inbox");
+    expect(within(line).getByRole("link", { name: "the Inbox" })).toHaveAttribute("href", "#/crew/inbox");
+    first.unmount();
+    mock.reset("crew-review-queue-elsewhere-only");
+    const second = render(<ReviewTab />);
+    expect(await screen.findByText("Nothing to review")).toBeVisible();
+    expect(screen.getByTestId("waiting-elsewhere")).toHaveTextContent("5 more wait for you in the Inbox");
+    second.unmount();
+    mock.reset("crew-empty");
+    render(<ReviewTab />);
+    expect(await screen.findByText("Nothing to review")).toBeVisible();
+    expect(screen.queryByTestId("waiting-elsewhere")).toBeNull();
+  });
 });
