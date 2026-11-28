@@ -672,19 +672,58 @@ async fn git_older_than_2_40_never_reads_the_change_for_generation() {
     )
     .unwrap();
     std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let record = dir.path().join("one-shot.txt");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let options = Options {
+    old_git_refuses_generation(&dir, stand_in_options(&dir, &bin)).await;
+}
+
+/// The Windows twin of [`git_older_than_2_40_never_reads_the_change_for_generation`]. Windows
+/// resolves the bare name `git` to `git.exe` only, so a `.cmd` shim is never reached here: the
+/// stand-in is this repository's test double copied under that name, which answers `version` with
+/// an old Git and forwards every other call to the real one.
+#[cfg(windows)]
+#[tokio::test]
+async fn git_older_than_2_40_never_reads_the_change_for_generation_on_windows() {
+    let dir = TempDir::new();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_orbyn-fake-engine"), bin.join("git.exe")).unwrap();
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|folder| folder.join("git.exe"))
+        .find(|candidate| candidate.is_file())
+        .expect("Git is installed");
+    let mut options = stand_in_options(&dir, &bin);
+    options
+        .env
+        .push(("ORBYN_FAKE_GIT_REAL".into(), real.to_string_lossy().into()));
+    options
+        .env
+        .push(("USERPROFILE".into(), dir.path().to_str().unwrap().into()));
+    old_git_refuses_generation(&dir, options).await;
+}
+
+/// The service's environment for the old-Git cases: the stand-in's folder first on `PATH`, the
+/// engine's one-shot record, and a home outside the developer's.
+fn stand_in_options(dir: &TempDir, bin: &Path) -> Options {
+    let path = std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    Options {
         env: vec![
-            ("PATH".into(), path),
+            ("PATH".into(), path.to_string_lossy().into_owned()),
             (
                 "ORBYN_FAKE_ONE_SHOT_FILE".into(),
-                record.to_str().unwrap().into(),
+                dir.path().join("one-shot.txt").to_str().unwrap().into(),
             ),
             ("HOME".into(), dir.path().to_str().unwrap().into()),
         ],
         ..Default::default()
-    };
+    }
+}
+
+/// What both stand-ins share once an old `git` answers first on `PATH`: generation is refused, the
+/// engine is asked for nothing, and the commit falls back to the thread title.
+async fn old_git_refuses_generation(dir: &TempDir, options: Options) {
+    let record = dir.path().join("one-shot.txt");
     let cwd = dir.path().join("project");
     std::fs::create_dir_all(&cwd).unwrap();
     run_git(&cwd, &["init", "-q", "-b", "main"]);
