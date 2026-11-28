@@ -2001,3 +2001,50 @@ async fn a_file_restore_stays_in_the_engine_folder_of_a_repository_thread() {
         path_text(&folder.join("main"))
     );
 }
+
+/// Two repositories whose folders differ only by case get two different folders in the task folder, so a task-folder
+/// reference names one repository (on macOS and Windows `Notes` and `notes` would be one folder).
+#[tokio::test]
+async fn repositories_whose_names_differ_only_by_case_get_distinct_folders() {
+    let dir = TempDir::new();
+    let core = core(&dir, true).await;
+    let upper = repo(&dir.path().join("a").join("Notes"));
+    let lower = repo(&dir.path().join("b").join("notes"));
+    let project = core.add_project(&path_text(&upper)).await.unwrap().id;
+    core.store.trust_project(&project, "user").unwrap();
+    let added = core
+        .add_repo_folder(
+            &project,
+            AddRepoFolder {
+                path: path_text(&lower),
+            },
+        )
+        .await
+        .unwrap();
+    core.trust_repo(&project, &added.id).await.unwrap();
+    let thread = core
+        .start_repo_thread(
+            &project,
+            start_input(&[(&project, "main"), (&added.id, "main")]),
+        )
+        .await
+        .unwrap();
+    let folder = core.task_folder(&thread.id).await.unwrap();
+    let names: Vec<String> = folder.repos.iter().map(|r| r.name.to_lowercase()).collect();
+    assert_eq!(names.len(), 2);
+    assert_ne!(names[0], names[1], "folders differ beyond case: {names:?}");
+    // The reference to the second repository's folder resolves in the second repository, never the first.
+    let link = format!("{}/a.txt", folder.repos[1].name);
+    std::fs::write(
+        Path::new(&thread.cwd)
+            .join(&folder.repos[1].name)
+            .join("a.txt"),
+        "second\n",
+    )
+    .unwrap();
+    let resolved = core
+        .resolve_thread_path(&thread.id, &task_folder_navigation(&thread.cwd, &link))
+        .await
+        .unwrap();
+    assert_eq!(resolved.repo_id.as_deref(), Some(added.id.as_str()));
+}

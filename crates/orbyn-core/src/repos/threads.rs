@@ -279,11 +279,14 @@ impl Core {
             chosen.swap(0, at);
             bases.swap(0, at);
         }
+        // Folders of one task folder are told apart without regard to case: on macOS and Windows `Notes` and `notes`
+        // are one folder, and a task-folder reference names its repository by that folder, so two must never differ
+        // only by case.
         let mut names = HashSet::new();
         for repo in &mut chosen {
             let wanted = repo.name.clone();
             let mut n = 2;
-            while !names.insert(repo.name.clone()) {
+            while !names.insert(repo.name.to_lowercase()) {
                 repo.name = format!("{wanted}-{n}");
                 n += 1;
             }
@@ -441,9 +444,9 @@ impl Core {
             CoreError::Invalid(format!("Check out a branch in {} first.", repo.name))
         })?;
         let mut name = repo.name.clone();
-        let taken: HashSet<_> = records.iter().map(|r| r.name.clone()).collect();
+        let taken: HashSet<_> = records.iter().map(|r| r.name.to_lowercase()).collect();
         let mut n = 2;
-        while taken.contains(&name) {
+        while taken.contains(&name.to_lowercase()) {
             name = format!("{}-{n}", repo.name);
             n += 1;
         }
