@@ -2848,6 +2848,16 @@ memory changed ([Instant reads](#instant-reads)). `ShellBridge` owns this Core c
 most, for the first window; `GET /api/shell` counts attached windows. Lines belonging
 to app updates continue to `UpdateCenter`.
 
+**Page checks.** Crew's page checks load a page only in the shell's own webview
+(`docs/crew.md`, "Page checks with a desktop browser"). The service sends `page_check`
+over that same stdin/stdout channel; the shell loads the page in a hidden window with
+a profile folder of its own, removed when the job ends, refuses every navigation that
+leaves loopback, destroys the window when the job's hard limit passes, and answers
+with the page document's status and, when asked, a PNG at the requested viewport.
+Nothing else crosses back: no handle, no cookie, no page text. A device with no
+capture path (Linux, CI, a service started by hand) registers no browser host, so
+those checks stay `skipped`.
+
 Approving a held Crew command needs the person's click in the desktop app's own dialog
 (docs/crew.md, "Approving once: local presence"). Over this channel the shell sends
 `presence_describe {request_id, hold_id}` and `presence_grant {request_id, nonce, hold_id,

@@ -43,6 +43,9 @@ pub struct ShellBridge {
     windows: Arc<AtomicUsize>,
     facts: Mutex<ShellFacts>,
     pick: Mutex<Option<Pick>>,
+    /// Page jobs the shell is working on, by request id, and where each answer goes.
+    /// More than one can be in flight, so they are kept apart by id.
+    pages: Mutex<std::collections::HashMap<String, oneshot::Sender<Value>>>,
     web_links: mpsc::Sender<String>,
     waiting_web_links: Mutex<Option<mpsc::Receiver<String>>>,
 }
@@ -73,6 +76,7 @@ impl Default for ShellBridge {
             windows: Arc::default(),
             facts: Mutex::default(),
             pick: Mutex::new(None),
+            pages: Mutex::new(std::collections::HashMap::new()),
         }
     }
 }
@@ -164,6 +168,25 @@ impl ShellBridge {
         }
     }
 
+    /// Sends one page job to the shell and hands back the line it answers with. The request
+    /// names itself, so several can be in flight and an answer nobody waits for is dropped.
+    pub fn ask_page(&self, line: Value, id: &str) -> Result<oneshot::Receiver<Value>> {
+        let (answer, heard) = oneshot::channel();
+        lock(&self.pages).insert(id.to_owned(), answer);
+        if !self.send(line) {
+            lock(&self.pages).remove(id);
+            return Err(CoreError::Unsupported(
+                "This needs the desktop app.".to_owned(),
+            ));
+        }
+        Ok(heard)
+    }
+
+    /// Gives up on a page job, so an answer that arrives late is dropped.
+    pub fn forget_page(&self, id: &str) {
+        lock(&self.pages).remove(id);
+    }
+
     pub fn status(&self) -> ShellStatus {
         ShellStatus {
             attached: lock(&self.lines).is_some(),
@@ -171,7 +194,6 @@ impl ShellBridge {
             facts: lock(&self.facts).clone(),
         }
     }
-
     pub fn watch(&self) -> ShellWatch {
         // Under the same lock as `publish`, so an event is either held or received.
         let mut held = lock(&self.held);
@@ -218,6 +240,16 @@ impl ShellBridge {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             return false;
         };
+        // A page answer goes whole to the job that asked: what a report holds is the
+        // browser's business, not this bridge's.
+        if message.get("type").and_then(Value::as_str) == Some("page_check_answer") {
+            if let Some(id) = message.get("request_id").and_then(Value::as_str)
+                && let Some(answer) = lock(&self.pages).remove(id)
+            {
+                let _ = answer.send(message);
+            }
+            return true;
+        }
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         match text("type") {
             Some("open_link") => {
@@ -726,5 +758,32 @@ mod tests {
                 command: "last".into()
             })
         );
+    }
+
+    #[tokio::test]
+    async fn a_page_job_takes_only_its_own_answer_and_a_late_one_is_dropped() {
+        let bridge = Arc::new(ShellBridge::default());
+        // No shell: the job is refused rather than left waiting.
+        let refused = bridge.ask_page(json!({ "type": "page_check" }), "a");
+        assert!(matches!(refused, Err(CoreError::Unsupported(_))));
+        assert!(lock(&bridge.pages).is_empty());
+
+        let (lines, mut sent) = mpsc::unbounded_channel();
+        bridge.attach(lines);
+        let asked = bridge
+            .ask_page(
+                json!({ "type": "page_check", "url": "http://127.0.0.1:1/" }),
+                "a",
+            )
+            .expect("the shell is attached");
+        assert_eq!(sent.recv().await.unwrap()["type"], "page_check");
+        // Another job's answer changes nothing.
+        assert!(bridge.on_line(r#"{"type":"page_check_answer","request_id":"b","status":200}"#));
+        assert!(lock(&bridge.pages).contains_key("a"));
+        assert!(bridge.on_line(r#"{"type":"page_check_answer","request_id":"a","status":204}"#));
+        assert_eq!(asked.await.unwrap()["status"], 204);
+        assert!(lock(&bridge.pages).is_empty());
+        // An answer for a job that gave up is accepted and dropped.
+        assert!(bridge.on_line(r#"{"type":"page_check_answer","request_id":"a","status":200}"#));
     }
 }

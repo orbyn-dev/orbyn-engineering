@@ -71,6 +71,105 @@ pub trait BrowserHost: Send + Sync {
     async fn page(&self, request: PageRequest) -> Result<PageReport, HostFailure>;
 }
 
+/// The desktop app's browser, reached over the shell's line channel. The service cannot
+/// drive a webview itself, so one page job is one round trip to the shell that owns one.
+pub struct ShellBrowserHost {
+    shell: Arc<crate::host::shell::ShellBridge>,
+}
+
+impl ShellBrowserHost {
+    pub fn new(shell: Arc<crate::host::shell::ShellBridge>) -> Self {
+        Self { shell }
+    }
+}
+
+/// One page job as the shell reads it: the page, the viewport and the time it may take.
+fn request_line(id: &str, request: &PageRequest) -> serde_json::Value {
+    serde_json::json!({
+        "type": "page_check",
+        "request_id": id,
+        "url": request.url,
+        "viewport": [request.viewport.0, request.viewport.1],
+        "screenshot": request.screenshot,
+        // A hard limit on this side too: the shell stops the load when it passes.
+        "allowed_ms": u64::try_from(request.allowed.as_millis()).unwrap_or(u64::MAX),
+    })
+}
+
+/// The image a shell answer carries, decoded, and refused over `limit` rather than kept in part.
+fn image(field: &str, limit: usize) -> Result<Vec<u8>, HostFailure> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(field)
+        .map_err(|_| HostFailure("The desktop app's image was not readable.".to_owned()))?;
+    if bytes.len() > limit {
+        return Err(HostFailure(
+            "The desktop app's image was larger than the limit.".to_owned(),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// The shell's answer as a report: plain data, or the one sentence saying why it failed.
+fn answer(value: &serde_json::Value) -> Result<PageReport, HostFailure> {
+    if let Some(why) = value.get("error").and_then(serde_json::Value::as_str) {
+        return Err(HostFailure(why.to_owned()));
+    }
+    let status = value
+        .get("status")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|number| u16::try_from(number).ok())
+        .ok_or_else(|| {
+            HostFailure("The desktop app did not say what the page answered.".to_owned())
+        })?;
+    let png = match value.get("png_base64").and_then(serde_json::Value::as_str) {
+        Some(field) => Some(image(field, MAX_IMAGE_BYTES)?),
+        None => None,
+    };
+    Ok(PageReport {
+        status,
+        png,
+        console_errors: Vec::new(),
+        metrics: None,
+    })
+}
+
+#[async_trait]
+impl BrowserHost for ShellBrowserHost {
+    async fn page(&self, request: PageRequest) -> Result<PageReport, HostFailure> {
+        // A probe this build cannot make is refused before a page loads, so a check that
+        // reads a console nobody watched can never pass.
+        if request.settle > Duration::ZERO {
+            return Err(HostFailure(
+                "This desktop build cannot read the page's console yet.".to_owned(),
+            ));
+        }
+        if request.metrics {
+            return Err(HostFailure(
+                "This desktop build cannot measure the page yet.".to_owned(),
+            ));
+        }
+        let id = crate::util::new_id();
+        let heard = self
+            .shell
+            .ask_page(request_line(&id, &request), &id)
+            .map_err(|error| HostFailure(error.to_string()))?;
+        // `allowed` is a hard limit: the answer is abandoned when it passes, and the shell
+        // stops the load on its own clock at the same moment.
+        let answered = tokio::time::timeout(request.allowed, heard).await;
+        self.shell.forget_page(&id);
+        match answered {
+            Ok(Ok(value)) => answer(&value),
+            Ok(Err(_)) => Err(HostFailure(
+                "The desktop app stopped before it answered.".to_owned(),
+            )),
+            Err(_) => Err(HostFailure(
+                "The page ran out of time and was stopped.".to_owned(),
+            )),
+        }
+    }
+}
+
 impl Core {
     /// The desktop host registers its browser here when it starts. A second call replaces the first.
     pub fn set_browser_host(&self, host: Option<Arc<dyn BrowserHost>>) {
@@ -206,5 +305,129 @@ impl Ran {
     pub(super) fn with_log(mut self, log: String) -> Self {
         self.log = log;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest-of-image";
+
+    fn ask() -> PageRequest {
+        PageRequest {
+            url: "http://127.0.0.1:1/".to_owned(),
+            viewport: VIEWPORT,
+            screenshot: true,
+            allowed: Duration::from_secs(30),
+            settle: Duration::ZERO,
+            metrics: false,
+        }
+    }
+
+    fn attached() -> (
+        Arc<crate::host::shell::ShellBridge>,
+        tokio::sync::mpsc::UnboundedReceiver<Value>,
+    ) {
+        let bridge = Arc::new(crate::host::shell::ShellBridge::default());
+        let (lines, sent) = tokio::sync::mpsc::unbounded_channel();
+        bridge.attach(lines);
+        (bridge, sent)
+    }
+
+    #[test]
+    fn the_image_is_refused_over_the_limit_and_never_in_part() {
+        use base64::Engine as _;
+        let base64 = base64::engine::general_purpose::STANDARD;
+        let field = base64.encode(PNG);
+        assert_eq!(image(&field, PNG.len()).unwrap(), PNG);
+        assert_eq!(
+            image(&field, PNG.len() - 1).unwrap_err().0,
+            "The desktop app's image was larger than the limit."
+        );
+        assert!(image("not base64 at all", 1024).is_err());
+    }
+
+    #[test]
+    fn an_answer_carries_the_status_and_only_an_image_when_one_was_sent() {
+        use base64::Engine as _;
+        let report = answer(&json!({ "status": 204 })).unwrap();
+        assert_eq!((report.status, report.png), (204, None));
+        let field = base64::engine::general_purpose::STANDARD.encode(PNG);
+        let report = answer(&json!({ "status": 200, "png_base64": field })).unwrap();
+        assert_eq!(report.status, 200);
+        assert_eq!(report.png.as_deref(), Some(PNG));
+        // The shell's own sentence is the failure, unchanged.
+        let why = answer(&json!({ "error": "The page tried to leave loopback." })).unwrap_err();
+        assert_eq!(why.0, "The page tried to leave loopback.");
+        // A report without a status is not read as 0.
+        assert!(answer(&json!({ "png_base64": field })).is_err());
+        assert!(answer(&json!({ "status": 70000 })).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_probe_this_build_cannot_make_is_refused_before_the_shell_is_asked() {
+        let (bridge, mut sent) = attached();
+        let host = ShellBrowserHost::new(bridge);
+        let settling = PageRequest {
+            settle: Duration::from_secs(5),
+            ..ask()
+        };
+        assert_eq!(
+            host.page(settling).await.unwrap_err().0,
+            "This desktop build cannot read the page's console yet."
+        );
+        let measuring = PageRequest {
+            metrics: true,
+            ..ask()
+        };
+        assert_eq!(
+            host.page(measuring).await.unwrap_err().0,
+            "This desktop build cannot measure the page yet."
+        );
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_job_answers_with_what_the_shell_saw() {
+        use base64::Engine as _;
+        let (bridge, mut sent) = attached();
+        let host = ShellBrowserHost::new(bridge.clone());
+        let waiting = tokio::spawn(async move { host.page(ask()).await });
+        let asked = sent.recv().await.unwrap();
+        assert_eq!(asked["type"], "page_check");
+        assert_eq!(asked["url"], "http://127.0.0.1:1/");
+        assert_eq!(asked["viewport"], json!([VIEWPORT.0, VIEWPORT.1]));
+        assert_eq!(asked["allowed_ms"], 30_000);
+        assert_eq!(asked["screenshot"], true);
+        let id = asked["request_id"].as_str().unwrap().to_owned();
+        let field = base64::engine::general_purpose::STANDARD.encode(PNG);
+        bridge.on_line(
+            &json!({ "type": "page_check_answer", "request_id": id, "status": 200,
+                "png_base64": field })
+            .to_string(),
+        );
+        let report = waiting.await.unwrap().unwrap();
+        assert_eq!((report.status, report.png.as_deref()), (200, Some(PNG)));
+    }
+
+    #[tokio::test]
+    async fn a_shell_that_never_answers_stops_at_the_limit() {
+        let (bridge, mut sent) = attached();
+        let host = ShellBrowserHost::new(bridge);
+        let short = PageRequest {
+            allowed: Duration::from_millis(50),
+            ..ask()
+        };
+        let started = Instant::now();
+        let why = host.page(short).await.unwrap_err();
+        assert_eq!(why.0, "The page ran out of time and was stopped.");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(sent.try_recv().is_ok());
     }
 }

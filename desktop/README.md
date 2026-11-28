@@ -12,6 +12,10 @@ app updates. Its rules are in
   shows the native dialog for approving one held Crew command
   (`src/presence.rs`); `person_key`; and `pick_folder`, which shows the native folder
   dialog and returns the chosen path or null (`src/folder_picker.rs`).
+- It answers Crew's page checks (`src/browser/`): one `page_check` line loads one
+  loopback page in a hidden webview with a profile folder of its own, and answers with
+  the document's status and, when asked, a PNG at 1280x800. Windows only today; every
+  other target registers no browser with the service, so those checks stay `skipped`.
 - The product UI comes from `build/ui`, which `npm run prepare-bundle` fills.
   `loader/index.html` is the embedded startup page, the only document allowed to
   call `restart_core`. The product UI restarts the service through the service's
@@ -29,6 +33,12 @@ itself cannot run there; try it by hand in a built app (`npm run dev` in `deskto
 command. A fresh checkout needs `build/ui`, `build/library` and placeholder
 `src-tauri/binaries/orbynd-<target>` and `orbyn-<target>` files (all ignored by Git) before it
 compiles; `npm run prepare-bundle` makes the real ones.
+
+The page-check rules (`src/browser/`) are tested without a webview: loopback refusal, the
+redirect rule, the status read, the image limit and its size, the profile folder, and the
+answer's shape. The capture itself needs a real WebView2 window, so it is checked by hand:
+serve a page on loopback, run the app with a page check pending, and read the image the
+service kept in the run's evidence.
 
 ## Known limitations
 
