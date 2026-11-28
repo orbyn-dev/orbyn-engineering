@@ -22,7 +22,9 @@ fn migration_95_follows_94_and_drops_the_plan_mode_column_keeping_the_threads() 
     let dir = TempDir::new();
     let store = Store::open(&dir.path().join("orbyn.db"), "epoch-a").unwrap();
     assert!(
-        !thread_columns(&store).iter().any(|name| name == "plan_mode"),
+        !thread_columns(&store)
+            .iter()
+            .any(|name| name == "plan_mode"),
         "the column is gone"
     );
     let project = store
