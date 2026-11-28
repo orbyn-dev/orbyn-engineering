@@ -677,3 +677,32 @@ test("a spent rate limit pauses the details filters: every row, a neutral banner
     service.ghEdit(0, { rateLimited: false });
   }
 });
+
+test("the pull request reads answer from the stand-in forge: breakdown, linked threads, revisions, guide, candidates and stack", async () => {
+  const base = `/api/projects/${projectId}/pulls`;
+  // The breakdown counts the changed files by kind and the lines from the same file rows the Code tab reads.
+  expect(await service.api("GET", `${base}/1/breakdown`)).toEqual({ files: 2, added: 1, modified: 1, deleted: 0, renamed: 0, additions: 3, deletions: 1 });
+  // A thread that linked the pull request is listed on it, and only then.
+  expect(await service.api<unknown[]>("GET", `${base}/3/linked-threads`)).toEqual([]);
+  const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Linked for the read" });
+  await service.api("POST", `/api/threads/${thread.id}/pulls`, { number: 3 });
+  const linked = await service.api<{ id?: string; thread_id?: string }[]>("GET", `${base}/3/linked-threads`);
+  expect(linked.map((row) => row.id ?? row.thread_id)).toEqual([thread.id]);
+  // Revisions are the commits, oldest first, with the first line of the message.
+  expect(await service.api("GET", `${base}/1/revisions`)).toEqual([
+    { sha: "a1b2c3d4e5f6", message: "Rename the helper", author: "ada", committed_at: "2026-10-01T00:00:00Z" },
+    { sha: "f6e5d4c3b2a1", message: "Add the second file", author: "grace", committed_at: "2026-10-02T00:00:00Z" },
+  ]);
+  // The review guide is off until a person turns it on, and says so without inventing one.
+  expect(await service.api("GET", `${base}/1/guide`)).toEqual({ enabled: false, guide: null });
+  // Candidates come from the forge's own people and labels.
+  expect((await service.api<{ name: string }[]>("GET", `${base}/reviewers`)).map((row) => row.name)).toEqual(["ada", "grace"]);
+  expect((await service.api<{ name: string }[]>("GET", `${base}/labels`)).map((row) => row.name)).toEqual(["bug", "docs"]);
+  // The stack puts the first layer first and marks the draft second layer, each with its checks summary.
+  const stack = await service.api<{ position: number; layers: { number: number; draft: boolean; base: string; checks_state: string }[] }>("GET", `${base}/1/stack`);
+  expect(stack.position).toBe(0);
+  expect(stack.layers.map((layer) => [layer.number, layer.draft, layer.base, layer.checks_state])).toEqual([
+    [1, false, "main", "pass"],
+    [2, true, "feat-one", "none"],
+  ]);
+});
