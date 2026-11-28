@@ -14,6 +14,9 @@ test.describe.configure({ mode: "serial" });
  * with its not-found error and its successful second link, and the chip as a bottom sheet on a phone whose long press arms
  * the row and unlinks from it.
  *
+ * The issue page's side of the link: the card's Link to a thread… picker writes one `POST /api/threads/{id}/issue-links`, and
+ * the header's Linked from N threads chip lists the thread from the issue's own read.
+ *
  * Not covered, and why: a failing tracker is not named under the search because `GET /api/issues/find` answers a plain
  * `IssueRef[]` with no per-tracker failure, and the four token trackers that could fail need a keychain token (an owner
  * action); the Linked threads card's read-failure notice and Retry need `GET /api/issues/links` to fail, but that is the
@@ -184,6 +187,40 @@ test("the issue page shows the Linked threads card, and Unlink removes this thre
   await page.goto(`${service.page}#/issues/github/o%2Fr/7`);
   await expect(page.getByRole("group", { name: "Linked threads" })).toContainText("No thread is linked to this issue yet.");
   await expect(page.getByRole("heading", { name: "Retry the queue", exact: true })).toBeVisible();
+});
+
+test("the issue page's Link to a thread… writes one link, and the header chip then lists that thread", async ({ page }) => {
+  // No link yet: the issue page draws no header chip and says no thread is linked.
+  await page.goto(`${service.page}#/issues/github/o%2Fr/7`);
+  await expect(page.getByRole("heading", { name: "Retry the queue", exact: true })).toBeVisible();
+  const card = page.getByRole("group", { name: "Linked threads" });
+  await expect(card).toContainText("No thread is linked to this issue yet.");
+  await expect(page.getByRole("button", { name: "Linked threads", exact: true })).toHaveCount(0);
+
+  // The card's picker searches the app's threads by title and sends one POST for the one it was given.
+  await card.getByRole("button", { name: "Link to a thread…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Link a thread" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("combobox", { name: "Search threads" }).fill(threadTitle);
+  await dialog.getByRole("option", { name: new RegExp(threadTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).first().click();
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/issue-links")) posts.push(new URL(request.url()).pathname);
+  });
+  const written = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${threadId}/issue-links`);
+  await dialog.getByRole("button", { name: "Link", exact: true }).click();
+  expect((await written).status()).toBe(204);
+  await expect(dialog).toBeHidden();
+  expect(posts).toEqual([`/api/threads/${threadId}/issue-links`]);
+
+  // The service holds the link, and the page's own re-read shows the thread in the card and in the header chip.
+  expect((await links())[threadId]!.map((ref) => ref.key)).toEqual(["7"]);
+  await expect(card.locator(`a[href="#/threads/${threadId}"]`)).toBeVisible();
+  const header = page.getByRole("button", { name: "Linked threads", exact: true });
+  await expect(header).toContainText("Linked from 1 thread");
+  await header.click();
+  const list = page.getByRole("dialog", { name: "Linked threads" });
+  await expect(list.locator(`a[href="#/threads/${threadId}"]`)).toContainText(threadTitle);
 });
 
 test("the chip links and unlinks with its own form, refuses an unknown issue, and is a sheet on a phone", async ({ page }) => {
