@@ -834,3 +834,37 @@ async fn a_merge_held_at_the_gate_is_its_own_wait_and_a_release_drops_it() {
         "the release moves it out of the gate"
     );
 }
+
+/// The Review queue's "N more wait for you in the Inbox" counts a held command and a merge held at the gate: the Inbox
+/// draws both, and the queue answers neither.
+#[tokio::test]
+async fn the_review_queue_counts_a_held_command_and_a_merge_gate_wait_as_elsewhere() {
+    let w = crew(arc(|_, root| built(root))).await;
+    let task = w.built_work().await;
+    // A second task carries the held command, since the fixture gives its task a worker of its own.
+    let held_task = started_hanging(&w, "Hold a command.").await;
+    crate::crew::fixtures::hold_command(
+        &w.core,
+        &held_task,
+        std::path::Path::new("checkout"),
+        "make deploy",
+    );
+    let mut entry =
+        crate::crew::fixtures::merge_entry(&task, "/repo", "The merge is held at the gate.");
+    entry.crew_id = w.task(&task).crew_id;
+    w.core.store.add_merge_entry(&entry).unwrap();
+
+    let queue = w.core.crew_review_queue(crate::util::unix_now()).unwrap();
+    let count = |kind: NeedsYouKind| {
+        queue
+            .waiting_elsewhere
+            .iter()
+            .find(|(seen, _)| *seen == kind)
+            .map(|(_, count)| *count)
+    };
+    assert_eq!(count(NeedsYouKind::CommandApproval), Some(1), "{queue:?}");
+    assert_eq!(count(NeedsYouKind::MergeGateWaiting), Some(1), "{queue:?}");
+    // The queue's own review waits are still its own, never elsewhere.
+    assert_eq!(count(NeedsYouKind::MergeWaiting), None);
+    assert_eq!(count(NeedsYouKind::BackgroundReview), None);
+}
