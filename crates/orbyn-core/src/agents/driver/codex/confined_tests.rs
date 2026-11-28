@@ -65,6 +65,7 @@ fn spec(confine: Option<Confinement>, base: &Path) -> RunSpec {
         run_dir: base.join("data/runs/mine"),
         confine,
         crew_task: Some(TASK.to_owned()),
+        result_schema: None,
     }
 }
 

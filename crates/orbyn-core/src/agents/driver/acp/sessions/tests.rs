@@ -82,6 +82,7 @@ impl Fixture {
             run_dir: self.dir.path().join("run"),
             confine: None,
             crew_task: None,
+            result_schema: None,
         };
         let handle = self.driver.start_run(spec, tx).await.unwrap();
         let mut events = Vec::new();

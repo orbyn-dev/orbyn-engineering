@@ -193,6 +193,13 @@ impl RunManager {
         } else {
             RunKind::parse(&sent_prompt)
         };
+        // An engine that enforces a result schema itself is given it with the turn (M20); `execute` then left the prompt
+        // instruction out.
+        let result_schema = if sent_kind == RunKind::Turn {
+            self.native_result_schema(&scope.run_id, driver.native_result_schema())
+        } else {
+            None
+        };
         // An app's note rides with the next ordinary turn only, and the timeline
         // records exactly what was sent before the engine sees it.
         if kind == RunKind::Turn
@@ -261,6 +268,7 @@ impl RunManager {
             run_dir: run_dir.to_path_buf(),
             confine,
             crew_task,
+            result_schema,
         };
         let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
         let mut warm = warm;

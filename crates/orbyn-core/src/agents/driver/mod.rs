@@ -122,6 +122,9 @@ pub struct RunSpec {
     /// Set for a crew worker: the task it works. Its engine process carries a git identity that names the task
     /// (`worker_identity`), so a commit it makes can be told from a person's.
     pub crew_task: Option<String>,
+    /// A JSON Schema the engine enforces on this turn's final message itself (M20), for an engine that takes one natively
+    /// (`EngineDriver::native_result_schema`). The core still validates the message it gets; this only constrains it.
+    pub result_schema: Option<serde_json::Value>,
 }
 
 /// A separate, ephemeral approval turn. It has no checkout, session, attachments,
@@ -598,6 +601,12 @@ pub trait EngineDriver: Send + Sync {
 
     /// Every input this engine's run process is launched with, for an engine that can
     /// start the next turn's process ahead of time. `None` means it cannot.
+    /// Whether this engine enforces a result schema on a turn itself. An engine that does not gets Orbyn's fixed prompt
+    /// instruction instead.
+    fn native_result_schema(&self) -> bool {
+        false
+    }
+
     fn warm_key(&self, _spec: &RunSpec) -> Option<String> {
         None
     }

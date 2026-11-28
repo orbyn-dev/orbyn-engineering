@@ -29,6 +29,7 @@ pub fn run_spec() -> RunSpec {
         run_dir: PathBuf::from("/run"),
         confine: None,
         crew_task: None,
+        result_schema: None,
     }
 }
 
