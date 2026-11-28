@@ -36,7 +36,7 @@ impl Core {
         // arbitrary client paths are copied to the audit record.
         self.store.append_audit(&audit)?;
         let prepared = async {
-            let project = self.explorer_project(project_id)?;
+            let project = self.explorer_project_for_files(project_id)?;
             if !super::well_formed(id) {
                 return Err(CoreError::NotFound("worktree".into()));
             }
@@ -84,7 +84,7 @@ impl Core {
             let _permit = permit;
             let result = workspace.admit_with(|| {
                 if !store.project(&project_id)?.trusted {
-                    return Err(CoreError::FolderUntrusted);
+                    return Err(CoreError::FolderUntrustedFiles);
                 }
                 let guard = Guard::with_library(&target.path, &data_dir, workspace.root().ok())?;
                 let roots = [target.path.clone(), guard.root().to_path_buf()];
@@ -127,7 +127,7 @@ impl Core {
             let thread = self.store.thread(thread_id)?;
             let project = self.store.project(&thread.project_id)?;
             if !project.trusted {
-                return Err(CoreError::FolderUntrusted);
+                return Err(CoreError::FolderUntrustedFiles);
             }
             if !Path::new(&thread.cwd).is_dir() {
                 return Err(CoreError::NotFound("thread checkout".into()));
@@ -159,7 +159,7 @@ impl Core {
             let _permit = permit;
             let result = workspace.admit_with(|| {
                 if !store.project(&project_id)?.trusted {
-                    return Err(CoreError::FolderUntrusted);
+                    return Err(CoreError::FolderUntrustedFiles);
                 }
                 refuse_active_sessions(&store, &terminals, &roots)?;
                 apply(&guard, &action)
@@ -291,7 +291,7 @@ impl Location {
 fn no_link(path: &Path) -> Result<std::fs::Metadata> {
     let meta = std::fs::symlink_metadata(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            CoreError::NotFound("file or folder".into())
+            CoreError::FileMissing
         } else {
             error.into()
         }
@@ -404,7 +404,7 @@ fn apply(guard: &Guard, action: &ExplorerFileAction) -> Result<()> {
     }
     .map_err(|error| match error.kind() {
         std::io::ErrorKind::AlreadyExists => invalid("The destination already exists."),
-        std::io::ErrorKind::NotFound => CoreError::NotFound("file or folder".into()),
+        std::io::ErrorKind::NotFound => CoreError::FileMissing,
         std::io::ErrorKind::DirectoryNotEmpty => invalid("Only empty folders can be deleted."),
         std::io::ErrorKind::Unsupported => {
             invalid("This folder's file system cannot move files safely.")

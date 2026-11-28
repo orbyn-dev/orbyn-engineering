@@ -247,7 +247,7 @@ async fn untrusted_unknown_and_running_targets_refuse_mutation() {
             }
         )
         .await,
-        Err(CoreError::FolderUntrusted)
+        Err(CoreError::FolderUntrustedFiles)
     ));
     assert!(
         act(
@@ -794,4 +794,20 @@ async fn watched_nested_folders_do_not_block_moving_or_deleting_their_ancestor()
             .is_err(),
         "the watch stays live"
     );
+}
+
+/// The words a person reads for the two refusals of a file action, and the codes the web switches on.
+#[test]
+fn the_file_action_refusals_use_their_own_sentences_and_codes() {
+    assert_eq!(
+        CoreError::FileMissing.to_string(),
+        "That file or folder was not found."
+    );
+    assert_eq!(CoreError::FileMissing.code(), "not_found");
+    assert_eq!(CoreError::FileMissing.status(), 404);
+    assert_eq!(
+        CoreError::FolderUntrustedFiles.to_string(),
+        "Trust this folder before changing files in it."
+    );
+    assert_eq!(CoreError::FolderUntrustedFiles.code(), "folder_untrusted");
 }

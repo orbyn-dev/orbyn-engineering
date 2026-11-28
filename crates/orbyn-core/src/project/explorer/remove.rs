@@ -34,7 +34,7 @@ impl Core {
         // A durable attempt is required before any filesystem effect.
         self.store.append_audit(&audit)?;
         let prepared = async {
-            let project = self.explorer_project(project_id)?;
+            let project = self.explorer_project_for_files(project_id)?;
             if !project.is_git {
                 return Err(CoreError::Invalid(
                     "This folder is not a Git checkout.".into(),
@@ -139,7 +139,7 @@ pub(super) async fn effect(
     limit: std::time::Duration,
 ) -> Result<()> {
     if !store.project(project_id)?.trusted {
-        return Err(CoreError::FolderUntrusted);
+        return Err(CoreError::FolderUntrustedFiles);
     }
     // Git's own removal deletes ignored files without asking.
     let status = super::status::bounded(
