@@ -15,8 +15,11 @@ use support::{Options, Service, TempDir};
 const PNG_CANARY: &str = "ORBYN_SCREEN_CANARY";
 
 /// The one fake tool program the unit device tests run too:
-/// `crates/orbynd/tests/fixtures/devices-fake-tool.js`. The shims below pass the tool
-/// name and `ORBYN_DEVICES_FAKE_DIR` the way that program expects.
+/// `crates/orbynd/tests/fixtures/devices-fake-tool.js`. The launchers below carry no
+/// arguments of their own: Windows follows a `.cmd` to the script it wraps and runs that
+/// script with only the argv the service built, so a literal tool name or fake dir in the
+/// shim would be dropped. A per-tool script adds both in front of the service's argv, the
+/// same two the unit support puts in its fixed tool prefix.
 const FAKE: &str = include_str!("fixtures/devices-fake-tool.js");
 
 fn fake(dir: &Path) -> PathBuf {
@@ -24,19 +27,26 @@ fn fake(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("devices-fake-tool.cjs"), FAKE).unwrap();
     for tool in ["adb", "emulator", "xcrun"] {
+        // This script sits in the fake dir's `bin`, so it finds the fake dir as its parent,
+        // and the service's argv follows the two arguments the shared program always takes.
+        std::fs::write(
+            bin.join(format!("{tool}.cjs")),
+            format!(
+                "const path = require('node:path');\n\
+                 process.argv.splice(2, 0, '{tool}', path.resolve(__dirname, '..'));\n\
+                 require('./devices-fake-tool.cjs');\n"
+            ),
+        )
+        .unwrap();
         std::fs::write(
             bin.join(format!("{tool}.cmd")),
-            format!(
-                "@node \"%~dp0\\devices-fake-tool.cjs\" {tool} \"%ORBYN_DEVICES_FAKE_DIR%\" %*\r\n"
-            ),
+            format!("@node \"%~dp0\\{tool}.cjs\" %*\r\n"),
         )
         .unwrap();
         let unix = bin.join(tool);
         std::fs::write(
             &unix,
-            format!(
-                "#!/bin/sh\nexec node \"$(dirname \"$0\")/devices-fake-tool.cjs\" {tool} \"$ORBYN_DEVICES_FAKE_DIR\" \"$@\"\n"
-            ),
+            format!("#!/bin/sh\nexec node \"$(dirname \"$0\")/{tool}.cjs\" \"$@\"\n"),
         )
         .unwrap();
         #[cfg(unix)]
@@ -48,7 +58,7 @@ fn fake(dir: &Path) -> PathBuf {
     bin
 }
 
-fn options(dir: &TempDir, bin: &Path, with_person_key: bool) -> Options {
+fn options(bin: &Path, with_person_key: bool) -> Options {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(
         std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path)),
@@ -63,10 +73,6 @@ fn options(dir: &TempDir, bin: &Path, with_person_key: bool) -> Options {
         env: vec![
             ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
             ("ORBYN_LOG".into(), "info".into()),
-            (
-                "ORBYN_DEVICES_FAKE_DIR".into(),
-                dir.path().to_string_lossy().into_owned(),
-            ),
             ("PATH".into(), path.to_string_lossy().into_owned()),
         ],
     }
@@ -78,10 +84,7 @@ fn service(dir: &TempDir) -> Service {
 
 fn service_with(dir: &TempDir, with_person_key: bool) -> Service {
     let bin = fake(dir.path());
-    Service::start(
-        &dir.path().join("data"),
-        options(dir, &bin, with_person_key),
-    )
+    Service::start(&dir.path().join("data"), options(&bin, with_person_key))
 }
 
 fn calls(dir: &TempDir) -> String {
