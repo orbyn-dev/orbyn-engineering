@@ -15,7 +15,12 @@ impl RunManager {
         write_scope: WriteScope,
         stops: Stops,
     ) {
-        // A run that asked for a typed result gets Orbyn's fixed instruction after the person's text (M20).
+        // A run that asked for a typed result gets Orbyn's fixed instruction after the person's text (M20), unless its engine
+        // enforces the schema itself and takes it with the turn.
+        let native = self
+            .engines
+            .driver(&thread.engine)
+            .is_ok_and(|driver| driver.native_result_schema());
         let prompt = match self
             .results
             .lock()
@@ -24,7 +29,10 @@ impl RunManager {
         {
             // Only an ordinary message gets the instruction: a slash command or goal action is classified from the
             // person's own words and must reach the engine as written.
-            Some(request) if matches!(RunKind::parse(&prompt), RunKind::Turn) => {
+            Some(request)
+                if matches!(RunKind::parse(&prompt), RunKind::Turn)
+                    && !(native && request.native_schema().is_some()) =>
+            {
                 request.instructed(&prompt)
             }
             _ => prompt,
@@ -266,6 +274,7 @@ impl RunManager {
                 .join(format!("warm-{}", crate::util::new_id())),
             confine: None,
             crew_task: None,
+            result_schema: None,
         };
         // No update may begin while this process starts and is parked: it would hold
         // the binary being replaced, which Windows refuses.

@@ -317,3 +317,72 @@ fn a_bare_scalar_and_a_fence_inside_a_string_are_read() {
         json!("a ``` b")
     );
 }
+
+fn strict(schema: Value) -> Option<Value> {
+    ResultRequest::from_body(Some(schema), None)
+        .unwrap()
+        .unwrap()
+        .native_schema()
+        .cloned()
+}
+
+#[test]
+fn a_strict_schema_is_given_to_an_engine_natively() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "n": { "type": "integer" },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "inner": {
+                "type": "object",
+                "properties": { "ok": { "type": "boolean" } },
+                "required": ["ok"],
+                "additionalProperties": false,
+            },
+        },
+        "required": ["n", "tags", "inner"],
+        "additionalProperties": false,
+    });
+    assert_eq!(strict(schema.clone()), Some(schema));
+}
+
+#[test]
+fn a_schema_native_output_cannot_take_keeps_the_prompt_instruction() {
+    // An optional property, open extra properties, a non-object root, a $ref and a oneOf are each outside the shape.
+    let optional = json!({
+        "type": "object",
+        "properties": { "a": { "type": "string" }, "b": { "type": "string" } },
+        "required": ["a"],
+        "additionalProperties": false,
+    });
+    let open = json!({
+        "type": "object",
+        "properties": { "a": { "type": "string" } },
+        "required": ["a"],
+    });
+    let root_string = json!({ "type": "string" });
+    let with_ref = json!({
+        "type": "object",
+        "properties": { "a": { "$ref": "#/$defs/x" } },
+        "required": ["a"],
+        "additionalProperties": false,
+        "$defs": { "x": { "type": "string" } },
+    });
+    let one_of = json!({
+        "type": "object",
+        "properties": { "a": { "oneOf": [{ "type": "string" }, { "type": "integer" }] } },
+        "required": ["a"],
+        "additionalProperties": false,
+    });
+    for (name, schema) in [
+        ("optional", optional),
+        ("open", open),
+        ("root string", root_string),
+        ("$ref", with_ref),
+        ("oneOf", one_of),
+    ] {
+        assert!(strict(schema).is_none(), "{name} is not native-shaped");
+    }
+    // The terminal proposal's note is optional, so that run keeps the instruction too.
+    assert!(terminal().native_schema().is_none());
+}

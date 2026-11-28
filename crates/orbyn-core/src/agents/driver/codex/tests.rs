@@ -9,7 +9,7 @@ use super::sandbox::{
     approval_policy, collaboration_mode, sandbox_policy, thread_config, tier_param,
 };
 use super::tools::codex_tools;
-use super::turn::started_turn;
+use super::turn::{started_turn, turn_params};
 use crate::agents::driver::{EngineOutcome, RunKind};
 use crate::agents::selection::SERVICE_TIER;
 use crate::governance::approvals::Verdict;
@@ -500,6 +500,7 @@ fn turn_spec() -> RunSpec {
         run_dir: "/run".into(),
         confine: None,
         crew_task: None,
+        result_schema: None,
     }
 }
 
@@ -1240,4 +1241,22 @@ fn a_usage_limit_takes_its_reset_from_the_error_first_then_the_account_window_th
         limited(&mapper().on_notification("error", &bare)),
         Some(None)
     );
+}
+
+#[test]
+fn a_result_schema_goes_to_codex_with_the_turn_and_only_then() {
+    let thread = json!({ "model": "m", "reasoningEffort": "low" });
+    let plain = turn_params(&turn_spec(), "workspace-write", "s", &thread).unwrap();
+    assert!(plain.get("outputSchema").is_none(), "{plain}");
+
+    let schema = json!({
+        "type": "object",
+        "properties": { "n": { "type": "integer" } },
+        "required": ["n"],
+        "additionalProperties": false,
+    });
+    let mut spec = turn_spec();
+    spec.result_schema = Some(schema.clone());
+    let asked = turn_params(&spec, "workspace-write", "s", &thread).unwrap();
+    assert_eq!(asked["outputSchema"], schema);
 }

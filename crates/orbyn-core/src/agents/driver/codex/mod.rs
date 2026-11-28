@@ -82,6 +82,10 @@ impl CodexDriver {
 
 #[async_trait]
 impl EngineDriver for CodexDriver {
+    fn native_result_schema(&self) -> bool {
+        true
+    }
+
     fn descriptor(&self) -> EngineDescriptor {
         let (id, name) = self
             .named
