@@ -107,9 +107,20 @@ pub struct PageParams {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VisualParams {
+    /// A name for the frame, shown with the result.
     pub frame: CrewShortText,
-    pub tolerance_permille: u32,
+    /// The baseline PNG, a repository file the answer key protects (the worker cannot rewrite it).
+    pub baseline: CrewPath,
+    /// The command that serves the page, as for a `preview`.
+    pub serve: String,
+    pub url: CrewLoopbackUrl,
+    /// The share of differing pixels that still passes, in thousandths. It can only tighten [`DEFAULT_TOLERANCE_PERMILLE`].
+    #[serde(default)]
+    pub tolerance_permille: Option<u32>,
 }
+
+/// The share of differing pixels a `visual_compare` allows when the key does not tighten it: 0.1%.
+pub const DEFAULT_TOLERANCE_PERMILLE: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -223,7 +234,14 @@ impl CrewCheck {
             CheckParams::Preview(p) => text("serve", &p.serve, 1000)?,
             CheckParams::HttpProbe(p) => within("expect_status", p.expect_status.into(), 100, 599)?,
             CheckParams::Visual(p) => {
-                within("tolerance_permille", p.tolerance_permille.into(), 0, 1000)?
+                text("serve", &p.serve, 1000)?;
+                if p.tolerance_permille
+                    .is_some_and(|t| t > DEFAULT_TOLERANCE_PERMILLE)
+                {
+                    return Err(CrewError::invalid(format!(
+                        "params: tolerance_permille only tightens the default of {DEFAULT_TOLERANCE_PERMILLE} (0.1% of pixels)"
+                    )));
+                }
             }
             _ => {}
         }

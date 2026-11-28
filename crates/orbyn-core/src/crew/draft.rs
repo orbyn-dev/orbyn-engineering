@@ -179,7 +179,7 @@ pub(super) fn answer_key_schema() -> Value {
                                 schema: {schema, instance}: one self-contained JSON Schema and the JSON instance to validate against it. \
                                 http_probe: {url (loopback), expect_status}. \
                                 preview: {serve (the command that serves the page), url (loopback), screenshot?}. screenshot_only, accessibility_audit: {url (loopback), screenshot?}. \
-                                visual_compare: {frame, tolerance_permille}. performance_budget: {serve, url (loopback), metric (total_bytes|js_bytes|dom_nodes|lcp_ms), max}. \
+                                visual_compare: {frame, baseline (a protected repository PNG), serve, url (loopback), tolerance_permille? (only tightens 1 = 0.1% of pixels)}. performance_budget: {serve, url (loopback), metric (total_bytes|js_bytes|dom_nodes|lcp_ms), max}. \
                                 repo_required: {name?, note?}: runs the repository's own checks (.orbyn/crew.json checks[].run). \
                                 manual: {name?, note?}. secret_scan: {}: the changed files, for recognised secrets. licence_scan: {}."
                         },

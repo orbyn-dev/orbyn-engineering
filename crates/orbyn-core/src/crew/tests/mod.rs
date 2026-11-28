@@ -94,6 +94,7 @@ mod resume_held;
 mod reviewer_only;
 mod unmanaged;
 mod unrun_kinds;
+mod visual;
 // The checks are shell commands (`touch`, `rm`, `sleep`, a loop), so these tests run where there is a POSIX shell.
 #[cfg(unix)]
 mod rerun;

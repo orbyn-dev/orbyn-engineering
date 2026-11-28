@@ -422,7 +422,7 @@ retries with the reason. The same failure twice means one change of approach, an
     allowed licences have to arrive as data and the licence source has to be offline. A key with nothing it can
     run goes to `needs_person`.
     - `preview`: A preview needs the desktop app's browser engine, and this device offers none. The decision is made: the key's serve command serves the page, and an error-level console message fails it.
-    - `visual_compare`: A visual compare needs that browser engine and a decision on the baseline frame, its tolerance and where the image is kept.
+    - `visual_compare`: A visual compare needs the desktop app's browser engine, and this device offers none. The decision is made: a protected baseline, 0.1% of pixels, images kept in the run's evidence.
     - `screenshot_only`: A screenshot needs the desktop app's browser engine, and this device offers none. The decision on storage is made: the image stays in the run's evidence.
     - `accessibility_audit`: An accessibility audit needs a rendered page and a decision on which accessibility bar counts as passing.
     - `performance_budget`: A performance budget needs the desktop app's browser engine, and this device offers none. The decision is made: the key names the metric and its maximum.
@@ -431,7 +431,7 @@ retries with the reason. The same failure twice means one change of approach, an
     - `preview` params: `serve` (the command that serves the page, run in the task's worktree like a `command` check and stopped afterwards), `url` (loopback), `screenshot?`. It waits up to 60 s for the URL to answer, loads the page once and passes with HTTP 200 and no error-level console message or uncaught exception within 5 s of load. Warnings never fail.
     - `screenshot_only` params: `url` (loopback), `screenshot?`. Evidence, not a gate: it passes when the image was captured and fails when the page does not answer 2xx. The PNG stays in the run's evidence folder for the person; the worker and the lead never receive the image or its path.
     - `performance_budget` params: `serve` and the same loopback `url` as the preview, `metric` and `max` in the key, units in the metric name (`total_bytes`, `js_bytes`, `dom_nodes`, `lcp_ms`; any other metric is refused when the key is drafted). No built-in budget. The counts come from one load; `lcp_ms` is the median of three loads and passes within 20% of `max`, a noise margin the evidence records. Measured on loopback: it catches a regression and is not a field measurement.
-    - `visual_compare` (planned): `tolerance_permille` is the share of differing pixels in thousandths (default 1, which is 0.1%); it can only tighten the default.
+    - `visual_compare` params: `frame` (a name), `baseline` (a PNG in the repository that the key lists in `protected_paths`, so the worker cannot rewrite it), `serve`, loopback `url`, `tolerance_permille?`. The page is captured at 1280x800. A pixel differs when a channel is more than 8/255 away; `tolerance_permille` is the share of differing pixels in thousandths, default 1 (0.1%), and a key can only tighten it. A capture of another size than the baseline fails; a missing baseline is an `error` and is never created. The capture and a diff image stay in the run's evidence for the person.
 
 **Harness-to-harness communication** (the new part)
 
