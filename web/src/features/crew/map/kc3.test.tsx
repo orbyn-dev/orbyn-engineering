@@ -66,4 +66,11 @@ describe("the Map's Working word", () => {
     await open("crew-map-one");
     expect(screen.getByTestId("map-summary")).toHaveTextContent("1 worker · 0 working · 0 need you");
   });
+
+  it("says Idle for the whole crew when the service says it is idle, and for no worker", async () => {
+    await open("crew-map-idle");
+    expect(screen.getByTestId("map-summary")).toHaveTextContent("2 workers · 0 working · 0 need you · Idle");
+    expect(screen.getAllByText("Passed").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(".mp-idle")).toHaveLength(1);
+  });
 });
