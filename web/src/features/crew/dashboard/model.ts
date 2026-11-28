@@ -126,6 +126,8 @@ export interface LiveWork {
 export interface DashLive {
   needsYou: LiveWait[];
   working: LiveWork[];
+  /** The whole crew is idle (crew-level, from the service). Carried, not drawn: the page has no Idle tile. */
+  idle: boolean;
   truncated: boolean;
 }
 
@@ -197,6 +199,7 @@ const liveOf = (live: DashboardHistory["live"]): DashLive | null => {
     working: works
       .map((row) => ({ why: typeof row?.why === "string" ? row.why : "", count: count(row?.count) }))
       .filter((row) => row.count > 0),
+    idle: live.idle === true,
     truncated: live.truncated === true,
   };
 };

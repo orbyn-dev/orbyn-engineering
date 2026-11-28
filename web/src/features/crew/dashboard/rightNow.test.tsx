@@ -120,4 +120,21 @@ describe("the Right now row", () => {
     expect(rows("Needs you")).toEqual([["future wait", "2"]]);
     expect(rows("Working")).toEqual([["future_why", "1"]]);
   });
+
+  it("still draws Right now for a repository with no merges, beside No merges yet", async () => {
+    mock.reset("crew");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await real(input, init);
+      if (!String(input).includes("/api/crew/dashboard")) return response;
+      const body = (await response.json()) as DashboardHistory;
+      body.live = { needs_you: [{ kind: "watch_failing", count: 1 }] as never, working: [], idle: false, truncated: false };
+      return new Response(JSON.stringify(body), { status: response.status });
+    });
+    render(<Dashboard sample projects={SAMPLE_PROJECTS} initial={{ project: "orbyn-engine" }} />);
+    expect(await screen.findByText("No merges yet")).toBeInTheDocument();
+    expect(value("Needs you")).toBe("1");
+    expect(rows("Needs you")).toEqual([["A watch that is failing", "1"]]);
+    expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
+  });
 });
