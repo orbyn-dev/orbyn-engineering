@@ -6,6 +6,7 @@ import { useUi } from "../../../../product/state/ui";
 import { blocksApi, setBlocksApi, type BlockList, type BlockOutputPage, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
 import { realBlocksApi } from "./blocksClient";
 import { CommandBlocks } from "./CommandBlocks";
+import { useComposerChips } from "../../../../product/state/composerChipStore";
 
 const T0 = Date.UTC(2026, 10, 22, 14, 0, 0);
 const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
@@ -605,5 +606,25 @@ describe("filter and find controls", () => {
     await user.click(within(card).getByRole("button", { name: "Filter output" }));
     expect(within(card).getByRole("textbox", { name: "Filter output" })).toHaveFocus();
     expect(card.querySelector(".cb-out")).toBeInTheDocument();
+  });
+});
+
+describe("Send to agent", () => {
+  beforeEach(() => useComposerChips.setState({ chips: {} }));
+
+  it("adds the block to the message as a chip naming the command, its exit and its lines, and sends nothing", async () => {
+    install([block({ command: "npm test", exit_code: 1 })], { b1: page("one\ntwo\nthree") });
+    mount();
+    await userEvent.click(await screen.findByRole("button", { name: "Send to agent" }));
+    await waitFor(() => expect(useComposerChips.getState().chips.th).toHaveLength(1));
+    expect(useComposerChips.getState().chips.th?.[0]).toMatchObject({ kind: "terminal", command: "npm test", exitCode: 1, output: "one\ntwo\nthree", lineStart: 1, lineEnd: 3 });
+    expect(useUi.getState().toasts.map((t) => t.text)).toContain("Output added to your message");
+  });
+
+  it("is absent while the command runs and for a full-screen program", async () => {
+    install([block({ id: "r", command: "sleep 9", ended_at: null, exit_code: null }), block({ id: "f", command: "vim", fullscreen: true })]);
+    mount();
+    await screen.findByRole("group", { name: "Command sleep 9" });
+    expect(screen.queryByRole("button", { name: "Send to agent" })).toBeNull();
   });
 });
