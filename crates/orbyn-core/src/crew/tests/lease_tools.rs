@@ -14,8 +14,12 @@ use serde_json::{Value, json};
 use super::harness::{Turn, World, bind, brief, key, report, world, world_with};
 
 const DOCS: &str = "docs/**";
-/// Later than any clock this test runs on; whole seconds in UTC, as a lease expiry must be.
-const FUTURE: &str = "2099-01-01T00:00:00Z";
+/// Ten minutes past the first call, whole seconds in UTC as a lease expiry must be: later than the request, and inside
+/// the thirty minutes a test brief may run. One value for the whole test process, so a test can compare to it.
+fn future() -> &'static str {
+    static AT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    AT.get_or_init(|| expiry_in(600))
+}
 
 fn docs_leases(w: &World, task: &str, state: LeaseState) -> Vec<orbyn_contracts::Lease> {
     w.core
@@ -60,7 +64,7 @@ async fn a_worker_requests_and_releases_a_lease() {
         0 => Turn::Steps(vec![
             (
                 crate::crew::LEASE_REQUEST_TOOL,
-                json!({ "paths": [DOCS], "mode": "read", "expires_at": FUTURE }),
+                json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
             ),
             (crate::crew::LEASE_RELEASE_TOOL, json!({ "paths": [DOCS] })),
             ("crew_report", report("done")),
@@ -84,7 +88,7 @@ async fn a_worker_requests_and_releases_a_lease() {
     let granted = granted.first().expect("the lease the worker asked for");
     assert_eq!(granted.holder.as_str(), member.as_str());
     assert_eq!(granted.mode, LeaseMode::Read);
-    assert_eq!(granted.expires_at.as_str(), FUTURE);
+    assert_eq!(granted.expires_at.as_str(), future());
     assert_eq!(granted.author.role, CrewRole::Core);
     assert_eq!(granted.author.engine.as_str(), "orbyn");
 
@@ -184,7 +188,7 @@ async fn a_request_refuses_what_the_core_may_not_grant() {
         .call(
             &token,
             crate::crew::LEASE_REQUEST_TOOL,
-            json!({ "paths": ["src/**"], "mode": "write", "expires_at": FUTURE, "holder": "worker-02" }),
+            json!({ "paths": ["src/**"], "mode": "write", "expires_at": future(), "holder": "worker-02" }),
         )
         .await;
     assert!(refused, "{answer}");
@@ -194,7 +198,7 @@ async fn a_request_refuses_what_the_core_may_not_grant() {
         .call(
             &token,
             crate::crew::LEASE_REQUEST_TOOL,
-            json!({ "paths": ["docs/**"], "mode": "write", "expires_at": FUTURE }),
+            json!({ "paths": ["docs/**"], "mode": "write", "expires_at": future() }),
         )
         .await;
     assert!(refused, "{answer}");
@@ -204,7 +208,7 @@ async fn a_request_refuses_what_the_core_may_not_grant() {
         .call(
             &token,
             crate::crew::LEASE_REQUEST_TOOL,
-            json!({ "paths": ["tests/check.rs"], "mode": "write", "expires_at": FUTURE }),
+            json!({ "paths": ["tests/check.rs"], "mode": "write", "expires_at": future() }),
         )
         .await;
     assert!(refused, "{answer}");
@@ -231,7 +235,7 @@ async fn a_request_refuses_a_path_another_member_holds() {
         .call(
             &d.ta,
             crate::crew::LEASE_REQUEST_TOOL,
-            json!({ "paths": [DOCS], "mode": "read", "expires_at": FUTURE }),
+            json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
         )
         .await;
     assert!(refused, "{answer}");
@@ -272,7 +276,7 @@ async fn a_grant_waits_for_the_one_in_flight() {
     let mut request = Box::pin(w.call(
         &token,
         crate::crew::LEASE_REQUEST_TOOL,
-        json!({ "paths": [DOCS], "mode": "read", "expires_at": FUTURE }),
+        json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
     ));
     let mut start = Box::pin(w.start(
         brief(json!({
@@ -363,7 +367,7 @@ async fn a_release_waits_for_the_grant_in_flight() {
         .call(
             &token,
             crate::crew::LEASE_REQUEST_TOOL,
-            json!({ "paths": [DOCS], "mode": "read", "expires_at": FUTURE }),
+            json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
         )
         .await;
     assert!(!refused, "{answer}");
@@ -414,7 +418,7 @@ async fn a_request_and_a_start_race_for_the_same_path() {
     let mut request = Box::pin(w.call(
         &token,
         crate::crew::LEASE_REQUEST_TOOL,
-        json!({ "paths": [DOCS], "mode": "read", "expires_at": FUTURE }),
+        json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
     ));
     let mut start = Box::pin(w.start(
         brief(json!({
@@ -469,7 +473,7 @@ async fn a_request_waiting_for_a_grant_stores_nothing_after_the_run_end() {
     let mut request = Box::pin(w.call(
         &token,
         crate::crew::LEASE_REQUEST_TOOL,
-        json!({ "paths": [DOCS], "mode": "read", "expires_at": FUTURE }),
+        json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
     ));
     tokio::select! {
         biased;
@@ -525,7 +529,7 @@ async fn a_path_scoped_lease_leaves_the_briefs_write_grant_live() {
         .call(
             &token,
             crate::crew::LEASE_REQUEST_TOOL,
-            json!({ "paths": ["src/one.rs"], "mode": "write", "expires_at": FUTURE }),
+            json!({ "paths": ["src/one.rs"], "mode": "write", "expires_at": future() }),
         )
         .await;
     assert!(!refused, "{answer}");
@@ -572,4 +576,94 @@ async fn a_path_scoped_lease_leaves_the_briefs_write_grant_live() {
                 && lease.paths.iter().any(|path| path.as_str() == "src/one.rs")),
         "{leases:?}"
     );
+}
+
+/// A lease cannot be asked to outlive the run: the brief's minutes from the task's start are the limit.
+#[tokio::test]
+async fn a_request_past_the_runs_own_limit_is_refused() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let (started, error) = w.start(brief(json!({})), key()).await;
+    assert!(!error, "{started}");
+    let id = started["task"].as_str().unwrap().to_owned();
+    let token = worker_token(&w, &id);
+
+    // The test brief runs thirty minutes; two hours is past it, ten minutes is not.
+    let (answer, refused) = w
+        .call(
+            &token,
+            crate::crew::LEASE_REQUEST_TOOL,
+            json!({ "paths": [DOCS], "mode": "read", "expires_at": expiry_in(2 * 60 * 60) }),
+        )
+        .await;
+    assert!(refused, "{answer}");
+    assert_eq!(answer["code"], "not_authorized");
+    assert!(docs_leases(&w, &id, LeaseState::Granted).is_empty());
+
+    let (answer, refused) = w
+        .call(
+            &token,
+            crate::crew::LEASE_REQUEST_TOOL,
+            json!({ "paths": [DOCS], "mode": "read", "expires_at": expiry_in(10 * 60) }),
+        )
+        .await;
+    assert!(!refused, "{answer}");
+}
+
+/// One member holds at most sixteen live leases; the seventeenth is refused until one is released.
+#[tokio::test]
+async fn a_member_holds_at_most_sixteen_live_leases() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let (started, error) = w.start(brief(json!({})), key()).await;
+    assert!(!error, "{started}");
+    let id = started["task"].as_str().unwrap().to_owned();
+    let token = worker_token(&w, &id);
+
+    // The brief's own write lease counts as one live lease, so fifteen requests fill the sixteen.
+    let live_before = {
+        let crew = w.task(&id).crew_id;
+        let member = w.core.store.crew_run(&id).unwrap().unwrap().member;
+        w.core
+            .live_crew_leases(&crew, crate::util::unix_now())
+            .unwrap()
+            .into_iter()
+            .filter(|(_, lease)| lease.holder.as_str() == member.as_str())
+            .count()
+    };
+    for n in 0..(16 - live_before) {
+        let (answer, refused) = w
+            .call(
+                &token,
+                crate::crew::LEASE_REQUEST_TOOL,
+                json!({ "paths": [format!("docs/{n}.md")], "mode": "read", "expires_at": future() }),
+            )
+            .await;
+        assert!(!refused, "request {n}: {answer}");
+    }
+    let (answer, refused) = w
+        .call(
+            &token,
+            crate::crew::LEASE_REQUEST_TOOL,
+            json!({ "paths": ["docs/extra.md"], "mode": "read", "expires_at": future() }),
+        )
+        .await;
+    assert!(refused, "{answer}");
+    assert_eq!(answer["code"], "not_authorized");
+
+    // Releasing one makes room.
+    let (answer, refused) = w
+        .call(
+            &token,
+            crate::crew::LEASE_RELEASE_TOOL,
+            json!({ "paths": ["docs/0.md"] }),
+        )
+        .await;
+    assert!(!refused, "{answer}");
+    let (answer, refused) = w
+        .call(
+            &token,
+            crate::crew::LEASE_REQUEST_TOOL,
+            json!({ "paths": ["docs/extra.md"], "mode": "read", "expires_at": future() }),
+        )
+        .await;
+    assert!(!refused, "{answer}");
 }
