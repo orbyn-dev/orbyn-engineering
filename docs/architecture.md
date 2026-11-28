@@ -538,15 +538,40 @@ after 150 ms while the scan is pending. A failed refresh keeps those figures and
 offers Retry. Changing the period clears them, and an earlier response cannot
 replace the new period or clear its pending state. Cursor keeps no local history of its own: its spend is billed to the account, so the core keeps
 the account's billed events in `billed_events`, one row per event, keyed by a digest of the
-conversation, timestamp, model and counters because Cursor sends no event id. The usage reader (`agents/cursor_usage.rs`) is built against a fake server, takes the account's
-access token as an argument and has no caller yet, so the table stays empty and no `cursor` row
-appears in `/api/usage` — the row is drawn only when the store holds events, never as an
-always-empty engine; the credential read, its caller and a real account run remain owner-approved
-work.
-Three states stay apart: no store and no rows are no row at all, and a period that holds none of
-the stored events is a scanned engine of nothing. When the host read lands it must hand over one
+conversation, timestamp, model and counters because Cursor sends no event id, and the window of
+that history it has read, with the time it read it, in `billed_reads`. The window is a fact of its
+own because a read that found no spend writes no event: the events alone cannot say whether a day
+was looked at and came back empty. A window read less than a minute ago that still reaches back to
+the period's own start and into the period answers the read. A window whose own read time is after
+the clock is not fresh either — the clock moved back after that read, so no elapsed time can be
+taken from it — and it is read again under the same rules as a window that is no longer fresh, while
+what it already covered still counts as read. Otherwise the next read starts at the newest end, because
+that is where the spend a person opens the screen to see is; then it covers the last covered hour
+again, because Cursor finalizes an amount after it first reported it; then it walks older history
+backwards, one span at a time and never past the period's start, and a read still fresh walks older
+history before the newest end is read again, so a period shorter than that overlap, and a clock that
+moved since the read, still reach the period's start. A window whose end is after the clock — a read
+kept across a backward clock adjustment — answers nothing and starts the read at the newest end
+again, because no bound taken from it names a window inside the period; the read it starts there
+replaces that window instead of merging with it, so the end after the clock is not kept and later
+reads walk back again. A span bounds one read, not
+the history. Two windows that meet or overlap are one window, because nothing between them was left
+unread; a window with a gap between it and the stored one claims only itself, since the gap was
+never read. A day the read covers whole is what that day held, and the read replaces it, including
+with nothing; a day it covers in part keeps its other rows, because a part says nothing about the
+rest of that day. The usage reader (`agents/cursor_usage.rs`) is built against a fake server, takes the account's
+access token as an argument and has no caller yet, so both tables stay empty and no `cursor` row
+appears in `/api/usage` — the row is drawn for an engine whose window the core has read or whose
+store holds events, never as an always-empty engine; the credential read and its caller are approved by the owner
+(#911, 28 Nov 2026) on these terms: the core reads the person's own Cursor account credential on their own device at run
+time, as T3 does, only to ask Cursor's own usage endpoint for that person's billed events; the value is held in memory for
+the one read, is never written to the store, a log, an audit row or a prompt, and goes nowhere else; no agent, test or CI job
+opens or prints the real value, and development and tests use the fake server only. The source the credential is read
+from is chosen in the PR that builds the reader, from T3's `CursorAccountReader.ts`, and that PR names it. A real account run
+remains owner work.
+Three states stay apart: no store, and a store whose account was never read and which holds no event, are no row at all; a store whose account was read is a scanned engine even with no spend on it; and a period that holds none of the stored events is a scanned engine of nothing. When the host read lands it must hand over one
 complete window, as T3 reconciles against `totalUsageEventsCount`: a report replaces the rows of
-the days it names, so reading a window twice writes the same rows and a window of two events is
+the days it covers whole, so reading a window twice writes the same rows and a window of two events is
 stored as two, while an amount that settles later updates its row instead of adding one. A record
 that cannot be read as a billed event — no usage block, no timestamp or model that names a day,
 a negative counter — is dropped rather than counted as zero. The account's counters are separate,
@@ -587,7 +612,13 @@ or unusable report stays unknown. No credential file or SDK is needed by Orbyn.
 ## Checkpoints
 
 Each run snapshots the checkout before it starts and when it ends, through a
-temporary index, into `refs/orbyn/checkpoints/<thread>/<run>/{start,end}`. The real
+temporary index, into `refs/orbyn/checkpoints/<thread>/<run>/<folder>/{start,end}`, where `<folder>`
+is `repo-<repo_id>` for a repository and `checkout` for the engine's own folder: two linked
+worktrees of one repository share a Git common directory, so a ref that named only the point
+would keep only the last snapshot reachable. A multi-repository
+thread snapshots each trusted repository's worktree instead, since the task folder the
+engine works in is not a repository: the run's own row keeps the first repository's ends,
+so the turn picker lists it once, and each repository's ends are kept for its reads. The real
 index, HEAD and working files stay untouched, ignored files are not captured, and a
 failed snapshot costs that checkpoint, not the run. This Git metadata is the one
 thing a run adds under a target, in that repository's own `.git`, whether it was
@@ -595,8 +626,16 @@ cloned here or registered in place, and removing a project leaves it there. It n
 reaches a working file or a push.
 
 Restoring takes a safety snapshot first, then makes the files match, leaving HEAD,
-the index and ignored files alone. It refuses while another live thread shares the
-folder. A fork and an engine switch cannot carry an engine session, so each ends it
+the index and ignored files alone. A multi-repository thread restores each trusted
+worktree to its own checkpoint, in that repository's Git objects; an ordinary
+thread restores the engine's own folder as before. It refuses while another live
+thread shares its own folder or any folder it would move. The thread is held against new
+runs for the whole restore, as a rewind holds it, so a run cannot change a file after that
+folder's safety snapshot; and one restore runs at a time,
+so a safety snapshot never records half of another's work, and a folder whose files
+changed after its own safety snapshot is left as it is rather than overwritten. A rewind
+that moves one repository and then fails on another writes the folders that did move and
+names the one that could not, so a partial restore is never read as a whole one. A fork and an engine switch cannot carry an engine session, so each ends it
 and leaves a handoff of up to 16,000 characters, oldest text dropped first, for the
 next run. A rewind does the same unless the engine rolls its own session back. Dropping the session and writing the handoff share a transaction. It
 stays until a run that carried it completes, so a failed start, a stop or a restart
@@ -798,8 +837,11 @@ removed. The removal is refused, with no paths in the error, when `git status --
 ignored files. Commits and branches are never touched.
 
 Linked pull requests are polled every two minutes, and a refresh links the open pull
-request of the checkout's branch. The link is kept per thread and number, so a pull
-request's own linked threads are the project's threads that linked it.
+request of the checkout's branch. A link and its watch are kept per thread, repository
+and number, so two repositories can both have a #12, and a pull request's own linked
+threads are the project's threads that linked it. A watch route names the repository with
+`?repo_id=`, absent meaning the thread's primary repository, and a watch pass reads each
+watch in its own repository's worktree.
 `GET .../pulls/:number/breakdown` counts its changed files by change kind from the
 same rows `/files` serves, so it adds no forge read. A merge settles the thread when
 `on_merge` is set and the thread has not opted out. A watch wakes its thread, through the queue, when a
@@ -1179,8 +1221,11 @@ Only existing safe files inside the checkout receive a checkout path; missing tr
 files and sibling Git patches may retain repository coordinates for diff navigation.
 A multi-repository thread resolves the reference in the repository its `repo_id`
 names, the primary repository when it is absent, so a worktree is the checkout and
-the task folder is never one; the request's and the answer's `cwd` stay the thread's
-stored folder, so a thread that moved meanwhile is still refused as stale. Ordinary
+the task folder is never one; a thread-basis reference whose first segment is a
+repository's worktree folder in that task folder resolves in that repository, and
+the answer's `repo_id` names the repository its coordinates are in. The request's
+and the answer's `cwd` stay the thread's stored folder, so a thread that moved
+meanwhile is still refused as stale. Ordinary
 file reads/writes and engine scope remain bounded to thread cwd. File and diff reveal
 intents are transient, capture thread/cwd before resolution, and consume only their
 own nonce. Route/cwd changes and newer navigation invalidate stale responses,
@@ -2394,10 +2439,13 @@ for are not verified on a real install.
 Provider detail pages in the beta are limited to Claude Code, Codex and OpenCode,
 including their named instances. Other registered providers retain their list and
 instance-edit controls, but cannot open an unbuilt detail page, including before
-the catalog arrives. OpenCode reports its version through the bounded CLI probe;
-compatibility still comes only from the authenticated manifest. Without an
-OpenCode entry its support stays Unknown. Its detail page shows reported version,
-login, location and models; Crew tier mapping remains Planned.
+the catalog arrives. The Needs attention rows keep to it as well: an engine outside
+the beta states its gap and offers no action, since both actions it could draw
+(Open, Sign in again) are rows of that page. OpenCode reports its version through
+the bounded CLI probe; compatibility still comes only from the authenticated
+manifest. Without an OpenCode entry its support stays Unknown. Its detail page
+shows reported version, login, location and models; Crew tier mapping remains
+Planned.
 
 The ACP driver offers protocol version 1, the only one it speaks. An agent that answers 2
 in version 1's shape (`agentInfo`, `agentCapabilities`), as some shipped agents do, runs as
@@ -2568,7 +2616,11 @@ is dirty, unpushed, ignored or in a worktree.
 
 Worktrees sit beside the primary clone at `<repo>-wt/<purpose>/`, wherever that repo
 lives, on a neutral `feat/<purpose>` branch, and a registered worktree for a purpose
-is reused. A custom worktree location is not offered or accepted by either settings
+is reused. A writing crew worker's own checkout is one of these too, purpose
+`crew-<member>` on branch `crew-<member>`, built and off by default (docs/crew.md,
+"Isolation"); its checkout is reused only through that branch, never by the folder's
+name alone, and a folder Orbyn did not record making is left alone rather than cleared.
+A custom worktree location is not offered or accepted by either settings
 API. Earlier stored location preferences are left intact but ignored; they cannot
 redirect new worktrees. Existing Git-registered worktrees remain at their current
 paths, including earlier layouts, with no file migration or removal.
@@ -3021,7 +3073,9 @@ Unchanged ignored caches do not require broader scope or data removal; ignored n
 remain an accepted blind spot, pending isolated-checkout work (#436).
 Admission refuses an index with assume-unchanged or skip-worktree entries, including sparse
 checkouts; verification fails if either flag appears. Crew's scope, size and changed-path checks read Git without line-ending conversion;
-other Git reads keep their settings. Those checks need Git 2.40 or later, which
+other Git reads keep the checkout's own conversion, because they compare a working tree against its index and
+forcing the conversion off would publish a clean `core.autocrlf=true` checkout as changed
+(`hardened_reads_keep_the_checkouts_line_ending_conversion`). Those checks need Git 2.40 or later, which
 honours `GIT_ATTR_SOURCE`, so a checkout's own `.gitattributes` stays out of the
 read; older Git errors them rather than pass bytes it did not compare.
 Scope and size checks error on nonempty, unreadable or nonregular `info/attributes` overrides,
@@ -3426,7 +3480,10 @@ covering session lock acquisition, selector validation, CDP reads and polling.
 A tab's zoom, appearance and phone layout are set with `/view`. Zoom keeps the frame the
 same size and lays the page out smaller, 0.25 to 3 times. New tabs start from the
 `preview_zoom` and `preview_appearance` settings. A tab with no named profile ends with its
-profile. A named profile lives in `<data>/browser-profiles`, survives restarts, and holds
+profile: its folder is removed after the browser is stopped, a removal the system refuses
+because that browser has not released its files is retried within a one-second deadline,
+and one that outlasts it is logged with its path and OS error rather than left unmentioned.
+A named profile lives in `<data>/browser-profiles`, survives restarts, and holds
 one tab at a time because a browser locks its profile folder. A profile can be renamed
 while a tab has it open: only the stored name changes, never the folder, so its cookies
 and history stay. A private tab only stays
@@ -4026,7 +4083,7 @@ every method, path and which routes need a credential.
 | `GET /api/threads/:id/files?path=&repo_id=` | `FileEntry[]`, one folder; `repo_id` names one repository of a multi-repository thread, absent is its primary |
 | `GET /api/threads/:id/files/metadata?path=` | `FileMetadata`: one entry's own kind, size, mode, modified time and whether a final link stays inside; no bytes read; `exists: false` for a missing path |
 | `GET /api/threads/:id/files/ignored` | Ignored paths |
-| `GET /api/threads/:id/files/search?q=&content=` | `SearchHit[]` by name or by line |
+| `GET /api/threads/:id/files/search?q=&content=&repo_id=` | `SearchHit[]` by name or by line; `repo_id` names one repository of a multi-repository thread, absent is its primary |
 | `GET, PUT /api/threads/:id/files/content` | `FileContent`; a stale `base_revision` is `409 file_conflict` |
 | `POST /api/threads/:id/files/mutate` | `ExplorerFileAction`: create, move (rename) or nonrecursive delete in the thread's checkout; `204`, `403` active session/untrusted, `404` unknown thread, `400` invalid path or destination |
 | `GET /api/threads/:id/files/raw?path=&download=` | Bytes with `Range`, `If-Range` and `If-None-Match`; `206`, `304`, `413 file_too_large`, `416`; `download` forces an attachment |
@@ -4039,7 +4096,8 @@ every method, path and which routes need a credential.
 | `GET /api/clones`, `POST /api/clones` | `CloneJob[]`; start a background clone (`202`), with an optional `path` |
 | `POST /api/clones/:id/cancel`, `/retry` | Stop a running clone; run a failed or cancelled one again |
 | `GET, POST /api/threads/:id/pulls`, `POST .../pulls/refresh` | Linked pull requests; refresh also links the branch's own |
-| `GET /api/threads/:id/watches`, `POST, DELETE /api/threads/:id/pulls/:number/watch` | `PullWatch`; `400` on a settled, archived or subagent thread |
+| `GET /api/threads/:id/watches?repo_id=`, `POST /api/threads/:id/pulls/:number/watch?repo_id=` | The read answers `PullWatch[]`; the start answers `201` and the stored `PullWatch` (`400` on a settled, archived or subagent thread); `repo_id` names one repository of a multi-repository thread, absent is its primary |
+| `DELETE /api/threads/:id/pulls/:number/watch?repo_id=` | `204` with no body; a watch that is not there is no error; `repo_id` names one repository of a multi-repository thread, absent is its primary |
 | `POST /api/watches/check` | One watch pass now (`204`) |
 | `GET, DELETE /api/threads/:id/pulls/:number` | `PullRequestDetail`; unlink |
 | `POST /api/threads/:id/pulls/:number/review`, `/merge` | Review and merge through the forge CLI |

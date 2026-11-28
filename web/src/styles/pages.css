@@ -109,7 +109,11 @@
   flex: none;
   padding: 8px 28px 6px;
 }
-.settings-title {
+/* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
+   h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
+   reads one size for the title whichever of them it lands on. */
+.settings-title,
+.settings-main > h1 {
   font-size: var(--text-page);
   font-weight: 500;
   letter-spacing: -0.015em;
@@ -705,6 +709,11 @@ button.folder-row:hover {
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
+    /* The chips keep their place: the box grows 4 px each way (cancelled by the margin) so a tabbed chip's 2 px ring
+       and its 2 px offset stay inside this scroller's clip, and scroll-padding keeps the same room at either end. */
+    margin: -4px;
+    padding: 4px;
+    scroll-padding: 4px;
   }
   .settings-nav::-webkit-scrollbar {
     display: none;

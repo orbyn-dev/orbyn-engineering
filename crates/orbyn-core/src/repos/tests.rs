@@ -1,5 +1,6 @@
+use crate::store::NewThread;
 use crate::store::thread_repos::ThreadRepoRecord;
-use orbyn_contracts::{GitAction, OpenInEditor, WriteFile};
+use orbyn_contracts::{GitAction, OpenInEditor, RestorePoint, RestoreWorkspace, WriteFile};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,6 +35,9 @@ fn repo(path: &Path) -> PathBuf {
     run_git(path, &["init", "-q", "-b", "main"]);
     run_git(path, &["config", "user.email", "t@example.com"]);
     run_git(path, &["config", "user.name", "T"]);
+    // The fixture keeps LF on every machine: the worktree checkout must not depend
+    // on the person's global `core.autocrlf`.
+    run_git(path, &["config", "core.autocrlf", "false"]);
     std::fs::write(path.join("a.txt"), "one\n").unwrap();
     run_git(path, &["add", "."]);
     run_git(path, &["commit", "-q", "-m", "first"]);
@@ -369,6 +373,8 @@ fn multi_thread(core: &Core, project: &str, repos: &[(&str, &str, &Path)]) -> St
                     position: position as u32,
                     name: (*name).to_owned(),
                     branch: "main".into(),
+                    // The fixture writes the rows itself, with no base: it models a thread stored before the column.
+                    base_branch: None,
                     worktree_path: path_text(path),
                 },
                 &crate::util::now(),
@@ -832,6 +838,54 @@ async fn a_thread_in_two_repositories_gets_a_folder_with_a_worktree_on_one_branc
 }
 
 #[tokio::test]
+async fn each_repository_keeps_the_branch_its_worktree_was_cut_from() {
+    let dir = TempDir::new();
+    let (core, project, other_id, _main, other) = two_trusted(&dir).await;
+    // A second branch in the other repository: each worktree is cut from its own choice, not one shared base.
+    run_git(&other, &["branch", "release"]);
+    let mut input = start_input(&[(&project, "main"), (&other_id, "release")]);
+    input.branch_name = Some("feature/bases".into());
+    let thread = core.start_repo_thread(&project, input).await.unwrap();
+    let folder = core.task_folder(&thread.id).await.unwrap();
+    let base = |repos: &[orbyn_contracts::ThreadRepo], repo_id: &str| {
+        repos
+            .iter()
+            .find(|repo| repo.repo_id == repo_id)
+            .and_then(|repo| repo.base_branch.clone())
+    };
+    let listed = core.thread_repos(&thread.id).await.unwrap();
+    assert_eq!(base(&listed, &project).as_deref(), Some("main"));
+    assert_eq!(base(&listed, &other_id).as_deref(), Some("release"));
+    // The task folder read serves the same per-repository base.
+    assert_eq!(base(&folder.repos, &other_id).as_deref(), Some("release"));
+    // A repository added later records the branch its worktree was cut from: the one checked out there.
+    let made = repo(&dir.path().join("made"));
+    run_git(&made, &["checkout", "-q", "-b", "topic"]);
+    let row = core
+        .add_repo_folder(
+            &project,
+            AddRepoFolder {
+                path: path_text(&made),
+            },
+        )
+        .await
+        .unwrap();
+    core.trust_repo(&project, &row.id).await.unwrap();
+    let joined = core
+        .add_thread_repo(
+            &thread.id,
+            orbyn_contracts::AddThreadRepo {
+                repo_id: row.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(joined.base_branch.as_deref(), Some("topic"));
+    let listed = core.thread_repos(&thread.id).await.unwrap();
+    assert_eq!(base(&listed, &row.id).as_deref(), Some("topic"));
+}
+
+#[tokio::test]
 async fn a_repo_thread_is_refused_before_anything_is_made_when_the_choice_is_not_usable() {
     let dir = TempDir::new();
     let (core, project, other_id, main, other) = two_trusted(&dir).await;
@@ -1154,6 +1208,91 @@ async fn each_repository_of_a_thread_shows_its_own_pull_request_even_with_the_sa
 }
 
 #[tokio::test]
+async fn a_watch_is_kept_per_repository_of_a_multi_repository_thread() {
+    let dir = TempDir::new();
+    let (core, project, other_id, _main, _other) = two_trusted(&dir).await;
+    let thread = core
+        .start_repo_thread(
+            &project,
+            start_input(&[(&project, "main"), (&other_id, "main")]),
+        )
+        .await
+        .unwrap();
+    // No repository named watches the primary repository, as every pull request call reads it.
+    let primary = core.watch_pull(&thread.id, 7).unwrap();
+    assert_eq!(primary.repo_id, project);
+    assert_eq!(primary.number, 7);
+    // The second repository's #7 is its own watch, told apart from the primary's.
+    let second = crate::in_repo(Some(other_id.clone()), async {
+        core.watch_pull(&thread.id, 7)
+    })
+    .await
+    .unwrap();
+    assert_eq!(second.repo_id, other_id);
+    let left = |scope: Option<String>| {
+        let core = core.clone();
+        let id = thread.id.clone();
+        async move {
+            crate::in_repo(scope, async { core.thread_watches(&id) })
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|watch| (watch.repo_id, watch.number))
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(left(None).await, [(project.clone(), 7)]);
+    assert_eq!(left(Some(other_id.clone())).await, [(other_id.clone(), 7)]);
+    // Ending one repository's watch leaves the other's.
+    crate::in_repo(Some(other_id.clone()), async {
+        core.unwatch_pull(&thread.id, 7)
+    })
+    .await
+    .unwrap();
+    assert_eq!(left(None).await, [(project.clone(), 7)]);
+    assert!(left(Some(other_id.clone())).await.is_empty());
+    // A repository that is not the thread's is not found, for a write and for a read alike.
+    let refused = crate::in_repo(Some("no-such-repo".to_owned()), async {
+        core.watch_pull(&thread.id, 8)
+    })
+    .await;
+    assert!(
+        matches!(refused, Err(CoreError::NotFound(_))),
+        "{refused:?}"
+    );
+    let unread = crate::in_repo(Some("no-such-repo".to_owned()), async {
+        core.thread_watches(&thread.id)
+    })
+    .await;
+    assert!(matches!(unread, Err(CoreError::NotFound(_))), "{unread:?}");
+    // An ordinary thread has one repository, its project, and no other to name.
+    let plain = core
+        .store
+        .create_thread(crate::store::NewThread {
+            project_id: project.clone(),
+            title: "p".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: path_text(&dir.path().join("main")),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap()
+        .id;
+    let watched = core.watch_pull(&plain, 3).unwrap();
+    assert_eq!(watched.repo_id, project);
+    assert_eq!(core.thread_watches(&plain).unwrap().len(), 1);
+    let refused = crate::in_repo(Some(project.clone()), async { core.watch_pull(&plain, 4) }).await;
+    assert!(
+        matches!(refused, Err(CoreError::NotFound(_))),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
 async fn deleting_a_repo_thread_removes_clean_worktrees_keeps_branches_and_keeps_a_dirty_one() {
     let dir = TempDir::new();
     let (core, project, other_id, main, other) = two_trusted(&dir).await;
@@ -1247,6 +1386,120 @@ fn navigation(cwd: &str, path: &str, repo_id: Option<&str>) -> orbyn_contracts::
         cwd: cwd.to_owned(),
         repo_id: repo_id.map(str::to_owned),
     }
+}
+
+/// A navigation request for a reference the engine wrote relative to its task folder, as a message link is.
+fn task_folder_navigation(cwd: &str, path: &str) -> orbyn_contracts::ResolveThreadPath {
+    orbyn_contracts::ResolveThreadPath {
+        basis: orbyn_contracts::ThreadPathBasis::Thread,
+        ..navigation(cwd, path, None)
+    }
+}
+
+/// A task-folder reference names its repository by the folder the worktree sits in, so the coordinates are
+/// that repository's and the answer says which one it is (issue #1581).
+#[tokio::test]
+async fn a_task_folder_reference_resolves_in_the_repository_its_first_segment_names() {
+    let dir = TempDir::new();
+    let (core, project, other_id, _main, _other) = two_trusted(&dir).await;
+    let thread = core
+        .start_repo_thread(
+            &project,
+            start_input(&[(&project, "main"), (&other_id, "main")]),
+        )
+        .await
+        .unwrap();
+    let folder = core.task_folder(&thread.id).await.unwrap();
+    let primary = Path::new(&thread.cwd).join(&folder.repos[0].name);
+    let second = Path::new(&thread.cwd).join(&folder.repos[1].name);
+    // One name with different bytes in each repository, so the answer says whose file it resolved.
+    std::fs::write(primary.join("note.txt"), "primary\n").unwrap();
+    std::fs::write(second.join("note.txt"), "other\n").unwrap();
+    assert_ne!(folder.repos[0].name, folder.repos[1].name);
+    let second_link = format!("{}/note.txt", folder.repos[1].name);
+    let resolved = core
+        .resolve_thread_path(
+            &thread.id,
+            &task_folder_navigation(&thread.cwd, &second_link),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resolved.checkout_path.as_deref(), Some("note.txt"));
+    assert_eq!(resolved.repository_path.as_deref(), Some("note.txt"));
+    assert_eq!(
+        resolved.repo_id.as_deref(),
+        Some(other_id.as_str()),
+        "the answer names the repository the coordinates are in"
+    );
+    assert_eq!(
+        resolved.cwd, thread.cwd,
+        "the fence is still the task folder"
+    );
+    // The primary's own folder name is its file, and the answer names the primary repository.
+    let first_link = format!("{}/note.txt", folder.repos[0].name);
+    let own = core
+        .resolve_thread_path(
+            &thread.id,
+            &task_folder_navigation(&thread.cwd, &first_link),
+        )
+        .await
+        .unwrap();
+    assert_eq!(own.checkout_path.as_deref(), Some("note.txt"));
+    assert_eq!(own.repo_id.as_deref(), Some(project.as_str()));
+    // A path under no repository's folder keeps its older meaning: the primary repository's worktree.
+    let plain = core
+        .resolve_thread_path(&thread.id, &task_folder_navigation(&thread.cwd, "note.txt"))
+        .await
+        .unwrap();
+    assert_eq!(plain.checkout_path.as_deref(), Some("note.txt"));
+    assert_eq!(plain.repo_id.as_deref(), Some(project.as_str()));
+}
+
+/// A reference may spell out the folder it is relative to (`./planner/note.txt`), and once its first segment
+/// names a repository the rest is relative to that repository's worktree, so a folder there that repeats the
+/// checkout's own name is a real folder and is not stripped a second time.
+#[tokio::test]
+async fn a_task_folder_reference_keeps_its_path_after_the_repository_prefix() {
+    let dir = TempDir::new();
+    let (core, project, other_id, _main, _other) = two_trusted(&dir).await;
+    let thread = core
+        .start_repo_thread(
+            &project,
+            start_input(&[(&project, "main"), (&other_id, "main")]),
+        )
+        .await
+        .unwrap();
+    let folder = core.task_folder(&thread.id).await.unwrap();
+    let name = folder.repos[1].name.clone();
+    let second = Path::new(&thread.cwd).join(&name);
+    // A folder inside that checkout repeating its own name, with a same-named file at the root as well, so a
+    // second repeated-workspace strip would answer the root file instead of the nested one.
+    std::fs::create_dir_all(second.join(&name)).unwrap();
+    std::fs::write(second.join(&name).join("note.txt"), "nested\n").unwrap();
+    std::fs::write(second.join("note.txt"), "root\n").unwrap();
+    // A leading `./` still names the repository.
+    let dotted = format!("./{name}/note.txt");
+    let resolved = core
+        .resolve_thread_path(&thread.id, &task_folder_navigation(&thread.cwd, &dotted))
+        .await
+        .unwrap();
+    assert_eq!(
+        resolved.repo_id.as_deref(),
+        Some(other_id.as_str()),
+        "the `./` is not the first segment"
+    );
+    assert_eq!(resolved.checkout_path.as_deref(), Some("note.txt"));
+    // `planner/planner/note.txt` is the `planner` folder inside the `planner` checkout, never the root file.
+    let nested = format!("{name}/{name}/note.txt");
+    let resolved = core
+        .resolve_thread_path(&thread.id, &task_folder_navigation(&thread.cwd, &nested))
+        .await
+        .unwrap();
+    assert_eq!(resolved.repo_id.as_deref(), Some(other_id.as_str()));
+    assert_eq!(
+        resolved.checkout_path.as_deref(),
+        Some(format!("{name}/note.txt").as_str())
+    );
 }
 
 #[tokio::test]
@@ -1362,6 +1615,23 @@ async fn navigation_coordinates_of_an_untrusted_repository_are_refused() {
         .await,
         Err(CoreError::RepoUntrusted(_))
     ));
+    // A task-folder reference that names the untrusted repository's folder is refused the same way.
+    let name = core
+        .store
+        .thread_repos(&thread)
+        .unwrap()
+        .into_iter()
+        .find(|record| record.repo_id == added.id)
+        .unwrap()
+        .name;
+    assert!(matches!(
+        core.resolve_thread_path(
+            &thread,
+            &task_folder_navigation(&stored.cwd, &format!("{name}/a.txt"))
+        )
+        .await,
+        Err(CoreError::RepoUntrusted(_))
+    ));
 }
 
 /// A multi-repository thread whose folder is a task folder outside every repository: one worktree of each
@@ -1472,36 +1742,185 @@ async fn a_turn_diff_reads_the_checkpoint_in_the_repository_its_scope_names() {
         &[(&project, "main", &main), (&other_id, "other", &other)],
     );
     let index = dir.path().join("checkpoint-index");
-    // A checkpoint of the primary repository, read with no repository named.
-    let start = git::snapshot(&folder.join("main"), None, &index)
+    // A checkpoint of the primary repository, read with no repository named. Capture keeps the repository's own
+    // ends, and the run's row keeps the first repository's, which is this one.
+    let primary_start = git::snapshot(&folder.join("main"), None, &index)
         .await
         .unwrap();
     std::fs::write(folder.join("main/primary.txt"), "primary\n").unwrap();
-    let end = git::snapshot(&folder.join("main"), None, &index)
+    let primary_end = git::snapshot(&folder.join("main"), None, &index)
         .await
         .unwrap();
     core.store
-        .add_checkpoint(&thread, "run-primary", &start)
+        .add_repository_checkpoint(&thread, "run-primary", &project, &primary_start)
         .unwrap();
-    core.store.finish_checkpoint("run-primary", &end).unwrap();
+    core.store
+        .finish_repository_checkpoint("run-primary", &project, &primary_end)
+        .unwrap();
+    core.store
+        .add_checkpoint(&thread, "run-primary", &primary_start)
+        .unwrap();
+    core.store
+        .finish_checkpoint("run-primary", &primary_end)
+        .unwrap();
     let files = core.turn_diff(&thread, "run-primary").await.unwrap();
     assert_eq!(diff_paths(&files), ["primary.txt"]);
-    // A checkpoint of the second repository, read through its scope.
-    let start = git::snapshot(&folder.join("other"), None, &index)
+    // A checkpoint of the second repository, read through its scope. The run's own row still holds the first
+    // repository's ends, so a read in the second repository has to take its own row.
+    let second_start = git::snapshot(&folder.join("other"), None, &index)
         .await
         .unwrap();
     std::fs::write(folder.join("other/second.txt"), "second\n").unwrap();
-    let end = git::snapshot(&folder.join("other"), None, &index)
+    let second_end = git::snapshot(&folder.join("other"), None, &index)
         .await
         .unwrap();
     core.store
-        .add_checkpoint(&thread, "run-second", &start)
+        .add_repository_checkpoint(&thread, "run-second", &other_id, &second_start)
         .unwrap();
-    core.store.finish_checkpoint("run-second", &end).unwrap();
+    core.store
+        .finish_repository_checkpoint("run-second", &other_id, &second_end)
+        .unwrap();
+    core.store
+        .add_checkpoint(&thread, "run-second", &primary_start)
+        .unwrap();
+    core.store
+        .finish_checkpoint("run-second", &primary_end)
+        .unwrap();
     let files = crate::in_repo(Some(other_id), core.turn_diff(&thread, "run-second"))
         .await
         .unwrap();
     assert_eq!(diff_paths(&files), ["second.txt"]);
+}
+
+/// A run with a checkpoint in each of a two-repository thread's worktrees, taken before either one changed.
+async fn seed_restore_checkpoints(
+    core: &Core,
+    thread: &str,
+    project: &str,
+    other_id: &str,
+    folder: &Path,
+    run: &str,
+    index: &Path,
+) {
+    for (repo_id, worktree) in [
+        (project, folder.join("main")),
+        (other_id, folder.join("other")),
+    ] {
+        let start = crate::source_control::git::snapshot(&worktree, None, index)
+            .await
+            .unwrap();
+        core.store
+            .add_repository_checkpoint(thread, run, repo_id, &start)
+            .unwrap();
+    }
+}
+
+/// A live thread in `project` whose folder is `cwd`: someone else's work in one of the folders a restore reads.
+fn neighbor(core: &Core, project: &str, cwd: &Path) -> String {
+    core.store
+        .create_thread(NewThread {
+            project_id: project.to_owned(),
+            title: "neighbor".into(),
+            engine: "codex".into(),
+            model: None,
+            cwd: path_text(cwd),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap()
+        .id
+}
+
+/// A restore moves every trusted worktree of a multi-repository thread, so it is refused while another live thread
+/// works in any one of them. The thread's own folder is the task folder here, so checking only that folder would
+/// move a repository another thread is working in.
+#[tokio::test]
+async fn a_restore_moves_no_worktree_another_live_thread_is_working_in() {
+    let dir = TempDir::new();
+    let (core, project, other_id, main, other) = two_trusted(&dir).await;
+    let (thread, folder) = repo_thread(
+        &core,
+        &project,
+        &[(&project, "main", &main), (&other_id, "other", &other)],
+    );
+    let run = "run-shared-root";
+    let index = dir.path().join("restore-index");
+    seed_restore_checkpoints(&core, &thread, &project, &other_id, &folder, run, &index).await;
+    // Another live thread works in the second repository's worktree, with a file of its own there. A file only the
+    // first worktree has makes a partial restore observable: the refusal must come before either worktree moves.
+    let _neighbor = neighbor(&core, &project, &folder.join("other"));
+    std::fs::write(folder.join("other/theirs.txt"), "theirs\n").unwrap();
+    std::fs::write(folder.join("main/kept.txt"), "kept\n").unwrap();
+    let error = core
+        .restore_workspace(
+            &thread,
+            &RestoreWorkspace {
+                run_id: run.into(),
+                point: RestorePoint::Start,
+            },
+            "tester",
+        )
+        .await
+        .expect_err("a restore must not move a worktree another live thread is working in");
+    assert!(matches!(error, CoreError::SharedDirectory(_)), "{error:?}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("other/theirs.txt")).unwrap(),
+        "theirs\n",
+        "no worktree was moved"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("main/kept.txt")).unwrap(),
+        "kept\n",
+        "the first worktree was not moved before the refusal"
+    );
+}
+
+/// The thread's own folder is checked as well: a multi-repository thread's folder is a task folder another live
+/// thread can be working in, though a restore never writes it.
+#[tokio::test]
+async fn a_restore_is_refused_while_another_live_thread_works_in_the_threads_folder() {
+    let dir = TempDir::new();
+    let (core, project, other_id, main, other) = two_trusted(&dir).await;
+    let (thread, folder) = repo_thread(
+        &core,
+        &project,
+        &[(&project, "main", &main), (&other_id, "other", &other)],
+    );
+    let run = "run-shared-folder";
+    let index = dir.path().join("restore-index");
+    seed_restore_checkpoints(&core, &thread, &project, &other_id, &folder, run, &index).await;
+    let stored = core.store.thread(&thread).unwrap();
+    let _neighbor = neighbor(&core, &project, Path::new(&stored.cwd));
+    std::fs::write(folder.join("theirs.txt"), "theirs\n").unwrap();
+    // A file only the first worktree has shows the refusal came before any worktree moved.
+    std::fs::write(folder.join("main/kept.txt"), "kept\n").unwrap();
+    let error = core
+        .restore_workspace(
+            &thread,
+            &RestoreWorkspace {
+                run_id: run.into(),
+                point: RestorePoint::Start,
+            },
+            "tester",
+        )
+        .await
+        .expect_err(
+            "a restore must not move files while another live thread works in the thread's folder",
+        );
+    assert!(matches!(error, CoreError::SharedDirectory(_)), "{error:?}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("theirs.txt")).unwrap(),
+        "theirs\n",
+        "no worktree was moved"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("main/kept.txt")).unwrap(),
+        "kept\n",
+        "the first worktree was not moved before the refusal"
+    );
 }
 
 #[tokio::test]

@@ -87,13 +87,18 @@ type ReposView = { repositories: RepoRow[]; clone_directory: string | null; max_
 type PublishInput = { name: string /* owner/name */; visibility: "private" | "public" };
 type StartThreadInput = { repos: { repo_id: string; base_branch: string }[]; engine: string;
                           model: string | null; permission_mode: PermissionMode; message?: string };
-type ThreadRepo = { repo_id; name; branch; added: number; deleted: number; trusted: boolean;
-                    files?: string[] };
+type ThreadRepo = { repo_id; name; branch; base_branch?: string | null; added: number; deleted: number;
+                    trusted: boolean; files?: string[] };
 ```
 
 - `ThreadRepo.files`: **confirmed.** The paths of this repository's changed files, relative to the
   repository root. A change in the Changes list carries `repo_id` and a repo-relative path, so two
   repositories can each have a `README.md`. Absent when the service has not read the changes yet.
+- `ThreadRepo.base_branch`: **confirmed.** The branch this repository's worktree branch was cut from: the
+  repository's `StartRepoChoice.base_branch` at the start, or the branch checked out in that repository when
+  it was added later. Absent only for a repository stored before the service recorded it (migration 90): the
+  base is then not known and is never guessed. The Changes panel's branch-ahead check compares the selected
+  repository against it, and keeps the older base when it is absent.
 - `StartThreadInput.permission_mode`: **confirmed.** The thread is created in that mode, checked against the
   engine's `permission_modes`; a mode the engine does not offer is `400 permission_mode_unsupported`
   (Cursor refuses what it cannot enforce, as for a single-repository thread). `model` of `null` is the
@@ -247,7 +252,11 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   repository. The service answers ONE repository's files per read (`?repo_id=`, absent is the primary) and `FileDiff` has no repository
   field. The panel now reads once per trusted repository of `GET .../repos` and marks each file itself; a thread with no repositories
   reads once, as before. An untrusted repository reports no changes (`files: null`) and its reads are `409 repo_untrusted`, so it is not
-  read; if every read fails the Changes show the error.
+  read; if every read fails the Changes show the error. A line comment made on one of those files names the repository the
+  file came from and carries its `repo_id` when that is another repository, so it is drawn only under that repository's file
+  and the message the agent receives says `<repo name>/<path>`; two repositories' files of one path keep their own comments.
+  The primary repository is the thread's own checkout, which carries no `repo_id` anywhere else either, so a comment on its
+  file names it without one and stays the same file as that tab's comments. An ordinary thread's comments name no repository.
 - **`ThreadRepo.files` is `string[] | null`** (null for an untrusted repository); `pull_request` does not exist. The menu on a
   repository's group therefore offers Commit, Push and Create pull request only (`POST .../git/action` with `repo_id`). Open, Merge
   and Review pull request are gone until the pull request routes take `repo_id`; they would have acted on the primary repository's
@@ -272,8 +281,9 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
 - **Trust from a refused write.** `409 repo_untrusted` on a hunk revert, undo or line edit adds a "Trust repository…" button to the
   notice, which opens the same trust dialog the repository's Git menu opens (one click, one write, busy guard). Trusting clears the
   notice and re-reads; the refused write is not repeated, the person tries again. It is offered for a multi-repository thread only.
-- **Editor and file tabs of another repository's file.** A file tab can name a repository: its id is `["t", path, repo_id]` where a
-  primary-repository or ordinary-thread tab is still `["t", path]` (byte for byte what older sessions saved; those restore as before).
+- **Editor and file tabs of a repository's file.** A file tab can name a repository: another repository's id is
+  `["t", path, repo_id]`, the thread's primary repository's `["t", path, repo_id, "primary"]`, and an ordinary thread's tab is still
+  `["t", path]` (byte for byte what older sessions saved; those restore as before).
   "Open" and "Open in editor" on a changed file of another repository open that tab, with the repo-relative path, instead of a notice.
   The read is `GET .../files/content?path=&repo_id=`, the write sends `repo_id` in the body with the revision of that repository's own
   read, and the editor session is keyed by repository and path, so the same path in two repositories is two files that never share
@@ -282,9 +292,24 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   dialog, keeps the text and repeats nothing; a path outside the repository (`400`) or a repository that is not the thread's (`404`) is
   said in words. A text file of that tab is drawn like the thread's own: Markdown and its siblings render, with Source and line
   comments beside Preview, and any other text is the editor; a line comment carries that repository's `repo_id` and name, so the
-  chip and the message the agent receives name its file. It still offers no "Add file to message" and no absolute path (those name
-  a checkout's path), and a file link inside its rendered Markdown resolves against the thread's folder (the Changes panel's rendered
-  Markdown has the same limit). Its image, PDF, video, audio, font, archive, document, binary and truncated files load from their own repository's
+  chip and the message the agent receives name its file. The bar and the tab menu add that file to the message too, once the
+  panel has read the repository's name: the file chip carries the same client-only `repo_id` and name, so the message names
+  `<name>/<path>`, and a copy and paste of the chip reads that repository's file through the existing `repo_id` (a chip field,
+  not a route one). Copy path
+  is the file's absolute path, `<thread folder>/<name>/<path>` — where the task folder puts a repository's worktree — built from
+  the thread's own `cwd` and the repository's name, both already served; a one-repository thread is unchanged.
+  The primary repository's tab carries that identity too, with the project's own repository id: its reads, writes and failures stay
+  the thread's own (no `repo_id` is sent, the editor session is keyed as before, and `file_conflict`, `repo_untrusted` and 404 are
+  handled exactly as the thread's file always was), while its bar and tab menu now name the repository — the file chip carries the
+  client-only name and no `repo_id`, so the message says `<name>/<path>`, Copy path is `<thread folder>/<name>/<path>`, and its line
+  comments name the repository too. Changed files of the primary repository and files of the explorer's primary repository tree open
+  that tab when a tab is what is wanted (a binary file's Open; Open in editor still opens the outside editor, as before); an
+  ordinary thread and a thread in one repository still open `["t", path]` and are unchanged. A link in another
+  repository's rendered Markdown opens that repository's tab, and an image or video it draws loads from that repository's worktree;
+  an absolute path is left as written there, because the thread's task folder holds every worktree and asking it without the
+  `repo_id` would read whichever same-named file the folder holds. The Changes panel's rendered Markdown still resolves against the
+  thread's folder. Its
+  image, PDF, video, audio, font, archive, document, binary and truncated files load from their own repository's
   worktree: the client sends `repo_id` on `GET .../files/raw`, whose bytes, `Range` answers, inline-or-attachment decision and
   `download` are that repository's file (see "As built: repo_id on Git and file calls"). The service's `previews/file` and
   `files/open` take one now too: the file-tab menu's outside editor, the binary view's Reveal/Open in editor and the viewer's Open in
@@ -293,14 +318,38 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   totals sum `GET .../diff?scope=turn&run=` over the thread's trusted repositories, one read per repository with its own `repo_id`.
   An untrusted repository is not read and a repository whose read fails is left out, and the row says "N repo not counted" instead of
   counting them as zero changes; if no repository could be read the row has no figures. `ThreadRepo.added`, `deleted` and `files` are
-  against `HEAD`, not per turn, so they are not used. An ordinary thread reads once, as before. Whether the service keeps a turn's
-  checkpoint in a repository other than the primary is not known; a refusal there shows as "not counted".
+  against `HEAD`, not per turn, so they are not used. An ordinary thread reads once, as before. A run keeps a
+  checkpoint in every trusted repository's worktree, so each repository's turn read answers; an untrusted repository
+  keeps none and is not read.
 - **The 200-file cap.** A repository's `ThreadRepo.files` is cut at 200 by the service. A repository group whose list holds 200
   says "200 shown" quietly on its header.
-- **Still primary only.** Pull request screens, Publish repository (a quiet disabled item with a title when another repository is
-  chosen) and the Create pull request base check of the Changes footer act on the primary repository.
-- **Not verified against a live service.** Checked with the mock and spies on the client; the thread paths have not run against an
-  `orbynd` with `ORBYN_MULTI_REPO=1`.
+- **The Changes footer's Create pull request** follows the thread's chosen repository: its linked-pull read and branch-ahead check
+  carry the repository's `repo_id` (left out for the primary) and the dialog acts on that repository only, so a linked pull request
+  there keeps the button off. The branch-ahead check compares the selected repository against the base that repository's worktree
+  was cut from (`ThreadRepo.base_branch`, migration 90), and keeps the older base (the picked base, the thread's worktree base or
+  `main`) when the service has none: an ordinary thread, or a repository stored before migration 90. The offer counts the chosen
+  repository's own changes: the working-tree, turn and thread lists hold every trusted repository's files, and another
+  repository's change is not this one's to carry. The dialog keeps the repository it was opened for until it closes, so a
+  repository read that fails while it is open cannot move the pull request to the primary or drop the note naming the repository it
+  acts on. The offer also follows the chosen repository's Git availability: a primary checkout that cannot answer Git questions no
+  longer hides Create pull request for another repository that can, and a chosen repository that cannot answer hides the offer. An
+  ordinary thread has no choice and no call changes.
+- **Still primary only.** Pull request screens and Publish repository (a quiet disabled item with a title when another repository is
+  chosen) act on the primary repository.
+- **Verified against a live service.** The project repository screens and the thread's repository routes ran against a real
+  `orbynd` with `ORBYN_MULTI_REPO=1`: `web/e2e/real/multi-repo.spec.ts`, 3 passed @ app 7734e4991 + spec 3152baf7;
+  `web/e2e/real/multi-repo-repositories.spec.ts`, 7 passed @ app f2b539677 + spec f2b539677, 26 Nov 2026; and
+  `web/e2e/real/multi-repo-scan.spec.ts`, 2 passed @ app 97068179d + spec 97068179d, 26 Nov 2026. The Changes grouping ran
+  in `web/e2e/real/multi-repo-changes.spec.ts` (2 passed in #1592's evidence, which records no app or spec run id). The
+  repository choice in the header Git menu, the branch dialog and the commit picker also ran
+  (`web/e2e/real/multi-repo-git.spec.ts`, 4 passed, recorded 26 Nov 2026 in the commit that added the spec, 4d147ab08;
+  that record names no app or spec revision): the reads of the chosen repository carry its `repo_id` in the query and the
+  primary's carry none, the dialog's write names it in the body, a branch created there is in that repository's worktree
+  alone and the Git menu's commit lands only there. The primary-worktree assertions the commit case gained afterwards
+  (a1fa807ea, 27 Nov 2026: a pending file written into the primary worktree before the commit, whose `HEAD` and
+  `git status --porcelain` must be unchanged after it) were not covered by that run. Run again on the current head,
+  28 Nov 2026: 4 passed (48.2s) @ app ccf98d924 + spec ccf98d924, those assertions included. Still not run against a
+  live service: per-repository push and pull requests, and opening another repository's file tab from the Changes list.
 
 ### As built: web UI (repo threads)
 
@@ -329,19 +378,24 @@ The new-thread dialog, the Repos popover and the client now use the generated `S
   project's Worktrees, labelled with the thread's branch and marked as the thread's own. The repository chip above it (the explorer's own,
   sharing the choice of the header Git menu and the Changes panel: the thread's primary until the person picks another) names the
   repository shown. Its tree is read through `GET /api/threads/{id}/files?path=&repo_id=` (no `repo_id` for the primary, so it reads as
-  the service's default). A file of the primary repository opens as the thread's own file tab, with no repository on the tab (the shape
-  the rest of the app opens a thread's files with); a file of another repository opens as that repository's tab, whose read and write
-  carry its `repo_id` rather than being resolved against the thread's task folder. A thread in one repository, and every ordinary
+  the service's default). A file the row lists opens as its repository's tab: the primary repository's is the thread's own tab for
+  reads, writes and failures and names the repository (see "Editor and file tabs of a repository's file"), while another repository's
+  tab carries its `repo_id` on the read and the write rather than being resolved against the thread's task folder. A thread in one repository, and every ordinary
   thread, keeps the explorer it had: no chip, no checkout row and no call to that route. Known limits: the route answers no change
   letters (the service cuts a folder at 5,000 entries and its answer says nothing about it, so the level is shown as complete), no
   file watcher covers the thread's worktree, so the tree reads again when the project's data changes (a finished run, for one) or the
   person presses Refresh, and on re-entering the thread; the repository list is read again with the thread's Changes (a run that ended,
   a repository added or trusted), so one added to a running thread can be picked. A file the row lists opens its tab, which draws it
-  by what it holds; it is not dragged into the message, because the thread's composer chips name a checkout's path (its Open in editor,
-  Open in browser, Reveal and line comments carry the `repo_id`, and a comment on another repository's file is context for the next
-  message, never a service write; the Changes panel's comments do not name a repository yet). The primary repository's tab is the thread's own, whose cwd is the task folder, so its Copy path,
-  chip and line comments name the file relative to the repository and not to the task folder (the Changes panel has the same shape);
-  carrying the primary's `repo_id` on its tab would fix those and is left to a follow-up. `GET .../files/metadata` still has no web caller: no screen shows a file's metadata. No frame
+  by what it holds; another repository's file is dragged into the message and added from its own row, the drag carrying that
+  repository's client-only `repo_id` and name, so the mention and the file chip name `<name>/<path>` and a pasted chip reads that
+  repository's file rather than the thread's own copy of the path (its Open in editor, Open in browser, Reveal and line comments
+  carry the `repo_id`, and a comment on another repository's file is context for the next message, never a service write; a line
+  comment made in the Changes panel names its file's repository as well, so two repositories' files of one path keep their own
+  comments and the engine is told which repository the comment is about). The primary repository's file is neither dragged nor added from its row:
+  that row is the thread's own checkout, whose composer chips name a checkout's path, while its tab — opened from that row or
+  from a changed file — names the repository and keeps the thread's own reads, writes and failures (see "Editor and file tabs of
+  a repository's file"), so its Copy path is `<thread folder>/<name>/<path>` and its line comments and chip name the repository
+  too. `GET .../files/metadata` still has no web caller: no screen shows a file's metadata. No frame
   draws this row or the explorer's chip, so both reuse what exists: a worktree row (branch label, Git icon, current dot) and the
   repository chip the header, Changes and branch dialogs already draw, in the explorer's own header; listed as undrawn for the Designer.
 - **First message and delete.** The new-thread dialog asks for an optional First message; a trimmed non-empty one is sent as `message`
@@ -349,18 +403,28 @@ The new-thread dialog, the Repos popover and the client now use the generated `S
   stays on disk when it holds changes; several threads, a thread in one repository and a failed repository read keep the existing words
   (the service removes the clean worktrees; see "As built: pull requests and removal").
 - **Not done.** `GET .../files/metadata` still has no web caller. `ThreadRepo.pull_request`, `repo_id` on pull request routes and on `FileDiff` and removing a repository are now in the service ("As built: pull requests and removal"); the web side draws them (below).
-- **Not verified against a live service.** Checked with the mock (which now applies the rules above) and request-level tests of the
-  client; the routes have not been run against an `orbynd` with `ORBYN_MULTI_REPO=1`.
+- **Verified against a live service.** The new-thread dialog, its `POST .../repo-threads`, the task folder read and the Repos popover
+  ran against a real `orbynd` with `ORBYN_MULTI_REPO=1`: `web/e2e/real/multi-repo.spec.ts`, 3 passed @ app 7734e4991 + spec
+  3152baf7 (a repository added later joins the thread); `web/e2e/real/multi-repo-repositories.spec.ts`, 7 passed @ app f2b539677
+  + spec f2b539677, 26 Nov 2026 (the Repos chip's 390 px phone sheet). The repository choice in the header Git menu, the branch
+  dialog and the commit picker also ran (`web/e2e/real/multi-repo-git.spec.ts`, 4 passed); the rest of the routes above are
+  checked with the mock (which applies the rules they state) and request-level tests of the client.
 
 ## As built: repo_id on Git and file calls
 
-Behind the same flag. Migration 66 adds `thread_repos` (thread, repo id, position, name, branch, worktree path); a thread with no rows is
-an ordinary thread and nothing below changes for it. The rows are written by thread creation in the next slice.
+Behind the same flag. Migration 66 adds `thread_repos` (thread, repo id, position, name, branch, worktree path), and
+migration 90 adds the base branch each row's worktree was cut from; a thread with no rows is an ordinary thread and
+nothing below changes for it. The rows are written by thread creation in the next slice.
 
 - **Where `repo_id` goes.** Body: `POST /api/threads/{id}/git/action`, `POST .../branches`, `POST .../branches/switch`,
   `PUT .../files/content`, `POST .../previews/file`, `POST .../files/open` and `POST .../paths/resolve` (`GitAction`,
   `CreateBranch`, `SwitchBranch`, `WriteFile`, `OpenPreviewFile`, `OpenInEditor`, `ResolveThreadPath`). Query: `GET .../commits`,
-  `GET .../diff`, `GET .../branches` and `GET .../files/content`. Absent is the primary repository (position 0).
+  `GET .../diff`, `GET .../branches`, `GET .../files/content` and `GET .../files/search`. Absent is the primary
+  repository (position 0). The file search is what the command palette's Go to file and Search in project read, so
+  both answer the repository the explorer's chip names, and a hit opens as that repository's tab. The palette reads the
+  thread's repository list before it searches, so a list still on its way cannot answer the primary while the chip names
+  another; a settled, ordinary or failed read searches the primary as before. The service's `409 repo_untrusted` is shown
+  in the palette with the shared trust prompt instead of an empty list.
 - **One resolver.** Every thread Git and file call reads the thread through one function that, for a multi-repository thread,
   returns it with its `cwd` set to the chosen repository's worktree. So the repository is the only thing that changes: the path of a
   file is resolved inside that worktree by the usual guard (a path that leaves it, an absolute path or a link out is refused), and a
@@ -382,21 +446,32 @@ an ordinary thread and nothing below changes for it. The rows are written by thr
   folder and the answer's `checkout_path` is relative to that repository's worktree. The request's `cwd` is the thread's own
   stored folder (the task folder) and so is the answer's: the thread's move is still `409 stale_owner`, and it is that folder,
   not a worktree, that a client fences against.
-- **Known limit: a task-folder reference.** A reference the engine writes relative to its task folder (a message link or a tool
-  result such as `planner/src/x.ts`) still resolves in the thread's primary repository: the task folder is not a checkout, and
-  its worktrees share no one path namespace. A repository-relative reference that names its `repo_id` resolves in that
-  repository; following a task-folder reference to the repository that owns it needs the link, chip or reveal intent to carry
-  the repository (issue #1581).
+- **A task-folder reference names its repository in its first segment.** A thread-basis reference is written relative to the
+  task folder, whose children are the repositories' worktrees: `planner/src/x.ts` is the thread's `planner` repository's
+  `src/x.ts`, never the primary repository's `planner/src/x.ts`. The resolver maps the first segment to the thread repository
+  whose worktree folder it is, with the platform's own case rules, and resolves the rest inside that worktree; an untrusted
+  repository among them answers `409 repo_untrusted`. The answer's `repo_id` names the repository the coordinates belong to
+  (absent for an ordinary thread, and for a repository that is not the thread's), so the web opens that repository's tab and
+  its read and write carry the `repo_id`; a reference under no repository's folder keeps its older meaning after the
+  repeated-workspace strip, which is the primary repository's worktree.
 - **Refusals.** A `repo_id` on an ordinary thread, one that is not the thread's, or any `repo_id` with the flag off is `404 not_found`. A
   repository whose row in the project is untrusted is `409 repo_untrusted` for every call; a repository removed from the project keeps
   working in a thread that already has its worktree.
-- **`GET /api/threads/{id}/repos`** answers `ThreadRepo[]` (`repo_id`, `name`, `branch`, `added`, `deleted`, `trusted`, `files` at most
-  200 repo-relative paths): lines and files changed against `HEAD`, read with the hardened Git. `404` for an ordinary thread.
+- **Known limit: Jujutsu status is the primary project's.** `GET /api/threads/{id}/jj` reads no `repo_id`, and sending
+  one is ignored rather than refused: the answer is the thread's own checkout's status, or `null`. A Jujutsu checkout Orbyn
+  reads is a `.jj` folder with no `.git` of its own, so it is not a Git repository and cannot be a repository of a
+  multi-repository thread (`409 not_git`), and the thread's other repositories are Git ones with no jj state to ask for:
+  the primary project is the whole answer.
+- **`GET /api/threads/{id}/repos`** answers `ThreadRepo[]` (`repo_id`, `name`, `branch`, `base_branch`, `added`, `deleted`, `trusted`,
+  `files` at most 200 repo-relative paths): lines and files changed against `HEAD`, read with the hardened Git. `404` for an ordinary
+  thread.
 - **Pull requests per repository.** See "As built: pull requests and removal" below.
 
 ## As built: repository threads and the task folder
 
-Behind the same flag; no new migration (`thread_repos` is from the slice above). Built: `POST /api/projects/{id}/repo-threads`,
+Behind the same flag; migration 93 adds `checkpoint_repositories`, one row per repository a run was snapshotted
+in, so a turn or thread diff can read in the repository it names (the run's own `checkpoints` row keeps the
+first repository's ends). Built: `POST /api/projects/{id}/repo-threads`,
 `GET /api/threads/{id}/task-folder`, `POST /api/threads/{id}/repos`, and `repo_id` on the file tree and metadata reads and on
 navigation coordinates.
 
@@ -406,7 +481,8 @@ navigation coordinates.
   included, must be trusted, finished cloning and a Git repository: `409 repo_untrusted`, `400`, `409 not_git`. All of that is
   checked before anything is created. `permission_mode` must be one the engine offers (`400 permission_mode_unsupported`).
 - **Branch.** One name for every repository: `branch_name` (a valid branch name, at most 200 characters), else `orbyn/<first 8 characters
-  of the thread id>`. A repository that already has the name refuses the start (`400`), so nothing is overwritten.
+  of the thread id>`. A repository that already has the name refuses the start (`400`), so nothing is overwritten. Each stored row
+  records the base its worktree was cut from (`ThreadRepo.base_branch`, migration 90), so the choice survives the start.
 - **Folder.** `<data>/threads/<thread id>/`, one worktree per repository at `<folder>/<name>` made with
   `git worktree add -b <branch> -- <path> refs/heads/<base>`. The folder is not a repository. The thread's `cwd` is the folder, so the
   engine's working directory and write scope contain every worktree and approvals name the absolute worktree path as always. If any
@@ -418,7 +494,8 @@ navigation coordinates.
   `POST .../paths/resolve` takes it on the body, so a link to one repository's file resolves in that repository.
 - **Adding a repository** (`POST /api/threads/{id}/repos` `{ repo_id }`, `ThreadRepo`): a trusted repository of the project that is not
   in the thread, on the thread's branch cut from that repository's current branch (`400` when none is checked out, when it already has
-  the branch name or is already in the thread; `409 repo_limit` at 8, `409 repo_untrusted`). Both writes are Person-class.
+  the branch name or is already in the thread; `409 repo_limit` at 8, `409 repo_untrusted`). Both writes are Person-class. The row
+  records that current branch as its `base_branch`, since it is the branch the worktree was cut from.
 - **Not built.** Per-repository settings.
 
 ## As built: pull requests and removal
@@ -428,10 +505,12 @@ navigation coordinates.
   primary and the repository row id for the others, as everywhere else. `GET /api/projects/{id}/pulls/{number}/linked-threads` matches
   the project's own repository only, so another repository's #12 never lists a thread.
 - **`repo_id` on the thread pull request routes.** `?repo_id=` on `GET` and `POST /api/threads/{id}/pulls`, `POST .../pulls/refresh`,
-  `GET` and `DELETE .../pulls/{number}`, `POST .../pulls/{number}/review` and `.../merge`. Absent means the primary repository, so every
-  older client is unchanged. Unknown, untrusted or flag-off repositories are refused as for the Git routes. Watches
-  (`.../pulls/{number}/watch`) stay on the primary repository for now; unlinking a primary link drops its watch, any other link does not.
-  The watch pass refreshes the open links of each repository of a thread.
+  `GET` and `DELETE .../pulls/{number}`, `POST .../pulls/{number}/review` and `.../merge`, and on the watches (`GET .../watches`,
+  `POST`/`DELETE .../pulls/{number}/watch`). Absent means the primary repository, so every older client is unchanged. Unknown, untrusted or
+  flag-off repositories are refused as for the Git routes. A watch is kept by (thread, repository, number) (migration 92), so two
+  repositories can both watch a #12; every watch made before it moved to the thread's own project, which is its primary repository.
+  Unlinking a link drops that repository's watch. The watch pass refreshes the open links of each repository of a thread and reads each
+  watch in its own repository's worktree.
 - **`ThreadRepo.pull_request`.** The repository's open pull request with the highest number, else the latest one it has; absent when none.
 - **`FileDiff.repo_id`.** Set on a thread diff of a multi-repository thread: the repository asked for, else the primary. Absent for an
   ordinary thread.
@@ -450,7 +529,9 @@ Web side of pull requests and removal (mock-tested, not run against a live `orby
 - **Remove from thread.** A button on each non-primary row of the Repos popover, behind a confirm dialog; the service's `400` message is shown as written.
 - **Diff.** The service answers one repository per read, so the Changes panel still reads once per trusted repository; `FileDiff.repo_id` is not needed to group.
 - **Merge dialog.** The "Remove agent credits" switch is the person's choice for that merge and is sent as `remove_agent_credits` (the account setting when untouched).
-- **Not done.** A pull request screen per repository (the pulls page is keyed by project, not repository) and watches for a non-primary repository.
+- **Not done.** A pull request screen per repository (the pulls page is keyed by project, not repository), and a Watch control for
+  another repository's pull request: the service keeps that watch (`repo_id` on the watch routes), but the header PR chip and its Watch
+  switch read the primary repository only (the `multirepo-pr-*` frames cover the other repository's state word, Review and Merge).
 
 ## Not in the beta
 
@@ -483,7 +564,15 @@ path outside its worktree, and is `404` for an unknown or ordinary-thread `repo_
 one branch name in every repository and a taken name creates nothing; a diff, commits, a commit or branch
 comparison and a turn's checkpoint read the repository their `repo_id` names, the primary (the first
 stored repository) when it is absent, and run Git in that repository's worktree rather than the task
-folder; checkpoint capture and a file restore still use the engine's task folder; navigation coordinates
+folder; a run keeps a checkpoint in every trusted repository's worktree, so its turn and thread diffs read there
+instead of answering `404` from the task folder, and a restore moves every trusted worktree while an ordinary
+thread's restore stays in the engine's own folder. A restore is refused while another live thread works in the
+thread's own folder or in any worktree it would move, not only in the task folder; one restore runs at a time, and
+a worktree whose files changed after its own safety snapshot is left as it is rather than overwritten; a rewind
+that restores one repository and then fails on another writes what did move and names the repository it could not
+(`workspace.restore.failed`, keeping the success row `workspace.restore` as it was); navigation coordinates
 resolve in the repository their `repo_id` names too, the primary when absent, so a repository's file is found in
 its own worktree and the task folder is never the checkout, and a thread that moved answers `409 stale_owner`;
-an unknown repository is `404` and an untrusted one is refused.
+an unknown repository is `404` and an untrusted one is refused. A primary repository's file tab names its
+repository in its chip, Copy path and line comments while its read and write send no `repo_id`, and an
+ordinary thread's file tab, chip and paths are unchanged.
