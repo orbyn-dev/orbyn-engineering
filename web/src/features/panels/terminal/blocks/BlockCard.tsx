@@ -1,6 +1,7 @@
 import { ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, RotateCw, Copy, Search, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useUi } from "../../../../product/state/ui";
+import { addTerminalChip } from "../terminalChip";
 import { Button, IconButton } from "../../../../ui/controls";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
@@ -130,6 +131,21 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
       const text = await readAll();
       if (text === null) return say("Couldn't read the output");
       clip(withCommand && command !== null ? `$ ${command}\n${text}` : text, withCommand ? "Command and output copied" : "Output copied", "Couldn't copy the output");
+    } finally {
+      copying.current = false;
+    }
+  };
+  /** Puts the block in the person's message as a chip; nothing is sent until they send. */
+  const sendToAgent = async () => {
+    if (copying.current || command === null) return;
+    copying.current = true;
+    try {
+      const output = await readAll();
+      if (output === null) return say("Couldn't read the output");
+      const lines = output.replace(/\n$/, "").split("\n").length;
+      if (addTerminalChip(terminal.threadId, { title: command, output, lineStart: 1, lineEnd: lines, command, exitCode: block.exit_code }, "This output is too long for one message. Filter it first.")) {
+        say("Output added to your message");
+      }
     } finally {
       copying.current = false;
     }
@@ -288,6 +304,13 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           <Button small onClick={stop(interrupt)}>
             <Square size={12} aria-hidden />
             Stop
+          </Button>
+        </div>
+      ) : null}
+      {!collapsed && !running && !block.fullscreen && command !== null ? (
+        <div className="cb-foot">
+          <Button small onClick={stop(() => void sendToAgent())}>
+            Send to agent
           </Button>
         </div>
       ) : null}
