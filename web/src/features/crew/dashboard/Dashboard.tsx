@@ -106,10 +106,7 @@ function Empty({ name }: { name: string }) {
     <div className="cx-cwstate" style={{ margin: "32px auto" }}>
       <b>No merges yet</b>
       <p>When Crew merges a change in {name}, this page shows how often it needed you, how long it took, what it cost per engine and whether it was reverted. Each figure appears with the number of merges it rests on.</p>
-      <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-        <Planned why={WHY.queue} />
-        <button type="button" className="cx-ghost" disabled title={`Planned: ${WHY.queue}`} aria-description={`Planned: ${WHY.queue}`}>Open the Review queue</button>
-      </span>
+      <a className="cx-ghost" href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
     </div>
   );
 }
