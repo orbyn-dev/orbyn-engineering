@@ -421,12 +421,17 @@ retries with the reason. The same failure twice means one change of approach, an
     case: `Cargo.lock` has no licence field and `cargo metadata` reads only the local registry cache, for Rust only, so the
     allowed licences have to arrive as data and the licence source has to be offline. A key with nothing it can
     run goes to `needs_person`.
-    - `preview`: A preview needs the app's browser engine, which lives in app/transport, and a decision on who serves the page and what counts as a console error.
+    - `preview`: A preview needs the desktop app's browser engine, and this device offers none. The decision is made: the key's serve command serves the page, and an error-level console message fails it.
     - `visual_compare`: A visual compare needs that browser engine and a decision on the baseline frame, its tolerance and where the image is kept.
     - `screenshot_only`: A screenshot needs the desktop app's browser engine, and this device offers none. The decision on storage is made: the image stays in the run's evidence.
     - `accessibility_audit`: An accessibility audit needs a rendered page and a decision on which accessibility bar counts as passing.
     - `performance_budget`: A performance budget needs a rendered page and a decision on the metric, how it is measured and its maximum.
     - `licence_scan`: A licence scan needs a decision on allowed licences as data the owner signs off, and an offline dependency licence source.
+  - **Page checks with a desktop browser (decisions D1 to D6).** Where the desktop app registers its browser, `screenshot_only` and `preview` run; with none (headless service, CI) they stay `skipped` with the sentence above, verbatim. `skipped` is never a pass: it is listed as not verified and does not count in "N of M passed". A host failure (the webview could not load the page, ran out of time, or sent no usable image) is an `error`, never a pass or a fail.
+    - `preview` params: `serve` (the command that serves the page, run in the task's worktree like a `command` check and stopped afterwards), `url` (loopback), `screenshot?`. It waits up to 60 s for the URL to answer, loads the page once and passes with HTTP 200 and no error-level console message or uncaught exception within 5 s of load. Warnings never fail.
+    - `screenshot_only` params: `url` (loopback), `screenshot?`. Evidence, not a gate: it passes when the image was captured and fails when the page does not answer 2xx. The PNG stays in the run's evidence folder for the person; the worker and the lead never receive the image or its path.
+    - `performance_budget` (planned): the same loopback `url` as the preview, `metric` and `max` in the key, units in the metric name (`total_bytes`, `js_bytes`, `dom_nodes`, `lcp_ms`). No built-in budget.
+    - `visual_compare` (planned): `tolerance_permille` is the share of differing pixels in thousandths (default 1, which is 0.1%); it can only tighten the default.
 
 **Harness-to-harness communication** (the new part)
 
@@ -1761,7 +1766,7 @@ A reviewer lane has a read of its own — `GET /api/crew/flow/tasks/{id}/lanes?l
 - **Command blocks:** "Ask Crew to fix" works in any thread; with no crew it opens Start a crew prefilled. A
   full-screen program ends as one block with no output kept.
 - **Redaction:** on for what agents read by default, switchable per project with a warning and an indicator. The ledger
-  and Crew objects are locked on. A reveal hides after 2 minutes or when the person leaves the thread.
+  and Crew objects are locked on.
 - **Editor:** 5 MB read-only and top 5,000 lines are proposed limits, and Engineering measures them. Outside-editor
   opening stays in the file menu, the editor tab menu and the Details popover.
 - **Revert hunk:** Undo toast for 10 seconds, then checkpoints. It is disabled on staged hunks. Orbyn stays out of
