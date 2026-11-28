@@ -92,3 +92,56 @@ test("a terminal tab splits, both shells run, and the tab closes", async ({ page
     await expect(page.getByRole("tab", { name: "Split fixture", exact: true })).toHaveCount(0);
   } finally { await service.stop(); }
 });
+
+/**
+ * Parity row G2: the tab menu's two split choices, the direction each pane keeps, a tab at its four-pane limit, and a pane's
+ * own X ending only that terminal after the "End this terminal?" confirmation, all through a real orbynd and real PTYs.
+ */
+test("the tab menu splits right and down, a tab holds four panes, and a pane's X ends only that shell", async ({ page }) => {
+  test.setTimeout(120_000);
+  page.setViewportSize({ width: 1400, height: 900 });
+  const { service, projectId } = await startProject();
+  try {
+    const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Split menu" });
+    const opened = await service.api<Pane>("POST", `/api/threads/${thread.id}/terminals`, { title: "Menu fixture" });
+    await page.goto(`${service.page}#/threads/${thread.id}`);
+    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    const tab = page.getByRole("tab", { name: "Menu fixture", exact: true });
+    await tab.click();
+    await expect(page.locator(".terminal-splits .term-view")).toHaveCount(1);
+
+    await tab.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Split down", exact: true }).click();
+    await expect.poll(async () => (await inGroup(service, thread.id, opened.group)).length).toBe(2);
+    const down = (await inGroup(service, thread.id, opened.group)).find((pane) => pane.id !== opened.id);
+    expect(down?.direction).toBe("vertical");
+    expect(down?.alive).toBe(true);
+
+    // The tab keeps the direction it was first split in: the opposite choice is disabled, the same one still works.
+    const menu = async () => page.getByRole("tab", { name: /^Menu fixture/ }).click({ button: "right" });
+    await menu();
+    await expect(page.getByRole("menuitem", { name: "Split right", exact: true })).toBeDisabled();
+    await page.getByRole("menuitem", { name: "Split down", exact: true }).click();
+    await expect.poll(async () => (await inGroup(service, thread.id, opened.group)).length).toBe(3);
+    await menu();
+    await page.getByRole("menuitem", { name: "Split down", exact: true }).click();
+    await expect.poll(async () => (await inGroup(service, thread.id, opened.group)).length).toBe(4);
+    expect((await inGroup(service, thread.id, opened.group)).filter((pane) => pane.id !== opened.id).every((pane) => pane.direction === "vertical")).toBe(true);
+    // A tab holds four panes: the fifth is refused.
+    await menu();
+    await expect(page.getByRole("menuitem", { name: "Split down", exact: true })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".terminal-splits .term-view")).toHaveCount(4);
+
+    // A pane's own X asks first while its shell is alive, and ends only that terminal.
+    // The panes are drawn in start order, so the last X is the newest pane's.
+    const newest = (await inGroup(service, thread.id, opened.group)).at(-1)!;
+    await page.getByRole("button", { name: /^Close pane / }).last().click();
+    const confirm = page.getByRole("dialog", { name: "End this terminal?" });
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole("button", { name: "End", exact: true }).click();
+    await expect.poll(async () => (await inGroup(service, thread.id, opened.group)).length).toBe(3);
+    expect((await inGroup(service, thread.id, opened.group)).some((pane) => pane.id === newest.id)).toBe(false);
+    expect((await inGroup(service, thread.id, opened.group)).every((pane) => pane.alive)).toBe(true);
+  } finally { await service.stop(); }
+});
