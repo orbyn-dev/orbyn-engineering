@@ -408,4 +408,21 @@ mod tests {
         assert_eq!(counts("passed", &[row("a", true)], None), None);
         assert_eq!(counts("passed", &[], Some(&["a"])), None);
     }
+
+    /// "N of M passed": a check that was skipped (no browser on this device, a kind that cannot run here) is part of M and never
+    /// part of N, and it is not a break either.
+    #[test]
+    fn a_skipped_check_is_counted_as_run_and_never_as_passed() {
+        let skipped = Row {
+            id: "s",
+            pass: false,
+            broke: false,
+        };
+        let rows = [row("a", true), skipped, row("c", true)];
+        assert_eq!(
+            counts("passed", &rows, Some(&["a", "s", "c"])),
+            Some((2, 3))
+        );
+        assert!(!rows[1].broke && !rows[1].pass);
+    }
 }
