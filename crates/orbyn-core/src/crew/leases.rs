@@ -21,6 +21,9 @@ use crate::error::CoreError;
 use crate::governance::approvals::{ActionAsk, ActionLease, Review, RunScope, resolve_existing};
 use crate::tools::mcp::McpBinding;
 
+/// The most live leases one member holds at once.
+pub(super) const MAX_LIVE_LEASES_PER_MEMBER: usize = 16;
+
 fn invalid(message: impl Into<String>) -> CrewError {
     CrewError::new(ErrorCode::InvalidObject, message)
 }
@@ -635,6 +638,15 @@ impl Core {
                 ));
             }
         }
+        // A lease outlives nothing: it cannot be asked to run past the minutes the run itself may take.
+        let started = crate::util::parse_time(&task.created_at).unwrap_or(now);
+        let run_limit = started.saturating_add(i64::from(brief.budget.minutes) * 60);
+        if expires_at.as_str() > utc_seconds(run_limit)?.as_str() {
+            return Err(CrewError::new(
+                ErrorCode::NotAuthorized,
+                "expires_at is later than the run's own limit",
+            ));
+        }
         let run_id = CrewId::new(task.run_id.clone()).map_err(invalid)?;
         // H10: the live read, the conflict check and the insert are one step. A start and a
         // correction take the same lock for their check and grants, so no two grants can both pass.
@@ -659,6 +671,20 @@ impl Core {
         // H2: nothing an object holds is a secret, a path included.
         refuse_secret(&CrewObject::Lease(lease.clone()).to_value())?;
         let live = self.live_crew_leases(who.crew_id.as_str(), now)?;
+        // One member cannot fill the crew's lease table: at most MAX_LIVE_LEASES_PER_MEMBER live at a time.
+        if live
+            .iter()
+            .filter(|(_, held)| held.holder == who.member)
+            .count()
+            >= MAX_LIVE_LEASES_PER_MEMBER
+        {
+            return Err(CrewError::new(
+                ErrorCode::NotAuthorized,
+                format!(
+                    "a member holds at most {MAX_LIVE_LEASES_PER_MEMBER} live leases; release one first"
+                ),
+            ));
+        }
         if let Some((_, held)) = live.iter().find(|(_, held)| lease.conflicts_with(held)) {
             let error = CrewError::new(
                 ErrorCode::LeaseConflict,
