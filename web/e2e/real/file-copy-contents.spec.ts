@@ -60,3 +60,34 @@ test("Copy contents puts the file's complete text on the clipboard and says so",
   await copy.click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(clipboardText(changed));
 });
+
+async function openFile(page: import("@playwright/test").Page, name: string) {
+  await page.keyboard.press("ControlOrMeta+p");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("combobox", { name: "Search" }).fill(name);
+  await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+}
+
+test("Save file raises the Download started toast, and a file too big to read in full cannot be copied", async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(service.page).origin });
+  writeFileSync(join(service.repo, "save-me.md"), "# Save me\n");
+  // Over the service's 4 MiB read limit, so the service answers it truncated.
+  writeFileSync(join(service.repo, "too-big.txt"), "x".repeat(5 * 1024 * 1024));
+  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
+    project_id: projectId, engine: "codex", model: null, title: "Save and big", worktree: null, skill_profile: null,
+  });
+  await page.goto(`${service.page}#/threads/${thread.id}`);
+  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
+
+  await openFile(page, "save-me.md");
+  const viewer = page.locator(".files-viewer");
+  const download = page.waitForEvent("download");
+  await viewer.getByRole("link", { name: "Save file" }).click();
+  expect((await download).suggestedFilename()).toBe("save-me.md");
+  await expect(page.getByText("Download started")).toBeVisible();
+
+  await openFile(page, "too-big.txt");
+  await expect(page.locator(".files-viewer").getByRole("button", { name: "Copy contents" })).toBeDisabled({ timeout: 30_000 });
+  await expect(page.locator(".files-viewer").getByRole("link", { name: "Save file" })).toBeVisible();
+});
