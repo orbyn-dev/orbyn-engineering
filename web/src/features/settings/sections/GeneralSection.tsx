@@ -134,7 +134,7 @@ export function GeneralSection() {
       </SettingGroup>
       <PreferenceGroups groups={[{ title: "", rows: [
         { key: "terminal_attention_enabled", title: settingsLabel("general-terminal-agents-waiting"),
-          description: "Tell you when an agent in a terminal stops and waits for an answer" },
+          description: "Tell you when an agent in a terminal stops and waits for an answer. Applies to consoles that wait after you change it." },
         { key: "terminal_attention_quiet_seconds", title: settingsLabel("general-terminal-agents-quiet-time"),
           description: "How long a terminal stays quiet before it counts as waiting",
           showWhen: (valueOf) => valueOf("terminal_attention_enabled") !== false,

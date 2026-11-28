@@ -118,7 +118,7 @@ reviewed. Nothing in this design types into a terminal on its own, and the web n
 - **The service redacts and the web does not trust that it did.** The service runs its secret rules (the Redactor, `redact-*`
   frames) over the excerpt before it appends it, through `Core::redactor(Surface::Terminal)`. The hook exists now, so the detector
   runs only while `terminal_attention_enabled` is true and a redactor was obtained; the detector reads that switch when a console
-  opens and again each time it would report, so turning it off stops new items on a console that is already open. An event whose
+  opens and again each time it would report, so turning it off stops new items on a console that is already open. An item already shown stays in the Inbox and on the Board until the person dismisses it: turning the setting off clears nothing (decided with the Designer, 29 Nov, #1764). An event whose
   redactor cannot be obtained is not sent. Redact first, then cut: a cut line can never leave the front of a hidden value behind.
 - For a `secret` prompt the item has Open terminal and Dismiss (Dismiss only hides it on this device) and no answer field, and the notification and the toast say "is waiting for a password" and
   never carry the prompt's text. Orbyn takes no password, token or key here.
