@@ -827,7 +827,7 @@ impl Core {
         {
             Ok(run) => {
                 tracing::info!(crew = %crew, run = %run.id, "a background event started a run");
-                Fired::Started
+                Fired::Started(run.id)
             }
             Err(error) => {
                 tracing::warn!(
@@ -964,22 +964,31 @@ const LISTENER_ACTOR: &str = "crew";
 
 /// How a listener's firing ended: a run started, or the fixed code of the refusal. One of the seven codes
 /// [`crate::crew::watch::refusal_sentence`] writes a sentence for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Fired {
-    Started,
+    /// A run started, with its id.
+    Started(String),
     Refused(&'static str),
 }
 
 impl Fired {
     /// Whether a run started. A caller that only cares about that, like every listener but the watch timer, reads this.
-    pub(super) fn is_started(self) -> bool {
-        matches!(self, Self::Started)
+    pub(super) fn is_started(&self) -> bool {
+        matches!(self, Self::Started(_))
+    }
+
+    /// The id of the run that started, when one did.
+    pub(super) fn run_id(&self) -> Option<&str> {
+        match self {
+            Self::Started(id) => Some(id),
+            Self::Refused(_) => None,
+        }
     }
 
     /// The fixed refusal code, when nothing started.
-    pub(super) fn refusal_code(self) -> Option<&'static str> {
+    pub(super) fn refusal_code(&self) -> Option<&'static str> {
         match self {
-            Self::Started => None,
+            Self::Started(_) => None,
             Self::Refused(code) => Some(code),
         }
     }

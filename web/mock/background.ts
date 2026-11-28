@@ -242,6 +242,23 @@ function seedFor(scenario: string): Seed {
       },
     };
   }
+  // A watch whose newest started template run is not the crew's newest run: the change row names the run its start created
+  // ("Open the run" opens that one), and a later manual run is the newest.
+  if (scenario === "crew-background-run-named") {
+    return {
+      crews: [watch("bg-7f3a21", "Main build", "npm run build", 1, "template", true)],
+      runs: [
+        run("r-main-2", "bg-7f3a21", "stopped", T + "15:30:00Z", T + "15:40:00Z", { stop_reason: "budget" }),
+        run("r-main-1", "bg-7f3a21", "stopped", T + "14:02:00Z", T + "14:48:00Z", { stop_reason: "budget", turns_spent: 40, minutes_spent: 31 }),
+      ],
+      watches: {
+        "bg-7f3a21": {
+          status: status("bg-7f3a21", "failing", { last_checked_at: T + "14:02:00Z", last_exit_code: 1 }),
+          changes: [{ ...change(4, "failing", "started_template", T + "14:02:00Z", 1), run_id: "r-main-1" }, baseline],
+        },
+      },
+    };
+  }
   // The frame watch-could-not-start-reasons: the seven fixed sentences a refused template start keeps, newest first.
   if (scenario === "crew-background-watch-refused") {
     const refusals: [number, string, string][] = [

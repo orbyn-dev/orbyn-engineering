@@ -654,6 +654,17 @@ async fn a_template_watch_starts_one_run_and_nothing_while_nothing_changes() {
         failing.reason, None,
         "a start that succeeds has no sentence"
     );
+    assert_eq!(
+        failing.run_id.as_deref(),
+        Some(started.id.as_str()),
+        "the change row names the run its start created"
+    );
+    assert!(
+        change_of_kind(&rows, wire::BackgroundWatchChangeKind::Baseline)
+            .run_id
+            .is_none(),
+        "a row that started nothing names no run"
+    );
     assert!(w.core.crew_needs_you().unwrap().items.is_empty());
     let tasks = w.core.store.crew_tasks_in_crew(&started.id).unwrap();
     assert_eq!(tasks.len(), 1, "one task per started run");
@@ -687,6 +698,7 @@ async fn a_template_watch_starts_one_run_and_nothing_while_nothing_changes() {
     assert_eq!(rows.len(), 4);
     let refused = refused_change(&rows, "run_in_progress");
     assert_eq!(refused.action, wire::BackgroundWatchChangeAction::NeedsYou);
+    assert!(refused.run_id.is_none(), "a refused start names no run");
     assert_eq!(
         refused.reason.as_deref(),
         Some("A run of this crew is already running.")

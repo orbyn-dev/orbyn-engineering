@@ -322,6 +322,11 @@ pub struct BackgroundWatchChange {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reason_code: Option<String>,
+    /// The run a started template created, so "Open the run" opens that run; absent on every other row and on a row
+    /// written before the run was recorded.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub run_id: Option<String>,
     /// When the change happened, as RFC 3339.
     pub at: String,
     #[serde(default)]

@@ -277,6 +277,7 @@ fn change_wire(row: WatchChangeRow) -> Result<wire::BackgroundWatchChange> {
             .as_deref()
             .map(|code| refusal_sentence(code).to_owned()),
         reason_code: row.reason_code,
+        run_id: row.run_id,
         at: format_unix(row.at_unix),
         exit_code: row.exit_code.and_then(|code| i32::try_from(code).ok()),
         tail: row.tail,
@@ -383,11 +384,14 @@ impl Core {
         let planned = plan(&previous, &check, on_failing_template, raised, at);
         let mut action = planned.action;
         let mut reason_code = None;
+        let mut run_id = None;
         if planned.start_template {
             let fired = self.fire_background_event(&crew.id, "watch", event).await;
             if !fired.is_started() {
                 action = "needs_you";
                 reason_code = fired.refusal_code();
+            } else {
+                run_id = fired.run_id().map(str::to_owned);
             }
         }
         let change = planned.change;
@@ -397,6 +401,7 @@ impl Core {
                 kind,
                 action,
                 reason_code,
+                run_id: run_id.as_deref(),
                 at_unix: at,
                 exit_code: *exit_code,
                 tail: tail.as_deref(),

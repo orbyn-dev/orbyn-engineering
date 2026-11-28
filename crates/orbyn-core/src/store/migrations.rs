@@ -101,6 +101,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (91, include_str!("billed_reads.sql")),
     (92, include_str!("pull_watch_repos.sql")),
     (93, include_str!("checkpoint_repositories.sql")),
+    (94, include_str!("crew_watch_change_run.sql")),
 ];
 
 // What each install, update and removal of an engine did: when, whether it worked, why not, the
