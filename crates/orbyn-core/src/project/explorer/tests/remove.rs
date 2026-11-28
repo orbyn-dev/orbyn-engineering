@@ -105,7 +105,7 @@ async fn removal_rechecks_trust_inside_the_fence() {
     )
     .await;
     assert!(
-        matches!(result, Err(CoreError::FolderUntrusted)),
+        matches!(result, Err(CoreError::FolderUntrustedFiles)),
         "{result:?}"
     );
 }

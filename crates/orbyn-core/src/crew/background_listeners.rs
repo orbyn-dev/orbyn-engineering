@@ -998,7 +998,9 @@ impl Fired {
 fn refusal_reason(error: &CoreError) -> &'static str {
     match error {
         CoreError::DiskLow(_) => "disk_low",
-        CoreError::FolderUntrusted | CoreError::FolderUntrustedInit => "folder_untrusted",
+        CoreError::FolderUntrusted
+        | CoreError::FolderUntrustedInit
+        | CoreError::FolderUntrustedFiles => "folder_untrusted",
         CoreError::EngineUnavailable(_) => "no_engine",
         CoreError::RunsActive => "run_in_progress",
         CoreError::PolicyDenied(why) if why == RUN_IN_PROGRESS => "run_in_progress",

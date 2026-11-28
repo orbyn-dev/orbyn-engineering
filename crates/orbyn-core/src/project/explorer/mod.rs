@@ -266,6 +266,15 @@ impl Core {
         Ok(project)
     }
 
+    /// [`Self::explorer_project`] for an action that changes files: an untrusted folder is refused in the words of a file action.
+    fn explorer_project_for_files(&self, project_id: &str) -> Result<Project> {
+        self.explorer_project(project_id)
+            .map_err(|error| match error {
+                CoreError::FolderUntrusted => CoreError::FolderUntrustedFiles,
+                other => other,
+            })
+    }
+
     /// The worktrees of the project that Git's records and the folders agree on.
     async fn explorer_members(
         &self,

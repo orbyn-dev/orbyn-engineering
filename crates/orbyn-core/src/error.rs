@@ -7,6 +7,9 @@ use orbyn_contracts::{Approval, Project, QuestionRequest};
 pub enum CoreError {
     #[error("{0} not found")]
     NotFound(String),
+    /// A file action named a file or folder that is not there. Answers like `NotFound`, with its own sentence.
+    #[error("That file or folder was not found.")]
+    FileMissing,
     #[error("{0}")]
     Invalid(String),
     #[error("Settings changed. Reload this scope before saving.")]
@@ -22,6 +25,9 @@ pub enum CoreError {
     /// A route that writes into a folder needs the person's trust in that folder, with its own words.
     #[error("Trust this folder before initialising Git in it.")]
     FolderUntrustedInit,
+    /// A route that changes files (create, move, rename, delete) needs the person's trust in that folder.
+    #[error("Trust this folder before changing files in it.")]
+    FolderUntrustedFiles,
     #[error("this approval was already decided")]
     AlreadyDecided(Box<Approval>),
     #[error("This folder is already a project.")]
@@ -217,13 +223,15 @@ pub enum CoreError {
 impl CoreError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::NotFound(_) => "not_found",
+            Self::NotFound(_) | Self::FileMissing => "not_found",
             Self::Invalid(_) => "invalid_input",
             Self::SettingsConflict => "settings_conflict",
             Self::SettingsScopeUnavailable => "settings_scope_unavailable",
             Self::ThreadBusy => "thread_busy",
             Self::ConsoleOpen => "console_open",
-            Self::FolderUntrusted | Self::FolderUntrustedInit => "folder_untrusted",
+            Self::FolderUntrusted | Self::FolderUntrustedInit | Self::FolderUntrustedFiles => {
+                "folder_untrusted"
+            }
             Self::AlreadyDecided(_) | Self::QuestionClosed(_) => "already_decided",
             Self::EngineBusy(_) => "engine_busy",
             Self::EngineUnavailable(_) => "engine_unavailable",
@@ -290,12 +298,13 @@ impl CoreError {
 
     pub fn status(&self) -> u16 {
         match self {
-            Self::NotFound(_) => 404,
+            Self::NotFound(_) | Self::FileMissing => 404,
             Self::Updating => 503,
             Self::Invalid(_) | Self::CloneRefused(_) | Self::PermissionModeUnsupported(_) => 400,
             Self::FileTooLarge { .. } | Self::SourceTooLarge { .. } => 413,
             Self::FolderUntrusted
             | Self::FolderUntrustedInit
+            | Self::FolderUntrustedFiles
             | Self::PolicyDenied(_)
             | Self::DiskLow(_)
             | Self::WorkspaceRefused(_)
@@ -382,6 +391,8 @@ impl CoreError {
             Self::ConsoleOpen => Self::ConsoleOpen,
             Self::FolderUntrusted => Self::FolderUntrusted,
             Self::FolderUntrustedInit => Self::FolderUntrustedInit,
+            Self::FolderUntrustedFiles => Self::FolderUntrustedFiles,
+            Self::FileMissing => Self::FileMissing,
             Self::AlreadyDecided(a) => Self::AlreadyDecided(a.clone()),
             Self::ProjectExists(p) => Self::ProjectExists(p.clone()),
             Self::QuestionClosed(q) => Self::QuestionClosed(q.clone()),
