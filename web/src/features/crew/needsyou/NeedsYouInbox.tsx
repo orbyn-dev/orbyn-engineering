@@ -14,7 +14,8 @@ import { useConnection } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
 import { kindChips, NeedsBar, NeedsEmpty, NeedsList, CHIP_NOTE, useNarrow, type NeedsActions } from "./NeedsYou";
-import { useNeedsYou } from "./useNeedsYou";
+import { useNeedsYou, type NeedsState } from "./useNeedsYou";
+import { useSharedNeeds } from "./NeedsYouShared";
 
 /**
  * The Needs you inbox on live data. Nothing is drawn while Crew Preview is off. Deny goes through the held-command client that
@@ -24,14 +25,23 @@ import { useNeedsYou } from "./useNeedsYou";
  */
 export function NeedsYouInbox() {
   // A service with Crew Preview off answers 404, and so does one with no Crew routes: both read as off, and no other route is read.
-  return useCrewPreview() ? <Inbox /> : null;
+  const shared = useSharedNeeds();
+  const on = useCrewPreview();
+  if (!on) return null;
+  return shared ? <Inbox project={shared.project} state={shared.state} /> : <Alone />;
 }
 
-function Inbox() {
+/** Where no shared read is mounted (the Preview route), the inbox reads for itself. */
+function Alone() {
   // The same repository the Background tab reads: the first git project, or the one in the address.
   const repo = useRepo();
   const project = repo === "loading" || repo === null ? null : repo.id;
   const state = useNeedsYou(project);
+  return <Inbox project={project} state={state} />;
+}
+
+function Inbox({ project, state }: { project: string | null; state: NeedsState }) {
+  const repo = useRepo();
   const override = useAreaOverride({ project, reload: () => { if (state.status === "ready") void state.reloadAreas(); } });
   const [filter, setFilter] = useState<NeedsKind | "all">("all");
   const [ref, narrow] = useNarrow();

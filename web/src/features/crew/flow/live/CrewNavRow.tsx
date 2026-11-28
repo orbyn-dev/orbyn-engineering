@@ -1,7 +1,8 @@
 import { Users } from "lucide-react";
 import { routeHref, type Route } from "../../../../product/state/route";
 import { useRepo } from "../../autopilot/approvals/AutonomyAreas";
-import { useNeedsYou } from "../../needsyou/useNeedsYou";
+import { useNeedsYou, type NeedsState } from "../../needsyou/useNeedsYou";
+import { useSharedNeeds } from "../../needsyou/NeedsYouShared";
 import "./flow-live.css";
 import { useCrewFlag } from "./useCrewFlag";
 
@@ -25,8 +26,16 @@ export function CrewNavRow({ route }: { route: Route }) {
 
 /** What waits for the person: the Inbox's own read and number, in the muted ink, and nothing at zero or while it is not known. */
 function NeedsCount() {
+  const shared = useSharedNeeds();
+  return shared ? <Count state={shared.state} /> : <Alone />;
+}
+
+function Alone() {
   const repo = useRepo();
-  const state = useNeedsYou(repo === "loading" || repo === null ? null : repo.id);
+  return <Count state={useNeedsYou(repo === "loading" || repo === null ? null : repo.id)} />;
+}
+
+function Count({ state }: { state: NeedsState }) {
   const count = state.status === "ready" ? state.items.length : 0;
   if (count === 0) return null;
   return (

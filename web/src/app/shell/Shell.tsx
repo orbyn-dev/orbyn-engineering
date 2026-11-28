@@ -1,5 +1,5 @@
 import { useClearSelectionOnLeave } from "../../lib/clearSelection";
-import { CloseLeadDialog, useCrewNotifications } from "../../features/crew";
+import { CloseLeadDialog, NeedsYouShared, useCrewNotifications } from "../../features/crew";
 import { CloneJobs, CommandPalette, FoldersNotice, GitHubStarPrompt, QuitConfirmation, Sidebar } from "../../features/workspace";
 import { ChevronLeft } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
@@ -164,6 +164,7 @@ export function Shell() {
   };
 
   return (
+    <NeedsYouShared>
     <div
       className="shell"
       data-nav={showNav && !small && !phone ? "shown" : "hidden"}
@@ -242,5 +243,6 @@ export function Shell() {
         </main>
       )}
     </div>
+    </NeedsYouShared>
   );
 }
