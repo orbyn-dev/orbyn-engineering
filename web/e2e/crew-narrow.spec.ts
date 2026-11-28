@@ -208,3 +208,22 @@ test(`the escape detail stacks into one column, boxes first, at ${NARROW}px and 
   expect(wide.column.left, "the boxes sit beside the Timeline").toBeGreaterThan(wide.timeline.right - 1);
   expect(wide.time.left, "the time sits in front of the text").toBeLessThan(wide.text.left);
 });
+
+/** pass 217: the live Review tab holds its cards, chips and the "more wait" line inside 640 and 320 px windows. */
+for (const width of [640, 320]) {
+  test(`the Review tab stays inside a ${width} px window`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openCrew(page, "#/crew/review", "crew-review-queue");
+    const list = page.getByRole("list", { name: "Merges to review" });
+    await expect(list).toBeVisible();
+    await expect(page.getByTestId("waiting-elsewhere")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Filter the Review queue" })).toBeVisible();
+    const overflow = await page.evaluate(() => ({
+      page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      cards: [...document.querySelectorAll(".crew-apq")].map((card) => card.getBoundingClientRect().right - window.innerWidth),
+    }));
+    expect(overflow.page).toBeLessThanOrEqual(0);
+    for (const right of overflow.cards) expect(right).toBeLessThanOrEqual(0);
+  });
+}
+
