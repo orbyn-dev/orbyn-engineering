@@ -103,3 +103,19 @@ describe("looksSecret", () => {
     expect(looksSecret(`API_TOKEN=$(gh auth token) ${"echo ok ".repeat(5000)}`)).toBe(false);
   });
 });
+
+describe("looksSecret on one long run of name characters", () => {
+  it("reads a long run of secret words without an assignment in linear time", () => {
+    // A name pattern that backtracks scans the rest of the run from every keyword: 128,000 characters took seconds.
+    for (const run of ["KEY".repeat(40_000), "TOKEN_".repeat(20_000), `${"A".repeat(100_000)}KEY`]) {
+      const started = performance.now();
+      expect(looksSecret(run)).toBe(false);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+  });
+
+  it("still reads the assignment at the end of a long run", () => {
+    expect(looksSecret(`${"KEY".repeat(40_000)}=hunter2x`)).toBe(true);
+    expect(looksSecret(`${"KEY".repeat(40_000)}=$(gh auth token)`)).toBe(false);
+  });
+});
