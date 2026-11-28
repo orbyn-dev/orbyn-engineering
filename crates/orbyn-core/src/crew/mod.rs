@@ -61,6 +61,7 @@ mod tool;
 pub mod triggers;
 mod verify;
 mod view;
+mod visual;
 mod watch;
 mod workers;
 mod working;

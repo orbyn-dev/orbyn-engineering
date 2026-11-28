@@ -138,11 +138,14 @@
     },
     "visual_params": {
       "type": "object",
-      "required": ["frame", "tolerance_permille"],
+      "required": ["frame", "baseline", "serve", "url"],
       "additionalProperties": false,
       "properties": {
         "frame": { "$ref": "common.schema.json#/$defs/text_short" },
-        "tolerance_permille": { "type": "integer", "minimum": 0, "maximum": 1000 }
+        "baseline": { "$ref": "common.schema.json#/$defs/rel_path" },
+        "serve": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "url": { "$ref": "common.schema.json#/$defs/loopback_url" },
+        "tolerance_permille": { "description": "Share of differing pixels that passes, in thousandths. Only tightens the default of 1 (0.1%).", "type": "integer", "minimum": 0, "maximum": 1 }
       }
     },
     "budget_params": {

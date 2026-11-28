@@ -198,6 +198,13 @@ pub(super) async fn run_check_with(
                 skipped(check, started)
             }
         }
+        Ok(CheckParams::Visual(params)) => match page {
+            Some(page) => {
+                super::visual::visual(check.id.as_str(), &params, page, site, description, started)
+                    .await
+            }
+            None => skipped(check, started),
+        },
         Ok(CheckParams::Budget(params)) => match page {
             Some(page) => super::budget::budget(&params, page, site, description, started).await,
             None => skipped(check, started),
@@ -222,7 +229,6 @@ pub(super) async fn run_check_with(
             }
             _ => skipped(check, started),
         },
-        Ok(_) => skipped(check, started),
         Err(why) => error(description, &why.message, started),
     }
 }
@@ -254,7 +260,7 @@ const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
     ),
     (
         CheckKind::VisualCompare,
-        "A visual compare needs that browser engine and a decision on the baseline frame, its tolerance and where the image is kept.",
+        "A visual compare needs the desktop app's browser engine, and this device offers none. The decision is made: a protected baseline, 0.1% of pixels, images kept in the run's evidence.",
     ),
     (
         CheckKind::ScreenshotOnly,

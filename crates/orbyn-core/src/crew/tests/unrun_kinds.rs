@@ -33,7 +33,7 @@ fn unrun_kinds() -> Vec<(&'static str, Value, &'static str)> {
         ),
         (
             "visual_compare",
-            json!({ "frame": "pr-list", "tolerance_permille": 20 }),
+            json!({ "frame": "pr-list", "baseline": "ui/pr-list.png", "serve": "true", "url": "http://127.0.0.1:1/" }),
             "browser engine",
         ),
         (
