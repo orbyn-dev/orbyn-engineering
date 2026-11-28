@@ -51,9 +51,15 @@ impl Drop for TempDir {
         }
         // Never panic here: a panic while unwinding aborts the whole test binary. Say
         // it instead, so a folder that outlives its test is a visible leak rather than
-        // silent growth in the temp folder.
+        // silent growth in the temp folder. Reporting it can fail too, so the write's
+        // result is ignored: the diagnostic must not become the thing that kills the run.
         if let Some(error) = failure {
-            eprintln!("TempDir left {} behind: {error}", self.0.display());
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "TempDir left {} behind: {error}",
+                self.0.display()
+            );
         }
     }
 }
