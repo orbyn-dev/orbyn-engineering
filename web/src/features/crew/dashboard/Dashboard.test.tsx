@@ -150,8 +150,8 @@ describe("a repository with few or no merges", () => {
     expect(await screen.findByText("No merges yet")).toBeInTheDocument();
     expect(document.body.textContent).toContain("When Crew merges a change in orbyn-engine");
     expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
-    expect(screen.getByRole("button", { name: "Open the Review queue" })).toBeDisabled();
-    expect(document.body.textContent).toContain("Planned");
+    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/review");
+    expect(document.body.textContent).not.toContain("not in the beta");
   });
 });
 

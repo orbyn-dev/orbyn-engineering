@@ -1,3 +1,4 @@
+import { routeHref } from "../../../../product/state/route";
 import { useState } from "react";
 import type { Project } from "../../../../api/types";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
@@ -8,7 +9,7 @@ import { Presence } from "../../../../ui/Presence";
 import type { CrewOrigin } from "../../../../product/state/route";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
-import { Btn, Ic, Seg } from "../../shared/parts";
+import { Ic, Seg } from "../../shared/parts";
 import { Planned, WHY } from "../Planned";
 import { count, dateOf, engineLabel, merges, momentOf, NOT_MEASURED, share, split } from "./model";
 import { useCoverage } from "./useCapacity";
@@ -138,10 +139,7 @@ function CoverageMap({ coverage, name }: { coverage: ReviewCoverage; name: strin
         </p>
         {coverage.not_measured_merges > 0 ? <p>{`${merges(coverage.not_measured_merges)} ${coverage.not_measured_merges === 1 ? "is" : "are"} ${NOT_MEASURED}.`}</p> : null}
         {since != null ? (
-          <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-            <Planned why={WHY.queue} style={{ marginLeft: "0" }} />
-            <Btn className="cx-ghost" style={{ height: "28px" }} reason={`Planned: ${WHY.queue}`}>Open the Review queue</Btn>
-          </span>
+          <a className="cx-ghost" style={{ height: "28px" }} href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
         ) : null}
       </div>
     );
