@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { routeHref } from "../../../../product/state/route";
 import { useAsync } from "../../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../../product/ui/states";
 import { needsApi } from "../../needsyou/api";
@@ -15,8 +16,25 @@ export function ReviewTab() {
   const data = useMemo(() => (read.status === "ready" ? queueOf(read.data.items) : null), [read]);
   if (read.status === "loading") return <Loading label="Reading the Review queue" rows={4} />;
   if (read.status === "error") return <ErrorState title="Can’t read the Review queue" failure={read.error} onRetry={() => void read.reload()} />;
+  const elsewhere = read.data.waiting_elsewhere?.reduce((sum, row) => sum + (Number.isFinite(row.count) && row.count > 0 ? Math.floor(row.count) : 0), 0) ?? 0;
+  const line =
+    elsewhere > 0 ? (
+      <p className="crew-health" data-testid="waiting-elsewhere">
+        {elsewhere} more {elsewhere === 1 ? "waits" : "wait"} for you in <a href={routeHref({ name: "crew", tab: "inbox" })}>the Inbox</a>
+      </p>
+    ) : null;
   if (!data || data.entries.length === 0) {
-    return <EmptyState heading="Nothing to review" text="Every change that reached main has been looked at. When Crew merges the next one it appears here, ranked by risk, with its proof and what wasn’t verified." />;
+    return (
+      <>
+        {line}
+        <EmptyState heading="Nothing to review" text="Every change that reached main has been looked at. When Crew merges the next one it appears here, ranked by risk, with its proof and what wasn’t verified." />
+      </>
+    );
   }
-  return <ReviewQueue data={data} />;
+  return (
+    <>
+      {line}
+      <ReviewQueue data={data} />
+    </>
+  );
 }

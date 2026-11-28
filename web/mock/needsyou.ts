@@ -255,7 +255,8 @@ export function createNeedsYouMock() {
     if (path === "/api/crew/autopilot/review") {
       const many = scenario === "crew-review-queue";
       const list = many ? reviewQueueItems() : empty ? [] : [reviewItem()];
-      const body: AutopilotReviewQueue = { items: list, total: list.length, next_offset: null, now_unix: NOW };
+      const elsewhere = scenario === "crew-review-queue" || scenario === "crew-review-queue-elsewhere-only" ? [{ kind: "task_needs_person" as const, count: 3 }, { kind: "watch_failing" as const, count: 2 }] : [];
+      const body: AutopilotReviewQueue = { items: scenario === "crew-review-queue-elsewhere-only" ? [] : list, total: scenario === "crew-review-queue-elsewhere-only" ? 0 : list.length, next_offset: null, waiting_elsewhere: elsewhere, now_unix: NOW };
       return { status: 200, body };
     }
     if (path === "/api/crew/background") {
