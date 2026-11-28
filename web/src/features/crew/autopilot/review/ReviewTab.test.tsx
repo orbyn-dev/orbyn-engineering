@@ -1,5 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import { installMockFetch } from "../../../../test-support";
 import { ReviewTab } from "./ReviewTab";
@@ -65,5 +66,56 @@ describe("the live Review queue", () => {
     render(<ReviewTab />);
     expect(await screen.findByText("Nothing to review")).toBeVisible();
     expect(screen.queryByTestId("waiting-elsewhere")).toBeNull();
+  });
+
+  it("says it is reading while the read is on its way, and names a failed read with a way to try again", async () => {
+    mock.reset("crew-review-queue");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/crew/autopilot/review")) await held;
+      return real(input, init);
+    });
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    expect(screen.getByRole("status")).toHaveTextContent("Reading the Review queue");
+    answer();
+    expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
+    cleanup();
+
+    mock.fail("/api/crew/autopilot/review", 1);
+    render(<ReviewTab />);
+    expect(await screen.findByText("Can’t read the Review queue")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
+  });
+
+  it("says 1 more waits for a single wait elsewhere", async () => {
+    mock.reset("crew-review-queue");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await real(input, init);
+      if (!String(input).includes("/api/crew/autopilot/review")) return response;
+      const body = (await response.json()) as { waiting_elsewhere?: unknown };
+      body.waiting_elsewhere = [{ kind: "task_needs_person", count: 1 }];
+      return new Response(JSON.stringify(body), { status: response.status });
+    });
+    render(<ReviewTab />);
+    expect(await screen.findByTestId("waiting-elsewhere")).toHaveTextContent("1 more waits for you in the Inbox");
+  });
+
+  it("presses a filter chip, shows its merges only, and leaves To review pressed off", async () => {
+    mock.reset("crew-review-queue");
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    const chips = await screen.findByRole("group", { name: "Filter the Review queue" });
+    expect(within(chips).getByRole("button", { name: "To review 2" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(chips).getByRole("button", { name: "Overdue 1" }));
+    expect(within(chips).getByRole("button", { name: "Overdue 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(chips).getByRole("button", { name: "To review 2" })).toHaveAttribute("aria-pressed", "false");
+    const items = within(screen.getByRole("list", { name: "Merges to review" })).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent("crew/docs-login");
   });
 });
