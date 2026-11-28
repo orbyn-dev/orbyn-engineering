@@ -143,7 +143,7 @@ impl Core {
     /// empty, so the CouldNotStart item carries the task's refusal rather than "The worker never ran." alone. The second part
     /// is the question for the item, and whether the scan hid it: when it did, the reason is not given either, because the
     /// text around a hidden secret is still part of it.
-    fn needs_you_reason(
+    pub(super) fn needs_you_reason(
         &self,
         facts: &Facts,
         scrub: &Scrub,

@@ -594,11 +594,11 @@ async fn the_needs_you_column_is_the_one_field_and_a_live_card_is_working() {
     let moved = card_by_id(&view, Column::StoppedCancelled, &stopped);
     assert_eq!(moved.state, "stopped", "the stop still holds");
 }
-/// KC3 F1, the product decision: a dismissed could-not-start wait leaves the Inbox and the dashboard (they read the one field), but
-/// not the Taskboard. The task still cannot run, so its card stays in Needs you with no field kind and no sentence: the board never
-/// hides a task that still needs the person, and it does not invent a wait the field no longer names.
+/// KC3 F1, ruled 29 Nov: the board follows the one field. A dismissed could-not-start wait leaves the Needs you column like it
+/// leaves the Inbox and the dashboard; the task still reads `needs_person`, so its card sits in Stopped · Cancelled with no field
+/// kind and the task's own refusal sentence, and the column counts agree with the Inbox's.
 #[tokio::test]
-async fn a_dismissed_could_not_start_card_keeps_its_place_without_a_sentence() {
+async fn a_dismissed_could_not_start_card_leaves_needs_you_with_the_field() {
     let w = crew(arc(|_, _| Turn::Silent)).await;
     let (answer, error) = w
         .start(
@@ -627,15 +627,23 @@ async fn a_dismissed_could_not_start_card_keeps_its_place_without_a_sentence() {
             .all(|item| item.id != id)
     );
 
-    // The card keeps its place, with no field kind and no sentence.
+    // And the board follows: no card in Needs you, the card is in Stopped · Cancelled with no field kind and the refusal sentence.
     let view = board(&w, &crew_id);
-    let needs = column(&view, Column::NeedsYou);
-    assert_eq!(needs.count, 1, "the task still cannot run");
-    let card = needs.cards.iter().find(|card| card.id == id).unwrap();
+    assert!(
+        column(&view, Column::NeedsYou)
+            .cards
+            .iter()
+            .all(|card| card.id != id),
+        "the dismissed wait is not a Needs you card"
+    );
+    let card = card_by_id(&view, Column::StoppedCancelled, &id);
     assert_eq!(card.state, "needs_person");
     assert!(card.could_not_start);
     assert_eq!(card.needs_you, None);
-    assert_eq!(card.reason, None);
+    assert!(
+        card.reason.as_ref().is_some_and(|r| !r.is_empty()),
+        "the card still says why it never ran"
+    );
 }
 
 /// KC3 F2: a could-not-start card carries the task's own scrubbed refusal, not only the kind's fixed words, because the one
