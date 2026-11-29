@@ -91,8 +91,10 @@ mod tests {
 
     #[test]
     fn the_person_can_only_add() {
-        let mut settings = Settings::default();
-        settings.snapshot_excluded_apps = vec!["com.example.secret".to_owned()];
+        let mut settings = Settings {
+            snapshot_excluded_apps: vec!["com.example.secret".to_owned()],
+            ..Settings::default()
+        };
         assert!(is_excluded(
             "com.example.secret",
             "Secret",
