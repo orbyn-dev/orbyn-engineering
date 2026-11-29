@@ -2854,10 +2854,13 @@ over that same stdin/stdout channel. A check that asks for the status only opens
 the shell makes one plain GET to the loopback address, follows no redirect, and reads the
 status of the final response inside the job's limit. A check that asks for an image loads
 the page in a hidden window with a profile folder of its own, refuses every navigation
-that leaves loopback, and answers with the status of that same navigation and a PNG at
-the requested viewport. The answer is within the job's hard limit even while the runtime
-is still creating the window, and work the job no longer waits for is not started: the
-queued load and capture ask again whether a page is still wanted. The folder belongs to
+that leaves loopback, accepts the page's script dialogs as they open rather than showing
+them - so `alert`, `confirm`, `prompt` and a `beforeunload` prompt cannot spend the
+limit - and answers with the status of that same navigation and a PNG at the requested
+viewport. The answer is within the job's hard limit even while the runtime
+is still creating the window, and work the job no longer waits for is not started: a job
+abandoned while earlier jobs' folders are swept creates no window, and the queued load and
+capture ask again whether a page is still wanted. The folder belongs to
 the image path and is removed once the runtime holding it lets go: cleanup starts when
 the window creation returns and runs after the answer has gone, so a removal can stay
 pending past the answer, and a call that never returns holds the folder until the

@@ -20,6 +20,11 @@
 //! navigation: the image is kept only while the page still shows the navigation the status came
 //! from, so a page that moves on between its load and its capture answers with neither. A move to
 //! the job's blank document is a move on too: it withdraws the load the status came from.
+//!
+//! A page's script dialogs never wait on a window nobody is looking at: the runtime's default
+//! dialogs are turned off, so the runtime raises the dialog event instead of showing one, and every
+//! dialog it raises is accepted as it opens. `alert`, `confirm`, `prompt` and a `beforeunload`
+//! prompt therefore complete at once and cannot spend the job's limit.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,6 +49,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{
     BrowserProcessExitedEventHandler, CapturePreviewCompletedHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    ScriptDialogOpeningEventHandler,
 };
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::{
@@ -103,8 +109,14 @@ pub(super) fn capture(
     answers: &mpsc::Sender<Result<Captured, String>>,
 ) {
     let profile = profile_dir(&request.request_id);
-    // A folder an earlier job could not remove yet may be free by now.
-    sweep_pending();
+    // A folder an earlier job could not remove yet may be free by now. The sweep is work for other
+    // jobs, and it takes time this one cannot bound: a job whose answer has gone, or whose limit
+    // passed, while it ran creates a window for nobody, so it is asked again after the sweep and
+    // before the window exists. The answer it would have given is the timeout it already gave.
+    if !may_open(deadline, &ended, sweep_pending) {
+        let _ = answers.send(Err(TIMEOUT.to_owned()));
+        return;
+    }
     let (exited, browser_gone) = mpsc::channel::<()>();
     // Declared before the window and the folder, so it is given back after both: the window goes
     // first, then the folder waits for the browser process to exit, and only then is the
@@ -122,6 +134,12 @@ pub(super) fn capture(
         // read by the capture on that same thread, so the image can be proved to be of that navigation.
         // A navigation to the job's blank document records nothing, so a blank load proves nothing.
         let latest: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
+        // The profile folder is made by now, and `build()` is the one call that cannot be taken
+        // back: the job asks once more, immediately before it, so a job abandoned while the folder
+        // and the window's own arguments were being made creates no window.
+        if stopped(deadline, &ended) {
+            return Err(TIMEOUT.to_owned());
+        }
         // The window opens on its own document: the guards below must exist before the first request for
         // the page leaves, or a frame in the first document could start loading unchecked.
         let window = WebviewWindowBuilder::new(
@@ -341,6 +359,30 @@ fn start(
     unsafe { core.add_NavigationCompleted(&completed, std::ptr::null_mut()) }
         .map_err(|error| format!("The page's load could not be watched: {error}."))?;
 
+    // A script dialog must never hold the page: `alert`, `confirm`, `prompt` and a `beforeunload`
+    // prompt suspend the page's own script until something answers the dialog, and a hidden window
+    // has nobody to answer it, so the page would sit there until the job's limit. The runtime's
+    // default dialogs are turned off - which is also the setting that makes it raise this event
+    // instead of showing a dialog - and every dialog it raises is accepted as it opens. No deferral
+    // is taken, so the page is held only for the length of this callback. This is Microsoft's
+    // documented contract for `add_ScriptDialogOpening` and `put_AreDefaultScriptDialogsEnabled`,
+    // and both calls are made before the page's address is requested, so the first document's
+    // dialogs are covered too. Accepted rather than cancelled: `alert` and `prompt` return at once,
+    // `confirm` answers yes, and `beforeunload` lets the navigation it guards go on, where the
+    // navigation guards judge it like any other.
+    let answered = ScriptDialogOpeningEventHandler::create(Box::new(|_sender, args| {
+        let Some(args) = args else { return Ok(()) };
+        // No deferral: this return is what resumes the page's script.
+        let _ = unsafe { args.Accept() };
+        Ok(())
+    }));
+    unsafe { core.add_ScriptDialogOpening(&answered, std::ptr::null_mut()) }
+        .map_err(|error| format!("The page's dialogs could not be handled: {error}."))?;
+    let settings = unsafe { core.Settings() }
+        .map_err(|error| format!("The page's settings could not be read: {error}."))?;
+    unsafe { settings.SetAreDefaultScriptDialogsEnabled(false) }
+        .map_err(|error| format!("The page's dialogs could not be turned off: {error}."))?;
+
     // The page's area and scale are set before its address is requested, so the first document lays
     // out at the viewport the check named, at one image pixel per CSS pixel, rather than at the
     // window's own size and resized once the image is wanted. When the job has already answered, or
@@ -388,6 +430,15 @@ fn set_layout(
 /// where the answer was made, so it is asked again immediately before that work starts.
 fn stopped(deadline: Instant, ended: &AtomicBool) -> bool {
     ended.load(Ordering::SeqCst) || time_left(deadline).is_none()
+}
+
+/// The work a job does before it creates its window: the folders earlier jobs had to leave are tried
+/// again, and then the job asks whether it still wants a window at all. The question is put after
+/// the sweep on purpose - the sweep is unbounded work for other jobs, so a job abandoned during it,
+/// or one whose limit passed during it, must not go on to create a window for nobody.
+fn may_open(deadline: Instant, ended: &AtomicBool, sweep: impl FnOnce()) -> bool {
+    sweep();
+    !stopped(deadline, ended)
 }
 
 /// One job's exit registration, as it is kept: the environment reference that lets
@@ -810,6 +861,30 @@ mod tests {
         ));
         // The queueing itself cannot be exercised without a real webview: this is the decision both
         // call sites take, not Windows handing a callback back after the deadline.
+    }
+
+    #[test]
+    fn a_job_abandoned_during_the_sweep_creates_no_window() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // The sweep runs first and the question second, so an answer that went while it ran stops
+        // the job before `build()`: the order is what this proves, not the question on its own.
+        let abandoned = AtomicBool::new(false);
+        assert!(!may_open(deadline, &abandoned, || {
+            abandoned.store(true, Ordering::SeqCst);
+        }));
+        // A job still wanted and still in time goes on to its window.
+        let waiting = AtomicBool::new(false);
+        assert!(may_open(deadline, &waiting, || {}));
+        // A limit that passed during the sweep is the same: no window, and no page read for it.
+        assert!(!may_open(
+            Instant::now() - Duration::from_millis(1),
+            &waiting,
+            || {}
+        ));
+        // The sweep runs either way: it is work for the folders earlier jobs left, not for this one.
+        let swept = std::cell::Cell::new(false);
+        assert!(may_open(deadline, &waiting, || swept.set(true)));
+        assert!(swept.get());
     }
 
     #[test]
