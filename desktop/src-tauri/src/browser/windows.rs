@@ -1,6 +1,11 @@
 //! Windows: one hidden WebView2 window per job, captured with the runtime's own `CapturePreview`.
 //! The job gets a profile folder of its own and a rasterisation scale of one, so the image is
-//! exactly the viewport the check named; window and folder are both gone when the job ends.
+//! exactly the viewport the check named. The window is destroyed before the folder is removed, and
+//! the job keeps its environment alive until the runtime reports that its browser process has gone:
+//! the exit is raised only while an environment exists, and the folder's files are only free once it
+//! has been raised. A job that has to answer before that - the answer is the job's limit's, and
+//! window creation can outlast it - leaves the folder to the sweep every later job and every later
+//! exit makes.
 //!
 //! The window opens on a document of its own and the page's address is requested only once the
 //! navigation guards exist, so neither the page nor a child frame it creates can load before it is
@@ -14,7 +19,10 @@
 //! from, so a page that moves on between its load and its capture answers with neither. A move to
 //! the job's blank document is a move on too: it withdraws the load the status came from.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -84,12 +92,16 @@ pub(super) fn capture(
     url: &url::Url,
     request: &Request,
     deadline: Instant,
+    ended: &AtomicBool,
 ) -> Result<Captured, String> {
     let profile = profile_dir(&request.request_id);
     // A folder an earlier job could not remove yet may be free by now.
     sweep_pending();
     let (exited, browser_gone) = mpsc::channel::<()>();
-    // Declared before the window, so the window goes first and the folder can then be removed.
+    // Declared before the window and the folder, so it is given back after both: the window goes
+    // first, then the folder waits for the browser process to exit, and only then is the
+    // environment reference the exit event needs released.
+    let watching = Watching::new(app);
     let _folder = Folder::new(profile.clone(), browser_gone, deadline);
     std::fs::create_dir_all(&profile)
         .map_err(|error| format!("The page's profile folder could not be made: {error}."))?;
@@ -110,6 +122,8 @@ pub(super) fn capture(
     )
     .title("Page check")
     .inner_size(f64::from(request.viewport.0), f64::from(request.viewport.1))
+    // Hidden and never focused, and kept out of the window state the app saves (`main.rs` filters
+    // this label prefix): a restore would end in `show()` and `set_focus()` over the user's work.
     .visible(false)
     .focused(false)
     .decorations(false)
@@ -123,6 +137,12 @@ pub(super) fn capture(
     .build()
     .map_err(|error| format!("The page's window could not be opened: {error}."))?;
     let _window = Window(window);
+    // `build()` is the one call in this job that can outlast its limit: it waits for the runtime to
+    // hand back a controller, and waits with no timeout of its own. The job may have answered while
+    // it waited, and nobody reads a page then: the window and the folder go now, without one.
+    if ended.load(Ordering::SeqCst) {
+        return Err(TIMEOUT.to_owned());
+    }
 
     let Some(left) = time_left(deadline) else {
         return Err(TIMEOUT.to_owned());
@@ -132,10 +152,21 @@ pub(super) fn capture(
     let process = exited.clone();
     let requested = url.clone();
     let guarded = latest.clone();
+    // Names the registration the window's thread makes. The reference itself never leaves that
+    // thread; the job keeps only the name, and gives it back once the folder has had its wait.
+    let (job, closed) = watching.claim();
     _window
         .0
         .with_webview(move |webview| {
-            if let Err(why) = start(&webview, &requested, started.clone(), process, guarded) {
+            if let Err(why) = start(
+                &webview,
+                &requested,
+                started.clone(),
+                process,
+                job,
+                closed,
+                guarded,
+            ) {
                 let _ = started.send(Event::Failed(why));
             }
         })
@@ -187,26 +218,17 @@ fn start(
     url: &url::Url,
     events: mpsc::Sender<Event>,
     process: mpsc::Sender<()>,
+    job: u64,
+    closed: Arc<AtomicBool>,
     latest: Arc<Mutex<Option<u64>>>,
 ) -> Result<(), String> {
     let core: ICoreWebView2 = unsafe { webview.controller().CoreWebView2() }
         .map_err(|error| format!("The page's browser is not ready: {error}."))?;
 
     // The folder belongs to a browser process of its own, and only its exit frees the files in it.
-    if let Ok(environment) = webview.environment().cast::<ICoreWebView2Environment5>() {
-        let exited = process.clone();
-        let _ = unsafe {
-            environment.add_BrowserProcessExited(
-                &BrowserProcessExitedEventHandler::create(Box::new(move |_environment, _args| {
-                    // Every folder this job or an earlier one could not remove is free now.
-                    sweep_pending();
-                    let _ = exited.send(());
-                    Ok(())
-                })),
-                std::ptr::null_mut(),
-            )
-        };
-    }
+    // The registration is not fatal: a job that cannot hear the exit still answers, and its folder
+    // is then left to the sweep every later job and every later exit makes.
+    let _ = watch_exit(webview, job, closed, process);
 
     // A child frame is a navigation too. A frame navigation raises this event and never the page's
     // own `NavigationStarting`, so the page's guard alone would leave every iframe unchecked.
@@ -281,6 +303,119 @@ fn start(
     // own and every frame's - passes a guard that already exists.
     unsafe { core.Navigate(&HSTRING::from(url.as_str())) }
         .map_err(|error| format!("The page's address could not be opened: {error}."))
+}
+
+/// One job's exit registration, as it is kept: the environment reference that lets
+/// `BrowserProcessExited` fire, and the token that removes the handler which fires on it.
+struct Registration {
+    environment: ICoreWebView2Environment5,
+    token: i64,
+}
+
+thread_local! {
+    /// The registrations still open, by job.
+    ///
+    /// They are kept on the thread that made the webview because every WebView2 call has to be made
+    /// there - Microsoft's threading model says so plainly - and neither the reference nor the
+    /// removal may cross to the job's own thread. An entry exists exactly while its handler is
+    /// registered, which is what keeps an environment alive to raise the exit: the webview's own
+    /// reference goes when the window is destroyed, and `capture` destroys the window before the
+    /// folder is removed.
+    static OPEN: RefCell<HashMap<u64, Registration>> = RefCell::new(HashMap::new());
+}
+
+/// Names one job's registration, counted from one so no job meets an earlier job's entry.
+static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
+
+/// The job's own claim on its registration: given back however the job ends, and declared before the
+/// window and the folder so it is given back after both.
+struct Watching {
+    job: u64,
+    closed: Arc<AtomicBool>,
+    app: AppHandle,
+}
+
+impl Watching {
+    fn new(app: &AppHandle) -> Self {
+        Self {
+            job: NEXT_JOB.fetch_add(1, Ordering::Relaxed),
+            closed: Arc::new(AtomicBool::new(false)),
+            app: app.clone(),
+        }
+    }
+
+    /// The name and the flag the window's thread registers with. Neither carries a COM object, so
+    /// both may cross to it; the reference itself stays there.
+    fn claim(&self) -> (u64, Arc<AtomicBool>) {
+        (self.job, self.closed.clone())
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+        // The removal is a WebView2 call, so it is made on the thread that made the webview. An app
+        // too far into its own shutdown to take it leaves the reference to the process.
+        let job = self.job;
+        let _ = self.app.run_on_main_thread(move || close_exit(job));
+    }
+}
+
+/// Removes one job's handler, and only then lets its environment reference go: the order that keeps
+/// the environment alive for the callback that asks for it. On the thread that made the webview, and
+/// idempotent - the exit callback and the job's own teardown both come here.
+fn close_exit(job: u64) {
+    let Some(Registration { environment, token }) =
+        OPEN.with(|open| open.borrow_mut().remove(&job))
+    else {
+        return;
+    };
+    let _ = unsafe { environment.remove_BrowserProcessExited(token) };
+}
+
+/// Registers the exit handler on this job's environment and keeps the reference that lets it fire
+/// until the handler is removed.
+///
+/// WebView2 raises `BrowserProcessExited` on the environment, and only while an environment still
+/// exists: released too early, there is no environment to raise the event when the runtime's
+/// processes exit, and the profile folder is then never reported free. Microsoft's own sample for
+/// this event keeps the reference past the close and gives it back inside the callback, after
+/// removing the handler; this is that order, with the reference held in the table above because the
+/// job's thread may not touch a WebView2 object.
+fn watch_exit(
+    webview: &tauri::webview::PlatformWebview,
+    job: u64,
+    closed: Arc<AtomicBool>,
+    process: mpsc::Sender<()>,
+) -> Result<(), String> {
+    let environment = webview
+        .environment()
+        .cast::<ICoreWebView2Environment5>()
+        .map_err(|error| format!("The page's browser cannot report its exit: {error}."))?;
+    let mut token = 0i64;
+    let handler = BrowserProcessExitedEventHandler::create(Box::new(move |_environment, _args| {
+        // The handler goes first and the reference second, so the environment outlives this
+        // callback. Both happen on the thread that made the webview, as every WebView2 call must.
+        close_exit(job);
+        // The runtime has released its resources, the user data folder included, by the time it
+        // reports the exit: every folder still waiting can go now.
+        sweep_pending();
+        let _ = process.send(());
+        Ok(())
+    }));
+    unsafe { environment.add_BrowserProcessExited(&handler, &mut token) }
+        .map_err(|error| format!("The page's browser exit could not be watched: {error}."))?;
+    // A job that ended while this registration was being made keeps neither: the handler and the
+    // reference go now, and the job's own posted removal finds nothing to do.
+    if closed.load(Ordering::SeqCst) {
+        let _ = unsafe { environment.remove_BrowserProcessExited(token) };
+        return Ok(());
+    }
+    OPEN.with(|open| {
+        open.borrow_mut()
+            .insert(job, Registration { environment, token })
+    });
+    Ok(())
 }
 
 /// The URI one navigation attempt names, freed whether or not it reads.
@@ -486,8 +621,8 @@ impl Drop for Window {
 }
 
 /// Profile folders a job had to leave behind: the runtime still had their files open when the job
-/// ended. An entry leaves this list only after its folder is gone, and each browser-process exit and
-/// each new job tries again - so no `orbyn-page-check-*` folder outlives the process that made it.
+/// ended. An entry leaves this list only after its folder is gone, and every browser-process exit and
+/// every new job tries again, so the folder is removed as soon as the runtime releases it.
 static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The list of folders still waiting, copied out for a pass.

@@ -534,6 +534,10 @@ fn main() {
                     tauri_plugin_window_state::StateFlags::all()
                         - tauri_plugin_window_state::StateFlags::DECORATIONS,
                 )
+                // A page check's window is hidden and belongs to no one: the plugin would restore
+                // it, and a restore ends in `show()` and `set_focus()`, so it is left out entirely.
+                // Application windows keep their state.
+                .with_filter(|label| !browser::is_check_window(label))
                 .build(),
         )
         .manage(Core(Mutex::new(None)))

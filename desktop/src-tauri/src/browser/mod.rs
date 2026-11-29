@@ -8,9 +8,11 @@
 //! The same crate runs on macOS, where this build has no capture path yet, so the platform part
 //! lives in `windows.rs` and `stub.rs`; the rules below are plain Rust and are tested on every OS.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -27,6 +29,9 @@ const ANSWER: &str = "page_check_answer";
 const TIMEOUT: &str = "The page ran out of time and was stopped.";
 /// The most response head one status read may hold, across every block it reads.
 const MAX_HEAD_BYTES: usize = 8192;
+/// The prefix every page-check window's label carries. The window-state plugin is filtered by it: a
+/// check window the plugin restored would be shown and focused over the user's work.
+const CHECK_WINDOW: &str = "page-check-";
 
 /// One page job as the service asks for it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -117,7 +122,7 @@ fn run(app: &AppHandle, request: &Request) -> Answer {
     // for, that navigation is the capture's: a second load of the same address could answer with
     // another status and describe a page that is not the one in the image.
     if request.screenshot {
-        return match capture(app, &url, request, deadline) {
+        return match capture_within(app, &url, request, deadline) {
             Ok(Captured { status, png }) => Answer::Report {
                 status,
                 png: Some(png),
@@ -140,6 +145,68 @@ fn deadline(allowed_ms: u64) -> Instant {
 fn time_left(deadline: Instant) -> Option<Duration> {
     let left = deadline.saturating_duration_since(Instant::now());
     (!left.is_zero()).then_some(left)
+}
+
+/// Runs the capture beside the job and answers at the hard limit whatever the capture is doing.
+///
+/// Window creation waits for WebView2 to hand back a controller, and waits with no timeout of its
+/// own (`wry 0.57.1`, `wait_with_pump`), so a job that answered only once `build()` returned could
+/// sit past its limit with nothing bounding it. The capture therefore runs on a thread of its own
+/// and the job answers at the deadline: the limit is the answer's, not the native call's.
+///
+/// The capture is not cancelled - a native call already inside the runtime cannot be - but it is
+/// told the job has answered, so the moment the call returns it destroys the window it made and
+/// gives its profile folder back without loading a page nobody reads. Until then the folder is held
+/// by the runtime process, which is why the sweep, not the deadline, is what removes it: the folder
+/// `Folder::drop` cannot remove is remembered on `PENDING`, and every later job and every later
+/// browser-process exit tries again. A creation call that never returns at all is the one case
+/// neither the answer's guard nor the sweep can reach; the window and the folder then go when the
+/// process does (stated in the pull request, not worked around).
+fn capture_within(
+    app: &AppHandle,
+    url: &Url,
+    request: &Request,
+    deadline: Instant,
+) -> Result<Captured, String> {
+    let (answers, answered) = mpsc::channel();
+    let ended = Arc::new(AtomicBool::new(false));
+    let abandoned = ended.clone();
+    let app = app.clone();
+    let url = url.clone();
+    let request = request.clone();
+    std::thread::spawn(move || {
+        let answer = capture(&app, &url, &request, deadline, &abandoned);
+        let _ = answers.send(answer);
+    });
+    let Some(left) = time_left(deadline) else {
+        ended.store(true, Ordering::SeqCst);
+        return Err(TIMEOUT.to_owned());
+    };
+    match answered.recv_timeout(left) {
+        Ok(answer) => answer,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            ended.store(true, Ordering::SeqCst);
+            Err(TIMEOUT.to_owned())
+        }
+        // The capture thread ended without an answer: it panicked, and no page was read.
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            ended.store(true, Ordering::SeqCst);
+            Err("The page's window closed before it answered.".to_owned())
+        }
+    }
+}
+
+/// The socket timeout for a wait of `left`: never zero, which the socket reads as "no timeout at
+/// all". A remainder under a millisecond is rounded up to one, so every read comes back.
+fn socket_time(left: Duration) -> Duration {
+    left.max(Duration::from_millis(1))
+}
+
+/// True for a window this module made for a page check. The window-state plugin keeps application
+/// windows' state and must leave these alone: its restore ends in `show()` and `set_focus()`, which
+/// is exactly what a hidden check window must never do.
+pub fn is_check_window(label: &str) -> bool {
+    label.starts_with(CHECK_WINDOW)
 }
 
 /// True for a page the check may load: plain HTTP on this machine, and nothing else. Loopback is
@@ -180,8 +247,8 @@ fn document_status(url: &Url, deadline: Instant) -> Result<u16, String> {
     }
     let mut stream = stream.ok_or_else(|| "The page did not answer.".to_owned())?;
     let left = time_left(deadline).ok_or_else(|| TIMEOUT.to_owned())?;
-    let _ = stream.set_read_timeout(Some(left));
-    let _ = stream.set_write_timeout(Some(left));
+    let _ = stream.set_read_timeout(Some(socket_time(left)));
+    let _ = stream.set_write_timeout(Some(socket_time(left)));
     let path = if url.path().is_empty() {
         "/"
     } else {
@@ -211,9 +278,19 @@ fn document_status(url: &Url, deadline: Instant) -> Result<u16, String> {
             // The limit is the job's own, not the socket's: no read may outlive it, and a peer
             // that trickles one byte at a time cannot stretch the loop past it.
             let left = time_left(deadline).ok_or_else(|| TIMEOUT.to_owned())?;
-            let _ = stream.set_read_timeout(Some(left));
+            let _ = stream.set_read_timeout(Some(socket_time(left)));
             match stream.read(&mut byte) {
                 Ok(1) => head.push(byte[0]),
+                // A socket timer is not the job's limit. Windows can fire one a moment before the
+                // `Instant` deadline passes, and the answer belongs to the deadline: asking again
+                // leaves the decision to the check above, which no timer can move. Nothing is
+                // pushed, so a read that ran out reads as if it never happened.
+                Err(waited)
+                    if matches!(waited.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                {
+                    continue;
+                }
+                // The peer finished, or the connection broke: nothing final came.
                 _ => break,
             }
         }
@@ -289,7 +366,7 @@ pub fn profile_dir(request_id: &str) -> PathBuf {
 
 /// The name a job's window carries: plain, unique, and never empty.
 pub fn window_label(request_id: &str) -> String {
-    format!("page-check-{}", plain_id(request_id))
+    format!("{CHECK_WINDOW}{}", plain_id(request_id))
 }
 
 /// The width and height a PNG announces in its own header, so a capture of another size than the
@@ -332,6 +409,29 @@ mod tests {
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
+    }
+
+    #[test]
+    fn only_a_page_check_window_is_kept_out_of_the_window_state() {
+        // The predicate the window-state plugin is configured with: the job's own hidden window is
+        // left out, and every application window keeps its saved state.
+        assert!(is_check_window(&window_label("job-1")));
+        assert!(window_label("job-1").starts_with("page-check-"));
+        assert!(!is_check_window("main"));
+        assert!(!is_check_window("preview-746872656164-746162"));
+        assert!(!is_check_window(""));
+    }
+
+    #[test]
+    fn a_socket_wait_is_never_open_ended() {
+        // A zero timeout is the socket's "wait forever", so every wait is at least a millisecond: a
+        // read always comes back and the deadline, not the socket, decides the answer.
+        assert_eq!(socket_time(Duration::ZERO), Duration::from_millis(1));
+        assert_eq!(
+            socket_time(Duration::from_micros(200)),
+            Duration::from_millis(1)
+        );
+        assert_eq!(socket_time(Duration::from_secs(2)), Duration::from_secs(2));
     }
 
     #[test]
@@ -603,7 +703,35 @@ mod tests {
             in_time(200, Instant::now() - Duration::from_millis(1)),
             Err(TIMEOUT.to_owned())
         );
-        // A peer that answers only after the limit is that limit, not the status it sent.
+        // A peer that answers only after the limit is that limit, not the status it sent. The order
+        // is this test's, not the clock's: the peer sends its status only once this side has already
+        // answered, so no socket timer and no deadline can decide the answer by firing first.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (send_status, late) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            // Nothing goes out while the job runs: the status waits for this side's answer.
+            let _ = late.recv_timeout(Duration::from_secs(10));
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+        });
+        let deadline = Instant::now() + Duration::from_millis(100);
+        assert_eq!(
+            document_status(&url(&format!("http://127.0.0.1:{port}/")), deadline),
+            Err(TIMEOUT.to_owned())
+        );
+        let _ = send_status.send(());
+    }
+
+    #[test]
+    fn a_peer_that_stops_before_the_limit_has_no_status() {
+        // The other outcome of the same read, fixed the same way: the peer closes while the job still
+        // has ten seconds, so neither a socket timer nor the deadline can turn this into the timeout,
+        // and the only answer left is that no status ever came. A check can tell the two apart.
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -612,13 +740,12 @@ mod tests {
             };
             let mut request = [0u8; 1024];
             let _ = stream.read(&mut request);
-            std::thread::sleep(Duration::from_millis(400));
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            // Closed without a byte of answer.
         });
-        let deadline = Instant::now() + Duration::from_millis(100);
+        let deadline = Instant::now() + Duration::from_secs(10);
         assert_eq!(
             document_status(&url(&format!("http://127.0.0.1:{port}/")), deadline),
-            Err(TIMEOUT.to_owned())
+            Err("The page's answer had no status.".to_owned())
         );
     }
 }
