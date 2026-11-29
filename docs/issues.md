@@ -632,10 +632,10 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   (`IssueDetail.reactions`).
 - `templates` (**built, PR2**): the tracker's own issue templates for the scope, read-only:
   `{ id, name, description?, body, labels[] }`, at most 50, bodies cut at 16 KiB. A tracker with none answers `[]`,
-  never `404`. GitLab, Linear and GitHub answer their own; Forgejo and Azure DevOps answer none. GitHub and Forgejo
+  never `404`. GitLab, Linear, GitHub and Forgejo answer their own; Azure DevOps answers none. GitHub and Forgejo
   have no issue-template endpoint: their templates are repository files (`.github/ISSUE_TEMPLATE` on GitHub,
-  `.gitea`/`.forgejo` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
-  `.md` template does not). GitHub's markdown templates are read (#1548); Forgejo's files are not yet. Azure DevOps
+  `.forgejo`/`.gitea` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
+  `.md` template does not). Both read their markdown templates (#1548). Azure DevOps
   has no issue template source at all (its work item types are not templates).
   Template text is the tracker's text and as untrusted as any other (see "Issue text is untrusted"); it only ever
   fills the person's own create form.
@@ -773,13 +773,12 @@ create form; nothing feeds it to an engine.
   rather than failing the read. [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548) tracks making that
   visible.
 - **GitHub**: the repository's markdown issue templates, read through the person's own `gh` (below). **Forgejo** has
-  **no issue-template endpoint** either: its templates are repository files under `.gitea`/`.forgejo`
-  `ISSUE_TEMPLATE`, which its contents API can list cheaply, and a later row reads them with a YAML reader for a
-  `.yml` form: [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548). **Azure DevOps** has no issue
-  template source at all (work item types are not templates). Neither invents a template.
+  **no issue-template endpoint** either: its templates are repository files under `.forgejo`/`.gitea`
+  `ISSUE_TEMPLATE`, read through its contents API (below). **Azure DevOps** has no issue
+  template source at all (work item types are not templates). None of them invents a template.
 - **The web client reads this with the create dialog**: its Template row is drawn only when the read answers one, so
-  Forgejo and Azure DevOps (both `[]`) draw no row while GitLab, Linear and GitHub draw theirs. Forgejo's template
-  files stay [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548).
+  Azure DevOps (`[]`, which has no template source) draws no row while GitLab, Linear, GitHub and Forgejo draw
+  theirs.
 - **Not verified.** No real GitLab, Linear or GitHub template list was read; each is tested against its own fake, and
   the shapes (`templates/issues` entries and content, Linear's `templates` connection, `templateData` and
   `hasFormFields`, GitHub's contents listing and base64 body) are from the APIs as understood. No real `orbynd`
@@ -811,6 +810,39 @@ is one listing plus one body per markdown template, and a templated create re-ru
 - **A body GitHub did not send as base64** (a file over 1 MB, `encoding: "none"`, or content that does not decode)
   is skipped, so the list keeps the templates it can read; a `gh` failure is not skipped and answers the read.
 - Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route.
+
+### As built (#1548, Forgejo repository templates)
+
+Forgejo has no issue-template endpoint either, so `templates` for Forgejo is its contents API read: one
+`GET /api/v1/repos/{owner}/{repo}/contents/{folder}` lists a template folder and one
+`GET /api/v1/repos/{owner}/{repo}/contents/{path}` per markdown file answers its body. Forgejo looks for that folder
+in `.forgejo` first and then `.gitea`, under either spelling of `ISSUE_TEMPLATE`, so those paths are probed in that
+order and the first one whose listing answers is the one read. A `404` for a path the repository does not have is "no
+templates", never an error, and a repository with no such folder answers none. At most 50 templates, each body cut to
+16 KiB; one read is the listing of that first folder (four listings at most, when the repository has none) plus one
+body per markdown file. A templated create names one id, so it reads that one file instead: the named file is looked
+for in the same folder order (one read when the folder holds it, four at most when it does not), never a listing and
+never a body for its siblings.
+
+- **The front matter is read exactly as GitHub's is** (see above, and `issues/template.rs`, where one reader serves
+  both): `name`, `about` and `labels` are read, one `key: value` line each, and the same non-YAML rules apply — a
+  matching pair of quotes is unquoted, while an escape, a list, a block-scalar header and every other key are dropped
+  rather than guessed. A `name` the file does not give falls back to the file's own name.
+- **A form is skipped.** `.yml` and `.yaml` issue forms are not read at all, because their shape needs a YAML
+  interpreter Orbyn does not carry and a form is not a body: a repository whose only templates are forms answers
+  none (`[]`), which is honest but is not what Forgejo's site offers. `config.yml`, a folder, a symlink, a submodule
+  and anything else in the listing are skipped too.
+- **The id is the file's name** (`bug_report.md`): it is what `POST /api/issues/item/create` names as `template`, and
+  the same file answers the same id on every read.
+- **A body Forgejo did not send as base64** (`encoding` absent or not `base64`, or content that does not decode) is
+  skipped, so the list keeps the templates it can read. A refused folder read is not skipped: it answers the usual
+  `tracker_not_connected`, `forbidden`, `rate_limited` or `tracker_unavailable`, and one template's own body read
+  that answers 404 is `not_found`, answering no templates.
+- **Not read yet**: Forgejo also falls back to `.github` and `docs` for repositories migrated from those forges; only
+  the two Forgejo folders are read, so a repository that keeps its templates under `.github/ISSUE_TEMPLATE` answers
+  none here ([#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)).
+- Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route; the
+  contents listing and its base64 body are from Forgejo's API as understood.
 
 ### As built (R15 PR3)
 
