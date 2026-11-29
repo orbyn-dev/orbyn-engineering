@@ -15,8 +15,12 @@ interface ConnectionStore {
   restarting: boolean;
   /** The service says this window reaches it from another computer, which may not stop or restart it. */
   remote: boolean;
-  /** The service says Crew Preview is on (`crew_preview` in its info, read at start). False until it says so: a failed or slow read shows no Crew entry. */
-  crewPreview: boolean;
+  /**
+   * What the service said about Crew Preview (`crew_preview` in its info, read at start) is `true` or `false`, and `null` until that
+   * read answers: not yet known is not off, so a read still loading or one that failed leaves this `null` and never writes a `false`
+   * the app did not learn. Every surface reads `null` as "no Crew entry"; only a real `false` may be called off.
+   */
+  crewPreview: boolean | null;
   setOffline(offline: boolean): void;
   setServiceDown(down: boolean): void;
   setRestarting(restarting: boolean): void;
@@ -27,7 +31,7 @@ export const useConnection = create<ConnectionStore>((set) => ({
   serviceDown: false,
   restarting: false,
   remote: false,
-  crewPreview: false,
+  crewPreview: null,
   setOffline: (offline) => set({ offline }),
   // A service that answers again is no longer restarting.
   setServiceDown: (serviceDown) => set((state) => (state.serviceDown === serviceDown ? state : { serviceDown, restarting: serviceDown && state.restarting })),

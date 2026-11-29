@@ -1,9 +1,8 @@
-import { act, render, screen, within, waitFor } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "../../product/state/connection";
 import { installMockFetch } from "../../test-support";
-import { holdFetch } from "../../wire.test-support";
 import { SettingsPage } from "./SettingsPage";
 
 beforeEach(() => {
@@ -12,6 +11,8 @@ beforeEach(() => {
 });
 
 const crumbs = () => screen.getByRole("navigation", { name: "Breadcrumb" });
+/** Every Crew route the page asked: none may be asked while the Crew flag is unknown, since they answer 404. */
+const crewCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew"));
 
 describe("the Settings breadcrumb (K55)", () => {
   it("names the open page under Settings, the current page marked and not a link", async () => {
@@ -113,6 +114,8 @@ describe("an address Settings does not have (K55)", () => {
 
 describe("an address naming a page that is off on this device (pb-k55-gated)", () => {
   it("opens General with a note that says the page is off, not that it does not exist", async () => {
+    // The connection info answered Crew is off: a real off, not a flag that has not been read yet.
+    useConnection.setState({ crewPreview: false });
     render(<SettingsPage section="crew" onClose={() => undefined} />);
     const note = await screen.findByRole("status");
     expect(note).toHaveTextContent("That page is off on this device: “Crew”. Showing General instead.");
@@ -136,42 +139,33 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 
-  it("holds the Crew note until the connection info answers, then shows it", async () => {
-    installMockFetch();
-    // The app's start-time read has not answered: the Crew flag is still its false start value.
-    useConnection.setState({ remote: false, crewPreview: false });
-    const info = holdFetch("GET", "/api/info");
+  it("holds the Crew note while the connection info has not answered, then shows it once it answers off", async () => {
+    // The app's start-time read has not answered: the connection state is unknown, not off.
+    useConnection.setState({ remote: false, crewPreview: null });
     render(<SettingsPage section="crew" onClose={() => undefined} />);
     expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
-    await waitFor(() => expect(info.signals.length).toBeGreaterThan(0));
-    // Nothing says the page is off while the connection info is in flight.
+    // Nothing has said the page is off, so nothing says so: the note waits for an answer.
     expect(screen.queryByText(/off on this device/)).toBeNull();
     expect(screen.queryByText(/There is no setting called/)).toBeNull();
-    await act(async () => {
-      info.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    // It answered Crew is off: the note says so, once.
+    // The connection info answers Crew is off: that one answer is off, and the note says so, once.
+    await act(async () => { useConnection.setState({ crewPreview: false }); });
     expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Crew”.");
+    expect(screen.getAllByText(/off on this device/)).toHaveLength(1);
   });
 
-  it("never calls a Crew page off when the connection info says Crew is on, even before the flag catches up", async () => {
+  it("never calls a Crew page off when the connection info answers Crew is on", async () => {
     const mock = installMockFetch();
     mock.reset("crew");
-    // What the app's flag holds until its start-time read answers, while the service is in fact running Crew Preview.
-    useConnection.setState({ remote: false, crewPreview: false });
-    const info = holdFetch("GET", "/api/info");
+    // Unknown until the app's start-time read answers, while the service is in fact running Crew Preview.
+    useConnection.setState({ remote: false, crewPreview: null });
     render(<SettingsPage section="crew" onClose={() => undefined} />);
     expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
-    await waitFor(() => expect(info.signals.length).toBeGreaterThan(0));
     expect(screen.queryByText(/off on this device/)).toBeNull();
-    await act(async () => {
-      info.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    // The answer says Crew is on: no note, in or after the loading state. Only the flag (the app's own read) draws the page.
-    expect(screen.queryByText(/off on this device/)).toBeNull();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    // No Crew route is asked while the flag is unknown: the page is only offered once the answer is on.
+    expect(crewCalls()).toHaveLength(0);
+    await act(async () => { useConnection.setState({ crewPreview: true }); });
+    // The answer says Crew is on: the page is drawn, and no note appears in or after the switch.
+    expect(await screen.findByRole("link", { name: "Crew" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 });

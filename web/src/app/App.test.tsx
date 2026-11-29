@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../mock/api";
 import { ApiFailure, api } from "../api/client";
 import { useWorkspace } from "../product/state/workspace";
+import { useConnection } from "../product/state/connection";
 import { installMockFetch, setViewportWidth } from "../test-support";
 import { useUi } from "../product/state/ui";
 import "./routeScreens.test-support";
@@ -935,5 +936,19 @@ describe("App against the mock API", () => {
     // The negative: a route with a real subject draws neither not-found state.
     expect(screen.queryByText("Thread not found")).toBeNull();
     expect(screen.queryByText("Page not found")).toBeNull();
+  });
+
+  it("holds Crew as unknown, not off, when a connection re-check does not answer", async () => {
+    mock.reset("crew");
+    useConnection.setState({ remote: false, crewPreview: null });
+    render(<App />);
+    await screen.findByRole("navigation", { name: "Workspace" });
+    // The start-time read answered Crew is on.
+    await waitFor(() => expect(useConnection.getState().crewPreview).toBe(true));
+    // A re-check that does not answer is not the service saying Crew is off: unknown, never off.
+    mock.fail("/api/info", 1, 500, "internal", "The service did not answer.");
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(useConnection.getState().crewPreview).toBeNull());
+    expect(useConnection.getState().crewPreview).not.toBe(false);
   });
 });

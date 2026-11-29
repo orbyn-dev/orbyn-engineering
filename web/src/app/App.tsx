@@ -122,8 +122,8 @@ function BootedApp() {
   const ready = boot.state === "ready";
   useEffect(() => {
     if (!ready) return;
-    // A theme set from the command line, or Crew Preview switched by a restarted service, reaches an open window when it next takes focus. A re-check that fails turns the flag off.
-    const recheck = () => void api.info().then((info) => { adoptEnvironmentTheme(info.environment_theme); useConnection.setState({ crewPreview: info.crew_preview === true }); }, () => useConnection.setState({ crewPreview: false }));
+    // A theme set from the command line, or Crew Preview switched by a restarted service, reaches an open window when it next takes focus. A re-check that fails is not an answer: Crew goes back to unknown (no entry, nothing called off), never to off.
+    const recheck = () => void api.info().then((info) => { adoptEnvironmentTheme(info.environment_theme); useConnection.setState({ crewPreview: info.crew_preview === true }); }, () => useConnection.setState({ crewPreview: null }));
     window.addEventListener("focus", recheck);
     return () => window.removeEventListener("focus", recheck);
   }, [ready]);
@@ -133,8 +133,8 @@ function BootedApp() {
       api.info(signal).then(
         (info) => useConnection.setState({ crewPreview: info.crew_preview === true }),
         (error: unknown) => {
-          // Fail closed: a service that does not answer is not known to run Crew Preview.
-          useConnection.setState({ crewPreview: false });
+          // Fail closed without lying: a service that does not answer has not said Crew Preview is off, so it stays unknown.
+          useConnection.setState({ crewPreview: null });
           throw error;
         },
       ),

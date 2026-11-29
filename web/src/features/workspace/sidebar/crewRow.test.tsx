@@ -68,7 +68,7 @@ describe("the Crew row of the left bar", () => {
     expect(await screen.findByRole("link", { name: /^Crew\s*Preview/ })).toBeVisible();
   });
 
-  it("turns the Crew row off when the re-check on focus fails, and does not keep the old flag", async () => {
+  it("drops the Crew row to unknown when the re-check on focus fails, and does not keep the old flag", async () => {
     mock.reset("crew");
     render(createElement(App));
     expect(await screen.findByRole("link", { name: /^Crew\s*Preview/ })).toBeVisible();
@@ -77,7 +77,8 @@ describe("the Crew row of the left bar", () => {
     // queue can be spent before the re-check asks. Every read from now on fails, whoever asks first.
     mock.fail("/api/info", Number.MAX_SAFE_INTEGER);
     await focusWindow();
-    await waitFor(() => expect(useConnection.getState().crewPreview).toBe(false));
+    // A re-check that does not answer has not said Crew is off: the row goes, and the flag is unknown rather than off.
+    await waitFor(() => expect(useConnection.getState().crewPreview).toBeNull());
     await waitFor(() => expect(screen.queryByRole("link", { name: /^Crew\s*Preview/ })).toBeNull());
   });
 
