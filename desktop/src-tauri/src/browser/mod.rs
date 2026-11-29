@@ -156,12 +156,14 @@ fn time_left(deadline: Instant) -> Option<Duration> {
 ///
 /// The capture is not cancelled - a native call already inside the runtime cannot be - but it is
 /// told the job has answered, so the moment the call returns it destroys the window it made and
-/// gives its profile folder back without loading a page nobody reads. Until then the folder is held
-/// by the runtime process, which is why the sweep, not the deadline, is what removes it: the folder
-/// `Folder::drop` cannot remove is remembered on `PENDING`, and every later job and every later
-/// browser-process exit tries again. A creation call that never returns at all is the one case
-/// neither the answer's guard nor the sweep can reach; the window and the folder then go when the
-/// process does (stated in the pull request, not worked around).
+/// gives its profile folder back without loading a page nobody reads. Cleanup therefore *starts*
+/// when the creation call returns: until then the folder is held by the runtime process, and
+/// `Folder::drop` has not even run to put it on the list. From that point the sweep, not the
+/// deadline, is what removes it: the folder `Folder::drop` cannot remove is remembered on `PENDING`,
+/// and every later job and every later browser-process exit tries again, so a removal can stay
+/// pending past the answer. A creation call that never returns at all is the one case neither the
+/// answer's guard nor the sweep can reach; the window and the folder then go when the process does
+/// (stated in the pull request, not worked around).
 fn capture_within(
     app: &AppHandle,
     url: &Url,

@@ -2851,13 +2851,14 @@ to app updates continue to `UpdateCenter`.
 **Page checks.** Crew's page checks load a page only in the shell's own webview
 (`docs/crew.md`, "Page checks with a desktop browser"). The service sends `page_check`
 over that same stdin/stdout channel; the shell loads the page in a hidden window with
-a profile folder of its own, removed when the job ends, refuses every navigation that
-leaves loopback, and answers with the page document's status and, when asked, a PNG at
-the requested viewport. The answer is within the job's hard limit even while the
-runtime is still creating the window; the window and its profile folder are given back
-when that work ends, so a creation call that never returns holds the folder past the
-limit until it does, and the sweep every later job and process exit makes removes it.
-The window state the app keeps covers its own windows only, never a check window.
+a profile folder of its own, refuses every navigation that leaves loopback, and answers
+with the page document's status and, when asked, a PNG at the requested viewport. The
+answer is within the job's hard limit even while the runtime is still creating the
+window. The folder is removed once the runtime holding it lets go: cleanup starts when
+the window creation returns, so a removal can stay pending past the answer, and a call
+that never returns holds the folder until the process exits. The sweep every later job
+and process exit makes is what finishes a removal that had to wait. The window state
+the app keeps covers its own windows only, never a check window.
 Nothing else crosses back: no handle, no cookie, no page text. A device with no
 capture path (Linux, CI, a service started by hand) registers no browser host, so
 those checks stay `skipped`.

@@ -171,6 +171,10 @@ pub(super) fn capture(
             }
         })
         .map_err(|error| format!("The page's window could not be prepared: {error}."))?;
+    // Only the exit handler keeps a sender now: a job whose exit could not be registered waits on a
+    // disconnected channel and gives its folder back at once, instead of waiting out its limit for a
+    // signal that cannot come.
+    drop(exited);
 
     let (status, navigation) = match heard.recv_timeout(left) {
         Ok(Event::Loaded { status, navigation }) => (status, navigation),
