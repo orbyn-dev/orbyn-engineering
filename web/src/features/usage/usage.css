@@ -162,6 +162,8 @@
   color: var(--color-text);
   font-size: var(--text-small);
   font-weight: 500;
+  /* The one section-heading style (Components v30, type-scale-pages): 13/500/19 in ink. */
+  line-height: 19px;
 }
 .usage-engine {
   display: flex;
