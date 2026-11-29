@@ -101,24 +101,27 @@ fn block_scalar_header(value: &str) -> bool {
     true
 }
 
-/// True for a YAML flow sequence: an unquoted value that opens with `[`, as in `labels: [bug, ui]`. Its values sit on
-/// that one line but reading them means parsing the brackets and the commas between them as YAML, and this reader
-/// parses none. Kept as one scalar the line is not the label names either: `labels: [bug, ui]` would be split on the
-/// comma into `[bug` and `ui]`, putting brackets into label names and turning one unsupported list into two wrong
-/// values. The whole shape is dropped, exactly as an escape and a block-scalar header are.
-fn flow_list(value: &str) -> bool {
-    value.starts_with('[')
+/// True for a YAML flow collection: an unquoted value that opens with `[`, as in `labels: [bug, ui]`, or with `{`, as
+/// in `labels: {bug: ui}`. Its values sit on that one line but reading them means parsing the brackets or braces and
+/// the commas between them as YAML, and this reader parses none. Kept as one scalar the line is not the label names
+/// either: `labels: [bug, ui]` would be split on the comma into `[bug` and `ui]`, and `labels: {bug: ui, help: wanted}`
+/// into `{bug: ui` and `help: wanted}`, putting brackets or braces into label names and turning one unsupported
+/// collection into several wrong values. The whole shape is dropped, exactly as an escape and a block-scalar header
+/// are.
+fn flow_collection(value: &str) -> bool {
+    value.starts_with(['[', '{'])
 }
 
 /// One front matter value, or `None` when it is an unquoted block-scalar header, which names a block on the following
-/// lines, or an unquoted flow list, which names a list this reader does not parse: neither is a value. The whole value
-/// is checked before its quotes come off and before a `labels` value is split on its commas, so its quoting decides: a
-/// quoted `"|"` is one scalar, `labels: '|'` names the label `|`, and `name: |` names no name at all; a quoted
-/// `'[bug, ui]'` is the one scalar it spells, while an unquoted `labels: [bug, ui]` names no labels.
+/// lines, or an unquoted flow collection, which names a list or a map this reader does not parse: neither is a value.
+/// The whole value is checked before its quotes come off and before a `labels` value is split on its commas, so its
+/// quoting decides: a quoted `"|"` is one scalar, `labels: '|'` names the label `|`, and `name: |` names no name at
+/// all; a quoted `'[bug, ui]'` or `'{bug: ui}'` is the one scalar it spells, while an unquoted `labels: [bug, ui]` or
+/// `labels: {bug: ui}` names no labels.
 fn scalar(value: &str) -> Option<&str> {
     let value = value.trim();
     let quoted = value.starts_with(['\'', '"']);
-    if !quoted && (block_scalar_header(value) || flow_list(value)) {
+    if !quoted && (block_scalar_header(value) || flow_collection(value)) {
         return None;
     }
     Some(value)
@@ -322,30 +325,42 @@ mod tests {
     }
 
     #[test]
-    fn an_unquoted_flow_list_is_dropped_rather_than_split() {
-        // docs/issues.md, "As built (#1548)": this is not a YAML reader, so `labels: [bug, ui]` is a list it cannot
-        // read. Splitting the line on its commas would answer the label names `[bug` and `ui]`, which are not the
-        // template's labels: the whole value is dropped instead, as an escape and a block-scalar header are.
-        let (header, _) = markdown_template(
-            "---\nname: [Bug, report]\nabout: [Something is wrong]\nlabels: [bug, ui]\n---\nBody\n",
-        );
-        assert_eq!(
-            header.name, None,
-            "a flow list is not a name, so the name falls back to the file's own name"
-        );
-        assert_eq!(header.about, None, "a flow list is not a description");
-        assert!(
-            header.labels.is_empty(),
-            "a flow list is not label names to split on its commas: {:?}",
-            header.labels
-        );
+    fn an_unquoted_flow_collection_is_dropped_rather_than_split() {
+        // docs/issues.md, "As built (#1548)": this is not a YAML reader, so `labels: [bug, ui]` is a list and
+        // `labels: {bug: ui}` a map it cannot read. Splitting the line on its commas would answer the label names
+        // `[bug` and `ui]`, or `{bug: ui` and `help: wanted}`, which are not the template's labels: the whole value is
+        // dropped instead, as an escape and a block-scalar header are.
+        for collection in ["[bug, ui]", "{bug: ui}", "{bug: ui, help: wanted}"] {
+            let file = format!(
+                "---\nname: {collection}\nabout: {collection}\nlabels: {collection}\n---\nBody\n"
+            );
+            let (parsed, body) = markdown_template(&file);
+            assert_eq!(
+                parsed.name, None,
+                "{collection:?}: a flow collection is not a name, so the name falls back to the file's own name"
+            );
+            assert_eq!(
+                parsed.about, None,
+                "{collection:?}: a flow collection is not a description"
+            );
+            assert!(
+                parsed.labels.is_empty(),
+                "{collection:?}: a flow collection is not label names to split on its commas: {:?}",
+                parsed.labels
+            );
+            assert_eq!(
+                body, "Body\n",
+                "{collection:?}: the collection is not the body"
+            );
+        }
     }
 
     #[test]
     fn a_plain_or_quoted_scalar_is_still_split_on_its_commas() {
         // The quoting decides, exactly as it does for a block-scalar header: `labels: bug, ui` and `labels: 'bug, ui'`
-        // are one scalar each and the comma inside it still separates two names. A quoted `'[bug, ui]'` is the one
-        // scalar it spells, brackets and all, so an unquoted flow list is the only shape dropped here.
+        // are one scalar each and the comma inside it still separates two names. A quoted `'[bug, ui]'` or
+        // `'{bug: ui}'` is the one scalar it spells, brackets, braces and all, so an unquoted flow collection is the
+        // only shape dropped here.
         let (header, _) = markdown_template("---\nname: Bug report\nlabels: bug, ui\n---\nBody\n");
         assert_eq!(
             header.name,
@@ -364,6 +379,12 @@ mod tests {
             header.labels,
             vec!["[bug".to_owned(), "ui]".to_owned()],
             "a quoted flow list is not the shape this reader drops: it is the scalar it spells, split like any other"
+        );
+        let (header, _) = markdown_template("---\nlabels: '{bug: ui}'\n---\nBody\n");
+        assert_eq!(
+            header.labels,
+            vec!["{bug: ui}".to_owned()],
+            "a quoted flow map is not the shape this reader drops either: it is the one scalar it spells, with no comma to split"
         );
     }
 
