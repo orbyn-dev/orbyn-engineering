@@ -155,10 +155,13 @@ fn time_left(deadline: Instant) -> Option<Duration> {
 /// and the job answers at the deadline: the limit is the answer's, not the native call's.
 ///
 /// The capture is not cancelled - a native call already inside the runtime cannot be - but it is
-/// told the job has answered, so the moment the call returns it destroys the window it made and
-/// gives its profile folder back without loading a page nobody reads. Cleanup therefore *starts*
-/// when the creation call returns: until then the folder is held by the runtime process, and
-/// `Folder::drop` has not even run to put it on the list. From that point it is attempted again
+/// told the job has answered, and the work it queued for the window's thread asks that again before
+/// it loads or captures: a page nobody reads is not loaded, and no image of it is taken. The answer
+/// is published before the window and the folder are torn down, because that teardown may spend the
+/// rest of the limit waiting for the browser process: a finished capture is never turned into the
+/// timeout by its own cleanup. Cleanup therefore *starts* when the creation call returns: until
+/// then the folder is held by the runtime process, and `Folder::drop` has not even run to put it on
+/// the list. From that point it is attempted again
 /// rather than promised: the folder `Folder::drop` cannot remove is remembered on `PENDING`, and
 /// every later job and every later browser-process exit tries again, so a removal can stay pending
 /// past the answer and an attempt can still fail. A creation call that never returns at all is the
@@ -177,8 +180,9 @@ fn capture_within(
     let url = url.clone();
     let request = request.clone();
     std::thread::spawn(move || {
-        let answer = capture(&app, &url, &request, deadline, &abandoned);
-        let _ = answers.send(answer);
+        // The capture publishes its own answer, while it still holds the window and the folder: that
+        // teardown may spend the rest of the job's limit waiting for the browser process.
+        capture(&app, &url, &request, deadline, abandoned, &answers);
     });
     let Some(left) = time_left(deadline) else {
         ended.store(true, Ordering::SeqCst);

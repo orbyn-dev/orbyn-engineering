@@ -2848,15 +2848,20 @@ memory changed ([Instant reads](#instant-reads)). `ShellBridge` owns this Core c
 most, for the first window; `GET /api/shell` counts attached windows. Lines belonging
 to app updates continue to `UpdateCenter`.
 
-**Page checks.** Crew's page checks load a page only in the shell's own webview
+**Page checks.** Crew's page checks reach the shell only for a status and an image
 (`docs/crew.md`, "Page checks with a desktop browser"). The service sends `page_check`
-over that same stdin/stdout channel; the shell loads the page in a hidden window with
-a profile folder of its own, refuses every navigation that leaves loopback, and answers
-with the page document's status and, when asked, a PNG at the requested viewport. The
-answer is within the job's hard limit even while the runtime is still creating the
-window. The folder is removed once the runtime holding it lets go: cleanup starts when
-the window creation returns, so a removal can stay pending past the answer, and a call
-that never returns holds the folder until the process exits. Each later job and each
+over that same stdin/stdout channel. A check that asks for the status only opens nothing:
+the shell makes one plain GET to the loopback address, follows no redirect, and reads the
+status of the final response inside the job's limit. A check that asks for an image loads
+the page in a hidden window with a profile folder of its own, refuses every navigation
+that leaves loopback, and answers with the status of that same navigation and a PNG at
+the requested viewport. The answer is within the job's hard limit even while the runtime
+is still creating the window, and work the job no longer waits for is not started: the
+queued load and capture ask again whether a page is still wanted. The folder belongs to
+the image path and is removed once the runtime holding it lets go: cleanup starts when
+the window creation returns and runs after the answer has gone, so a removal can stay
+pending past the answer, and a call that never returns holds the folder until the
+process exits. Each later job and each
 later process exit attempts the removal again; an attempt can fail, and no further one
 is promised until a job or an exit comes. The window state
 the app keeps covers its own windows only, never a check window.

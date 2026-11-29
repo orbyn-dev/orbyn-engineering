@@ -12,10 +12,13 @@ app updates. Its rules are in
   shows the native dialog for approving one held Crew command
   (`src/presence.rs`); `person_key`; and `pick_folder`, which shows the native folder
   dialog and returns the chosen path or null (`src/folder_picker.rs`).
-- It answers Crew's page checks (`src/browser/`): one `page_check` line loads one
-  loopback page in a hidden webview with a profile folder of its own, and answers with
-  the document's status and, when asked, a PNG at 1280x800. Windows only today; every
-  other target registers no browser with the service, so those checks stay `skipped`.
+- It answers Crew's page checks (`src/browser/`). A check that asks for the status only
+  reads it with one plain HTTP request to the loopback address: no webview opens and no
+  profile folder is made. A check that asks for an image loads the page in a hidden
+  webview with a profile folder of its own, and answers with the status of that same
+  navigation and a PNG at the viewport the check named (1280x800 today). Windows only
+  today; every other target registers no browser with the service, so those checks stay
+  `skipped`.
 - The product UI comes from `build/ui`, which `npm run prepare-bundle` fills.
   `loader/index.html` is the embedded startup page, the only document allowed to
   call `restart_core`. The product UI restarts the service through the service's

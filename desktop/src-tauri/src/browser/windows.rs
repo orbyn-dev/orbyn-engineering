@@ -3,9 +3,10 @@
 //! exactly the viewport the check named. The window is destroyed before the folder is removed, and
 //! the job keeps its environment alive until the runtime reports that its browser process has gone:
 //! the exit is raised only while an environment exists, and the folder's files are only free once it
-//! has been raised. A job that has to answer before that - the answer is the job's limit's, and
-//! window creation can outlast it - leaves the folder to the sweep every later job and every later
-//! exit makes.
+//! has been raised. The answer leaves before that teardown starts, so a finished image is never
+//! turned into the timeout by its own cleanup. A job that has to answer before that - the answer is
+//! the job's limit's, and window creation can outlast it - leaves the folder to the sweep every later
+//! job and every later exit makes.
 //!
 //! The window opens on a document of its own and the page's address is requested only once the
 //! navigation guards exist, so neither the page nor a child frame it creates can load before it is
@@ -85,15 +86,21 @@ fn refuse_download(event: DownloadEvent<'_>) -> bool {
     !matches!(event, DownloadEvent::Requested { .. })
 }
 
-/// Loads `url` in a hidden window and returns the status its document answered with the PNG of what
-/// it shows.
+/// Loads `url` in a hidden window and answers with the status its document answered and the PNG of
+/// what it shows.
+///
+/// The answer is published here, while the window and the folder are still held, rather than
+/// returned to be published after them: `Folder::drop` may spend the rest of the job's limit
+/// waiting for the browser process to release the folder, and a finished capture must not be turned
+/// into the timeout by that wait.
 pub(super) fn capture(
     app: &AppHandle,
     url: &url::Url,
     request: &Request,
     deadline: Instant,
-    ended: &AtomicBool,
-) -> Result<Captured, String> {
+    ended: Arc<AtomicBool>,
+    answers: &mpsc::Sender<Result<Captured, String>>,
+) {
     let profile = profile_dir(&request.request_id);
     // A folder an earlier job could not remove yet may be free by now.
     sweep_pending();
@@ -103,123 +110,150 @@ pub(super) fn capture(
     // environment reference the exit event needs released.
     let watching = Watching::new(app);
     let _folder = Folder::new(profile.clone(), browser_gone, deadline);
-    std::fs::create_dir_all(&profile)
-        .map_err(|error| format!("The page's profile folder could not be made: {error}."))?;
-    let (events, heard) = mpsc::channel::<Event>();
-    // The id of the page's own latest navigation: written by its guard on the window's thread and
-    // read by the capture on that same thread, so the image can be proved to be of that navigation.
-    // A navigation to the job's blank document records nothing, so a blank load proves nothing.
-    let latest: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
-    // The window opens on its own document: the guards below must exist before the first request for
-    // the page leaves, or a frame in the first document could start loading unchecked.
-    let window = WebviewWindowBuilder::new(
-        app,
-        window_label(&request.request_id),
-        WebviewUrl::External(
-            url::Url::parse(START)
-                .map_err(|error| format!("The page's window failed: {error}."))?,
-        ),
-    )
-    .title("Page check")
-    .inner_size(f64::from(request.viewport.0), f64::from(request.viewport.1))
-    // Hidden and never focused, and kept out of the window state the app saves (`main.rs` filters
-    // this label prefix): a restore would end in `show()` and `set_focus()` over the user's work.
-    .visible(false)
-    .focused(false)
-    .decorations(false)
-    .skip_taskbar(true)
-    // Nothing the page stored survives the job, and a second job never sees the first one's.
-    .incognito(true)
-    .data_directory(profile)
-    // A check reads one document into an image and writes nothing, so every download the page asks
-    // for is cancelled here, before any file exists to cancel.
-    .on_download(|_webview, event| refuse_download(event))
-    .build()
-    .map_err(|error| format!("The page's window could not be opened: {error}."))?;
-    let _window = Window(window);
-    // `build()` is the one call in this job that can outlast its limit: it waits for the runtime to
-    // hand back a controller, and waits with no timeout of its own. The job may have answered while
-    // it waited, and nobody reads a page then: the window and the folder go now, without one.
-    if ended.load(Ordering::SeqCst) {
-        return Err(TIMEOUT.to_owned());
-    }
+    // Everything the job does runs inside this one scope, and the answer leaves it first: the
+    // window is destroyed as the scope ends - a destroy with nothing waited on - and only the
+    // folder's own wait can spend the rest of the limit, and it starts after the answer has gone.
+    let outcome = (|| -> Result<Captured, String> {
+        std::fs::create_dir_all(&profile)
+            .map_err(|error| format!("The page's profile folder could not be made: {error}."))?;
+        let (events, heard) = mpsc::channel::<Event>();
+        // The id of the page's own latest navigation: written by its guard on the window's thread and
+        // read by the capture on that same thread, so the image can be proved to be of that navigation.
+        // A navigation to the job's blank document records nothing, so a blank load proves nothing.
+        let latest: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
+        // The window opens on its own document: the guards below must exist before the first request for
+        // the page leaves, or a frame in the first document could start loading unchecked.
+        let window = WebviewWindowBuilder::new(
+            app,
+            window_label(&request.request_id),
+            WebviewUrl::External(
+                url::Url::parse(START)
+                    .map_err(|error| format!("The page's window failed: {error}."))?,
+            ),
+        )
+        .title("Page check")
+        .inner_size(f64::from(request.viewport.0), f64::from(request.viewport.1))
+        // Hidden and never focused, and kept out of the window state the app saves (`main.rs` filters
+        // this label prefix): a restore would end in `show()` and `set_focus()` over the user's work.
+        .visible(false)
+        .focused(false)
+        .decorations(false)
+        .skip_taskbar(true)
+        // Nothing the page stored survives the job, and a second job never sees the first one's.
+        .incognito(true)
+        .data_directory(profile)
+        // A check reads one document into an image and writes nothing, so every download the page asks
+        // for is cancelled here, before any file exists to cancel.
+        .on_download(|_webview, event| refuse_download(event))
+        .build()
+        .map_err(|error| format!("The page's window could not be opened: {error}."))?;
+        let _window = Window(window);
+        // `build()` is the one call in this job that can outlast its limit: it waits for the runtime to
+        // hand back a controller, and waits with no timeout of its own. The job may have answered while
+        // it waited, and nobody reads a page then: the window and the folder go now, without one.
+        if ended.load(Ordering::SeqCst) {
+            return Err(TIMEOUT.to_owned());
+        }
 
-    let Some(left) = time_left(deadline) else {
-        return Err(TIMEOUT.to_owned());
-    };
-    // The guards and the page's address both go to the thread that owns the window, in that order.
-    let started = events.clone();
-    let process = exited.clone();
-    let requested = url.clone();
-    let guarded = latest.clone();
-    // Names the registration the window's thread makes. The reference itself never leaves that
-    // thread; the job keeps only the name, and gives it back once the folder has had its wait.
-    let (job, closed) = watching.claim();
-    _window
-        .0
-        .with_webview(move |webview| {
-            if let Err(why) = start(
-                &webview,
-                &requested,
-                started.clone(),
-                process,
-                job,
-                closed,
-                guarded,
-            ) {
-                let _ = started.send(Event::Failed(why));
-            }
-        })
-        .map_err(|error| format!("The page's window could not be prepared: {error}."))?;
-    // Only the exit handler keeps a sender now: a job whose exit could not be registered waits on a
-    // disconnected channel and gives its folder back at once, instead of waiting out its limit for a
-    // signal that cannot come.
-    drop(exited);
+        let Some(left) = time_left(deadline) else {
+            return Err(TIMEOUT.to_owned());
+        };
+        // The guards and the page's address both go to the thread that owns the window, in that order.
+        let started = events.clone();
+        let process = exited.clone();
+        let requested = url.clone();
+        let guarded = latest.clone();
+        let viewport = request.viewport;
+        // The queued callback runs whenever the window's thread is free, so it decides again
+        // whether a load is still wanted.
+        let watched_by_start = ended.clone();
+        // Names the registration the window's thread makes. The reference itself never leaves that
+        // thread; the job keeps only the name, and gives it back once the folder has had its wait.
+        let (job, closed) = watching.claim();
+        _window
+            .0
+            .with_webview(move |webview| {
+                if let Err(why) = start(
+                    &webview,
+                    &requested,
+                    viewport,
+                    deadline,
+                    watched_by_start,
+                    started.clone(),
+                    process,
+                    job,
+                    closed,
+                    guarded,
+                ) {
+                    let _ = started.send(Event::Failed(why));
+                }
+            })
+            .map_err(|error| format!("The page's window could not be prepared: {error}."))?;
+        // Only the exit handler keeps a sender now: a job whose exit could not be registered waits on a
+        // disconnected channel and gives its folder back at once, instead of waiting out its limit for a
+        // signal that cannot come.
+        drop(exited);
 
-    let (status, navigation) = match heard.recv_timeout(left) {
-        Ok(Event::Loaded { status, navigation }) => (status, navigation),
-        Ok(Event::Left) => return Err(LEFT.to_owned()),
-        Ok(Event::Failed(why)) => return Err(why),
-        Err(_) => return Err(TIMEOUT.to_owned()),
-    };
-    let Some(left) = time_left(deadline) else {
-        return Err(TIMEOUT.to_owned());
-    };
-    let (images, taken) = mpsc::channel::<Result<Vec<u8>, String>>();
-    let failed = images.clone();
-    let viewport = request.viewport;
-    _window
-        .0
-        .with_webview(move |webview| {
-            if let Err(why) = take(&webview, viewport, navigation, latest, images) {
-                let _ = failed.send(Err(why));
-            }
-        })
-        .map_err(|error| format!("The page's image could not be taken: {error}."))?;
-    let png = taken.recv_timeout(left).map_err(|_| TIMEOUT.to_owned())??;
-    let png = checked_png(png, MAX_PNG_BYTES)?;
-    let size = png_size(&png);
-    if size != Some(request.viewport) {
-        return Err(format!(
-            "The page was captured at {}x{} instead of {}x{}.",
-            size.map_or(0, |size| size.0),
-            size.map_or(0, |size| size.1),
-            request.viewport.0,
-            request.viewport.1,
-        ));
-    }
-    // A frame, or the page, may have run into its guard while the image was being taken: a page that
-    // tried to leave this machine is refused for it, whatever the load and the image say.
-    if left_among(heard.try_iter()) {
-        return Err(LEFT.to_owned());
-    }
-    Ok(Captured { status, png })
+        let (status, navigation) = match heard.recv_timeout(left) {
+            Ok(Event::Loaded { status, navigation }) => (status, navigation),
+            Ok(Event::Left) => return Err(LEFT.to_owned()),
+            Ok(Event::Failed(why)) => return Err(why),
+            Err(_) => return Err(TIMEOUT.to_owned()),
+        };
+        let Some(left) = time_left(deadline) else {
+            return Err(TIMEOUT.to_owned());
+        };
+        let (images, taken) = mpsc::channel::<Result<Vec<u8>, String>>();
+        let failed = images.clone();
+        // The same reason as the load's: the capture is queued behind whatever the window's thread
+        // is doing, and decides again when it runs whether an image is still wanted.
+        let watched_by_take = ended.clone();
+        _window
+            .0
+            .with_webview(move |webview| {
+                if let Err(why) = take(
+                    &webview,
+                    viewport,
+                    navigation,
+                    latest,
+                    deadline,
+                    watched_by_take,
+                    images,
+                ) {
+                    let _ = failed.send(Err(why));
+                }
+            })
+            .map_err(|error| format!("The page's image could not be taken: {error}."))?;
+        let png = taken.recv_timeout(left).map_err(|_| TIMEOUT.to_owned())??;
+        let png = checked_png(png, MAX_PNG_BYTES)?;
+        let size = png_size(&png);
+        if size != Some(request.viewport) {
+            return Err(format!(
+                "The page was captured at {}x{} instead of {}x{}.",
+                size.map_or(0, |size| size.0),
+                size.map_or(0, |size| size.1),
+                request.viewport.0,
+                request.viewport.1,
+            ));
+        }
+        // A frame, or the page, may have run into its guard while the image was being taken: a page that
+        // tried to leave this machine is refused for it, whatever the load and the image say.
+        if left_among(heard.try_iter()) {
+            return Err(LEFT.to_owned());
+        }
+        Ok(Captured { status, png })
+    })();
+    let _ = answers.send(outcome);
 }
 
-/// Puts the guards in place on the window's own thread and only then asks for the page.
+/// Puts the guards and the page's own area in place on the window's own thread, and only then asks
+/// for the page.
 fn start(
     webview: &tauri::webview::PlatformWebview,
     url: &url::Url,
+    viewport: (u32, u32),
+    deadline: Instant,
+    ended: Arc<AtomicBool>,
     events: mpsc::Sender<Event>,
     process: mpsc::Sender<()>,
     job: u64,
@@ -303,10 +337,53 @@ fn start(
     unsafe { core.add_NavigationCompleted(&completed, std::ptr::null_mut()) }
         .map_err(|error| format!("The page's load could not be watched: {error}."))?;
 
+    // The page's area and scale are set before its address is requested, so the first document lays
+    // out at the viewport the check named, at one image pixel per CSS pixel, rather than at the
+    // window's own size and resized once the image is wanted. When the job has already answered, or
+    // its limit passed while this callback waited for the window's thread, nothing is loaded: the
+    // answer has gone and nobody reads the page.
+    set_layout(webview, viewport)?;
+    if stopped(deadline, &ended) {
+        return Err(TIMEOUT.to_owned());
+    }
     // Only now is the page's own address requested. Every navigation it starts from here on - its
     // own and every frame's - passes a guard that already exists.
     unsafe { core.Navigate(&HSTRING::from(url.as_str())) }
         .map_err(|error| format!("The page's address could not be opened: {error}."))
+}
+
+/// The page's own area, in device pixels, and its rasterisation scale, one image pixel per CSS
+/// pixel whatever scaling the monitor uses: so two machines capture the same page at the same
+/// viewport. Set before the page's address is requested, and set again before its image, so the
+/// first layout and the capture are of the same page at the same size.
+fn set_layout(
+    webview: &tauri::webview::PlatformWebview,
+    viewport: (u32, u32),
+) -> Result<(), String> {
+    let controller = webview.controller();
+    // The page's own area is named here rather than derived from the window: the window carries a
+    // frame and the app's menu bar, and neither belongs to the page.
+    let bounds = RECT {
+        left: 0,
+        top: 0,
+        right: i32::try_from(viewport.0).unwrap_or(i32::MAX),
+        bottom: i32::try_from(viewport.1).unwrap_or(i32::MAX),
+    };
+    unsafe { controller.SetBounds(bounds) }
+        .map_err(|error| format!("The page's area could not be set: {error}."))?;
+    let _ = unsafe { controller.SetIsVisible(true) };
+    if let Ok(scaled) = controller.cast::<ICoreWebView2Controller3>() {
+        let _ = unsafe { scaled.SetShouldDetectMonitorScaleChanges(false) };
+        let _ = unsafe { scaled.SetRasterizationScale(1.0) };
+    }
+    Ok(())
+}
+
+/// True once this job's answer has gone or its limit has passed: the queued callback that asks is
+/// about to start work nobody reads. Both are the job's own state, and the window's thread is not
+/// where the answer was made, so it is asked again immediately before that work starts.
+fn stopped(deadline: Instant, ended: &AtomicBool) -> bool {
+    ended.load(Ordering::SeqCst) || time_left(deadline).is_none()
 }
 
 /// One job's exit registration, as it is kept: the environment reference that lets
@@ -536,29 +613,18 @@ fn take(
     viewport: (u32, u32),
     navigation: u64,
     page: Arc<Mutex<Option<u64>>>,
+    deadline: Instant,
+    ended: Arc<AtomicBool>,
     answer: mpsc::Sender<Result<Vec<u8>, String>>,
 ) -> Result<(), String> {
     // The status is of the navigation that loaded; an image of any other document would contradict it.
     if !still_the_same_document(navigation, *lock_page(&page)) {
         return Err(MOVED.to_owned());
     }
+    // The area and scale the page loaded at: set again so the image cannot be of another layout
+    // than the document whose status is reported.
+    set_layout(webview, viewport)?;
     let controller = webview.controller();
-    // The page's own area, in device pixels, set here rather than derived from the window: the
-    // window carries a frame and the app's menu bar, and neither belongs to the page. One image
-    // pixel per CSS pixel, so two machines capture the same page at the same viewport.
-    let bounds = RECT {
-        left: 0,
-        top: 0,
-        right: i32::try_from(viewport.0).unwrap_or(i32::MAX),
-        bottom: i32::try_from(viewport.1).unwrap_or(i32::MAX),
-    };
-    unsafe { controller.SetBounds(bounds) }
-        .map_err(|error| format!("The page's area could not be set: {error}."))?;
-    let _ = unsafe { controller.SetIsVisible(true) };
-    if let Ok(scaled) = controller.cast::<ICoreWebView2Controller3>() {
-        let _ = unsafe { scaled.SetShouldDetectMonitorScaleChanges(false) };
-        let _ = unsafe { scaled.SetRasterizationScale(1.0) };
-    }
     let core: ICoreWebView2 = unsafe { controller.CoreWebView2() }
         .map_err(|error| format!("The page's browser is not ready: {error}."))?;
     let stream = unsafe { SHCreateMemStream(None) }
@@ -577,6 +643,11 @@ fn take(
         let _ = answer.send(png);
         Ok(())
     }));
+    // The job may have answered while this callback waited for the window's thread: the image is
+    // not taken, and the stream and the handler go without having been registered.
+    if stopped(deadline, &ended) {
+        return Err(TIMEOUT.to_owned());
+    }
     unsafe {
         core.CapturePreview(
             COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
@@ -709,7 +780,31 @@ impl Drop for Folder {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    #[test]
+    fn a_job_that_has_answered_or_run_out_loads_nothing_and_takes_no_image() {
+        // The decision the window's thread makes for itself, because the answer is made on another
+        // thread while its callback waits: a job with time left and no answer keeps working.
+        assert!(!stopped(
+            Instant::now() + Duration::from_secs(5),
+            &AtomicBool::new(false)
+        ));
+        // The job has answered - the caller stopped waiting - so nothing started now is read.
+        assert!(stopped(
+            Instant::now() + Duration::from_secs(5),
+            &AtomicBool::new(true)
+        ));
+        // The limit passed while the callback was queued: the same, with time left in neither.
+        assert!(stopped(
+            Instant::now() - Duration::from_millis(1),
+            &AtomicBool::new(false)
+        ));
+        // The queueing itself cannot be exercised without a real webview: this is the decision both
+        // call sites take, not Windows handing a callback back after the deadline.
+    }
 
     #[test]
     fn a_child_frame_may_only_load_this_machine() {
