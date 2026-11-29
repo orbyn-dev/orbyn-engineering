@@ -1597,9 +1597,11 @@ mod limits {
 }
 
 mod templates {
-    //! Forgejo keeps its issue templates in repository files (`.forgejo` or `.gitea` `ISSUE_TEMPLATE`), which its REST
-    //! API answers from the contents endpoint: one listing of the folder and one body per markdown file. A `.yml` form
-    //! needs a YAML reader this side does not carry, so it is skipped; a repository without the folder answers none.
+    //! Forgejo keeps its issue templates in repository files (`.forgejo` or `.gitea` `ISSUE_TEMPLATE`, and the
+    //! `.github` and `docs` folders it reads for migrated repositories), which its REST API answers from the contents
+    //! endpoint: one listing of the first folder that holds a markdown template and one body per markdown file. A
+    //! `.yml` form needs a YAML reader this side does not carry, so it is skipped; a repository without the folder
+    //! answers none.
 
     use super::*;
     use base64::Engine as _;
@@ -1725,13 +1727,63 @@ mod templates {
     }
 
     #[tokio::test]
-    async fn a_folder_of_forms_only_answers_none_with_one_listing() {
+    async fn a_folder_of_forms_only_is_skipped_for_the_next_folder() {
+        // A folder holding only forms is not the folder to read: a `.yml` issue form needs a YAML reader this side
+        // does not carry and is not a body, so the probe carries on and the migrated repository's markdown templates
+        // under `.github` are still answered.
         let server = Server::start(|req| match req.path() {
             p if p == folder(".forgejo/ISSUE_TEMPLATE") => Reply::json(&json!([
                 entry(".forgejo/ISSUE_TEMPLATE/bug_form.yml", "file"),
-                entry(".forgejo/ISSUE_TEMPLATE/form.yaml", "file"),
                 entry(".forgejo/ISSUE_TEMPLATE/config.yml", "file"),
             ])),
+            p if p == folder(".forgejo/issue_template") => Reply::status(404),
+            p if p == folder(".gitea/ISSUE_TEMPLATE") => Reply::status(404),
+            p if p == folder(".gitea/issue_template") => Reply::status(404),
+            p if p == folder(".github/ISSUE_TEMPLATE") => Reply::json(&json!([
+                entry(".github/ISSUE_TEMPLATE/bug_report.md", "file"),
+                entry(".github/ISSUE_TEMPLATE/form.yaml", "file"),
+            ])),
+            p if p == folder(".github/ISSUE_TEMPLATE/bug_report.md") => Reply::json(&file(
+                ".github/ISSUE_TEMPLATE/bug_report.md",
+                "---\nname: Bug report\n---\nWhat happened?\n",
+            )),
+            _ => Reply::status(404),
+        })
+        .await;
+        let templates = reader(&server).templates("grp/proj").await.unwrap();
+        assert_eq!(
+            templates
+                .iter()
+                .map(|template| template.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["bug_report.md"],
+            "a forms-only folder is skipped and the markdown templates after it are answered"
+        );
+        assert_eq!(templates[0].body, "What happened?\n");
+        assert_eq!(
+            paths(&server),
+            vec![
+                folder(".forgejo/ISSUE_TEMPLATE"),
+                folder(".forgejo/issue_template"),
+                folder(".gitea/ISSUE_TEMPLATE"),
+                folder(".gitea/issue_template"),
+                folder(".github/ISSUE_TEMPLATE"),
+                folder(".github/ISSUE_TEMPLATE/bug_report.md"),
+            ],
+            "the empty and forms-only folders are listings only, and the form beside the template is never read"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_folder_of_forms_only_answers_none_with_every_folder_probed() {
+        let server = Server::start(|req| match req.path() {
+            p if p.ends_with("/ISSUE_TEMPLATE") || p.ends_with("/issue_template") => {
+                Reply::json(&json!([
+                    entry(&format!("{p}/bug_form.yml"), "file"),
+                    entry(&format!("{p}/form.yaml"), "file"),
+                    entry(&format!("{p}/config.yml"), "file"),
+                ]))
+            }
             _ => Reply::status(404),
         })
         .await;
@@ -1745,8 +1797,17 @@ mod templates {
         );
         assert_eq!(
             paths(&server),
-            vec![folder(".forgejo/ISSUE_TEMPLATE")],
-            "no body is read for a form"
+            vec![
+                folder(".forgejo/ISSUE_TEMPLATE"),
+                folder(".forgejo/issue_template"),
+                folder(".gitea/ISSUE_TEMPLATE"),
+                folder(".gitea/issue_template"),
+                folder(".github/ISSUE_TEMPLATE"),
+                folder(".github/issue_template"),
+                folder("docs/ISSUE_TEMPLATE"),
+                folder("docs/issue_template"),
+            ],
+            "no body is read for a form, and every documented folder is tried before answering none"
         );
     }
 
@@ -1768,8 +1829,166 @@ mod templates {
                 folder(".forgejo/issue_template"),
                 folder(".gitea/ISSUE_TEMPLATE"),
                 folder(".gitea/issue_template"),
+                folder(".github/ISSUE_TEMPLATE"),
+                folder(".github/issue_template"),
+                folder("docs/ISSUE_TEMPLATE"),
+                folder("docs/issue_template"),
             ],
-            "the folders are probed in Forgejo's own order and the probe stops at the first it has"
+            "the folders are probed in Forgejo's documented order, one `404` each, and the probe stops at none"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_github_folder_is_read_when_the_forgejo_and_gitea_folders_are_absent() {
+        // Forgejo reads the folders of the forges a repository was migrated from, so a repository that keeps its
+        // templates under `.github/ISSUE_TEMPLATE` answers the same templates here as it does on GitHub.
+        let server = Server::start(|req| match req.path() {
+            p if p == folder(".github/ISSUE_TEMPLATE") => Reply::json(&json!([
+                entry(".github/ISSUE_TEMPLATE/bug_report.md", "file"),
+                entry(".github/ISSUE_TEMPLATE/bug_form.yml", "file"),
+            ])),
+            p if p == folder(".github/ISSUE_TEMPLATE/bug_report.md") => Reply::json(&file(
+                ".github/ISSUE_TEMPLATE/bug_report.md",
+                "---\nname: 'Bug report'\nabout: 'Something is wrong'\nlabels: 'bug, ui'\n---\n\nWhat happened?\n",
+            )),
+            _ => Reply::status(404),
+        })
+        .await;
+        let templates = reader(&server).templates("grp/proj").await.unwrap();
+        assert_eq!(
+            templates.len(),
+            1,
+            "the `.github` markdown template is read"
+        );
+        assert_eq!(templates[0].id, "bug_report.md");
+        assert_eq!(templates[0].name, "Bug report");
+        assert_eq!(
+            templates[0].description.as_deref(),
+            Some("Something is wrong")
+        );
+        assert_eq!(templates[0].labels, vec!["bug", "ui"]);
+        assert_eq!(templates[0].body, "\nWhat happened?\n");
+        assert_eq!(
+            paths(&server),
+            vec![
+                folder(".forgejo/ISSUE_TEMPLATE"),
+                folder(".forgejo/issue_template"),
+                folder(".gitea/ISSUE_TEMPLATE"),
+                folder(".gitea/issue_template"),
+                folder(".github/ISSUE_TEMPLATE"),
+                folder(".github/ISSUE_TEMPLATE/bug_report.md"),
+            ],
+            "the four Forgejo folders are probed first, and the forms beside the template are not read"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_docs_folder_is_the_last_fallback() {
+        // The last of Forgejo's documented folders, under its other spelling and at the other end of the order.
+        let server = Server::start(|req| match req.path() {
+            p if p == folder("docs/issue_template") => {
+                Reply::json(&json!([entry("docs/issue_template/docs.md", "file"),]))
+            }
+            p if p == folder("docs/issue_template/docs.md") => Reply::json(&file(
+                "docs/issue_template/docs.md",
+                "---\nname: Docs\n---\nA body\n",
+            )),
+            _ => Reply::status(404),
+        })
+        .await;
+        let templates = reader(&server).templates("grp/proj").await.unwrap();
+        assert_eq!(templates.len(), 1);
+        assert_eq!(templates[0].id, "docs.md");
+        assert_eq!(templates[0].name, "Docs");
+        assert_eq!(templates[0].body, "A body\n");
+        assert_eq!(
+            paths(&server),
+            vec![
+                folder(".forgejo/ISSUE_TEMPLATE"),
+                folder(".forgejo/issue_template"),
+                folder(".gitea/ISSUE_TEMPLATE"),
+                folder(".gitea/issue_template"),
+                folder(".github/ISSUE_TEMPLATE"),
+                folder(".github/issue_template"),
+                folder("docs/ISSUE_TEMPLATE"),
+                folder("docs/issue_template"),
+                folder("docs/issue_template/docs.md"),
+            ],
+            "`docs/issue_template` is the last folder probed and the only one read"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_forgejo_folder_wins_over_the_github_one_and_the_other_is_never_listed() {
+        // One folder is read, so a template's id always names one file: the earlier folder wins whole, and the
+        // fallback's templates are not merged in beside it.
+        let server = Server::start(|req| match req.path() {
+            p if p == folder(".forgejo/ISSUE_TEMPLATE") => {
+                Reply::json(&json!([entry(".forgejo/ISSUE_TEMPLATE/bug.md", "file"),]))
+            }
+            p if p == folder(".forgejo/ISSUE_TEMPLATE/bug.md") => Reply::json(&file(
+                ".forgejo/ISSUE_TEMPLATE/bug.md",
+                "---\nname: Bug\n---\nForgejo body\n",
+            )),
+            p if p == folder(".github/ISSUE_TEMPLATE") => {
+                Reply::json(&json!([entry(".github/ISSUE_TEMPLATE/bug.md", "file"),]))
+            }
+            _ => Reply::status(404),
+        })
+        .await;
+        let templates = reader(&server).templates("grp/proj").await.unwrap();
+        assert_eq!(
+            templates
+                .iter()
+                .map(|template| (template.id.as_str(), template.body.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("bug.md", "Forgejo body\n")],
+            "the `.forgejo` folder wins whole: one `bug.md`, and it is the Forgejo one"
+        );
+        assert_eq!(
+            paths(&server),
+            vec![
+                folder(".forgejo/ISSUE_TEMPLATE"),
+                folder(".forgejo/ISSUE_TEMPLATE/bug.md"),
+            ],
+            "the later folder is not read once a folder has answered, so no template's id can name two files"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_spelling_of_the_folder_name_does_not_outrank_the_forge() {
+        // Within one forge's folder the two documented spellings are tried in order, and a `forgejo` folder written
+        // the other way still wins over the older `.gitea` folder.
+        let server = Server::start(|req| match req.path() {
+            p if p == folder(".forgejo/issue_template") => {
+                Reply::json(&json!([entry(".forgejo/issue_template/bug.md", "file"),]))
+            }
+            p if p == folder(".forgejo/issue_template/bug.md") => Reply::json(&file(
+                ".forgejo/issue_template/bug.md",
+                "---\nname: Bug\n---\nLower case body\n",
+            )),
+            p if p == folder(".gitea/ISSUE_TEMPLATE") => {
+                Reply::json(&json!([entry(".gitea/ISSUE_TEMPLATE/bug.md", "file"),]))
+            }
+            _ => Reply::status(404),
+        })
+        .await;
+        let templates = reader(&server).templates("grp/proj").await.unwrap();
+        assert_eq!(
+            templates
+                .iter()
+                .map(|template| (template.id.as_str(), template.body.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("bug.md", "Lower case body\n")]
+        );
+        assert_eq!(
+            paths(&server),
+            vec![
+                folder(".forgejo/ISSUE_TEMPLATE"),
+                folder(".forgejo/issue_template"),
+                folder(".forgejo/issue_template/bug.md"),
+            ],
+            "`issue_template` under `.forgejo` is read before any `.gitea` folder"
         );
     }
 
@@ -1867,8 +2086,12 @@ mod templates {
                 folder(".forgejo/issue_template"),
                 folder(".gitea/ISSUE_TEMPLATE"),
                 folder(".gitea/issue_template"),
+                folder(".github/ISSUE_TEMPLATE"),
+                folder(".github/issue_template"),
+                folder("docs/ISSUE_TEMPLATE"),
+                folder("docs/issue_template"),
             ],
-            "a file at that path is not a folder, so the probe carries on"
+            "a file at that path is not a folder, so the probe carries on through every folder"
         );
     }
 
@@ -1943,8 +2166,12 @@ mod templates {
                 folder(".forgejo/issue_template/missing.md"),
                 folder(".gitea/ISSUE_TEMPLATE/missing.md"),
                 folder(".gitea/issue_template/missing.md"),
+                folder(".github/ISSUE_TEMPLATE/missing.md"),
+                folder(".github/issue_template/missing.md"),
+                folder("docs/ISSUE_TEMPLATE/missing.md"),
+                folder("docs/issue_template/missing.md"),
             ],
-            "the named file is looked for in Forgejo's own folder order"
+            "the named file is looked for in Forgejo's documented folder order"
         );
     }
 

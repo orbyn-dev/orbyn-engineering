@@ -761,11 +761,13 @@ create form; nothing feeds it to an engine.
 - **GitLab**: project issue templates. One `GET /projects/{path}/templates/issues` lists the entries (`key`, `name`),
   then one `GET .../templates/issues/{key}` per template for its markdown body. The list asks for 100 per page in
   one page, which covers the 50 kept. At most 50 templates and 16 KiB of body are kept; a project template carries no
-  labels or description of its own, so those come back empty. Group-level templates are not read (a later row,
-  [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)), so a project that inherits them answers only
-  its own. The read is one list call plus one body per template (at most 51 GETs), a templated create re-runs it, and
-  one failed body read fails the whole read; [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548) also
-  tracks that read cost.
+  labels or description of its own, so those come back empty. Group-level templates are not read: GitLab documents no
+  group-level issue-template endpoint (a `GET /groups/{id}/templates/issues` is a `404`, unlike the project one), because
+  a group's description templates are a Premium group setting that names a project inside the group, so the read would
+  be a group read for that project id and then that project's `.gitlab/issue_templates` contents, a different shape and
+  a second inherited source ([#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)). A project that
+  inherits them therefore answers only its own. The read is one list call plus one body per template (at most 51 GETs),
+  a templated create is one read of the named body, and one failed body read fails the whole read.
 - **Linear**: the team's own templates, read from the team query (`templates { id name description content type
   hasFormFields templateData }`). Only body-shaped `issue` templates travel: a form-shaped one renders on Linear's
   site and this shape carries no form, so it is skipped; a template's `labelIds` become the label names the create
@@ -773,9 +775,10 @@ create form; nothing feeds it to an engine.
   rather than failing the read. [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548) tracks making that
   visible.
 - **GitHub**: the repository's markdown issue templates, read through the person's own `gh` (below). **Forgejo** has
-  **no issue-template endpoint** either: its templates are repository files under `.forgejo`/`.gitea`
-  `ISSUE_TEMPLATE`, read through its contents API (below). **Azure DevOps** has no issue
-  template source at all (work item types are not templates). None of them invents a template.
+  **no issue-template endpoint** either: its templates are repository files under the folders it documents — its own
+  `.forgejo`, the older `.gitea`, and the `.github` and `docs` ones it reads for migrated repositories — read through
+  its contents API (below). **Azure DevOps** has no issue template source at all (work item types are not templates).
+  None of them invents a template.
 - **The web client reads this with the create dialog**: its Template row is drawn only when the read answers one, so
   Azure DevOps (`[]`, which has no template source) draws no row while GitLab, Linear, GitHub and Forgejo draw
   theirs.
@@ -815,14 +818,15 @@ is one listing plus one body per markdown template, and a templated create re-ru
 
 Forgejo has no issue-template endpoint either, so `templates` for Forgejo is its contents API read: one
 `GET /api/v1/repos/{owner}/{repo}/contents/{folder}` lists a template folder and one
-`GET /api/v1/repos/{owner}/{repo}/contents/{path}` per markdown file answers its body. Forgejo looks for that folder
-in `.forgejo` first and then `.gitea`, under either spelling of `ISSUE_TEMPLATE`, so those paths are probed in that
-order and the first one whose listing answers is the one read. A `404` for a path the repository does not have is "no
-templates", never an error, and a repository with no such folder answers none. At most 50 templates, each body cut to
-16 KiB; one read is the listing of that first folder (four listings at most, when the repository has none) plus one
-body per markdown file. A templated create names one id, so it reads that one file instead: the named file is looked
-for in the same folder order (one read when the folder holds it, four at most when it does not), never a listing and
-never a body for its siblings.
+`GET /api/v1/repos/{owner}/{repo}/contents/{path}` per markdown file answers its body. Forgejo documents the folders it
+reads templates from — its own `.forgejo` first, then the older `.gitea`, then the `.github` and `docs` folders it
+reads too so that a repository migrated from another forge keeps its templates — each under either spelling of
+`ISSUE_TEMPLATE`, so those eight paths are probed in that order and the first one that holds a markdown template is the
+one read. A `404` for a path the repository does not have is "no templates", never an error, and a repository with none
+of the folders answers none. At most 50 templates, each body cut to 16 KiB; one read is the listings up to that first
+folder (eight at most, when the repository has none) plus one body per markdown file. A templated create names one id,
+so it reads that one file instead: the named file is looked for in the same folder order (one read when the first
+folder holds it, eight at most when none does), never a listing and never a body for its siblings.
 
 - **The front matter is read exactly as GitHub's is** (see above, and `issues/template.rs`, where one reader serves
   both): `name`, `about` and `labels` are read, one `key: value` line each, and the same non-YAML rules apply — a
@@ -838,9 +842,16 @@ never a body for its siblings.
   skipped, so the list keeps the templates it can read. A refused folder read is not skipped: it answers the usual
   `tracker_not_connected`, `forbidden`, `rate_limited` or `tracker_unavailable`, and one template's own body read
   that answers 404 is `not_found`, answering no templates.
-- **Not read yet**: Forgejo also falls back to `.github` and `docs` for repositories migrated from those forges; only
-  the two Forgejo folders are read, so a repository that keeps its templates under `.github/ISSUE_TEMPLATE` answers
-  none here ([#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)).
+- **One folder is read, not one per forge.** Forgejo's own implementation walks every one of its candidate folders and
+  merges what each holds; here the first folder that holds a markdown template wins whole. Merging would answer two
+  templates with one id when `.forgejo` and `.github` both hold a `bug_report.md`, and the shape has no field saying
+  which folder a template came from, so a create naming that id could read either body
+  ([#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)). A folder holding no markdown template — absent,
+  empty, holding only `config.yml`, or holding only `.yml`/`.yaml` forms — is skipped rather than answering none, so a
+  config file beside a migrated repository's `.github` templates does not hide them.
+- **Not read**: the bare `ISSUE_TEMPLATE`/`issue_template` folders at the repository root and the `.gitlab` ones, which
+  Forgejo's implementation also walks but its documented folder list does not name
+  ([#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)).
 - Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route; the
   contents listing and its base64 body are from Forgejo's API as understood.
 

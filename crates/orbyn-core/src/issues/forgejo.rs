@@ -50,14 +50,19 @@ const MAX_COMMENTS: usize = 50;
 const LABEL_PAGE: usize = 50;
 const MAX_LABEL_PAGES: u32 = 5;
 const MAX_REACTION_PAGES: u32 = 2;
-/// The folders a repository keeps its issue templates in, in the order Forgejo itself looks: the new `.forgejo`
-/// custom folder first and then the older `.gitea` one, each under either spelling of the folder name it documents
-/// (docs/issues.md, "As built (#1548)"). The first one whose listing answers is the one read.
-const TEMPLATE_FOLDERS: [&str; 4] = [
+/// The folders a repository keeps its issue templates in, in the order Forgejo documents them: its own `.forgejo`
+/// folder first, then the older `.gitea` one, then the `.github` and `docs` folders it reads too so that a repository
+/// migrated from another forge keeps its templates, each under either spelling of the folder name it documents
+/// (docs/issues.md, "As built (#1548)"). The first one that holds a markdown template is the one read.
+const TEMPLATE_FOLDERS: [&str; 8] = [
     ".forgejo/ISSUE_TEMPLATE",
     ".forgejo/issue_template",
     ".gitea/ISSUE_TEMPLATE",
     ".gitea/issue_template",
+    ".github/ISSUE_TEMPLATE",
+    ".github/issue_template",
+    "docs/ISSUE_TEMPLATE",
+    "docs/issue_template",
 ];
 
 pub(crate) struct Forgejo {
@@ -262,28 +267,49 @@ impl Forgejo {
         }
     }
 
-    /// The folder one repository keeps its issue templates in, as its contents listing has it, or `None` when it has
-    /// no such folder (docs/issues.md, "As built (#1548)"). The folders are probed in Forgejo's own order and the
-    /// first one whose listing answers is the one read, so a folder the repository does not have is one `404` and the
-    /// probe moves on. Anything but a listing at a folder's path is no folder: a file named `ISSUE_TEMPLATE` holds no
-    /// templates.
-    async fn template_listing(&self, owner: &str, repo: &str) -> Result<Option<Vec<Value>>> {
+    /// The first template folder of the repository that holds a markdown template, as one `(file name, path)` per
+    /// markdown file in that folder's contents listing (docs/issues.md, "As built (#1548)").
+    ///
+    /// The folders are probed in Forgejo's documented order and the first one that holds a markdown template is the
+    /// one read, so a folder the repository does not have is one `404` and the probe moves on. A folder that answers
+    /// but holds no markdown template is not the folder to read either — an empty folder, one holding only a
+    /// `config.yml`, and one holding only `.yml`/`.yaml` issue forms are each skipped, because a form needs a YAML
+    /// interpreter Orbyn does not carry and a form is not a body; otherwise a `config.yml` beside the `.github`
+    /// templates a migrated repository kept would hide them. Anything but a listing at a folder's path is no folder:
+    /// a file named `ISSUE_TEMPLATE` holds no templates.
+    async fn template_files(&self, owner: &str, repo: &str) -> Result<Vec<(String, String)>> {
         for folder in TEMPLATE_FOLDERS {
             let path = format!(
                 "/api/v1/repos/{owner}/{repo}/contents/{}",
                 escaped_path(folder)
             );
-            match self.fetch(&path, &[], "templates").await {
-                Ok(listed) => {
-                    if let Value::Array(entries) = parse(&listed.body)? {
-                        return Ok(Some(entries));
-                    }
-                }
-                Err(CoreError::NotFound(_)) => {}
+            let listed = match self.fetch(&path, &[], "templates").await {
+                Ok(listed) => listed,
+                Err(CoreError::NotFound(_)) => continue,
                 Err(error) => return Err(error),
+            };
+            let Value::Array(entries) = parse(&listed.body)? else {
+                continue;
+            };
+            // Only a `.md` file is a template this reader can carry: a folder, a submodule, `config.yml` and an issue
+            // form (`.yml`/`.yaml`) are not read at all. The 50 places are for templates, so a form, the config or a
+            // folder above a markdown file may not take one of them; one read per markdown file keeps the read count
+            // bounded.
+            let files: Vec<(String, String)> = entries
+                .iter()
+                .filter_map(|entry| {
+                    let name = entry.get("name").and_then(Value::as_str)?;
+                    let path = entry.get("path").and_then(Value::as_str)?;
+                    let file = entry.get("type").and_then(Value::as_str) == Some("file");
+                    (file && template_file(name) && !path.is_empty())
+                        .then(|| (name.to_owned(), path.to_owned()))
+                })
+                .collect();
+            if !files.is_empty() {
+                return Ok(files);
             }
         }
-        Ok(None)
+        Ok(Vec::new())
     }
 
     /// The ids of these label names in the repository: Forgejo writes labels by id, so a name the repository does
@@ -976,38 +1002,30 @@ impl IssueSource for Forgejo {
     }
 
     /// The repository's own issue templates (docs/issues.md, "As built (#1548)"): Forgejo has no template endpoint,
-    /// so the read is the contents API's listing of its template folder and one body per markdown file. A `.yml` or
-    /// `.yaml` issue form is skipped, because its shape needs a YAML reader Orbyn does not carry and a form is not a
-    /// body; a repository whose only templates are forms therefore answers none. A repository with no such folder
-    /// answers none too, never an error.
+    /// so the read is the contents API's listing of the first template folder that holds a markdown template and one
+    /// body per markdown file. A `.yml` or `.yaml` issue form is skipped, because its shape needs a YAML reader Orbyn
+    /// does not carry and a form is not a body; a repository whose only templates are forms therefore answers none. A
+    /// repository with no such folder answers none too, never an error.
     async fn templates(&self, scope: &str) -> Result<Vec<IssueTemplate>> {
         let (owner, repo) = repository(scope)?;
-        let Some(entries) = self.template_listing(&owner, &repo).await? else {
-            return Ok(Vec::new());
-        };
-        // Only a `.md` file is a template this reader can carry: a folder, a submodule, `config.yml` and an issue
-        // form (`.yml`/`.yaml`) are not read at all. The 50 places are for templates, so a form, the config or a
-        // folder above a markdown file may not take one of them; one read per markdown file keeps the read count
-        // bounded.
-        let readable = entries.iter().filter_map(|entry| {
-            let name = entry.get("name").and_then(Value::as_str)?;
-            let path = entry.get("path").and_then(Value::as_str)?;
-            let file = entry.get("type").and_then(Value::as_str) == Some("file");
-            (file && template_file(name) && !path.is_empty()).then_some((name, path))
-        });
         let mut templates = Vec::new();
-        for (name, path) in readable.take(MAX_TEMPLATES) {
+        for (name, path) in self
+            .template_files(&owner, &repo)
+            .await?
+            .into_iter()
+            .take(MAX_TEMPLATES)
+        {
             let file = self
                 .fetch(
                     &format!(
                         "/api/v1/repos/{owner}/{repo}/contents/{}",
-                        escaped_path(path)
+                        escaped_path(&path)
                     ),
                     &[],
                     "template",
                 )
                 .await?;
-            if let Some(template) = read_template(name, &parse(&file.body)?) {
+            if let Some(template) = read_template(&name, &parse(&file.body)?) {
                 templates.push(template);
             }
         }
