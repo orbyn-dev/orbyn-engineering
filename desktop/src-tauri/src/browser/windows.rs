@@ -5,8 +5,8 @@
 //! the exit is raised only while an environment exists, and the folder's files are only free once it
 //! has been raised. The answer leaves before that teardown starts, so a finished image is never
 //! turned into the timeout by its own cleanup. A job that has to answer before that - the answer is
-//! the job's limit's, and window creation can outlast it - leaves the folder to the sweep every later
-//! job and every later exit makes.
+//! the job's limit's, and window creation can outlast it - leaves the folder to the sweeps later
+//! jobs and still-registered exit callbacks make; an exit nothing is registered for sweeps nothing.
 //!
 //! The window opens on a document of its own and the page's address is requested only once the
 //! navigation guards exist, so neither the page nor a child frame it creates can load before it is
@@ -265,7 +265,7 @@ fn start(
 
     // The folder belongs to a browser process of its own, and only its exit frees the files in it.
     // The registration is not fatal: a job that cannot hear the exit still answers, and its folder
-    // is then left to the sweep every later job and every later exit makes.
+    // is then left to the sweeps later jobs and still-registered exit callbacks make.
     let _ = watch_exit(webview, job, closed, process);
 
     // A child frame is a navigation too. A frame navigation raises this event and never the page's
@@ -278,7 +278,10 @@ fn start(
             return Ok(());
         }
         let _ = leaving.send(Event::Left);
-        // The refusal ends the job, so nothing else this page asked for is fetched either.
+        // The refusal ends the job: this navigation is cancelled, and with `Stop()` the load this
+        // window is showing is stopped. That is all this handler does. A request WebView2 already
+        // sent is not recalled by either call, and a request that is not a navigation never reaches
+        // this handler at all.
         unsafe {
             let _ = args.SetCancel(true);
             let _ = stoppable.Stop();
@@ -696,8 +699,9 @@ impl Drop for Window {
 }
 
 /// Profile folders a job had to leave behind: the runtime still had their files open when the job
-/// ended. An entry leaves this list only after its folder is gone, and every browser-process exit and
-/// every new job tries again, so the folder is removed as soon as the runtime releases it.
+/// ended. An entry leaves this list only after its folder is gone, and every new job and every
+/// browser-process exit whose callback is still registered tries again - a retry, never a promise:
+/// a removal can still fail, and an exit nothing is registered for is not observed at all.
 static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The list of folders still waiting, copied out for a pass.

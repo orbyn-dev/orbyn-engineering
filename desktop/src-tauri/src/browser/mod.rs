@@ -163,10 +163,11 @@ fn time_left(deadline: Instant) -> Option<Duration> {
 /// then the folder is held by the runtime process, and `Folder::drop` has not even run to put it on
 /// the list. From that point it is attempted again
 /// rather than promised: the folder `Folder::drop` cannot remove is remembered on `PENDING`, and
-/// every later job and every later browser-process exit tries again, so a removal can stay pending
-/// past the answer and an attempt can still fail. A creation call that never returns at all is the
-/// one case neither the answer's guard nor a later attempt can reach; the window and the folder then
-/// go when the process does (stated in the pull request, not worked around).
+/// every later job and every browser-process exit whose callback is still registered tries again, so
+/// a removal can stay pending past the answer and an attempt can still fail; an exit whose callback
+/// has been removed is not observed and starts no sweep. A creation call that never returns at all
+/// is the one case neither the answer's guard nor a later attempt can reach; the window and the
+/// folder then go when the process does (stated in the pull request, not worked around).
 fn capture_within(
     app: &AppHandle,
     url: &Url,
@@ -189,7 +190,7 @@ fn capture_within(
         return Err(TIMEOUT.to_owned());
     };
     match answered.recv_timeout(left) {
-        Ok(answer) => answer,
+        Ok(answer) => captured_in_time(answer, deadline, &ended),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             ended.store(true, Ordering::SeqCst);
             Err(TIMEOUT.to_owned())
@@ -200,6 +201,26 @@ fn capture_within(
             Err("The page's window closed before it answered.".to_owned())
         }
     }
+}
+
+/// The answer the job reports for a capture that has already answered: the capture's own, unless the
+/// limit passed before the job read it.
+///
+/// The receive can still find a message a capture queued after the deadline - `recv_timeout` looks
+/// for a queued message before it notices its wait ran out - so the wait alone does not bound what is
+/// reported. A capture read past the deadline is the limit's answer, not the job's success, and the
+/// capture is told to stop exactly as the timeout path tells it. A failure is kept as the capture
+/// wrote it: it claims no success, and the reason it names is still worth reading.
+fn captured_in_time(
+    answer: Result<Captured, String>,
+    deadline: Instant,
+    ended: &AtomicBool,
+) -> Result<Captured, String> {
+    if answer.is_ok() && time_left(deadline).is_none() {
+        ended.store(true, Ordering::SeqCst);
+        return Err(TIMEOUT.to_owned());
+    }
+    answer
 }
 
 /// The socket timeout for a wait of `left`: never zero, which the socket reads as "no timeout at
@@ -731,6 +752,52 @@ mod tests {
             Err(TIMEOUT.to_owned())
         );
         let _ = send_status.send(());
+    }
+
+    #[test]
+    fn a_capture_read_after_the_limit_is_never_reported_as_a_success() {
+        // The whole capture is a native webview, so the decision the job makes about its answer is
+        // fixed here: the receive can return a message a capture queued after the deadline, and a
+        // report read then must not be the job's success.
+        let captured = || Captured {
+            status: 200,
+            png: b"\x89PNG\r\n\x1a\nx".to_vec(),
+        };
+        // Time left when the answer arrived: the capture's own answer, as it always was.
+        let ended = AtomicBool::new(false);
+        assert_eq!(
+            captured_in_time(
+                Ok(captured()),
+                Instant::now() + Duration::from_secs(1),
+                &ended
+            ),
+            Ok(captured())
+        );
+        assert!(!ended.load(Ordering::SeqCst));
+        // The limit passed before the answer was read: the job reports its own limit instead, and
+        // leaves the state the timeout path leaves so the abandoned capture starts no more work.
+        let ended = AtomicBool::new(false);
+        assert_eq!(
+            captured_in_time(
+                Ok(captured()),
+                Instant::now() - Duration::from_millis(1),
+                &ended
+            ),
+            Err(TIMEOUT.to_owned())
+        );
+        assert!(ended.load(Ordering::SeqCst));
+        // A failure claims no success, so it keeps its own words whenever it was read.
+        let left = "The page tried to leave this machine.";
+        let ended = AtomicBool::new(false);
+        assert_eq!(
+            captured_in_time(
+                Err(left.to_owned()),
+                Instant::now() - Duration::from_millis(1),
+                &ended
+            ),
+            Err(left.to_owned())
+        );
+        assert!(!ended.load(Ordering::SeqCst));
     }
 
     #[test]
