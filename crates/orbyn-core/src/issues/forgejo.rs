@@ -52,7 +52,8 @@ const MAX_LABEL_PAGES: u32 = 5;
 const MAX_REACTION_PAGES: u32 = 2;
 /// The folders a repository keeps its issue templates in, in the order Forgejo itself looks: the new `.forgejo`
 /// custom folder first and then the older `.gitea` one, each under either spelling of the folder name it documents
-/// (docs/issues.md, "As built (#1548)"). The first one whose listing answers is the one read.
+/// (docs/issues.md, "As built (#1548)"). The first one that exists, which is the first whose listing answers, is the
+/// one read: the list and the per-id read both resolve the folder here, so they answer the same folder.
 const TEMPLATE_FOLDERS: [&str; 4] = [
     ".forgejo/ISSUE_TEMPLATE",
     ".forgejo/issue_template",
@@ -262,25 +263,43 @@ impl Forgejo {
         }
     }
 
-    /// The folder one repository keeps its issue templates in, as its contents listing has it, or `None` when it has
-    /// no such folder (docs/issues.md, "As built (#1548)"). The folders are probed in Forgejo's own order and the
-    /// first one whose listing answers is the one read, so a folder the repository does not have is one `404` and the
-    /// probe moves on. Anything but a listing at a folder's path is no folder: a file named `ISSUE_TEMPLATE` holds no
-    /// templates.
-    async fn template_listing(&self, owner: &str, repo: &str) -> Result<Option<Vec<Value>>> {
+    /// One folder's contents listing, or `None` when the repository has no such folder (docs/issues.md, "As built
+    /// (#1548)"). A `404` for a folder the repository does not have is no folder, and neither is anything else at
+    /// that path: a file named `ISSUE_TEMPLATE` holds no templates. Any other refusal is the read's own.
+    async fn folder_listing(
+        &self,
+        owner: &str,
+        repo: &str,
+        folder: &str,
+    ) -> Result<Option<Vec<Value>>> {
+        let path = format!(
+            "/api/v1/repos/{owner}/{repo}/contents/{}",
+            escaped_path(folder)
+        );
+        match self.fetch(&path, &[], "templates").await {
+            Ok(listed) => Ok(match parse(&listed.body)? {
+                Value::Array(entries) => Some(entries),
+                _ => None,
+            }),
+            Err(CoreError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The one folder a repository's issue templates are read from, with its listing: the first of
+    /// [`TEMPLATE_FOLDERS`] that exists, which is the first whose listing answers, in Forgejo's own order
+    /// (docs/issues.md, "As built (#1548)").
+    ///
+    /// Both reads of these templates resolve the folder here, so they can only answer the same folder: the list
+    /// offers the markdown files this folder holds, and the per-id read answers no id it does not hold.
+    async fn template_folder(
+        &self,
+        owner: &str,
+        repo: &str,
+    ) -> Result<Option<(&'static str, Vec<Value>)>> {
         for folder in TEMPLATE_FOLDERS {
-            let path = format!(
-                "/api/v1/repos/{owner}/{repo}/contents/{}",
-                escaped_path(folder)
-            );
-            match self.fetch(&path, &[], "templates").await {
-                Ok(listed) => {
-                    if let Value::Array(entries) = parse(&listed.body)? {
-                        return Ok(Some(entries));
-                    }
-                }
-                Err(CoreError::NotFound(_)) => {}
-                Err(error) => return Err(error),
+            if let Some(entries) = self.folder_listing(owner, repo, folder).await? {
+                return Ok(Some((folder, entries)));
             }
         }
         Ok(None)
@@ -982,26 +1001,28 @@ impl IssueSource for Forgejo {
     /// answers none too, never an error.
     async fn templates(&self, scope: &str) -> Result<Vec<IssueTemplate>> {
         let (owner, repo) = repository(scope)?;
-        let Some(entries) = self.template_listing(&owner, &repo).await? else {
+        let Some((folder, entries)) = self.template_folder(&owner, &repo).await? else {
             return Ok(Vec::new());
         };
         // Only a `.md` file is a template this reader can carry: a folder, a submodule, `config.yml` and an issue
         // form (`.yml`/`.yaml`) are not read at all. The 50 places are for templates, so a form, the config or a
         // folder above a markdown file may not take one of them; one read per markdown file keeps the read count
         // bounded.
+        //
+        // A template's path is its file name in the one folder resolved above, which is the path the per-id read
+        // builds from the same name: the list and a create cannot be reading different files.
         let readable = entries.iter().filter_map(|entry| {
             let name = entry.get("name").and_then(Value::as_str)?;
-            let path = entry.get("path").and_then(Value::as_str)?;
             let file = entry.get("type").and_then(Value::as_str) == Some("file");
-            (file && template_file(name) && !path.is_empty()).then_some((name, path))
+            (file && template_file(name)).then_some(name)
         });
         let mut templates = Vec::new();
-        for (name, path) in readable.take(MAX_TEMPLATES) {
+        for name in readable.take(MAX_TEMPLATES) {
             let file = self
                 .fetch(
                     &format!(
                         "/api/v1/repos/{owner}/{repo}/contents/{}",
-                        escaped_path(path)
+                        escaped_path(&format!("{folder}/{name}"))
                     ),
                     &[],
                     "template",
@@ -1014,10 +1035,16 @@ impl IssueSource for Forgejo {
         Ok(templates)
     }
 
-    /// One template of this repository by id, read as cheaply as the read allows: the one file the id names, without
-    /// listing the folder its siblings are in and without reading their bodies (docs/issues.md, "As built (#1548)").
-    /// Only a `.md` file is a template, so any other id is no template before a request is sent, and an id no template
-    /// folder holds is `None`; a failed read is not `None` and answers as the list does.
+    /// One template of this repository by id, read as cheaply as the read allows and from the folder `templates`
+    /// resolves (docs/issues.md, "As built (#1548)"). Only a `.md` file is a template, so any other id is no template
+    /// before a request is sent, and an id that folder does not hold is `None`; a failed read is not `None` and
+    /// answers as the list does.
+    ///
+    /// The folder is the first of [`TEMPLATE_FOLDERS`] that exists, so this walks the same order and stops at the
+    /// first folder that exists. A folder's own file answers both whether the folder exists and whether it holds the
+    /// id, which keeps a create to one read when the first folder holds it; only a file that does not answer makes
+    /// that folder's listing the test. A folder whose listing answers is the folder the list reads, and an id it does
+    /// not hold there is no template at all, never a file from a folder the list never offers.
     async fn template(&self, scope: &str, id: &str) -> Result<Option<IssueTemplate>> {
         let (owner, repo) = repository(scope)?;
         if id.is_empty() || id.contains('/') || !template_file(id) {
@@ -1028,12 +1055,14 @@ impl IssueSource for Forgejo {
                 "/api/v1/repos/{owner}/{repo}/contents/{}",
                 escaped_path(&format!("{folder}/{id}"))
             );
-            let file = match self.fetch(&path, &[], "template").await {
-                Ok(file) => file,
-                Err(CoreError::NotFound(_)) => continue,
+            match self.fetch(&path, &[], "template").await {
+                Ok(file) => return Ok(read_template(id, &parse(&file.body)?)),
+                Err(CoreError::NotFound(_)) => {}
                 Err(error) => return Err(error),
-            };
-            return Ok(read_template(id, &parse(&file.body)?));
+            }
+            if self.folder_listing(&owner, &repo, folder).await?.is_some() {
+                return Ok(None);
+            }
         }
         Ok(None)
     }

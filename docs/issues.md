@@ -817,12 +817,17 @@ Forgejo has no issue-template endpoint either, so `templates` for Forgejo is its
 `GET /api/v1/repos/{owner}/{repo}/contents/{folder}` lists a template folder and one
 `GET /api/v1/repos/{owner}/{repo}/contents/{path}` per markdown file answers its body. Forgejo looks for that folder
 in `.forgejo` first and then `.gitea`, under either spelling of `ISSUE_TEMPLATE`, so those paths are probed in that
-order and the first one whose listing answers is the one read. A `404` for a path the repository does not have is "no
+order and the first one that exists, which is the first whose listing answers, is the one read. Both reads resolve
+the folder that way, so they can only answer the same folder: a template's path is that folder's path and the file's
+own name, the list offers only the markdown files it holds, and a create naming an id it does not hold is an unknown
+template, never a file from a folder the list never offers. A `404` for a path the repository does not have is "no
 templates", never an error, and a repository with no such folder answers none. At most 50 templates, each body cut to
 16 KiB; one read is the listing of that first folder (four listings at most, when the repository has none) plus one
-body per markdown file. A templated create names one id, so it reads that one file instead: the named file is looked
-for in the same folder order (one read when the folder holds it, four at most when it does not), never a listing and
-never a body for its siblings.
+body per markdown file. A templated create names one id, so it reads that one file instead: the same folder order is
+walked, asking each folder for the named file first and for its listing only when the file is not there, which is one
+read when the first folder holds it, two when that folder exists without it (its listing is then the folder test, and
+the id is no template), and eight at most (a file read and a listing for each of the four folders) when the
+repository has no template folder at all.
 
 - **The front matter is read exactly as GitHub's is** (see above, and `issues/template.rs`, where one reader serves
   both): `name`, `about` and `labels` are read, one `key: value` line each, and the same non-YAML rules apply — a
