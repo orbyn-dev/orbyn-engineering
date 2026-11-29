@@ -7,14 +7,18 @@
 //! held to the loopback rule. Every navigation is judged by the same rule as the address itself,
 //! child frames included: WebView2 raises `FrameNavigationStarting` for a frame navigation, and the
 //! page's own `NavigationStarting` never sees one.
+//!
+//! A check reads one document into an image and writes nothing, so every download the page asks for
+//! is cancelled before the runtime takes it anywhere. The status and the image are of the one
+//! navigation: the image is kept only while the page still shows the navigation the status came
+//! from, so a page that moves on between its load and its capture answers with neither.
 
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Mutex;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use tauri::webview::DownloadEvent;
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS,
@@ -49,14 +53,27 @@ const START: &str = "about:blank";
 /// What a job says when it was stopped because a navigation, or a frame's, left this machine.
 const LEFT: &str = "The page tried to leave this machine.";
 
+/// What a job says when the page navigated again after the load it reports and before its image:
+/// the image would show a document the status does not belong to.
+const MOVED: &str = "The page navigated again before its image could be taken.";
+
 /// What the page's window reports while the job runs.
 enum Event {
     /// The page's own document finished loading: a completed HTTP response, whatever it answered.
-    Loaded(u16),
+    /// The number is that navigation's own, so the image can be shown to be of the same document.
+    Loaded { status: u16, navigation: u64 },
     /// The page, or one of its child frames, tried to go somewhere that is not this machine.
     Left,
     /// The browser could not load the page: a navigation failure rather than a status.
     Failed(String),
+}
+
+/// Every download the page asks for is refused, so nothing a page does can write a file out of a
+/// check. The handler's answer is `false` to cancel: `DownloadEvent::Requested` is exactly what must
+/// not happen, so the download is cancelled before the runtime takes it anywhere. A `Finished` event
+/// can only follow a download that was allowed, and answers `true` because it cancels nothing.
+fn refuse_download(event: DownloadEvent<'_>) -> bool {
+    !matches!(event, DownloadEvent::Requested { .. })
 }
 
 /// Loads `url` in a hidden window and returns the status its document answered with the PNG of what
@@ -76,6 +93,9 @@ pub(super) fn capture(
     std::fs::create_dir_all(&profile)
         .map_err(|error| format!("The page's profile folder could not be made: {error}."))?;
     let (events, heard) = mpsc::channel::<Event>();
+    // The id of the page's own latest navigation: written by its guard on the window's thread and
+    // read by the capture on that same thread, so the image can be proved to be of that navigation.
+    let latest: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     // The window opens on its own document: the guards below must exist before the first request for
     // the page leaves, or a frame in the first document could start loading unchecked.
     let window = WebviewWindowBuilder::new(
@@ -95,6 +115,9 @@ pub(super) fn capture(
     // Nothing the page stored survives the job, and a second job never sees the first one's.
     .incognito(true)
     .data_directory(profile)
+    // A check reads one document into an image and writes nothing, so every download the page asks
+    // for is cancelled here, before any file exists to cancel.
+    .on_download(|_webview, event| refuse_download(event))
     .build()
     .map_err(|error| format!("The page's window could not be opened: {error}."))?;
     let _window = Window(window);
@@ -106,17 +129,18 @@ pub(super) fn capture(
     let started = events.clone();
     let process = exited.clone();
     let requested = url.clone();
+    let guarded = latest.clone();
     _window
         .0
         .with_webview(move |webview| {
-            if let Err(why) = start(&webview, &requested, started.clone(), process) {
+            if let Err(why) = start(&webview, &requested, started.clone(), process, guarded) {
                 let _ = started.send(Event::Failed(why));
             }
         })
         .map_err(|error| format!("The page's window could not be prepared: {error}."))?;
 
-    let status = match heard.recv_timeout(left) {
-        Ok(Event::Loaded(status)) => status,
+    let (status, navigation) = match heard.recv_timeout(left) {
+        Ok(Event::Loaded { status, navigation }) => (status, navigation),
         Ok(Event::Left) => return Err(LEFT.to_owned()),
         Ok(Event::Failed(why)) => return Err(why),
         Err(_) => return Err(TIMEOUT.to_owned()),
@@ -130,7 +154,7 @@ pub(super) fn capture(
     _window
         .0
         .with_webview(move |webview| {
-            if let Err(why) = take(&webview, viewport, images) {
+            if let Err(why) = take(&webview, viewport, navigation, latest, images) {
                 let _ = failed.send(Err(why));
             }
         })
@@ -147,6 +171,11 @@ pub(super) fn capture(
             request.viewport.1,
         ));
     }
+    // A frame, or the page, may have run into its guard while the image was being taken: a page that
+    // tried to leave this machine is refused for it, whatever the load and the image say.
+    if left_among(heard.try_iter()) {
+        return Err(LEFT.to_owned());
+    }
     Ok(Captured { status, png })
 }
 
@@ -156,6 +185,7 @@ fn start(
     url: &url::Url,
     events: mpsc::Sender<Event>,
     process: mpsc::Sender<()>,
+    latest: Arc<Mutex<Option<u64>>>,
 ) -> Result<(), String> {
     let core: ICoreWebView2 = unsafe { webview.controller().CoreWebView2() }
         .map_err(|error| format!("The page's browser is not ready: {error}."))?;
@@ -196,10 +226,10 @@ fn start(
     unsafe { core.add_FrameNavigationStarting(&frames, std::ptr::null_mut()) }
         .map_err(|error| format!("The page's frames could not be guarded: {error}."))?;
 
-    // The page's own document: the same rule, and the number of the navigation to wait for.
+    // The page's own document: the same rule, and the number of the navigation it is loading. That
+    // number is kept for the capture, which reports a status and an image only for one navigation.
     let leaving = events.clone();
-    let target = Rc::new(Cell::new(None));
-    let watched = target.clone();
+    let recording = latest.clone();
     let page = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
         let uri = navigation_uri(&args);
@@ -212,7 +242,7 @@ fn start(
         if uri != START {
             let mut id = 0u64;
             if unsafe { args.NavigationId(&mut id) }.is_ok() {
-                watched.set(Some(id));
+                *lock_page(&recording) = Some(id);
             }
         }
         Ok(())
@@ -221,18 +251,21 @@ fn start(
         .map_err(|error| format!("The page's navigation could not be guarded: {error}."))?;
 
     let answer = events.clone();
-    let watched = target;
+    let watched = latest;
     let completed = NavigationCompletedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
         let mut id = 0u64;
         let _ = unsafe { args.NavigationId(&mut id) };
-        if watched.get() != Some(id) {
+        if *lock_page(&watched) != Some(id) {
             // The window's own blank document, not the page.
             return Ok(());
         }
         match loaded(&args) {
             Ok(status) => {
-                let _ = answer.send(Event::Loaded(status));
+                let _ = answer.send(Event::Loaded {
+                    status,
+                    navigation: id,
+                });
             }
             Err(why) => {
                 let _ = answer.send(Event::Failed(why));
@@ -269,6 +302,29 @@ fn navigation_allowed(uri: &str) -> bool {
         || url::Url::parse(uri)
             .map(|url| is_loopback(&url))
             .unwrap_or(false)
+}
+
+/// The page's latest navigation id, however a poisoned lock is met: it holds one number, so a panic
+/// elsewhere cannot leave it half-written and there is nothing to distrust.
+fn lock_page(latest: &Mutex<Option<u64>>) -> std::sync::MutexGuard<'_, Option<u64>> {
+    latest
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// True while the page still shows the navigation whose load the job reported: the image the runtime
+/// takes is of that navigation, and the status reported with it describes that same document. A page
+/// that started another navigation of its own has left it, so the two would describe different
+/// documents and the job has neither.
+fn still_the_same_document(reported: u64, latest: Option<u64>) -> bool {
+    latest == Some(reported)
+}
+
+/// The refusal waiting for the job after its image: any `Left` the page reported while the image was
+/// being taken. A load or a failure reported in that window changes nothing - the job already has a
+/// status and an image for those - and only leaving this machine turns the answer into a refusal.
+fn left_among(events: impl IntoIterator<Item = Event>) -> bool {
+    events.into_iter().any(|event| matches!(event, Event::Left))
 }
 
 /// What one completed navigation means for the job. An HTTP response is a completed load with that
@@ -312,13 +368,21 @@ fn loaded(args: &ICoreWebView2NavigationCompletedEventArgs) -> Result<u16, Strin
     completion(response, error)
 }
 
-/// Starts one capture. The runtime answers on the thread it is called on, so this returns at once
-/// and the image arrives through `answer`.
+/// Starts one capture of the navigation whose status the job reports. The runtime answers on the
+/// thread it is called on, so this returns at once and the image arrives through `answer`. The image
+/// is only ever of that navigation: the page may not have moved on since its load, and may not move
+/// on while the image is rasterised.
 fn take(
     webview: &tauri::webview::PlatformWebview,
     viewport: (u32, u32),
+    navigation: u64,
+    page: Arc<Mutex<Option<u64>>>,
     answer: mpsc::Sender<Result<Vec<u8>, String>>,
 ) -> Result<(), String> {
+    // The status is of the navigation that loaded; an image of any other document would contradict it.
+    if !still_the_same_document(navigation, *lock_page(&page)) {
+        return Err(MOVED.to_owned());
+    }
     let controller = webview.controller();
     // The page's own area, in device pixels, set here rather than derived from the window: the
     // window carries a frame and the app's menu bar, and neither belongs to the page. One image
@@ -342,9 +406,13 @@ fn take(
         .ok_or_else(|| "The page's image had nowhere to go.".to_owned())?;
     let read_back = stream.clone();
     let handler = CapturePreviewCompletedHandler::create(Box::new(move |outcome| {
+        // The page may have navigated while the surface was being rasterised: the image is then of
+        // another document than the status, and the job answers with neither.
+        let same_document = still_the_same_document(navigation, *lock_page(&page));
         let png = match outcome {
-            Ok(()) => unsafe { stream_bytes(&read_back) }
+            Ok(()) if same_document => unsafe { stream_bytes(&read_back) }
                 .ok_or_else(|| "The page's image could not be read.".to_owned()),
+            Ok(()) => Err(MOVED.to_owned()),
             Err(error) => Err(format!("The page's image could not be taken: {error}.")),
         };
         let _ = answer.send(png);
@@ -502,6 +570,62 @@ mod tests {
         assert!(!navigation_allowed("javascript:alert(1)"));
         assert!(!navigation_allowed("data:text/html,<iframe>"));
         assert!(!navigation_allowed(""));
+    }
+
+    #[test]
+    fn every_download_a_page_asks_for_is_cancelled_before_it_is_written() {
+        // The handler's answer is the runtime's decision, and `false` on a request is its cancel.
+        let mut destination = PathBuf::from("C:\\temp\\page-check-download.bin");
+        let requested = DownloadEvent::Requested {
+            url: url::Url::parse("http://127.0.0.1:5173/report.csv").unwrap(),
+            destination: &mut destination,
+        };
+        assert!(
+            !refuse_download(requested),
+            "a requested download is cancelled"
+        );
+        // Only a download that was allowed can finish, and none is, so that event cancels nothing.
+        let finished = DownloadEvent::Finished {
+            url: url::Url::parse("http://127.0.0.1:5173/report.csv").unwrap(),
+            path: Some(PathBuf::from("C:\\temp\\page-check-download.bin")),
+            success: false,
+        };
+        assert!(refuse_download(finished));
+        assert_eq!(
+            destination,
+            PathBuf::from("C:\\temp\\page-check-download.bin")
+        );
+    }
+
+    #[test]
+    fn an_image_is_only_kept_for_the_navigation_whose_status_is_reported() {
+        // The page still shows the navigation that loaded: the status and the image are of it.
+        assert!(still_the_same_document(7, Some(7)));
+        // The page started another navigation of its own after that load, so an image taken now is
+        // of another document than the status: the job reports neither.
+        assert!(!still_the_same_document(7, Some(8)));
+        assert!(!still_the_same_document(7, None));
+    }
+
+    #[test]
+    fn a_page_that_leaves_while_its_image_is_taken_is_refused() {
+        let loaded = || Event::Loaded {
+            status: 404,
+            navigation: 4,
+        };
+        // Nothing pending: the load and the image of it answer the job.
+        assert!(!left_among(Vec::<Event>::new()));
+        assert!(!left_among([loaded()]));
+        // A load or a failure reported after the image changes nothing the job already has.
+        assert!(!left_among([
+            loaded(),
+            Event::Failed("The page could not be loaded: it took too long.".to_owned()),
+        ]));
+        // A frame, or the page, that left this machine while the image was taken is the refusal, and
+        // it is found wherever it sits among the events already queued.
+        assert!(left_among([Event::Left]));
+        assert!(left_among([loaded(), Event::Left]));
+        assert!(left_among([Event::Left, loaded()]));
     }
 
     #[test]
