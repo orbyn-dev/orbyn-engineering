@@ -208,7 +208,10 @@ impl CoreProcess {
             .stderr(stderr)
             .env("NO_COLOR", "1");
         // The service starts its engine host from this path. With none, it keeps the Rust drivers.
-        if let Some(host) = sidecar_path()?.parent().and_then(crate::engine_host::beside) {
+        if let Some(host) = sidecar_path()?
+            .parent()
+            .and_then(crate::engine_host::beside)
+        {
             command.env(crate::engine_host::ENV, host);
         }
         #[cfg(windows)]
