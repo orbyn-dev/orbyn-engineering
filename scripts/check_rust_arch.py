@@ -51,6 +51,10 @@ SPAWN_EXCEPTIONS = {
         1,
         "a best-effort `git worktree remove` in Drop; the crew module is owned by the crew work and routes it next",
     ),
+    "crates/orbyn-core/src/host/child_env.rs": (
+        1,
+        "the login-shell PATH probe starts from a cleared environment so the service's tokens and ORBYN_* settings never reach a person's rc files; every routed helper widens PATH through this same probe, so routing it would recurse",
+    ),
     "crates/orbynd/src/bin/orbyn_fake_engine/": (
         2,
         "the fake engine binary used by tests: it starts fixtures and is never shipped",
