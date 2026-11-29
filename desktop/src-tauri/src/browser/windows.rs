@@ -1,51 +1,90 @@
 //! Windows: one hidden WebView2 window per job, captured with the runtime's own `CapturePreview`.
 //! The job gets a profile folder of its own and a rasterisation scale of one, so the image is
 //! exactly the viewport the check named; window and folder are both gone when the job ends.
+//!
+//! The window opens on a document of its own and the page's address is requested only once the
+//! navigation guards exist, so neither the page nor a child frame it creates can load before it is
+//! held to the loopback rule. Every navigation is judged by the same rule as the address itself,
+//! child frames included: WebView2 raises `FrameNavigationStarting` for a frame navigation, and the
+//! page's own `NavigationStarting` never sees one.
 
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Mutex;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
-use webview2_com::CapturePreviewCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, ICoreWebView2, ICoreWebView2Controller3,
+    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
+    COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, ICoreWebView2, ICoreWebView2Controller3,
+    ICoreWebView2Environment5, ICoreWebView2NavigationCompletedEventArgs,
+    ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2NavigationStartingEventArgs,
+};
+use webview2_com::{
+    BrowserProcessExitedEventHandler, CapturePreviewCompletedHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
 };
 use windows::Win32::Foundation::RECT;
-use windows::Win32::System::Com::{IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
+use windows::Win32::System::Com::{
+    CoTaskMemFree, IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
+};
 use windows::Win32::UI::Shell::SHCreateMemStream;
-use windows::core::Interface as _;
+use windows::core::{HSTRING, Interface as _, PWSTR};
 
 use super::{
-    MAX_PNG_BYTES, Request, TIMEOUT, checked_png, is_loopback, png_size, profile_dir, time_left,
-    window_label,
+    Captured, MAX_PNG_BYTES, Request, TIMEOUT, checked_png, is_loopback, png_size, profile_dir,
+    time_left, window_label,
 };
 
-/// What the page's window reports while it loads.
+/// The document the job's window opens on: no host, no network, and the only navigation that is not
+/// the page's own.
+const START: &str = "about:blank";
+
+/// What a job says when it was stopped because a navigation, or a frame's, left this machine.
+const LEFT: &str = "The page tried to leave this machine.";
+
+/// What the page's window reports while the job runs.
 enum Event {
-    /// The page's own document finished loading.
-    Loaded,
-    /// The page tried to go somewhere that is not this machine.
+    /// The page's own document finished loading: a completed HTTP response, whatever it answered.
+    Loaded(u16),
+    /// The page, or one of its child frames, tried to go somewhere that is not this machine.
     Left,
+    /// The browser could not load the page: a navigation failure rather than a status.
+    Failed(String),
 }
 
-/// Loads `url` in a hidden window and returns the PNG of what it shows.
+/// Loads `url` in a hidden window and returns the status its document answered with the PNG of what
+/// it shows.
 pub(super) fn capture(
     app: &AppHandle,
     url: &url::Url,
     request: &Request,
     deadline: Instant,
-) -> Result<Vec<u8>, String> {
+) -> Result<Captured, String> {
     let profile = profile_dir(&request.request_id);
+    // A folder an earlier job could not remove yet may be free by now.
+    sweep_pending();
+    let (exited, browser_gone) = mpsc::channel::<()>();
     // Declared before the window, so the window goes first and the folder can then be removed.
-    let _folder = Folder(profile.clone());
+    let _folder = Folder::new(profile.clone(), browser_gone, deadline);
     std::fs::create_dir_all(&profile)
         .map_err(|error| format!("The page's profile folder could not be made: {error}."))?;
     let (events, heard) = mpsc::channel::<Event>();
-    let (leaving, navigated) = (events.clone(), events);
+    // The window opens on its own document: the guards below must exist before the first request for
+    // the page leaves, or a frame in the first document could start loading unchecked.
     let window = WebviewWindowBuilder::new(
         app,
         window_label(&request.request_id),
-        WebviewUrl::External(url.clone()),
+        WebviewUrl::External(
+            url::Url::parse(START)
+                .map_err(|error| format!("The page's window failed: {error}."))?,
+        ),
     )
     .title("Page check")
     .inner_size(f64::from(request.viewport.0), f64::from(request.viewport.1))
@@ -56,31 +95,32 @@ pub(super) fn capture(
     // Nothing the page stored survives the job, and a second job never sees the first one's.
     .incognito(true)
     .data_directory(profile)
-    .on_navigation(move |url| {
-        let inside = is_loopback(url);
-        if !inside {
-            let _ = leaving.send(Event::Left);
-        }
-        inside
-    })
-    .on_page_load(move |_window, payload| {
-        if payload.event() == tauri::webview::PageLoadEvent::Finished {
-            let _ = navigated.send(Event::Loaded);
-        }
-    })
     .build()
     .map_err(|error| format!("The page's window could not be opened: {error}."))?;
     let _window = Window(window);
 
-    // The hard limit: whichever comes first ends the job, and the window is destroyed with it.
     let Some(left) = time_left(deadline) else {
         return Err(TIMEOUT.to_owned());
     };
-    match heard.recv_timeout(left) {
-        Ok(Event::Loaded) => {}
-        Ok(Event::Left) => return Err("The page tried to leave this machine.".to_owned()),
+    // The guards and the page's address both go to the thread that owns the window, in that order.
+    let started = events.clone();
+    let process = exited.clone();
+    let requested = url.clone();
+    _window
+        .0
+        .with_webview(move |webview| {
+            if let Err(why) = start(&webview, &requested, started.clone(), process) {
+                let _ = started.send(Event::Failed(why));
+            }
+        })
+        .map_err(|error| format!("The page's window could not be prepared: {error}."))?;
+
+    let status = match heard.recv_timeout(left) {
+        Ok(Event::Loaded(status)) => status,
+        Ok(Event::Left) => return Err(LEFT.to_owned()),
+        Ok(Event::Failed(why)) => return Err(why),
         Err(_) => return Err(TIMEOUT.to_owned()),
-    }
+    };
     let Some(left) = time_left(deadline) else {
         return Err(TIMEOUT.to_owned());
     };
@@ -107,7 +147,169 @@ pub(super) fn capture(
             request.viewport.1,
         ));
     }
-    Ok(png)
+    Ok(Captured { status, png })
+}
+
+/// Puts the guards in place on the window's own thread and only then asks for the page.
+fn start(
+    webview: &tauri::webview::PlatformWebview,
+    url: &url::Url,
+    events: mpsc::Sender<Event>,
+    process: mpsc::Sender<()>,
+) -> Result<(), String> {
+    let core: ICoreWebView2 = unsafe { webview.controller().CoreWebView2() }
+        .map_err(|error| format!("The page's browser is not ready: {error}."))?;
+
+    // The folder belongs to a browser process of its own, and only its exit frees the files in it.
+    if let Ok(environment) = webview.environment().cast::<ICoreWebView2Environment5>() {
+        let exited = process.clone();
+        let _ = unsafe {
+            environment.add_BrowserProcessExited(
+                &BrowserProcessExitedEventHandler::create(Box::new(move |_environment, _args| {
+                    // Every folder this job or an earlier one could not remove is free now.
+                    sweep_pending();
+                    let _ = exited.send(());
+                    Ok(())
+                })),
+                std::ptr::null_mut(),
+            )
+        };
+    }
+
+    // A child frame is a navigation too. A frame navigation raises this event and never the page's
+    // own `NavigationStarting`, so the page's guard alone would leave every iframe unchecked.
+    let leaving = events.clone();
+    let stoppable = core.clone();
+    let frames = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args else { return Ok(()) };
+        if navigation_allowed(&navigation_uri(&args)) {
+            return Ok(());
+        }
+        let _ = leaving.send(Event::Left);
+        // The refusal ends the job, so nothing else this page asked for is fetched either.
+        unsafe {
+            let _ = args.SetCancel(true);
+            let _ = stoppable.Stop();
+        }
+        Ok(())
+    }));
+    unsafe { core.add_FrameNavigationStarting(&frames, std::ptr::null_mut()) }
+        .map_err(|error| format!("The page's frames could not be guarded: {error}."))?;
+
+    // The page's own document: the same rule, and the number of the navigation to wait for.
+    let leaving = events.clone();
+    let target = Rc::new(Cell::new(None));
+    let watched = target.clone();
+    let page = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args else { return Ok(()) };
+        let uri = navigation_uri(&args);
+        if !navigation_allowed(&uri) {
+            let _ = leaving.send(Event::Left);
+            let _ = unsafe { args.SetCancel(true) };
+            return Ok(());
+        }
+        // The window's own blank document is not the page's: only the page is timed.
+        if uri != START {
+            let mut id = 0u64;
+            if unsafe { args.NavigationId(&mut id) }.is_ok() {
+                watched.set(Some(id));
+            }
+        }
+        Ok(())
+    }));
+    unsafe { core.add_NavigationStarting(&page, std::ptr::null_mut()) }
+        .map_err(|error| format!("The page's navigation could not be guarded: {error}."))?;
+
+    let answer = events.clone();
+    let watched = target;
+    let completed = NavigationCompletedEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut id = 0u64;
+        let _ = unsafe { args.NavigationId(&mut id) };
+        if watched.get() != Some(id) {
+            // The window's own blank document, not the page.
+            return Ok(());
+        }
+        match loaded(&args) {
+            Ok(status) => {
+                let _ = answer.send(Event::Loaded(status));
+            }
+            Err(why) => {
+                let _ = answer.send(Event::Failed(why));
+            }
+        }
+        Ok(())
+    }));
+    unsafe { core.add_NavigationCompleted(&completed, std::ptr::null_mut()) }
+        .map_err(|error| format!("The page's load could not be watched: {error}."))?;
+
+    // Only now is the page's own address requested. Every navigation it starts from here on - its
+    // own and every frame's - passes a guard that already exists.
+    unsafe { core.Navigate(&HSTRING::from(url.as_str())) }
+        .map_err(|error| format!("The page's address could not be opened: {error}."))
+}
+
+/// The URI one navigation attempt names, freed whether or not it reads.
+fn navigation_uri(args: &ICoreWebView2NavigationStartingEventArgs) -> String {
+    let mut uri = PWSTR::null();
+    unsafe {
+        if args.Uri(&mut uri).is_err() {
+            return String::new();
+        }
+        let text = uri.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(uri.0.cast()));
+        text
+    }
+}
+
+/// The one navigation rule, for the page's own document and for every child frame alike: plain HTTP
+/// on this machine, and the job's own blank document, which names no host and can carry nothing.
+fn navigation_allowed(uri: &str) -> bool {
+    uri == START
+        || url::Url::parse(uri)
+            .map(|url| is_loopback(&url))
+            .unwrap_or(false)
+}
+
+/// What one completed navigation means for the job. An HTTP response is a completed load with that
+/// status - a 404 is a page the check reports with its image - and a navigation that produced no
+/// response at all is a failure. WebView2 reports a 4xx/5xx as `IsSuccess == false` although the
+/// document arrived, so the status, not `IsSuccess`, is what separates the two.
+fn completion(response: Option<i32>, error: COREWEBVIEW2_WEB_ERROR_STATUS) -> Result<u16, String> {
+    match response {
+        Some(code) if (100..600).contains(&code) => {
+            u16::try_from(code).map_err(|_| "The page's answer had no status.".to_owned())
+        }
+        _ => Err(failure(error)),
+    }
+}
+
+/// Why the browser could not load the page, in one plain sentence.
+fn failure(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> String {
+    let what = match status {
+        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => "nothing answered at that address",
+        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "the connection was closed",
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED => "the connection was stopped",
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "that name does not resolve",
+        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => "the server could not be reached",
+        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "it took too long",
+        _ => "the browser stopped the navigation",
+    };
+    format!("The page could not be loaded: {what}.")
+}
+
+/// What the browser said about one finished navigation of the page's own document.
+fn loaded(args: &ICoreWebView2NavigationCompletedEventArgs) -> Result<u16, String> {
+    let mut response = None;
+    if let Ok(args2) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+        let mut code = 0i32;
+        if unsafe { args2.HttpStatusCode(&mut code) }.is_ok() {
+            response = Some(code);
+        }
+    }
+    let mut error = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+    let _ = unsafe { args.WebErrorStatus(&mut error) };
+    completion(response, error)
 }
 
 /// Starts one capture. The runtime answers on the thread it is called on, so this returns at once
@@ -195,19 +397,200 @@ impl Drop for Window {
     }
 }
 
-/// The job's profile folder, removed however the job ends. The runtime may hold it open for a
-/// moment after its window is destroyed, so a locked folder is tried again briefly.
-struct Folder(std::path::PathBuf);
+/// Profile folders a job had to leave behind: the runtime still had their files open when the job
+/// ended. An entry leaves this list only after its folder is gone, and each browser-process exit and
+/// each new job tries again - so no `orbyn-page-check-*` folder outlives the process that made it.
+static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The list of folders still waiting, copied out for a pass.
+#[cfg(test)]
+fn pending_paths() -> Vec<PathBuf> {
+    lock().clone()
+}
+
+fn lock() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    PENDING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// True once the folder is gone: removed now, or never there to begin with.
+fn gone(path: &Path) -> bool {
+    std::fs::remove_dir_all(path).is_ok() || !path.exists()
+}
+
+/// One pass over `pending`: a folder that is gone leaves the list, one that cannot be removed yet is
+/// kept for the next pass, and nothing is forgotten before its deletion succeeded. Returns the
+/// folders still waiting.
+fn sweep(pending: &mut Vec<PathBuf>, mut remove: impl FnMut(&Path) -> bool) -> usize {
+    pending.retain(|path| !remove(path));
+    pending.len()
+}
+
+/// Keeps one folder for another attempt.
+fn remember(path: &Path) {
+    let mut pending = lock();
+    if !pending.iter().any(|held| held == path) {
+        pending.push(path.to_path_buf());
+    }
+}
+
+/// Tries every folder that is still waiting; failures stay for the next pass.
+fn sweep_pending() {
+    let mut pending = lock();
+    let _ = sweep(&mut pending, gone);
+}
+
+/// The job's profile folder, removed however the job ends. The runtime keeps the folder's files open
+/// for a moment after the window is destroyed, so a folder that is still held waits for the exit of
+/// the browser process that owned it before it is tried again.
+struct Folder {
+    path: PathBuf,
+    browser_gone: Option<mpsc::Receiver<()>>,
+    deadline: Instant,
+}
+
+impl Folder {
+    fn new(path: PathBuf, browser_gone: mpsc::Receiver<()>, deadline: Instant) -> Self {
+        Self {
+            path,
+            browser_gone: Some(browser_gone),
+            deadline,
+        }
+    }
+}
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        for attempt in 0..5 {
-            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
-                return;
-            }
-            if attempt < 4 {
-                std::thread::sleep(Duration::from_millis(100));
-            }
+        if gone(&self.path) {
+            return;
         }
+        // Still held: keep it on the list, and give the browser process the rest of the job's limit
+        // to exit before the job answers.
+        remember(&self.path);
+        let Some(gone_signal) = self.browser_gone.take() else {
+            return;
+        };
+        let Some(left) = time_left(self.deadline) else {
+            return;
+        };
+        if gone_signal.recv_timeout(left).is_ok() {
+            sweep_pending();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_frame_may_only_load_this_machine() {
+        // The frame guard asks the page guard's question, so an iframe may not reach a host the
+        // page's own address would have been refused for.
+        assert!(navigation_allowed("http://127.0.0.1:5173/frame.html"));
+        assert!(navigation_allowed("http://localhost:8080/frame"));
+        assert!(navigation_allowed("http://[::1]:9/frame"));
+        // The job's own blank document names no host.
+        assert!(navigation_allowed(START));
+        assert!(!navigation_allowed("https://example.com/frame"));
+        assert!(!navigation_allowed("http://127.0.0.1.example.com/frame"));
+        assert!(!navigation_allowed("http://10.0.0.1:80/frame"));
+        assert!(!navigation_allowed(
+            "file:///C:/Windows/System32/drivers/etc/hosts"
+        ));
+        assert!(!navigation_allowed("javascript:alert(1)"));
+        assert!(!navigation_allowed("data:text/html,<iframe>"));
+        assert!(!navigation_allowed(""));
+    }
+
+    #[test]
+    fn an_answered_page_is_a_load_and_a_failed_navigation_is_not() {
+        // A completed HTTP response is a load whatever it answered: the check reports a 404 with its
+        // image, so a 404 must not become a failure.
+        assert_eq!(
+            completion(Some(200), COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN),
+            Ok(200)
+        );
+        assert_eq!(
+            completion(Some(404), COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN),
+            Ok(404)
+        );
+        assert_eq!(
+            completion(Some(500), COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN),
+            Ok(500)
+        );
+        // Nothing answered: a navigation failure, never a status.
+        let failed = completion(None, COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT);
+        assert_eq!(
+            failed,
+            Err(failure(COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT))
+        );
+        assert_ne!(failed, Err("The page's answer had no status.".to_owned()));
+        // A response that carries no status at all is not a load either.
+        assert!(completion(Some(0), COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN).is_err());
+        assert!(completion(Some(-1), COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN).is_err());
+    }
+
+    #[test]
+    fn a_navigation_failure_says_what_happened() {
+        assert_ne!(
+            failure(COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT),
+            failure(COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT)
+        );
+        assert!(
+            failure(COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT).contains("could not be loaded")
+        );
+        assert_eq!(
+            failure(COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED),
+            "The page could not be loaded: that name does not resolve."
+        );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_deleted_yet_stays_for_another_attempt() {
+        let mut pending = vec![PathBuf::from("held"), PathBuf::from("free")];
+        // The first pass removes one folder and cannot remove the other: only the success is
+        // forgotten, so the held folder is tried again.
+        assert_eq!(sweep(&mut pending, |path| path == Path::new("free")), 1);
+        assert_eq!(pending, vec![PathBuf::from("held")]);
+        // A later pass - the browser process exit - finally removes it, and only then is it gone
+        // from the list.
+        assert_eq!(sweep(&mut pending, |_| true), 0);
+        assert!(pending.is_empty());
+        // A folder that is already gone never stays waiting.
+        let mut already_gone = vec![PathBuf::from("gone")];
+        assert_eq!(sweep(&mut already_gone, |_| true), 0);
+        assert!(already_gone.is_empty());
+    }
+
+    #[test]
+    fn a_folder_goes_and_leaves_the_list_only_once_it_is_deleted() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbyn-page-check-{}-pending-bookkeeping",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        remember(&dir);
+        // The same folder is remembered once, however often it is reported.
+        remember(&dir);
+        assert_eq!(
+            pending_paths().iter().filter(|held| *held == &dir).count(),
+            1
+        );
+        sweep_pending();
+        assert!(!dir.exists(), "the folder was removed");
+        assert!(!pending_paths().contains(&dir), "and only then forgotten");
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_is_already_deleted() {
+        let missing = std::env::temp_dir().join(format!(
+            "orbyn-page-check-{}-never-made",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&missing);
+        assert!(gone(&missing));
     }
 }
