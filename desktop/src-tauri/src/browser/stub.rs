@@ -6,13 +6,13 @@ use std::time::Instant;
 
 use tauri::AppHandle;
 
-use super::Request;
+use super::{Captured, Request};
 
 pub(super) fn capture(
     _app: &AppHandle,
     _url: &url::Url,
     _request: &Request,
     _deadline: Instant,
-) -> Result<Vec<u8>, String> {
+) -> Result<Captured, String> {
     Err("This build cannot load a page for a check.".to_owned())
 }

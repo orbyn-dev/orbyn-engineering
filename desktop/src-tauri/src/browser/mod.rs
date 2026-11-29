@@ -1,8 +1,9 @@
 //! The desktop app's side of Crew's page checks (issue #1912; `docs/crew.md`, "Page checks with a
 //! desktop browser"). The service owns no browser, so it asks the shell: this loads one loopback
-//! page in a hidden webview with a profile of its own, reads the status the page's own document
-//! answered and captures a PNG at the viewport. Nothing else crosses back — no handle, no cookie,
-//! no page content — and a failure is one plain sentence.
+//! page in a hidden webview with a profile of its own, reads the status that navigation was
+//! answered with — the status and the image come from the one navigation — and captures a PNG at
+//! the viewport. A job that asks for no image reads the document's status on its own. Nothing else
+//! crosses back — no handle, no cookie, no page content — and a failure is one plain sentence.
 //!
 //! The same crate runs on macOS, where this build has no capture path yet, so the platform part
 //! lives in `windows.rs` and `stub.rs`; the rules below are plain Rust and are tested on every OS.
@@ -24,6 +25,8 @@ pub const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
 const ANSWER: &str = "page_check_answer";
 /// What a job says when its wall clock ran out, whether or not the page was still loading.
 const TIMEOUT: &str = "The page ran out of time and was stopped.";
+/// The most response head one status read may hold, across every block it reads.
+const MAX_HEAD_BYTES: usize = 8192;
 
 /// One page job as the service asks for it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -75,6 +78,16 @@ impl Answer {
     }
 }
 
+/// What one capture gave back: the status the page's own navigation was answered with, and the
+/// image of that same navigation.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Captured {
+    /// The status the navigation was answered with; a `404` is an answer, not a failure.
+    pub status: u16,
+    /// The PNG, within the job's cap.
+    pub png: Vec<u8>,
+}
+
 /// Loads one page for the service and answers it. The work runs on a thread of its own: a webview
 /// hands its callbacks to the thread that owns it, so the caller never waits here.
 pub fn on_request(app: &AppHandle, request: Request) {
@@ -85,8 +98,9 @@ pub fn on_request(app: &AppHandle, request: Request) {
     });
 }
 
-/// One job, from the address to the answer: refuse anything that is not this machine, read the
-/// status the address answered, then load and capture the page if the image was asked for.
+/// One job, from the address to the answer: refuse anything that is not this machine, then read
+/// the answer from one navigation — the image's own when one was asked for, and a plain document
+/// read when only the status was.
 fn run(app: &AppHandle, request: &Request) -> Answer {
     let url = match Url::parse(&request.url) {
         Ok(url) => url,
@@ -99,19 +113,22 @@ fn run(app: &AppHandle, request: &Request) -> Answer {
         return Answer::Failed(TIMEOUT.to_owned());
     };
     let deadline = Instant::now() + left;
-    let status = match document_status(&url, deadline) {
-        Ok(status) => status,
-        Err(why) => return Answer::Failed(why),
-    };
-    let png = if request.screenshot {
-        match capture(app, &url, request, deadline) {
-            Ok(png) => Some(png),
-            Err(why) => return Answer::Failed(why),
-        }
-    } else {
-        None
-    };
-    Answer::Report { status, png }
+    // The status is the one the page's own navigation was answered with. When an image is asked
+    // for, that navigation is the capture's: a second load of the same address could answer with
+    // another status and describe a page that is not the one in the image.
+    if request.screenshot {
+        return match capture(app, &url, request, deadline) {
+            Ok(Captured { status, png }) => Answer::Report {
+                status,
+                png: Some(png),
+            },
+            Err(why) => Answer::Failed(why),
+        };
+    }
+    match document_status(&url, deadline) {
+        Ok(status) => Answer::Report { status, png: None },
+        Err(why) => Answer::Failed(why),
+    }
 }
 
 /// The moment this job's hard limit passes, counted from now.
@@ -139,9 +156,11 @@ pub fn is_loopback(url: &Url) -> bool {
     }
 }
 
-/// The status the page's own document answered: one plain GET to the same loopback URL, sent once,
-/// following no redirect, so the status read is the one that address gave. It runs inside the job's
-/// hard limit, so a page that never answers costs the job no more than the limit.
+/// The status the page's own document answered, for the job that asks for no image: one plain GET
+/// to the same loopback URL, sent once, following no redirect, so the status read is the one that
+/// address gave. A job that wants an image reads its status from its own capture's navigation
+/// instead, so the status always describes the page in the image. It runs inside the job's hard
+/// limit, so a page that never answers costs the job no more than the limit.
 fn document_status(url: &Url, deadline: Instant) -> Result<u16, String> {
     if time_left(deadline).is_none() {
         return Err(TIMEOUT.to_owned());
@@ -172,42 +191,76 @@ fn document_status(url: &Url, deadline: Instant) -> Result<u16, String> {
         .query()
         .map(|query| format!("?{query}"))
         .unwrap_or_default();
-    let host = url
-        .host_str()
-        .ok_or_else(|| "The page's address has no host.".to_owned())?;
-    let port = url
-        .port_or_known_default()
-        .ok_or_else(|| "The page's address has no port.".to_owned())?;
-    let authority = if matches!(url.host(), Some(url::Host::Ipv6(_))) {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    };
+    let authority = host_header(url).ok_or_else(|| "The page's address has no host.".to_owned())?;
     let request =
         format!("GET {path}{query} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
     stream
         .write_all(request.as_bytes())
         .map_err(|_| "The page did not answer.".to_owned())?;
-    // The head only: the body is the page the webview loads, and nobody reads it twice.
+    // The head only: the body is the page the webview loads, and nobody reads it twice. A server
+    // may send informational blocks before the final one, so read block by block; the job's limit
+    // and the size bound hold across every block.
     let mut head = Vec::with_capacity(512);
+    let mut block = 0;
     let mut byte = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") && head.len() < 8192 {
-        match stream.read(&mut byte) {
-            Ok(1) => head.push(byte[0]),
-            _ => break,
+    loop {
+        while !head[block..].ends_with(b"\r\n\r\n") {
+            if head.len() >= MAX_HEAD_BYTES {
+                return Err("The page's answer had no status.".to_owned());
+            }
+            // The limit is the job's own, not the socket's: no read may outlive it, and a peer
+            // that trickles one byte at a time cannot stretch the loop past it.
+            let left = time_left(deadline).ok_or_else(|| TIMEOUT.to_owned())?;
+            let _ = stream.set_read_timeout(Some(left));
+            match stream.read(&mut byte) {
+                Ok(1) => head.push(byte[0]),
+                _ => break,
+            }
         }
+        if !head[block..].ends_with(b"\r\n\r\n") {
+            // The peer stopped, or a read ran out with the job's limit: nothing final came.
+            return Err(if time_left(deadline).is_none() {
+                TIMEOUT.to_owned()
+            } else {
+                "The page's answer had no status.".to_owned()
+            });
+        }
+        let status = status_of(&head[block..])?;
+        if (100..200).contains(&status) {
+            // An informational block is not the answer: the final block follows it.
+            block = head.len();
+            continue;
+        }
+        return in_time(status, deadline);
     }
-    let text = String::from_utf8_lossy(&head);
+}
+
+/// The `Host` header for this address: the host exactly as the URL spells it — an IPv6 host comes
+/// back from `host_str()` already inside its brackets — then the port. A second bracket pair would
+/// name a different host to any server that checks the header.
+fn host_header(url: &Url) -> Option<String> {
+    let host = url.host_str()?;
+    let port = url.port_or_known_default()?;
+    Some(format!("{host}:{port}"))
+}
+
+/// The status one complete response block announces.
+fn status_of(block: &[u8]) -> Result<u16, String> {
+    let text = String::from_utf8_lossy(block);
     let line = text.lines().next().unwrap_or_default();
-    let status = line
-        .split_whitespace()
+    line.split_whitespace()
         .nth(1)
         .and_then(|code| code.parse::<u16>().ok())
-        .ok_or_else(|| "The page's answer had no status.".to_owned())?;
-    (100..600)
-        .contains(&status)
-        .then_some(status)
+        .filter(|status| (100..600).contains(status))
         .ok_or_else(|| "The page's answer had no status.".to_owned())
+}
+
+/// The status the job may report, or the limit once it has passed: an answer that arrives after
+/// the limit is no answer any more.
+fn in_time(status: u16, deadline: Instant) -> Result<u16, String> {
+    time_left(deadline)
+        .map(|_| status)
+        .ok_or_else(|| TIMEOUT.to_owned())
 }
 
 /// The request id cut to plain characters, so it can name a folder and a window and nothing else.
@@ -370,6 +423,23 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_page_still_carries_its_status_and_the_image_of_that_navigation() {
+        // A 404 is the page's answer, not a failure: the status travels with the image of the same
+        // navigation. Only a transport failure is reported as one, and it carries no status.
+        let answer = Answer::Report {
+            status: 404,
+            png: Some(b"\x89PNG\r\n\x1a\nx".to_vec()),
+        };
+        let line = answer.line("a4");
+        assert_eq!(line["status"], 404);
+        assert!(line["png_base64"].as_str().is_some());
+        let failed = Answer::Failed("The page's window could not be opened.".to_owned());
+        let line = failed.line("a5");
+        assert!(line.get("status").is_none());
+        assert!(line.get("png_base64").is_none());
+    }
+
+    #[test]
     fn every_job_gets_a_profile_of_its_own_and_never_one_outside_the_temp_folder() {
         let first = profile_dir("01j0");
         let second = profile_dir("01j1");
@@ -412,5 +482,143 @@ mod tests {
     fn a_job_with_no_time_left_never_opens_a_page() {
         assert!(time_left(Instant::now() - Duration::from_millis(1)).is_none());
         assert!(time_left(Instant::now() + Duration::from_secs(1)).is_some());
+    }
+
+    #[test]
+    fn the_host_header_names_the_host_and_the_port_for_every_shape() {
+        // An IPv6 host comes back from `host_str()` already bracketed; a second pair would name a
+        // different host to any server that checks the header.
+        assert_eq!(
+            host_header(&url("http://[::1]:5173/")),
+            Some("[::1]:5173".to_owned())
+        );
+        assert_eq!(
+            host_header(&url("http://127.0.0.1:5173/")),
+            Some("127.0.0.1:5173".to_owned())
+        );
+        assert_eq!(
+            host_header(&url("http://localhost:8080/index.html")),
+            Some("localhost:8080".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_request_names_the_address_it_asks_for_in_its_host_header() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (requests, heard) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 1024];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let _ = requests.send(String::from_utf8_lossy(&request[..read]).into_owned());
+            let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        assert_eq!(
+            document_status(&url(&format!("http://127.0.0.1:{port}/page?x=1")), deadline),
+            Ok(204)
+        );
+        let request = heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            request.starts_with("GET /page?x=1 HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(
+            request.contains(&format!("Host: 127.0.0.1:{port}\r\n")),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn an_informational_block_is_read_past_to_the_final_status() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for answer in [
+                "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+                // Informational only: no final answer came, so there is no status to report.
+                "HTTP/1.1 103 Early Hints\r\n\r\n",
+            ] {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        assert_eq!(
+            document_status(&url(&format!("http://127.0.0.1:{port}/page")), deadline),
+            Ok(200)
+        );
+        assert_eq!(
+            document_status(&url(&format!("http://127.0.0.1:{port}/hints")), deadline),
+            Err("The page's answer had no status.".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_peer_that_trickles_past_the_deadline_is_the_timeout() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            // One byte every 20 ms: each gap is far shorter than the job's limit, so only a limit
+            // checked before every read stops the loop reading the whole answer and reporting it.
+            let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
+            for pad in 0..20 {
+                answer.extend_from_slice(format!("X-Pad-{pad}: {}\r\n", "p".repeat(16)).as_bytes());
+            }
+            answer.extend_from_slice(b"\r\n");
+            for byte in answer {
+                if stream.write_all(&[byte]).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let deadline = Instant::now() + Duration::from_millis(300);
+        assert_eq!(
+            document_status(&url(&format!("http://127.0.0.1:{port}/")), deadline),
+            Err(TIMEOUT.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_status_that_arrives_after_the_limit_is_never_reported() {
+        // The decision point: a parsed status is reported only while the job still has time.
+        assert_eq!(
+            in_time(200, Instant::now() + Duration::from_secs(1)),
+            Ok(200)
+        );
+        assert_eq!(
+            in_time(200, Instant::now() - Duration::from_millis(1)),
+            Err(TIMEOUT.to_owned())
+        );
+        // A peer that answers only after the limit is that limit, not the status it sent.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+        });
+        let deadline = Instant::now() + Duration::from_millis(100);
+        assert_eq!(
+            document_status(&url(&format!("http://127.0.0.1:{port}/")), deadline),
+            Err(TIMEOUT.to_owned())
+        );
     }
 }
