@@ -187,6 +187,13 @@ impl ShellBridge {
         lock(&self.pages).remove(id);
     }
 
+    /// How many page jobs are still waiting for an answer. Tests read it to prove a wait
+    /// gives its registration back however it ends.
+    #[cfg(test)]
+    pub(crate) fn pending_pages(&self) -> usize {
+        lock(&self.pages).len()
+    }
+
     pub fn status(&self) -> ShellStatus {
         ShellStatus {
             attached: lock(&self.lines).is_some(),

@@ -83,6 +83,35 @@ impl ShellBrowserHost {
     }
 }
 
+/// One page job's registration with the shell, given back when this end stops waiting.
+///
+/// The job's own limit is not the only way a wait ends: the check's deadline can stop it first
+/// (the outer timeout starts before this one, so it is the one that passes), and a cancelled run
+/// drops the wait outright. Both leave the function at the await, never at the statement after
+/// it, so the registration is owned by something that runs on drop. It names the id it was made
+/// for and nothing else, so it can only ever give back its own; forgetting a job the shell has
+/// already answered is a no-op, because an answer takes its own entry and ids are never reused.
+struct PageInFlight {
+    shell: Arc<crate::host::shell::ShellBridge>,
+    id: String,
+}
+
+impl PageInFlight {
+    fn new(shell: &Arc<crate::host::shell::ShellBridge>, id: String) -> Self {
+        Self {
+            shell: Arc::clone(shell),
+            id,
+        }
+    }
+}
+
+impl Drop for PageInFlight {
+    fn drop(&mut self) {
+        // An answer that arrives after this point finds no entry and is dropped.
+        self.shell.forget_page(&self.id);
+    }
+}
+
 /// One page job as the shell reads it: the page, the viewport and the time it may take.
 fn request_line(id: &str, request: &PageRequest) -> serde_json::Value {
     serde_json::json!({
@@ -154,10 +183,13 @@ impl BrowserHost for ShellBrowserHost {
             .shell
             .ask_page(request_line(&id, &request), &id)
             .map_err(|error| HostFailure(error.to_string()))?;
+        // From here the job is registered, and this guard gives it back however the wait ends:
+        // an answer, the limit below, the check's own deadline that drops this future, or a
+        // cancelled run.
+        let _in_flight = PageInFlight::new(&self.shell, id);
         // `allowed` is a hard limit: the answer is abandoned when it passes, and the shell
         // stops the load on its own clock at the same moment.
         let answered = tokio::time::timeout(request.allowed, heard).await;
-        self.shell.forget_page(&id);
         match answered {
             Ok(Ok(value)) => answer(&value),
             Ok(Err(_)) => Err(HostFailure(
@@ -414,12 +446,70 @@ mod tests {
         );
         let report = waiting.await.unwrap().unwrap();
         assert_eq!((report.status, report.png.as_deref()), (200, Some(PNG)));
+        // The answer took the job's registration; giving it back again is a no-op.
+        assert_eq!(bridge.pending_pages(), 0);
+    }
+
+    /// The id the shell was asked to work on, as it reads it back.
+    fn asked_id(asked: &Value) -> String {
+        asked["request_id"].as_str().unwrap().to_owned()
+    }
+
+    fn answer_line(id: &str) -> String {
+        json!({ "type": "page_check_answer", "request_id": id, "status": 200 }).to_string()
+    }
+
+    #[tokio::test]
+    async fn a_wait_the_checks_own_deadline_stops_gives_its_registration_back() {
+        let (bridge, mut sent) = attached();
+        let host = ShellBrowserHost::new(bridge.clone());
+        // The check's deadline starts before the job's own limit inside, so it is the one
+        // that passes: the wait is dropped at its await, before anything after it runs.
+        let stopped = tokio::time::timeout(Duration::from_millis(20), host.page(ask())).await;
+        assert!(stopped.is_err());
+        let asked = sent.try_recv().unwrap();
+        assert_eq!(bridge.pending_pages(), 0);
+        // An answer for the abandoned job is still accepted and goes nowhere.
+        assert!(bridge.on_line(&answer_line(&asked_id(&asked))));
+        assert_eq!(bridge.pending_pages(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_wait_does_not_leave_a_registration_behind() {
+        let (bridge, mut sent) = attached();
+        let host = ShellBrowserHost::new(bridge.clone());
+        let waiting = tokio::spawn(async move { host.page(ask()).await });
+        let id = asked_id(&sent.recv().await.unwrap());
+        waiting.abort();
+        assert!(waiting.await.unwrap_err().is_cancelled());
+        assert_eq!(bridge.pending_pages(), 0);
+        assert!(bridge.on_line(&answer_line(&id)));
+        assert_eq!(bridge.pending_pages(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_wait_gives_back_only_its_own_registration() {
+        let (bridge, mut sent) = attached();
+        let abandoned_host = ShellBrowserHost::new(bridge.clone());
+        let kept_host = ShellBrowserHost::new(bridge.clone());
+        let abandoned = tokio::spawn(async move { abandoned_host.page(ask()).await });
+        let abandoned_id = asked_id(&sent.recv().await.unwrap());
+        let kept = tokio::spawn(async move { kept_host.page(ask()).await });
+        let kept_id = asked_id(&sent.recv().await.unwrap());
+        assert_ne!(abandoned_id, kept_id);
+        abandoned.abort();
+        assert!(abandoned.await.unwrap_err().is_cancelled());
+        // One job ended, so one registration went back: the other is still waiting.
+        assert_eq!(bridge.pending_pages(), 1);
+        assert!(bridge.on_line(&answer_line(&kept_id)));
+        assert_eq!(kept.await.unwrap().unwrap().status, 200);
+        assert_eq!(bridge.pending_pages(), 0);
     }
 
     #[tokio::test]
     async fn a_shell_that_never_answers_stops_at_the_limit() {
         let (bridge, mut sent) = attached();
-        let host = ShellBrowserHost::new(bridge);
+        let host = ShellBrowserHost::new(bridge.clone());
         let short = PageRequest {
             allowed: Duration::from_millis(50),
             ..ask()
@@ -429,5 +519,7 @@ mod tests {
         assert_eq!(why.0, "The page ran out of time and was stopped.");
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(sent.try_recv().is_ok());
+        // Stopped by the job's own limit: the job is no longer registered either.
+        assert_eq!(bridge.pending_pages(), 0);
     }
 }
