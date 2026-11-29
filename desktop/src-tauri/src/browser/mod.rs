@@ -163,11 +163,11 @@ fn time_left(deadline: Instant) -> Option<Duration> {
 /// then the folder is held by the runtime process, and `Folder::drop` has not even run to put it on
 /// the list. From that point it is attempted again
 /// rather than promised: the folder `Folder::drop` cannot remove is remembered on `PENDING`, and
-/// every later job and every browser-process exit whose callback is still registered tries again, so
-/// a removal can stay pending past the answer and an attempt can still fail; an exit whose callback
-/// has been removed is not observed and starts no sweep. A creation call that never returns at all
-/// is the one case neither the answer's guard nor a later attempt can reach; the window and the
-/// folder then go when the process does (stated in the pull request, not worked around).
+/// every later image job and every browser-process exit whose callback is still registered tries
+/// again, so a removal can stay pending past the answer and an attempt can still fail; an exit whose
+/// callback has been removed is not observed and starts no sweep. A creation call that never returns
+/// at all is the one case neither the answer's guard nor a later attempt can reach; the window and
+/// the folder then go when the process does (stated in the pull request, not worked around).
 fn capture_within(
     app: &AppHandle,
     url: &Url,

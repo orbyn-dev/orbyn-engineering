@@ -2861,11 +2861,11 @@ queued load and capture ask again whether a page is still wanted. The folder bel
 the image path and is removed once the runtime holding it lets go: cleanup starts when
 the window creation returns and runs after the answer has gone, so a removal can stay
 pending past the answer, and a call that never returns holds the folder until the
-process exits. A folder left behind is tried again by every later job and by a
+process exits. A folder left behind is tried again by every later image job and by a
 browser-process exit whose callback is still registered; an exit whose callback has
 been removed is not observed and starts no sweep, and no attempt is guaranteed to
-succeed. The window state the app keeps covers its own windows only, never a check
-window.
+succeed. A status-only check never enters that path, so it sweeps nothing. The window
+state the app keeps covers its own windows only, never a check window.
 Nothing else crosses back: no handle, no cookie, no page text. A device with no
 capture path (Linux, CI, a service started by hand) registers no browser host, so
 those checks stay `skipped`.

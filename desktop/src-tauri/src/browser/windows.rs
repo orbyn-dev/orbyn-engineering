@@ -5,8 +5,9 @@
 //! the exit is raised only while an environment exists, and the folder's files are only free once it
 //! has been raised. The answer leaves before that teardown starts, so a finished image is never
 //! turned into the timeout by its own cleanup. A job that has to answer before that - the answer is
-//! the job's limit's, and window creation can outlast it - leaves the folder to the sweeps later
-//! jobs and still-registered exit callbacks make; an exit nothing is registered for sweeps nothing.
+//! the job's limit's, and window creation can outlast it - leaves the folder to the sweeps that
+//! later image jobs and still-registered exit callbacks make; an exit nothing is registered for
+//! sweeps nothing.
 //!
 //! The window opens on a document of its own and the page's address is requested only once the
 //! navigation guards exist, so neither the page nor a child frame it creates can load before it is
@@ -265,7 +266,7 @@ fn start(
 
     // The folder belongs to a browser process of its own, and only its exit frees the files in it.
     // The registration is not fatal: a job that cannot hear the exit still answers, and its folder
-    // is then left to the sweeps later jobs and still-registered exit callbacks make.
+    // is then left to the sweeps later image jobs and still-registered exit callbacks make.
     let _ = watch_exit(webview, job, closed, process);
 
     // A child frame is a navigation too. A frame navigation raises this event and never the page's
@@ -699,9 +700,10 @@ impl Drop for Window {
 }
 
 /// Profile folders a job had to leave behind: the runtime still had their files open when the job
-/// ended. An entry leaves this list only after its folder is gone, and every new job and every
+/// ended. An entry leaves this list only after its folder is gone, and every new image job and every
 /// browser-process exit whose callback is still registered tries again - a retry, never a promise:
-/// a removal can still fail, and an exit nothing is registered for is not observed at all.
+/// a removal can still fail, and an exit nothing is registered for is not observed at all. A
+/// status-only check opens no window and sweeps nothing.
 static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The list of folders still waiting, copied out for a pass.
