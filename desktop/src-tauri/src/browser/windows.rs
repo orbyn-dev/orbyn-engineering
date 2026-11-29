@@ -11,7 +11,8 @@
 //! A check reads one document into an image and writes nothing, so every download the page asks for
 //! is cancelled before the runtime takes it anywhere. The status and the image are of the one
 //! navigation: the image is kept only while the page still shows the navigation the status came
-//! from, so a page that moves on between its load and its capture answers with neither.
+//! from, so a page that moves on between its load and its capture answers with neither. A move to
+//! the job's blank document is a move on too: it withdraws the load the status came from.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -95,6 +96,7 @@ pub(super) fn capture(
     let (events, heard) = mpsc::channel::<Event>();
     // The id of the page's own latest navigation: written by its guard on the window's thread and
     // read by the capture on that same thread, so the image can be proved to be of that navigation.
+    // A navigation to the job's blank document records nothing, so a blank load proves nothing.
     let latest: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     // The window opens on its own document: the guards below must exist before the first request for
     // the page leaves, or a frame in the first document could start loading unchecked.
@@ -238,13 +240,12 @@ fn start(
             let _ = unsafe { args.SetCancel(true) };
             return Ok(());
         }
-        // The window's own blank document is not the page's: only the page is timed.
-        if uri != START {
-            let mut id = 0u64;
-            if unsafe { args.NavigationId(&mut id) }.is_ok() {
-                *lock_page(&recording) = Some(id);
-            }
-        }
+        // The window's own blank document is not the page's: only the page is timed. A blank
+        // document the page itself moves to is not the page's load either, and it takes the
+        // recorded number with it, so a blank image cannot be reported with the status before it.
+        let mut id = 0u64;
+        let read = unsafe { args.NavigationId(&mut id) }.is_ok().then_some(id);
+        *lock_page(&recording) = recorded(&uri, read);
         Ok(())
     }));
     unsafe { core.add_NavigationStarting(&page, std::ptr::null_mut()) }
@@ -312,6 +313,16 @@ fn lock_page(latest: &Mutex<Option<u64>>) -> std::sync::MutexGuard<'_, Option<u6
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The number the page's guard records for a navigation that just started, or none when that
+/// navigation is not the page's own load. The job's blank document - the window's first one and any
+/// later one the page moves to - is not the page, so it records nothing and withdraws the number
+/// recorded before it: a capture proved against a blank document would otherwise be given the status
+/// of the document before it. A number the runtime will not give is no number either, for the same
+/// reason: nothing is proved by a number that was not read.
+fn recorded(uri: &str, id: Option<u64>) -> Option<u64> {
+    if uri == START { None } else { id }
+}
+
 /// True while the page still shows the navigation whose load the job reported: the image the runtime
 /// takes is of that navigation, and the status reported with it describes that same document. A page
 /// that started another navigation of its own has left it, so the two would describe different
@@ -327,11 +338,20 @@ fn left_among(events: impl IntoIterator<Item = Event>) -> bool {
     events.into_iter().any(|event| matches!(event, Event::Left))
 }
 
-/// What one completed navigation means for the job. An HTTP response is a completed load with that
+/// What one finished navigation means for the job. An HTTP response is a completed load with that
 /// status - a 404 is a page the check reports with its image - and a navigation that produced no
 /// response at all is a failure. WebView2 reports a 4xx/5xx as `IsSuccess == false` although the
 /// document arrived, so the status, not `IsSuccess`, is what separates the two.
+///
+/// A status on its own does not say that a response completed: an aborted connection can have
+/// delivered the response headers and still have left no document behind, so the error status,
+/// where it names that, outranks the number and the job has the failure rather than a status.
 fn completion(response: Option<i32>, error: COREWEBVIEW2_WEB_ERROR_STATUS) -> Result<u16, String> {
+    // The headers arrived and the load was stopped anyway, so the number is a status without its
+    // document: reporting it would give the image of a document the status does not belong to.
+    if matches!(error, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED) {
+        return Err(failure(error));
+    }
     match response {
         Some(code) if (100..600).contains(&code) => {
             u16::try_from(code).map_err(|_| "The page's answer had no status.".to_owned())
@@ -608,6 +628,32 @@ mod tests {
     }
 
     #[test]
+    fn a_move_to_the_blank_document_withdraws_the_status_of_the_load_before_it() {
+        // The guard's whole decision, applied as the guard applies it: the page's own navigation
+        // records the number the capture proves its image against.
+        let mut latest = recorded("http://127.0.0.1:5173/missing", Some(4));
+        assert_eq!(latest, Some(4));
+        assert!(still_the_same_document(4, latest));
+        // The page then moves to the job's blank document: that is not the page's load, so the
+        // number the capture would prove goes with it. Keeping that number - the load before the
+        // blank one - would prove a blank image against the 404, and the job would report that
+        // status with the wrong image.
+        latest = recorded(START, Some(5));
+        assert_eq!(latest, None);
+        assert!(!still_the_same_document(4, latest));
+        // The window's own first blank document records nothing either, so its completion never
+        // matches a recorded number and is still ignored.
+        assert_eq!(recorded(START, Some(1)), None);
+        assert_ne!(recorded(START, Some(1)), Some(1));
+        // A number the runtime will not give proves nothing: the number before it does not stand in.
+        assert_eq!(recorded("http://127.0.0.1:5173/", None), None);
+        // The page's next navigation records its own number again: ordinary capture resumes.
+        latest = recorded("http://127.0.0.1:5173/again", Some(6));
+        assert_eq!(latest, Some(6));
+        assert!(still_the_same_document(6, latest));
+    }
+
+    #[test]
     fn a_page_that_leaves_while_its_image_is_taken_is_refused() {
         let loaded = || Event::Loaded {
             status: 404,
@@ -654,6 +700,32 @@ mod tests {
         // A response that carries no status at all is not a load either.
         assert!(completion(Some(0), COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN).is_err());
         assert!(completion(Some(-1), COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN).is_err());
+    }
+
+    #[test]
+    fn an_aborted_load_is_a_failure_even_when_it_carried_a_status() {
+        // An aborted connection can have delivered the response headers before it stopped, so a
+        // status on its own does not say the document arrived: the job answers with the failure.
+        let aborted = || Err(failure(COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED));
+        assert_eq!(
+            completion(Some(200), COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED),
+            aborted()
+        );
+        assert_eq!(
+            completion(Some(404), COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED),
+            aborted()
+        );
+        // The same 404 that did arrive is still a load with its status and its image: it is the
+        // abort that is refused. The two answers are different answers, so a check can tell a
+        // missing page from a load that never finished.
+        let arrived = completion(Some(404), COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN);
+        assert_eq!(arrived, Ok(404));
+        assert_ne!(arrived, aborted());
+        // The refusal says the connection was stopped, never that the page answered.
+        assert_eq!(
+            aborted(),
+            Err("The page could not be loaded: the connection was stopped.".to_owned())
+        );
     }
 
     #[test]
