@@ -20,7 +20,8 @@ import type { InstanceStore } from "./ProviderInstances";
 import { patchInstance } from "./providerInstanceData";
 import { EngineHostBanner, EngineHostCard } from "../engineHost/HostCard";
 import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
-import { KeyStorageRow } from "../engineHost/KeyStorage";
+import { KeyStorageRow, SetupPill } from "../engineHost/KeyStorage";
+import { useKeyStorage } from "../../enginehost";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
 
 function AddModelDialog({ onClose, add, disabled, error }: { onClose(): void; add(id: string, label: string): Promise<boolean>; disabled: boolean; error: string | null }) {
@@ -119,6 +120,9 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
     try { await api.refreshEngines(); await refreshEngines(); } catch (reason) { setFailure(toFailure(reason).message); } finally { setChecking(false); }
   };
   const install = useInstallView(engine);
+  // The key-storage rows, read once: the page title's tag and the API key row below it draw from this one answer.
+  const storage = useKeyStorage();
+  const keepsKey = storage.rows?.some((entry) => entry.engine_id === engine.id) ?? false;
   const failed = install.shown !== null && !install.shown.ok;
   // The service's own sentence for a failed or signed-out start already says what happened: it is shown alone, not after the path.
   const issue = engine.start_issue?.message ? engine.start_issue.message.slice(0, 300) : null;
@@ -128,6 +132,8 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       <div className="set-back">
         <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>Providers</Button>
         <h2 className="set-back-title">{engine.name}</h2>
+        {/* An engine the service keeps a key for is a key-storage detail page: the tag sits beside its title, as the group header draws it. */}
+        {keepsKey ? <SetupPill /> : null}
         {instance && !opencode ? <Button small className="set-back-end" onClick={onEdit}>Edit</Button> : null}
       </div>
       {issue || engine.problem ? <SettingsBanner tone="err" actions={<Button small busy={checking} onClick={() => void recheck()}>Check again</Button>}>
@@ -151,7 +157,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
           {signIn && engine.sign_in_command ? <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" /> : null}
           {engine.auth === "logged_out" ? <Button small busy={checking} onClick={() => void recheck()}>Check again</Button> : null}
         </SettingRow>
-        <KeyStorageRow engineId={engine.id} />
+        <KeyStorageRow engineId={engine.id} read={storage} />
         <SettingRow title="Location"><code className="set-path">{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>

@@ -40,15 +40,14 @@ it("through the real client: shows the service's state, and Remove… shows how 
   expect(sent.filter((entry) => entry.startsWith("DELETE"))).toHaveLength(1);
 });
 
-it("draws the Behind a setting pill beside the API key title once, with the caption's own words left in place", async () => {
+it("draws no tag of its own in the detail row: the page title carries it, and the caption keeps its own words", async () => {
   setEngineHostApi(createEngineHostMock());
   render(<KeyStorageRow engineId="cursor" />);
   const title = await screen.findByText("API key", { selector: ".setting-line-title" });
   const heading = title.closest(".setting-line-heading") as HTMLElement;
   expect(heading).not.toBeNull();
-  expect(within(heading).getByText("Behind a setting")).toBeVisible();
-  // The title carries the pill; the caption keeps its sentence and draws no second one.
-  expect(screen.getAllByText("Behind a setting")).toHaveLength(1);
+  expect(within(heading).queryByText("Behind a setting")).toBeNull();
+  expect(screen.queryByText("Behind a setting")).toBeNull();
   expect(screen.getByText("Built behind a setting, off until you turn it on.")).toBeVisible();
 });
 

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createEngineHostMock } from "../../../../mock/engineHost";
 import type { MockApi } from "../../../../mock/api";
@@ -39,6 +39,18 @@ it("shows a provider's host banner, API key row and Engine host card on its deta
   expect(await screen.findByRole("group", { name: "Engine host" })).toBeVisible();
   expect(screen.getAllByRole("alert").some((alert) => /Codex engine host stopped at/.test(alert.textContent ?? ""))).toBe(true);
   expect(await screen.findByText("Orbyn stores nothing; Codex keeps its own sign-in.")).toBeVisible();
+});
+
+it("draws the Behind a setting tag beside the key-storage detail page's own title, once", async () => {
+  setEngineHostApi(createEngineHostMock());
+  render(<ProviderDetail engine={engine("codex")} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
+  const title = await screen.findByRole("heading", { name: "Codex" });
+  const bar = title.closest(".set-back") as HTMLElement;
+  expect(bar).not.toBeNull();
+  expect(within(bar).getByText("Behind a setting")).toBeVisible();
+  // The page draws it once: the API key row below keeps the caption's words and draws no second tag.
+  await screen.findByText("Built behind a setting, off until you turn it on.");
+  expect(screen.getAllByText("Behind a setting")).toHaveLength(1);
 });
 
 it("changes nothing on a detail page while no host is reported", () => {

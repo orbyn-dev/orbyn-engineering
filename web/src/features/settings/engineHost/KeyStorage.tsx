@@ -71,7 +71,8 @@ function StateChip({ chip }: { chip: Chip }) {
   );
 }
 
-const SetupPill = () => <span className="set-pill">Behind a setting</span>;
+/** The tag the key-storage frames draw beside the title, in the group header and beside a key-storage detail page's own title. */
+export const SetupPill = () => <span className="set-pill">Behind a setting</span>;
 
 /** The one hidden field and its two buttons. The value is read once, on Save key, and the field is emptied at that moment. */
 function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
@@ -271,7 +272,7 @@ function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage
   return (
     <>
       {entry.banner ? <Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
-      <SettingRow title="API key" tag={<SetupPill />} description={line(entry.name, entry.choice, "detail")}>
+      <SettingRow title="API key" description={line(entry.name, entry.choice, "detail")}>
         <StateChip chip={chipOf(entry.choice)} />{entry.actions("detail")}
       </SettingRow>
       {entry.notice ? <p className="setting-line-desc" role="status">{entry.notice}</p> : null}
@@ -281,10 +282,21 @@ function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage
   );
 }
 
-/** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
-export function KeyStorageRow({ engineId }: { engineId: string }) {
+/** The rows one page read, passed down so the page's own title and the row below it draw from one answer, not two. */
+export type KeyStorageRead = ReturnType<typeof useKeyStorage>;
+
+/** The row alone, for a page that does not read the rows itself. */
+function OwnRow({ engineId }: { engineId: string }) {
   const { rows, replace } = useKeyStorage();
   const row = rows?.find((entry) => entry.engine_id === engineId);
   if (!rows || !row) return null;
   return <DetailRow row={row} replace={replace} />;
+}
+
+/** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
+export function KeyStorageRow({ engineId, read }: { engineId: string; read?: KeyStorageRead }) {
+  if (!read) return <OwnRow engineId={engineId} />;
+  const row = read.rows?.find((entry) => entry.engine_id === engineId);
+  if (!read.rows || !row) return null;
+  return <DetailRow row={row} replace={read.replace} />;
 }
