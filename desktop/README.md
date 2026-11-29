@@ -40,8 +40,12 @@ compiles; `npm run prepare-bundle` makes the real ones.
 The page-check rules (`src/browser/`) are tested without a webview: loopback refusal, the
 redirect rule, the status read, the image limit and its size, the profile folder, and the
 answer's shape. The capture itself needs a real WebView2 window, so it is checked by hand:
-serve a page on loopback, run the app with a page check pending, and read the image the
-service kept in the run's evidence.
+serve a loopback page that answers 200, run the app with a `screenshot_only` page check
+pointing at it, and read the image the service kept in the run's evidence. The 200 matters:
+a 404 is captured too, but the check is `Fail` before the image is kept, so only a page that
+answers 2xx shows the success path and the image a person is meant to inspect. A page that
+opens a script dialog as it loads (`alert`) is worth checking the same way: the dialog is
+accepted rather than shown, so the check still answers inside its limit.
 
 ## Known limitations
 
