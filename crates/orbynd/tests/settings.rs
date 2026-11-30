@@ -432,6 +432,11 @@ async fn the_network_list_names_each_switch_and_reports_it() {
     let rows = service.json("/api/network").await;
     assert_eq!(row(&rows, "poll_pull_requests")["enabled"], true);
     assert_eq!(row(&rows, "auto_pull")["enabled"], false, "off by default");
+    assert_eq!(
+        row(&rows, "observability")["enabled"],
+        false,
+        "telemetry export is off without an endpoint"
+    );
     assert_eq!(row(&rows, "background_update_checks")["enabled"], true);
     assert_eq!(row(&rows, "auto_thread_titles")["enabled"], true);
     assert_eq!(
@@ -478,6 +483,19 @@ async fn the_network_list_names_each_switch_and_reports_it() {
     assert_eq!(code, 200);
     let rows = service.json("/api/network").await;
     assert_eq!(row(&rows, "background_update_checks")["enabled"], false);
+    let (code, _) = put_value(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "observability": { "traces_url": "http://127.0.0.1:4318/v1/traces" } } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let rows = service.json("/api/network").await;
+    assert_eq!(
+        row(&rows, "observability")["enabled"],
+        true,
+        "a traces-only endpoint turns the exporter on"
+    );
     assert!(
         rows.as_array()
             .unwrap()

@@ -113,10 +113,10 @@ wire! {
 /// One attempt to send a batch to the person's own collector.
 pub struct TelemetryExportAttempt {
     pub at: String,
-    /// `logs` or `metrics`.
+    /// `logs`, `metrics` or `traces`.
     pub signal: String,
     pub accepted: bool,
-    /// Log records in the batch; one for a metrics sample.
+    /// Records in the batch; one for a metrics sample.
     pub records: usize,
 }
 }

@@ -139,7 +139,7 @@ function TelemetryForm({ query, disabled }: { query: ProjectScopesQuery; disable
     );
   };
   return <form aria-label="OpenTelemetry export" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    <div className="setting-row"><p className="setting-line-desc">Send traces, metrics, and logs to an OTLP HTTP receiver. Restart the server to apply. Environment variables override these settings.</p></div>
+    <div className="setting-row"><p className="setting-line-desc">Send traces, metrics, and logs to an OTLP HTTP receiver. Nothing leaves this computer unless an endpoint is set here. Restart the server to apply. Environment variables override these settings.</p></div>
     {SIGNALS.map((signal) => {
       const url = value(signal.key);
       const check = checks[signal.key]?.url === url.trim() ? checks[signal.key] : undefined;

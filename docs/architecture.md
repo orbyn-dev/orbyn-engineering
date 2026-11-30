@@ -1477,13 +1477,15 @@ bindings qualify local settings behavior, not native parity.
 
 `orbynd` reads the saved `observability` endpoints once at startup, so an edit applies
 on the next start. With a logs URL the service sends warnings and errors as OTLP/HTTP
-JSON logs; with a metrics URL it sends each new memory and process sample as gauges.
+JSON logs; with a metrics URL it sends each new memory and process sample as gauges;
+and with a traces URL it sends each finished request timing as one OTLP/HTTP JSON span
+in a root trace of its own, named by its registered route label and with no attributes
+beyond the resource's. For traces, nothing leaves the machine unless a traces URL is set.
 A URL that is not absolute http or https is ignored. Nothing is queued for an unset
-signal, the log queue holds 256 records and drops the oldest, a refused or unreachable
-batch is kept for the next pass within that limit, redirects are not followed, and a
-final bounded flush runs at shutdown. The exporter's own events never re-enter it.
-Traces have no producer because the service records no spans; that URL is only
-checked. `ORBYN_TELEMETRY_INTERVAL_MS` overrides the 15 second cadence for tests.
+signal, the log and span queues hold 256 records each and drop the oldest, a refused or
+unreachable batch is kept for the next pass within that limit, redirects are not
+followed, and a final bounded flush runs at shutdown. The exporter's own events never
+re-enter it. `ORBYN_TELEMETRY_INTERVAL_MS` overrides the 15 second cadence for tests.
 The exporter is listed with the other automatic requests.
 
 Automatic known-provider discovery defaults to all installed known CLIs. The
@@ -3974,8 +3976,9 @@ length, distinct names and retained samples. Malformed lines are counted, not
 interpreted as spans. Summaries sort busiest names first and report count, rate,
 nearest-rank p50/p90, maximum, interruptions and failures. `--since` filters by end
 time and `--limit` controls displayed names. Missing files produce an empty report
-without creating the data folder. This is local timing evidence for the CLI report and is
-separate from the OTLP exporter above.
+without creating the data folder. This is local timing evidence for the CLI report; the
+file and report stay separate from the OTLP exporter above, which may also send the same
+timings as spans when a traces URL is set.
 
 The GitHub-star notice counts acknowledged composer submissions in two separate
 viewer-storage entries: sent threshold and dismissal. It checks this app's fixed

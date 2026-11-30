@@ -65,21 +65,32 @@ fn seed(at: &str) -> ResourceSample {
     }
 }
 
-fn endpoints(logs: Option<&str>, metrics: Option<&str>) -> Endpoints {
+fn endpoints(logs: Option<&str>, metrics: Option<&str>, traces: Option<&str>) -> Endpoints {
     Endpoints {
         logs: logs.map(str::to_owned),
         metrics: metrics.map(str::to_owned),
+        traces: traces.map(str::to_owned),
     }
+}
+
+fn lower_hex(text: &str, length: usize) -> bool {
+    text.len() == length
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 #[test]
 fn only_absolute_http_urls_are_endpoints() {
     let read = |value: Value| Endpoints::from_preference(&value);
-    let good = read(
-        json!({ "logs_url": " http://localhost:4318/v1/logs ", "metrics_url": "https://c.example/m" }),
-    );
+    let good = read(json!({
+        "logs_url": " http://localhost:4318/v1/logs ",
+        "metrics_url": "https://c.example/m",
+        "traces_url": " https://c.example/v1/traces ",
+    }));
     assert_eq!(good.logs.as_deref(), Some("http://localhost:4318/v1/logs"));
     assert_eq!(good.metrics.as_deref(), Some("https://c.example/m"));
+    assert_eq!(good.traces.as_deref(), Some("https://c.example/v1/traces"));
     for bad in [
         "",
         "   ",
@@ -91,19 +102,20 @@ fn only_absolute_http_urls_are_endpoints() {
         "not a url",
     ] {
         assert!(
-            read(json!({ "logs_url": bad, "metrics_url": bad })).is_empty(),
+            read(json!({ "logs_url": bad, "metrics_url": bad, "traces_url": bad })).is_empty(),
             "{bad}"
         );
+        assert!(read(json!({ "traces_url": bad })).is_empty(), "{bad}");
     }
-    assert!(read(json!({ "logs_url": 7, "metrics_url": null })).is_empty());
+    assert!(read(json!({ "logs_url": 7, "metrics_url": null, "traces_url": false })).is_empty());
     assert!(read(json!([])).is_empty());
-    assert!(read(json!({ "traces_url": "http://c.example" })).is_empty());
+    assert!(!read(json!({ "traces_url": "http://c.example/v1/traces" })).is_empty());
 }
 
 #[tokio::test]
 async fn warnings_and_errors_arrive_as_otlp_logs_and_nothing_else_does() {
     let sink = collector(vec![]).await;
-    let exporter = Exporter::new(endpoints(Some(&sink.url), None)).unwrap();
+    let exporter = Exporter::new(endpoints(Some(&sink.url), None, None)).unwrap();
     exporter.offer("2026-11-02T01:02:03Z", "WARN", "orbyn_core::x", "careful");
     exporter.offer("2026-11-02T01:02:04Z", "ERROR", "orbyn_core::y", "broken");
     exporter.offer("2026-11-02T01:02:05Z", "INFO", "orbyn_core::z", "chatter");
@@ -129,7 +141,7 @@ async fn warnings_and_errors_arrive_as_otlp_logs_and_nothing_else_does() {
 #[tokio::test]
 async fn an_unset_signal_queues_and_sends_nothing() {
     let sink = collector(vec![]).await;
-    let exporter = Exporter::new(endpoints(None, Some(&sink.url))).unwrap();
+    let exporter = Exporter::new(endpoints(None, Some(&sink.url), None)).unwrap();
     exporter.offer("2026-11-02T01:02:03Z", "ERROR", "t", "private");
     assert!(lock(&exporter.logs).is_empty());
     exporter
@@ -143,7 +155,7 @@ async fn an_unset_signal_queues_and_sends_nothing() {
 #[tokio::test]
 async fn a_refused_batch_is_kept_and_sent_again_in_order() {
     let sink = collector(vec![503, 200]).await;
-    let exporter = Exporter::new(endpoints(Some(&sink.url), None)).unwrap();
+    let exporter = Exporter::new(endpoints(Some(&sink.url), None, None)).unwrap();
     exporter.offer("2026-11-02T01:02:03Z", "WARN", "t", "first");
     exporter.flush().await;
     exporter.offer("2026-11-02T01:02:04Z", "WARN", "t", "second");
@@ -165,7 +177,7 @@ async fn a_dead_collector_never_grows_the_queue_past_its_limit() {
     let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1/logs", dead.local_addr().unwrap());
     drop(dead);
-    let exporter = Exporter::new(endpoints(Some(&url), None)).unwrap();
+    let exporter = Exporter::new(endpoints(Some(&url), None, None)).unwrap();
     for number in 0..(QUEUE_LIMIT * 2) {
         exporter.offer("2026-11-02T01:02:03Z", "WARN", "t", &number.to_string());
     }
@@ -194,17 +206,127 @@ async fn a_redirect_is_not_followed_with_the_batch() {
                 .await;
         }
     });
-    let exporter = Exporter::new(endpoints(Some(&url), None)).unwrap();
+    let exporter = Exporter::new(endpoints(Some(&url), None, None)).unwrap();
     exporter.offer("2026-11-02T01:02:03Z", "WARN", "t", "stay");
     exporter.flush().await;
     assert!(lock(&target.bodies).is_empty());
     assert_eq!(lock(&exporter.logs).len(), 1);
 }
 
+#[test]
+fn span_bodies_are_root_otlp_traces_with_ids_times_and_status() {
+    let end = "1700000000000000000";
+    let queued = vec![
+        QueuedSpan {
+            name: "GET /api/info".into(),
+            duration_ms: 12.5,
+            end_time_unix_nano: end.into(),
+            outcome: Outcome::Succeeded,
+        },
+        QueuedSpan {
+            name: "POST /api/projects".into(),
+            duration_ms: 12.5,
+            end_time_unix_nano: end.into(),
+            outcome: Outcome::Failed,
+        },
+        QueuedSpan {
+            name: "GET /api/workspace".into(),
+            duration_ms: 12.5,
+            end_time_unix_nano: end.into(),
+            outcome: Outcome::Interrupted,
+        },
+    ];
+    let body = Exporter::spans_body(&queued).expect("a body");
+    let spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        .as_array()
+        .expect("spans");
+    assert_eq!(spans.len(), 3);
+    assert_eq!(
+        body["resourceSpans"][0]["scopeSpans"][0]["scope"]["name"],
+        "orbynd"
+    );
+    for span in spans {
+        assert_eq!(span["kind"], 2);
+        assert_eq!(span["startTimeUnixNano"], "1699999999987500000");
+        assert_eq!(span["endTimeUnixNano"], end);
+        assert!(lower_hex(span["traceId"].as_str().unwrap(), 32));
+        assert!(lower_hex(span["spanId"].as_str().unwrap(), 16));
+        assert!(span.get("parentSpanId").is_none());
+        assert!(span.get("attributes").is_none());
+    }
+    assert_eq!(spans[0]["status"]["code"], 1);
+    assert_eq!(spans[1]["status"]["code"], 2);
+    assert!(spans[2].get("status").is_none());
+}
+
+#[test]
+fn an_unset_or_unusable_traces_url_queues_nothing() {
+    let id = "1700000000000000000";
+    let unset = Exporter::new(endpoints(None, None, None)).unwrap();
+    unset.offer_span("GET /api/info", 1.0, id, Outcome::Succeeded);
+    assert!(lock(&unset.spans).is_empty());
+
+    let bad = Exporter::new(Endpoints::from_preference(
+        &json!({ "traces_url": "file:///etc/passwd" }),
+    ))
+    .unwrap();
+    bad.offer_span("GET /api/info", 1.0, id, Outcome::Succeeded);
+    assert!(lock(&bad.spans).is_empty());
+}
+
+#[tokio::test]
+async fn a_dead_trace_collector_never_grows_the_span_queue_past_its_limit() {
+    let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/traces", dead.local_addr().unwrap());
+    drop(dead);
+    let exporter = Exporter::new(endpoints(None, None, Some(&url))).unwrap();
+    for number in 0..(QUEUE_LIMIT * 2) {
+        exporter.offer_span(
+            &number.to_string(),
+            1.0,
+            "1700000000000000000",
+            Outcome::Succeeded,
+        );
+    }
+    exporter.flush_with(None).await;
+    exporter.flush_with(None).await;
+    let queue = lock(&exporter.spans);
+    assert_eq!(queue.len(), QUEUE_LIMIT);
+    assert_eq!(queue.front().unwrap().name, QUEUE_LIMIT.to_string());
+}
+
+#[tokio::test]
+async fn a_refused_trace_batch_is_kept_and_sent_again_in_order() {
+    let sink = collector(vec![503, 200]).await;
+    let exporter = Exporter::new(endpoints(None, None, Some(&sink.url))).unwrap();
+    exporter.offer_span(
+        "GET /api/one",
+        1.0,
+        "1700000000000000000",
+        Outcome::Succeeded,
+    );
+    exporter.flush_with(None).await;
+    assert_eq!(lock(&exporter.spans).len(), 1);
+    exporter.offer_span("GET /api/two", 2.0, "1700000000000000001", Outcome::Failed);
+    exporter.flush_with(None).await;
+    let bodies = lock(&sink.bodies).clone();
+    assert_eq!(bodies.len(), 2);
+    let spans = bodies[1]["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        .as_array()
+        .unwrap();
+    let names: Vec<_> = spans
+        .iter()
+        .map(|span| span["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["GET /api/one", "GET /api/two"]);
+    assert_eq!(spans[1]["status"]["code"], 2);
+    assert!(lock(&exporter.spans).is_empty());
+}
+
 #[tokio::test]
 async fn a_metric_sample_is_sent_once() {
     let sink = collector(vec![]).await;
-    let exporter = Exporter::new(endpoints(None, Some(&sink.url))).unwrap();
+    let exporter = Exporter::new(endpoints(None, Some(&sink.url), None)).unwrap();
     let first = seed("2026-11-02T01:00:00Z");
     exporter.flush_with(Some(first.clone())).await;
     exporter.flush_with(Some(first)).await;

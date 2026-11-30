@@ -117,26 +117,79 @@ async fn saved_endpoints_apply_on_the_next_start_and_never_before() {
 }
 
 #[tokio::test]
-async fn an_empty_or_unusable_endpoint_sends_nothing_and_does_not_stop_the_service() {
+async fn a_request_becomes_an_otlp_trace_at_the_collector() {
     let dir = TempDir::new();
     let data = dir.path().join("data");
     let (base, seen) = collector().await;
     let first = Service::start(&data, fast());
-    save(
-        &first,
-        json!({ "traces_url": format!("{base}/v1/traces"), "metrics_url": "", "logs_url": "file:///etc/passwd" }),
-    )
-    .await;
+    save(&first, json!({ "traces_url": format!("{base}/") })).await;
     first.stop().await;
+
     let second = Service::start(&data, fast());
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    assert!(
-        seen.lock().unwrap().is_empty(),
-        "{:?}",
-        seen.lock().unwrap()
-    );
     assert_eq!(second.get("/api/info").send().await.unwrap().status(), 200);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut spans: Vec<Value> = Vec::new();
+    while Instant::now() < deadline {
+        let requests = seen.lock().unwrap().clone();
+        spans = requests
+            .iter()
+            .filter(|(path, _)| path == "/")
+            .filter_map(|(_, body)| {
+                body["resourceSpans"][0]["scopeSpans"][0]["spans"]
+                    .as_array()
+                    .cloned()
+            })
+            .flatten()
+            .collect();
+        if spans.iter().any(|span| span["name"] == "GET /api/info") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let span = spans
+        .iter()
+        .find(|span| span["name"] == "GET /api/info")
+        .unwrap_or_else(|| panic!("no request span arrived: {spans:?}"));
+    assert_eq!(span["kind"], 2);
+    assert_eq!(span["status"]["code"], 1);
+    assert_eq!(span["traceId"].as_str().unwrap().len(), 32);
+    assert_eq!(span["spanId"].as_str().unwrap().len(), 16);
+    assert!(span.get("parentSpanId").is_none());
     second.stop().await;
+}
+
+#[tokio::test]
+async fn an_empty_or_unusable_traces_endpoint_sends_nothing_and_does_not_stop_the_service() {
+    let (_base, seen) = collector().await;
+    let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_url = format!("http://{}/v1/traces", dead.local_addr().unwrap());
+    drop(dead);
+    for value in [
+        String::new(),
+        "file:///etc/passwd".to_owned(),
+        "collector:4318".to_owned(),
+        dead_url,
+    ] {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        let first = Service::start(&data, fast());
+        save(&first, json!({ "traces_url": value })).await;
+        first.stop().await;
+
+        let second = Service::start(&data, fast());
+        assert_eq!(
+            second.get("/api/info").send().await.unwrap().status(),
+            200,
+            "{value}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "{value}: {:?}",
+            seen.lock().unwrap()
+        );
+        second.stop().await;
+    }
 }
 
 #[tokio::test]
