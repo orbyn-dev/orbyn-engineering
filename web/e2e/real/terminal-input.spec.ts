@@ -4,9 +4,10 @@ import { send, settled, startProject, threadIdOf, type Service } from "./service
 /**
  * G15: the smart terminal input (the editor under the terminal) in a real browser against the real service and a real shell.
  * Cases: Enter runs the line once; Ctrl+R lists it, a secret-looking line is masked and never kept; Tab completes a file name
- * from the real listing; a long paste is held until a second Enter; saved history survives a reload; and, when the shell marks
- * its commands (OSC 133 `D;<code>`, as terminal-command-chip.spec.ts prints them), a row shows how the command ended.
- * Not reached: the native window, a real engine's proposal event, PowerShell and cmd.
+ * from the real listing; a long paste is held until a second Enter; a multi-line command survives a reload while a secret on
+ * any line is never kept; and, when the shell marks its commands (OSC 133 `D;<code>`, as terminal-command-chip.spec.ts prints
+ * them), a row shows how the command ended with its mark and `· 1 failed`.
+ * Not reached: the native window, a real engine's proposal event, PowerShell and cmd, and an in-place service restart.
  */
 
 let service: Service;
@@ -42,6 +43,16 @@ async function runLine(page: Page, line: string, output: RegExp) {
     await expect(rows(page).filter({ hasText: output }).first()).toBeVisible({ timeout: 4000 });
   }).toPass({ timeout: 25_000 });
 }
+
+/** Every command the browser kept on this device, from the store's table of terminals. */
+const storedCommands = (page: Page) =>
+  page.evaluate((key) => {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return [];
+    const data = JSON.parse(raw) as { h?: Record<string, { command: string }[]> };
+    const table = data.h ?? {};
+    return Object.values(table).flatMap((list) => list.map((entry) => entry.command));
+  }, STORE);
 
 test("the editor runs a line once, remembers it, masks a secret, completes a file and holds a long paste", async ({ page }) => {
   test.setTimeout(150_000);
@@ -93,6 +104,46 @@ test("the editor runs a line once, remembers it, masks a secret, completes a fil
   expect(await page.evaluate((key) => window.localStorage.getItem(key) ?? "", STORE)).toContain("echo $((40+2))");
 });
 
+test("a multi-line command is kept across a reload, and a secret anywhere in a command is never kept", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openTerminal(page);
+
+  // A command over more than one line runs as one entry and is kept with its line breaks.
+  const kept = "echo KEPT_ONE\necho KEPT_TWO";
+  // The shell prints its prompt before the second command's output, so that row reads "$ KEPT_TWO".
+  await runLine(page, kept, /^(\$ )?KEPT_TWO\s*$/);
+  await expect(rows(page).filter({ hasText: /^KEPT_ONE\s*$/ })).toBeVisible();
+  expect(await storedCommands(page)).toContain(kept);
+
+  // A secret-looking line anywhere in a command drops the whole entry, while the shell still runs it.
+  const secret = "echo SECRET_RAN\nexport ORBYN_TOKEN=sk-live-0123456789abcdef";
+  await runLine(page, secret, /^(\$ )?SECRET_RAN\s*$/);
+  expect(await storedCommands(page)).not.toContain(secret);
+  expect(await storedCommands(page)).not.toContain("sk-live-0123456789abcdef");
+
+  // The kept command is one row with a visible separator; the dropped command has no row at all.
+  await field(page).focus();
+  await page.keyboard.press("Control+r");
+  const search = page.getByRole("dialog", { name: "Search history" });
+  await expect(search).toBeVisible();
+  await expect(search.getByRole("option", { name: /echo KEPT_ONE ⏎ echo KEPT_TWO/ })).toBeVisible();
+  await expect(search.getByText("SECRET_RAN", { exact: false })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Service has stop() but no restart, and startService always takes a fresh data dir and Vite port, so a reload is the restart this harness reaches.
+  await page.reload();
+  await expect(field(page)).toBeVisible({ timeout: 30_000 });
+  const afterReloadCommands = await storedCommands(page);
+  expect(afterReloadCommands).toContain(kept);
+  expect(afterReloadCommands).not.toContain(secret);
+  await field(page).focus();
+  await page.keyboard.press("Control+r");
+  const afterReload = page.getByRole("dialog", { name: "Search history" });
+  await expect(afterReload).toBeVisible();
+  await expect(afterReload.getByRole("option", { name: /echo KEPT_ONE ⏎ echo KEPT_TWO/ })).toBeVisible();
+  await expect(afterReload.getByText("SECRET_RAN", { exact: false })).toHaveCount(0);
+});
+
 test("a row shows how a command ended when the shell marks it", async ({ page }) => {
   test.setTimeout(120_000);
   await openTerminal(page);
@@ -108,6 +159,12 @@ test("a row shows how a command ended when the shell marks it", async ({ page })
   await field(page).focus();
   await page.keyboard.press("Control+r");
   const search = page.getByRole("dialog", { name: "Search history" });
-  await expect(search.getByRole("option", { name: /okcmd/ }).getByLabel("Succeeded")).toBeVisible({ timeout: 15_000 });
-  await expect(search.getByRole("option", { name: /badcmd/ }).getByLabel("Failed")).toBeVisible();
+  const ok = search.getByRole("option").filter({ hasText: "okcmd" }).filter({ has: page.locator(".term-input-ok") });
+  const bad = search.getByRole("option").filter({ hasText: "badcmd" }).filter({ has: page.locator(".term-input-bad") });
+  await expect(ok).toHaveCount(1, { timeout: 15_000 });
+  await expect(bad).toHaveCount(1);
+  await expect(ok.getByLabel("Succeeded")).toBeVisible();
+  await expect(ok.locator(".term-input-when")).not.toContainText("failed");
+  await expect(bad.getByLabel("Failed")).toBeVisible();
+  await expect(bad.locator(".term-input-when")).toHaveText(/ · 1 failed$/);
 });
