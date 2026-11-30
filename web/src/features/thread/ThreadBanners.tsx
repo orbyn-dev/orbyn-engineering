@@ -1,3 +1,4 @@
+import "./ThreadBanners.css";
 import { useNow } from "../../lib/useNow";
 import { CircleAlert, Clock, Gauge, RotateCcw, X } from "lucide-react";
 import { useRef, useState } from "react";

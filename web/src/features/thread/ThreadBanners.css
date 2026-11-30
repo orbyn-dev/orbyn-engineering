@@ -1,0 +1,55 @@
+/* The usage-limit banner: its status line, then the countdown and actions line. */
+.limit-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.limit-head > svg:first-child {
+  flex: none;
+  margin-top: 1px;
+  color: var(--color-warnText);
+}
+.limit-status {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+}
+.limit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.limit-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.limit-left {
+  margin-left: 4px;
+  color: var(--color-text);
+  font-weight: 500;
+}
+.xbar {
+  display: block;
+  flex: none;
+  width: 110px;
+  height: 4px;
+  margin-left: 8px;
+  border-radius: 2px;
+  background: var(--color-borderStrong);
+  overflow: hidden;
+}
+.xbar > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--color-warnText);
+}
+.limit-wait {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-textSoft);
+  font-size: var(--text-nav);
+}
