@@ -111,6 +111,7 @@ wire_enum! {
 /// One action type. The list is closed: the body's `type` selects exactly one.
 pub enum DeviceActionType {
     Screenshot,
+    Frame,
     Rotate,
     Button,
     PowerOff,
@@ -145,6 +146,7 @@ wire! {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeviceActionInput {
     Screenshot {},
+    Frame {},
     Rotate { value: DeviceOrientation },
     Button { value: DeviceButton },
     PowerOff {},
@@ -159,6 +161,7 @@ impl DeviceActionInput {
     pub fn action_type(&self) -> DeviceActionType {
         match self {
             Self::Screenshot { .. } => DeviceActionType::Screenshot,
+            Self::Frame { .. } => DeviceActionType::Frame,
             Self::Rotate { .. } => DeviceActionType::Rotate,
             Self::Button { .. } => DeviceActionType::Button,
             Self::PowerOff { .. } => DeviceActionType::PowerOff,
@@ -182,6 +185,7 @@ impl DeviceActionType {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Screenshot => "screenshot",
+            Self::Frame => "frame",
             Self::Rotate => "rotate",
             Self::Button => "button",
             Self::PowerOff => "power_off",
@@ -206,7 +210,7 @@ pub struct DeviceDetail {
 
 wire! {
 /// The answer to every action. `image` is a base64 PNG, present only for a
-/// screenshot and capped at 16 MiB before encoding.
+/// `screenshot` or `frame` and capped at 16 MiB before encoding.
 #[serde(deny_unknown_fields)]
 pub struct DeviceActionOutput {
     pub ok: bool,
@@ -226,6 +230,7 @@ mod tests {
     fn every_action_is_tagged_and_unknown_fields_are_refused() {
         for body in [
             json!({ "type": "screenshot" }),
+            json!({ "type": "frame" }),
             json!({ "type": "rotate", "value": "landscape_left" }),
             json!({ "type": "button", "value": "recents" }),
             json!({ "type": "power_off" }),
@@ -278,6 +283,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(DeviceActionInput::Screenshot {}).unwrap(),
             json!({ "type": "screenshot" })
+        );
+        assert_eq!(
+            serde_json::to_value(DeviceActionInput::Frame {}).unwrap(),
+            json!({ "type": "frame" })
         );
         assert_eq!(
             serde_json::to_value(DeviceActionInput::Hinge { angle: 90 }).unwrap(),
