@@ -89,6 +89,8 @@ is the last lines of the screen's text.
   pty redraws its screen when its pane is resized (ConPTY rewrites it), and that repaint arrives on the same read as any
   output: output that follows a resize the service asked for within 250 ms is taken for its repaint, which shows what the
   screen already showed, so it is not a print and the item stays ([#2040](https://github.com/orbyn-dev/orbyn-engineering/issues/2040)).
+  That window is read once, by the reader that takes the bytes, and the answer travels with them, so a resize landing while the
+  detector is still waking up cannot reclassify output read before or after it.
   A program that prints within that window reads as a repaint too, and its item stays until the next print. `closed` is the
   output ending or the terminal being closed.
 
@@ -175,6 +177,9 @@ row dots, the system notification and the Settings rows are not in this run.
    so an item's lifetime depended on whether its pane was laid out ([#2040](https://github.com/orbyn-dev/orbyn-engineering/issues/2040)).
    The repaint carries no byte that tells it from the program's own output, but the service asked for the resize, so it knows when one
    happened: output within 250 ms of a resize the service made is that repaint, and it neither clears the item nor restarts its quiet
-   time. Measured on Windows 11: a ConPTY repaint arrives about 2 ms after the resize, in one read. The window is an attribution and
+   time. The window is opened before the native resize call and cleared if that call fails: the pty can redraw while the call is still
+   running, and a call that failed asked it for nothing. The reader reads the window when it takes the bytes and sends the answer with
+   them, so the attribution is the one that held when the output was read, not when the detector got to it.
+   Measured on Windows 11: a ConPTY repaint arrives about 2 ms after the resize, in one read. The window is an attribution and
    not an identity, so a program that prints within it also reads as a repaint; that errs towards keeping an item rather than
    silently dismissing one, and the next print clears it.

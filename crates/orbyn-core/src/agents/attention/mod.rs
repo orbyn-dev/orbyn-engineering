@@ -265,11 +265,13 @@ pub(crate) enum Print {
 impl Print {
     /// What one chunk is: the person's answer first, then the pty's own repaint of a resize,
     /// then the program printing. The write wins over a resize, because what follows a
-    /// person's answer is the echo of what they typed.
-    fn of(wrote: bool, repainting: bool) -> Self {
+    /// person's answer is the echo of what they typed. `repaint` is the chunk's own record,
+    /// taken when the reader read it and carried with the bytes; it is never asked again here,
+    /// because the answer would be about this moment and not about the chunk.
+    fn of(wrote: bool, repaint: bool) -> Self {
         if wrote {
             Self::Input
-        } else if repainting {
+        } else if repaint {
             Self::Repaint
         } else {
             Self::Program
@@ -722,39 +724,46 @@ async fn run(watch: Watch) {
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            received = output.recv() => match received {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    // A write that has not reached its own branch yet still wins over
-                    // the echo it causes: the person answered, so the clear says input.
-                    let wrote = written.has_changed().unwrap_or(false);
-                    if wrote {
-                        let _ = written.borrow_and_update();
+            received = output.recv() => {
+                // What the chunk was when the reader read it. A resize landing between that read
+                // and this one used to change the answer: the repaint of that later resize would
+                // clear the item, and the program's own print would keep it.
+                let repaint = match received {
+                    Ok(chunk) => chunk.repaint(),
+                    // Chunks were dropped on the way, so no recorded attribution survived; the
+                    // session's own record is the only evidence left.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => session.repainting(),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        emit_all(
+                            &store,
+                            &shell,
+                            hub.closed(&thread_id, &terminal_id),
+                            &terminal_title,
+                            &engine,
+                        );
+                        return;
                     }
-                    // A pty redraws its screen when the pane is resized, and that repaint is
-                    // output like any other: it arrives on this same read, with no byte to
-                    // say it is a repaint. It shows what the screen already showed, so it
-                    // neither clears the item nor restarts the quiet time.
-                    let cause = Print::of(wrote, session.repainting());
-                    if cause == Print::Repaint {
-                        continue;
-                    }
-                    let notices = cause.notices(&hub, &thread_id, &terminal_id);
-                    emit_all(&store, &shell, notices, &terminal_title, &engine);
-                    printed = true;
-                    last_output = Instant::now();
-                    since = crate::util::now();
+                };
+                // A write that has not reached its own branch yet still wins over
+                // the echo it causes: the person answered, so the clear says input.
+                let wrote = written.has_changed().unwrap_or(false);
+                if wrote {
+                    let _ = written.borrow_and_update();
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    emit_all(
-                        &store,
-                        &shell,
-                        hub.closed(&thread_id, &terminal_id),
-                        &terminal_title,
-                        &engine,
-                    );
-                    return;
+                // A pty redraws its screen when the pane is resized, and that repaint is
+                // output like any other: it arrives on this same read, with no byte to
+                // say it is a repaint. It shows what the screen already showed, so it
+                // neither clears the item nor restarts the quiet time.
+                let cause = Print::of(wrote, repaint);
+                if cause == Print::Repaint {
+                    continue;
                 }
-            },
+                let notices = cause.notices(&hub, &thread_id, &terminal_id);
+                emit_all(&store, &shell, notices, &terminal_title, &engine);
+                printed = true;
+                last_output = Instant::now();
+                since = crate::util::now();
+            }
             changed = writes.changed() => {
                 if changed.is_err() {
                     emit_all(

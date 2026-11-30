@@ -633,16 +633,20 @@ async fn a_resize_repaint_keeps_the_item_and_a_real_print_still_clears_it() {
     assert!(!session.repainting(), "nothing has been resized yet");
     session.resize(80, 6).unwrap();
 
-    // 3. The repaint arrives on the pty's output read and nothing was typed: it is the pty
-    //    redrawing, not the program printing, so it clears no item.
-    let repaint = Print::of(false, session.repainting());
+    // 3. The reader reads that repaint and records what it is at that moment. The record travels
+    //    with the bytes, so this is the value the watcher uses when it gets to the chunk.
+    let repaint = session.read_chunk(b"redrawn screen".to_vec());
+    assert!(
+        repaint.repaint(),
+        "a read inside the window is the repaint it causes"
+    );
     assert_eq!(
-        repaint,
+        Print::of(false, repaint.repaint()),
         Print::Repaint,
         "output right after a resize is its repaint"
     );
     assert!(
-        repaint
+        Print::of(false, repaint.repaint())
             .notices(&core.attention, &thread_id, "engine-console")
             .is_empty(),
         "a repaint is not a print"
@@ -655,15 +659,52 @@ async fn a_resize_repaint_keeps_the_item_and_a_real_print_still_clears_it() {
         "{items:?}"
     );
 
-    // 5. The control: once the redraw window has passed, output is the program printing again,
-    //    and the item is cleared for it.
+    // 5. The race the recorded attribution closes: the window shuts before the watcher consumes
+    //    the chunk. Asked now, the session would call this output the program's print and clear
+    //    an item nothing dismissed; the chunk still carries what it was when it was read.
     tokio::time::sleep(REPAINT_WINDOW + Duration::from_millis(20)).await;
     assert!(!session.repainting(), "the redraw window closes");
-    let printed = Print::of(false, session.repainting());
-    assert_eq!(printed, Print::Program);
+    assert_eq!(
+        Print::of(false, repaint.repaint()),
+        Print::Repaint,
+        "the chunk keeps the attribution it was read with, not today's answer"
+    );
+    assert!(
+        Print::of(false, repaint.repaint())
+            .notices(&core.attention, &thread_id, "engine-console")
+            .is_empty(),
+        "a late consume of a repaint still clears nothing"
+    );
     assert!(
         matches!(
-            printed
+            &core.terminal_attention(&thread_id).unwrap()[..],
+            [TerminalAttentionEvent::Waiting { id: still, .. }] if *still == id
+        ),
+        "{:?}",
+        core.terminal_attention(&thread_id).unwrap()
+    );
+
+    // 6. The control, in the other order: output read after the window is the program printing,
+    //    and a resize landing before the watcher looks must not turn that print into a repaint
+    //    that hides the item. A genuine print after the window stays `Program`.
+    let printed = session.read_chunk(b"Finished profile".to_vec());
+    assert!(
+        !printed.repaint(),
+        "output read after the window is the program printing"
+    );
+    session.resize(80, 20).unwrap();
+    assert!(
+        session.repainting(),
+        "the later resize opened a window of its own"
+    );
+    assert_eq!(
+        Print::of(false, printed.repaint()),
+        Print::Program,
+        "a print read outside the window is not the repaint of a resize that came after it"
+    );
+    assert!(
+        matches!(
+            Print::of(false, printed.repaint())
                 .notices(&core.attention, &thread_id, "engine-console")
                 .as_slice(),
             [Notice::Clear {
@@ -676,10 +717,11 @@ async fn a_resize_repaint_keeps_the_item_and_a_real_print_still_clears_it() {
     );
     assert!(core.terminal_attention(&thread_id).unwrap().is_empty());
 
-    // 6. A person's write is never read as a repaint, even inside the window: they answered.
-    session.resize(80, 20).unwrap();
+    // 7. A person's write is never read as a repaint, even inside the window: they answered.
+    let answering = session.read_chunk(b"y".to_vec());
+    assert!(answering.repaint(), "the resize window is open");
     assert_eq!(
-        Print::of(true, session.repainting()),
+        Print::of(true, answering.repaint()),
         Print::Input,
         "the echo of an answer says input"
     );
@@ -690,7 +732,9 @@ async fn a_resize_repaint_keeps_the_item_and_a_real_print_still_clears_it() {
 /// and that repaint reaches the watcher as output. The watcher used to take it for a print and
 /// clear the item, so an item vanished whenever its pane was laid out. The console here is a
 /// real `cmd.exe` that prints a question, waits, and prints again: the resize is the strip
-/// appearing, and the later print is the control that a real one still clears the item.
+/// appearing, and the later print is the control that a real one still clears the item. The
+/// console stays up after that print, so the clear is observed while the child is still running
+/// and cannot be a symptom of it exiting: the clear happens before the child ends.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
@@ -701,7 +745,7 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
         args: [
             "/D",
             "/C",
-            "echo Continue? (y/N) & ping -n 6 127.0.0.1 >nul & echo Finished profile",
+            "echo Continue? (y/N) & ping -n 6 127.0.0.1 >nul & echo Finished profile & ping -n 60 127.0.0.1 >nul",
         ]
         .into_iter()
         .map(Into::into)
@@ -773,13 +817,29 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
         attention_values(&core, &thread_id)
     );
 
-    // The control: the console prints for real, and that does clear the item.
+    // The control: the console prints for real, and that does clear the item. The console is
+    // still up: it waits for a minute after printing, so the clear is observed with the child
+    // alive and is not what its exit reports.
     let cleared = wait_for_op(&core, &thread_id, "clear", Duration::from_secs(15))
         .await
         .expect("the program printing again should clear the item");
     assert_eq!(cleared["reason"], "output");
     assert_eq!(cleared["id"], id.as_str());
+    assert!(
+        session.is_alive() && session.exit_code().is_none(),
+        "the clear must be observed before the child exits, not because it did"
+    );
+    assert!(
+        wait_for_op(&core, &thread_id, "closed", Duration::ZERO)
+            .await
+            .is_none(),
+        "the child was still running when the item was cleared: {:?}",
+        attention_values(&core, &thread_id)
+    );
     assert!(core.terminal_attention(&thread_id).unwrap().is_empty());
+    // The console outlives the clear by a minute, so the watcher is stopped and the terminal
+    // closed here rather than left to the end of the child.
+    let _ = core.terminals.close_one(&thread_id, "engine-console");
     task.abort();
 }
 
