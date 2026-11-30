@@ -27,6 +27,7 @@ use crate::crew::background::parse_wire;
 use crate::crew::needs_you::Scope;
 use crate::crew::{key_needles, redact, withhold};
 use crate::error::{CoreError, Result};
+use crate::redaction::cut_safely;
 use crate::store::{AutopilotEvent, EVENT_KINDS, MergeEntry, MergeRecord};
 
 /// The most a page holds, and what it holds when the caller says nothing.
@@ -648,6 +649,17 @@ impl Core {
                             .collect()
                     })
                     .unwrap_or_default();
+                // The route that built the task, read before its id moves. A store error is no route: the rest of the row
+                // still reads.
+                let route = self
+                    .store
+                    .crew_route_decisions(&item.task_id)
+                    .ok()
+                    .and_then(|mut decisions| decisions.pop());
+                let engine = route.as_ref().map(|route| route.engine.as_str().to_owned());
+                let model = route
+                    .as_ref()
+                    .map(|route| cut_safely(&scrub.text(route.model.as_str()), 80));
                 wire::AutopilotReviewItem {
                     risk: risk_wire(item.risk.name()),
                     reasons: scrub.texts(&item.reasons),
@@ -665,6 +677,8 @@ impl Core {
                     watch,
                     needs_person: item.needs_person.as_deref().map(|n| scrub.text(n)),
                     area_modes,
+                    engine,
+                    model,
                     task_id: item.task_id,
                 }
             })
