@@ -143,6 +143,47 @@ async fn a_clean_question_is_given_in_full_and_not_hidden() {
 }
 
 #[tokio::test]
+async fn a_task_needs_person_item_names_the_thread_the_question_was_asked_in() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let id = needs_person_task(&w, "Which database?").await;
+
+    let item = item_of(&w, NeedsYouKind::TaskNeedsPerson, &id);
+    assert!(item.project_id.is_some(), "the lead thread names a project");
+    assert_eq!(item.thread_id.as_deref(), Some(w.lead.as_str()));
+}
+
+#[tokio::test]
+async fn a_manual_check_item_names_no_thread() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let id = needs_person_task(&w, "A manual check waits.").await;
+    w.core
+        .store
+        .park_manual_check(&id, "chk-manual", 1_800_000_000)
+        .unwrap();
+
+    let item = item_of(&w, NeedsYouKind::ManualCheck, &id);
+    assert!(item.project_id.is_some(), "the lead thread names a project");
+    assert!(item.thread_id.is_none(), "{:?}", item.thread_id);
+}
+
+#[tokio::test]
+async fn a_could_not_start_item_names_no_thread() {
+    let w = crew(arc(|_, _| Turn::Silent)).await;
+    let (answer, error) = w
+        .start(
+            brief(json!({ "engine": { "id": "ghost", "assigned_by": "lead" } })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let id = answer["task"].as_str().unwrap().to_owned();
+
+    let item = item_of(&w, NeedsYouKind::CouldNotStart, &id);
+    assert!(item.project_id.is_some(), "the lead thread names a project");
+    assert!(item.thread_id.is_none(), "{:?}", item.thread_id);
+}
+
+#[tokio::test]
 async fn a_question_that_holds_a_secret_is_hidden_and_no_part_of_it_is_shown() {
     let w = crew(arc(|_, _| Turn::Hang)).await;
     let secret = format!("ghp_{}", "a1B2c3D4e5".repeat(4));

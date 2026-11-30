@@ -59,4 +59,9 @@ question?: string | null,
  * patterns or a crew's answer key was in it. `question` is then absent and `reason` falls back to the kind's fixed words,
  * so no part of the text is shown.
  */
-question_hidden: boolean, };
+question_hidden: boolean, 
+/**
+ * The lead thread that leads the item's task (crew_runs.lead_thread_id), set only for a `task_needs_person` item so a
+ * window can open the thread the question was asked in; absent for every other kind and when the task has no lead thread.
+ */
+thread_id?: string | null, };
