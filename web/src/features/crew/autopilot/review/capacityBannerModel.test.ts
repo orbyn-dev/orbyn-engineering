@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CapacityState } from "../../../../generated/CapacityState";
 import type { HeldStart } from "../../../../generated/HeldStart";
-import { capacityBannerOf, dismissedResumedAt, dismissResumedAt, RESUMED_DISMISSED_KEY } from "./capacityBanner";
+import { capacityBannerOf, dismissedResumedAt, dismissResumedAt, RESUMED_DISMISSED_KEY } from "./capacityBannerModel";
 
 afterEach(() => vi.restoreAllMocks());
 

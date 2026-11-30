@@ -7,7 +7,7 @@ import type { CapacityState } from "../../../../generated/CapacityState";
 import type { HeldStart } from "../../../../generated/HeldStart";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
-import { RESUMED_DISMISSED_KEY } from "./capacityBanner";
+import { RESUMED_DISMISSED_KEY } from "./capacityBannerModel";
 import { ReviewTab } from "./ReviewTab";
 
 let mock: MockApi;

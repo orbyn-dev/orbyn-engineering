@@ -4,7 +4,7 @@ import type { CapacityState } from "../../../../generated/CapacityState";
 import { navigate } from "../../../../product/state/route";
 import { Button } from "../../../../ui/controls";
 import { changes } from "../../capacity/live/model";
-import { capacityBannerOf, dismissedResumedAt, dismissResumedAt, type CapacityBanner as BannerState } from "./capacityBanner";
+import { capacityBannerOf, dismissedResumedAt, dismissResumedAt, type CapacityBanner as BannerState } from "./capacityBannerModel";
 import { Act } from "./Parts";
 
 /** Unix seconds as the viewer's own clock, 24 h: "16:48". */
