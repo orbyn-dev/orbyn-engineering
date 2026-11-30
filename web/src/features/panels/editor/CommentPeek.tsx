@@ -16,8 +16,9 @@ export interface PeekComment {
 
 /**
  * The peek card a commented line's gutter dot opens. It is not modal: the code keeps its place,
- * the card overlays the lines below (or above, when there is no room below), and the editor stays
- * the page. Esc returns to the dot; Remove returns to the text, as the list under the editor does.
+ * the card overlays the lines below (or above, when there is no room below), capped to the editor
+ * body so it never leaves it, and the editor stays the page. Esc returns to the dot; Remove
+ * returns to the text, as the list under the editor does.
  */
 export function CommentPeek({
   line,
@@ -122,6 +123,8 @@ export function CommentPeek({
 
   const place = peekPlacement({ lineTop, lineHeight, cardHeight: size.cardHeight, bodyHeight: size.bodyHeight });
   const box = peekBox({ bodyWidth: size.bodyWidth, gutterWidth: PEEK_GUTTER });
+  // A card taller than the body is capped to it and scrolls, so it fits after the cap is measured.
+  const cap = place.maxHeight === undefined ? {} : { maxHeight: place.maxHeight, overflowY: "auto" as const };
 
   return (
     <div
@@ -133,6 +136,7 @@ export function CommentPeek({
       style={{
         transform: `translateY(${place.top}px)`,
         ...(box.width > 0 ? { left: box.left, width: box.width } : {}),
+        ...cap,
       }}
       onKeyDown={onKeyDown}
     >

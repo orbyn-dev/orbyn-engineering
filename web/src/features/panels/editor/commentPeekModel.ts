@@ -8,16 +8,19 @@ export const PEEK_SIDE = 24;
 export const PEEK_EDGE = 16;
 
 export interface PeekPlacement {
-  /** The card's top inside the editor body, after the text's scroll. */
+  /** The card's top inside the editor body, after the text's scroll; never above the body. */
   top: number;
   /** Below did not fit, so the card sits above the line, its bottom at the line's top. */
   above: boolean;
+  /** The body's height when it is finite, so a card taller than the body can be capped. */
+  maxHeight: number | undefined;
 }
 
 /**
  * Where a card goes beside its line, in the editor body's coordinates. Below the line is the
  * default; a card that would end past the body flips to above the line and is anchored by its
- * bottom edge to the line's top. An exact fit stays below.
+ * bottom edge to the line's top. An exact fit stays below. A card that fits neither is pushed
+ * inside the body and capped to its height.
  */
 export function peekPlacement({
   lineTop,
@@ -32,7 +35,13 @@ export function peekPlacement({
 }): PeekPlacement {
   const below = lineTop + lineHeight;
   const above = cardHeight > bodyHeight - below;
-  return above ? { top: lineTop - cardHeight, above: true } : { top: below, above: false };
+  const top = above ? lineTop - cardHeight : below;
+  const maxTop = Math.max(0, bodyHeight - cardHeight);
+  return {
+    top: Math.min(Math.max(top, 0), maxTop),
+    above,
+    maxHeight: Number.isFinite(bodyHeight) ? bodyHeight : undefined,
+  };
 }
 
 export interface PeekBox {
