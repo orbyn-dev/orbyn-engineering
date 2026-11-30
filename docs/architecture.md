@@ -808,6 +808,17 @@ label candidates) answer from the last known value and take `?refresh=1`; any wr
 request drops what was kept for it ([Instant reads](#instant-reads)), except a viewed mark: the
 files read already kept takes GitHub's new state, so no second forge read is needed to show it.
 
+A source-control host is turned off for this computer with the global
+`disabled_source_control_hosts` preference, a list of forge ids (`github`, `gitlab`,
+`azure`, `forgejo` and `bitbucket`). `GET /api/forges` still lists every host, with the
+installed, signed-in and account state its CLI reports, and each row carries `enabled`.
+A disabled host is refused for publishing and for opening, commenting on, merging,
+closing or checking a pull request, and for a pull request read that asks its CLI,
+with the host's own name in
+`GitHub is turned off in Settings > Source control.`. The list is machine-local and
+never syncs, and it is applied when the list is read, so a change takes effect without
+a rescan.
+
 The detail page keys its extras read by the selected project, number and loaded pull
 revision. Local mutations and manual retries force a fresh extras read; an older
 request cannot replace a later read or another selection. In the approved detail,

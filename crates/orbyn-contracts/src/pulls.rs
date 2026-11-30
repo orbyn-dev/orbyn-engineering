@@ -557,6 +557,7 @@ pub struct ForgeStatus {
     pub installed: bool,
     pub version: Option<String>,
     pub signed_in: bool,
+    pub enabled: bool,
     pub accounts: Vec<String>,
     /// The login the CLI is signed in as; `None` when signed out or the forge has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]

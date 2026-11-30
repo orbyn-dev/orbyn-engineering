@@ -1,5 +1,6 @@
 use crate::app::Core;
-use orbyn_contracts::{ForgeStatus, PullFile, PullRequest};
+use orbyn_contracts::{ForgeStatus, PublishProject, PullFile, PullRequest};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use super::stack::stack_of;
@@ -279,6 +280,7 @@ fn forge_stub(name: &str) -> ForgeStatus {
         installed: false,
         version: None,
         signed_in: false,
+        enabled: true,
         accounts: Vec::new(),
         viewer: None,
         problem: None,
@@ -301,6 +303,104 @@ async fn forges_answer_from_memory_without_asking_the_clis() {
         assert_eq!(core.forges(false).await[0].id, "kept");
     }
     assert!(started.elapsed() < Duration::from_millis(500));
+}
+
+#[tokio::test]
+async fn a_disabled_host_stays_listed_with_enabled_false_without_a_rescan() {
+    let dir = crate::testing::TempDir::new();
+    let mut config =
+        crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    let key = crate::util::swr::key(&["forges"]);
+    let mut github = forge_stub("github");
+    github.installed = true;
+    github.signed_in = true;
+    github.accounts = vec!["octo".into()];
+    core.scm_reads
+        .forges
+        .put(&key, vec![github, forge_stub("gitlab")]);
+    assert!(core.forges(false).await.iter().all(|forge| forge.enabled));
+    core.set_preferences(
+        None,
+        &BTreeMap::from([(
+            "disabled_source_control_hosts".into(),
+            serde_json::json!(["github"]),
+        )]),
+    )
+    .unwrap();
+    // No rescan: the kept CLI answers are reused and only `enabled` changes.
+    let forges = core.forges(false).await;
+    let github = forges
+        .iter()
+        .find(|forge| forge.id == "github")
+        .expect("a disabled host is still listed");
+    assert!(!github.enabled);
+    assert!(
+        github.installed && github.signed_in && github.accounts[0] == "octo",
+        "the row keeps the CLI's real state"
+    );
+    assert!(
+        forges
+            .iter()
+            .find(|forge| forge.id == "gitlab")
+            .expect("the other host")
+            .enabled
+    );
+    core.set_preferences(
+        None,
+        &BTreeMap::from([(
+            "disabled_source_control_hosts".into(),
+            serde_json::json!([]),
+        )]),
+    )
+    .unwrap();
+    assert!(core.forges(false).await.iter().all(|forge| forge.enabled));
+}
+
+#[tokio::test]
+async fn publishing_through_a_host_turned_off_is_refused() {
+    let dir = crate::testing::TempDir::new();
+    let mut config =
+        crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    let folder = dir.path().join("app");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.to_string_lossy().into_owned();
+    let project = core
+        .store
+        .add_project(crate::store::NewProject {
+            path: &path,
+            name: "app",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    core.set_preferences(
+        None,
+        &BTreeMap::from([(
+            "disabled_source_control_hosts".into(),
+            serde_json::json!(["github"]),
+        )]),
+    )
+    .unwrap();
+    let request = PublishProject {
+        name: Some("app".into()),
+        private: true,
+        forge: None,
+    };
+    let error = core
+        .publish_project(&project.id, &request, "test")
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        &error,
+        CoreError::Invalid(message)
+            if message == "GitHub is turned off in Settings > Source control."
+    ));
 }
 
 #[tokio::test]

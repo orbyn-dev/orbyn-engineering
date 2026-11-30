@@ -61,6 +61,7 @@ pub async fn forge_status(forge: Forge) -> orbyn_contracts::ForgeStatus {
         installed: false,
         version: None,
         signed_in: false,
+        enabled: true,
         accounts: Vec::new(),
         viewer: None,
         problem: None,
