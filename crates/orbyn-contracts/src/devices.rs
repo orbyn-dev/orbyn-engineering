@@ -332,9 +332,77 @@ pub enum AgentGrantBy {
 }
 }
 
+wire_enum! {
+/// The state of one agent device request as the shim waits on it.
+pub enum AgentDeviceStatus {
+    Waiting,
+    Once,
+    Thread,
+    Denied,
+}
+}
+
+wire_enum! {
+/// The person's answer to one request: this command only, this thread, or no.
+pub enum AgentDeviceDecision {
+    Once,
+    Thread,
+    Deny,
+}
+}
+
 wire! {
-/// One waiting request for an agent to use a device. H27 PR 1 has no producer,
-/// so `GET /api/devices/agent-access` always leaves `request` null.
+/// `POST /api/devices/agent-access/requests`: the shim names the device and
+/// agent; the thread comes from the per-run token, never the body.
+#[serde(deny_unknown_fields)]
+pub struct AgentDeviceRequestInput {
+    pub device: String,
+    pub agent: String,
+}
+}
+
+wire! {
+/// The answer to opening a request. `waiting` means the shim should poll;
+/// `once`, `thread` or `denied` means the request was already answered by an
+/// existing grant or the lead path.
+#[serde(deny_unknown_fields)]
+pub struct AgentDeviceOpened {
+    pub id: String,
+    pub status: AgentDeviceStatus,
+}
+}
+
+wire! {
+/// `GET /api/devices/agent-access/requests/{id}`: the answer, after a long poll.
+#[serde(deny_unknown_fields)]
+pub struct AgentDeviceState {
+    pub status: AgentDeviceStatus,
+}
+}
+
+wire! {
+/// `POST /api/devices/agent-access/requests/{id}/answer`: a person's decision
+/// and, for a denial, the words the agent reads.
+#[serde(deny_unknown_fields)]
+pub struct AgentDeviceAnswer {
+    pub decision: AgentDeviceDecision,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reply: Option<String>,
+}
+}
+
+wire! {
+/// `PUT /api/devices/agent-access`: the person's switch. A write that turns it
+/// on is refused while agent device access stays unbuilt.
+#[serde(deny_unknown_fields)]
+pub struct AgentAccessSetting {
+    pub enabled: bool,
+}
+}
+
+wire! {
+/// One waiting request for an agent to use a device.
 #[serde(deny_unknown_fields)]
 pub struct AgentDeviceRequest {
     pub id: String,
@@ -345,8 +413,7 @@ pub struct AgentDeviceRequest {
 }
 
 wire! {
-/// One answer that lets an agent use a device. H27 PR 1 has no producer, so
-/// `GET /api/devices/agent-access` always leaves `grant` null.
+/// One answer that lets an agent use a device.
 #[serde(deny_unknown_fields)]
 pub struct AgentDeviceGrant {
     pub agent: String,

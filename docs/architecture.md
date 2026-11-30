@@ -223,8 +223,13 @@ Claude stays on `--permission-mode default` and the gate accepts for it, because
 `mcp__orbyn_engineering__approve`, so either would defeat the write scope. A rule
 still wins, computer and browser actions still ask, and the write scope is checked
 first. An agent device request is never answered by policy or the thread's permission
-mode, even under Auto or Full Access. A person's thread answer stores one grant for
-that one device; archiving, settling or deleting the thread drops it. Plan mode
+mode, even under Auto or Full Access. The `agent-device` shim routes take only the
+per-run MCP token (a distinct header outside the service credential) and read the
+switch and the install at use time; a stored grant never answers while either is
+off. A grant names one thread and one device and keeps the live platform and name,
+so a removed id reused by another device asks again. The Crew lead path is the only
+non-person answerer and records `by: lead`; a person's thread answer stores one grant
+for that one device; archiving, settling or deleting the thread drops it. Plan mode
 refuses file changes, runs Claude in `plan` and Codex with both
 the read-only sandbox and native `collaborationMode: plan`. Ordinary Codex turns
 explicitly select native `default` mode, including when resuming a plan session.

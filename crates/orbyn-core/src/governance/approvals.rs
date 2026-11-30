@@ -1,13 +1,17 @@
 //! The single gate every engine action passes: policy first, then a person.
 //! Any failure on this path is a denial.
 
+#[path = "approvals_device.rs"]
+mod device;
+
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orbyn_contracts::{
-    ActionKind, Approval, ApprovalState, ApprovalVia, PermissionMode, PolicyDecision, PolicyEffect,
+    ActionKind, AgentDeviceStatus, Approval, ApprovalState, ApprovalVia, PermissionMode,
+    PolicyDecision, PolicyEffect,
 };
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -160,6 +164,21 @@ pub struct DeviceAsk {
     pub agent: String,
 }
 
+/// What the live device list said about a request's device. A thread grant is
+/// compared with this every time, so an id reused by a new device asks again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceFacts {
+    pub platform: String,
+    pub name: String,
+}
+
+/// One request as a shim opens it: the id to poll and the state it starts in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceOpened {
+    pub id: String,
+    pub status: AgentDeviceStatus,
+}
+
 /// A person's answer to a device request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceDecision {
@@ -273,78 +292,6 @@ impl ApprovalGate {
                 Verdict::Deny("Orbyn could not reach its approval service.".to_owned())
             }
         }
-    }
-
-    /// Asks a person whether this agent may drive the device. Policy rules and the
-    /// thread's permission mode are never read, so Auto and Full Access still ask.
-    /// A thread grant for this exact device answers without a person.
-    pub async fn request_device(&self, scope: &RunScope, ask: DeviceAsk) -> Verdict {
-        match self.request_device_inner(scope, ask).await {
-            Ok(verdict) => verdict,
-            Err(error) => {
-                tracing::warn!(%error, run_id = %scope.run_id, "device approval path failed; denying");
-                Verdict::Deny("Orbyn could not reach its approval service.".to_owned())
-            }
-        }
-    }
-
-    async fn request_device_inner(&self, scope: &RunScope, ask: DeviceAsk) -> Result<Verdict> {
-        if self
-            .store
-            .device_grant(&scope.thread_id, &ask.device_id)?
-            .is_some()
-        {
-            return Ok(Verdict::Allow);
-        }
-        let Some(_waiting) = self.waiting_slot(&scope.run_id) else {
-            return Ok(Verdict::Deny(
-                "Too many approvals are waiting for this run. Decide them or stop the run first."
-                    .to_owned(),
-            ));
-        };
-        // The waiter must exist before the row does, or a fast decision is lost.
-        let id = new_id();
-        let (sender, receiver) = oneshot::channel();
-        self.lock().insert(id.clone(), sender);
-        let mut pending = PendingGuard {
-            gate: self,
-            id: id.clone(),
-            settled: false,
-        };
-        self.store.create_approval(NewApproval {
-            id: id.clone(),
-            run_id: scope.run_id.clone(),
-            engine: scope.engine.clone(),
-            kind: ActionKind::Device,
-            target: ask.device_id.clone(),
-            summary: format!("Use device {}", ask.device_id),
-            detail: json!({ "device": ask.device_id, "agent": ask.agent }),
-            decision: PolicyDecision {
-                effect: PolicyEffect::Ask,
-                rule_id: None,
-                source: "device".into(),
-                reason: "A device request always asks a person".into(),
-            },
-            via: current_via(),
-        })?;
-        let outcome = tokio::time::timeout(self.timeout, receiver).await;
-        pending.settled = true;
-        let state = match outcome {
-            Ok(Ok(state)) => state,
-            // Timeout, or a waiter dropped by shutdown: the store decides what stands.
-            _ => {
-                self.lock().remove(&id);
-                self.store.expire_approval(&id, "system:timeout")?.state
-            }
-        };
-        Ok(match state {
-            ApprovalState::Allowed => Verdict::Allow,
-            ApprovalState::Denied => Verdict::Deny(
-                self.take_feedback(&id)
-                    .unwrap_or_else(|| "Denied in Orbyn.".to_owned()),
-            ),
-            _ => Verdict::Deny("The approval expired without a decision.".to_owned()),
-        })
     }
 
     /// A write outside the selected checkout is denied before policy, so no rule

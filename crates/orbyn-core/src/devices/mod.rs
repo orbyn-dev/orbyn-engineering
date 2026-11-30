@@ -9,6 +9,7 @@
 
 mod agent_access;
 mod agent_device;
+mod agent_requests;
 mod parse;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -17,6 +18,7 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
+pub use agent_requests::LONG_POLL;
 pub use agent_device::{
     AGENT_DEVICE_NEEDS_NODE_MESSAGE, INSTALL_BUSY_MESSAGE, INSTALL_FAILED_MESSAGE, INTEGRITY,
     InstallOutcome, PACKAGE, TARBALL_URL, VERSION,

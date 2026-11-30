@@ -1,31 +1,97 @@
-//! The read-only agent-access state (docs/devices.md, H27).
+//! The agent-access state and the setting check every request reads at use time
+//! (docs/devices.md, H27).
 //!
-//! The setting is the person's switch, and the H21 install is the other half: access
-//! is on only when both are. H27 PR 1 has no request or grant producer yet, so both
-//! are always `None`.
+//! The setting is the person's switch, and the H21 install is the other half:
+//! access is on only when both are. The switch still refuses to be turned on.
 
-use orbyn_contracts::{AgentAccessState, DeviceToolList, DeviceToolState};
+use orbyn_contracts::{
+    AgentAccessState, AgentDeviceGrant, AgentDeviceRequest, AgentGrantBy, AgentGrantScope, Approval,
+    DeviceToolList, DeviceToolState,
+};
 
 use super::PACKAGE;
 use crate::app::Core;
 use crate::error::Result;
+use crate::store::DeviceGrant;
 
+/// The setting a person's switch writes.
+pub const SETTING: &str = "enable_agent_device_access";
+/// The sentence a request gets while the switch is off.
+pub const OFF_MESSAGE: &str = "Agent access is off.";
 /// The sentence the state carries when the switch is on but the CLI is not installed.
-const INSTALL_FIRST_MESSAGE: &str = "Install agent-device first.";
+pub const INSTALL_FIRST_MESSAGE: &str = "Install agent-device first.";
 
 impl Core {
     /// The agent-access state for the environment, or for one project's override.
     pub async fn agent_access_state(&self, project: Option<&str>) -> Result<AgentAccessState> {
-        let stored = self.preference("enable_agent_device_access", project)?;
-        let setting = stored.as_bool() == Some(true);
+        let setting = self.agent_access_setting(project)?;
         let installed = setting && agent_device_installed(&self.devices.tools().await);
         let (enabled, reason) = combine(setting, installed);
+        let request = self
+            .store
+            .latest_pending_device_request(project)?
+            .map(|approval| agent_request(&approval));
+        let grant = self
+            .store
+            .latest_device_grant(project)?
+            .as_ref()
+            .map(agent_grant);
         Ok(AgentAccessState {
             enabled,
-            request: None,
-            grant: None,
+            request,
+            grant,
             reason: reason.map(str::to_owned),
         })
+    }
+
+    /// Whether the person's switch is on for this environment or project.
+    pub fn agent_access_setting(&self, project: Option<&str>) -> Result<bool> {
+        Ok(self.preference(SETTING, project)?.as_bool() == Some(true))
+    }
+
+    /// The refusal a request reads at use time, or `None` when access is on and
+    /// the CLI is ready. The setting is read on every call, never cached.
+    pub async fn agent_access_refusal(
+        &self,
+        project: Option<&str>,
+    ) -> Result<Option<&'static str>> {
+        if !self.agent_access_setting(project)? {
+            return Ok(Some(OFF_MESSAGE));
+        }
+        if !agent_device_installed(&self.devices.tools().await) {
+            return Ok(Some(INSTALL_FIRST_MESSAGE));
+        }
+        Ok(None)
+    }
+}
+
+fn agent_request(approval: &Approval) -> AgentDeviceRequest {
+    AgentDeviceRequest {
+        id: approval.id.clone(),
+        agent: approval
+            .detail
+            .get("agent")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        device: approval
+            .detail
+            .get("device")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        thread: Some(approval.thread_id.clone()),
+    }
+}
+
+fn agent_grant(grant: &DeviceGrant) -> AgentDeviceGrant {
+    AgentDeviceGrant {
+        agent: grant.agent.clone(),
+        device: grant.device_id.clone(),
+        scope: AgentGrantScope::Thread,
+        thread: Some(grant.thread_id.clone()),
+        by: (grant.by.as_deref() == Some("lead")).then_some(AgentGrantBy::Lead),
+        mode: grant.mode.clone(),
     }
 }
 

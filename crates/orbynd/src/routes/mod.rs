@@ -3,6 +3,7 @@
 //! origin layers.
 
 pub mod account;
+mod agent_device;
 mod agent_mcp;
 mod auth;
 mod automations;
@@ -157,6 +158,7 @@ pub fn router(state: AppState) -> Router {
         .merge(account::routes(state.clone()))
         .merge(crew::routes(state.clone()))
         .merge(devices::routes())
+        .merge(agent_device::person_routes())
         .merge(media::routes())
         .merge(settings::routes())
         .merge(secrets::routes(state.clone()))
@@ -200,6 +202,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth::routes())
         .merge(automations::public_routes())
         .merge(agent_mcp::routes())
+        .merge(agent_device::agent_routes())
         .fallback(ui::serve)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn_with_state(access, access::guard_origin))

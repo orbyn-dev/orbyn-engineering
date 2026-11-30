@@ -321,14 +321,32 @@ impl Store {
                 .detail
                 .get("agent")
                 .and_then(Value::as_str)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .to_owned();
             let action = match (device, state) {
                 (true, ApprovalState::Allowed) => "device.agent.grant".to_owned(),
                 (true, ApprovalState::Denied) => "device.agent.deny".to_owned(),
                 _ => format!("approval.{}", wire_name(state)?),
             };
+            let answer = if device {
+                match (state, remember) {
+                    (ApprovalState::Allowed, Remember::ThreadGrant) => Some("thread"),
+                    (ApprovalState::Allowed, _) => Some("once"),
+                    (ApprovalState::Denied, _) => Some("deny"),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let detail = if device {
-                json!({ "approval_id": id, "agent": device_agent })
+                let mut detail = json!({ "approval_id": id, "agent": &device_agent });
+                if let Some(answer) = answer {
+                    detail["answer"] = json!(answer);
+                }
+                if actor == "lead" {
+                    detail["by"] = json!("lead");
+                }
+                detail
             } else {
                 json!({ "approval_id": id, "remember": remember == Remember::PolicyRule })
             };
@@ -346,10 +364,20 @@ impl Store {
                 },
             )?;
             let stamp = now();
+            if let Some(answer) = answer {
+                approval.detail["answer"] = json!(answer);
+            }
             let changed = tx.execute(
-                "UPDATE approvals SET state = ?2, decided_by = ?3, decided_at = ?4
+                "UPDATE approvals SET state = ?2, decided_by = ?3, decided_at = ?4,
+                    detail = ?5
                  WHERE id = ?1 AND state = 'pending'",
-                params![id, wire_name(state)?, actor, stamp],
+                params![
+                    id,
+                    wire_name(state)?,
+                    actor,
+                    stamp,
+                    serde_json::to_string(&approval.detail)?
+                ],
             )?;
             if changed == 0 {
                 return Err(CoreError::Internal(
@@ -371,13 +399,34 @@ impl Store {
                     actor,
                     &stamp,
                 )?,
-                Remember::ThreadGrant => super::device_grants::grant_in(
-                    tx,
-                    &guard.thread_id,
-                    &target,
-                    device_agent,
-                    &stamp,
-                )?,
+                Remember::ThreadGrant => {
+                    let facts = super::device_grants::DeviceGrantFacts {
+                        platform: approval
+                            .detail
+                            .get("platform")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        name: approval
+                            .detail
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        by: (actor == "lead").then(|| "lead".to_owned()),
+                        mode: approval
+                            .detail
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                    };
+                    super::device_grants::grant_in(
+                        tx,
+                        &guard.thread_id,
+                        &target,
+                        &device_agent,
+                        &facts,
+                        &stamp,
+                    )?
+                }
                 Remember::Nothing => {}
             }
             let remaining = super::questions::open_requests(tx, &approval.run_id)?;
@@ -470,5 +519,46 @@ impl Store {
         )?;
         let rows = statement.query_map([thread_id], approval_row)?;
         rows.map(|row| Ok(row?.0)).collect()
+    }
+
+    /// Expires every waiting device request. Turning the agent-access switch
+    /// off drops the requests it made, as it drops its grants.
+    pub fn expire_pending_device_requests(&self, actor: &str) -> Result<usize> {
+        let ids: Vec<String> = {
+            let conn = self.reader();
+            let mut statement = conn.prepare(
+                "SELECT id FROM approvals WHERE kind = 'device' AND state = 'pending'",
+            )?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut expired = 0;
+        for id in ids {
+            match self.expire_approval(&id, actor) {
+                Ok(_) => expired += 1,
+                Err(CoreError::AlreadyDecided(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(expired)
+    }
+
+    /// The newest device request waiting for a person in one project, or on
+    /// this computer, for the agent-access state read.
+    pub fn latest_pending_device_request(
+        &self,
+        project_id: Option<&str>,
+    ) -> Result<Option<Approval>> {
+        let conn = self.reader();
+        Ok(conn
+            .query_row(
+                "SELECT a.* FROM approvals a JOIN threads t ON t.id = a.thread_id
+                 WHERE a.kind = 'device' AND a.state = 'pending'
+                   AND (?1 IS NULL OR t.project_id = ?1)
+                 ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1",
+                [project_id],
+                |row| approval_row(row).map(|(approval, _)| approval),
+            )
+            .optional()?)
     }
 }
