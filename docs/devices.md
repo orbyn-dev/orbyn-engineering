@@ -514,10 +514,12 @@ that (Android: `adb` and the emulator; iOS: `xcrun`). On a machine with none the
 `tools/list` and a call is not found, like any unknown tool; the check is the service's own
 `Devices::tools_available`, read once per process.
 
-Group 2's `orbyn_device_open` and `orbyn_device_close` are not built. They belong to a thread's
-device panel and its live view, and this service has no device-panel state, no live-view route and
-no boot command, so the two tools are blocked on that unbuilt surface (the device panel and live
-view are H20, H22 and H23; H21 is device setup; see issue #1611). Building them would add a new route and UI, so nothing stands in for them.
+Group 2's `orbyn_device_open` and `orbyn_device_close` are not built. The device panel and live view
+they belong to are built (H20, H22 and H23; H21 is device setup), the live view polling the built
+`frame` action. What the two tools lack is a boot action: `DeviceActionType` is a closed enum with
+none (`crates/orbyn-contracts/src/devices.rs:112-125`). They also need thread-scoped panel state,
+which no service holds: the open tabs and the last device are per-person UI state in the web client.
+So nothing stands in for them until a boot command exists (see issue #1611).
 `power_off` is built because the service already had the power-off action; it adds no new service
 capability, though it is new gated agent authority: it goes through the same approval gate as the other
 tools.
