@@ -322,25 +322,6 @@
   color: var(--color-warnText);
   font-weight: 500;
 }
-.limit-left {
-  font-weight: 500;
-}
-.xbar {
-  display: block;
-  height: 3px;
-  margin-top: 6px;
-  border-radius: 2px;
-  background: var(--color-sunken);
-  overflow: hidden;
-}
-.xbar > i {
-  display: block;
-  height: 100%;
-  background: var(--color-warnText);
-}
-.limit-wait {
-  display: block;
-}
 .archived-text {
   display: flex;
   align-items: center;
