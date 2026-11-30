@@ -45,7 +45,7 @@ becomes 1; Unix process status exposes its usual low eight exit bits.
 | --- | --- |
 | `orbyn [FOLDER]` | Start or reuse a responding service and open its browser UI; register the folder if needed. |
 | `orbyn start [FOLDER] [--no-open]` | Same start behavior; optionally leave the browser alone. |
-| `orbyn app [FOLDER]` | Open the desktop app through `orbyn://`; a folder uses its project route and requires service discovery. |
+| `orbyn app [FOLDER]` | Open the desktop app through `orbyn://`; with no folder it uses the current folder only when it is inside a Git repository and a service is running, otherwise the bare link, while a folder uses its project route and requires service discovery. |
 | `orbyn serve [OPTIONS...]` | Run sibling `orbynd serve` in this terminal, forwarding its options. |
 | `orbyn status` | Report service URL/version, active runs, terminals and workspace configuration. |
 
