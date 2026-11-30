@@ -19,7 +19,7 @@
 .bd-info { background: var(--color-blueSoft); color: var(--color-blue); box-shadow: none; }
 .bd-ok { background: var(--color-greenSoft); color: var(--color-green); box-shadow: none; }
 .bd-warn { background: var(--color-warnSoft); color: var(--color-warnText); box-shadow: inset 0 0 0 1px var(--color-warnBorder); }
-.bd-n { margin-left: auto; color: var(--color-muted); font-family: var(--font-mono); font-size: 11px; }
+.bd-n { margin-left: auto; color: var(--color-muted); font-family: var(--font-mono); font-size: 11.5px; }
 .bd-col[data-rail] .bd-n { margin-left: 0; }
 .bd-spin { width: 11px; height: 11px; border-radius: 50%; border: 1.6px solid var(--color-borderStrong); border-top-color: var(--color-textSoft); display: inline-block; animation: spin 900ms linear infinite; }
 @media (prefers-reduced-motion: reduce) { .bd-spin { animation: none; } }
@@ -39,7 +39,7 @@
 .bd-empty { padding: 14px 4px; color: var(--color-muted); font-size: 12px; text-align: center; }
 .bd-more { margin-left: auto; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; background: none; color: var(--color-muted); border-radius: 7px; cursor: pointer; }
 .bd-more:hover { background: var(--color-sunken); }
-.bd-note { margin-left: 6px; color: var(--color-muted); font-size: 11px; }
+.bd-note { margin-left: 6px; color: var(--color-muted); font-size: 11.5px; }
 
 /* Below 640 px: a list of state groups, one under the other, with the same headers. */
 @container (max-width: 640px) {
