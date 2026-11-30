@@ -552,6 +552,12 @@ async fn late_rejected_steer_after_cancel_remains_held_without_starting_work() {
     let scope = RunScope {
         run_id: run.id.clone(),
         thread_id: f.thread.clone(),
+        project_id: f
+            .core
+            .store
+            .thread(&f.thread)
+            .expect("the fixture thread exists")
+            .project_id,
         engine: "script".into(),
         family: "script".into(),
         write_scope: None,
@@ -1238,6 +1244,12 @@ async fn a_steer_reaches_the_engine_masked_and_the_timeline_keeps_it_as_typed() 
     let scope = RunScope {
         run_id: run.id.clone(),
         thread_id: f.thread.clone(),
+        project_id: f
+            .core
+            .store
+            .thread(&f.thread)
+            .expect("the fixture thread exists")
+            .project_id,
         engine: "script".into(),
         family: "script".into(),
         write_scope: None,

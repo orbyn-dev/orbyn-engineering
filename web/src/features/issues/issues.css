@@ -78,6 +78,12 @@
 .iss-left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .iss-actions { display: flex; gap: 8px; }
 .iss-main { display: flex; flex-direction: column; gap: 12px; }
+/* The issue's state changes as activity rows: a dot, the sentence, and the relative time on the right. */
+.iss-activity { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.iss-activity-row { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--color-muted); font-size: var(--text-body); }
+.iss-activity-row::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.iss-activity-words { min-width: 0; overflow-wrap: anywhere; }
+.iss-activity-age { flex: none; margin-left: auto; font-size: var(--text-label); white-space: nowrap; }
 .iss-entry { padding: 12px 14px; border: 1px solid var(--color-divider); border-radius: 8px; overflow-wrap: anywhere; }
 .iss-body { min-width: 0; font-size: var(--text-body); line-height: 1.5; }
 .iss-entry header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: var(--text-meta); }

@@ -636,6 +636,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The ci-release cache is shared with desktop-cache-warm; the release job keeps its own.
@@ -691,7 +693,7 @@ jobs:
           done
       - name: Release script tests
         shell: bash
-        run: node --test scripts/release-evidence.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs
+        run: node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs
       - name: Load the packaged service
         shell: bash
         run: node scripts/smoke-package.mjs
@@ -699,6 +701,17 @@ jobs:
         shell: bash
         working-directory: desktop/src-tauri
         run: cargo test
+      # The shell crate is outside the Cargo workspace, so the Rust clippy job never sees it (#1966).
+      # prepare-bundle above staged the sidecars and resources its build script needs. The Windows leg
+      # is not linted yet: its Windows-only modules have not been run through clippy, so a lint there
+      # would turn a required check red without anyone having seen it first.
+      - name: Lint the shell (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
       - name: Install and start the app
         shell: bash
         run: node scripts/smoke-app.mjs

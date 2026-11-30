@@ -97,6 +97,10 @@ mod crew_schema;
 mod crew_tests;
 mod crew_tier_settings;
 mod crew_worker_provider;
+mod device_grants;
+#[cfg(test)]
+mod device_grants_tests;
+pub use device_grants::{DeviceGrant, DeviceGrantFacts};
 mod hub;
 mod installs;
 mod issues;
@@ -929,6 +933,9 @@ pub(crate) fn delete_thread_in(tx: &Transaction<'_>, id: &str, actor: &str) -> R
             detail: serde_json::json!({ "family": family }),
         },
     )?;
+    for member in &family {
+        device_grants::delete_thread_grants(tx, member)?;
+    }
     let deleted = tx.execute("DELETE FROM threads WHERE id = ?1", [id])?;
     if deleted == 0 {
         return Err(CoreError::NotFound("thread".into()));
@@ -1250,6 +1257,7 @@ fn tombstone_project(
     }
     for thread in &ids {
         tx.execute("DELETE FROM pull_watches WHERE thread_id = ?1", [thread])?;
+        device_grants::delete_thread_grants(tx, thread)?;
         threads::clear_limit(tx, thread)?;
         tx.execute(
             "UPDATE threads SET removed_project_name = ?2, pinned_at = NULL,

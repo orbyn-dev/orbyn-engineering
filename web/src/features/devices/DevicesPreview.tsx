@@ -63,13 +63,9 @@ const frameOf = (hash: string): string => {
 const IOS_MISSING = "Xcode was not found. Install Xcode, then try again.";
 const ANDROID_MISSING = "Android tools were not found. Install Android platform-tools and the emulator.";
 
-function installFor(frame: string) {
-  if (frame === "device-setup-installing") {
-    return { state: "installing" as const, done: 212, total: 340, line: "Downloading agent-device-0.9.3.tgz", lines: ["$ orbyn install agent-device", "[=====     ] 62% Downloading agent-device-0.9.3.tgz"] };
-  }
-  if (frame === "device-setup-failed") {
-    return { state: "failed" as const, done: 212, total: 340, line: "Could not download. The connection dropped at 212 KB.", error: "Connection reset (ECONNRESET)", lines: ["$ orbyn install agent-device", "Error: Connection reset (ECONNRESET)"] };
-  }
+function installFor(frame: string): { state: "installing" | "failed"; error?: string } | null {
+  if (frame === "device-setup-installing") return { state: "installing" };
+  if (frame === "device-setup-failed") return { state: "failed", error: "agent-device could not be installed. Try again." };
   return null;
 }
 

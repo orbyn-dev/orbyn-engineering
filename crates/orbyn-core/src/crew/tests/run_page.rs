@@ -174,7 +174,23 @@ async fn a_finished_task_shows_its_prompt_its_checks_and_what_was_not_verified()
         (id.as_str(), "passed")
     );
     assert!(page.finished);
-    assert!(!page.truncated);
+    // The answer key's preview check cannot run on this device and says why at some length, so the page cuts that one text
+    // and says it did (`truncated`). Nothing else on this page is cut: only the preview texts are long.
+    assert!(
+        page.truncated,
+        "the long preview reason should be flagged as cut"
+    );
+    let long: Vec<&str> = page
+        .checks
+        .iter()
+        .map(|c| c.label.as_str())
+        .chain(page.not_verified.iter().map(String::as_str))
+        .filter(|text| text.chars().count() >= 100)
+        .collect();
+    assert!(
+        !long.is_empty() && long.iter().all(|text| text.starts_with("preview:")),
+        "{long:?}"
+    );
 
     // The prompt is the person's own brief.
     let prompt = page.prompt.as_ref().expect("the task has a brief");

@@ -35,6 +35,7 @@ impl Core {
         let thread = self.scm_thread_in(&watch.thread_id, &repo_id).await?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         let read = read_watch(forge, cwd, number).await;
         let (state, viewer) = match read {
             Ok(read) => read,

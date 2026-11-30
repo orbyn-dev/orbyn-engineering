@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
-import type { ActionResult, DeviceAction, DeviceDetail, DeviceList, DevicesApi, PlatformStatus } from "./contract";
+import type { ActionResult, DeviceAction, DeviceDetail, DeviceList, DevicesApi, DeviceToolInstallResult, DeviceToolList, PlatformStatus } from "./contract";
 import { setLiveDevicesApi } from "./liveStream";
 import { usePlannedSupport } from "./planned";
 
@@ -27,6 +27,9 @@ const http: DevicesApi = {
   },
   detail: (id, signal) => request<DeviceDetail>("GET", `/api/devices/${q(id)}`, undefined, signal),
   act: (id, action: DeviceAction) => request<ActionResult>("POST", `/api/devices/${q(id)}/actions`, action),
+  tools: (signal) => request<DeviceToolList>("GET", "/api/devices/tools", undefined, signal),
+  // Empty body: the route installs the one pinned version and answers when it is done; there is no progress to read.
+  installAgentDevice: () => request<DeviceToolInstallResult>("POST", "/api/devices/tools/agent-device/install"),
 };
 
 let current: DevicesApi = http;

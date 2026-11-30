@@ -6,7 +6,8 @@
 //! of `Router`. Protection is observed, not read from the code: the router is served
 //! on a loopback port and every route gets one request with no credential. A
 //! protected route answers 401 from `require_auth`; the routes that are public on
-//! purpose (`/auth`, `/hooks`, `/mcp`, and the UI fallback) record their status.
+//! purpose (`/auth`, `/hooks`, `/mcp`, the agent token routes, and the UI fallback)
+//! record their status.
 //!
 //! Limit: `note_activity` sits inside `require_auth` and cannot be seen without a
 //! credential, so it is pinned only by both layers being applied to the same
@@ -34,6 +35,13 @@ use crate::http::access::Access;
 
 const TABLE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/routes.json");
 const PUBLIC_PREFIXES: [&str; 3] = ["/auth/", "/hooks/", "/mcp/"];
+/// The shim's own token routes sit outside the service credential and are public
+/// in the table too. They are exact routes: the person routes under the same
+/// prefix stay protected.
+const PUBLIC_ROUTES: [(&str, &str); 2] = [
+    ("POST", "/api/devices/agent-access/requests"),
+    ("GET", "/api/devices/agent-access/requests/{id}"),
+];
 const METHODS: [&str; 9] = [
     "get", "head", "delete", "options", "patch", "post", "put", "trace", "connect",
 ];
@@ -117,6 +125,7 @@ async fn observed() -> Value {
         if PUBLIC_PREFIXES
             .iter()
             .any(|prefix| path.starts_with(prefix))
+            || PUBLIC_ROUTES.contains(&(method.as_str(), path.as_str()))
         {
             public.push(json!([method, path, status]));
         } else {

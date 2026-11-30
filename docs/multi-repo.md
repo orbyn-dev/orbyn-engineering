@@ -320,9 +320,14 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   counting them as zero changes; if no repository could be read the row has no figures. `ThreadRepo.added`, `deleted` and `files` are
   against `HEAD`, not per turn, so they are not used. An ordinary thread reads once, as before. A run keeps a
   checkpoint in every trusted repository's worktree, so each repository's turn read answers; an untrusted repository
-  keeps none and is not read.
+  keeps none and is not read. Observed against a real service: a run in two repositories, held at an approval while a
+  file was written into each worktree, made the turn picker's one row `+4 −0 · 2 files` with no repository uncounted,
+  and each repository's turn read named that repository's own file (`turn-primary.txt` and `turn-second.txt`).
 - **The 200-file cap.** A repository's `ThreadRepo.files` is cut at 200 by the service. A repository group whose list holds 200
-  says "200 shown" quietly on its header.
+  says "200 shown" quietly on its header. Observed against a real service with 206 and 199 changed files:
+  `ThreadRepo.files` answered 200 and 199, and only the repository at the cap drew the note. The list draws 50 rows at a
+  time and Show more files draws the rest, and the groups are built from the rows drawn, so a repository whose first
+  changed file falls past the first page has no group header — and no note — until the person presses Show more files.
 - **The Changes footer's Create pull request** follows the thread's chosen repository: its linked-pull read and branch-ahead check
   carry the repository's `repo_id` (left out for the primary) and the dialog acts on that repository only, so a linked pull request
   there keeps the button off. The branch-ahead check compares the selected repository against the base that repository's worktree
@@ -348,8 +353,14 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   alone and the Git menu's commit lands only there. The primary-worktree assertions the commit case gained afterwards
   (a1fa807ea, 27 Nov 2026: a pending file written into the primary worktree before the commit, whose `HEAD` and
   `git status --porcelain` must be unchanged after it) were not covered by that run. Run again on the current head,
-  28 Nov 2026: 4 passed (48.2s) @ app ccf98d924 + spec ccf98d924, those assertions included. Still not run against a
-  live service: per-repository push and pull requests, and opening another repository's file tab from the Changes list.
+  28 Nov 2026: 4 passed (48.2s) @ app ccf98d924 + spec ccf98d924, those assertions included. Every multi-repository spec ran
+  again on the current head, 30 Nov 2026: 27 passed (7m18s) @ app 56806c22a + spec f66c44f7d (multi-repo 3, repositories 7,
+  scan 2, git 4, changes 4 — the two tests above included — file-read 3, foreign-actions 4). That run adds the turn totals
+  and the 200-file cap above, and the Changes list's Open in editor opening another repository's file tab with its
+  `files/content?repo_id=` read, so that item leaves the unrun list. Still not run against a live service: per-repository
+  push and pull requests. Neither waits on a service field: `GitAction.repo_id` on the write and `?repo_id=` on the thread
+  pull request routes carry a repository, and `thread_pull_requests` has been keyed by one since migration 70; what the run
+  lacked was a real forge to raise a pull request against.
 
 ### As built: web UI (repo threads)
 
@@ -529,9 +540,14 @@ Web side of pull requests and removal (mock-tested, not run against a live `orby
 - **Remove from thread.** A button on each non-primary row of the Repos popover, behind a confirm dialog; the service's `400` message is shown as written.
 - **Diff.** The service answers one repository per read, so the Changes panel still reads once per trusted repository; `FileDiff.repo_id` is not needed to group.
 - **Merge dialog.** The "Remove agent credits" switch is the person's choice for that merge and is sent as `remove_agent_credits` (the account setting when untouched).
-- **Not done.** A pull request screen per repository (the pulls page is keyed by project, not repository), and a Watch control for
-  another repository's pull request: the service keeps that watch (`repo_id` on the watch routes), but the header PR chip and its Watch
-  switch read the primary repository only (the `multirepo-pr-*` frames cover the other repository's state word, Review and Merge).
+- **Not done.** A pull request screen per repository (the pulls page is keyed by project, not repository).
+- **Built, mock-tested (not run against a live `orbynd`).** The header PR chip, its list and its Watch switch read every repository of the
+  thread: the primary with no `repo_id`, and one `?repo_id=` read per other repository (up to 8). The chip counts what they answered.
+  The popover is one combined list, each row named by its repository (`orbyn-planner #31`), with a watch kept per (repository, number);
+  Watch and Unlink send that row's `repo_id` (none for the primary). A failed repository read names itself in one muted line with Retry,
+  which reads only the failed repositories, while the other repositories' rows stay; a thread in one repository (or one whose list has
+  not settled) keeps the old reads and rows, with no repository name and no `repo_id`. The mergeable detail read stays the primary
+  repository's: other repositories' rows keep the label they have without it.
 
 ## Not in the beta
 

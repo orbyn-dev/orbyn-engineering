@@ -11,8 +11,8 @@ export function diagnostics(now: number): Diagnostics {
     terminals: 1,
     database: { bytes: 41_000_000, reclaimable_bytes: 3_000_000, repair_suggested: false },
     processes: [
-      { pid: 4120, parent: null, name: "orbynd", memory_bytes: 182_000_000, running_seconds: 5400 },
-      { pid: 4188, parent: 4120, name: "claude", memory_bytes: 96_000_000, running_seconds: 1200 },
+      { pid: 4120, parent: null, name: "orbynd", memory_bytes: 182_000_000, running_seconds: 5400, started: 1_700_000_000, paused_seconds: null },
+      { pid: 4188, parent: 4120, name: "claude", memory_bytes: 96_000_000, running_seconds: 1200, started: 1_700_000_100, paused_seconds: null },
     ],
     history: [{ at: ago(2), memory_bytes: 176_000_000, processes: 2 }, { at: ago(1), memory_bytes: 182_000_000, processes: 2 }],
     events: [

@@ -151,6 +151,7 @@ fn the_check_and_forge_watch_futures_fit_their_stack_budgets() {
         scope: RunScope {
             run_id: "run-lead".into(),
             thread_id: "thread-lead".into(),
+            project_id: "project-lead".into(),
             engine: "alpha".into(),
             family: "alpha".into(),
             write_scope: None,

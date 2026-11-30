@@ -187,6 +187,13 @@ impl McpService {
         self.lock().contains_key(&sha256_hex(token.as_bytes()))
     }
 
+    /// The scope a raw per-run token is bound to, or `None` for an unknown,
+    /// rebound-away or revoked one. Lookup is by digest, so nothing holds the
+    /// raw token here, and the token is never returned.
+    pub fn scope(&self, token: &str) -> Option<RunScope> {
+        self.binding(token).map(|binding| binding.scope.clone())
+    }
+
     fn binding(&self, token: &str) -> Option<Arc<McpBinding>> {
         self.lock().get(&sha256_hex(token.as_bytes())).cloned()
     }
@@ -604,6 +611,9 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
     }
     tools
 }
+
+#[cfg(test)]
+mod scope_tests;
 
 #[cfg(test)]
 mod tests {
