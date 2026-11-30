@@ -45,7 +45,7 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSGraphics", "NSWindow", "NSWorkspace", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSDictionary", "NSError", "NSObject", "NSString", "NSThread", "NSValue", "NSURL", "NSURLRequest", "NSURLResponse"] }
 # A page check guards and snapshots the hidden WKWebView directly (issue #1964).
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKDownload", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKSnapshotConfiguration", "WKWebView"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKContentRuleList", "WKContentRuleListStore", "WKDownload", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKSnapshotConfiguration", "WKUserContentController", "WKWebView", "WKWebViewConfiguration"] }
 block2 = { version = "0.6", default-features = false, features = ["std"] }
 
 [profile.release]

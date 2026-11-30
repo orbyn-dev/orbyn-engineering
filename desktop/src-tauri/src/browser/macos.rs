@@ -1,8 +1,8 @@
 //! macOS: one hidden WKWebView window per job, captured with WebKit's own snapshot. The window
-//! opens on the job's own blank document, loads the page's address only once the navigation guards
-//! exist, and is never shown or focused. Tauri's `incognito` option makes wry build each webview
-//! with a fresh `WKWebsiteDataStore.nonPersistentDataStore`, so no cookie, cache or storage outlives
-//! the job that made it; the store is held by the webview and released with it.
+//! opens on the job's own blank document, loads the page's address only once the navigation and
+//! network guards exist, and is never shown or focused. Tauri's `incognito` option makes wry build
+//! each webview with a fresh `WKWebsiteDataStore.nonPersistentDataStore`, so no cookie, cache or
+//! storage outlives the job that made it; the store is held by the webview and released with it.
 //!
 //! The page lays out at the viewport, and the snapshot width is asked for in points divided by the
 //! window's backing scale, so the PNG is exactly the viewport in pixels: 640 points on a 2x window,
@@ -19,6 +19,18 @@
 //! contract answers a script dialog without a panel when no dialog method is implemented, so `alert`,
 //! `confirm` and `prompt` cannot wait for a person who is not looking at a window that is not on
 //! screen.
+//!
+//! Every request the page makes is guarded too, not only its navigations: a WebKit content rule list
+//! blocks every request and allows only plain HTTP(S) to the same loopback hosts, plus the page's own
+//! local `blob:` resources, so an image, script, stylesheet, font, fetch or XHR cannot reach another
+//! machine. The list is compiled for the job before the page's address is requested and is added to
+//! the web view only from the compilation's completion handler, which WebKit calls on the main
+//! thread. A compile error, or no list, answers with "The page's network guard could not be
+//! prepared." and loads nothing: there is no unguarded page. `about:blank` and `data:` URLs are not
+//! requests to a host and need no rule; WebKit does apply the block to `blob:` URLs, so one
+//! local-only exception keeps the page's blob images and media rendering. Navigations are still
+//! judged by the navigation delegate too, which refuses a loopback navigation that redirects off
+//! this machine.
 //!
 //! The status is read from the page's own navigation in `decidePolicyForNavigationResponse`, from the
 //! `NSHTTPURLResponse` it was answered with, and the image is taken only while the page still shows
@@ -55,7 +67,7 @@ use std::time::Instant;
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSImage, NSWindow,
 };
@@ -64,8 +76,9 @@ use objc2_foundation::{
     NSObjectProtocol, NSString, NSURL, NSURLRequest, NSURLResponse,
 };
 use objc2_web_kit::{
-    WKDownload, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationResponse, WKNavigationResponsePolicy, WKSnapshotConfiguration, WKWebView,
+    WKContentRuleList, WKContentRuleListStore, WKDownload, WKNavigation, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+    WKNavigationResponsePolicy, WKSnapshotConfiguration, WKWebView,
 };
 use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -84,6 +97,44 @@ const LEFT: &str = "The page tried to leave this machine.";
 /// What a job says when the page navigated again after the load it reports and before its image:
 /// the image would show a document the status does not belong to.
 const MOVED: &str = "The page navigated again before its image could be taken.";
+
+/// What a job says when WebKit could not compile and add the network guard. Nothing is loaded then.
+const NO_GUARD: &str = "The page's network guard could not be prepared.";
+
+/// Every request the page makes is blocked unless it is plain HTTP(S) to this machine. The hosts are
+/// the ones `is_loopback` accepts: the whole `127.0.0.0/8` block, `localhost` by name, and `::1`, with
+/// an optional numeric port and then the path, query, fragment or end. The strict boundary keeps a
+/// lookalike such as `127.0.0.1.evil.com`, `localhostx` or user info (`127.0.0.1:80@evil.com`) out.
+/// `about:blank` and `data:` URLs are not requests to a host and need no rule, but WebKit does
+/// apply the block to `blob:` URLs; without an exception the page's blob images and media would not
+/// render. A blob URL is local content, so one allow rule keeps it without opening a host.
+///
+/// WebKit's URL-filter parser has no disjunction (`|`): a filter containing one makes the whole list
+/// fail to compile. The three loopback host families are therefore three separate
+/// `ignore-previous-rules` rules after the one block rule. Keep the host boundary and the trailing
+/// `$`: dropping either would let a lookalike through, or stop matching a URL with no path.
+const BLOCK_OFF_MACHINE: &str = r#"[
+  {
+    "trigger": { "url-filter": ".*" },
+    "action": { "type": "block" }
+  },
+  {
+    "trigger": { "url-filter": "^https?://127\\.[0-9]+\\.[0-9]+\\.[0-9]+(:[0-9]+)?([/?#].*)?$" },
+    "action": { "type": "ignore-previous-rules" }
+  },
+  {
+    "trigger": { "url-filter": "^https?://localhost(:[0-9]+)?([/?#].*)?$" },
+    "action": { "type": "ignore-previous-rules" }
+  },
+  {
+    "trigger": { "url-filter": "^https?://\\[::1\\](:[0-9]+)?([/?#].*)?$" },
+    "action": { "type": "ignore-previous-rules" }
+  },
+  {
+    "trigger": { "url-filter": "^blob:" },
+    "action": { "type": "ignore-previous-rules" }
+  }
+]"#;
 
 /// What a job says when an HTTP response names no usable status.
 const NO_STATUS: &str = "The page's answer had no status.";
@@ -718,7 +769,8 @@ unsafe fn view(webview: &tauri::webview::PlatformWebview) -> Result<&WKWebView, 
     Ok(unsafe { &*pointer })
 }
 
-/// Puts the navigation guards in place on the window's own thread, and only then requests the page.
+/// Puts the navigation delegate and the network guard in place on the window's own thread, and only
+/// then requests the page.
 fn load(
     webview: &tauri::webview::PlatformWebview,
     url: &url::Url,
@@ -730,7 +782,7 @@ fn load(
     }
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| "The page's window could not be prepared.".to_owned())?;
-    let webview = unsafe { view(webview)? };
+    let webview = unsafe { view(webview)? }.retain();
     let delegate = PageCheckDelegate::new(
         mtm,
         DelegateIvars {
@@ -744,8 +796,71 @@ fn load(
         // divided by the window's backing scale, and the page must not be zoomed on top of that.
         webview.setPageZoom(1.0);
     }
+    guard_and_load(webview, url.clone(), job_id, job.clone(), delegate, mtm)
+}
+
+/// Compiles the job's network guard, then adds it and loads the page from WebKit's completion handler.
+///
+/// The handler is copied by WebKit and called on the main thread. Until it runs, the retained web
+/// view and delegate keep both alive; once the load starts, `OPEN` keeps the delegate alive. A guard
+/// that cannot be compiled or handed back is the failure, and the page is never loaded without it.
+fn guard_and_load(
+    webview: Retained<WKWebView>,
+    url: url::Url,
+    job_id: u64,
+    job: Job,
+    delegate: Retained<PageCheckDelegate>,
+    mtm: MainThreadMarker,
+) -> Result<(), String> {
+    let store =
+        unsafe { WKContentRuleListStore::defaultStore(mtm) }.ok_or_else(|| NO_GUARD.to_owned())?;
+    let identifier = NSString::from_str(&format!("orbyn-page-check-{job_id}"));
+    let rules = NSString::from_str(BLOCK_OFF_MACHINE);
+    let completion = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+        // The job may have answered or run out of time while the guard compiled: nobody reads a
+        // page then, and the window may already be going away.
+        if job.stopped() {
+            return;
+        }
+        if !error.is_null() || list.is_null() {
+            let _ = job.events.send(Event::Failed(NO_GUARD.to_owned()));
+            return;
+        }
+        // SAFETY: WebKit passed a non-null list, valid for this main-thread callback.
+        let list = unsafe { &*list };
+        // `configuration` is a copy, but its user content controller is the same object the web
+        // view uses, so the list reaches the page this callback is about to load.
+        unsafe {
+            webview
+                .configuration()
+                .userContentController()
+                .addContentRuleList(list);
+        }
+        if let Err(why) = start_load(&webview, &url, job_id, &job, &delegate) {
+            let _ = job.events.send(Event::Failed(why));
+        }
+    });
+    unsafe {
+        store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+            Some(&identifier),
+            Some(&rules),
+            Some(&*completion),
+        );
+    }
+    Ok(())
+}
+
+/// The rest of the load, once the web view has its guard: keep the delegate, request the page once,
+/// and remember the navigation the delegate judges. Runs on the main thread.
+fn start_load(
+    webview: &WKWebView,
+    url: &url::Url,
+    job_id: u64,
+    job: &Job,
+    delegate: &PageCheckDelegate,
+) -> Result<(), String> {
     OPEN.with(|open| {
-        open.borrow_mut().insert(job_id, delegate.clone());
+        open.borrow_mut().insert(job_id, delegate.retain());
     });
     {
         let mut progress = lock_progress(&job.progress);
@@ -754,8 +869,8 @@ fn load(
         }
         progress.requested = true;
     }
-    // The job may have answered while this callback waited for the window's thread: nothing is
-    // loaded then, because nobody reads the page.
+    // The job may have answered while the guard was being compiled: nothing is loaded then, because
+    // nobody reads the page.
     if job.stopped() {
         return Err(TIMEOUT.to_owned());
     }
@@ -1036,14 +1151,60 @@ mod tests {
     #[test]
     fn only_plain_http_on_this_machine_is_a_navigation() {
         assert!(loopback_text("http://127.0.0.1:5173/"));
+        assert!(loopback_text("http://127.0.0.1/"));
+        // `is_loopback` accepts the whole 127.0.0.0/8 block, not just one address.
+        assert!(loopback_text("http://127.5.5.5:1/"));
         assert!(loopback_text("http://localhost:8080/page"));
+        assert!(loopback_text("http://localhost/"));
         assert!(loopback_text("http://[::1]:9/"));
+        assert!(loopback_text("http://[::1]/"));
         assert!(!loopback_text("https://127.0.0.1:443/"));
         assert!(!loopback_text("http://127.0.0.1.example.com/"));
+        // User info before an `@` names a different host, however loopback it looks.
+        assert!(!loopback_text("http://127.0.0.1:80@evil.com/"));
+        assert!(!loopback_text("http://localhost:80@evil.com/"));
+        assert!(!loopback_text("http://localhostx/"));
+        assert!(!loopback_text("https://example.com/"));
         assert!(!loopback_text("http://10.0.0.1/"));
         assert!(!loopback_text("file:///etc/passwd"));
         assert!(!loopback_text("about:blank"));
         assert!(!loopback_text(""));
+    }
+
+    #[test]
+    fn the_network_guard_blocks_everything_but_loopback() {
+        // WebKit's URL-filter parser rejects disjunction, so the three loopback host families are
+        // three rules, not one alternation. A `|` here would make the whole list fail to compile,
+        // and every job would fail closed.
+        assert!(!BLOCK_OFF_MACHINE.contains('|'));
+        // The JSON is compiled by WebKit, so its shape and order are what the rules are: first a
+        // block for every request, then the loopback and local-blob exceptions that ignore it.
+        // Without the `regex` crate as a dependency the filter's matching itself cannot run here;
+        // the host policy it mirrors is covered by `only_plain_http_on_this_machine_is_a_navigation`.
+        let rules: serde_json::Value = serde_json::from_str(BLOCK_OFF_MACHINE).unwrap();
+        let rules = rules.as_array().unwrap();
+        assert_eq!(rules.len(), 5);
+        assert_eq!(rules[0]["trigger"]["url-filter"], ".*");
+        assert_eq!(rules[0]["action"]["type"], "block");
+        let filters = [
+            r"^https?://127\.[0-9]+\.[0-9]+\.[0-9]+(:[0-9]+)?([/?#].*)?$",
+            r"^https?://localhost(:[0-9]+)?([/?#].*)?$",
+            r"^https?://\[::1\](:[0-9]+)?([/?#].*)?$",
+            r"^blob:",
+        ];
+        for (rule, filter) in rules[1..].iter().zip(filters) {
+            assert_eq!(rule["trigger"]["url-filter"].as_str(), Some(filter));
+            assert_eq!(
+                rule["action"]["type"].as_str(),
+                Some("ignore-previous-rules")
+            );
+        }
+        // Each rule is one trigger and one action, and the block comes before the exceptions.
+        for rule in rules {
+            let rule = rule.as_object().unwrap();
+            assert_eq!(rule.len(), 2);
+            assert!(rule.contains_key("trigger") && rule.contains_key("action"));
+        }
     }
 
     #[test]

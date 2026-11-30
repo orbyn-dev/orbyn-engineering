@@ -2857,7 +2857,10 @@ over that same stdin/stdout channel. A check that asks for the status only opens
 the shell makes one plain GET to the loopback address, follows no redirect, and reads the
 status of the final response inside the job's limit. A check that asks for an image loads
 the page in a hidden window with a profile folder of its own, refuses every navigation
-that leaves loopback, accepts the page's script dialogs as they open rather than showing
+that leaves loopback (on macOS a WebKit content rule list, compiled per job and fail-closed,
+also blocks every network subresource request that is not plain `http(s)` to loopback, so a
+job whose list cannot be prepared answers with an error and loads nothing), accepts the page's
+script dialogs as they open rather than showing
 them - so `alert`, `confirm`, `prompt` and a `beforeunload` prompt cannot spend the
 limit - and answers with the status of that same navigation and a PNG at the requested
 viewport. The answer is within the job's hard limit even while the runtime
