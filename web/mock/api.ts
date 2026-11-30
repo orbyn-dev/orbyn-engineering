@@ -3,6 +3,8 @@ import type { ProjectScopeCatalog } from "../src/generated/ProjectScopeCatalog.t
 import type { ScopedPreferencesResult } from "../src/generated/ScopedPreferencesResult.ts";
 import type { ScopedPreferencesChange } from "../src/generated/ScopedPreferencesChange.ts";
 import type { JsonValue } from "../src/api/types.ts";
+import { ApiFailure } from "../src/api/client.ts";
+import { createDeviceToolsMock } from "./deviceTools.ts";
 import type { InstallOutcome } from "../src/generated/InstallOutcome.ts";
 import type { KeybindingReset } from "../src/generated/KeybindingReset.ts";
 import type { KeybindingRule } from "../src/generated/KeybindingRule.ts";
@@ -291,6 +293,8 @@ export function createMockApi(options: MockOptions = {}) {
   const keybindingsMock = createKeybindingsMock();
   const needsYouMock = createNeedsYouMock();
   const secretsMock = createSecretsMock(() => projects.map((project) => ({ id: project.id, name: project.name })));
+  /** The tool rows and the one agent-device install the setup hub reads and writes. */
+  const deviceToolsMock = createDeviceToolsMock();
 
   /** Kiro, an ACP engine the service says Orbyn cannot gate, for the engine picker and unmanaged-thread screens. */
   const addKiro = (permission_modes: EngineStatus["capabilities"]["permission_modes"]) => {
@@ -340,6 +344,7 @@ export function createMockApi(options: MockOptions = {}) {
     keybindingsMock.resetView(
       next === "keybindings-reset-moved" ? "moved" : next === "keybindings-reset-clash" ? "clash" : "default",
     );
+    deviceToolsMock.reset();
     cleanupPreviewOverride = null;
     signedIn = false;
     infoPatch = {};
@@ -769,6 +774,18 @@ export function createMockApi(options: MockOptions = {}) {
 
     if (scenario === "remote" && !signedIn && !path.startsWith("/auth")) {
       return err(401, "unauthorized", "Sign in with the access key.");
+    }
+
+    if (method === "GET" && path === "/api/devices/tools") {
+      return { status: 200, body: deviceToolsMock.list() };
+    }
+    if (method === "POST" && path === "/api/devices/tools/agent-device/install") {
+      try {
+        return { status: 200, body: deviceToolsMock.installResult() };
+      } catch (error) {
+        if (error instanceof ApiFailure) return err(error.status, error.code, error.message);
+        throw error;
+      }
     }
 
     const explored = explorerRoute(method, seg, query);
@@ -1758,6 +1775,8 @@ export function createMockApi(options: MockOptions = {}) {
     questions: questionsMock,
     /** The folders the browser lists, in place of the sample tree: `folders.set(home, { "/Users/me": ["Documents"] })`. */
     folders: foldersMock,
+    /** The setup hub's tool rows and the one agent-device install: replace the rows, or queue the next answer. */
+    deviceTools: deviceToolsMock,
     /** The Code Mode stand-in (mock/codemode.ts): seed a run record, read the writes, switch the routes off (404). */
     codeMode: codeModeMock,
     /** Sets what the next dry run of Delete now finds. */

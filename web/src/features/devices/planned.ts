@@ -10,8 +10,9 @@ import type { Device, Platform } from "./contract";
 import { pointerDevice, typeDevice, type DevicePoint, type DevicePointerInput } from "./liveInput";
 import { streamDeviceFrames, type LiveStreamOptions } from "./liveStream";
 
-/** A row's state in the setup hub. `not_checked` is an installed version whose update was not checked. */
-export type ToolState = "ready" | "missing" | "update" | "not_checked" | "checking" | "failed";
+/** A row's state in the setup hub. `not_checked` is an installed version whose update was not checked; `installing` is the
+ * agent-device row between the click and the service's one answer, not a service state. */
+export type ToolState = "ready" | "missing" | "update" | "not_checked" | "checking" | "installing" | "failed";
 
 /** The vendor's own instructions. Text is untrusted as everywhere: it is drawn capped, never as markup. */
 export interface ToolStep {

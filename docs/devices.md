@@ -189,6 +189,18 @@ unpack checks make the archive safe to write, but they do not contain the CLI or
 later. The audit row `devices.agent_device.install` carries the pinned `version` and the `outcome`
 only.
 
+The setup hub's Tools step reads `GET /api/devices/tools` for the `agent-device` row; its platform
+tool rows and their vendor steps stay on the Planned client. `missing` draws the row with Install and the download
+note, and the click sends one `POST /api/devices/tools/agent-device/install` with no body, no
+progress, no log and no second trigger while it runs. A `done` answer makes the hub read the tools
+again rather than assume the row is ready; a `failed` answer shows the service's `error` sentence
+under the row, keeps the row `missing` and offers Try again. `409 install_busy` and a `403` show the
+service's own sentence and return the button to Install. A `failed` read (the files are installed
+but Node.js is missing) draws the row's own `note` with no Install button, and Check again
+re-reads. `ready` draws Ready and the version, with no install note. Continue gates only on the
+required platform tools, never on agent-device. The platform tool rows' vendor steps and the
+agent-access toggle remain Planned.
+
 ## Errors and codes
 
 Body: `{code, message, ...}`. The web acts on `code` and shows `message`.
@@ -290,8 +302,9 @@ at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and t
 scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
 `hand_back`). For the version check, the agent-access writes, restart, pointer, typing and agent state **there is no production implementation**: the
 planned client answers `null` and sends nothing, so the UI draws the frame's Planned or unavailable state. The dev-only mock
-(`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built but
-the web setup hub is not wired to them yet (part 2), so its tool rows and install still draw Planned.
+(`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built, and
+the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the agent-access
+toggle still draw Planned.
 
 `stream` now has a production implementation, `web/src/features/devices/liveStream.ts`. When the detail's `actions` list `frame` it
 polls `POST /api/devices/{id}/actions` with `{"type":"frame"}`: one capture per call, one request in flight, the next poll 400 ms after
@@ -337,9 +350,12 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
 - **Setup hub (device-setup-hub, -platform-windows, -tools-ios(-missing), -tools-android, -installing, -failed, -access, -done).**
   Platform, Tools and Agent access, then a ready summary with Open. iOS is dimmed with its reason off a Mac. Orbyn installs no
   toolchain: each tool row says Ready, Missing or Needs an update, Show steps opens the vendor's instructions with the command and its
-  domain, and Check again re-reads. agent-device is optional and is the one row Orbyn installs; a failed install shows the plain line
-  and the real log with Try again, and Continue stays available because it is optional. Agent access is off until turned on; the step
-  always resolves off in production (Planned). The hub is also reachable from the tab menu after setup.
+  domain, and Check again re-reads. agent-device is optional and is the one row Orbyn installs: `GET /api/devices/tools` supplies its
+  Missing, Ready or Failed state, Install sends one Person-class POST with no progress, bar or log, a done answer re-reads the route,
+  a failed answer shows the service's error sentence with Try again, and a 409 or 403 shows the service's own sentence. A failed read
+  (Node.js missing) shows the row's note and no button. Continue gates only on the required platform tools, never on agent-device.
+  Agent access is off until turned on; the step always resolves off in production (Planned). The hub is also reachable from the tab
+  menu after setup.
 - **Tool versions (device-tool-versions, -checking, -offline, -steps).** A row per tool with its installed and latest tested version,
   Ready, Update available or Not checked; Show steps opens the vendor's steps with a Copy command and an official link; Check now
   re-reads. Offline keeps the installed versions and hides any update claim. With no Planned client every row and the check are Planned.
