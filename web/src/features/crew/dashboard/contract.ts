@@ -1,17 +1,21 @@
 /**
- * The Crew dashboard's reads (parity W12). Two come from routes that exist and one does not:
+ * The Crew dashboard's reads (parity W12). `trust` and the Autopilot by area reads exist; `history` and `projectCounts` are the dashboard
+ * reads this page sends:
  *
  * - `trust` is `GET /api/crew/trust?project=`: merges and reverts of one repository over the service's window, by engine and by area.
  * - `areas`, `thresholds` and `areaHistory` are the Autopilot by area reads the Settings page already uses.
  * - `history` is `GET /api/crew/dashboard?project=&days=&utc_offset_minutes=`, written in docs/crew-dashboard.md (Eng 2). The production
  *   client sends it; a service without the route answers `404` and the page falls back to the trust record (`readModel`), drawing Planned
- *   where only the history could answer. The mock in web/mock/crewDashboard.ts is for tests and the dev-only Preview frames.
+ *   where only the history could answer. `projectCounts` is `GET /api/crew/dashboard/projects?days=`, the project menu's counts in one
+ *   answer; a `404` there (an older service, or Crew Preview off) leaves the menu with no counts, as before. The mock in
+ *   web/mock/crewDashboard.ts is for tests and the dev-only Preview frames.
  *
  * Every string here is text from the disk, a pull request or an engine: untrusted. The screens draw it as text, capped, never as markup or a link.
  */
 import { request } from "../../../api/client";
 import type { CrewDashboard } from "../../../generated/CrewDashboard";
 import type { CrewDashboardLive } from "../../../generated/CrewDashboardLive";
+import type { CrewDashboardProjects } from "../../../generated/CrewDashboardProjects";
 import type { AutopilotAreaHistory } from "../../../generated/AutopilotAreaHistory";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
 import type { AutopilotThresholds } from "../../../generated/AutopilotThresholds";
@@ -99,6 +103,8 @@ export interface DashboardClient {
   areaHistory(project: string, area: string, signal: AbortSignal): Promise<AutopilotAreaHistory>;
   /** The history read. `null` in a test client that has none: only the trust record is read then. */
   history: ((query: { project: string; days: Period }, signal: AbortSignal) => Promise<DashboardHistory>) | null;
+  /** The project menu's merges per repository for one window. */
+  projectCounts(days: Period, signal: AbortSignal): Promise<CrewDashboardProjects>;
 }
 
 /** The service's answer with its omitted fields made explicit: the page reads `null` for "not measured", never a missing key. */
@@ -118,7 +124,7 @@ const utcOffsetMinutes = (): number => {
   return Number.isFinite(offset) && offset >= -840 && offset <= 840 ? offset : 0;
 };
 
-/** The production client: the existing reads and the dashboard history read. */
+/** The production client: the existing reads, the dashboard history read and the project menu's counts. */
 const production: DashboardClient = {
   trust: (project, signal) => request<AutopilotTrust>("GET", `/api/crew/trust?${new URLSearchParams({ project })}`, undefined, signal),
   areas: (project, signal) => crewApi.areas(project, signal),
@@ -133,6 +139,7 @@ const production: DashboardClient = {
         signal,
       ),
     ),
+  projectCounts: (days, signal) => request<CrewDashboardProjects>("GET", `/api/crew/dashboard/projects?${new URLSearchParams({ days: String(days) })}`, undefined, signal),
 };
 
 let current: DashboardClient = production;
