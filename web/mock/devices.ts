@@ -11,7 +11,9 @@
  * live frames interactive.
  */
 import { ApiFailure } from "../src/api/client.ts";
+import type { DeviceToolRow } from "../src/generated/DeviceToolRow.ts";
 import type { ActionResult, ActionType, Device, DeviceAction, DeviceDetail, DeviceList, DeviceState, DevicesApi, Fold, PlatformStatus } from "../src/features/devices/contract.ts";
+import { createDeviceToolsMock, type DeviceToolsMock } from "./deviceTools.ts";
 import type { AgentAccessState, AgentDeviceGrant, AgentDeviceRequest, DeviceAgentState, DeviceLiveFrame, DevicePoint, DevicePointerInput, DeviceToolChange, DeviceToolsState, DeviceTool, DevicesLivePlannedApi, DevicesPlannedApi, InstallProgress, PushOutcome, ToolSnapshot, ToolVersions } from "../src/features/devices/planned.ts";
 
 
@@ -51,6 +53,8 @@ export interface DevicesMock extends DevicesApi {
   setDevice(device: Device): void;
   /** The posture the next fold-changing write answers, whatever the request was (the panel must show it). */
   answerPosture(next: Fold | null): void;
+  /** The tool rows `GET /api/devices/tools` answers, and the one install's answer. */
+  deviceTools: DeviceToolsMock;
 }
 
 const STATUS: Record<string, [number, string]> = {
@@ -76,10 +80,12 @@ const refuse = (code: string): never => {
   throw new ApiFailure(code, message, status);
 };
 
-export function createDevicesMock(init: { devices?: Device[] | null; platforms?: PlatformStatus[]; delayMs?: number } = {}): DevicesMock {
+export function createDevicesMock(init: { devices?: Device[] | null; platforms?: PlatformStatus[]; delayMs?: number; tools?: DeviceToolRow[] } = {}): DevicesMock {
   const missing = init.devices === null;
   const devices = new Map((init.devices ?? deviceFixtures()).map((device) => [device.id, device] as const));
   const platforms: PlatformStatus[] = init.platforms ?? [{ platform: "android", available: true }, { platform: "ios", available: true }];
+  const deviceTools = createDeviceToolsMock();
+  if (init.tools) deviceTools.setRows(init.tools);
   const writes: string[] = [];
   let fail: string | null = null;
   let detailFail: string | null = null;
@@ -93,10 +99,18 @@ export function createDevicesMock(init: { devices?: Device[] | null; platforms?:
   };
   return {
     writes,
+    deviceTools,
     failNext: (code) => { fail = code; },
     failNextDetail: (code) => { detailFail = code; },
     setDevice: (device) => { devices.set(device.id, device); },
     answerPosture: (next) => { posture = next; },
+    async tools() {
+      await wait();
+      return deviceTools.list();
+    },
+    async installAgentDevice() {
+      return deviceTools.install();
+    },
     async list() {
       await wait();
       if (missing) return null;

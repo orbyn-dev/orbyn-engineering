@@ -79,7 +79,7 @@ fn listed() -> Vec<NetworkRequest> {
             "The branch_naming_mode preference, custom, with branch_name_instructions set",
         ),
         row(
-            "Warnings, errors and resource samples, as OpenTelemetry",
+            "Warnings, errors, resource samples and request timings, as OpenTelemetry",
             "The configured collector",
             "Every 15 seconds while there is something new to send",
             TELEMETRY_CONTROL,

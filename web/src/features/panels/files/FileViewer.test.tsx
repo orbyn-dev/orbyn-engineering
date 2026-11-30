@@ -212,7 +212,7 @@ it("says a binary file has no text to show, with its size, and leaves the editor
   expect(screen.getByRole("link", { name: "Save file" })).toHaveAttribute("href", expect.stringContaining("/files/raw?"));
   expect(screen.getByRole("button", { name: "Find ⌘F" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Go to line ⌘G" })).toBeDisabled();
-  expect(isLocked(useEditorSessions.getState().locked, "t", "tab")).toBe(true);
+  await waitFor(() => expect(isLocked(useEditorSessions.getState().locked, "t", "tab")).toBe(true));
 });
 
 it("labels the disabled editor tools of a binary file for a Windows client", async () => {

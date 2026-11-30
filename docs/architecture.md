@@ -1488,13 +1488,15 @@ bindings qualify local settings behavior, not native parity.
 
 `orbynd` reads the saved `observability` endpoints once at startup, so an edit applies
 on the next start. With a logs URL the service sends warnings and errors as OTLP/HTTP
-JSON logs; with a metrics URL it sends each new memory and process sample as gauges.
+JSON logs; with a metrics URL it sends each new memory and process sample as gauges;
+and with a traces URL it sends each finished request timing as one OTLP/HTTP JSON span
+in a root trace of its own, named by its registered route label and with no attributes
+beyond the resource's. For traces, nothing leaves the machine unless a traces URL is set.
 A URL that is not absolute http or https is ignored. Nothing is queued for an unset
-signal, the log queue holds 256 records and drops the oldest, a refused or unreachable
-batch is kept for the next pass within that limit, redirects are not followed, and a
-final bounded flush runs at shutdown. The exporter's own events never re-enter it.
-Traces have no producer because the service records no spans; that URL is only
-checked. `ORBYN_TELEMETRY_INTERVAL_MS` overrides the 15 second cadence for tests.
+signal, the log and span queues hold 256 records each and drop the oldest, a refused or
+unreachable batch is kept for the next pass within that limit, redirects are not
+followed, and a final bounded flush runs at shutdown. The exporter's own events never
+re-enter it. `ORBYN_TELEMETRY_INTERVAL_MS` overrides the 15 second cadence for tests.
 The exporter is listed with the other automatic requests.
 
 Automatic known-provider discovery defaults to all installed known CLIs. The
@@ -2864,8 +2866,11 @@ to app updates continue to `UpdateCenter`.
 
 **Background refresh.** With a desktop shell attached, the activity profile paces provider
 health and a fetch of only trusted projects' `origin`: saver 3x, balanced 1x, performance
-0.5x, at least a minute on the stored interval, and a stored 0 turns that job off. The
-pause gate is not driven yet. Fetches run one at a time with `-c protocol.ext.allow=never -c
+0.5x, at least a minute on the stored interval, and a stored 0 turns that job off. On
+macOS the shell polls lock, battery and low-power state every 30 s and tells the service;
+every profile pauses while the screen is locked, Saver also pauses on battery power or
+Low Power Mode; Windows does not report power state yet, so nothing pauses there; an
+unknown reading never pauses. Fetches run one at a time with `-c protocol.ext.allow=never -c
 core.fsmonitor=false -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules --quiet origin`; failures log only the exit code.
 
 **Page checks.** Crew's page checks reach the shell only for a status and an image
@@ -3945,7 +3950,9 @@ Windows sidecars or in the macOS bundle's Resources folder, just as the shell do
 Explicit `serve` flags override those bundled paths. A bare name counts only if the
 folder exists, and nothing is started otherwise. The token is never printed. `orbyn app`
 goes through the `orbyn://` link, so it starts the desktop app by the system's own route and
-adds no way in. `ORBYN_OPENER` names another program, or `-` to print what would open.
+adds no way in. With no folder, it uses the current folder only when it is inside a Git
+repository and a service is running, and otherwise opens the bare link. `ORBYN_OPENER` names
+another program, or `-` to print what would open.
 
 `orbyn browser setup` needs no service: on macOS and Windows it reports that
 nothing needs setting up, without creating a data directory or changing the host.
@@ -3983,8 +3990,9 @@ length, distinct names and retained samples. Malformed lines are counted, not
 interpreted as spans. Summaries sort busiest names first and report count, rate,
 nearest-rank p50/p90, maximum, interruptions and failures. `--since` filters by end
 time and `--limit` controls displayed names. Missing files produce an empty report
-without creating the data folder. This is local timing evidence for the CLI report and is
-separate from the OTLP exporter above.
+without creating the data folder. This is local timing evidence for the CLI report; the
+file and report stay separate from the OTLP exporter above, which may also send the same
+timings as spans when a traces URL is set.
 
 The GitHub-star notice counts acknowledged composer submissions in two separate
 viewer-storage entries: sent threshold and dismissal. It checks this app's fixed
@@ -4051,7 +4059,7 @@ every method, path and which routes need a credential.
 | `POST /api/workspace/update` | `{apply}`: fetch and report, or fast-forward |
 | `POST /api/workspace/rollback` | Back to the revision before the last update |
 | `GET /api/projects/:id/pulls/:number/revisions`, `GET /api/projects/:id/commits/:sha/files` | A pull request's commits, oldest first, and what one commit changed |
-| `GET /api/diagnostics`, `POST /api/diagnostics/processes/:pid/stop` | `Diagnostics`, in memory only; a stop reaches only this service's own descendants |
+| `GET /api/diagnostics`, `GET /api/diagnostics/trace?limit=`, `POST /api/diagnostics/processes/:pid/{stop,pause,resume}` | `Diagnostics`, in memory only; the process actions reach only this service's own descendants. The trace read returns `RecentRequests` newest first unless `since_minutes` asks for the summary |
 | `GET /api/projects`, `POST /api/projects/:id/trust` | Projects and folder trust |
 | `POST /api/projects/:id/git/init` | `Project`: start Git in a trusted project folder added without one; `403 folder_untrusted`, `400 invalid_input` when it is already a repository or the folder is gone; only `.git` is written and no commit is made |
 | `POST /api/projects/add` | `AddProject`: register a folder in place; `403 workspace_refused`, `409 project_exists` |
@@ -4251,6 +4259,16 @@ every method, path and which routes need a credential.
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
+
+The diagnostics process routes act only on this service's own tree. `/pause` and `/resume` take
+`{ "started": <u64> }`, the start time the caller saw, and answer `204`; a missing or invalid body
+is `422`, a stranger is `404 not_found`, a pid whose start time changed is `409` with "That isn’t
+the same process any more.", and the service itself is refused. Pause lives in memory only, and
+`ServiceProcess` carries both `started` and `paused_seconds`. `GET /api/diagnostics/trace` without
+`since_minutes` reads `logs/server.trace.ndjson`, then its newest backups only while the read has
+fewer than `limit` valid lines, skipping malformed lines like the summary reader and never creating
+the data folder when the file is absent: the newest requests first, at most 100, with a missing,
+zero or unusable limit defaulting to 100. `?since_minutes=` keeps the `TraceDiagnostics` summary.
 
 ## Typed turn result
 

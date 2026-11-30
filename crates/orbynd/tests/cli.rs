@@ -221,8 +221,21 @@ async fn the_service_file_is_private_and_goes_when_the_service_does() {
 }
 
 fn orbyn_with(data: &std::path::Path, args: &[&str], env: &[(&str, &std::path::Path)]) -> Output {
+    orbyn_in(data, None, args, env)
+}
+
+/// The same, run in `cwd` so a command that reads the current folder sees it.
+fn orbyn_in(
+    data: &std::path::Path,
+    cwd: Option<&std::path::Path>,
+    args: &[&str],
+    env: &[(&str, &std::path::Path)],
+) -> Output {
     let mut command = Command::new(ORBYN);
     command.arg("--data-dir").arg(data).args(args);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
     for (name, value) in env {
         command.env(name, value);
     }
@@ -483,6 +496,100 @@ fn app_goes_through_the_link_and_the_shell_keeps_the_rest() {
         &[("ORBYN_OPENER", &opener)],
     );
     assert_eq!(stdout(&output).trim(), "orbyn://");
+}
+
+/// A real repository, with Git's own settings kept away from the test machine.
+fn git_init(folder: &std::path::Path) {
+    let home = folder.parent().unwrap().join("git-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let output = Command::new("git")
+        .args(["init", "--quiet", "--template=", "--initial-branch=main"])
+        .current_dir(folder)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("GIT_CONFIG_GLOBAL", home.join("git-config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git init: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn app_without_a_path_stays_on_the_bare_link_outside_a_repository() {
+    let dir = TempDir::new();
+    let folder = dir.path().join("plain");
+    std::fs::create_dir_all(&folder).unwrap();
+    let opener = std::path::PathBuf::from("-");
+    let output = orbyn_in(
+        &dir.path().join("data"),
+        Some(&folder),
+        &["app"],
+        &[("ORBYN_OPENER", &opener)],
+    );
+    assert_eq!(stdout(&output).trim(), "orbyn://");
+}
+
+#[test]
+fn app_without_a_path_stays_on_the_bare_link_in_a_repository_with_no_service() {
+    let dir = TempDir::new();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_init(&repo);
+    let opener = std::path::PathBuf::from("-");
+    let output = orbyn_in(
+        &dir.path().join("data"),
+        Some(&repo),
+        &["app"],
+        &[("ORBYN_OPENER", &opener)],
+    );
+    assert_eq!(stdout(&output).trim(), "orbyn://");
+}
+
+#[tokio::test]
+async fn app_without_a_path_opens_the_current_folder_in_a_repository_with_a_service() {
+    let dir = TempDir::new();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_init(&repo);
+    let data = dir.path().join("data");
+    let service = Service::start(&data, Options::default());
+
+    let opener = std::path::PathBuf::from("-");
+    let (data_arg, repo_arg) = (data.clone(), repo.clone());
+    let output = tokio::task::spawn_blocking(move || {
+        orbyn_in(
+            &data_arg,
+            Some(&repo_arg),
+            &["app"],
+            &[("ORBYN_OPENER", &opener)],
+        )
+    })
+    .await
+    .unwrap();
+    let text = stdout(&output);
+    let link = text.trim();
+    let id = link
+        .strip_prefix("orbyn://new/")
+        .unwrap_or_else(|| panic!("the current folder's project route: {link}"));
+    assert!(!text.contains(repo.to_string_lossy().as_ref()), "{text}");
+
+    let projects = service.json("/api/projects").await;
+    let project = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|project| project["id"].as_str() == Some(id))
+        .unwrap_or_else(|| panic!("the current folder is registered: {projects}"));
+    assert_eq!(
+        project["path"],
+        support::canonical(&repo).to_string_lossy().as_ref()
+    );
+    assert_eq!(project["trusted"], false);
+    service.stop().await;
 }
 
 #[test]

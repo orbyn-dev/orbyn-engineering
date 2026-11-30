@@ -432,6 +432,11 @@ async fn the_network_list_names_each_switch_and_reports_it() {
     let rows = service.json("/api/network").await;
     assert_eq!(row(&rows, "poll_pull_requests")["enabled"], true);
     assert_eq!(row(&rows, "auto_pull")["enabled"], false, "off by default");
+    assert_eq!(
+        row(&rows, "observability")["enabled"],
+        false,
+        "telemetry export is off without an endpoint"
+    );
     assert_eq!(row(&rows, "background_update_checks")["enabled"], true);
     assert_eq!(row(&rows, "auto_thread_titles")["enabled"], true);
     assert_eq!(
@@ -478,6 +483,19 @@ async fn the_network_list_names_each_switch_and_reports_it() {
     assert_eq!(code, 200);
     let rows = service.json("/api/network").await;
     assert_eq!(row(&rows, "background_update_checks")["enabled"], false);
+    let (code, _) = put_value(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "observability": { "traces_url": "http://127.0.0.1:4318/v1/traces" } } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let rows = service.json("/api/network").await;
+    assert_eq!(
+        row(&rows, "observability")["enabled"],
+        true,
+        "a traces-only endpoint turns the exporter on"
+    );
     assert!(
         rows.as_array()
             .unwrap()
@@ -662,7 +680,9 @@ async fn trace_diagnostics_summarise_the_local_timings_and_refuse_a_bad_window()
     let (service, _thread) = setup(&dir, fake_engines(), "claude").await;
     service.json("/api/diagnostics").await;
     service.json("/api/diagnostics").await;
-    let trace = service.json("/api/diagnostics/trace").await;
+    let trace = service
+        .json("/api/diagnostics/trace?since_minutes=525600")
+        .await;
     assert!(trace["span_count"].as_u64().unwrap() >= 2, "{trace}");
     let span = trace["spans"]
         .as_array()
@@ -692,6 +712,62 @@ async fn trace_diagnostics_summarise_the_local_timings_and_refuse_a_bad_window()
         .unwrap();
     assert_eq!(widest.status(), 200);
     service.stop().await;
+}
+
+#[tokio::test]
+async fn recent_trace_reads_newest_first_caps_at_100_and_an_absent_file_is_empty() {
+    let dir = TempDir::new();
+    let service = traced_service(&dir, 105);
+    let recent = service.json("/api/diagnostics/trace?limit=2").await;
+    let requests = recent["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["name"], "GET /api/recent/104");
+    assert_eq!(requests[1]["name"], "GET /api/recent/103");
+    assert_eq!(requests[0]["outcome"], "succeeded");
+    assert_eq!(requests[1]["outcome"], "failed");
+    assert!(requests[0]["ended_at"].as_str().unwrap().contains('T'));
+    service.stop().await;
+
+    // Each service makes its first read against the pre-written file alone; a read makes its
+    // own span only after the answer.
+    for limit in ["0", "garbage", "1000"] {
+        let dir = TempDir::new();
+        let service = traced_service(&dir, 105);
+        let recent = service
+            .json(&format!("/api/diagnostics/trace?limit={limit}"))
+            .await;
+        let requests = recent["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 100, "limit={limit}");
+        assert_eq!(requests[0]["name"], "GET /api/recent/104", "limit={limit}");
+        assert_eq!(requests[99]["name"], "GET /api/recent/5", "limit={limit}");
+        service.stop().await;
+    }
+
+    // A missing active file and backups read as no requests; the service still holds the
+    // removed file on Windows, so that half runs where the file can be removed.
+    let absent = TempDir::new();
+    let absent_data = absent.path().join("data");
+    let service = Service::start(&absent_data, fake_engines());
+    let trace_path = orbyn_core::operations::local_trace::trace_path(&absent_data);
+    if std::fs::remove_file(&trace_path).is_ok() {
+        let recent = service.json("/api/diagnostics/trace").await;
+        assert_eq!(recent["requests"], json!([]));
+    }
+    service.stop().await;
+}
+
+/// A service on a data folder whose trace file already holds `lines` finished requests, oldest first.
+fn traced_service(dir: &TempDir, lines: usize) -> Service {
+    let data = dir.path().join("data");
+    {
+        let trace = orbyn_core::operations::local_trace::LocalTrace::open(&data).unwrap();
+        for index in 0..lines {
+            trace
+                .span(&format!("GET /api/recent/{index}"))
+                .finish(index % 2 == 0);
+        }
+    }
+    Service::start(&data, fake_engines())
 }
 
 #[tokio::test]

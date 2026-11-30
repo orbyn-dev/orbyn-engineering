@@ -30,8 +30,8 @@ export function useEngineOptions(): { options: EngineOption[]; name(id: string |
  * `profile-narrow`; docs/execution-profiles-and-library.md, Part 1). Hidden entirely when the service has no profiles route. Built-ins
  * are listed first and are read-only: Duplicate makes an editable copy. A profile whose engine is not startable stays in the list with
  * its reason; Orbyn never swaps the engine. A profile is copied on apply, so deleting one never changes a thread or crew.
- * Planned, not drawn: Default profile and Make default (no default in the contract), the count of threads that use a profile
- * before deleting it (no read gives it), and the Sign in link on a profile whose engine is signed out.
+ * Planned, not drawn: Default profile and Make default (no default in the contract), and the count of threads that use a profile
+ * before deleting it (no read gives it).
  */
 export function ProfilesSettings() {
   const { list, error, settled, reload } = useProfiles();

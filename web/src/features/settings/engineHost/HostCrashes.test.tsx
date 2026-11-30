@@ -17,7 +17,7 @@ beforeEach(async () => {
   // One ordinary problem in the service's log, and only the service itself running.
   mock.patchDiagnostics({
     events: [{ at: minutes(30), level: "WARN", target: "t", message: "Provider health check for Codex timed out after 10 s." }],
-    processes: [{ pid: 4120, parent: null, name: "orbynd", memory_bytes: 182_000_000, running_seconds: 5400 }],
+    processes: [{ pid: 4120, parent: null, name: "orbynd", memory_bytes: 182_000_000, running_seconds: 5400, started: 1_700_000_000, paused_seconds: null }],
   });
   useConnection.setState({ offline: false });
   await useWorkspace.getState().refreshUpdates();

@@ -24,11 +24,12 @@ import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger } from "../../thread";
 import { DraftProjectPicker } from "../DraftProjectPicker";
-import { DRAFT_KEY, SCRATCH, useDraftStore, worktreePurpose } from "../../../product/state/draftStore";
+import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { DraftModelControls } from "./DraftModelControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, sourceBodyToSend, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
-import { MAX_PREVIOUS_WORKTREES, branchNameSeed, uniquePurpose, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { NamingBranch, useNamingWait } from "./NamingBranch";
+import { branchNameSeed, recentWorktreePurposes, uniquePurpose, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 import { SUGGESTIONS } from "./suggestions";
 
 export { SCRATCH } from "../../../product/state/draftStore";
@@ -116,6 +117,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
 
   // The frame is mounted before projects and engines arrive, so the composer takes focus once it shows.
   const pending = !projects || !engines;
@@ -136,14 +138,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setPrompt = (text: string) => setDraft(DRAFT_KEY, text);
   const AccessIcon = ACCESS[access].icon;
 
-  const earlier = [
-    ...new Set(
-      threads
-        .filter((thread) => thread.project_id === project?.id && thread.worktree)
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-        .map((thread) => worktreePurpose(thread.worktree?.path ?? "")),
-    ),
-  ].slice(0, MAX_PREVIOUS_WORKTREES);
+  const earlier = recentWorktreePurposes(threads, project?.id ?? null);
   previousWorktrees.current = earlier;
 
   const open = (kind: OpenMenu["kind"], element: HTMLElement) => {
@@ -318,7 +313,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                 )}
               </p>
               <SkillsNotice />
-              {(project || pending) && !prompt ? (
+              {(project || pending) && !prompt && !naming ? (
                 <div className="draft-suggestions" role="group" aria-label="Suggestions">
                   {SUGGESTIONS.map(({ icon: Icon, label, text }) => (
                     <button
@@ -338,6 +333,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
             </div>
             <form
               className="composer"
+              aria-busy={naming || undefined}
               onSubmit={(event) => {
                 event.preventDefault();
                 void send();
@@ -450,6 +446,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     </button>
                   </div>
                 </div>
+                {naming ? <NamingBranch /> : null}
                 <div className="composer-context">
                   {project ? (
                   <dl>

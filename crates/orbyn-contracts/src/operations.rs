@@ -40,6 +40,12 @@ pub struct ServiceProcess {
     pub memory_bytes: u64,
     #[ts(type = "number")]
     pub running_seconds: u64,
+    /// Start time in seconds since the epoch, as sysinfo reports it.
+    #[ts(type = "number")]
+    pub started: u64,
+    /// Seconds since this service paused it; null while it runs.
+    #[ts(type = "number | null")]
+    pub paused_seconds: Option<u64>,
 }
 }
 
@@ -113,10 +119,10 @@ wire! {
 /// One attempt to send a batch to the person's own collector.
 pub struct TelemetryExportAttempt {
     pub at: String,
-    /// `logs` or `metrics`.
+    /// `logs`, `metrics` or `traces`.
     pub signal: String,
     pub accepted: bool,
-    /// Log records in the batch; one for a metrics sample.
+    /// Records in the batch; one for a metrics sample.
     pub records: usize,
 }
 }
@@ -153,6 +159,23 @@ pub struct TraceDiagnostics {
     #[ts(type = "number | null")]
     pub last_end_ms: Option<u64>,
     pub spans: Vec<TraceSpanSummary>,
+}
+}
+
+wire! {
+pub struct RecentRequest {
+    pub name: String,
+    pub duration_ms: f64,
+    /// RFC 3339 UTC.
+    pub ended_at: String,
+    /// `succeeded`, `failed` or `interrupted`.
+    pub outcome: String,
+}
+}
+
+wire! {
+pub struct RecentRequests {
+    pub requests: Vec<RecentRequest>,
 }
 }
 

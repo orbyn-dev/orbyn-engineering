@@ -69,10 +69,10 @@ Limits: one repository per request; the answer is at most about 40 KiB. The merg
 
 ## `GET /api/crew/dashboard/projects?days=<30|60|90>`
 
-The project menu's counts: how many merges each repository the service lists made in one window, so the menu can draw a
-count beside a name without one request per repository first (which is why the built menu shows no count at all). Same
-family, gate and `days` rule as the read above: `days` defaults to `60` and is one of 30, 60 or 90. There is no
-`utc_offset_minutes`: no week is counted here, so the person's zone cannot change a count.
+The project menu's counts: how many merges each repository the service lists made in one window, so the menu draws a
+count beside a name without one request per repository first. Same family, gate and `days` rule as the read above:
+`days` defaults to `60` and is one of 30, 60 or 90. There is no `utc_offset_minutes`: no week is counted here, so the
+person's zone cannot change a count.
 
 Answer:
 
@@ -156,8 +156,11 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
   `web/scripts/assert-no-previews.mjs` fail a production build that holds it.
 - Page: Settings › Crew › Dashboard at `#/settings/crew/dashboard?repo=<project>`, behind Crew Preview. The project and period are remembered per person
   in browser storage (`orbyn.crew-dashboard`), with a fallback when storage is off.
-- The project menu still draws no count beside a name (`Controls.tsx` says why): the count read above is served and the menu is not
-  wired to it yet, so wiring it is web work outside this service change.
+- The project menu draws each repository's merges beside its name from `GET /api/crew/dashboard/projects?days=` (the count read above). It reads
+  once when the menu opens and keeps the answer for that period for the life of the page (a new period reads once too); while the read runs, and
+  on any failure, including a `404` from an older service or Crew Preview off, it draws exactly as before: no count and no error. A count is
+  `N merges` right-aligned and muted; a project with no row in the answer has none, All projects none, and `truncated` adds one muted line under
+  the list. Each counted row's accessible name is "<name>, N merges".
 
 ## Open questions for Eng 2
 

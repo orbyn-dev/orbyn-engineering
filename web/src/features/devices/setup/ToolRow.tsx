@@ -11,6 +11,7 @@ export function toolChip(state: ToolState): { label: string; tone: "neutral" | "
     case "update": return { label: "Update available", tone: "warn" };
     case "failed": return { label: "Failed", tone: "danger" };
     case "checking": return { label: "Checking…", tone: "neutral" };
+    case "installing": return { label: "Installing…", tone: "neutral" };
     case "not_checked": return { label: "Not checked", tone: "neutral" };
   }
 }
@@ -41,8 +42,8 @@ export function ToolStepsView({ tool }: { tool: DeviceTool }) {
   );
 }
 
-/** One tool row: its name, version or note, and its state chip. */
-export function ToolRow({ tool, children }: { tool: DeviceTool; children?: ReactNode }) {
+/** One tool row: its name, version or note, its state chip, and anything the row itself needs to draw underneath. */
+export function ToolRow({ tool, children, under }: { tool: DeviceTool; children?: ReactNode; under?: ReactNode }) {
   return (
     <li className="dev-tool-row" data-state={tool.state}>
       <div className="dev-tool-name">
@@ -55,6 +56,7 @@ export function ToolRow({ tool, children }: { tool: DeviceTool; children?: React
         <ToolChip state={tool.state} />
         {children}
       </div>
+      {under ? <div className="dev-tool-under">{under}</div> : null}
     </li>
   );
 }

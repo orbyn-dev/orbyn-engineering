@@ -4,8 +4,8 @@
  * `history` answers the planned `GET /api/crew/dashboard` of docs/crew-dashboard.md on the sample the designs draw (orbyn-engineering:
  * 38 merges in 60 days, 27 of them without the person, 2 reverted), with the KC3 live row: the default repository has two waits and two
  * working workers, and every other repository has none. The `crew-dashboard-live-truncated` scenario leaves one running worker and
- * `truncated: true`; `crew-dashboard-live-none` answers as an older service with no `live` key at all. `trust`, `areas`, `thresholds` and
- * `areaHistory` answer from the same sample, so the page can be seen offline. Sample figures: nothing here was measured.
+ * `truncated: true`; `crew-dashboard-live-none` answers as an older service with no `live` key at all. `trust`, `areas`, `thresholds`,
+ * `areaHistory` and `projectCounts` answer from the same sample, so the page can be seen offline. Sample figures: nothing here was measured.
  */
 import { ApiFailure } from "../src/api/client.ts";
 import type { AutopilotAreaHistory } from "../src/generated/AutopilotAreaHistory.ts";
@@ -13,6 +13,7 @@ import type { AutopilotAreaRow } from "../src/generated/AutopilotAreaRow.ts";
 import type { AutopilotAreas } from "../src/generated/AutopilotAreas.ts";
 import type { AutopilotThresholds } from "../src/generated/AutopilotThresholds.ts";
 import type { AutopilotTrust } from "../src/generated/AutopilotTrust.ts";
+import type { CrewDashboardProjects } from "../src/generated/CrewDashboardProjects.ts";
 import type { DashboardClient, DashboardHistory, HistoryMerge, Period } from "../src/features/crew/dashboard/contract.ts";
 import type { MockResponse } from "./api.ts";
 
@@ -148,16 +149,28 @@ export function sampleHistory(project: string, days: Period, scenario = ""): Das
   }, scenario);
 }
 
+/** The project menu's counts on the sample: every listed repository, with the merges its history has in the same window (orbyn-engine has none). */
+export function sampleProjectCounts(days: Period): CrewDashboardProjects {
+  return {
+    days,
+    as_of: NOW,
+    projects: SAMPLE_PROJECTS.map(({ id }) => ({ project: id, merges: sampleHistory(id, days).merges })),
+    truncated: false,
+  };
+}
+
 /** The service's project ids, for the page's own route, against this sample's names. */
 const SAMPLE_ID = new Map([["p-app", "orbyn-engineering"]]);
 
-/** `GET /api/crew/dashboard` on the sample, for the mock API (tests and the live settings route). */
+/** `GET /api/crew/dashboard` and its `/projects` counts on the sample, for the mock API (tests and the live settings route). */
 export const dashboardMock = {
   handle(scenario: string, method: string, path: string, query: URLSearchParams): MockResponse | null {
-    if (method !== "GET" || path !== "/api/crew/dashboard") return null;
-    const asked = query.get("project") ?? "";
+    if (method !== "GET") return null;
     const requested = Number(query.get("days") ?? 60);
     const days: Period = requested === 30 || requested === 90 ? requested : 60;
+    if (path === "/api/crew/dashboard/projects") return { status: 200, body: sampleProjectCounts(days) };
+    if (path !== "/api/crew/dashboard") return null;
+    const asked = query.get("project") ?? "";
     try {
       return { status: 200, body: sampleHistory(SAMPLE_ID.get(asked) ?? asked, days, scenario) };
     } catch (error) {
@@ -194,7 +207,7 @@ const AREAS: AutopilotAreas = {
 const THRESHOLDS: AutopilotThresholds = { window_days: 14, min_merges: 5, trip_reverts: 2, recovery_days: 7, recovery_merges: 5, proposed: true };
 
 export interface CrewDashboardMock extends DashboardClient {
-  /** Every read made, in order: `history:<project>:<days>`, `trust:<project>`, `areas:<project>`, `thresholds`, `area-history:<project>:<area>`. */
+  /** Every read made, in order: `history:<project>:<days>`, `projects:<days>`, `trust:<project>`, `areas:<project>`, `thresholds`, `area-history:<project>:<area>`. */
   reads: string[];
   /** Make the next history read fail. */
   failNext(): void;
@@ -230,6 +243,11 @@ export function createCrewDashboardMock(init: { delayMs?: number; failAll?: bool
       reads.push("thresholds");
       await gate(signal);
       return { ...THRESHOLDS };
+    },
+    async projectCounts(days, signal) {
+      reads.push(`projects:${days}`);
+      await gate(signal);
+      return sampleProjectCounts(days);
     },
     async areaHistory(project, areaKey, signal): Promise<AutopilotAreaHistory> {
       reads.push(`area-history:${project}:${areaKey}`);
