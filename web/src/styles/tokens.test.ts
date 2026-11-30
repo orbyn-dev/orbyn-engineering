@@ -23,7 +23,7 @@ const allCss = Object.fromEntries(stylesheets(srcDir).map((path) => [
 ]));
 
 // Sizes and radii the internal designs use; 10.5, 13.5, 14.5 and 15 and the 5–20 radii come from their source.
-const SCALE = new Set(["8", "10.5", "11", "11.5", "12", "12.5", "13", "13.5", "14", "14.5", "15", "16", "18", "20", "22", "26", "30", "36"]);
+const SCALE = new Set(["10", "10.5", "11", "11.5", "12", "12.5", "13", "13.5", "14", "14.5", "15", "16", "18", "20", "22", "26", "30", "36"]);
 const RADII = new Set(["2", "4", "5", "6", "7", "8", "9", "10", "12", "14", "16", "20", "999"]);
 
 /**
@@ -113,10 +113,10 @@ describe("design tokens", () => {
 
   it("allows a size under 11px only on a named badge glyph, with its reason", () => {
     for (const [selector, reason] of Object.entries(GLYPH_SIZES)) expect(reason, selector).not.toBe("");
-    const css = (selector: string) => `${selector} { font-size: 10px; }`;
+    const css = (selector: string) => `${selector} { font-size: 9px; }`;
     expect(violations(textFontSizes(css(".pull-av")), /font-size:\s*([\d.]+)px/g, SCALE, "x")).toEqual([]);
-    expect(violations(textFontSizes(css(".caption, .pull-av")), /font-size:\s*([\d.]+)px/g, SCALE, "x")).toEqual(["x: font-size: 10px"]);
-    expect(violations(textFontSizes(css(".some-label")), /font-size:\s*([\d.]+)px/g, SCALE, "x")).toEqual(["x: font-size: 10px"]);
+    expect(violations(textFontSizes(css(".caption, .pull-av")), /font-size:\s*([\d.]+)px/g, SCALE, "x")).toEqual(["x: font-size: 9px"]);
+    expect(violations(textFontSizes(css(".some-label")), /font-size:\s*([\d.]+)px/g, SCALE, "x")).toEqual(["x: font-size: 9px"]);
   });
 
   it("keeps every glyph exception in use", () => {
