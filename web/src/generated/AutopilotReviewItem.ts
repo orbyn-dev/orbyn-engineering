@@ -26,4 +26,12 @@ needs_person?: string | null,
 /**
  * The areas of this merge that are lowered by the circuit breaker now, each with its record. Empty when none is.
  */
-area_modes?: Array<AutopilotAreaMode>, };
+area_modes?: Array<AutopilotAreaMode>, 
+/**
+ * The engine routed to build the task, when the task has a route decision.
+ */
+engine?: string | null, 
+/**
+ * The routed model, set with `engine`; redacted, at most 80 characters.
+ */
+model?: string | null, };
