@@ -7,6 +7,7 @@
 //! message: errors are fixed copy, and logs carry only the action, device id,
 //! exit status and duration.
 
+mod agent_device;
 mod parse;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -15,10 +16,16 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
+pub use agent_device::{
+    AGENT_DEVICE_NEEDS_NODE_MESSAGE, INSTALL_BUSY_MESSAGE, INSTALL_FAILED_MESSAGE, INTEGRITY,
+    InstallOutcome, PACKAGE, TARBALL_URL, VERSION,
+};
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -63,12 +70,24 @@ pub fn tool_missing_message(platform: DevicePlatform) -> &'static str {
 /// device list, only the busy writer set.
 pub struct Devices {
     tools: Tools,
+    node: ToolSource,
     timeouts: Timeouts,
     avd_home: Option<PathBuf>,
+    /// Where the optional `agent-device` tarball is unpacked: `<data_dir>/devices/agent-device`.
+    data_dir: PathBuf,
     busy: Mutex<HashSet<String>>,
+    /// One `agent-device` install at a time; a second arrives before the first writes.
+    installing: AtomicBool,
     /// Whether this machine has a platform's tools, read once: the tool list asks on every
     /// handshake and on every Code Mode search, and resolving a program walks PATH.
     tools_available: OnceLock<bool>,
+    /// Tests serve a tarball they built, whose digest cannot be the registry's. Every other
+    /// build compares with [`INTEGRITY`] only.
+    #[cfg(test)]
+    integrity: Option<String>,
+    /// Debug builds only: a local listener a route test points the install at.
+    #[cfg(debug_assertions)]
+    install_base_url: Option<String>,
 }
 
 /// One row of the list with the id the platform tool itself uses. Android's wire
@@ -86,29 +105,48 @@ struct Listed {
 
 impl Default for Devices {
     fn default() -> Self {
-        Self::new()
+        Self::new(crate::app::default_data_dir().unwrap_or(std::env::temp_dir().join("orbyn")))
     }
 }
 
 impl Devices {
-    pub fn new() -> Self {
+    pub fn new(data_dir: PathBuf) -> Self {
         Self {
             tools: Tools::default(),
+            node: ToolSource::Named("node"),
             timeouts: Timeouts::default(),
             avd_home: default_avd_home(),
+            data_dir,
             busy: Mutex::new(HashSet::new()),
+            installing: AtomicBool::new(false),
             tools_available: OnceLock::new(),
+            #[cfg(test)]
+            integrity: None,
+            #[cfg(debug_assertions)]
+            install_base_url: None,
         }
     }
 
     #[cfg(test)]
-    fn for_tests(tools: Tools, timeouts: Timeouts, avd_home: Option<PathBuf>) -> Self {
+    fn for_tests(
+        tools: Tools,
+        timeouts: Timeouts,
+        avd_home: Option<PathBuf>,
+        data_dir: PathBuf,
+        node: Option<Tool>,
+    ) -> Self {
         Self {
             tools,
+            node: node.map_or(ToolSource::Named("node"), ToolSource::Fixed),
             timeouts,
             avd_home,
+            data_dir,
             busy: Mutex::new(HashSet::new()),
+            installing: AtomicBool::new(false),
             tools_available: OnceLock::new(),
+            integrity: None,
+            #[cfg(debug_assertions)]
+            install_base_url: None,
         }
     }
 
