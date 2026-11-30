@@ -302,6 +302,7 @@
     ["POST","/api/account/sync/resume","person"],
     ["POST","/api/acp/registry/{id}","person"],
     ["POST","/api/approvals/{id}/decide","person"],
+    ["POST","/api/assets/url","local"],
     ["POST","/api/browser-profiles","local"],
     ["POST","/api/browser-profiles/{id}/clear","local"],
     ["POST","/api/browser-profiles/{id}/rename","person"],

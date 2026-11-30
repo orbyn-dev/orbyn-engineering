@@ -7,6 +7,7 @@ mod macros;
 
 mod account;
 mod acp;
+mod assets;
 mod attachments;
 mod automations;
 mod autopilot;
@@ -60,6 +61,7 @@ mod workspace;
 
 pub use account::*;
 pub use acp::*;
+pub use assets::*;
 pub use attachments::*;
 pub use automations::*;
 pub use autopilot::*;
