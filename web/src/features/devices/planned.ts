@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import type { Device, Platform } from "./contract";
+import { pointerDevice, typeDevice, type DevicePoint, type DevicePointerInput } from "./liveInput";
 import { streamDeviceFrames, type LiveStreamOptions } from "./liveStream";
 
 /** A row's state in the setup hub. `not_checked` is an installed version whose update was not checked. */
@@ -278,17 +279,7 @@ export interface AgentDevicePlannedApi {
 /* additive: the production default answers `null` and sends nothing, and the dev-only mock supplies the frames.     */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
-/** A point as fractions of the device screen (0 to 1), never a device pixel or a device-chosen selector. */
-export interface DevicePoint {
-  x: number;
-  y: number;
-}
-
-/** Touch, swipe and scroll as normalized screen coordinates. */
-export type DevicePointerInput =
-  | { type: "tap"; x: number; y: number }
-  | { type: "swipe"; from: DevicePoint; to: DevicePoint; durationMs: number }
-  | { type: "scroll"; x: number; y: number; deltaY: number };
+export type { DevicePoint, DevicePointerInput } from "./liveInput";
 
 /** One live screen frame: a PNG as base64, plus the agent's cursor when it is driving. */
 export interface DeviceLiveFrame {
@@ -326,8 +317,8 @@ export interface DevicesLivePlannedApi {
 /** Production: the live screen polls `frame`; the pointer, typing and agent calls stay Planned and send nothing. */
 const productionLive: DevicesLivePlannedApi = {
   stream: streamDeviceFrames,
-  pointer: async () => null,
-  typeText: async () => null,
+  pointer: pointerDevice,
+  typeText: typeDevice,
   agentState: async () => null,
 };
 

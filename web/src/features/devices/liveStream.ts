@@ -49,6 +49,9 @@ export async function whenLiveIdle(id: string): Promise<void> {
   await inFlight.get(id);
 }
 
+/** The installed client, for the live input module that shares this file's wiring. */
+export const liveDevicesApi = (): DevicesApi | null => source?.() ?? null;
+
 const codeOf = (error: unknown): string => {
   if (error instanceof ApiFailure) return error.code;
   if (typeof error === "object" && error !== null && "code" in error) {

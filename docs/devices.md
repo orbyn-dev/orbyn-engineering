@@ -309,8 +309,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   hidden, a write waits for the frame already in flight and polling resumes after it, and an abort drops a late frame. The Live screen Planned pill leaves the list only once the stream answers `true`, so a
   device whose detail does not list `frame` keeps "No screenshot yet. The live screen is Planned." while Screenshot, Rotate, the
   Android buttons, Power off and the fold controls keep working. **The live screen has not run against a real adb; iOS has not run on
-  a real simulator.** Pointer, typing and the driving agent stay Planned in the web: the production client answers `null` and sends
-  nothing, so their existing Planned sentence holds, and the dev mock still supplies those frames. The service does accept `tap`,
+  a real simulator.** The web sends pointer and typing for Android: tap, swipe and scroll (a vertical swipe) become `tap`/`swipe`, typed text becomes `type_text` in pieces of at most 200 characters, each after the frame in flight and retried on `device_busy`; the client refuses text the service would refuse. For a device whose detail does not list the action (iOS) it answers `null` and sends nothing. The driving agent stays Planned. The service does accept `tap`,
   `swipe` and `type_text` for booted Android devices, listed after `frame`; iOS refuses them with `action_unsupported` and never lists
   them. The service tests below cover that path. The dev mock answers with PNG frames: the stage
   draws the frame, a tap/swipe/scroll sends normalized pointer coordinates, `Type text` opens a field under the device (Send, or
@@ -344,7 +343,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   the same typed state. The production Planned client answers `null`, so access always resolves off and the permission flow cannot
   happen until the agent-device CLI exists (H42). The frames are preview-only; the setup hub keeps its access step.
 
-**Planned.** The web side of pointer and typing (the service Android actions are built, but this web does not send them), agent
+**Planned.** iOS pointer and typing, agent
 driving and its permission (H27), the Devices settings frames, and the service side of tool install, version check, agent access,
 restart and the H26 tools route. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
