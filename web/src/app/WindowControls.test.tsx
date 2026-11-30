@@ -182,6 +182,60 @@ it("marks the controls inactive while the window has no focus", () => {
   expect(controls).not.toHaveAttribute("data-inactive");
 });
 
+it("re-measures the Maximize rect when the display scale changes without a resize", async () => {
+  vi.stubGlobal("devicePixelRatio", 2);
+  const box = { x: 12, y: 0, width: 46, height: 32, top: 0, right: 58, bottom: 32, left: 12, toJSON: () => ({}) } as DOMRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(box);
+  // Each query the effect watches, with the listeners it registered on it.
+  const queries: Array<{ query: string; listeners: Array<() => void> }> = [];
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
+    const watched = { query, listeners: [] as Array<() => void> };
+    queries.push(watched);
+    return {
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: (_type: string, listener: () => void) => {
+        watched.listeners.push(listener);
+      },
+      removeEventListener: (_type: string, listener: () => void) => {
+        watched.listeners = watched.listeners.filter((each) => each !== listener);
+      },
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    } as unknown as MediaQueryList;
+  });
+  const invoke = vi.fn(async () => false);
+  withBridge(invoke);
+  const controls = render(<WindowControls />);
+
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("window_set_maximize_rect", {
+      rect: { x: 24, y: 0, width: 92, height: 64 },
+    }),
+  );
+  const atTwo = queries.find((each) => each.query === "(resolution: 2dppx)");
+  expect(atTwo).toBeTruthy();
+
+  // The scale changes and nothing else does: no resize event and no change to the button's CSS box,
+  // so only the ratio query can say that the device-pixel rectangle the shell reads has moved.
+  vi.stubGlobal("devicePixelRatio", 3);
+  act(() => atTwo!.listeners.forEach((listener) => listener()));
+
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("window_set_maximize_rect", {
+      rect: { x: 36, y: 0, width: 138, height: 96 },
+    }),
+  );
+  // The query matches only the ratio it names, so the effect watches the new one from now on.
+  const atThree = queries.find((each) => each.query === "(resolution: 3dppx)");
+  expect(atThree).toBeTruthy();
+
+  controls.unmount();
+  expect(atThree?.listeners).toHaveLength(0);
+});
+
 it("gives the Maximize button the class that carries the shell's own pointer states", () => {
   withBridge(async () => false);
   render(<WindowControls />);

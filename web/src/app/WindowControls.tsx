@@ -72,13 +72,33 @@ export function WindowControls() {
       read();
       measure();
     };
+    // A display-scale change (the window moved to a monitor of another scale, or the scale itself
+    // changed) leaves every CSS pixel where it was: the window does not resize and the button's box
+    // does not change, so neither listener below fires, while the device-pixel rectangle the shell
+    // reads has moved. `resolution` is the query that follows the device pixel ratio, and it matches
+    // only the ratio it names, so each change measures and subscribes again at the new one.
+    const ratioQuery = () =>
+      window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`) ?? null;
+    let ratio: MediaQueryList | null = null;
+    const onRatioChange = () => {
+      ratio?.removeEventListener("change", onRatioChange);
+      measure();
+      ratio = ratioQuery();
+      ratio?.addEventListener("change", onRatioChange);
+    };
+    const watchRatio = () => {
+      ratio = ratioQuery();
+      ratio?.addEventListener("change", onRatioChange);
+    };
     sync();
+    watchRatio();
     window.addEventListener("resize", sync);
     const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     if (maximize.current) watch?.observe(maximize.current);
     return () => {
       live = false;
       window.removeEventListener("resize", sync);
+      ratio?.removeEventListener("change", onRatioChange);
       watch?.disconnect();
       setMaximizeRect(null);
     };
