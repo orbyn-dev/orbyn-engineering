@@ -9,8 +9,8 @@ are `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions
 | --- | --- |
 | `mod` | `Devices`: list, detail, action validation, the busy set, timeouts and fixed errors |
 | `agent_device` | Tool inspection and the one optional install: the pinned tarball, SHA-512 check, safe unpack and Node check |
+| `parse` | The tools' text and JSON: `adb devices`, AVDs, device-state names, `SurfaceOrientation`, `wm size`, simctl JSON and AVD `config.ini` |
 | `tools` | The fixed argv table, including pixel-scaled tap/swipe and the per-run typing argv; no client text becomes a program, subcommand or flag |
->>>>>>> origin/main
 
 The list is rebuilt from the tools on every read. A missing tool is a platform
 status (`tool_missing`), never an error for the other platform; a failing or
