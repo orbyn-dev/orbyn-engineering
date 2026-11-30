@@ -10,7 +10,7 @@ export function OracleSettings() {
           Crew › Independent oracle
           <span className="cx-cwpv">Preview</span>
         </h3>
-        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>
+        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           A check written by the engine that built the change can pass because both made the same mistake. An independent key is written by a different engine, and a mutation gate shows whether its checks can catch a break at all.
         </p>
         <div>

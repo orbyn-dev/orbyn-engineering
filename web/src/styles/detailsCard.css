@@ -32,7 +32,7 @@
   border-radius: 10px;
   background: var(--color-dangerSoft);
   color: var(--color-text);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .dcard .dbanner .sp {
   flex: 1;

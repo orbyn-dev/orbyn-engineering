@@ -1,5 +1,5 @@
 /* The Crew dashboard (Crew Designs "23. Dashboard"). The tile, bar, table and tag rules it uses live in shared/design.css; this file holds what only it draws. */
-.cx-dash{display:flex;flex-direction:column;gap:12px;min-width:0;container-type:inline-size;color:var(--color-textSoft);font-size:12.5px}
+.cx-dash{display:flex;flex-direction:column;gap:12px;min-width:0;container-type:inline-size;color:var(--color-textSoft);font-size:13px}
 .cx-dash>*{flex:none}
 .cx-dash h2{margin:0;font-size:15px;font-weight:500;color:var(--color-text)}
 .cx-dash button:focus-visible,.cx-dash a:focus-visible{outline:2px solid var(--color-focus,var(--color-text));outline-offset:2px}
@@ -19,7 +19,7 @@
 .cx-t13tl b{font-weight:500;color:var(--color-text)}
 .cx-t10pop{position:absolute;top:calc(100% + 4px);left:0;z-index:5;min-width:230px;display:flex;flex-direction:column;padding:6px;border-radius:12px;background:var(--color-surface);box-shadow:0 0 0 1px var(--color-borderStrong),0 12px 32px rgba(0,0,0,.18)}
 .cx-t10g2{padding:6px 10px 2px;font-size:11px;color:var(--color-muted)}
-.cx-t10o{display:flex;align-items:center;gap:8px;min-height:30px;padding:0 10px;border-radius:8px;color:var(--color-text);font-size:12.5px;text-align:left;cursor:pointer}
+.cx-t10o{display:flex;align-items:center;gap:8px;min-height:30px;padding:0 10px;border-radius:8px;color:var(--color-text);font-size:13px;text-align:left;cursor:pointer}
 .cx-t10o:hover,.cx-t10o.cx-on{background:var(--color-selected)}
 .cx-t10gap{display:inline-block;width:14px;flex:none}
 .cx-dsseg{flex-wrap:wrap;align-items:center}
