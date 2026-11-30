@@ -634,6 +634,13 @@ pub trait EngineDriver: Send + Sync {
         false
     }
 
+    /// True only for a driver that overrides `one_shot`, so a caller can skip an
+    /// engine that cannot answer a one-off before it looks up a model or audits
+    /// usage it would not spend.
+    fn supports_one_shot(&self) -> bool {
+        false
+    }
+
     /// One prompt, one reply, no tools and no session. This spends the user's
     /// engine usage, so a caller that does so unasked needs a setting and a row in
     /// the network list.
