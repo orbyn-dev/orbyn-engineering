@@ -4,6 +4,8 @@ import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
+import { askBeforeFollowOn, isUnmanaged } from "../../../product/engines/unmanaged";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { Button } from "../../../ui/controls";
 import { ErrorState, Loading } from "../../../product/ui/states";
@@ -12,6 +14,7 @@ import { useEngineModels, useModelStore } from "../../../product/state/modelStor
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
+import { LABEL_TEXT } from "../providers/providerLabels";
 import { MODEL_DEFAULT_KEYS, modelDefaultChange, type DefaultModelChoice } from "./modelDefaultChange";
 
 type Edit = DefaultModelChoice | "inherit" | { reset: string[] };
@@ -73,6 +76,13 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
     };
   const representative = engines.find((engine) => engine.id === selected.engine) ?? engines.find((engine) => engine.installed);
   const missingProvider = selected.engine !== "" && !engines.some((engine) => engine.id === selected.engine);
+  const selectedEngine = selected.engine === "" || missingProvider
+    ? null : engines.find((engine) => engine.id === selected.engine) ?? null;
+  const unmanagedDefault = isUnmanaged(selectedEngine) ? selectedEngine : null;
+  const unmanagedSentence = unmanagedDefault
+    ? askBeforeFollowOn(unmanagedDefault.id, unmanagedDefault.name,
+      "and new threads on it carry no access control.", "New threads on it carry no access control.")
+    : null;
   const listedModel = representative && modelsByEngine[representative.id]?.models.some((model) => model.id === selected.model);
   const triggerLabel = mixed && !draft ? "Mixed"
     : missingProvider ? [selected.engine, selected.model].filter(Boolean).join(" / ")
@@ -99,13 +109,18 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
     }>
       <fieldset className="preference-control" disabled={blocked} aria-busy={saving || undefined}>
         {representative ? <ModelPickerTrigger engines={engines} selected={{ engine: representative.id, model: selected.model }} disabled={blocked}
-          triggerLabel={triggerLabel}
+          triggerLabel={triggerLabel} showUnmanaged={false}
           onPick={(choice) => { void commit({ engine: choice.engine, model: choice.model, effort: null, options: {} }); }} />
           : <span>No providers available</span>}
+        {unmanagedDefault ? <>
+          <UnmanagedLabel engine={unmanagedDefault} variant="status" />
+          <span className="set-pill dot">{LABEL_TEXT.not_verified}</span>
+        </> : null}
         {(selected.engine || selected.model || mixed) ? <Button small tone="quiet" disabled={blocked}
           onClick={() => { void commit({ engine: "", model: null, effort: null, options: {} }); }}>Automatic</Button> : null}
       </fieldset>
     </SettingRow>
+    {unmanagedSentence ? <p className="setting-line-desc">{unmanagedSentence}</p> : null}
     <ModelTuning engine={representative?.id ?? null} selected={selected} mixed={tuningMixed} disabled={blocked}
       inheritance={<>{inheritance(effortRow, "Default effort")}{inheritance(optionsRow, "Default model options")}</>}
       onChange={(next) => { void commit(next); }} />
