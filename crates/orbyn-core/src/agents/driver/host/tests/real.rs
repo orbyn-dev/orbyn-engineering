@@ -70,7 +70,6 @@ async fn a_real_claude_turn_through_the_host_with_one_permission_answered_by_the
         family: "claude".into(),
         write_scope: None,
         mode: PermissionMode::Supervised,
-        plan: false,
     };
 
     let pool = Pool::new(

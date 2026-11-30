@@ -141,6 +141,7 @@ async fn device_reads_are_local_and_every_action_is_person_class() {
     // Every action type, before any read, with the service token alone.
     let actions = [
         json!({ "type": "screenshot" }),
+        json!({ "type": "frame" }),
         json!({ "type": "rotate", "value": "portrait" }),
         json!({ "type": "button", "value": "home" }),
         json!({ "type": "power_off" }),
@@ -172,6 +173,7 @@ async fn device_reads_are_local_and_every_action_is_person_class() {
     assert_eq!(detail["id"], "android:Pixel_8");
     assert_eq!(detail["name"], "Pixel_8");
     assert_eq!(detail["actions"][0], "screenshot");
+    assert_eq!(detail["actions"][1], "frame");
     assert!(detail.get("device").is_none(), "{detail}");
 }
 
@@ -214,6 +216,13 @@ async fn device_errors_have_the_fixed_copy() {
             action_path(),
             json!({ "type": "screenshot", "extra": true }),
         )
+        .await;
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["code"], "invalid_action");
+    assert_eq!(answer["message"], "That action is not valid.");
+
+    let (status, answer) = service
+        .send(action_path(), json!({ "type": "frame", "extra": true }))
         .await;
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["code"], "invalid_action");

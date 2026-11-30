@@ -49,13 +49,14 @@ export interface DeviceList {
   platforms: PlatformStatus[];
 }
 
-export type ActionType = "screenshot" | "rotate" | "button" | "power_off" | "fold" | "unfold" | "hinge" | "hinge_preset";
+export type ActionType = "screenshot" | "frame" | "rotate" | "button" | "power_off" | "fold" | "unfold" | "hinge" | "hinge_preset";
 export type ButtonName = "home" | "back" | "recents";
 export type HingePreset = "closed" | "half_open" | "open";
 
 /** The typed body of `POST /api/devices/{id}/actions`. The body never carries a device id. */
 export type DeviceAction =
   | { type: "screenshot" }
+  | { type: "frame" }
   | { type: "rotate"; value: Orientation }
   | { type: "button"; value: ButtonName }
   | { type: "power_off" }

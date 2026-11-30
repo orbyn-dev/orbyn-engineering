@@ -488,6 +488,7 @@ async fn detail_lists_the_actions_a_booted_android_supports() {
         detail.actions,
         [
             DeviceActionType::Screenshot,
+            DeviceActionType::Frame,
             DeviceActionType::Rotate,
             DeviceActionType::Button,
             DeviceActionType::PowerOff
@@ -521,6 +522,7 @@ async fn detail_for_ios_lists_no_rotate_and_no_fold() {
         detail.actions,
         [
             DeviceActionType::Screenshot,
+            DeviceActionType::Frame,
             DeviceActionType::Button,
             DeviceActionType::PowerOff
         ]
@@ -581,6 +583,122 @@ async fn screenshot_answers_base64_png_and_reads_the_device_back() {
     assert_eq!(
         call_args(&call),
         ["-s", "emulator-5554", "exec-out", "screencap", "-p"]
+    );
+}
+
+#[tokio::test]
+async fn frame_answers_base64_png_and_the_device_the_list_built() {
+    let fake = Fake::new();
+    fake.set("orientation", 1);
+    let output = fake
+        .devices()
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap();
+    assert!(output.ok);
+    assert_eq!(output.device.id, "android:Pixel_8");
+    assert_eq!(
+        output.device.orientation,
+        Some(DeviceOrientation::LandscapeLeft)
+    );
+    let image = output.image.expect("a frame answers an image");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&image)
+        .expect("the image is base64");
+    assert_eq!(bytes, fake_png(64));
+    let call = fake
+        .calls()
+        .into_iter()
+        .find(|call| call_args(call).ends_with(&["exec-out", "screencap", "-p"]))
+        .expect("the frame command ran");
+    assert_eq!(
+        call_args(&call),
+        ["-s", "emulator-5554", "exec-out", "screencap", "-p"]
+    );
+}
+
+#[tokio::test]
+async fn frame_does_not_read_the_list_a_second_time() {
+    let fake = Fake::new();
+    fake.devices()
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    let lists = calls
+        .iter()
+        .filter(|call| call["tool"] == "adb" && call_args(call) == ["devices"])
+        .count();
+    assert_eq!(lists, 1, "a frame lists the devices once: {calls:?}");
+    let avds = calls
+        .iter()
+        .filter(|call| call["tool"] == "emulator" && call_args(call) == ["-list-avds"])
+        .count();
+    assert_eq!(avds, 1, "a frame lists the AVDs once: {calls:?}");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call_args(call).ends_with(&["exec-out", "screencap", "-p"]))
+            .count(),
+        1,
+        "a frame captures once: {calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn frame_on_a_shutdown_device_is_device_not_booted() {
+    let fake = Fake::new();
+    fake.set("booted", 0);
+    let error = fake
+        .devices()
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "device_not_booted");
+    assert_eq!(error.status(), 409);
+    assert_eq!(error.public_message(), DEVICE_NOT_BOOTED_MESSAGE);
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call_args(call).contains(&"screencap")),
+        "a shutdown device captured nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_frame_while_another_action_runs_is_device_busy() {
+    let fake = Fake::new();
+    fake.set("action_delay_ms", 500);
+    let devices = Arc::new(fake.devices());
+    let first = {
+        let devices = devices.clone();
+        tokio::spawn(async move {
+            devices
+                .act(
+                    "android:Pixel_8",
+                    DeviceActionInput::Button {
+                        value: DeviceButton::Home,
+                    },
+                )
+                .await
+        })
+    };
+    fake.wait_for_action().await;
+    let error = devices
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "device_busy");
+    assert_eq!(error.status(), 409);
+    assert_eq!(error.public_message(), DEVICE_BUSY_MESSAGE);
+    first.await.unwrap().unwrap();
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call_args(call).contains(&"screencap")),
+        "the refused frame captured nothing"
     );
 }
 
@@ -845,6 +963,7 @@ async fn an_unknown_type_is_refused_by_the_schema() {
 #[tokio::test]
 async fn an_extra_field_is_refused_by_the_schema() {
     assert!(serde_json::from_str::<DeviceActionInput>(r#"{"type":"screenshot","x":1}"#).is_err());
+    assert!(serde_json::from_str::<DeviceActionInput>(r#"{"type":"frame","x":1}"#).is_err());
 }
 
 #[tokio::test]
@@ -1211,6 +1330,46 @@ async fn ios_screenshot_writes_a_temporary_file_and_answers_png() {
     assert_eq!(args.len(), 6);
     assert!(args[5].ends_with(".png"));
     assert_screenshot_cleaned(&fake);
+}
+
+#[tokio::test]
+async fn ios_frame_uses_the_screenshot_argv_and_cleans_its_directory() {
+    let fake = Fake::new();
+    let output = fake
+        .devices()
+        .act("ios:UDID-1", DeviceActionInput::Frame {})
+        .await
+        .unwrap();
+    assert_eq!(output.device.id, "ios:UDID-1");
+    let image = output.image.expect("a frame answers an image");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&image)
+        .expect("the image is base64");
+    assert_eq!(bytes, fake_png(64));
+    let call = fake
+        .calls()
+        .into_iter()
+        .find(|call| {
+            let args = call_args(call);
+            args.starts_with(&["simctl", "io", "UDID-1", "screenshot", "--type=png"])
+        })
+        .expect("the frame command ran");
+    let args = call_args(&call);
+    assert_eq!(
+        &args[..5],
+        ["simctl", "io", "UDID-1", "screenshot", "--type=png"]
+    );
+    assert_eq!(args.len(), 6);
+    assert!(args[5].ends_with(".png"));
+    assert_screenshot_cleaned(&fake);
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| call_args(call) == ["simctl", "list", "devices", "--json"])
+            .count(),
+        1,
+        "a frame lists the simulators once"
+    );
 }
 
 #[tokio::test]

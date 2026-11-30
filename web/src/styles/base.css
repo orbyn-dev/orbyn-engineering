@@ -11,13 +11,14 @@ body,
 html {
   -webkit-text-size-adjust: 100%;
 }
+/* One leading for body text: 19px for the 13px body step, the design's body leading. */
 body {
   margin: 0;
   background: var(--color-background);
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--text-body);
-  line-height: 1.43;
+  line-height: 19px;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;

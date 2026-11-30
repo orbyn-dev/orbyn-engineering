@@ -629,7 +629,6 @@ async fn a_program_that_is_another_cli_is_never_launched() {
         context: String::new(),
         kind: RunKind::Turn,
         mode: orbyn_contracts::PermissionMode::Supervised,
-        plan: false,
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),

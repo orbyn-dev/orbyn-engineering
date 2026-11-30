@@ -22,13 +22,10 @@ fn claude_options_carry_model_effort_mode_mcp_and_context() {
 }
 
 #[test]
-fn plan_mode_is_the_sdks_plan_and_nothing_ever_skips_asking() {
+fn nothing_ever_skips_asking() {
     let mut spec = run_spec();
-    spec.plan = true;
-    assert_eq!(claude(&spec, None)["sdk"]["permissionMode"], "plan");
     for mode in orbyn_contracts::PermissionMode::ALL.iter().copied() {
         spec.mode = mode;
-        spec.plan = false;
         assert_eq!(claude(&spec, None)["sdk"]["permissionMode"], "default");
     }
 }
@@ -68,9 +65,6 @@ fn cursor_options_are_model_mode_and_mcp_only() {
         options.get("context").is_none(),
         "the Cursor SDK takes no context option"
     );
-
-    spec.plan = true;
-    assert_eq!(super::cursor(&spec)["mode"], "plan");
 
     spec.mcp_url = None;
     assert!(super::cursor(&spec).get("mcpServers").is_none());

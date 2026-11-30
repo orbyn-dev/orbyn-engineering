@@ -14,10 +14,7 @@ use crate::error::Result;
 /// reaches the core as a `permission` frame.
 pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
     let mut sdk = Map::new();
-    sdk.insert(
-        "permissionMode".into(),
-        json!(if spec.plan { "plan" } else { "default" }),
-    );
+    sdk.insert("permissionMode".into(), json!("default"));
     // The CLI driver loads every settings source, so the checkout's CLAUDE.md and skills work.
     sdk.insert("settingSources".into(), json!(["user", "project", "local"]));
     if let Some(model) = &spec.model {
@@ -62,7 +59,7 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
 }
 
 /// Cursor: the SDK's `AgentOptions`/`SendOptions` fields this host reads. The model is the
-/// SDK's `{id}` selection, mode is `agent` or `plan`, and the run's MCP endpoint is an HTTP
+/// SDK's `{id}` selection, mode is `agent`, and the run's MCP endpoint is an HTTP
 /// server the host hands to the SDK. There is no context field in the recorded calls, so
 /// none is invented here.
 pub fn cursor(spec: &RunSpec) -> Value {
@@ -70,10 +67,7 @@ pub fn cursor(spec: &RunSpec) -> Value {
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!({ "id": model }));
     }
-    options.insert(
-        "mode".into(),
-        json!(if spec.plan { "plan" } else { "agent" }),
-    );
+    options.insert("mode".into(), json!("agent"));
     if let Some(url) = &spec.mcp_url {
         options.insert(
             "mcpServers".into(),

@@ -18,7 +18,7 @@ import { EndDialog } from "./EndDialog";
 import { useClearAllBlocks } from "./useClearAllBlocks";
 import { TerminalPanel } from "./TerminalPanel";
 import { TerminalSearch } from "./TerminalSearch";
-import { controlsOf, terminalKey } from "./terminalControls";
+import { controlsOf, terminalKey, watchTerminal } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
 import { addTerminalChip } from "./terminalChip";
 import type { ProjectScript } from "../../../generated/ProjectScript";
@@ -172,6 +172,56 @@ export function TerminalDrawerBody({
   /** One split at a time: a second press while the first shell is still opening does nothing. */
   const [splitting, setSplitting] = useState(false);
   const splitBusy = useRef(false);
+  /** One new tab at a time: a second press while the first is still opening does nothing. */
+  const newTabBusy = useRef(false);
+  /** The waits for a just-opened tab's controls, stopped if the drawer goes before the line lands. */
+  const newTabWaits = useRef(new Set<() => void>());
+  /** Set when the drawer unmounts, so a tab that opens afterwards leaves no wait behind. */
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    const waits = newTabWaits.current;
+    return () => {
+      unmounted.current = true;
+      for (const stop of waits) stop();
+      waits.clear();
+    };
+  }, []);
+  /** Writes the line once the new tab's own controls exist, holding it until that shell can take input. */
+  const writeIntoNewTab = (key: string, text: string) => {
+    const held: { stop?: () => void } = {};
+    let wrote = false;
+    const off = () => {
+      held.stop?.();
+      newTabWaits.current.delete(off);
+    };
+    held.stop = watchTerminal(key, (controls) => {
+      if (wrote) return;
+      wrote = true;
+      if (controls.writeWhenReady) controls.writeWhenReady(text);
+      else controls.write(text);
+      off();
+    });
+    if (wrote) off();
+    else newTabWaits.current.add(off);
+  };
+  /** Opens one more terminal the plus's way, selects and focuses it, then leaves the block's line ready in its input. */
+  const openForRerun = async (text: string) => {
+    if (newTabBusy.current) return;
+    newTabBusy.current = true;
+    try {
+      const made = await startTerminal(threadId, {});
+      if (unmounted.current) return;
+      setActive(made.group);
+      setFocusId(made.id);
+      reload();
+      writeIntoNewTab(terminalKey(threadId, made.id), text);
+    } catch (failure) {
+      fail(failure);
+    } finally {
+      newTabBusy.current = false;
+    }
+  };
   /** Why the shown tab cannot take a split in `direction`, or null when it can. A split group keeps the direction it has. */
   const splitBlock = (direction: SplitDirection): string | null => {
     const target = shown?.at(-1);
@@ -467,6 +517,7 @@ export function TerminalDrawerBody({
                   terminalId={terminal.id}
                   cleared={clearAll.clears[terminal.id] ?? 0}
                   write={watching ? undefined : (text) => controlsOf(keyOf(terminal))?.write(text)}
+                  onRunAgainInNewTab={watching ? undefined : (text) => void openForRerun(text)}
                   interrupt={watching ? undefined : () => controlsOf(keyOf(terminal))?.interrupt()}
                 />
                 <TerminalPanel

@@ -383,6 +383,7 @@ fn plain_id(request_id: &str) -> String {
 
 /// The profile one job gets: a folder of its own, so no cookie, cache or storage outlives the job
 /// that made it. The id is cut to plain characters, so a request cannot name a folder elsewhere.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn profile_dir(request_id: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
         "orbyn-page-check-{}-{}",
@@ -418,14 +419,19 @@ pub fn checked_png(bytes: Vec<u8>, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use self::macos::capture;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 use self::windows::capture;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod stub;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use self::stub::capture;
 
 #[cfg(test)]

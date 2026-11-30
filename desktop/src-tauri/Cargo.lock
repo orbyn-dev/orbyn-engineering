@@ -2754,10 +2754,12 @@ name = "orbyn-engineering"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "block2",
  "getrandom 0.3.4",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-web-kit",
  "png",
  "screencapturekit",
  "serde",

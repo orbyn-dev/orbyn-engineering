@@ -119,6 +119,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/review/{task_id}/consent"),
     ("POST", "/api/crew/review/{task_id}/remove-lane"),
     ("POST", "/api/crew/settings/engine-tiers/save"),
+    ("POST", "/api/crew/tasks"),
     ("POST", "/api/crew/tasks/{id}/cancel"),
     ("POST", "/api/crew/tasks/{id}/merge"),
     ("POST", "/api/crew/tasks/{id}/rerun-checks"),
@@ -746,6 +747,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/lead/{thread_id}/close",
         "Crew write behind local_only: closing a lead thread stops the live tasks it leads",
+    ),
+    (
+        "POST",
+        "/api/crew/tasks",
+        "Crew write behind local_only: the person starts a task from their own brief, with optional terminal-block evidence",
     ),
     (
         "POST",

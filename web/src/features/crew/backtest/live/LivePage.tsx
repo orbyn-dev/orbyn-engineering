@@ -293,7 +293,7 @@ export function LivePage({ project, projects, onPick }: { project: Project; proj
         <div style={{ display: "flex" }}>
           <ProjectChip name={project.name} projects={projects} current={project.id} onPick={onPick} />
         </div>
-        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>
+        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           Which of your review lanes, and which engines, would have caught the changes that later turned out wrong in this repo? A backtest replays them on your own history and shows the counts.
         </p>
         {estimate?.running ? (

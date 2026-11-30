@@ -641,7 +641,7 @@ async fn main() -> std::process::ExitCode {
 /// this service and this target carries a capture path. A headless service, CI and the Linux
 /// build offer none, so those checks stay `skipped` rather than erroring.
 fn page_host_browser(shell_attached: bool) -> bool {
-    shell_attached && cfg!(windows)
+    shell_attached && cfg!(any(windows, target_os = "macos"))
 }
 
 #[cfg(test)]
@@ -653,7 +653,10 @@ mod page_host_browser_tests {
         // Started by hand there is no shell to ask, so no host is registered.
         assert!(!page_host_browser(false));
         // Linux registers none even under the shell, so its checks stay `skipped`.
-        assert_eq!(page_host_browser(true), cfg!(windows));
+        assert_eq!(
+            page_host_browser(true),
+            cfg!(any(windows, target_os = "macos"))
+        );
     }
 }
 

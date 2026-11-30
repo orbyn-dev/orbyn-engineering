@@ -406,7 +406,6 @@ mod tests {
             family: "codex".into(),
             write_scope: None,
             mode: PermissionMode::Supervised,
-            plan: false,
         };
         let run_dir = f.dir.path().join("run");
         std::fs::create_dir_all(&run_dir).unwrap();
@@ -561,7 +560,6 @@ mod tests {
             family: "codex".into(),
             write_scope: None,
             mode: PermissionMode::Supervised,
-            plan: false,
         }
     }
 

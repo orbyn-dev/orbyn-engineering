@@ -1,5 +1,6 @@
 // Front door: the only module other features import from repos.
 export { RepositoriesSection } from "./RepositoriesSection";
+export { PublishDialog } from "./Publish";
 export { NewThreadDialog } from "./NewThreadDialog";
 export { ReposChip } from "./ReposChip";
 export { RepoGitMenu } from "./RepoGitMenu";

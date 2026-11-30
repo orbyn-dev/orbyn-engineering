@@ -104,8 +104,6 @@ pub struct RunSpec {
     pub context: String,
     pub kind: RunKind,
     pub mode: orbyn_contracts::PermissionMode,
-    /// Plan mode: the engine may read and propose, not change anything.
-    pub plan: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Choices beyond model and effort, by `ModelOption` id.

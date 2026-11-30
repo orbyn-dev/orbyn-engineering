@@ -3,4 +3,4 @@
 /**
  * One action type. The list is closed: the body's `type` selects exactly one.
  */
-export type DeviceActionType = "screenshot" | "rotate" | "button" | "power_off" | "fold" | "unfold" | "hinge" | "hinge_preset";
+export type DeviceActionType = "screenshot" | "frame" | "rotate" | "button" | "power_off" | "fold" | "unfold" | "hinge" | "hinge_preset";

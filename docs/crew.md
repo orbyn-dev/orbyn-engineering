@@ -429,6 +429,8 @@ retries with the reason. The same failure twice means one change of approach, an
     - `licence_scan`: A licence scan needs a decision on allowed licences as data the owner signs off, and an offline dependency licence source.
   - **Page checks with a desktop browser (decisions D1 to D6).** Where the desktop app registers its browser, `screenshot_only` and `visual_compare` run; with none (headless service, CI, Linux) they stay `skipped` with the sentence above, verbatim. `skipped` is never a pass: it is listed as not verified and does not count in "N of M passed". A host failure (the webview could not load the page, ran out of time, or sent no usable image) is an `error`, never a pass or a fail. A failure to load reads the same in every kind: the row's reason is exactly `The browser could not load the page.`, and the host's own detail goes in the check's log.
     - **As built (Windows desktop, #1912).** The shell loads the page in a hidden webview with a profile folder of its own that is removed once the runtime lets go of it — cleanup starts when the window creation returns, so a removal can stay pending past that — which keeps every cookie and every piece of storage inside the job that made it. It follows loopback only — a navigation that leaves it is cancelled — accepts the page's script dialogs as they open rather than showing them, so a dialog cannot spend the limit, and it answers within the job's hard limit even while the runtime is still creating the window. The window and its profile folder are given back when that work ends: a creation call that never returns holds the folder past the limit until it does, and later image jobs, and browser exits whose callback is still registered, attempt the removal again — an exit whose callback has been removed is not observed and starts no sweep, and no attempt is guaranteed to succeed. The answer is the status the page's own document gave and, when asked, a PNG at 1280x800; nothing else crosses back. `preview` and `performance_budget` ask for a console read and page measures this build does not have, so where a host exists they are an `error` naming that limit, never a pass over a console nobody watched. `accessibility_audit` stays unrun either way.
+    - **As built (macOS desktop, #1912).** The shell loads the page in a hidden WKWebView window that is never shown or focused, at 1280x800; the snapshot width is asked for in points divided by the window's backing scale (640 points on a 2x window, 1280 on a 1x one), so the PNG is exactly 1280x800 pixels and any other size is refused. Each job gets a fresh non-persistent `WKWebsiteDataStore` (Tauri's incognito window, which wry builds with `nonPersistentDataStore`), held by that job's webview and released with it, so no cookie, cache or storage reaches the next job. It follows loopback only: a navigation that leaves this machine is cancelled, a redirect whose `Location` leaves it is refused in the navigation response decision, and the web view's URL is checked again when WebKit reports a server redirect; downloads and new-window requests are cancelled. It reads the status from the page's own `NSHTTPURLResponse` in the same navigation that is captured, so a 404 is an answer, not a failure, and a second main-frame navigation before the image is the `MOVED` failure. It answers within the job's hard limit: the shell waits for the load and for the snapshot only until that limit, and the caller answers at it whatever the native call is doing. The window and its data store are torn down on the main thread, after the answer has gone. Window creation and the snapshot completion handler have no timeout of their own, so a native call that never returns can keep the window and its store until the app exits, while the job still answers at its limit. The answer is a PNG at 1280x800 and the status of that navigation; nothing else crosses back. `preview` and `performance_budget` still ask for a console read and page measures this build does not have. **Run once by hand on a Retina Mac (30 Nov 2026) with a stand-in service**: a loopback page answering 200 and one answering 404 each gave a 1280x800 PNG of the page, a loopback 302 to a 200 page reported the final page's 200 and image, a 302 to an `https` address off this machine and an `https` address were refused, and a `Content-Disposition: attachment` response was refused as a download. Not run: a script dialog, a second navigation and a real Crew run through the app; the non-native rules are unit-tested. `accessibility_audit` stays unrun either way.
+      Limits on macOS: only document navigations (main frame, child frames, redirects, downloads, new windows) are checked against loopback; images, scripts and stylesheets a loopback page loads from elsewhere are not blocked (the Windows host has the same limit). The page lays out at the display's device pixel ratio (2 on a Retina display) while the PNG is 1280x800 pixels. A window creation that never returns keeps the window until the app exits.
     - `preview` params: `serve` (the command that serves the page, run in the task's worktree like a `command` check and stopped afterwards), `url` (loopback), `screenshot?`. It waits up to 60 s for the URL to answer, loads the page once and passes with HTTP 200 and no error-level console message or uncaught exception within 5 s of load. Warnings never fail.
     - `screenshot_only` params: `url` (loopback), `screenshot?`. Evidence, not a gate: it passes when the image was captured and fails when the page does not answer 2xx. The PNG stays in the run's evidence folder for the person; the worker and the lead never receive the image or its path.
     - `performance_budget` params: `serve` and the same loopback `url` as the preview, `metric` and `max` in the key, units in the metric name (`total_bytes`, `js_bytes`, `dom_nodes`, `lcp_ms`; any other metric is refused when the key is drafted). No built-in budget. The counts come from one load; `lcp_ms` is the median of three loads and passes within 20% of `max`, a noise margin the evidence records. Measured on loopback: it catches a regression and is not a field measurement.
@@ -743,7 +745,7 @@ engine. It is shown with its reasons.
 **After-merge Review queue (the person's stage):**
 
 - Every merge to main is one item, ranked by risk. Each item has the diff, the proof (checks, reviewers by vendor,
-  findings fixed), what was not verified, and the cost.
+  findings fixed), what was not verified, and the cost. The key proves scope, size and the repository's own checks, not that the change is correct.
 - Actions: "Looks good", "Comment" (becomes a fix brief), "Revert" (the crew opens and verifies a revert).
 - **Watch on main:** if main's CI or a post-merge check breaks, the crew finds the merge that caused it by bisecting the
   queue's merges. For a local merge it reverts automatically when the cause is certain. For a forge merge it prepares and verifies a corrective PR and asks the person to choose Revert, because only a person's answer publishes to the forge; otherwise it asks the person.
@@ -1553,6 +1555,13 @@ within a minute of the newest, and when, with Open the Board and Dismiss. Dismis
 (the newest `started_unix`); a later pause and resume shows the banner again. A failed capacity read draws no banner and leaves the
 queue as it is; the tab sends no write.
 
+**As built (web, the Crew tab in the side panel):** while Crew Preview is on, the right panel has an icon-only Crew tab after Side chat
+(Crew Designs `background-narrow-panel`, `crew-panel-*`). A tab order saved before it existed gets it after Side chat. Its body holds
+the Preview chip, Open in Crew, the Crew views control with only Background live (a view joins the control when its panel version is
+built; none is drawn disabled), and one card per background crew of the first git project. A card, or Open in Crew, opens the Crew
+page's Background tab (a watch's card asks for that watch). The launcher's Crew views entry stays the Planned row while Preview is off;
+with it on, its submenu opens or focuses the one Crew tab. The tab reads and navigates only.
+
 **As built (slice 4l, merge hook):** `crew/capacity/hooks.rs` is called by one line in `merge/queue.rs`, right after the area
 breaker's look at a stored merge, and does nothing with the Crew Preview flag off. It records the merged range's hunks and
 note in a detached task (the merge path is synchronous, git is async), against the project's `crew_person_commits` (the list an app path
@@ -2062,6 +2071,38 @@ reason.
 - 4h: background crews
 - Premise check, dependency splitting, cheap-draft escalation
 - Publishing the spec
+
+## Start a task from a brief
+
+A person starts a Crew task from their own words: `POST /api/crew/tasks`, a `Person` route, local only and behind the Crew
+Preview flag. The body is `{ project, goal, brief, evidence?, profile? }`; the answer is `{ task_id, card? }`, where `card` is
+the Taskboard's `FlowCard` for the new task.
+
+- **What is read.** The project must exist (`404 not_found`) and be trusted (`403 folder_untrusted`). `goal` is one line of
+  1 to 200 characters and `brief` is 1 to 8,000 characters. `evidence`, when given, is
+  `{ "kind": "terminal_block", "thread", "terminal", "block" }`: the service reads that block's kept output from the terminal
+  block store, redacts it again with the crew redactor and cuts it to 16 KiB. A thread of another project, an unknown thread,
+  terminal or block, and a block still running all answer the same `404 not_found`.
+- **Secrets.** The goal, the brief and the evidence are scanned before anything is stored. A secret is `400 invalid_input`
+  with one plain sentence that never repeats what was found, and nothing is stored.
+- **One start.** A second start in the same project within 5 seconds is `409 too_soon`. Review capacity never pauses a
+  person's start; the crew's turn budget and the disk floor refuse exactly as they do for any start (`403 policy_denied`,
+  with the start's own plain sentence), and a known `profile` is copied onto the new crew (a profile that raises permissions
+  is `409 confirm_required`).
+- **What the worker gets.** The new lead thread is the task's crew. The task is Medium and person-started, and its key is the
+  one a background start uses: a `file_scope` over the project's writable entries and a `diff_size` cap. The goal, the brief
+  and the evidence are text inputs only, so a path named in them never widens the files the worker may write. The repository's
+  own required checks are inherited like every other start's. **The key proves scope, size and the repository's own checks, not that the change is correct.**
+- **The record.** The audit row `crew.task.start_from_brief` holds ids and counts only: never the goal, the brief or the
+  evidence text. With the Preview flag off the route answers as a route that does not exist.
+- **What the worker can see.** A person picks the terminal block and the crew redactor runs over it, but a worker engine that
+  can see the brief can see that text.
+- **If a start is interrupted.** The lead thread (titled with the goal) is taken back when the start is refused before a task
+  exists. If the process stops in that window, the thread may remain as an empty thread with no task, which a person can
+  archive; no task was created. Once a task exists, a failure to read it back or to build its card never fails the answer
+  (a retry would make a second task): `card` is then absent, and the board shows the task.
+- **The gap is reserved, not just checked.** The check and the timestamp are one step, so two overlapping starts cannot both
+  pass; a start that is refused or fails before a task exists gives the gap back.
 
 ## As built (re-run checks)
 

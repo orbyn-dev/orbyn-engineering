@@ -7,4 +7,4 @@ import type { HingePreset } from "./HingePreset";
  * The typed body of `POST /api/devices/{id}/actions`. The body never carries a
  * device id; unknown fields are refused. `hinge.angle` is an integer 1 to 179.
  */
-export type DeviceActionInput = { "type": "screenshot", } | { "type": "rotate", value: DeviceOrientation, } | { "type": "button", value: DeviceButton, } | { "type": "power_off", } | { "type": "fold", } | { "type": "unfold", } | { "type": "hinge", angle: number, } | { "type": "hinge_preset", preset: HingePreset, };
+export type DeviceActionInput = { "type": "screenshot", } | { "type": "frame", } | { "type": "rotate", value: DeviceOrientation, } | { "type": "button", value: DeviceButton, } | { "type": "power_off", } | { "type": "fold", } | { "type": "unfold", } | { "type": "hinge", angle: number, } | { "type": "hinge_preset", preset: HingePreset, };

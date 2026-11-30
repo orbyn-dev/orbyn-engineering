@@ -20,21 +20,28 @@ export function deviceLauncherItem(enabled: boolean, reason: string): MenuItem {
 }
 
 /**
- * Crew views, drawn in the "+" launcher after the tabs and before Open file…. The design marks it
- * Planned and it opens no submenu: that submenu lists the open thread's crew views, and nothing
- * reads a thread's crew yet, so it stays drawn and shut rather than claiming the thread has no crew.
+ * Crew views, drawn in the "+" launcher after the tabs and before Open file…. While Crew Preview is off it stays the
+ * Planned row the design marks and opens no submenu. With it on, its submenu lists the live views (Background today)
+ * and choosing one opens or focuses the one Crew tab.
  */
-export function crewViewsItem(): MenuItem {
+export function crewViewsItem(enabled: boolean, onOpen: () => void): MenuItem {
+  if (!enabled) {
+    return {
+      label: "Crew views",
+      icon: <Users size={14} aria-hidden />,
+      disabled: true,
+      title: "Crew views is not built yet.",
+      content: (
+        <span className="menu-planned-row">
+          Crew views
+          <Pill>Planned</Pill>
+        </span>
+      ),
+    };
+  }
   return {
     label: "Crew views",
     icon: <Users size={14} aria-hidden />,
-    disabled: true,
-    title: "Crew views is not built yet.",
-    content: (
-      <span className="menu-planned-row">
-        Crew views
-        <Pill>Planned</Pill>
-      </span>
-    ),
+    children: [{ label: "Background", onSelect: onOpen }],
   };
 }

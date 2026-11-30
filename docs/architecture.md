@@ -240,7 +240,7 @@ logged message and always echoed in the answer; a queued steer also names its
 `CUSTOM steer.state` with the message id and `delivered`, `queued` or `failed`, and a
 refusal's `steer.failed` names the message it moved to the queue. A typed decline carries
 its words only on engines with `decline_feedback`, which today is Claude; elsewhere the
-message queues.
+message queues. The web's Delivered, Queued and Not delivered marks live in the window's memory only (a design limit, decided 29 Nov 2026): after a reload or on another device the message shows plain Sent, and the log and queue still carry the events.
 
 Attachments stay in app data, never in a target, and are removed with their thread.
 The limits are 100 per thread, 10 MiB per image, 80 MiB of images and 50 MiB per other

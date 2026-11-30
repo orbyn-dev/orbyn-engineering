@@ -219,6 +219,9 @@ pub struct Core {
     pub(crate) workspace_restores: tokio::sync::Mutex<()>,
     /// Crew Preview: one `crew_start` at a time, so two briefs cannot both be granted a path.
     pub(crate) crew_starts: tokio::sync::Mutex<()>,
+    /// Crew Preview: the last unix second a person started a task from a brief in a project, for the five second gap. In memory
+    /// only: it is a guard against a double click, not a record.
+    pub(crate) crew_brief_starts: std::sync::Mutex<std::collections::HashMap<String, i64>>,
     /// Crew Preview: one lease step at a time, so the live-lease read and the grant or terminal
     /// objects it allows are one step, whether a member's request, a start, a correction or a
     /// release writes it.
@@ -431,6 +434,7 @@ impl Core {
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
             workspace_restores: tokio::sync::Mutex::new(()),
             crew_starts: tokio::sync::Mutex::new(()),
+            crew_brief_starts: std::sync::Mutex::new(std::collections::HashMap::new()),
             crew_lease_grants: tokio::sync::Mutex::new(()),
             browser_host: std::sync::Mutex::new(None),
             crew_bus: crate::crew::Bus::default(),

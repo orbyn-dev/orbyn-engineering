@@ -333,11 +333,23 @@ impl Devices {
         }
         .ok_or_else(|| tool_missing(device.platform))?;
 
-        if matches!(input, DeviceActionInput::Screenshot { .. }) {
+        if matches!(
+            input,
+            DeviceActionInput::Screenshot { .. } | DeviceActionInput::Frame { .. }
+        ) {
             let bytes = self
-                .capture_screenshot(&tool, &device, tool_id, exit)
+                .capture_screenshot(&tool, &device, tool_id, input, exit)
                 .await?;
             let image = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            // A frame answers the device row this call already listed. The live screen
+            // polls it, so a second list read would double the cost of every poll.
+            if matches!(input, DeviceActionInput::Frame { .. }) {
+                return Ok(DeviceActionOutput {
+                    ok: true,
+                    device,
+                    image: Some(image),
+                });
+            }
             let device = self.read_back(reference, &device, false).await?;
             return Ok(DeviceActionOutput {
                 ok: true,
@@ -403,16 +415,12 @@ impl Devices {
         tool: &Tool,
         device: &Device,
         tool_id: &str,
+        action: &DeviceActionInput,
         exit: &mut Option<i32>,
     ) -> Result<Vec<u8>> {
         if device.platform == DevicePlatform::Android {
-            let commands = tools::action_commands(
-                device.platform,
-                &DeviceActionInput::Screenshot {},
-                tool_id,
-                None,
-            )
-            .ok_or_else(action_unsupported)?;
+            let commands = tools::action_commands(device.platform, action, tool_id, None)
+                .ok_or_else(action_unsupported)?;
             let bytes = self
                 .execute(
                     tool,
@@ -451,13 +459,8 @@ impl Devices {
             std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
                 .map_err(|_| tool_failed())?;
         }
-        let commands = tools::action_commands(
-            device.platform,
-            &DeviceActionInput::Screenshot {},
-            tool_id,
-            Some(&path),
-        )
-        .ok_or_else(action_unsupported)?;
+        let commands = tools::action_commands(device.platform, action, tool_id, Some(&path))
+            .ok_or_else(action_unsupported)?;
         self.execute(
             tool,
             device.platform,
@@ -933,6 +936,7 @@ fn actions_for(device: &Device) -> Vec<DeviceActionType> {
         DevicePlatform::Android => {
             let mut actions = vec![
                 DeviceActionType::Screenshot,
+                DeviceActionType::Frame,
                 DeviceActionType::Rotate,
                 DeviceActionType::Button,
                 DeviceActionType::PowerOff,
@@ -949,6 +953,7 @@ fn actions_for(device: &Device) -> Vec<DeviceActionType> {
         }
         DevicePlatform::Ios => vec![
             DeviceActionType::Screenshot,
+            DeviceActionType::Frame,
             DeviceActionType::Button,
             DeviceActionType::PowerOff,
         ],

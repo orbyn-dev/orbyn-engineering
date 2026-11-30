@@ -107,19 +107,16 @@
   flex: none;
   color: var(--color-danger);
 }
-.thread-error span {
+.thread-error > span {
   flex: 1;
   min-width: 0;
 }
 .thread-limit {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   border: 1px solid var(--color-warnBorder);
   background: var(--color-warnSoft);
-}
-.thread-limit > svg:first-child {
-  color: var(--color-warn);
-}
-.thread-limit {
-  flex-wrap: wrap;
 }
 .setup-card {
   display: flex;

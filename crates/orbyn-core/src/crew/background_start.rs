@@ -85,7 +85,7 @@ fn known_template(template: &str) -> bool {
 
 /// The top-level entries of `HEAD` a run may write: a folder as `name/**`, a file by its name. `.git`, `.github` and `.orbyn` are
 /// left out, and so is anything the task format cannot name.
-async fn write_entries(root: &std::path::Path) -> Result<Vec<String>> {
+pub(super) async fn write_entries(root: &std::path::Path) -> Result<Vec<String>> {
     let listing = match crate::source_control::git::git_hardened(root, &["ls-tree", "-z", "HEAD"])
         .await
     {
@@ -130,12 +130,32 @@ async fn write_entries(root: &std::path::Path) -> Result<Vec<String>> {
     Ok(entries)
 }
 
+/// The answer key a start from a brief and a background run share: the project's writable entries and a size cap. It is a draft, so
+/// the stamper names the key. Nothing the person or an event wrote is read here: the files alone decide the scope.
+pub(super) fn answer_key_draft(files: &[String]) -> serde_json::Value {
+    json!({
+        "checks": [
+            {
+                "id": "chk-scope", "kind": "file_scope", "params": { "only": files },
+                "proves": "Only files the run was allowed to change were changed.",
+            },
+            {
+                "id": "chk-size", "kind": "diff_size",
+                "params": { "max_files": MAX_FILES, "max_lines": MAX_LINES },
+                "proves": "The change is small enough to read.",
+                "does_not_prove": "That the change is right: a person reads every background change.",
+            },
+        ],
+        "protected_paths": PROTECTED,
+    })
+}
+
 /// The refusal of a start while a run of the same crew is already in progress. The listener maps this exact, code-owned
 /// sentence to `run_in_progress`; it is shared so the rule and the word can never drift apart.
 pub(super) const RUN_IN_PROGRESS: &str = "This crew already has a run in progress.";
 
 /// A refusal from the start, as the plain sentence a person reads.
-fn refusal(error: CrewError) -> CoreError {
+pub(super) fn refusal(error: CrewError) -> CoreError {
     match error.code {
         // The disk guard's refusal keeps its own type: a listener records `disk_low` on the change row, while the person
         // still reads the guard's sentence and the route answers as it always did.
@@ -229,21 +249,7 @@ impl Core {
             "stop_when": ["The change is made and the checks pass."],
             "budget": { "turns": crew.budget_turns, "minutes": crew.budget_minutes },
         });
-        let key_draft = json!({
-            "checks": [
-                {
-                    "id": "chk-scope", "kind": "file_scope", "params": { "only": files },
-                    "proves": "Only files the run was allowed to change were changed.",
-                },
-                {
-                    "id": "chk-size", "kind": "diff_size",
-                    "params": { "max_files": MAX_FILES, "max_lines": MAX_LINES },
-                    "proves": "The change is small enough to read.",
-                    "does_not_prove": "That the change is right: a person reads every background change.",
-                },
-            ],
-            "protected_paths": PROTECTED,
-        });
+        let key_draft = answer_key_draft(&files);
         let drafted = stamper.brief(&draft).and_then(|brief| {
             let key = stamper.answer_key(&key_draft, &brief.id)?;
             Ok((brief, key))
@@ -362,7 +368,7 @@ impl Core {
 
     /// The engine the run's lead thread is made on: the person's default engine when it is usable, else the first usable one. The
     /// lead never runs it; the router still picks the worker's.
-    async fn background_lead_engine(&self, project_id: &str) -> Result<String> {
+    pub(super) async fn background_lead_engine(&self, project_id: &str) -> Result<String> {
         let machine = self.crew_machine(Some(project_id)).await?;
         let usable = |id: &str| {
             machine

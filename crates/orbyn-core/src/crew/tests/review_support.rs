@@ -21,7 +21,6 @@ pub fn lead_binding(world: &World) -> McpBinding {
             family: "alpha".into(),
             write_scope: None,
             mode: PermissionMode::Supervised,
-            plan: false,
         },
         permission_prompt: false,
         skills: Vec::new(),

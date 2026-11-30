@@ -4,7 +4,7 @@
 .mp-crew { display: flex; align-items: center; gap: 8px; color: var(--color-muted); font-size: 12px; }
 .mp-crew select, .mp-tool select { height: 26px; max-width: 360px; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
 .mp-note { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--color-sunken); color: var(--color-text); font-size: 12px; }
-.mp-banner { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--color-sunken); box-shadow: inset 0 0 0 1px var(--color-borderStrong); color: var(--color-text); font-size: 12.5px; }
+.mp-banner { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--color-sunken); box-shadow: inset 0 0 0 1px var(--color-borderStrong); color: var(--color-text); font-size: 13px; }
 .mp-engines, .mp-lanes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--color-muted); font-size: 12px; }
 .mp-lanes b { font-weight: 500; color: var(--color-text); }
 .mp-split { display: flex; gap: 16px; align-items: flex-start; min-width: 0; }
@@ -28,7 +28,7 @@
 .mp-main b { font-weight: 500; color: var(--color-text); }
 .mp-why { flex-basis: 100%; color: var(--color-muted); font-size: 11.5px; line-height: 1.35; }
 .mp-summary { margin: 0; color: var(--color-muted); font-size: 12px; }
-.mp-outcome { flex-basis: 100%; color: var(--color-text); font-size: 12.5px; line-height: 1.35; }
+.mp-outcome { flex-basis: 100%; color: var(--color-text); font-size: 13px; line-height: 1.35; }
 .mp-meta { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--color-muted); font-size: 11.5px; }
 .mp-node { position: absolute; margin: 0; }
 .mp-card { display: flex; flex-direction: column; gap: 4px; width: 100%; height: 130px; min-width: 0; overflow: hidden; padding: 10px 12px; border: 0; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font: inherit; font-size: var(--text-meta); text-align: left; cursor: pointer; }
@@ -40,8 +40,8 @@
 .mp-card-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mp-card-h b { font-weight: 500; color: var(--color-text); white-space: nowrap; }
 .mp-card-h .mp-st { margin-left: auto; flex: none; }
-.mp-unread { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--color-textSoft); font-size: 11px; }
-.mp-card-model { display: flex; align-items: center; gap: 4px; color: var(--color-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-unread { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--color-textSoft); font-size: 11.5px; }
+.mp-card-model { display: flex; align-items: center; gap: 4px; color: var(--color-muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-card-outcome { color: var(--color-text); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-card-why { color: var(--color-muted); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-card-meta { display: flex; flex-wrap: nowrap; gap: 3px 10px; min-width: 0; overflow: hidden; color: var(--color-muted); font-size: 11.5px; }
@@ -50,11 +50,11 @@
 .mp-pl { margin-left: 4px; height: 16px; flex: none; }
 .mp-spin { width: 11px; height: 11px; margin-right: 4px; border-radius: 50%; border: 1.6px solid var(--color-borderStrong); border-top-color: var(--color-textSoft); display: inline-block; animation: spin 900ms linear infinite; }
 @media (prefers-reduced-motion: reduce) { .mp-spin { animation: none; } }
-.mp-subcard { position: absolute; display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow: hidden; padding: 7px 10px; border-radius: var(--radius-lg); background: var(--color-sunken); color: var(--color-textSoft); font-size: 11px; }
+.mp-subcard { position: absolute; display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow: hidden; padding: 7px 10px; border-radius: var(--radius-lg); background: var(--color-sunken); color: var(--color-textSoft); font-size: 11.5px; }
 .mp-subcard-none { background: transparent; box-shadow: none; border: 1px dashed var(--color-borderStrong); color: var(--color-muted); }
 /* A secondary line beside a label (the facts list's class, author and revision). */
 .mp-sub { min-width: 0; color: var(--color-muted); font-size: 12px; }
-.mp-elab { position: absolute; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font-size: 11px; white-space: nowrap; transform: translate(-50%, -50%); }
+.mp-elab { position: absolute; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font-size: 11.5px; white-space: nowrap; transform: translate(-50%, -50%); }
 .mp-elab b { font-weight: 500; color: var(--color-text); }
 .mp-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 6px 0 12px; color: var(--color-muted); font-size: 12px; }
 .mp-legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -73,7 +73,7 @@
 .mp-col, .mp-board { display: flex; flex-direction: column; gap: 8px; }
 .mp-tool { display: flex; align-items: center; gap: 10px; }
 .mp-count { margin-left: auto; color: var(--color-muted); font-size: 12px; }
-.mp-note-inline { margin-left: 6px; color: var(--color-muted); font-size: 11px; }
+.mp-note-inline { margin-left: 6px; color: var(--color-muted); font-size: 11.5px; }
 .mp-h { margin: 8px 0 0; font-size: 13px; font-weight: 500; color: var(--color-text); }
 
 /* The swim lanes: the lanes, the messages as arrows and the time axis of Crew Designs' lanes-main. */
@@ -89,10 +89,10 @@
 .mp-lrows { list-style: none; margin: 0; padding: 0; }
 .mp-lrow { position: absolute; left: 0; width: 128px; display: flex; flex-direction: column; gap: 1px; min-width: 0; color: var(--color-textSoft); font-size: 12px; }
 .mp-lrow b { font-weight: 500; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mp-lrow small { color: var(--color-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-lrow small { color: var(--color-muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-tick { position: absolute; color: var(--color-muted); font-family: var(--font-mono); font-size: var(--text-kbd); white-space: nowrap; transform: translateX(-50%); }
 .mp-lbar { position: absolute; height: 16px; padding: 0 7px; border-radius: var(--radius-5); background: var(--color-blueSoft); color: var(--color-blue); font-size: 10.5px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mp-lmk { position: absolute; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font-size: 11px; white-space: nowrap; transform: translateY(-50%); }
+.mp-lmk { position: absolute; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font-size: 11.5px; white-space: nowrap; transform: translateY(-50%); }
 .mp-lmk b { font-weight: 500; color: var(--color-text); }
 .mp-lmk-live { color: var(--color-blue); box-shadow: 0 0 0 1px var(--color-blueSolid); }
 .mp-swim-pl { position: absolute; right: 0; bottom: 4px; display: flex; align-items: center; gap: 6px; max-width: 460px; color: var(--color-muted); font-size: 11.5px; line-height: 1.35; }

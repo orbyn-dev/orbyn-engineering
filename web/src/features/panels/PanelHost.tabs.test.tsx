@@ -1,13 +1,14 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { Thread } from "../../api/types";
+import type { MockApi } from "../../../mock/api";
 import { createReposMock } from "../../../mock/repos";
 import { setReposApi } from "../repos";
 import { useWorkspace } from "../../product/state/workspace";
 import { useConnection } from "../../product/state/connection";
-import { fileTabId, useUi, type RightTab } from "../../product/state/ui";
+import { cleanTabs, fileTabId, useUi, type RightTab } from "../../product/state/ui";
 import { installMockFetch } from "../../test-support";
 import { PanelHost, type PanelMode } from "./PanelHost";
 import { useEditorSessions, type EditorSession } from "./editor/editorSessions";
@@ -22,10 +23,11 @@ async function closeOpenTab(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Tab menu" }));
   await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
 }
+let mock: MockApi;
 
 beforeEach(() => {
   // The panel host draws the real panels; the service is the only fake.
-  installMockFetch();
+  mock = installMockFetch();
   vi.spyOn(api, "diff").mockResolvedValue([]);
   vi.spyOn(api, "keybindings").mockResolvedValue({
     rules: [
@@ -35,7 +37,7 @@ beforeEach(() => {
     issues: [],
   } as never);
   useConnection.setState({ offline: false, serviceDown: false });
-  useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library", FILE], panelTabsClosed: ["tools", "linked", "review", "devices", "library"] });
+  useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", FILE], panelTabsClosed: ["tools", "linked", "review", "devices", "library"] });
 });
 
 function panel(props: { mode?: PanelMode; onReturn?: () => void; onToggleMaximize?: () => void; maximized?: boolean } = {}) {
@@ -218,7 +220,7 @@ describe("surface tabs", () => {
     expect(await screen.findByText("No comments yet")).toBeInTheDocument();
   });
 
-  it("shows Crew views in the launcher as Planned, before Open file…, and opens nothing", async () => {
+  it("shows Crew views in the launcher as Planned while Crew Preview is off, and opens nothing", async () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
@@ -226,11 +228,71 @@ describe("surface tabs", () => {
     expect(item).toHaveTextContent("Planned");
     expect(item).toBeDisabled();
     expect(item).toHaveAttribute("title", "Crew views is not built yet.");
-    // The drawn entry carries no key and no submenu until a read of the thread's crew exists.
+    // The drawn entry carries no key and no submenu until Crew Preview is on.
     expect(item).not.toHaveAttribute("aria-haspopup");
     expect(item.querySelector(".menu-shortcut")).toBeNull();
     await user.click(item);
     expect(useUi.getState().panelTab).toBeNull();
+  });
+
+  it("draws the Crew tab after Side chat only while Crew Preview is on, and falls back when it is off", async () => {
+    useUi.setState({
+      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", FILE],
+      panelTabsClosed: ["tools", "linked", "review", "devices", "library"],
+      panelTab: "crew",
+    });
+    const first = panel();
+    expect(screen.queryByRole("tab", { name: "Crew" })).toBeNull();
+    // The saved choice falls back like a saved Library tab when the surface is not offered.
+    expect(screen.getByRole("button", { name: "Tab menu" }).closest(".ctx-title")!.querySelector("b")).toHaveTextContent("Changes");
+    first.unmount();
+
+    mock.reset("crew");
+    panel();
+    expect(await screen.findByRole("tab", { name: "Crew" })).toBeInTheDocument();
+    const labels = within(screen.getByRole("tablist", { name: "Panel tabs" })).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"));
+    expect(labels).toEqual(["Changes", "Browser", "Activity", "Side chat", "Crew", "notes.md"]);
+  });
+
+  it("puts Crew after Side chat when a tab order saved before Crew existed loads", async () => {
+    mock.reset("crew");
+    const { order, closed } = cleanTabs(
+      ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library"],
+      ["tools", "linked", "review", "devices", "library"],
+    );
+    useUi.setState({ panelTabOrder: order, panelTabsClosed: closed.filter((id) => id !== "crew") });
+    panel();
+    expect(await screen.findByRole("tab", { name: "Crew" })).toBeInTheDocument();
+    const labels = within(screen.getByRole("tablist", { name: "Panel tabs" })).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"));
+    expect(labels).toEqual(["Changes", "Browser", "Activity", "Side chat", "Crew"]);
+  });
+
+  it("opens or focuses the one Crew tab on Background from the live Crew views submenu", async () => {
+    mock.reset("crew");
+    useUi.setState({
+      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", FILE],
+      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library"],
+      panelTab: null,
+    });
+    const user = userEvent.setup();
+    panel();
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    const item = await screen.findByRole("menuitem", { name: "Crew views" });
+    await waitFor(() => expect(item).not.toBeDisabled());
+    expect(item).toHaveAttribute("aria-haspopup", "menu");
+    expect(item.querySelector(".menu-shortcut")).toBeNull();
+    await user.click(item);
+    await user.click(await screen.findByRole("menuitem", { name: "Background" }));
+    expect(useUi.getState().panelTab).toBe("crew");
+    expect(screen.getAllByRole("tab", { name: "Crew" })).toHaveLength(1);
+
+    await user.click(screen.getByRole("tab", { name: "Changes" }));
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Crew views" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Background" }));
+    expect(useUi.getState().panelTab).toBe("crew");
+    expect(screen.getAllByRole("tab", { name: "Crew" })).toHaveLength(1);
+    expect(useUi.getState().panelTabOrder.filter((id) => id === "crew")).toHaveLength(1);
   });
 
   it("draws the entries shell 1a left out, in the launcher, with the Files tab the explorer replaced gone", async () => {
@@ -295,7 +357,7 @@ describe("surface tabs", () => {
     panel();
     await closeOpenTab(user);
     expect(screen.queryByRole("tab", { name: "notes.md" })).not.toBeInTheDocument();
-    expect(useUi.getState().panelTab).toBe("side");
+    expect(useUi.getState().panelTab).toBe("crew");
     expect(useUi.getState().panelTabOrder).not.toContain(FILE);
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     expect(screen.queryByRole("menuitem", { name: "notes.md" })).not.toBeInTheDocument();
