@@ -98,4 +98,23 @@ describe("a line held for a terminal socket", () => {
     expect(sockets[1]?.sent).toEqual(["npm test"]);
     expect(sockets[0]?.sent).toEqual([]);
   });
+
+  it("keeps it through a Watch socket and sends it once on the next writable one", async () => {
+    const { rerender } = render(<TerminalPanel threadId="th" terminalId="t3" />);
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    await waitFor(() => expect(controlsOf(terminalKey("th", "t3"))).toBeDefined());
+    act(() => controlsOf(terminalKey("th", "t3"))!.writeWhenReady?.("npm test"));
+
+    rerender(<TerminalPanel threadId="th" terminalId="t3" observe />);
+    await waitFor(() => expect(sockets).toHaveLength(2));
+    act(() => sockets[1]?.open());
+    expect(sockets[1]?.sent).toEqual([]);
+
+    rerender(<TerminalPanel threadId="th" terminalId="t3" />);
+    await waitFor(() => expect(sockets).toHaveLength(3));
+    act(() => sockets[2]?.open());
+    expect(sockets[2]?.sent).toEqual(["npm test"]);
+    expect(sockets[0]?.sent).toEqual([]);
+    expect(sockets[1]?.sent).toEqual([]);
+  });
 });

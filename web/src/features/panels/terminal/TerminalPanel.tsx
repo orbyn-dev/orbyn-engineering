@@ -205,7 +205,8 @@ export function TerminalPanel({
         opened = true;
         setConnection("open");
         resize();
-        for (const data of held.current.splice(0)) socket.send(encoder.encode(data));
+        // A Watch socket sends nothing, so it leaves the held lines for the next writable socket.
+        if (!observe) for (const data of held.current.splice(0)) socket.send(encoder.encode(data));
       };
       socket.onclose = () => {
         // A browser reports a refused upgrade (403 person_required, a stale key) only as a close with no open before it, so forget
