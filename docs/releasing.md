@@ -7,6 +7,7 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 - `.github/workflows/release.yml`, run by hand (`workflow_dispatch`), `release` environment.
 - One job per target: macOS aarch64 and x86_64 (`app,dmg`), Windows x86_64 and aarch64 (`nsis`).
 - Each job builds with updater files, checks the bundle, packs the CLI, writes checksums and an inventory (`scripts/release-evidence.mjs`), and uploads a 14-day artifact.
+- Installer contents are not covered by that lockfile inventory. `node scripts/installer-scan.mjs <out-dir> <installer>...` writes `installer-scan.json` with one entry per file: `scanned` (a scanner listed components, and its full BOM is kept beside the report), `incomplete` (the scanner failed or listed nothing), or `skipped` (no scanner was found, so the contents were not inspected). A skipped or incomplete installer makes the summary say `INCOMPLETE` and must not be read as clean. No scanner ships with the repository: choosing and installing one is the release owner's decision. Set `ORBYN_SBOM_SCANNER` to a syft-compatible program or put `syft` on PATH, and run it in CI on Linux.
 - `ci.yml` also builds a desktop bundle (`Unsigned desktop build`) on pull requests and pushes to main; on macOS it is ad-hoc signed with the same config and verified.
 
 ## What is signed
