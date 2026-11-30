@@ -15,12 +15,14 @@
 //!
 //! Because it answers the hit test for every point of itself, the window is only ever shown for a
 //! rectangle that (a) the page reported, (b) fits the window's client area, and (c) was reported
-//! after the window last changed size or scale: any window size or DPI change hides it, and the
-//! next report from the page puts it back. So a wrong or stale rectangle never leaves a window
-//! covering part of the page: while there is no such report, the page keeps the pointer and its own
-//! button is the one that answers. The shell replaces the page's document on its own at times
-//! (restarting, failed): it clears the overlay as it navigates, because a page's own cleanup does
-//! not run then and the next document may draw no button where the last one drew.
+//! for the client area the window has now: a size change that moves the button, and any scale
+//! change, hide it until the next report, while a minimise and the restore that follows it leave
+//! the client area as it was and the overlay where the page put it. So a wrong or stale rectangle
+//! never leaves a window covering part of the page: while there is no such report, the page keeps
+//! the pointer and its own button is the one that answers. The shell replaces the page's document
+//! on its own at times (restarting, failed): it clears the overlay as it navigates, because a
+//! page's own cleanup does not run then and the next document may draw no button where the last
+//! one drew.
 
 // Only the Windows shell creates the window; the geometry and page state are plain Rust, tested on
 // every OS, so on other systems they are exercised by the tests alone.
@@ -96,6 +98,43 @@ pub fn zoom(maximized: bool) -> Zoom {
         Zoom::Restore
     } else {
         Zoom::Maximize
+    }
+}
+
+/// What a window size message does to the overlay.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum SizeAction {
+    /// The frame is going off screen and the page's rectangle is still right for the client area it
+    /// comes back to: the overlay stays where the page put it, and only the pointer is let go.
+    Release,
+    /// The client area is the one the page reported its rectangle for, so the button has not moved
+    /// and the overlay stays on it.
+    Keep,
+    /// The client area changed, so the page's button has moved before the page can say where it is:
+    /// the overlay goes away until the next report.
+    Hide,
+}
+
+/// What a size message does to the overlay.
+///
+/// The rectangle the page reports is a function of the client area: the bar is a fixed height and
+/// its controls sit at its right edge, so the same client area puts the Maximize button in the same
+/// place. A minimise and the restore that follows it bring the client area the page reported for
+/// and resize nothing — the webview skips `SIZE_MINIMIZED` and is set to the same bounds on the
+/// restore — so the page gets no resize event and reports nothing. Hiding there would take the snap
+/// target away with no report to bring it back. Every other size change moves the button, and the
+/// resize event that comes with it reports the new rectangle.
+pub fn size_action(
+    reported: Option<(i32, i32)>,
+    client: (i32, i32),
+    minimized: bool,
+) -> SizeAction {
+    if reported != Some(client) {
+        SizeAction::Hide
+    } else if minimized {
+        SizeAction::Release
+    } else {
+        SizeAction::Keep
     }
 }
 
@@ -227,8 +266,8 @@ pub fn clear(window: &tauri::WebviewWindow) {
 #[cfg(windows)]
 mod win {
     use super::{
-        Bounds, Pointer, PointerEvent, PointerState, Zoom, bounds, fits, pointer_script, react,
-        zoom,
+        Bounds, Pointer, PointerEvent, PointerState, SizeAction, Zoom, bounds, fits,
+        pointer_script, react, size_action, zoom,
     };
     use crate::window_frame::Rect;
     use std::sync::Mutex;
@@ -245,11 +284,11 @@ mod win {
             WindowsAndMessaging::{
                 CREATESTRUCTW, CreateWindowExW, DefWindowProcW, FindWindowExW, GWLP_USERDATA,
                 GetClientRect, GetParent, GetWindowLongPtrW, HTMAXBUTTON, HWND_TOP, IsZoomed,
-                RegisterClassExW, SC_MAXIMIZE, SC_RESTORE, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-                SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CREATE,
-                WM_DPICHANGED, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-                WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SIZE,
-                WM_SYSCOMMAND, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
+                RegisterClassExW, SC_MAXIMIZE, SC_RESTORE, SIZE_MINIMIZED, SW_HIDE, SWP_NOACTIVATE,
+                SWP_SHOWWINDOW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                WM_CREATE, WM_DPICHANGED, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST,
+                WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+                WM_NCMOUSEMOVE, WM_SIZE, WM_SYSCOMMAND, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
             },
         },
     };
@@ -263,11 +302,11 @@ mod win {
     /// the client and the non-client leave alike.
     const WM_MOUSELEAVE: u32 = 0x02A3;
 
-    /// The frame's subclass, which hides the overlay when the window changes size or scale.
+    /// The frame's subclass, which hides the overlay when the window's client area or scale changes.
     const FRAME_SUBCLASS_ID: usize = 1;
 
-    /// The frame's subclass: a size or scale change means the page's button has moved before the
-    /// page can say where it is, so the overlay stops covering anything until the next report.
+    /// The frame's subclass: a size change that moves the page's button, and any scale change, take
+    /// the overlay off it until the page reports where the button is.
     ///
     /// # Safety
     ///
@@ -281,7 +320,28 @@ mod win {
         _data: usize,
     ) -> LRESULT {
         match message {
-            WM_SIZE | WM_DPICHANGED => {
+            WM_SIZE => {
+                if let Some(overlay) = overlay_of(frame) {
+                    let action = size_action(
+                        reported_area(overlay),
+                        client_size(frame),
+                        wparam == SIZE_MINIMIZED as WPARAM,
+                    );
+                    match action {
+                        SizeAction::Hide => hide(overlay),
+                        // Nothing on screen is covered while the frame is away, and the rectangle
+                        // is still right for the client area the restore brings back, so the
+                        // overlay stays placed: only the pointer is let go, because no message
+                        // will say it left while the frame is gone.
+                        SizeAction::Release => release(overlay),
+                        SizeAction::Keep => {}
+                    }
+                }
+            }
+            WM_DPICHANGED => {
+                // A scale change moves the page's button in device pixels while its CSS box stays
+                // put, so the page gets no resize event for this one either: the overlay goes away
+                // until the page measures again at the new ratio.
                 if let Some(overlay) = overlay_of(frame) {
                     hide(overlay);
                 }
@@ -297,14 +357,16 @@ mod win {
         unsafe { DefSubclassProc(frame, message, wparam, lparam) }
     }
 
-    /// What the overlay window keeps for its life: the channel it reports the pointer on, and what
-    /// it knows about the pointer.
+    /// What the overlay window keeps for its life: the channel it reports the pointer on, what it
+    /// knows about the pointer, and the client area the page's rectangle was reported for.
     ///
     /// The scripts run on a thread of their own so that the state reaches the page in the order the
     /// pointer made it, and so that no script runs inside a window procedure.
     struct Context {
         states: Sender<Pointer>,
         pointer: Mutex<PointerState>,
+        /// The client area the page reported its rectangle in, while the overlay is placed there.
+        reported: Mutex<Option<(i32, i32)>>,
     }
 
     /// Covers the page's Maximize button with a window that answers `HTMAXBUTTON`.
@@ -337,6 +399,7 @@ mod win {
         let context = Box::into_raw(Box::new(Context {
             states,
             pointer: Mutex::new(PointerState::default()),
+            reported: Mutex::new(None),
         }));
         // Hidden until the page says where its button is: an overlay with no rectangle must not
         // take a pixel of the window.
@@ -364,8 +427,8 @@ mod win {
             unsafe { drop(Box::from_raw(context)) };
             return;
         }
-        // A size or scale change moves the page's button before the page can say where it is, so
-        // the overlay goes away with it and waits for the next report.
+        // A size or scale change that moves the page's button takes the overlay off it until the
+        // page says where the button went; a minimise does not move it, and is handled there.
         // SAFETY: `parent` is this window's own frame and the subclass is removed on its
         // WM_NCDESTROY below.
         unsafe { SetWindowSubclass(parent, Some(frame_proc), FRAME_SUBCLASS_ID, 0) };
@@ -373,15 +436,20 @@ mod win {
 
     /// Moves the overlay onto the page's Maximize button, or hides it when the page reports no
     /// button, a rectangle that is not a rectangle, or one that is not inside the client area.
+    ///
+    /// A placement records the client area it was made in, so that a later size message can tell
+    /// whether the page's rectangle is still the button's place.
     pub fn set_bounds(window: &WebviewWindow, rect: Option<Rect>) {
         let Ok(handle) = window.hwnd() else {
             return;
         };
         let parent: HWND = handle.0;
+        let client = client_size(parent);
         match bounds(rect) {
-            Some(place) if fits(place, client_size(parent)) => {
+            Some(place) if fits(place, client) => {
                 if let Some(overlay) = overlay_of(parent) {
                     place_over(overlay, place);
+                    report(overlay, Some(client));
                 }
             }
             _ => {
@@ -415,10 +483,45 @@ mod win {
     fn hide(overlay: HWND) {
         // SAFETY: `overlay` is this window's own child and it is the one being hidden.
         unsafe { ShowWindow(overlay, SW_HIDE) };
+        release(overlay);
+        // Nothing is placed any more, so no client area is the one the page reported for.
+        report(overlay, None);
+    }
+
+    /// Lets the pointer go without taking the overlay off the window.
+    fn release(overlay: HWND) {
         apply(overlay, PointerEvent::Leave);
-        // A hidden overlay never receives the release that would end a press it watched, so it
-        // holds none of it: whatever ends over it after it comes back is not that press's click.
+        // A hidden overlay never receives the release that would end a press it watched, and one
+        // the frame took off the screen receives no message at all, so it holds none of it:
+        // whatever ends over it after it comes back is not that press's click.
         update(overlay, |pointer| pointer.owns_press = false);
+    }
+
+    /// The client area the page's rectangle was reported for, while the overlay is placed there.
+    fn reported_area(overlay: HWND) -> Option<(i32, i32)> {
+        // SAFETY: `overlay` is the window this call is about; its box lives until WM_NCDESTROY.
+        let context = unsafe { window_context(overlay) };
+        if context.is_null() {
+            return None;
+        }
+        // SAFETY: `context` is the box `install` made, valid until WM_NCDESTROY.
+        let context = unsafe { &*context };
+        context.reported.lock().ok().and_then(|reported| *reported)
+    }
+
+    /// Records which client area the page's rectangle was reported for, if `overlay` is this
+    /// module's window.
+    fn report(overlay: HWND, area: Option<(i32, i32)>) {
+        // SAFETY: `overlay` is the window this call is about; its box lives until WM_NCDESTROY.
+        let context = unsafe { window_context(overlay) };
+        if context.is_null() {
+            return;
+        }
+        // SAFETY: `context` is the box `install` made, valid until WM_NCDESTROY.
+        let context = unsafe { &*context };
+        if let Ok(mut reported) = context.reported.lock() {
+            *reported = area;
+        }
     }
 
     fn place_over(overlay: HWND, place: Bounds) {
@@ -881,5 +984,27 @@ mod tests {
                 "{state}"
             );
         }
+    }
+
+    #[test]
+    fn a_minimize_and_the_restore_that_follows_it_leave_the_overlay_on_the_button() {
+        // The window keeps its client area while it is minimized, and the page's rectangle is a
+        // function of that area, so nothing the page reported has gone stale. The page hears about
+        // neither message either: the webview skips SIZE_MINIMIZED and is set to the same bounds on
+        // the restore, so it gets no resize event and sends no new rectangle. Hiding there would
+        // leave the button with no snap target until something else moved the window.
+        let reported = Some((1280, 820));
+        assert_eq!(
+            size_action(reported, (1280, 820), true),
+            SizeAction::Release
+        );
+        assert_eq!(size_action(reported, (1280, 820), false), SizeAction::Keep);
+        // Any other size change moves the button, and the resize event that comes with it reports
+        // the new rectangle.
+        assert_eq!(size_action(reported, (1024, 768), false), SizeAction::Hide);
+        assert_eq!(size_action(reported, (1024, 768), true), SizeAction::Hide);
+        // Nothing reported, or nothing placed: there is no rectangle to keep, and nothing to let go.
+        assert_eq!(size_action(None, (1280, 820), false), SizeAction::Hide);
+        assert_eq!(size_action(None, (1280, 820), true), SizeAction::Hide);
     }
 }
