@@ -73,22 +73,6 @@ async function openTerminal(page: Page) {
   await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
 }
 
-/**
- * Opens a second terminal from the drawer's "New terminal" button. The drawer draws command blocks for the terminals the service
- * lists as tabs; a fresh thread's implicit first terminal is not listed until a terminal is opened here (found on the box, 1 Dec).
- */
-async function openSecondTerminal(page: Page, threadId: string): Promise<CreatedTerminal> {
-  const created = page.waitForResponse(
-    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === terminalsPath(threadId),
-    { timeout: 20_000 },
-  );
-  await page.getByRole("button", { name: "New terminal", exact: true }).click();
-  const made = (await (await created).json()) as CreatedTerminal;
-  await expect(page.locator(`.terminal-tabs .ptab[data-group="${made.group}"]`)).toHaveAttribute("data-selected", "true");
-  await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
-  return made;
-}
-
 /** Types until the shell answers, since a shell still starting can lose what is typed. */
 async function readyShell(page: Page) {
   const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
@@ -151,7 +135,7 @@ test("Run again in a new tab opens one terminal, selects and focuses it, and typ
   await page.goto(`${service.page}#/threads/${thread.id}`);
   await expect(page.getByRole("heading", { name: "Run again in a new tab", exact: true })).toBeVisible({ timeout: 30_000 });
   await openTerminal(page);
-  const first = await openSecondTerminal(page, thread.id);
+  const first = { id: "main" };
 
   const command = "echo RERUN_G17_TEXT";
   const output = "RERUN_G17_TEXT";
@@ -198,7 +182,7 @@ test("Start a crew sends the failed block's ids and never its output, and shows 
   await page.goto(`${service.page}#/threads/${thread.id}`);
   await expect(page.getByRole("heading", { name: "Crew brief block", exact: true })).toBeVisible({ timeout: 30_000 });
   await openTerminal(page);
-  const first = await openSecondTerminal(page, thread.id);
+  const first = { id: "main" };
 
   const command = "false";
   const marker = "CREW_G17_OUTPUT_MARKER";

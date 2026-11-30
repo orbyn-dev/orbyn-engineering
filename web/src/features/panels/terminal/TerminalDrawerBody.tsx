@@ -528,6 +528,23 @@ export function TerminalDrawerBody({
                 />
               </div>
             ))
+          ) : current === MAIN ? (
+            // The thread's own shell when the service does not list it as a tab: it still keeps blocks, so they are drawn here too.
+            // The wrapper is there from the first render, so the shell is not remounted when the list arrives; the blocks wait for
+            // the list, when the shown terminal is known.
+            <div className="term-view">
+              {terminals.status === "ready" ? (
+                <CommandBlocks
+                  threadId={threadId}
+                  terminalId={MAIN}
+                  cleared={clearAll.clears[MAIN] ?? 0}
+                  write={watching ? undefined : (text) => controlsOf(terminalKey(threadId, undefined))?.write(text)}
+                  onRunAgainInNewTab={watching ? undefined : (text) => void openForRerun(text)}
+                  interrupt={watching ? undefined : () => controlsOf(terminalKey(threadId, undefined))?.interrupt()}
+                />
+              ) : null}
+              <TerminalPanel threadId={threadId} observe={watching} />
+            </div>
           ) : (
             <TerminalPanel threadId={threadId} observe={watching} />
           )}
