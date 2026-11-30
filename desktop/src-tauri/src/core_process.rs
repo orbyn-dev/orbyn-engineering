@@ -8,7 +8,7 @@ use child_owner::{StartupGuard, reap_after_grace};
 pub(crate) use readiness::phase as startup_phase;
 use serde::Deserialize;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -159,6 +159,70 @@ fn sidecar_path() -> Result<PathBuf, String> {
     Ok(dir.join(name))
 }
 
+fn has_app_files(folder: &Path) -> bool {
+    folder.join("ui").is_dir() && folder.join("library").is_dir()
+}
+
+fn missing_text(repo_search: bool) -> String {
+    if repo_search {
+        "Orbyn's app files were not found. Run npm run prepare-bundle in the desktop folder, then start the app again."
+    } else {
+        "Orbyn's app files are missing from this copy of the app. Install Orbyn again."
+    }
+    .to_string()
+}
+
+/// The staged `build/` folder above the executable, looking at the executable's own folder
+/// and then its first eight parents.
+fn repo_build_above(exe: &Path, has: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    let mut folder = exe.parent();
+    for _ in 0..=8 {
+        let dir = folder?;
+        let build = dir.join("build");
+        if has(&build) {
+            return Some(build);
+        }
+        folder = dir.parent();
+    }
+    None
+}
+
+/// Finds the folder holding both `ui` and `library`: the bundled resources first, then the
+/// folder beside the executable (a `tauri dev` build), and, only when `repo_search` is set, a
+/// staged `build/` above the executable or at `built_here`.
+///
+/// `has` is the only filesystem check, so the search is pure and testable. The caller passes
+/// `cfg!(debug_assertions)` as `repo_search`, so a release build never looks in a repo.
+fn locate(
+    bundled: Option<PathBuf>,
+    exe: Option<PathBuf>,
+    built_here: Option<PathBuf>,
+    repo_search: bool,
+    has: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    if let Some(folder) = bundled
+        && has(&folder)
+    {
+        return Ok(folder);
+    }
+    if let Some(folder) = exe.as_deref().and_then(Path::parent)
+        && has(folder)
+    {
+        return Ok(folder.to_path_buf());
+    }
+    if repo_search {
+        if let Some(folder) = exe.as_deref().and_then(|exe| repo_build_above(exe, has)) {
+            return Ok(folder);
+        }
+        if let Some(folder) = built_here
+            && has(&folder)
+        {
+            return Ok(folder);
+        }
+    }
+    Err(missing_text(repo_search))
+}
+
 pub(crate) fn service_log(app: &AppHandle) -> Result<PathBuf, String> {
     let folder = app
         .path()
@@ -195,10 +259,14 @@ impl CoreProcess {
         on_message: impl Fn(ServiceMessage) + Send + 'static,
         on_exit: impl FnOnce(String) + Send + 'static,
     ) -> Result<Self, String> {
-        let resources = app
-            .path()
-            .resource_dir()
-            .map_err(|error| format!("Cannot find app resources: {error}."))?;
+        let built_here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build");
+        let resources = locate(
+            app.path().resource_dir().ok(),
+            std::env::current_exe().ok(),
+            Some(built_here),
+            cfg!(debug_assertions),
+            &has_app_files,
+        )?;
         // A file, not a pipe: the service must be able to log its own shutdown after
         // this process is gone, and a write to a dead pipe would stop it halfway.
         let log = service_log(app)?;
@@ -324,6 +392,184 @@ impl CoreProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "orbyn-resources-{}-{name}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&path).expect("a temp folder");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn stage(folder: &Path) {
+        std::fs::create_dir_all(folder.join("ui")).expect("the ui folder");
+        std::fs::create_dir_all(folder.join("library")).expect("the library folder");
+    }
+
+    #[test]
+    fn a_bundled_folder_with_both_folders_wins() {
+        let bundled = TempDir::new("bundled");
+        let beside = TempDir::new("beside");
+        stage(bundled.path());
+        stage(beside.path());
+
+        let found = locate(
+            Some(bundled.path().to_path_buf()),
+            Some(beside.path().join("orbyn-engineering")),
+            None,
+            true,
+            &has_app_files,
+        )
+        .expect("the bundled folder");
+
+        assert_eq!(found.as_path(), bundled.path());
+    }
+
+    #[test]
+    fn a_bundled_folder_missing_library_is_skipped() {
+        let bundled = TempDir::new("bundled-missing-library");
+        std::fs::create_dir_all(bundled.path().join("ui")).expect("the ui folder");
+        let beside = TempDir::new("beside");
+        stage(beside.path());
+
+        let found = locate(
+            Some(bundled.path().to_path_buf()),
+            Some(beside.path().join("orbyn-engineering")),
+            None,
+            true,
+            &has_app_files,
+        )
+        .expect("the folder beside the executable");
+
+        assert_eq!(found.as_path(), beside.path());
+    }
+
+    #[test]
+    fn the_folder_beside_the_executable_is_used() {
+        let beside = TempDir::new("beside");
+        stage(beside.path());
+
+        let found = locate(
+            None,
+            Some(beside.path().join("orbyn-engineering")),
+            None,
+            true,
+            &has_app_files,
+        )
+        .expect("the folder beside the executable");
+
+        assert_eq!(found.as_path(), beside.path());
+    }
+
+    #[test]
+    fn a_staged_build_is_found_above_a_nested_target_debug() {
+        let repo = TempDir::new("walk-up");
+        let build = repo.path().join("build");
+        stage(&build);
+
+        let found = locate(
+            None,
+            Some(repo.path().join("target/debug/orbyn-engineering")),
+            None,
+            true,
+            &has_app_files,
+        )
+        .expect("the staged build");
+
+        assert_eq!(found.as_path(), build.as_path());
+    }
+
+    #[test]
+    fn the_staged_build_search_stops_after_eight_folders_up() {
+        let repo = TempDir::new("eight-levels");
+        let build = repo.path().join("build");
+        stage(&build);
+
+        let eight_up = repo.path().join("a/b/c/d/e/f/g/h");
+        let found = locate(
+            None,
+            Some(eight_up.join("orbyn-engineering")),
+            None,
+            true,
+            &has_app_files,
+        )
+        .expect("a build eight folders up");
+        assert_eq!(found.as_path(), build.as_path());
+
+        let nine_up = repo.path().join("a/b/c/d/e/f/g/h/i");
+        let found = locate(
+            None,
+            Some(nine_up.join("orbyn-engineering")),
+            None,
+            true,
+            &has_app_files,
+        );
+        assert!(found.is_err(), "a build nine folders up is out of reach");
+    }
+
+    #[test]
+    fn a_release_build_never_uses_a_repo_folder() {
+        let repo = TempDir::new("release");
+        let build = repo.path().join("build");
+        stage(&build);
+        let exe = repo.path().join("target/debug/orbyn-engineering");
+
+        let error = locate(None, Some(exe), Some(build), false, &has_app_files)
+            .expect_err("no bundled resources");
+
+        assert_eq!(
+            error,
+            "Orbyn's app files are missing from this copy of the app. Install Orbyn again."
+        );
+    }
+
+    #[test]
+    fn the_compiled_here_build_is_the_last_debug_candidate() {
+        let elsewhere = TempDir::new("built-here-exe");
+        let built_here = TempDir::new("built-here");
+        stage(built_here.path());
+
+        let found = locate(
+            None,
+            Some(elsewhere.path().join("orbyn-engineering")),
+            Some(built_here.path().to_path_buf()),
+            true,
+            &has_app_files,
+        )
+        .expect("the compiled-here build");
+
+        assert_eq!(found.as_path(), built_here.path());
+    }
+
+    #[test]
+    fn both_missing_messages_are_plain_sentences() {
+        assert_eq!(
+            locate(None, None, None, true, &has_app_files).expect_err("no app files"),
+            "Orbyn's app files were not found. Run npm run prepare-bundle in the desktop folder, then start the app again."
+        );
+        assert_eq!(
+            locate(None, None, None, false, &has_app_files).expect_err("no app files"),
+            "Orbyn's app files are missing from this copy of the app. Install Orbyn again."
+        );
+    }
 
     #[test]
     fn a_page_check_is_read_exactly_as_the_service_writes_it() {

@@ -37,6 +37,14 @@ command. A fresh checkout needs `build/ui`, `build/library` and placeholder
 `src-tauri/binaries/orbynd-<target>` and `orbyn-<target>` files (all ignored by Git) before it
 compiles; `npm run prepare-bundle` makes the real ones.
 
+### Running the shell unbundled
+
+`npm run dev` in `desktop` prepares the bundle and runs `tauri dev`. To start a
+bare binary instead, run `npm run prepare-bundle` first: a debug `cargo run`
+finds `build/` by itself, from the executable's ancestors or through
+`CARGO_MANIFEST_DIR` when the target directory is outside the repository. A
+release binary has no such fallback and must be bundled (`npm run build`).
+
 The page-check rules (`src/browser/`) are tested without a webview: loopback refusal, the
 redirect rule, the status read, the image limit and its size, the profile folder, and the
 answer's shape. The capture itself needs a real WebView2 window, so it is checked by hand:
