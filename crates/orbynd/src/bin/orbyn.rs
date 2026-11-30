@@ -3,6 +3,8 @@
 //! through `service.json` in the data folder, which the service writes at start, and
 //! removes at exit.
 
+#[path = "../cli/bridge.rs"]
+mod cli_bridge;
 #[path = "../cli/service.rs"]
 mod cli_service;
 #[cfg(windows)]
@@ -1332,16 +1334,16 @@ async fn run(cli: Cli) -> Outcome<()> {
             return update(&cli, &wanted).await;
         }
         Command::Uninstall { dry_run } => return uninstall(&cli, *dry_run).await,
-        Command::AcpMcpBridge => return acp_mcp_bridge().await,
+        Command::AcpMcpBridge => return cli_bridge::acp_mcp_bridge().await,
         Command::AcpMcpCall {
             tool,
             arguments_json,
-        } => return acp_mcp_call(tool, arguments_json).await,
+        } => return cli_bridge::acp_mcp_call(tool, arguments_json).await,
         Command::ClaudeHistory {
             method,
             session_id,
             options,
-        } => return claude_history(method, session_id, options.as_deref()),
+        } => return cli_bridge::claude_history(method, session_id, options.as_deref()),
         _ => {}
     }
     let service = Service::find(&data_dir(&cli)?)?;
@@ -1389,63 +1391,6 @@ fn usage(message: impl Into<String>) -> Failure {
         code: 2,
         api_error: None,
     }
-}
-
-fn bridge_endpoint(command: &str) -> Outcome<String> {
-    use orbyn_core::agents::acp_mcp_bridge::{ENDPOINT_FILE_ENV, read_endpoint};
-    std::env::var_os(ENDPOINT_FILE_ENV)
-        .filter(|file| !file.is_empty())
-        .and_then(|file| read_endpoint(std::path::Path::new(&file)))
-        .ok_or_else(|| {
-            usage(format!(
-                "{command} needs {ENDPOINT_FILE_ENV} to name the endpoint file an Orbyn run leaves."
-            ))
-        })
-}
-
-async fn acp_mcp_bridge() -> Outcome<()> {
-    let endpoint = bridge_endpoint("acp-mcp-bridge")?;
-    let input = tokio::io::BufReader::new(tokio::io::stdin());
-    orbyn_core::agents::acp_mcp_bridge::run_bridge(&endpoint, input, tokio::io::stdout())
-        .await
-        .map_err(|error| Failure::new(error.to_string()))
-}
-
-async fn acp_mcp_call(tool: &str, arguments_json: &str) -> Outcome<()> {
-    let endpoint = bridge_endpoint("acp-mcp-call")?;
-    let arguments: Value = serde_json::from_str(arguments_json)
-        .map_err(|_| usage("acp-mcp-call arguments must be valid JSON."))?;
-    if !arguments.is_object() {
-        return Err(usage("acp-mcp-call arguments must be a JSON object."));
-    }
-    let result = orbyn_core::agents::acp_mcp_bridge::call_tool(&endpoint, tool, arguments)
-        .await
-        .map_err(|error| Failure::new(error.to_string()))?;
-    println!("{result}");
-    Ok(())
-}
-
-fn claude_history(method: &str, session: &str, options: Option<&str>) -> Outcome<()> {
-    use orbyn_core::agents::claude_history::{HistoryOptions, session_messages};
-    match method {
-        "getSessionMessages" => {}
-        "forkSession" => {
-            return Err(usage(
-                "Forking writes into Claude's own history, which Orbyn only reads. \
-                 Use `claude --resume <session-id> --fork-session` instead.",
-            ));
-        }
-        other => return Err(usage(format!("Unknown Claude history method {other}."))),
-    }
-    let options: HistoryOptions = match options {
-        Some(text) => serde_json::from_str(text)
-            .map_err(|error| usage(format!("Claude history options are not valid: {error}")))?,
-        None => HistoryOptions::default(),
-    };
-    let messages =
-        session_messages(session, &options).map_err(|error| Failure::new(error.to_string()))?;
-    println!("{}", Value::from(messages));
-    Ok(())
 }
 
 #[tokio::main]
