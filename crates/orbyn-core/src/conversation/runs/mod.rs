@@ -130,7 +130,6 @@ struct RunContext<'a> {
     route: &'a SkillRoute,
     /// The engine has the MCP server, and so `skill_search` and `skill_load`.
     skill_tools: bool,
-    plan: bool,
     files: &'a [PathBuf],
     handoff: Option<&'a str>,
 }
@@ -203,9 +202,6 @@ fn run_context(context: &RunContext<'_>) -> String {
         }
     }
     text.push_str(&skills_line(context));
-    if context.plan {
-        text.push_str("Plan mode: read and propose a plan. Change nothing.\n");
-    }
     if !context.files.is_empty() {
         text.push_str("Attached files:\n");
         for file in context.files {

@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use support::{Options, Service, TempDir, run_git};
+use support::{FAKE, Options, Service, TempDir, run_git};
 
 const ENGINE: &str = "codex";
 
@@ -167,6 +167,66 @@ async fn create_thread_custom_naming_asks_the_engine_with_the_instructions() {
         .expect("the spending call is audited");
     assert_eq!(row["target"], ENGINE);
     assert_eq!(row["detail"]["model"], "fake-small");
+}
+
+#[tokio::test]
+async fn create_thread_custom_naming_skips_an_engine_that_cannot_one_shot() {
+    let dir = TempDir::new();
+    let (record, options) = one_shot_options(&dir, "release/should-not-be-used");
+    let (service, project, _repo) = project(&dir, options).await;
+    // ACP has no one-shot path: the driver says so before any model lookup.
+    let (status, body) = service
+        .send(
+            "/api/engines/custom",
+            json!({
+                "id": "askless",
+                "name": "Askless",
+                "tier": "acp",
+                "target": FAKE,
+                "args": ["acp"],
+            }),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    set_preferences(
+        &service,
+        json!({
+            "branch_naming_mode": "custom",
+            "branch_name_instructions": "Use release/.",
+        }),
+    )
+    .await;
+
+    let (status, thread) = service
+        .send(
+            "/api/threads",
+            json!({
+                "project_id": project,
+                "engine": "askless",
+                "model": null,
+                "title": null,
+                "branch_name_seed": "Add the login timeout",
+                "worktree": "login-timeout",
+                "skill_profile": null,
+            }),
+        )
+        .await;
+    assert_eq!(status, 201, "{thread}");
+    assert_eq!(
+        thread["worktree"]["branch"], "login-timeout",
+        "the purpose is the complete name when the engine cannot answer"
+    );
+    assert!(
+        !record.exists(),
+        "an engine without one_shot is never asked"
+    );
+    let audit = service.json("/api/audit?limit=100").await;
+    assert!(
+        !audit.as_array().unwrap().iter().any(|row| {
+            row["action"] == "engine.one_shot" && row["detail"]["purpose"] == "branch_name"
+        }),
+        "no usage is audited for a call that never happens: {audit}"
+    );
 }
 
 #[tokio::test]

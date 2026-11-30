@@ -14,6 +14,8 @@
 }
 .ap-surface { height: 100%; min-height: 0; }
 .ap-panel { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px 24px; }
+/* The Crew tab body in the side panel: its header, Crew views and the background cards, in one column. */
+.ap-crew-tab { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ap-tabs { display: flex; gap: 2px; padding: 0 20px; border-bottom: 1px solid var(--color-border); flex: none; }
 .ap-tabs [role="tab"] { height: 32px; padding: 0 10px; border: 0; background: none; color: var(--color-muted); font: inherit; font-size: var(--text-meta); border-bottom: 2px solid transparent; cursor: pointer; }
 .ap-tabs [role="tab"][aria-selected="true"] { color: var(--color-text); border-bottom-color: var(--color-text); }

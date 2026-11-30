@@ -86,7 +86,9 @@ pub use background::{
     BackgroundEnd, EVERY_HOURS_MAX, MINUTES_MAX, NAME_MAX, SETTING_MAX, TURNS_MAX,
     WATCH_COMMAND_MAX,
 };
-pub use browser::{BrowserHost, HostFailure, PageMetrics, PageReport, PageRequest, VIEWPORT};
+pub use browser::{
+    BrowserHost, HostFailure, PageMetrics, PageReport, PageRequest, ShellBrowserHost, VIEWPORT,
+};
 pub use bus::{ASK_TOOL, BOARD_READ_TOOL, BOARD_WRITE_TOOL, BUS_TOOLS, Bus, Limits, POST_TOOL};
 pub use classes::{
     BUILT_IN as CLASS_BUILT_IN, ClassFile, Glob, PathClasses, base_commit, classify,

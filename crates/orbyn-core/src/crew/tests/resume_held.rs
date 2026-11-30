@@ -93,7 +93,6 @@ fn lead_binding(w: &World) -> crate::tools::mcp::McpBinding {
             family: "alpha".into(),
             write_scope: None,
             mode: PermissionMode::Supervised,
-            plan: false,
         },
         permission_prompt: false,
         skills: Vec::new(),

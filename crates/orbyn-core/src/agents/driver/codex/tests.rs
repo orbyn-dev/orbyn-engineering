@@ -491,7 +491,6 @@ fn turn_spec() -> RunSpec {
         context: "<orbyn_context>c</orbyn_context>".into(),
         kind: RunKind::Turn,
         mode: PermissionMode::Supervised,
-        plan: false,
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
@@ -530,12 +529,11 @@ fn without_a_url_only_the_startup_grace_is_set() {
 #[test]
 fn collaboration_uses_effective_settings_without_inventing_defaults() {
     let mut spec = turn_spec();
-    spec.plan = true;
     let thread = json!({ "model": "returned-model", "reasoningEffort": "medium" });
     let mode = collaboration_mode(&spec, &thread).unwrap();
     assert_eq!(
         mode,
-        json!({ "mode": "plan", "settings": {
+        json!({ "mode": "default", "settings": {
             "model": "returned-model", "reasoning_effort": "medium", "developer_instructions": null,
         }})
     );
@@ -543,7 +541,6 @@ fn collaboration_uses_effective_settings_without_inventing_defaults() {
     assert!(collaboration_mode(&spec, &json!({ "model": "" })).is_err());
     spec.model = Some("selected-model".into());
     spec.effort = Some("high".into());
-    spec.plan = false;
     let mode = collaboration_mode(&spec, &thread).unwrap();
     assert_eq!(mode["mode"], "default");
     assert_eq!(mode["settings"]["model"], "selected-model");

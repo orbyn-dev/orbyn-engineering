@@ -189,13 +189,10 @@ async fn codex_runs_every_turn_in_default_collaboration() {
         .collect();
     assert!(threads[0]["threadId"].is_null());
     assert_eq!(threads[1]["threadId"], turns[0]["threadId"]);
-    let plan_context = threads[0]["developerInstructions"].as_str().unwrap();
+    let first_context = threads[0]["developerInstructions"].as_str().unwrap();
     let ordinary_context = threads[1]["developerInstructions"].as_str().unwrap();
-    let plan_instruction = "Plan mode: read and propose a plan. Change nothing.\n";
-    assert!(!plan_context.contains(plan_instruction));
-    assert!(!ordinary_context.contains(plan_instruction));
     assert!(ordinary_context.starts_with("<orbyn_context>\nCheckout:"));
-    assert_eq!(plan_context, ordinary_context);
+    assert_eq!(first_context, ordinary_context);
 }
 
 #[tokio::test]

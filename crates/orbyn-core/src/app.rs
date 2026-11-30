@@ -721,9 +721,10 @@ impl Core {
     /// The name an engine writes for custom branch naming, from the request's
     /// `branch_name_seed` (or its title, then the worktree's purpose) and the project's
     /// `branch_name_instructions`. `None` keeps the purpose as the complete name: no
-    /// instruction is set, the engine's one-shot path refuses or fails, its reply is not
-    /// one valid ref, or the wait runs out. A model that cannot answer never fails the
-    /// thread. The name is still checked against the project's branches when it is used.
+    /// instruction is set, the engine has no one-shot path, its one-shot path refuses
+    /// or fails, its reply is not one valid ref, or the wait runs out. A model that
+    /// cannot answer never fails the thread. The name is still checked against the
+    /// project's branches when it is used.
     async fn custom_branch_name(
         &self,
         project_id: &str,
@@ -739,6 +740,9 @@ impl Core {
             .trim()
             .to_owned();
         if instructions.is_empty() {
+            return Ok(None);
+        }
+        if !driver.supports_one_shot() {
             return Ok(None);
         }
         let message = real_title(request.branch_name_seed.as_deref())

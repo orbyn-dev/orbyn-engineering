@@ -556,7 +556,6 @@ async fn late_rejected_steer_after_cancel_remains_held_without_starting_work() {
         family: "script".into(),
         write_scope: None,
         mode: PermissionMode::Supervised,
-        plan: false,
     };
     f.core.runs.requeue_steer(
         &scope,
@@ -1243,7 +1242,6 @@ async fn a_steer_reaches_the_engine_masked_and_the_timeline_keeps_it_as_typed() 
         family: "script".into(),
         write_scope: None,
         mode: PermissionMode::Supervised,
-        plan: false,
     };
     f.core.runs.requeue_steer(&scope, &got[0]);
     let queued = f.core.store.list_queue(&f.thread).unwrap();

@@ -25,11 +25,13 @@ beforeEach(() => {
   mock = installMockFetch();
 });
 
-it("shows the visible Unmanaged word on the project default model picker for an engine Orbyn cannot ask", async () => {
+it("shows the visible Unmanaged word beside the project default model picker for an engine Orbyn cannot ask", async () => {
   await report({ managed: false });
   render(<ProjectModelDefaults query={checkout} />);
   const trigger = await screen.findByRole("button", { name: "kiro-default" });
-  expect(within(trigger).getByText("Unmanaged")).toBeVisible();
+  expect(within(trigger).queryByText("Unmanaged")).toBeNull();
+  expect(screen.getByText("Unmanaged")).toBeVisible();
+  expect(screen.getByText("Not verified")).toBeVisible();
 });
 
 it("draws no visible Unmanaged word for a managed engine", async () => {

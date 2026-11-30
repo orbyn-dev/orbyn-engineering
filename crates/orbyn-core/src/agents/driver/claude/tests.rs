@@ -303,7 +303,6 @@ fn spec() -> RunSpec {
         context: String::new(),
         kind: RunKind::Turn,
         mode: orbyn_contracts::PermissionMode::Supervised,
-        plan: false,
         model: Some("sonnet".into()),
         effort: None,
         options: std::collections::BTreeMap::new(),
@@ -836,7 +835,6 @@ fn the_console_carries_the_same_protection_and_the_librarys_agents() {
     let args: Vec<String> = console_args(&ConsoleSpec {
         session: "sess",
         model: Some("opus"),
-        plan: false,
         root: &library,
         checkout: &checkout,
     })

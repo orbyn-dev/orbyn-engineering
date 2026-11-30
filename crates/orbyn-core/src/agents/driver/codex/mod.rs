@@ -169,6 +169,10 @@ impl EngineDriver for CodexDriver {
         Some(maintenance::CODEX.npm_package)
     }
 
+    fn supports_one_shot(&self) -> bool {
+        true
+    }
+
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
         let mut args = vec![
             "exec",

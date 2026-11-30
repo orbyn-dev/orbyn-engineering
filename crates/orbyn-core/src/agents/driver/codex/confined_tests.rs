@@ -56,7 +56,6 @@ fn spec(confine: Option<Confinement>, base: &Path) -> RunSpec {
         context: "<orbyn_context>c</orbyn_context>".into(),
         kind: RunKind::Turn,
         mode: PermissionMode::Supervised,
-        plan: false,
         model: Some("gpt-test".into()),
         effort: None,
         options: std::collections::BTreeMap::new(),

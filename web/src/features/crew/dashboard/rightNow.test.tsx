@@ -9,7 +9,7 @@ import { Dashboard } from "./Dashboard";
 
 /**
  * KC3's "Right now" row, black-box through the rendered dashboard. Only the network is faked (installMockFetch and the
- * mock's own dashboard answers); a scenario that does not carry a live row is changed at the same network edge.
+ * mock's own dashboard answers); a live row the sample does not carry is changed at the same network edge.
  */
 let mock: MockApi;
 beforeEach(() => {
@@ -35,7 +35,8 @@ describe("the Right now row", () => {
     show("crew");
     await screen.findByText("71%");
     const group = rightNow();
-    expect(within(group).getByText("Right now")).toBeInTheDocument();
+    const heading = within(group).getByText("Right now");
+    expect(heading.textContent).toBe("Right now");
     expect(within(group).getByText("Live count. Ignores the 30, 60 and 90 day range.")).toBeInTheDocument();
 
     expect(value("Needs you")).toBe("2");
@@ -48,7 +49,7 @@ describe("the Right now row", () => {
     expect(rows("Working")).toEqual([["Checks running", "1"], ["Retrying after a failed check", "1"]]);
     expect(foot("Working")).toBe("None of them waits for you");
 
-    // Idle is not served and has no tile.
+    // Not idle: no Idle word and no Idle tile.
     expect(document.body.textContent).not.toMatch(/\bIdle\b/);
   });
 
@@ -65,6 +66,26 @@ describe("the Right now row", () => {
     expect(rows("Working")).toEqual([]);
     expect(foot("Working")).toBe("Nothing is running.");
     expect(document.body.textContent).not.toMatch(/\bIdle\b/);
+  });
+
+  it("says Idle in the heading when the whole crew is idle", async () => {
+    mock.reset("crew");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await real(input, init);
+      if (!String(input).includes("/api/crew/dashboard")) return response;
+      const body = (await response.json()) as DashboardHistory;
+      body.live = { needs_you: [], working: [], idle: true, truncated: false };
+      return new Response(JSON.stringify(body), { status: response.status });
+    });
+    render(<Dashboard sample projects={SAMPLE_PROJECTS} />);
+    await screen.findByText("71%");
+    const group = rightNow();
+    expect(within(group).getByText("Right now").textContent).toBe("Right now · Idle");
+    expect(value("Needs you")).toBe("0");
+    expect(foot("Needs you")).toBe("Nothing waits for you.");
+    expect(value("Working")).toBe("0");
+    expect(foot("Working")).toBe("Nothing is running.");
   });
 
   it("says the working list is cut when the live read is truncated, and not for waits", async () => {

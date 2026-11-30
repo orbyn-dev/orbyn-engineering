@@ -4,7 +4,10 @@
 //! per engine and `text_generation_model` remains the fallback. A named model is
 //! used only by an engine that lists it; a name the engine does not list is passed
 //! over, never sent. The same order ends at the engine's small model and then the
-//! thread's own model, and both call paths go through [`text_model_for`].
+//! thread's own model. A provider-qualified id (one containing `/`) is never taken
+//! as the small model: a catalog such as OpenCode's spans providers the person may
+//! never have signed in to, so the choice falls through to the thread's own model.
+//! Both call paths go through [`text_model_for`].
 
 use std::sync::Arc;
 
@@ -150,11 +153,15 @@ fn offered(models: &[ModelInfo], model: &str) -> bool {
     models.iter().any(|known| known.id == model)
 }
 
-/// The small model in a list, if one is recognisable by name.
+/// The small model in a list, if one is recognisable by name. A provider-qualified
+/// id (one containing `/`) is skipped: a catalog that spans providers, such as
+/// OpenCode's, names models the person may never have signed in to, so none of them
+/// is this engine's small model.
 fn smallest(models: &[ModelInfo]) -> Option<String> {
     SMALL_MODELS.iter().find_map(|family| {
         models
             .iter()
+            .filter(|model| !model.id.contains('/'))
             .find(|model| model.id.to_lowercase().contains(family))
             .map(|model| model.id.clone())
     })
@@ -163,6 +170,8 @@ fn smallest(models: &[ModelInfo]) -> Option<String> {
 /// The resolver, over already-read values: the engine's own map entry, then the
 /// legacy name, then its small model, then the thread's model. Only names the engine
 /// lists are used; the thread's own model is the last resort and is not checked.
+/// Provider-qualified ids are never picked as the small model, so a multi-provider
+/// catalog falls through to the thread's model unless the person chose one.
 fn choose(
     engine: &str,
     per_engine: &Value,
@@ -458,6 +467,41 @@ mod tests {
             resolved("thread", TextModelReason::Thread)
         );
         assert_eq!(choose("e", &json!({}), "", &[model("big")], None), None);
+    }
+
+    #[test]
+    fn a_provider_qualified_catalog_falls_through_to_the_thread_model() {
+        let models = [
+            model("github-copilot/claude-haiku-4.5"),
+            model("opencode/other"),
+        ];
+        // A catalog of another provider's models supplies no small model.
+        assert_eq!(
+            choose("opencode", &json!({}), "", &models, Some("opencode/thread")),
+            resolved("opencode/thread", TextModelReason::Thread)
+        );
+        // A model the person chose and the engine lists still wins.
+        assert_eq!(
+            choose(
+                "opencode",
+                &json!({"opencode": "github-copilot/claude-haiku-4.5"}),
+                "",
+                &models,
+                Some("opencode/thread")
+            ),
+            resolved("github-copilot/claude-haiku-4.5", TextModelReason::Chosen)
+        );
+        // An unqualified small id resolves as before.
+        assert_eq!(
+            choose(
+                "opencode",
+                &json!({}),
+                "",
+                &[model("haiku-4.5"), model("other")],
+                Some("opencode/thread")
+            ),
+            resolved("haiku-4.5", TextModelReason::Small)
+        );
     }
 
     #[test]

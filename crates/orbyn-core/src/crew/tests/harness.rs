@@ -757,7 +757,6 @@ pub fn bind(core: &Core, thread: &str, run: &str) -> String {
                 family: "alpha".into(),
                 write_scope: None,
                 mode: PermissionMode::Supervised,
-                plan: false,
             },
             permission_prompt: false,
             skills: Vec::new(),

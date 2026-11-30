@@ -72,6 +72,15 @@ pub enum ServiceMessage {
         request_id: String,
         code: String,
     },
+    /// A Crew page check: load one loopback page in a hidden window and answer with the status
+    /// its document gave and, when asked, a PNG of it.
+    PageCheck {
+        request_id: String,
+        url: String,
+        viewport: (u32, u32),
+        screenshot: bool,
+        allowed_ms: u64,
+    },
 }
 
 /// Running work, and whether the machine should stay awake for it.
@@ -315,6 +324,28 @@ impl CoreProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_check_is_read_exactly_as_the_service_writes_it() {
+        // The service's line (`crates/orbyn-core/src/crew/browser.rs`, `request_line`). This
+        // crate cannot import it, so the shape is pinned here.
+        let line = r#"{"type":"page_check","request_id":"r1","url":"http://127.0.0.1:5173/","viewport":[1280,800],"screenshot":true,"allowed_ms":120000}"#;
+        let message: ServiceMessage = serde_json::from_str(line).expect("a page check");
+        assert!(matches!(
+            message,
+            ServiceMessage::PageCheck {
+                ref request_id,
+                ref url,
+                viewport,
+                screenshot,
+                allowed_ms,
+            } if request_id == "r1"
+                && url == "http://127.0.0.1:5173/"
+                && viewport == (1280, 800)
+                && screenshot
+                && allowed_ms == 120_000
+        ));
+    }
 
     #[test]
     fn the_ready_line_carries_the_person_key_only_for_a_shell() {

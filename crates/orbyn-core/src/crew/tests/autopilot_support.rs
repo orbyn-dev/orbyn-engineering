@@ -102,7 +102,6 @@ pub fn scope(w: &World, task: &str) -> RunScope {
         family: "alpha".into(),
         write_scope: None,
         mode: PermissionMode::Supervised,
-        plan: false,
     }
 }
 
