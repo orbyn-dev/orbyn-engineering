@@ -106,6 +106,22 @@ pub(super) async fn hold_of(w: &World, id: &str, command: &str) -> String {
         .expect("the denied command is held")
 }
 
+/// The second this hold was made, read back from its own age so a slow machine cannot move it: a test that
+/// sets times from the real clock after the hold exists drifts past the hold's lifetime when the run is loaded.
+fn created_at(w: &World, hold: &str) -> i64 {
+    let now = unix_now();
+    let age = w
+        .core
+        .autopilot_held_at(now)
+        .unwrap()
+        .items
+        .iter()
+        .find(|item| item.id == hold)
+        .expect("the hold is listed")
+        .age_secs;
+    now - i64::from(age)
+}
+
 pub(super) fn state_of(w: &World, hold: &str) -> State {
     w.core
         .autopilot_held()
@@ -368,7 +384,10 @@ async fn a_second_grant_replaces_the_first_and_a_grant_runs_out() {
     let (w, id) = held_world().await;
     let hold = hold_of(&w, &id, "make deploy").await;
     let first = grant_for(&w, &hold);
-    let second = grant_at(&w, &hold, &different_from(&first), unix_now());
+    // One reading of the clock for every time below, so a slow step on a loaded machine cannot push the
+    // second grant past its own lifetime before the test has used it.
+    let t = unix_now();
+    let second = grant_at(&w, &hold, &different_from(&first), t);
     assert_eq!(w.core.presence.len(), 1);
     let old = w.core.autopilot_approve_once(&hold, Some(&first)).await;
     assert!(
@@ -377,7 +396,7 @@ async fn a_second_grant_replaces_the_first_and_a_grant_runs_out() {
     );
 
     // Sixty seconds on, the grant has run out; the hold itself is still open.
-    let late = unix_now() + PRESENCE_LIFETIME_SECS;
+    let late = t + PRESENCE_LIFETIME_SECS;
     let expired = w
         .core
         .autopilot_approve_once_at(&hold, Some(&second), late)
@@ -386,11 +405,7 @@ async fn a_second_grant_replaces_the_first_and_a_grant_runs_out() {
     assert_eq!(state_of(&w, &hold), State::Held);
     let live = w
         .core
-        .autopilot_approve_once_at(
-            &hold,
-            Some(&second),
-            unix_now() + PRESENCE_LIFETIME_SECS - 2,
-        )
+        .autopilot_approve_once_at(&hold, Some(&second), t + PRESENCE_LIFETIME_SECS - 2)
         .await
         .unwrap();
     assert_eq!(live.state, State::Approved);
@@ -421,7 +436,7 @@ async fn without_a_desktop_shell_nothing_can_be_approved() {
 async fn a_hold_and_an_approval_expire() {
     let (w, id) = held_world().await;
     let hold = hold_of(&w, &id, "make deploy").await;
-    let late = unix_now() + HELD_LIFETIME_SECS + 1;
+    let late = created_at(&w, &hold) + HELD_LIFETIME_SECS + 1;
     // The grant was made just before the hold ran out, so it is still live when the hold is over: the answer is `gone`.
     let nonce = grant_at(&w, &hold, &fresh_nonce(), late - 2);
     let gone = w
