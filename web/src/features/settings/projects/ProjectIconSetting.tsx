@@ -13,7 +13,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { SettingRow } from "../rows/SettingRow";
 import { Button, IconButton } from "../../../ui/controls";
-import { ProjectIconPicker } from "./ProjectIconPicker";
+import { ProjectIconPicker } from "../../../product/ui/ProjectIconPicker";
 import { Presence } from "../../../ui/Presence";
 import { ProjectImagePicker, type ProjectImagePickerScope } from "./ProjectImagePicker";
 
