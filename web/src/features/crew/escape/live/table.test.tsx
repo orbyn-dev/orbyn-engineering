@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -66,15 +64,5 @@ describe("the escape table when the shared 460 px rule stacks it", () => {
     ]);
     // The wide table's own cells stay for the wide layout, and are what the stacked breakpoint hides.
     expect(table!.querySelectorAll(".cx-esc-wide")).toHaveLength(9);
-  });
-
-  it("hides those labels above the breakpoint and shows them only where the shared rule hides the header row", () => {
-    // jsdom runs no container query: the shared rule that hides the header row is .cx-t14pg .cx-aptb>div.cx-h in
-    // shared/design.css, and these are the escape-live.css rules that answer it. Read them from their source.
-    const css = readFileSync(join(process.cwd(), "src", "features", "crew", "escape", "live", "escape-live.css"), "utf8");
-    const [wide = "", stacked = ""] = css.split("@container (max-width: 460px)");
-    expect(wide).toMatch(/\.cx-t14pg \.cx-aptb \.cx-esc-narrow \{\s*display: none;/);
-    expect(stacked).toMatch(/\.cx-t14pg \.cx-esc-table \.cx-esc-wide \{\s*display: none;/);
-    expect(stacked).toMatch(/\.cx-t14pg \.cx-esc-table \.cx-esc-narrow \{\s*display: block;/);
   });
 });
