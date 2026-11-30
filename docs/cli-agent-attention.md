@@ -90,7 +90,8 @@ is the last lines of the screen's text.
   output: output that follows a resize the service asked for within 250 ms is taken for its repaint, which shows what the
   screen already showed, so it is not a print and the item stays ([#2040](https://github.com/orbyn-dev/orbyn-engineering/issues/2040)).
   That window is read once, by the reader that takes the bytes, and the answer travels with them, so a resize landing while the
-  detector is still waking up cannot reclassify output read before or after it.
+  detector is still waking up cannot reclassify output read before or after it. A repaint is not a print, but it is still output:
+  it starts the quiet watch, so a console whose first read is one is heard from rather than never reported.
   A program that prints within that window reads as a repaint too, and its item stays until the next print. `closed` is the
   output ending or the terminal being closed.
 

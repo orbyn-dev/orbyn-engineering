@@ -843,11 +843,73 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
     task.abort();
 }
 
+/// #2040, the other half of the window: a read inside a resize's window is the pty's repaint and
+/// clears nothing, but it is still output. A console whose first read is one used to leave the
+/// watcher believing it had never heard from the terminal, so the question on its screen never
+/// became an item at all.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_first_read_read_as_a_repaint_still_starts_the_quiet_watch() {
+    let dir = TempDir::new();
+    let (core, thread_id) = core_with_thread(&dir);
+    let spec = PtySpec {
+        program: console_program_absolute(),
+        args: console_args_late_question(),
+        cwd: dir.path().to_owned(),
+        cols: 80,
+        rows: 8,
+        engine: true,
+    };
+    core.terminals
+        .open_named(
+            &thread_id,
+            "engine-console",
+            TerminalLabel {
+                title: Some("Fake console".into()),
+                ..TerminalLabel::default()
+            },
+            spec,
+        )
+        .unwrap();
+    let session = core.terminals.named(&thread_id, "engine-console").unwrap();
+    let watch = Watch {
+        thread_id: thread_id.clone(),
+        terminal_id: "engine-console".into(),
+        terminal_title: "Fake console".into(),
+        engine: "claude".into(),
+        quiet: Duration::from_millis(100),
+        redactor: Arc::new(Redactor::default()),
+        hub: core.attention.clone(),
+        store: core.store.clone(),
+        shell: core.shell.clone(),
+        session: session.clone(),
+    };
+    let task = tokio::spawn(run(watch));
+    // The strip appearing resizes the pane, and a window is held open across the console's first
+    // print: that read arrives as the repaint of a resize rather than as a print of its own.
+    let resizing = {
+        let session = session.clone();
+        tokio::spawn(async move {
+            for _ in 0..120 {
+                let _ = session.resize(80, 6);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+    };
+    let waiting = wait_for_op(&core, &thread_id, "waiting", Duration::from_secs(20))
+        .await
+        .expect("a repaint still counts as output, so the console's question becomes an item");
+    assert_eq!(waiting["terminal_id"], "engine-console");
+    assert_eq!(waiting["kind"], "yes_no");
+    resizing.abort();
+    let _ = core.terminals.close_one(&thread_id, "engine-console");
+    task.abort();
+}
+
 #[cfg(unix)]
 fn console_program() -> std::path::PathBuf {
     "/bin/sh".into()
 }
-
 #[cfg(windows)]
 fn console_program() -> std::path::PathBuf {
     "cmd.exe".into()
@@ -999,6 +1061,17 @@ fn console_args_blocking() -> Vec<std::ffi::OsString> {
         "/D".into(),
         "/C".into(),
         "echo Continue? (y/N) & pause >nul".into(),
+    ]
+}
+
+/// A console that waits, prints one question, then waits inside the shell. The wait lets the
+/// watcher attach with an empty scrollback, so the print is the first output it ever hears.
+#[cfg(windows)]
+fn console_args_late_question() -> Vec<std::ffi::OsString> {
+    vec![
+        "/D".into(),
+        "/C".into(),
+        "ping -n 3 127.0.0.1 >nul & echo Continue? (y/N) & pause >nul".into(),
     ]
 }
 

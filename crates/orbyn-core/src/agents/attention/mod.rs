@@ -730,11 +730,14 @@ async fn run(watch: Watch) {
                 // clear the item, and the program's own print would keep it.
                 let repaint = match received {
                     Ok(chunk) => chunk.repaint(),
-                    // Chunks were dropped on the way, so this one carries no attribution at all.
-                    // It reads as output, the rule the detector had before a repaint could be
-                    // told apart; asking the session now would classify reads that never arrived
-                    // by a later moment, which is the mistake this change removes.
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => false,
+                    // Chunks were dropped on the way, so this receive has no bytes and no
+                    // attribution at all: nothing is classified here. The retained chunks that
+                    // follow carry their own recorded attribution, so either answer guessed for
+                    // the dropped ones would invent evidence about reads that never arrived.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => {
+                        tracing::warn!(count, terminal = %terminal_id, "attention watcher lagged behind the pty");
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         emit_all(
                             &store,
@@ -755,9 +758,12 @@ async fn run(watch: Watch) {
                 // A pty redraws its screen when the pane is resized, and that repaint is
                 // output like any other: it arrives on this same read, with no byte to
                 // say it is a repaint. It shows what the screen already showed, so it
-                // neither clears the item nor restarts the quiet time.
+                // neither clears the item nor restarts the quiet time. It is still output,
+                // though: a console whose first read is a repaint has been heard from, and
+                // without this the quiet watch never starts and its question is never seen.
                 let cause = Print::of(wrote, repaint);
                 if cause == Print::Repaint {
+                    printed = true;
                     continue;
                 }
                 let notices = cause.notices(&hub, &thread_id, &terminal_id);
