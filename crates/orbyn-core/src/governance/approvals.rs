@@ -186,6 +186,9 @@ pub enum DeviceDecision {
     Once,
     /// Also store a grant for this thread and this device.
     Thread,
+    /// Answer from the grant this thread already holds for the device, leaving
+    /// that grant as it is.
+    Reuse,
     /// Deny, keeping the words for the agent.
     Deny,
 }
@@ -556,14 +559,15 @@ impl ApprovalGate {
         reply: Option<String>,
         actor: &str,
     ) -> Result<Approval> {
-        let (allow, thread) = match decision {
-            DeviceDecision::Once => (true, false),
-            DeviceDecision::Thread => (true, true),
-            DeviceDecision::Deny => (false, false),
+        let (allow, thread, reuse) = match decision {
+            DeviceDecision::Once => (true, false, false),
+            DeviceDecision::Thread => (true, true, false),
+            DeviceDecision::Reuse => (true, true, true),
+            DeviceDecision::Deny => (false, false, false),
         };
         let approval = self
             .store
-            .decide_device_approval(id, allow, thread, actor)?;
+            .decide_device_approval(id, allow, thread, reuse, actor)?;
         self.keep_feedback(id, allow, reply);
         self.wake(&approval.id, approval.state);
         Ok(approval)

@@ -78,7 +78,7 @@ impl ApprovalGate {
                 .is_some()
         {
             let id =
-                self.create_decided_device(scope, ask, facts, DeviceDecision::Thread, "grant")?;
+                self.create_decided_device(scope, ask, facts, DeviceDecision::Reuse, "grant")?;
             return Ok(DeviceOpened {
                 id,
                 status: AgentDeviceStatus::Thread,
@@ -172,10 +172,7 @@ impl ApprovalGate {
             let _waiting = waiting;
             if tokio::time::timeout(gate.timeout, receiver).await.is_err() {
                 gate.lock().remove(&waiting_id);
-                if let Err(error) = gate
-                    .store
-                    .expire_approval(&waiting_id, "system:timeout")
-                {
+                if let Err(error) = gate.store.expire_approval(&waiting_id, "system:timeout") {
                     tracing::debug!(%error, "device request had nothing to expire");
                 }
             }
@@ -226,10 +223,10 @@ impl ApprovalGate {
         })
     }
 
-    /// Drops words kept for a waiter that will never read them, as a shim route
-    /// answers from the stored state instead.
-    pub fn discard_feedback(&self, id: &str) {
-        self.take_feedback(id);
+    /// The words a person gave when denying a device request, once. A shim route
+    /// answers from the stored state, so it reads them here instead of a waiter.
+    pub fn take_device_reply(&self, id: &str) -> Option<String> {
+        self.take_feedback(id)
     }
 
     fn waiting_slot_owned(self: &Arc<Self>, run: &str) -> Option<WaitingGuardOwned> {

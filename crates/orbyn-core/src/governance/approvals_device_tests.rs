@@ -6,14 +6,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbyn_contracts::{
-    ActionKind, ApprovalState, CreatePolicyRule, PermissionMode, PolicyEffect, RunState,
+    ActionKind, AgentDeviceStatus, ApprovalState, CreatePolicyRule, PermissionMode, PolicyEffect,
+    RunState,
 };
 use serde_json::json;
 
 use super::tests::{fixture, next_pending};
 use super::{
-    ActionAsk, ActionReview, ApprovalGate, DeviceAsk, DeviceDecision, DeviceFacts, Review, RunScope,
-    MAX_WAITING_APPROVALS, Verdict,
+    ActionAsk, ActionReview, ApprovalGate, DeviceAsk, DeviceDecision, DeviceFacts,
+    MAX_WAITING_APPROVALS, Review, RunScope, Verdict,
 };
 
 fn device_ask(device: &str) -> DeviceAsk {
@@ -262,7 +263,6 @@ async fn a_dropped_device_waiter_expires_its_approval() {
     );
 }
 
-
 /// A review that answers as the lead does under Autopilot Full.
 struct LeadReview;
 
@@ -302,4 +302,49 @@ async fn the_lead_path_is_the_only_non_person_answerer_and_says_by_lead() {
         .expect("the lead's grant audit row");
     assert_eq!(grant_row.detail["by"], "lead");
     assert_eq!(grant_row.actor, "lead");
+}
+
+#[tokio::test]
+async fn reusing_a_lead_grant_keeps_it_attributed_to_the_lead() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+    gate.bind_review(Arc::new(LeadReview));
+    let facts = DeviceFacts {
+        platform: "android".into(),
+        name: "Pixel_8".into(),
+    };
+    let ask = device_ask("sim-1");
+    let first = gate
+        .open_device_request(&f.scope, &ask, Some(&facts), false)
+        .await
+        .unwrap();
+    assert_eq!(first.status, AgentDeviceStatus::Thread);
+    let before = f
+        .store
+        .device_grant(&f.scope.thread_id, "sim-1")
+        .unwrap()
+        .expect("the lead stored its grant");
+    assert_eq!(before.by.as_deref(), Some("lead"));
+
+    let second = gate
+        .open_device_request(&f.scope, &ask, Some(&facts), true)
+        .await
+        .unwrap();
+    assert_eq!(second.status, AgentDeviceStatus::Thread);
+    assert_ne!(first.id, second.id);
+    let after = f
+        .store
+        .device_grant(&f.scope.thread_id, "sim-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(after, before, "the reuse left the grant as it was");
+    let latest = f
+        .store
+        .latest_device_grant(Some(&f.scope.project_id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest.by.as_deref(), Some("lead"));
+    let reused = f.store.approval(&second.id).unwrap();
+    assert_eq!(reused.state, ApprovalState::Allowed);
+    assert_eq!(reused.detail["answer"], "thread");
 }

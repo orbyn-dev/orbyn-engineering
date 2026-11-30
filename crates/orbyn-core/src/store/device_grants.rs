@@ -48,6 +48,8 @@ fn grant_row(row: &Row<'_>) -> rusqlite::Result<DeviceGrant> {
 
 /// Adds or refreshes one thread grant inside a decision's transaction. The
 /// decision's own audit row is written by that transaction, so this adds none.
+/// With `keep` an existing grant stays exactly as it is, so a request that only
+/// reuses it never changes who granted it, in which mode, or when.
 pub(super) fn grant_in(
     tx: &Transaction<'_>,
     thread_id: &str,
@@ -55,14 +57,22 @@ pub(super) fn grant_in(
     agent: &str,
     facts: &DeviceGrantFacts,
     granted_at: &str,
+    keep: bool,
 ) -> Result<()> {
-    tx.execute(
-        "INSERT INTO agent_device_grants
-             (thread_id, device_id, agent, platform, name, granted_by, mode, granted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT(thread_id, device_id) DO UPDATE SET
+    let on_conflict = if keep {
+        "DO NOTHING"
+    } else {
+        "DO UPDATE SET
              agent = excluded.agent, platform = excluded.platform, name = excluded.name,
-             granted_by = excluded.granted_by, mode = excluded.mode, granted_at = excluded.granted_at",
+             granted_by = excluded.granted_by, mode = excluded.mode, granted_at = excluded.granted_at"
+    };
+    tx.execute(
+        &format!(
+            "INSERT INTO agent_device_grants
+                 (thread_id, device_id, agent, platform, name, granted_by, mode, granted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(thread_id, device_id) {on_conflict}"
+        ),
         params![
             thread_id,
             device_id,
@@ -106,12 +116,7 @@ impl Store {
     /// Stores a thread grant. The gate's decision path writes its own audit row
     /// in the same transaction; this entry point is for tests and repair.
     pub fn insert_device_grant(&self, thread_id: &str, device_id: &str, agent: &str) -> Result<()> {
-        self.insert_device_grant_with(
-            thread_id,
-            device_id,
-            agent,
-            &DeviceGrantFacts::default(),
-        )
+        self.insert_device_grant_with(thread_id, device_id, agent, &DeviceGrantFacts::default())
     }
 
     /// As [`Self::insert_device_grant`], with the live device facts a request
@@ -124,7 +129,7 @@ impl Store {
         facts: &DeviceGrantFacts,
     ) -> Result<()> {
         self.commit(|tx, _| {
-            grant_in(tx, thread_id, device_id, agent, facts, &now())?;
+            grant_in(tx, thread_id, device_id, agent, facts, &now(), false)?;
             Ok(())
         })
     }
@@ -177,16 +182,27 @@ impl Store {
 
     /// Revokes grants whose device is no longer in the live list, so a removed
     /// device leaves no permission behind and a reused id starts from asking.
+    /// Only grants on a platform in `read` are judged: a platform whose read
+    /// failed says nothing about its devices. A grant stored without a platform
+    /// uses the platform its device id starts with.
     pub fn revoke_absent_device_grants(
         &self,
         live: &[String],
+        read: &[&str],
         actor: &str,
     ) -> Result<usize> {
         self.commit(|tx, _| {
             let grants = all_grants(tx)?;
             let absent: Vec<&DeviceGrant> = grants
                 .iter()
-                .filter(|grant| !live.contains(&grant.device_id))
+                .filter(|grant| {
+                    let platform = grant
+                        .platform
+                        .as_deref()
+                        .or_else(|| grant.device_id.split_once(':').map(|(head, _)| head));
+                    platform.is_some_and(|platform| read.contains(&platform))
+                        && !live.contains(&grant.device_id)
+                })
                 .collect();
             for grant in &absent {
                 delete_one(tx, &grant.thread_id, &grant.device_id)?;

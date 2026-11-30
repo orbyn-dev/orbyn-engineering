@@ -42,6 +42,9 @@ enum Remember {
     PolicyRule,
     /// The thread-scoped device grant a `thread` answer writes.
     ThreadGrant,
+    /// A request answered by a grant that already stands: the allowed outcome is
+    /// recorded and the grant keeps its original owner, mode and time.
+    ThreadReuse,
 }
 
 pub(super) fn activity_event(approval: &Approval) -> Result<AgUiEvent> {
@@ -253,6 +256,7 @@ impl Store {
         id: &str,
         allow: bool,
         thread: bool,
+        reuse: bool,
         actor: &str,
     ) -> Result<Approval> {
         let state = if allow {
@@ -260,7 +264,9 @@ impl Store {
         } else {
             ApprovalState::Denied
         };
-        let remember = if allow && thread {
+        let remember = if allow && thread && reuse {
+            Remember::ThreadReuse
+        } else if allow && thread {
             Remember::ThreadGrant
         } else {
             Remember::Nothing
@@ -299,7 +305,9 @@ impl Store {
                         "A device request cannot store a global rule.".into(),
                     ));
                 }
-                (kind, Remember::ThreadGrant) if kind != ActionKind::Device => {
+                (kind, Remember::ThreadGrant | Remember::ThreadReuse)
+                    if kind != ActionKind::Device =>
+                {
                     return Err(CoreError::Invalid(
                         "Only a device request can store a thread grant.".into(),
                     ));
@@ -330,7 +338,9 @@ impl Store {
             };
             let answer = if device {
                 match (state, remember) {
-                    (ApprovalState::Allowed, Remember::ThreadGrant) => Some("thread"),
+                    (ApprovalState::Allowed, Remember::ThreadGrant | Remember::ThreadReuse) => {
+                        Some("thread")
+                    }
                     (ApprovalState::Allowed, _) => Some("once"),
                     (ApprovalState::Denied, _) => Some("deny"),
                     _ => None,
@@ -399,7 +409,7 @@ impl Store {
                     actor,
                     &stamp,
                 )?,
-                Remember::ThreadGrant => {
+                Remember::ThreadGrant | Remember::ThreadReuse => {
                     let facts = super::device_grants::DeviceGrantFacts {
                         platform: approval
                             .detail
@@ -425,6 +435,7 @@ impl Store {
                         &device_agent,
                         &facts,
                         &stamp,
+                        remember == Remember::ThreadReuse,
                     )?
                 }
                 Remember::Nothing => {}
@@ -526,9 +537,8 @@ impl Store {
     pub fn expire_pending_device_requests(&self, actor: &str) -> Result<usize> {
         let ids: Vec<String> = {
             let conn = self.reader();
-            let mut statement = conn.prepare(
-                "SELECT id FROM approvals WHERE kind = 'device' AND state = 'pending'",
-            )?;
+            let mut statement = conn
+                .prepare("SELECT id FROM approvals WHERE kind = 'device' AND state = 'pending'")?;
             let rows = statement.query_map([], |row| row.get(0))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
