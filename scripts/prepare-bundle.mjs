@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hostPlan } from "./host-plan.mjs";
-import { hostNodeProblem } from "./node-host-check.mjs";
+import { engineHostChoice, hostNodeProblem } from "./node-host-check.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
@@ -28,22 +28,25 @@ const suffix = target.includes("windows") ? ".exe" : "";
 // crashes there), and a Windows arm64 host would need an arm64 Node.
 const plan = hostPlan({ target, platform: process.platform, arch: process.arch });
 const hostFile = join(root, "desktop/src-tauri/binaries", `orbyn-engine-host-${target}${suffix}`);
-const noEngineHost = process.env.ORBYN_NO_ENGINE_HOST === "1";
+const dev = process.argv.includes("--dev");
+const optOut = process.env.ORBYN_NO_ENGINE_HOST === "1";
+const noEngineHost = dev && optOut;
+const choice = engineHostChoice({ dev, optOut });
+if (choice.note) {
+  if (noEngineHost) console.log(choice.note);
+  else writeSync(2, `${choice.note}\n`);
+}
 
 // The one-file host copies the Node that runs this build, so say no here, before the web and cargo builds,
 // when that Node cannot make it.
-if (plan.ship) {
-  if (noEngineHost) {
-    console.log("ORBYN_NO_ENGINE_HOST=1: this build has no engine host; the app keeps the Rust drivers.");
-  } else {
-    const problem = hostNodeProblem({
-      version: process.versions.node,
-      executableBytes: readFileSync(process.execPath),
-    });
-    if (problem) {
-      writeSync(2, `${problem}\n`);
-      process.exit(1);
-    }
+if (plan.ship && !choice.skip) {
+  const problem = hostNodeProblem({
+    version: process.versions.node,
+    executableBytes: readFileSync(process.execPath),
+  });
+  if (problem) {
+    writeSync(2, `${problem}\n`);
+    process.exit(1);
   }
 }
 
@@ -87,7 +90,7 @@ for (const program of ["orbynd", "orbyn"]) {
   );
 }
 
-if (plan.ship && !noEngineHost) {
+if (plan.ship && !choice.skip) {
   const hostDir = join(root, "engine-host");
   run("npm", ["ci"], hostDir);
   run("npm", ["run", "build:sea"], hostDir);

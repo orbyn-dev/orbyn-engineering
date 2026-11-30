@@ -7,6 +7,22 @@ export const NODE_SEA_FUSE = "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2";
 
 const NODE_SEA_FUSE_BYTES = Buffer.from(NODE_SEA_FUSE, "latin1");
 
+const DEV_OPT_OUT_NOTE =
+  "Engine host is off for this dev run (ORBYN_NO_ENGINE_HOST=1): the app uses the Rust drivers only.";
+const NON_DEV_OPT_OUT_NOTE =
+  "ORBYN_NO_ENGINE_HOST only applies to npm run dev; a release build always includes the engine host.";
+
+/**
+ * Whether this run may skip the engine host. Only the dev script passes `--dev`, so a release or packaged
+ * build that inherits `ORBYN_NO_ENGINE_HOST=1` still builds and checks the host. `note` is the one line the
+ * caller prints, or null when there is nothing to say.
+ */
+export function engineHostChoice({ dev, optOut }) {
+  if (dev && optOut) return { skip: true, note: DEV_OPT_OUT_NOTE };
+  if (optOut) return { skip: false, note: NON_DEV_OPT_OUT_NOTE };
+  return { skip: false, note: null };
+}
+
 /**
  * Counts the sentinel in a Node executable. `indexOf` walks the buffer natively, so one pass over a ~100 MB
  * binary takes well under a second and the file is never read twice.

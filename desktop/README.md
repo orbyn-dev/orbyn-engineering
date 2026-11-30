@@ -7,13 +7,13 @@ app updates. Its rules are in
 
 ## Building the app
 
-`npm run dev` and `npm run build` need Node 22 from [nodejs.org](https://nodejs.org), not Homebrew's Node. To build without the engine host, using the Rust drivers only, set `ORBYN_NO_ENGINE_HOST=1`:
+`npm run dev` and `npm run build` need Node 22 from [nodejs.org](https://nodejs.org), not Homebrew's Node. For a development build without the engine host, using the Rust drivers only, set `ORBYN_NO_ENGINE_HOST=1` for `npm run dev` only; release builds always include the engine host.
 
 ```sh
 ORBYN_NO_ENGINE_HOST=1 npm run dev
 ```
 
-On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the command.
+On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the dev command.
 
 ## Contract
 
