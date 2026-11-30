@@ -426,7 +426,9 @@ impl CodexDriver {
         if let Some(home) = &home {
             base.push(("CODEX_HOME", home.as_str()));
         }
-        let env = with_identity(&base, &identity);
+        let agent = crate::agents::agent_access::env(&spec);
+        let mut env = with_identity(&base, &identity);
+        env.extend(agent.iter().map(|(name, value)| (name.as_str(), value.as_str())));
         // A worker's process never starts unrestricted: the spawn path fails if it cannot
         // put the profile in front of it.
         let process =

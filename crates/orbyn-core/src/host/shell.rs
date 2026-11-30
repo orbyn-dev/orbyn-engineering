@@ -36,12 +36,22 @@ struct Pick {
     answer: oneshot::Sender<Option<std::path::PathBuf>>,
 }
 
+/// What the shell last reported about the machine's power, so background work can
+/// step aside while the person is away or the battery is low.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerState {
+    pub locked: bool,
+    pub on_battery: bool,
+    pub low_power: bool,
+}
+
 pub struct ShellBridge {
     lines: Mutex<Option<mpsc::UnboundedSender<Value>>>,
     events: broadcast::Sender<ShellEvent>,
     held: Mutex<VecDeque<ShellEvent>>,
     windows: Arc<AtomicUsize>,
     facts: Mutex<ShellFacts>,
+    power: Mutex<PowerState>,
     pick: Mutex<Option<Pick>>,
     /// Page jobs the shell is working on, by request id, and where each answer goes.
     /// More than one can be in flight, so they are kept apart by id.
@@ -75,6 +85,7 @@ impl Default for ShellBridge {
             held: Mutex::new(VecDeque::new()),
             windows: Arc::default(),
             facts: Mutex::default(),
+            power: Mutex::default(),
             pick: Mutex::new(None),
             pages: Mutex::new(std::collections::HashMap::new()),
         }
@@ -201,6 +212,12 @@ impl ShellBridge {
             facts: lock(&self.facts).clone(),
         }
     }
+
+    /// The last power state the shell reported. An older shell reports none, which
+    /// reads as unlocked, on AC and not in low power.
+    pub fn power(&self) -> PowerState {
+        *lock(&self.power)
+    }
     pub fn watch(&self) -> ShellWatch {
         // Under the same lock as `publish`, so an event is either held or received.
         let mut held = lock(&self.held);
@@ -290,6 +307,16 @@ impl ShellBridge {
                     }
                     Err(error) => tracing::debug!(%error, "ignoring shell facts"),
                 }
+                true
+            }
+            Some("power") => {
+                // A missing or non-boolean field is unknown, and unknown never pauses.
+                let flag = |key: &str| message.get(key).and_then(Value::as_bool).unwrap_or(false);
+                *lock(&self.power) = PowerState {
+                    locked: flag("locked"),
+                    on_battery: flag("on_battery"),
+                    low_power: flag("low_power"),
+                };
                 true
             }
             Some("project_image_chosen") => {
@@ -748,6 +775,72 @@ mod tests {
         assert_eq!(facts.permissions.len(), 1);
         assert!(shell.on_line(r#"{"type":"shell_facts"}"#));
         assert_eq!(shell.status().facts, ShellFacts::default());
+    }
+
+    #[test]
+    fn a_power_line_updates_the_whole_state() {
+        let shell = ShellBridge::default();
+        assert_eq!(shell.power(), PowerState::default());
+        assert!(
+            shell.on_line(r#"{"type":"power","locked":true,"on_battery":true,"low_power":true}"#)
+        );
+        assert_eq!(
+            shell.power(),
+            PowerState {
+                locked: true,
+                on_battery: true,
+                low_power: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_partial_power_line_reads_missing_fields_as_false() {
+        let shell = ShellBridge::default();
+        assert!(shell.on_line(r#"{"type":"power","locked":true}"#));
+        assert_eq!(
+            shell.power(),
+            PowerState {
+                locked: true,
+                on_battery: false,
+                low_power: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_later_power_line_replaces_the_earlier_one() {
+        let shell = ShellBridge::default();
+        assert!(
+            shell.on_line(r#"{"type":"power","locked":true,"on_battery":true,"low_power":true}"#)
+        );
+        assert!(
+            shell.on_line(r#"{"type":"power","locked":false,"on_battery":false,"low_power":true}"#)
+        );
+        assert_eq!(
+            shell.power(),
+            PowerState {
+                locked: false,
+                on_battery: false,
+                low_power: true
+            }
+        );
+        // A line with no fields at all clears what was known.
+        assert!(shell.on_line(r#"{"type":"power"}"#));
+        assert_eq!(shell.power(), PowerState::default());
+    }
+
+    #[test]
+    fn garbage_power_fields_read_as_false_and_do_not_panic() {
+        let shell = ShellBridge::default();
+        for line in [
+            r#"{"type":"power","locked":"yes","on_battery":1,"low_power":null}"#,
+            r#"{"type":"power","locked":{},"on_battery":[],"low_power":"true"}"#,
+            r#"{"type":"power","locked":-1,"on_battery":1.5,"low_power":0}"#,
+        ] {
+            assert!(shell.on_line(line));
+            assert_eq!(shell.power(), PowerState::default(), "{line}");
+        }
     }
 
     #[test]

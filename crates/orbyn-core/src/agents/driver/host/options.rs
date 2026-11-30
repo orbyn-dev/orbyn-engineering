@@ -50,6 +50,13 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
     if !extra_dirs.is_empty() {
         sdk.insert("additionalDirectories".into(), json!(extra_dirs));
     }
+    let agent = crate::agents::agent_access::env(spec);
+    if !agent.is_empty() {
+        sdk.insert(
+            "env".into(),
+            json!(agent.into_iter().collect::<std::collections::BTreeMap<_, _>>()),
+        );
+    }
     let mut options = Map::new();
     options.insert("sdk".into(), Value::Object(sdk));
     if let Some(path) = claude_path {
@@ -81,6 +88,8 @@ pub fn cursor(spec: &RunSpec) -> Value {
 /// servers. Policy stays in Rust: no autopilot value is ever sent, and the host's own
 /// session rules decide the rest.
 pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
+    let mut agent = agent.clone();
+    agent.env.extend(crate::agents::agent_access::env(spec));
     let mut options = Map::new();
     options.insert("agent".into(), agent.json()?);
     if let Some(model) = &spec.model {

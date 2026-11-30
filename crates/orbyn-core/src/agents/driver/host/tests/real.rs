@@ -66,6 +66,7 @@ async fn a_real_claude_turn_through_the_host_with_one_permission_answered_by_the
     let scope = RunScope {
         run_id: run.id.clone(),
         thread_id: thread.id.clone(),
+        project_id: thread.project_id.clone(),
         engine: "claude".into(),
         family: "claude".into(),
         write_scope: None,

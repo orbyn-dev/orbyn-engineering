@@ -1,0 +1,56 @@
+/* Settings › Source control › Hosts: four columns, and the quieter row of a host that is off. */
+.set-host {
+  grid-template-columns: 28px minmax(0, 1fr) 150px 200px;
+}
+.set-host[data-off] .name,
+.set-host[data-off] .set-mark {
+  color: var(--color-textSoft);
+}
+.set-off {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+  font-size: var(--text-label);
+}
+.set-off i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-muted);
+}
+.set-host-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.set-host-more {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.set-host-more:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.set-host-more:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.set-host .name,
+.set-host .sub {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .set-host {
+    grid-template-columns: 28px minmax(0, 1fr) minmax(0, 96px) minmax(0, 88px);
+    gap: 8px;
+  }
+}

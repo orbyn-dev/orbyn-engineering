@@ -402,6 +402,7 @@ mod tests {
         let scope = RunScope {
             run_id: run.into(),
             thread_id: f.thread.id.clone(),
+            project_id: f.thread.project_id.clone(),
             engine: "codex".into(),
             family: "codex".into(),
             write_scope: None,
@@ -556,6 +557,7 @@ mod tests {
         RunScope {
             run_id: run.into(),
             thread_id: thread.id.clone(),
+            project_id: thread.project_id.clone(),
             engine: "codex".into(),
             family: "codex".into(),
             write_scope: None,

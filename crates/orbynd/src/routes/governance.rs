@@ -80,6 +80,7 @@ async fn computer_action(
             let scope = orbyn_core::governance::approvals::RunScope {
                 run_id: run.id.clone(),
                 thread_id: thread.id.clone(),
+                project_id: thread.project_id.clone(),
                 engine: thread.engine.clone(),
                 family: state.core.engines.driver(&thread.engine)?.family(),
                 write_scope: None,

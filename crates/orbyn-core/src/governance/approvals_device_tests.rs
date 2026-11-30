@@ -1,0 +1,305 @@
+//! Device gate tests (H27): an agent device request always asks, and a
+//! person's `thread` answer stores one grant for one device. Kept in a
+//! `_tests.rs` file so the architecture guard's 1500-line source limit holds.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use orbyn_contracts::{
+    ActionKind, ApprovalState, CreatePolicyRule, PermissionMode, PolicyEffect, RunState,
+};
+use serde_json::json;
+
+use super::tests::{fixture, next_pending};
+use super::{
+    ActionAsk, ActionReview, ApprovalGate, DeviceAsk, DeviceDecision, DeviceFacts, Review, RunScope,
+    MAX_WAITING_APPROVALS, Verdict,
+};
+
+fn device_ask(device: &str) -> DeviceAsk {
+    DeviceAsk {
+        device_id: device.into(),
+        agent: "alpha".into(),
+    }
+}
+
+#[tokio::test]
+async fn auto_and_full_access_still_ask_before_a_device_is_used() {
+    for mode in [PermissionMode::Auto, PermissionMode::FullAccess] {
+        let mut f = fixture();
+        f.scope.mode = mode;
+        // Even a rule written for the device kind must not answer this.
+        f.store
+            .add_rule(
+                &CreatePolicyRule {
+                    effect: PolicyEffect::Allow,
+                    kind: ActionKind::Device,
+                    pattern: "*".into(),
+                    engine: None,
+                    note: None,
+                },
+                "t",
+            )
+            .unwrap();
+        let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+        let waiting = {
+            let (gate, scope) = (gate.clone(), f.scope.clone());
+            tokio::spawn(async move { gate.request_device(&scope, device_ask("sim-1")).await })
+        };
+        let approval = next_pending(&f.store, &f.scope.thread_id).await;
+        assert_eq!(approval.kind, ActionKind::Device);
+        assert_eq!(approval.state, ApprovalState::Pending);
+        assert!(
+            !waiting.is_finished(),
+            "{mode:?} allowed a device without a person"
+        );
+        gate.decide_device(&approval.id, DeviceDecision::Once, None, "person")
+            .unwrap();
+        assert_eq!(waiting.await.unwrap(), Verdict::Allow);
+    }
+}
+
+#[tokio::test]
+async fn a_once_answer_leaves_the_approval_row_and_no_grant() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+    let waiting = {
+        let (gate, scope) = (gate.clone(), f.scope.clone());
+        tokio::spawn(async move { gate.request_device(&scope, device_ask("sim-1")).await })
+    };
+    let approval = next_pending(&f.store, &f.scope.thread_id).await;
+    gate.decide_device(&approval.id, DeviceDecision::Once, None, "person")
+        .unwrap();
+    assert_eq!(waiting.await.unwrap(), Verdict::Allow);
+    assert_eq!(
+        f.store.approval(&approval.id).unwrap().state,
+        ApprovalState::Allowed
+    );
+    assert!(
+        f.store
+            .device_grant(&f.scope.thread_id, "sim-1")
+            .unwrap()
+            .is_none()
+    );
+    let audit = f.store.list_audit(Some(&f.scope.thread_id), 20).unwrap();
+    assert!(audit.iter().any(|row| row.action == "device.agent.request"));
+    assert!(audit.iter().any(|row| row.action == "device.agent.grant"));
+}
+
+#[tokio::test]
+async fn a_thread_answer_stores_one_grant_for_that_device_only() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+    let waiting = {
+        let (gate, scope) = (gate.clone(), f.scope.clone());
+        tokio::spawn(async move { gate.request_device(&scope, device_ask("sim-1")).await })
+    };
+    let approval = next_pending(&f.store, &f.scope.thread_id).await;
+    gate.decide_device(&approval.id, DeviceDecision::Thread, None, "person")
+        .unwrap();
+    assert_eq!(waiting.await.unwrap(), Verdict::Allow);
+    let grant = f
+        .store
+        .device_grant(&f.scope.thread_id, "sim-1")
+        .unwrap()
+        .expect("the thread grant exists");
+    assert_eq!(grant.agent, "alpha");
+    assert!(
+        f.store
+            .device_grant(&f.scope.thread_id, "sim-2")
+            .unwrap()
+            .is_none(),
+        "a grant never covers another device"
+    );
+    // The grant answers later requests for the same device without a person or a row.
+    let pending_before = f
+        .store
+        .pending_for_thread(&f.scope.thread_id)
+        .unwrap()
+        .len();
+    assert_eq!(
+        gate.request_device(&f.scope, device_ask("sim-1")).await,
+        Verdict::Allow
+    );
+    assert_eq!(
+        f.store
+            .pending_for_thread(&f.scope.thread_id)
+            .unwrap()
+            .len(),
+        pending_before
+    );
+    // Another device still asks.
+    let other_waiting = {
+        let (gate, scope) = (gate.clone(), f.scope.clone());
+        tokio::spawn(async move { gate.request_device(&scope, device_ask("sim-2")).await })
+    };
+    let other = next_pending(&f.store, &f.scope.thread_id).await;
+    assert_eq!(other.detail["device"], json!("sim-2"));
+    gate.decide_device(&other.id, DeviceDecision::Deny, None, "person")
+        .unwrap();
+    assert!(!other_waiting.await.unwrap().is_allowed());
+    let audit = f.store.list_audit(Some(&f.scope.thread_id), 20).unwrap();
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|row| row.action == "device.agent.grant")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_denied_device_request_keeps_the_reply_for_the_agent() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+    let waiting = {
+        let (gate, scope) = (gate.clone(), f.scope.clone());
+        tokio::spawn(async move { gate.request_device(&scope, device_ask("sim-1")).await })
+    };
+    let approval = next_pending(&f.store, &f.scope.thread_id).await;
+    gate.decide_device(
+        &approval.id,
+        DeviceDecision::Deny,
+        Some("Not on my watch.".into()),
+        "person",
+    )
+    .unwrap();
+    assert_eq!(
+        waiting.await.unwrap(),
+        Verdict::Deny("Not on my watch.".into())
+    );
+    assert_eq!(
+        f.store.approval(&approval.id).unwrap().state,
+        ApprovalState::Denied
+    );
+    assert!(
+        f.store
+            .device_grant(&f.scope.thread_id, "sim-1")
+            .unwrap()
+            .is_none()
+    );
+    let audit = f.store.list_audit(Some(&f.scope.thread_id), 20).unwrap();
+    let denied = audit
+        .iter()
+        .find(|row| row.action == "device.agent.deny")
+        .expect("the deny audit row");
+    assert_eq!(denied.decision, Some(PolicyEffect::Deny));
+    assert!(!denied.detail.to_string().contains("Not on my watch."));
+}
+
+#[tokio::test]
+async fn a_run_cannot_heap_up_device_approvals_past_the_cap() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(30)));
+    let mut waiting = Vec::new();
+    for _ in 0..MAX_WAITING_APPROVALS {
+        let (gate, scope) = (gate.clone(), f.scope.clone());
+        waiting.push(tokio::spawn(async move {
+            gate.request_device(&scope, device_ask("sim-1")).await
+        }));
+    }
+    for _ in 0..500 {
+        if f.store
+            .pending_for_thread(&f.scope.thread_id)
+            .unwrap()
+            .len()
+            == MAX_WAITING_APPROVALS
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert_eq!(
+        f.store
+            .pending_for_thread(&f.scope.thread_id)
+            .unwrap()
+            .len(),
+        MAX_WAITING_APPROVALS,
+        "the cap is reached"
+    );
+    let refused = gate.request_device(&f.scope, device_ask("sim-1")).await;
+    assert!(
+        matches!(&refused, Verdict::Deny(why) if why.contains("Too many approvals")),
+        "{refused:?}"
+    );
+    assert_eq!(
+        f.store
+            .pending_for_thread(&f.scope.thread_id)
+            .unwrap()
+            .len(),
+        MAX_WAITING_APPROVALS,
+        "the refused request writes no row"
+    );
+    for task in waiting {
+        task.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_device_waiter_expires_its_approval() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+    let waiting = {
+        let (gate, scope) = (gate.clone(), f.scope.clone());
+        tokio::spawn(async move { gate.request_device(&scope, device_ask("sim-1")).await })
+    };
+    let approval = next_pending(&f.store, &f.scope.thread_id).await;
+    waiting.abort();
+    let _ = waiting.await;
+    assert_eq!(
+        f.store.approval(&approval.id).unwrap().state,
+        ApprovalState::Expired
+    );
+    assert!(
+        f.store
+            .device_grant(&f.scope.thread_id, "sim-1")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        f.store.run(&f.scope.run_id).unwrap().state,
+        RunState::Running
+    );
+}
+
+
+/// A review that answers as the lead does under Autopilot Full.
+struct LeadReview;
+
+#[async_trait::async_trait]
+impl ActionReview for LeadReview {
+    async fn review(&self, _scope: &RunScope, _ask: &ActionAsk) -> Review {
+        Review::Approved
+    }
+}
+
+#[tokio::test]
+async fn the_lead_path_is_the_only_non_person_answerer_and_says_by_lead() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+    gate.bind_review(Arc::new(LeadReview));
+    let facts = DeviceFacts {
+        platform: "android".into(),
+        name: "Pixel_8".into(),
+    };
+    assert_eq!(
+        gate.request_device_with(&f.scope, device_ask("sim-1"), Some(&facts))
+            .await,
+        Verdict::Allow
+    );
+    let grant = f
+        .store
+        .device_grant(&f.scope.thread_id, "sim-1")
+        .unwrap()
+        .expect("the lead answer stores its thread grant");
+    assert_eq!(grant.platform.as_deref(), Some("android"));
+    assert_eq!(grant.name.as_deref(), Some("Pixel_8"));
+    assert_eq!(grant.by.as_deref(), Some("lead"));
+    let audit = f.store.list_audit(Some(&f.scope.thread_id), 20).unwrap();
+    let grant_row = audit
+        .iter()
+        .find(|row| row.action == "device.agent.grant")
+        .expect("the lead's grant audit row");
+    assert_eq!(grant_row.detail["by"], "lead");
+    assert_eq!(grant_row.actor, "lead");
+}

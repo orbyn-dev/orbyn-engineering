@@ -26,7 +26,7 @@ const entry = (number: number, over: Partial<PullListEntry["pull"]> = {}, state 
   },
 });
 
-const forge = { id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, accounts: ["me"], viewer: "me", problem: null };
+const forge = { id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, enabled: true, accounts: ["me"], viewer: "me", problem: null };
 const details = (number: number, over: Record<string, unknown> = {}): PullDetailsResponse["details"][number] =>
   ({ project_id: "p", number, ...over }) as PullDetailsResponse["details"][number];
 

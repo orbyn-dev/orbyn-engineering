@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import type { EngineModels } from "../../src/api/types";
+import type { EngineModels, EngineStatus } from "../../src/api/types";
 import type { ProjectScopeCatalog } from "../../src/generated/ProjectScopeCatalog";
 import { projectSettingsUrl, startProject, settled, type Service } from "./service";
 
@@ -13,10 +13,10 @@ const values = async (service: Service, project?: string) => Object.fromEntries(
   (await service.api<{ key: string; value: unknown }[]>("GET", project ? `/api/preferences?project_id=${project}` : "/api/preferences"))
     .filter((row) => row.key === "default_engine" || row.key === "default_model").map((row) => [row.key, row.value]),
 );
-async function selectModel(page: Page, label: string) {
+async function selectModel(page: Page, label: string, provider = "Codex") {
   await modelRow(page).locator("[data-model-trigger]").click();
   const picker = page.getByRole("dialog", { name: "Choose a model" });
-  await picker.getByRole("button", { name: /^Codex$/ }).click();
+  await picker.getByRole("button", { name: provider, exact: true }).click();
   await picker.getByRole("option").filter({ hasText: label }).click();
 }
 
@@ -224,5 +224,66 @@ test("default effort, options and fallback save for the project and reach a new 
     expect(thread.model).toBe(tuned.id);
     expect(thread.effort).toBe(deep.id);
     await settled(service, thread.id);
+  } finally { await service.stop(); }
+});
+
+test("a provider pick saves a different engine and the Unmanaged default carries its reason until the provider changes", async ({ page }) => {
+  const { service, projectId } = await startProject({ fakeEngines: true });
+  try {
+    // Kiro is a known ACP engine whose launch cannot ask before it acts. Adding it as a
+    // provider runs the real service's known-engine rule against the protocol double.
+    const kiro = await service.api<EngineStatus>("POST", "/api/engines/custom", {
+      id: "kiro", name: "Kiro", tier: "acp", target: service.fakeEngine, args: ["acp"],
+    });
+    expect(kiro.capabilities.managed).toBe(false);
+    expect(kiro.installed).toBe(true);
+    const kiroModels = await service.api<EngineModels>("GET", "/api/engines/kiro/models");
+    const kiroModel = kiroModels.models.find((entry) => entry.id === "acp-small")!;
+    expect(kiroModel).toBeTruthy();
+    const codexModel = (await service.api<EngineModels>("GET", "/api/engines/codex/models"))
+      .models.find((entry) => entry.id === "fake-small")!;
+    expect(codexModel).toBeTruthy();
+    const before = await values(service);
+
+    await page.goto(await projectSettingsUrl(service, projectId));
+    await expect(modelRow(page)).toBeVisible();
+    await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName("Automatic");
+    await expect(modelRow(page).getByText("Unmanaged", { exact: true })).toHaveCount(0);
+
+    // The picker's provider rail changes the default's engine and model together.
+    const put = () => page.waitForResponse((response) => response.request().method() === "PUT"
+      && new URL(response.url()).pathname === "/api/settings/preferences");
+    let saved = put();
+    await selectModel(page, kiroModel.label, "Kiro (Unmanaged)");
+    const providerSave = await saved;
+    expect(providerSave.ok()).toBe(true);
+    expect(providerSave.request().postDataJSON().edits).toEqual({
+      default_engine: { op: "set", value: "kiro" }, default_model: { op: "set", value: kiroModel.id },
+      default_effort: { op: "set", value: "" }, default_model_options: { op: "set", value: {} },
+    });
+    await expect.poll(() => values(service, projectId)).toEqual({ default_engine: "kiro", default_model: kiroModel.id });
+    await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName(kiroModel.label);
+
+    // The default engine's words and the reason the service reported for it.
+    const unmanaged = modelRow(page).getByText("Unmanaged", { exact: true });
+    await expect(unmanaged).toBeVisible();
+    await expect(unmanaged).toHaveAttribute("title", "Orbyn cannot ask before Kiro acts.");
+    await expect(modelRow(page).getByText("Not verified", { exact: true })).toBeVisible();
+    await expect(page.getByText("Orbyn cannot ask before Kiro acts. New threads on it carry no access control.")).toBeVisible();
+
+    // Changing the provider to a managed engine removes the words.
+    saved = put();
+    await selectModel(page, codexModel.label);
+    const managedSave = await saved;
+    expect(managedSave.ok()).toBe(true);
+    expect(managedSave.request().postDataJSON().edits).toMatchObject({
+      default_engine: { op: "set", value: "codex" }, default_model: { op: "set", value: codexModel.id },
+    });
+    await expect.poll(() => values(service, projectId)).toEqual({ default_engine: "codex", default_model: codexModel.id });
+    await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName(codexModel.label);
+    await expect(modelRow(page).getByText("Unmanaged", { exact: true })).toHaveCount(0);
+    await expect(modelRow(page).getByText("Not verified", { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/carry no access control/)).toHaveCount(0);
+    expect(await values(service)).toEqual(before);
   } finally { await service.stop(); }
 });

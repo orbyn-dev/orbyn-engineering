@@ -80,20 +80,13 @@
 .dev-tool-name b { font-weight: 500; overflow-wrap: anywhere; }
 .dev-tool-note { color: var(--color-muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
 .dev-tool-side { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dev-tool-under { display: flex; flex-direction: column; gap: 4px; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
 .dev-tool-steps { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-sunken); font-size: var(--text-meta); }
 .dev-tool-steps b { font-weight: 500; }
 .dev-tool-steps p { margin: 0; overflow-wrap: anywhere; }
 .dev-tool-link { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dev-tool-link a { color: var(--color-text); }
 .dev-tool-example { color: var(--color-muted); }
-.dev-install { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
-.dev-install[data-state="failed"] { border-color: var(--color-dangerBorder); }
-.dev-install-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.dev-install-head b { font-weight: 500; overflow-wrap: anywhere; }
-.dev-progress { height: 6px; overflow: hidden; border-radius: var(--radius-pill); background: var(--color-border); }
-.dev-progress > span { display: block; height: 100%; background: var(--color-text); transition: width var(--m-fast) var(--ease-out); }
-.dev-install-log { max-height: 140px; margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius-sm); background: var(--color-sunken); color: var(--color-textSoft); font-family: var(--font-mono); font-size: var(--text-caption); white-space: pre-wrap; overflow-wrap: anywhere; }
-.dev-install-actions { display: flex; justify-content: flex-end; }
 .dev-access { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--color-border); }
 .dev-access p { margin-top: 2px; }
 .dev-access-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--color-border); }

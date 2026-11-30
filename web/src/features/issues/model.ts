@@ -1,3 +1,4 @@
+import type { IssueActivity } from "../../generated/IssueActivity";
 import type { PullChecks } from "../../generated/PullChecks";
 import type { IssueQuery, IssueRef, IssueState, IssueSummary, LinkedPullRequest, TrackerKind, TrackerRow, TrackerStatus } from "./contract";
 import { TRACKER_KINDS, TRACKER_NAMES } from "./contract";
@@ -205,6 +206,17 @@ export function closedWords(issue: Pick<IssueSummary, "state" | "closed_at">): s
   if (issue.state.category !== "closed" || !issue.closed_at) return null;
   const when = relativeTime(issue.closed_at).toLowerCase();
   return when ? `closed ${when}` : null;
+}
+
+/**
+ * One state change as its activity row's sentence: the tracker's own login, or "Someone" when it names no actor. A reopen
+ * never carries a close reason.
+ */
+export function activityEventWords(event: IssueActivity): string {
+  const actor = event.actor?.login || "Someone";
+  if (event.kind === "reopened") return `${actor} reopened this`;
+  const reason = event.close_reason === "not_planned" ? " as not planned" : "";
+  return `${actor} closed this${reason}`;
 }
 
 /** The state of a linked pull request as a word: an open one has none (it is the plain case), a draft is Draft. */

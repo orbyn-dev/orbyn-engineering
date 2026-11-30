@@ -11,7 +11,7 @@ const SHOWS: Record<string, string[]> = {
   "dash-low-sample": ["This repo has 5 merges in the last 60 days. A rate shows from 10 merges, so each tile says what it rests on and Crew lists the merges themselves.", "5 merges · too few for a rate", "55 minmedian", "5 merges · a median needs", "The 5 merges", "Update the calendar feed token", "Add a seed script"],
   "dash-empty": ["No merges yet", "When Crew merges a change in orbyn-engine, this page shows how often it needed you", "Open the Review queue"],
   "dash-many-repos": ["All projects", "orbyn-engineeringclaude, codex, opencode", "orbyn-planner", "nothing to measure yet", "orbyn-docs", "86%", "All projects, cost per engine", "claude 8.4M tokens · codex 4.3M tokens · opencode 2.3M tokens"],
-  "dash-filters": ["Project", "orbyn-engineering", "orbyn-planner", "orbyn-engine", "orbyn-docs", "All projects", "30 days", "60 days", "90 days"],
+  "dash-filters": ["Project", "orbyn-engineering", "38 merges", "orbyn-planner", "5 merges", "orbyn-engine", "0 merges", "orbyn-docs", "14 merges", "All projects", "30 days", "60 days", "90 days"],
   "dash-loading": ["Dashboard", "Autonomy", "Cycle time", "Cost", "Revert rate"],
   "dash-error": ["Couldn’t read the run history on this device. Nothing was changed.", "Copy the error", "Try again", "Not shown while the history can’t be read"],
   "dash-narrow-panel": ["71%", "27 of 38 merges · last 60 days", "41 min", "Open in Crew"],
@@ -53,6 +53,7 @@ describe("Crew dashboard frames (Crew Designs, 23. Dashboard)", () => {
   it("dash-filters opens the project menu with the period beside it", async () => {
     await openFrame("dash-filters");
     expect(await screen.findByRole("menu", { name: "Project" })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitemradio", { name: "orbyn-engine, 0 merges" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "60 days" })).toHaveAttribute("aria-checked", "true");
   });
 

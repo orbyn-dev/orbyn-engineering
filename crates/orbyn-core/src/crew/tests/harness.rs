@@ -753,6 +753,11 @@ pub fn bind(core: &Core, thread: &str, run: &str) -> String {
             scope: RunScope {
                 run_id: run.into(),
                 thread_id: thread.into(),
+                project_id: core
+                    .store
+                    .thread(thread)
+                    .expect("the token's thread exists")
+                    .project_id,
                 engine: "alpha".into(),
                 family: "alpha".into(),
                 write_scope: None,

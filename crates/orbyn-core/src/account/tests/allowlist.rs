@@ -9,7 +9,7 @@ async fn each_catalog_key_outside_the_allowlist_from_a_peer_is_not_applied_and_i
     let core = on(&dir, "a");
     let api = Arc::new(FakeDeviceApi::new());
     let foreign = not_allowlisted();
-    assert_eq!(foreign.len(), 58);
+    assert_eq!(foreign.len(), 59);
     let mut sent = Vec::new();
     let mut valid = 0;
     for key in &foreign {
@@ -46,6 +46,8 @@ async fn each_catalog_key_outside_the_allowlist_from_a_peer_is_not_applied_and_i
         "default_project_scripts",
         "enable_agent_browser_access",
         "enable_agent_device_access",
+        // A source-control host is switched off on this computer only.
+        "disabled_source_control_hosts",
         // Cost and reach: kept out by the rule in docs/account.md, each by name.
         "default_engine",
         "default_model_options",

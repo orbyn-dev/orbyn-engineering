@@ -98,6 +98,12 @@ pub fn scope(w: &World, task: &str) -> RunScope {
     RunScope {
         run_id: "run-worker".into(),
         thread_id: w.worker(task),
+        project_id: w
+            .core
+            .store
+            .thread(&w.worker(task))
+            .expect("the worker thread exists")
+            .project_id,
         engine: "alpha".into(),
         family: "alpha".into(),
         write_scope: None,

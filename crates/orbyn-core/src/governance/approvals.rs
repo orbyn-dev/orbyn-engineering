@@ -1,13 +1,17 @@
 //! The single gate every engine action passes: policy first, then a person.
 //! Any failure on this path is a denial.
 
+#[path = "approvals_device.rs"]
+mod device;
+
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orbyn_contracts::{
-    ActionKind, Approval, ApprovalState, ApprovalVia, PermissionMode, PolicyEffect,
+    ActionKind, AgentDeviceStatus, Approval, ApprovalState, ApprovalVia, PermissionMode,
+    PolicyDecision, PolicyEffect,
 };
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -117,6 +121,8 @@ pub(crate) fn resolve_existing(path: &Path) -> Option<PathBuf> {
 pub struct RunScope {
     pub run_id: String,
     pub thread_id: String,
+    /// The thread's project, for callers that resolve a per-project setting.
+    pub project_id: String,
     pub engine: String,
     /// The engine an instance is a setup of, which is what a rule names.
     pub family: String,
@@ -126,10 +132,11 @@ pub struct RunScope {
 }
 
 /// True when the thread's mode answers an action nobody wrote a rule for.
-/// Computer and browser actions always reach a person or a rule.
+/// Computer, browser and device actions always reach a person; no mode allows them.
 fn mode_accepts(mode: PermissionMode, kind: ActionKind) -> bool {
     match (mode, kind) {
-        (_, ActionKind::Computer | ActionKind::Browser) | (PermissionMode::Supervised, _) => false,
+        (_, ActionKind::Computer | ActionKind::Browser | ActionKind::Device)
+        | (PermissionMode::Supervised, _) => false,
         (PermissionMode::FullAccess, _) => true,
         (PermissionMode::Auto, ActionKind::Command | ActionKind::FileChange) => true,
         (PermissionMode::AutoEdits, ActionKind::FileChange) => true,
@@ -146,6 +153,41 @@ pub struct ActionAsk {
     pub detail: Value,
     /// Files a write touches; empty means `target` names the file.
     pub paths: Vec<String>,
+}
+
+/// An agent asking to drive one connected device. A device request never reads a
+/// rule or the thread's permission mode: it always reaches a person unless this
+/// thread already holds a grant for this device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceAsk {
+    pub device_id: String,
+    pub agent: String,
+}
+
+/// What the live device list said about a request's device. A thread grant is
+/// compared with this every time, so an id reused by a new device asks again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceFacts {
+    pub platform: String,
+    pub name: String,
+}
+
+/// One request as a shim opens it: the id to poll and the state it starts in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceOpened {
+    pub id: String,
+    pub status: AgentDeviceStatus,
+}
+
+/// A person's answer to a device request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceDecision {
+    /// This request only; the approval row is the whole grant.
+    Once,
+    /// Also store a grant for this thread and this device.
+    Thread,
+    /// Deny, keeping the words for the agent.
+    Deny,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -410,24 +452,12 @@ impl ApprovalGate {
         }
 
         // A run cannot heap approvals without bound: past the cap the engine gets a plain denial and the gate (and
-        // the store's pending list) stays bounded. The guard below counts this run's waiting approvals.
-        {
-            let mut waiting = self
-                .waiting_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let count = waiting.entry(scope.run_id.clone()).or_insert(0);
-            if *count >= MAX_WAITING_APPROVALS {
-                return Ok(Verdict::Deny(
-                    "Too many approvals are waiting for this run. Decide them or stop the run first."
-                        .to_owned(),
-                ));
-            }
-            *count += 1;
-        }
-        let _waiting = WaitingGuard {
-            gate: self,
-            run: scope.run_id.clone(),
+        // the store's pending list) stays bounded. The guard counts this run's waiting approvals.
+        let Some(_waiting) = self.waiting_slot(&scope.run_id) else {
+            return Ok(Verdict::Deny(
+                "Too many approvals are waiting for this run. Decide them or stop the run first."
+                    .to_owned(),
+            ));
         };
         // The waiter must exist before the row does, or a fast decision is lost.
         let id = new_id();
@@ -510,14 +540,42 @@ impl ApprovalGate {
         actor: &str,
     ) -> Result<Approval> {
         let approval = self.store.decide_approval(id, allow, remember, actor)?;
+        self.keep_feedback(id, allow, feedback);
+        self.wake(&approval.id, approval.state);
+        Ok(approval)
+    }
+
+    /// Records a person's answer to a device request. `Once` allows only this
+    /// request; `Thread` also stores the grant in the same transaction; `Deny`
+    /// keeps the words for the agent. `remember` is never used here, because it
+    /// writes a global policy rule and a device grant is thread-scoped.
+    pub fn decide_device(
+        &self,
+        id: &str,
+        decision: DeviceDecision,
+        reply: Option<String>,
+        actor: &str,
+    ) -> Result<Approval> {
+        let (allow, thread) = match decision {
+            DeviceDecision::Once => (true, false),
+            DeviceDecision::Thread => (true, true),
+            DeviceDecision::Deny => (false, false),
+        };
+        let approval = self
+            .store
+            .decide_device_approval(id, allow, thread, actor)?;
+        self.keep_feedback(id, allow, reply);
+        self.wake(&approval.id, approval.state);
+        Ok(approval)
+    }
+
+    fn keep_feedback(&self, id: &str, allow: bool, feedback: Option<String>) {
         if let Some(words) = feedback.filter(|words| !allow && !words.trim().is_empty()) {
             self.feedback
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(id.to_owned(), words);
         }
-        self.wake(&approval.id, approval.state);
-        Ok(approval)
     }
 
     /// Expires every open approval of a run so a blocked engine hears a denial.
@@ -536,6 +594,24 @@ impl ApprovalGate {
         for approval in approvals {
             self.wake(&approval.id, approval.state);
         }
+    }
+
+    /// Takes one of this run's waiting slots, or `None` past the cap. The guard
+    /// gives it back when the request ends, however it ends.
+    fn waiting_slot(&self, run: &str) -> Option<WaitingGuard<'_>> {
+        let mut waiting = self
+            .waiting_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = waiting.entry(run.to_owned()).or_insert(0);
+        if *count >= MAX_WAITING_APPROVALS {
+            return None;
+        }
+        *count += 1;
+        Some(WaitingGuard {
+            gate: self,
+            run: run.to_owned(),
+        })
     }
 
     fn take_feedback(&self, id: &str) -> Option<String> {
@@ -614,19 +690,23 @@ impl Drop for PendingGuard<'_> {
 }
 
 #[cfg(test)]
+#[path = "approvals_device_tests.rs"]
+mod device_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::{Admission, NewThread};
     use crate::testing::TempDir;
     use orbyn_contracts::{CreatePolicyRule, RunState};
 
-    struct Fixture {
-        store: Arc<Store>,
-        scope: RunScope,
+    pub(super) struct Fixture {
+        pub(super) store: Arc<Store>,
+        pub(super) scope: RunScope,
         _dir: TempDir,
     }
 
-    fn fixture() -> Fixture {
+    pub(super) fn fixture() -> Fixture {
         let dir = TempDir::new();
         let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
         let project = store
@@ -668,6 +748,7 @@ mod tests {
             scope: RunScope {
                 run_id: run.id,
                 thread_id: thread.id,
+                project_id: thread.project_id,
                 engine: "fake".into(),
                 family: "fake".into(),
                 write_scope: None,
@@ -712,7 +793,7 @@ mod tests {
         }
     }
 
-    async fn next_pending(store: &Store, thread: &str) -> Approval {
+    pub(super) async fn next_pending(store: &Store, thread: &str) -> Approval {
         loop {
             if let Some(approval) = store.pending_for_thread(thread).unwrap().pop() {
                 return approval;
@@ -723,7 +804,7 @@ mod tests {
 
     #[test]
     fn modes_widen_only_what_they_name() {
-        use ActionKind::{Browser, Command, Computer, FileChange, Network};
+        use ActionKind::{Browser, Command, Computer, Device, FileChange, Network};
         use PermissionMode::{Auto, AutoEdits, FullAccess, Supervised};
         assert!(!mode_accepts(Supervised, FileChange));
         assert!(mode_accepts(AutoEdits, FileChange));
@@ -731,8 +812,9 @@ mod tests {
         assert!(mode_accepts(Auto, Command));
         assert!(!mode_accepts(Auto, Network));
         assert!(mode_accepts(FullAccess, Network));
-        for kind in [Computer, Browser] {
+        for kind in [Computer, Browser, Device] {
             assert!(!mode_accepts(FullAccess, kind), "{kind:?}");
+            assert!(!mode_accepts(Auto, kind), "{kind:?}");
         }
     }
 

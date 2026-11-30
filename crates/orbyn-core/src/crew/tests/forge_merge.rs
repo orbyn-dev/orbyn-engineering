@@ -881,11 +881,41 @@ fn digests(s: &Setup) -> usize {
         .count()
 }
 
+/// The text of the daily-digest message that reached the lead's thread, if one did.
+fn digest_text(s: &Setup) -> Option<String> {
+    s.w.core
+        .store
+        .events_after(&s.w.lead, 0, 10_000)
+        .unwrap()
+        .iter()
+        .find_map(|event| match &event.event {
+            orbyn_contracts::AgUiEvent::TextMessageContent { delta, .. }
+                if delta.contains("Crew daily digest") =>
+            {
+                Some(delta.clone())
+            }
+            _ => None,
+        })
+}
+
 /// Saves `{time, utc_offset_minutes}` the way the Person route does; `None` resets it to the default.
 fn save_digest(s: &Setup, value: serde_json::Value) {
     let mut values = std::collections::BTreeMap::new();
     values.insert("crew_digest".to_owned(), value);
     s.w.core.set_preferences(None, &values).unwrap();
+}
+
+#[tokio::test]
+async fn the_daily_digest_names_what_merged_what_was_reverted_and_what_waits() {
+    let s = setup().await;
+    digest_merge(&s, NOW);
+    save_digest(&s, json!({ "time": "17:00", "utc_offset_minutes": 0 }));
+    s.w.core.crew_deliver_merge_notices(NOW + 9 * 3600).unwrap();
+    let text = digest_text(&s).expect("the digest was sent");
+    assert!(
+        text.contains("1 merged in the last day; 0 reverted; 1 waiting for review;"),
+        "{text}"
+    );
 }
 
 #[tokio::test]

@@ -45,6 +45,7 @@ impl RunManager {
         let scope = RunScope {
             run_id: run_id.clone(),
             thread_id: thread.id.clone(),
+            project_id: thread.project_id.clone(),
             engine: thread.engine.clone(),
             family: driver
                 .as_ref()
@@ -225,6 +226,7 @@ impl RunManager {
         let scope = RunScope {
             run_id: format!("warm-{}", new_id()),
             thread_id: thread.id.clone(),
+            project_id: thread.project_id.clone(),
             engine: thread.engine.clone(),
             family: driver.family(),
             // The same limit the thread's runs get, while this token is live unadopted.
@@ -283,10 +285,18 @@ impl RunManager {
             self.mcp.revoke(&token);
             return Ok(());
         }
+        // The warm process reads its token from this file, never the environment. The
+        // process's folder lives as long as the process and removes it on drop.
+        if let Err(error) = crate::agents::agent_access::write_token(&spec.run_dir, &token) {
+            self.mcp.revoke(&token);
+            return Err(error);
+        }
+        let warm_dir = spec.run_dir.clone();
         let started = driver.start_warm(spec).await;
         let process = match started {
             Ok(Some(process)) => process,
             other => {
+                let _ = std::fs::remove_dir_all(&warm_dir);
                 self.mcp.revoke(&token);
                 return other.map(|_| ());
             }

@@ -129,7 +129,10 @@ type IssueList = { issues: IssueSummary[]; counts: { open: number; closed: numbe
   "nothing happened" — and the issue is still shown. At most 50 events are kept. The other four trackers report no
   timeline, so the field is left out of their answer (an absent `activity` means no event known, never an empty `[]`).
   It rides on `IssueDetail`: no route and no stored field. These events are tracker text like the rest and never reach an
-  engine ("Issue text is untrusted").
+  engine ("Issue text is untrusted"). The issue page draws every event as one activity row, oldest first: a small dot,
+  the sentence, then the relative time on the right. A close reads `<actor> closed this[ as not planned]`; a reopen
+  reads `<actor> reopened this` and never carries a reason; an event with no actor reads `Someone …`. Absent or empty
+  activity draws no row, and the Facts Closed row still comes from `closed_at`.
 - A link keeps an `IssueRef` snapshot beside the thread (table `issue_links`; the migration takes the next
   free number at merge time), so a chip draws with the tracker offline. A read of the issue refreshes it.
 
@@ -883,8 +886,9 @@ Found in the post-merge review of the create, comment, react, template and bindi
 ## What T3 has that this does not (Planned)
 
 The event timeline's state changes (the closed event and a reopen) are read for GitHub and carried in
-`IssueDetail.activity`; the rest of the timeline, the "involved/mentioned" filters and more than the first 50
-comments are not. Neither is in the beta; each is a later row. Creating, commenting and
+`IssueDetail.activity`; the page draws every carried change as one activity row, oldest first, closes and reopens
+alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
+later row. Creating, commenting and
 reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15 PR1b), templates in R15 PR2 and
 project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3) and GitLab (R15 PR4) and
 Planned for the other three, whose sections say so; the list's order is built for GitHub only, and `candidates` is a

@@ -3,8 +3,7 @@ import type { AgentGrantBy } from "./AgentGrantBy";
 import type { AgentGrantScope } from "./AgentGrantScope";
 
 /**
- * One answer that lets an agent use a device. H27 PR 1 has no producer, so
- * `GET /api/devices/agent-access` always leaves `grant` null.
+ * One answer that lets an agent use a device.
  */
 export type AgentDeviceGrant = { agent: string, device: string, scope: AgentGrantScope, thread: string | null, 
 /**

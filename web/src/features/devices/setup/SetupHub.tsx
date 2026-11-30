@@ -1,13 +1,39 @@
 import { Apple, ArrowLeft, Check, Loader2, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ApiFailure } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
 import { Button, Pill } from "../../../ui/controls";
-import type { Device, Platform, PlatformStatus } from "../contract";
-import { installPercent, plain } from "../model";
-import { devicesPlannedApi, usePlannedApiVersion, type DeviceTool, type InstallProgress } from "../planned";
+import { devicesApi, useApiVersion } from "../api";
+import type { Device, DeviceToolRow, Platform, PlatformStatus } from "../contract";
+import { plain } from "../model";
+import { devicesPlannedApi, usePlannedApiVersion, type DeviceTool } from "../planned";
 import { ToolRow, ToolStepsView } from "./ToolRow";
 
 type Step = 1 | 2 | 3 | "done";
+
+const AGENT_DEVICE_ID = "agent-device";
+/** The pin this build installs. The service sends it once installed; the install note names it before that. */
+const AGENT_DEVICE_VERSION = "0.21.44";
+const AGENT_DEVICE_OWN_FOLDER = "in Orbyn’s own folder";
+const AGENT_DEVICE_MISSING_NOTE = "Installs into Orbyn’s own folder";
+const AGENT_DEVICE_INSTALL_NOTE = `Install downloads agent-device ${AGENT_DEVICE_VERSION} from the npm registry, checks it against a pinned hash, and unpacks it into Orbyn’s own folder. Nothing is run and nothing is added to your PATH.`;
+const PERSON_REQUIRED_MESSAGE = "This action needs the person at the desktop app.";
+
+/** The service's row, as the row component draws it. A failed read keeps the service's own note. */
+const agentTool = (row: DeviceToolRow): DeviceTool => {
+  const version = row.version ?? AGENT_DEVICE_VERSION;
+  return {
+    id: row.id,
+    name: row.name,
+    required: false,
+    state: row.state,
+    version: row.state === "ready" ? version : row.version ?? null,
+    latest: null,
+    note: row.state === "ready"
+      ? `Version ${version} · ${AGENT_DEVICE_OWN_FOLDER}`
+      : row.state === "failed" ? row.note ?? "" : AGENT_DEVICE_MISSING_NOTE,
+  };
+};
 
 const STEPS: { step: 1 | 2 | 3; label: string }[] = [
   { step: 1, label: "Platform" },
@@ -20,10 +46,11 @@ const macHost = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.tes
 const openLabel = (tool: DeviceTool): string => (tool.state === "ready" ? "Hide steps" : "Show steps");
 
 /**
- * The setup hub (H21): Platform, Tools, Agent access, then a short ready summary. Orbyn installs no toolchain:
- * the vendor's steps are shown and Check again re-reads. The one install is agent-device; it and the access toggle
- * come from the Planned client, so in production the hub says that the checks are Planned and Continue stays shut.
- * Auto-opened when the service reports no available platform; reachable later from the device tab menu.
+ * The setup hub (H21): Platform, Tools, Agent access, then a short ready summary. Orbyn installs no toolchain: the
+ * vendor's steps are shown and Check again re-reads. The one install is agent-device: its row and state come from
+ * GET /api/devices/tools and the button sends the one Person-class POST. The rest of the tool rows and the access
+ * toggle stay on the Planned client. Auto-opened when the service reports no available platform; reachable later
+ * from the device tab menu.
  */
 export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlatform, initialInstall = null, host, onOpen, onClose }: {
   platforms: readonly PlatformStatus[];
@@ -31,12 +58,13 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   initialStep?: Step;
   initialPlatform?: Platform;
   /** The preview install frame; production and tests start from nothing. */
-  initialInstall?: InstallProgress | null;
+  initialInstall?: { state: "installing" | "failed"; error?: string } | null;
   /** The preview can draw the Windows frame on a Mac; production reads the host. */
   host?: "mac" | "other";
   onOpen(deviceId: string | null): void;
   onClose(): void;
 }) {
+  const seenApi = useApiVersion();
   const mac = host ? host === "mac" : macHost();
   const [step, setStep] = useState<Step>(initialStep);
   const [platform, setPlatform] = useState<Platform | null>(initialPlatform ?? (mac ? "ios" : "android"));
@@ -45,11 +73,17 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   const [accessPlanned, setAccessPlanned] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState("");
-  const [install, setInstall] = useState<InstallProgress | null>(initialInstall);
-  const [installing, setInstalling] = useState(false);
+  const [installing, setInstalling] = useState(initialInstall?.state === "installing");
+  const [installFailed, setInstallFailed] = useState(initialInstall?.state === "failed");
+  const [installError, setInstallError] = useState(initialInstall?.state === "failed" ? initialInstall.error ?? "" : "");
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(new Set());
+  // One click, one write: the state disables the button, and this ref also stops a second click in the same tick.
+  const writingInstall = useRef(false);
   const seen = usePlannedApiVersion();
   const read = useAsync(`device-setup:${seen}:${platform ?? "none"}`, (signal) => (platform ? devicesPlannedApi().tools(platform, signal) : Promise.resolve(null)));
+  // The service's own tool rows. Only the optional agent-device row is taken from this read; the platform rows and
+  // their vendor steps stay the Planned sample. Check again, and a successful install, re-read it.
+  const live = useAsync(`device-tools:${seenApi}`, (signal) => devicesApi().tools(signal));
   const tools = read.status === "ready" ? read.data : null;
   const loading = read.status === "loading";
   const failed = read.status === "error" ? plain(read.error.message, 200) : "";
@@ -67,23 +101,37 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   const firstPlatform = useRef(platform);
   useEffect(() => {
     if (firstPlatform.current === platform) return;
-    setInstall(null);
+    // A request in flight keeps the one busy state across the switch; the preview has no request, so it can reset.
+    if (!writingInstall.current) setInstalling(false);
+    setInstallFailed(false);
+    setInstallError("");
     setCheckError("");
     setOpenSteps(new Set());
   }, [platform]);
 
-  const listed = tools?.tools ?? [];
+  const plannedTools = tools?.tools ?? [];
+  const wireAgent = live.status === "ready" ? live.data.tools.find((row) => row.id === AGENT_DEVICE_ID) ?? null : null;
+  const agentRow = wireAgent ? agentTool(wireAgent) : plannedTools.find((tool) => tool.id === AGENT_DEVICE_ID) ?? null;
+  // The optional row is always last, on both platforms.
+  const listed = [...plannedTools.filter((tool) => tool.id !== AGENT_DEVICE_ID), ...(agentRow ? [agentRow] : [])];
   const required = listed.filter((tool) => tool.required);
   const requiredReady = required.length > 0 && required.every((tool) => tool.state === "ready");
   const readyCount = listed.filter((tool) => tool.state === "ready").length;
   const optional = listed.some((tool) => !tool.required);
-  const agent = listed.find((tool) => tool.id === "agent-device");
+  const agentState = agentRow?.state ?? null;
   const canContinue = platform !== null && requiredReady && !loading && !planned && !failed;
+
+  useEffect(() => {
+    if (agentState === "missing" || agentState === null) return;
+    setInstallError("");
+    setInstallFailed(false);
+  }, [agentState]);
 
   const checkAgain = async () => {
     if (!platform || checking) return;
     setChecking(true);
     setCheckError("");
+    const reread = live.reloadNow();
     try {
       const answer = await devicesPlannedApi().check(platform);
       if (answer === null) setCheckError("Tool checks are Planned. The service has no such route yet.");
@@ -91,28 +139,38 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     } catch (error) {
       setCheckError(error instanceof Error ? plain(error.message, 200) : "Couldn’t check the tools.");
     } finally {
+      await reread;
       setChecking(false);
     }
   };
 
   const installAgent = async () => {
-    if (!platform || installing) return;
+    if (writingInstall.current) return;
+    writingInstall.current = true;
     setInstalling(true);
-    setInstall({ state: "installing", done: 0, total: 0, line: "Starting…", lines: [] });
+    setInstallError("");
+    setInstallFailed(false);
     try {
-      const answer = await devicesPlannedApi().install(platform, (progress) => setInstall(progress));
-      if (answer === null) setCheckError("Installing agent-device is Planned. The service has no such route yet.");
-      else read.setData(answer);
+      const answer = await devicesApi().installAgentDevice();
+      if (answer.state === "done") {
+        // Read the row back rather than assuming the version directory is now ready.
+        await live.reload();
+      } else {
+        setInstallFailed(true);
+        setInstallError(answer.error ?? "");
+      }
     } catch (error) {
-      setInstall((current) => current?.state === "failed" ? current : {
-        state: "failed",
-        done: 0,
-        total: 0,
-        line: error instanceof Error ? plain(error.message, 160) : "The install failed.",
-        error: error instanceof Error ? plain(error.message, 160) : "The install failed.",
-        lines: [],
-      });
+      if (error instanceof ApiFailure) {
+        const person = error.code === "person_required" || error.code === "desktop_required";
+        const said = error.message.trim();
+        // `failureFrom`'s placeholder means the refusal carried no sentence of its own.
+        const blank = said === "" || said === `The server answered ${error.status}.`;
+        setInstallError(blank ? (person ? PERSON_REQUIRED_MESSAGE : "The install failed.") : said);
+      } else {
+        setInstallError("The install failed.");
+      }
     } finally {
+      writingInstall.current = false;
       setInstalling(false);
     }
   };
@@ -210,24 +268,38 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           ) : null}
           {failed ? <p className="field-error" role="alert">{failed}</p> : null}
           {checkError ? <p className="field-error" role="alert">{checkError}</p> : null}
-          {tools ? (
+          {listed.length > 0 ? (
             <>
               <ul className="dev-tool-list" aria-label="Tools">
-                {listed.map((tool) => (
-                  <ToolRow key={tool.id} tool={install?.state === "installing" && tool.id === "agent-device" ? { ...tool, state: "checking", version: install.done ? `${install.done} of ${install.total} KB` : tool.version } : tool}>
-                    {tool.state !== "ready" && tool.steps ? (
-                      <Button small tone="quiet" onClick={() => setOpenSteps((held) => { const next = new Set(held); if (next.has(tool.id)) next.delete(tool.id); else next.add(tool.id); return next; })}>{openSteps.has(tool.id) ? "Hide steps" : openLabel(tool)}</Button>
-                    ) : null}
-                    {tool.id === "agent-device" && tool.state !== "ready" && install?.state !== "installing" ? (
-                      <Button small onClick={() => void installAgent()} disabled={installing}>{install?.state === "failed" ? "Try again" : "Install"}</Button>
-                    ) : null}
-                  </ToolRow>
-                ))}
+                {listed.map((tool) => {
+                  const isAgent = tool.id === AGENT_DEVICE_ID;
+                  const shown = isAgent && installing ? { ...tool, state: "installing" as const } : tool;
+                  const showInstallNote = isAgent && (installing || installFailed || tool.state === "missing");
+                  return (
+                    <ToolRow
+                      key={tool.id}
+                      tool={shown}
+                      under={isAgent && (showInstallNote || installError) ? (
+                        <>
+                          {showInstallNote ? <p className="dev-note">{AGENT_DEVICE_INSTALL_NOTE}</p> : null}
+                          {installError ? <p className="field-error" role="alert">{installError}</p> : null}
+                        </>
+                      ) : undefined}
+                    >
+                      {!isAgent && tool.state !== "ready" && tool.steps ? (
+                        <Button small tone="quiet" onClick={() => setOpenSteps((held) => { const next = new Set(held); if (next.has(tool.id)) next.delete(tool.id); else next.add(tool.id); return next; })}>{openSteps.has(tool.id) ? "Hide steps" : openLabel(tool)}</Button>
+                      ) : null}
+                      {isAgent && tool.state !== "ready" && tool.state !== "failed" ? (
+                        <Button small busy={installing} disabled={installing} onClick={() => void installAgent()}>
+                          {installing ? "Installing…" : installFailed ? "Try again" : "Install"}
+                        </Button>
+                      ) : null}
+                    </ToolRow>
+                  );
+                })}
               </ul>
-              {listed.filter((tool) => openSteps.has(tool.id)).map((tool) => <ToolStepsView key={tool.id} tool={tool} />)}
-              {install ? <InstallPanel progress={install} onCopy={() => void navigator.clipboard?.writeText(install.lines.join("\n"))} /> : null}
-              {agent && agent.state === "missing" ? <p className="dev-note">agent-device is optional: agents cannot use devices until it is installed.</p> : null}
-              <p className="dev-note" role="status">{readyCount} of {listed.length} ready{optional ? " · agent-device is optional" : ""}</p>
+              {listed.filter((tool) => tool.id !== AGENT_DEVICE_ID && openSteps.has(tool.id)).map((tool) => <ToolStepsView key={tool.id} tool={tool} />)}
+              {tools ? <p className="dev-note" role="status">{readyCount} of {listed.length} ready{optional ? " · agent-device is optional" : ""}</p> : null}
             </>
           ) : null}
           <div className="dev-setup-actions">
@@ -294,23 +366,5 @@ function Stepper({ step, onStep }: { step: Step; onStep(next: 1 | 2 | 3): void }
         );
       })}
     </ol>
-  );
-}
-
-function InstallPanel({ progress, onCopy }: { progress: InstallProgress; onCopy(): void }) {
-  const percent = installPercent(progress.done, progress.total);
-  return (
-    <div className="dev-install" data-state={progress.state} role={progress.state === "failed" ? "alert" : "status"}>
-      <div className="dev-install-head">
-        <b>{progress.state === "failed" ? "Could not install agent-device" : progress.state === "done" ? "agent-device installed" : "Installing agent-device"}</b>
-        <span className="dev-note">{progress.total > 0 ? `${percent}%` : ""}</span>
-      </div>
-      {progress.state === "installing" ? <div className="dev-progress" role="progressbar" aria-label="Install progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span style={{ width: `${percent}%` }} /></div> : null}
-      <p className="dev-note">{plain(progress.line, 200)}</p>
-      {progress.lines.length > 0 ? <pre className="dev-install-log" aria-label="Install log">{progress.lines.map((line) => plain(line, 300)).join("\n")}</pre> : null}
-      <div className="dev-install-actions">
-        <Button small tone="quiet" onClick={onCopy}>Copy log</Button>
-      </div>
-    </div>
   );
 }

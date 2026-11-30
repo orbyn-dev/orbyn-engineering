@@ -245,7 +245,7 @@ mod tests {
         let unique: BTreeSet<_> = SYNCED_KEYS.iter().collect();
         assert_eq!(unique.len(), 11);
         let catalog: BTreeSet<_> = crate::settings::preferences::catalog_keys().collect();
-        assert_eq!(catalog.len(), 69);
+        assert_eq!(catalog.len(), 70);
         assert!(SYNCED_KEYS.iter().all(|key| catalog.contains(key)));
         // The four that escalate, and the stamp, are never staged.
         for never in [
@@ -253,6 +253,8 @@ mod tests {
             "default_project_scripts",
             "enable_agent_browser_access",
             "enable_agent_device_access",
+            // A source-control host is switched off on this computer only.
+            "disabled_source_control_hosts",
             "default_theme_set_at",
             // Cost and reach: another device could pick a costlier engine, model or
             // effort, or widen where agents work.

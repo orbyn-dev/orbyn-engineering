@@ -1,10 +1,9 @@
 //! Sends the signals the service already keeps to the collector a person set up in
-//! Settings: warnings and errors as OTLP logs, and the memory and process samples as
-//! OTLP gauges. Endpoints are read once at startup, as the Settings page says. Nothing
-//! is sent, queued or retained for a signal whose URL is empty, and a collector that
-//! is down or refuses a batch costs a bounded queue, never the service's work.
-//! Traces have no producer here: the service records no spans, so that URL is only
-//! checked, not exported to.
+//! Settings: warnings and errors as OTLP logs, the memory and process samples as OTLP
+//! gauges, and the service's own request timings as OTLP spans. Endpoints are read once
+//! at startup, as the Settings page says. Nothing is sent, queued or retained for a
+//! signal whose URL is empty, and a collector that is down or refuses a batch costs a
+//! bounded queue, never the service's work.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -15,6 +14,8 @@ use serde_json::{Value, json};
 
 use crate::app::Core;
 use crate::error::Result;
+use crate::operations::local_trace::Outcome;
+use crate::util::{hex, random_bytes};
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(15);
 const QUEUE_LIMIT: usize = 256;
@@ -55,11 +56,14 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The endpoints that are usable. Anything that is not an absolute http or https URL
-/// is ignored rather than guessed at.
+/// is ignored rather than guessed at. An `http` URL that carries a user name or password
+/// is ignored too: the HTTP client would send it as a Basic Authorization header in clear
+/// text. `https` URLs may keep their user information.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Endpoints {
     pub logs: Option<String>,
     pub metrics: Option<String>,
+    pub traces: Option<String>,
 }
 
 impl Endpoints {
@@ -67,18 +71,22 @@ impl Endpoints {
         let read = |key: &str| {
             let text = value.get(key)?.as_str()?.trim();
             let url = reqwest::Url::parse(text).ok()?;
-            matches!(url.scheme(), "http" | "https")
-                .then(|| url.host_str().is_some().then(|| text.to_owned()))
-                .flatten()
+            let cleartext_login =
+                url.scheme() == "http" && (!url.username().is_empty() || url.password().is_some());
+            (matches!(url.scheme(), "http" | "https")
+                && !cleartext_login
+                && url.host_str().is_some())
+            .then(|| text.to_owned())
         };
         Self {
             logs: read("logs_url"),
             metrics: read("metrics_url"),
+            traces: read("traces_url"),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.logs.is_none() && self.metrics.is_none()
+        self.logs.is_none() && self.metrics.is_none() && self.traces.is_none()
     }
 }
 
@@ -89,10 +97,22 @@ struct LogRecord {
     message: String,
 }
 
+/// One finished local operation timing, still only its route label and numbers.
+struct QueuedSpan {
+    /// Made once when the span is queued, so a resend after a lost response repeats them.
+    trace_id: String,
+    span_id: String,
+    name: String,
+    duration_ms: f64,
+    end_time_unix_nano: String,
+    outcome: Outcome,
+}
+
 pub struct Exporter {
     endpoints: Endpoints,
     client: reqwest::Client,
     logs: Mutex<VecDeque<LogRecord>>,
+    spans: Mutex<VecDeque<QueuedSpan>>,
     last_sample: Mutex<Option<String>>,
 }
 
@@ -124,6 +144,7 @@ impl Exporter {
             endpoints,
             client,
             logs: Mutex::new(VecDeque::new()),
+            spans: Mutex::new(VecDeque::new()),
             last_sample: Mutex::new(None),
         }))
     }
@@ -147,6 +168,41 @@ impl Exporter {
             level,
             target: target.to_owned(),
             message: message.to_owned(),
+        });
+    }
+
+    /// Keeps one finished operation timing for the next batch. The oldest is dropped at
+    /// the limit. Nothing is allocated when no traces URL is set or the timing is unusable.
+    pub fn offer_span(
+        &self,
+        name: &str,
+        duration_ms: f64,
+        end_time_unix_nano: &str,
+        outcome: Outcome,
+    ) {
+        if self.endpoints.traces.is_none()
+            || !duration_ms.is_finite()
+            || duration_ms < 0.0
+            || !end_time_unix_nano
+                .parse::<i128>()
+                .is_ok_and(|nanos| nanos >= 0)
+        {
+            return;
+        }
+        let (Ok(trace_id), Ok(span_id)) = (random_bytes::<16>(), random_bytes::<8>()) else {
+            return;
+        };
+        let mut queue = lock(&self.spans);
+        if queue.len() == QUEUE_LIMIT {
+            queue.pop_front();
+        }
+        queue.push_back(QueuedSpan {
+            trace_id: hex(&trace_id),
+            span_id: hex(&span_id),
+            name: name.to_owned(),
+            duration_ms,
+            end_time_unix_nano: end_time_unix_nano.to_owned(),
+            outcome,
         });
     }
 
@@ -180,6 +236,34 @@ impl Exporter {
                   "gauge": { "dataPoints": point(sample.processes as u64) } },
             ] }],
         }] })
+    }
+
+    /// One root trace per span, with the ids made at queue time and no attributes beyond the resource's.
+    fn spans_body(spans: &[QueuedSpan]) -> Option<Value> {
+        let mut rows = Vec::with_capacity(spans.len());
+        for span in spans {
+            let end: i128 = span.end_time_unix_nano.parse().ok()?;
+            let duration_nanos = (span.duration_ms * 1_000_000.0).round() as i128;
+            let start = end.saturating_sub(duration_nanos).max(0);
+            let mut row = json!({
+                "traceId": span.trace_id,
+                "spanId": span.span_id,
+                "name": span.name,
+                "kind": 2,
+                "startTimeUnixNano": start.to_string(),
+                "endTimeUnixNano": end.to_string(),
+            });
+            match span.outcome {
+                Outcome::Succeeded => row["status"] = json!({ "code": 1 }),
+                Outcome::Failed => row["status"] = json!({ "code": 2 }),
+                Outcome::Interrupted => {}
+            }
+            rows.push(row);
+        }
+        Some(json!({ "resourceSpans": [{
+            "resource": resource(),
+            "scopeSpans": [{ "scope": { "name": "orbynd" }, "spans": rows }],
+        }] }))
     }
 
     async fn post(&self, url: &str, body: &Value) -> bool {
@@ -236,6 +320,28 @@ impl Exporter {
                 }
             }
         }
+        if let Some(url) = &self.endpoints.traces {
+            let batch: Vec<QueuedSpan> = lock(&self.spans).drain(..).collect();
+            if !batch.is_empty() {
+                let sent = match Self::spans_body(&batch) {
+                    Some(body) => {
+                        let accepted = self.post(url, &body).await;
+                        note_attempt("traces", accepted, batch.len());
+                        accepted
+                    }
+                    None => false,
+                };
+                if !sent {
+                    let mut queue = lock(&self.spans);
+                    for span in batch.into_iter().rev() {
+                        if queue.len() == QUEUE_LIMIT {
+                            break;
+                        }
+                        queue.push_front(span);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -244,6 +350,14 @@ pub fn offer_log(at: &str, level: &str, target: &str, message: &str) {
     let active = lock(&ACTIVE).clone();
     if let Some(exporter) = active {
         exporter.offer(at, level, target, message);
+    }
+}
+
+/// Sends one finished operation timing to the running exporter, if any.
+pub fn offer_span(name: &str, duration_ms: f64, end_time_unix_nano: &str, outcome: Outcome) {
+    let active = lock(&ACTIVE).clone();
+    if let Some(exporter) = active {
+        exporter.offer_span(name, duration_ms, end_time_unix_nano, outcome);
     }
 }
 

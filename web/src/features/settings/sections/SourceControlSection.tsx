@@ -1,4 +1,4 @@
-import { Check, CloudOff, RefreshCw } from "lucide-react";
+import { CloudOff, RefreshCw } from "lucide-react";
 import { settingsLabel } from "../settingsSearch";
 import { useRef } from "react";
 import { useConnection } from "../../../product/state/connection";
@@ -9,10 +9,13 @@ import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { IssueTrackersSettings } from "../../issues";
 import { SourceControlWriting } from "./SourceControlWriting";
+import { HostRow } from "./HostRow";
+import { useHostSwitch } from "./useHostSwitch";
 
 export function SourceControlSection() {
   const forges = useAsync("forges", (signal) => listForges(signal));
   const offline = useConnection((state) => state.offline);
+  const hosts = useHostSwitch(forges.reload);
   const scannedAt = useRef<number | null>(null);
   if (forges.status === "ready" && !offline) scannedAt.current = Date.now();
   return (
@@ -27,6 +30,7 @@ export function SourceControlSection() {
         <b>Hosts</b>
         <Button small disabled={offline} icon={<RefreshCw size={13} aria-hidden />} onClick={forges.reload}>Rescan</Button>
       </div>
+      {hosts.failed ? <p className="banner" role="alert">Couldn’t change that host. {hosts.failed}</p> : null}
       {offline ? <p className="banner" role="status"><CloudOff size={14} aria-hidden />You’re offline. Showing the last scan{scannedAt.current ? ` from ${new Date(scannedAt.current).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}. Rescan and sign-in are unavailable.</p> : null}
       {forges.status === "loading" ? (
         <><span className="sr-only" role="status">Rescanning your remotes…</span><Loading label="Checking source control" rows={3} /></>
@@ -38,15 +42,15 @@ export function SourceControlSection() {
       ) : (
         <div className="set-tbl" role="table" aria-label="Hosts">
           {forges.data.map((forge) => (
-            <div key={forge.id} role="row" className="set-tr" style={{ gridTemplateColumns: "28px minmax(0, 1fr) 150px" }}>
-              <span role="cell"><span className="set-mark">{forge.name.charAt(0).toUpperCase()}</span></span>
-              <span role="cell"><span className="name">{forge.name}</span>{forge.problem ?? forge.accounts.join(", ") ? <><br /><span className="sub">{forge.problem ?? forge.accounts.join(", ")}</span></> : null}</span>
-              <span role="cell">
-                {forge.problem && !forge.signed_in ? <span className="set-pill warn">Can’t reach {forge.name}</span>
-                  : forge.signed_in ? <span className="set-pill"><Check size={13} aria-hidden />Signed in</span>
-                  : <span className="set-pill">{forge.installed ? "Not signed in" : "Not installed"}</span>}
-              </span>
-            </div>
+            <HostRow
+              key={forge.id}
+              forge={forge}
+              off={hosts.off.includes(forge.id) || forge.enabled === false}
+              busy={hosts.busy === forge.id}
+              offline={offline}
+              onTurn={(on) => void hosts.turn(forge.id, on)}
+              onRescan={forges.reload}
+            />
           ))}
         </div>
       )}
