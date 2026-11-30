@@ -1,7 +1,7 @@
 # Devices contract
 
 What the web Device panel needs from the service: a list of Android AVDs and iOS simulators, and typed controls for them (toolbar
-actions, fold, unfold, hinge). **Built, not run against real tools**: the web side is built against a mock and the service side (list, detail and typed actions; not the live stream, tools drawer or agent access) is built (see "As built"). Eng 4 owns the service side. A name here changes only if the service
+actions, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` behind the live screen; not pointer/typing, the tools drawer or agent access) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
 PR says so. Rows: H20-H25 and H31 in [parity](parity.md) (H22 is the tabs and float, H24 and H25 the fold and hinge controls, H31 tool versions).
 
 Source: T3 Code at `9168ca73d` (MIT), ideas and field names only, no code copied. T3's contract is `packages/contracts/src/device.ts`
@@ -218,17 +218,23 @@ the live screen and its input, and the agent that may be driving a device. This 
 `web/src/features/devices/planned.ts` declares them as clearly marked typed clients. `DevicesPlannedApi` holds status, tools, check,
 install, setAccess, restart and versions. Its phase-2 surface is additive at the end of the file: `DevicesLivePlannedApi` holds
 `stream` (PNG frames and the agent's cursor), `pointer` (tap, swipe and scroll in normalized screen coordinates), `typeText` (text,
-with `\n` for Return) and `agentState` (read, `take_over`, `hand_back`). **There is no production implementation**: every method
-answers `null` and sends nothing, so the UI draws the frame's Planned or unavailable state. The dev-only mock
-(`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. No service route exists for any of them, and
-Eng 4 has not built them. `frozen` and `crashed` are likewise target states of the frames; the service contract has `booted` and
-`shutdown` only.
+with `\n` for Return) and `agentState` (read, `take_over`, `hand_back`).
+
+`stream` now has a production implementation, `web/src/features/devices/liveStream.ts`. When the detail's `actions` list `frame` it
+polls `POST /api/devices/{id}/actions` with `{"type":"frame"}`: one capture per call, one request in flight, the next poll 400 ms after
+the previous answer (about 1 to 2 frames a second at most). A `device_busy` answer waits 1 s and retries without counting a failure;
+other failures back off 1 s, 2 s, 4 s and 8 s and give up after five in a row; a hidden window does no frame work until it is visible
+again. A detail without `frame` answers `null`, so the live screen stays Planned. **Not verified against a real adb or simulator**;
+iOS has not run on a real simulator. `pointer`, `typeText` and `agentState` remain Planned: every call answers `null` and sends
+nothing, because no service route exists for them. The dev-only mock (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for
+tests and the preview, including the frames, pointer, typing and agent state. `frozen` and `crashed` are likewise target states of the
+frames; the service contract has `booted` and `shutdown` only.
 
 ## As built
 
-**Web (Beta, hidden until the service reports devices; built against the mock and not run against a real service).**
+**Web (Beta, hidden until the service reports devices; built against the mock and the service contract, not run against a real service).**
 `web/src/features/devices` holds the typed client interface (`contract.ts`), the real HTTP client (`api.ts`), the planned client
-(`planned.ts`), the panel (`DevicesPanel.tsx`), the per-device view (`DeviceView.tsx`), tabs (`DeviceTabs.tsx`), the float
+(`planned.ts`), the production live screen (`liveStream.ts`), the panel (`DevicesPanel.tsx`), the per-device view (`DeviceView.tsx`), tabs (`DeviceTabs.tsx`), the float
 (`FloatingDevice.tsx`), the setup pages (`setup/`) and the dev-only live frames (`DevicesLivePreview.tsx`). The mock is
 `web/mock/devices.ts` (`createDevicesMock`, `createDevicesPlannedMock`); the dev-only route `#/preview/devices?frame=<id>`
 installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the route, the mock or the Planned preview screens.
@@ -246,8 +252,8 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   says "Could not read what this device can do." for any code. A `404 device_not_found` from that read or a write removes the device,
   clears its tab, shows the service's sentence and reads the list again. Running, Not responding, Stopped and Shut down get the bar
   and stage the frames draw; any other state word, including `booting`, is shown as Unknown and gets no Starting stage. The frozen
-  and crashed overlays call the Planned restart method (no production implementation). The live screen, Record, Type text and Device
-  tools stay Planned pills until the live client answers; Record and Device tools always do.
+  and crashed overlays call the Planned restart method (no production implementation). Record, Type text and Device tools stay Planned
+  pills; the Live screen pill leaves only once its stream answers `true` for a detail that lists `frame`.
 - **Per-device tabs and float (device-tabs, device-tab-rename, device-float, device-float-docked-hint).** Each open device is a tab
   inside the Devices tab; closing a tab never shuts the device down. `+` lists the other devices from the service and opens one. A tab
   menu holds Float over chat, Rename, Device tools (Planned), Setup and tools…, Agent access… (Planned) and Shut down. Double click or
@@ -273,15 +279,24 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   to 179 with a Set angle button, and the presets Closed, Half open and Open (`hinge_preset`, never a raw number). The panel shows the
   posture and angle the service answered (`Open · 180°`), whatever the request was, and never assumes `half_opened` at 130. The
   fold frames (`device-fold-*`) stay for phase 3.
-- **Live screen and input (device-input-touch, -text, -android, device-agent-driving, -tools, -paused; H22, H23, H27; Planned).**
-  `DeviceView` asks `devicesLivePlannedApi()` for a stream when a device is booted. In production that client answers `null` and sends
-  nothing, so the stage keeps "No screenshot yet. The live screen is Planned." while Screenshot, Rotate, the Android buttons, Power off
-  and the fold controls keep working. The dev mock answers with PNG frames: the stage draws the frame, a tap/swipe/scroll sends
-  normalized pointer coordinates, `Type text` opens a field under the device (Send, or Return sends `\n`), and a driving agent shows its
-  cursor and a chip with Take over; touching the screen or taking over pauses it and Hand back returns control. The rail is dimmed while
-  an agent drives. `initialTyping`/`initialText` are the dev preview's only entrance to the typing frame; the app never passes them. The
-  preview frames are `DevicesLivePreview.tsx` behind `#/preview/devices?frame=<id>`: touch, text, Android controls, agent driving, the
-  agent's four thread tools and paused. Record, the tools drawer and agent permission stay Planned.
+- **Live screen and input (device-input-touch, -text, -android, device-agent-driving, -tools, -paused; H22, H23, H27; live screen built, input and agent Planned).**
+  `DeviceView` asks `devicesLivePlannedApi()` for a stream when a device is booted. Production returns `liveStream.ts`: when the
+  detail's `actions` list `frame` it polls the built `frame` action (one request in flight, the next 400 ms after the previous answer,
+  about 1 to 2 frames a second at most) and draws each PNG in the stage. A booted device whose detail lists `frame` but has no first
+  frame yet says "Starting the live screen…"; a stream that gives up after five failures (or a terminal `device_not_booted`,
+  `device_not_found`, `person_required`/`desktop_required`) says "The live screen stopped. Try again." and offers Try again, which
+  restarts it. A `device_busy` answer waits 1 s; the poll pauses while the view's own write is in flight and while the window is
+  hidden, and an abort drops a late frame. The Live screen Planned pill leaves the list only once the stream answers `true`, so a
+  device whose detail does not list `frame` keeps "No screenshot yet. The live screen is Planned." while Screenshot, Rotate, the
+  Android buttons, Power off and the fold controls keep working. **The live screen has not run against a real adb; iOS has not run on
+  a real simulator.** Pointer, typing and the driving agent stay Planned: the production client answers `null` and sends nothing, so
+  their existing Planned sentence holds, and the dev mock still supplies those frames. The dev mock answers with PNG frames: the stage
+  draws the frame, a tap/swipe/scroll sends normalized pointer coordinates, `Type text` opens a field under the device (Send, or
+  Return sends `\n`), and a driving agent shows its cursor and a chip with Take over; touching the screen or taking over pauses it and
+  Hand back returns control. The rail is dimmed while an agent drives. `initialTyping`/`initialText` are the dev preview's only
+  entrance to the typing frame; the app never passes them. The preview frames are `DevicesLivePreview.tsx` behind
+  `#/preview/devices?frame=<id>`: touch, text, Android controls, agent driving, the agent's four thread tools and paused. Record, the
+  tools drawer and agent permission stay Planned.
 - **One click, one write.** A ref guards every write, the controls are disabled while one runs, and a failure shows the app's own
   sentence plus the service's message, capped, with Try again. `404 device_not_found` drops the device, clears its tab, shows the
   service's sentence and reads the list again. All writes go through the Person route
@@ -307,12 +322,14 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   the same typed state. The production Planned client answers `null`, so access always resolves off and the permission flow cannot
   happen until the agent-device CLI exists (H42). The frames are preview-only; the setup hub keeps its access step.
 
-**Planned.** The service side of the live screen stream, pointer and typing (phase 2), the Devices settings frames, and the service side
-of tool install, version check, agent access, restart and the H26 tools route. The live screen now polls the built `frame` action
-(`{"type":"frame"}` on `POST /api/devices/{id}/actions`): one list plus one capture per poll, no read-back, so the still-frame half is
-built and only the stream stays Planned. The web draws the remaining live frames, the tools drawer and the
-agent permission frames only against the Planned client and its dev mock; production shows their Planned state. These services are not
-started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real device.
+**Planned.** The service side of pointer and typing (phase 2), agent driving and its permission (H27), the Devices settings frames, and
+the service side of tool install, version check, agent access, restart and the H26 tools route. The live screen itself is built: when
+the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
+one capture per poll and no read-back, about 1 to 2 frames a second, with a hidden window paused. **It has not run against a real `adb`,
+`xcrun` or simulator.** Pointer, typing and agent state still answer `null` in production. The web draws the remaining live frames, the
+tools drawer and the agent permission frames only against the Planned client and its dev mock; production shows their Planned state.
+These services are not started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real
+device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
 For the Planned H26/H27 client there is no route at all: its state shape, the 12 text-size steps (Default is step 3), the short place list,
