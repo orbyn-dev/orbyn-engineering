@@ -31,6 +31,16 @@ impl BrowserHost for Fake {
     }
 }
 
+struct Failing(HostFailure);
+
+#[async_trait]
+impl BrowserHost for Failing {
+    async fn page(&self, request: PageRequest) -> Result<PageReport, HostFailure> {
+        assert_eq!(request.viewport, (1280, 800));
+        Err(self.0.clone())
+    }
+}
+
 fn png(width: u32, height: u32, paint: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
     let image = RgbaImage::from_fn(width, height, |x, y| Rgba(paint(x, y)));
     let mut out = std::io::Cursor::new(Vec::new());
@@ -61,6 +71,14 @@ async fn run(
     captured: Vec<u8>,
     tolerance: Option<u32>,
 ) -> (Ran, TempDir) {
+    run_with_host(baseline, Arc::new(Fake(captured)), tolerance).await
+}
+
+async fn run_with_host(
+    baseline: Option<Vec<u8>>,
+    host: Arc<dyn BrowserHost>,
+    tolerance: Option<u32>,
+) -> (Ran, TempDir) {
     let tree = TempDir::new();
     if let Some(bytes) = baseline {
         std::fs::write(tree.path().join("base.png"), bytes).unwrap();
@@ -80,7 +98,7 @@ async fn run(
     };
     let evidence = TempDir::new();
     let page = PageHost {
-        host: Arc::new(Fake(captured)),
+        host,
         evidence: evidence.path().join("task"),
     };
     let ran = run_check_with(&check, &site, Some(&page)).await;
@@ -143,6 +161,27 @@ async fn zero_tolerance_tightens_and_another_size_fails() {
 async fn a_missing_baseline_is_an_error_and_is_never_created() {
     let (ran, _) = run(None, png(10, 10, |_, _| WHITE), None).await;
     assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
+}
+
+#[tokio::test]
+async fn a_host_failure_reads_the_same_and_keeps_the_detail_in_the_log() {
+    let base = png(10, 10, |_, _| WHITE);
+    let (ran, _) = run_with_host(
+        Some(base),
+        Arc::new(Failing(HostFailure("the webview process exited".into()))),
+        None,
+    )
+    .await;
+    assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
+    assert_eq!(
+        ran.reason.as_deref(),
+        Some("The browser could not load the page.")
+    );
+    assert!(
+        ran.log.contains("the webview process exited"),
+        "{}",
+        ran.log
+    );
 }
 
 #[test]
