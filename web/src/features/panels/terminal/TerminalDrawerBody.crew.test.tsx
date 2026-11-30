@@ -55,12 +55,13 @@ afterEach(() => {
   useWorkspace.setState({ projects: { data: null, error: null, loading: false }, threads: {}, threadIds: {} });
 });
 
-it("reads the crews once for the drawer and says Ask Crew to fix when the project's lead is listed", async () => {
+it("reads the crews once for the terminal's block list and says Ask Crew to fix when the project's lead is listed", async () => {
   serve("crew", true);
   render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
   expect(await screen.findByRole("button", { name: "Ask Crew to fix" })).toBeVisible();
   await waitFor(() => expect(crewReads()).toHaveLength(1));
   expect(crewReads()).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Ask Crew to fix" })).toBeVisible();
 });
 
 it("says Start a crew with this brief when the crews read has no lead for the project", async () => {

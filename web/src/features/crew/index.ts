@@ -9,7 +9,7 @@ export { CrewNavRow } from "./flow/live/CrewNavRow";
 export { useCrewFlag } from "./flow/live/useCrewFlag";
 export { StartCrewDialog } from "./brief/StartCrewDialog";
 export { useCrewBrief, type CrewBrief } from "./brief/useCrewBrief";
-export { failingTestOf, lineCountOf } from "./brief/model";
+export { lineCountOf } from "./brief/model";
 export { startCrewFromBrief } from "./writes/api";
 export { RunTab } from "./runpage/RunPage";
 export { runLinkClient, setRunLinkClient, type RunLink, type RunLinkClient } from "./runpage/link";

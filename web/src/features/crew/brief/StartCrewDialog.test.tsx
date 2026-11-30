@@ -13,7 +13,7 @@ import type { CrewBriefBlock, CrewBriefProject } from "./model";
 
 const project: CrewBriefProject = { id: "p-app", name: "Orbyn" };
 const block = (over: Partial<CrewBriefBlock> = {}): CrewBriefBlock => ({
-  command: "npm test", exitCode: 1, thread: "th", terminal: "main", block: "b1", lineCount: 3, failingTest: null, ...over,
+  command: "npm test", exitCode: 1, thread: "th", terminal: "main", block: "b1", lineCount: 3, ...over,
 });
 const goal = "Fix npm test, which exited 1";
 const brief = "npm test exited with code 1 in Orbyn. Find the cause, fix it, and show that the command passes.";
@@ -62,10 +62,8 @@ describe("the Start a crew dialog", () => {
     expect(screen.getByRole("button", { name: "Start crew" })).toBeEnabled();
   });
 
-  it("uses the block's failing test name in the goal, and leaves the line count off when it is unknown", () => {
-    mount({ failingTest: "auth redirect > returns to the page after sign-in", lineCount: null });
-    expect(screen.getByLabelText("Goal")).toHaveValue("Fix auth redirect > returns to the page after sign-in, which exited 1");
-    expect(screen.getByLabelText("Brief")).toHaveValue(brief);
+  it("leaves the line count off when it is unknown", () => {
+    mount({ lineCount: null });
     expect(screen.getByText("Terminal output · npm test · exit 1")).toBeVisible();
   });
 

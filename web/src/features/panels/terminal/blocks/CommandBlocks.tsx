@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CrewBrief } from "../../../crew";
+import { useCrewBrief } from "../../../crew";
 import { Button } from "../../../../ui/controls";
 import { useNow } from "../../../../lib/useNow";
 import { blocksApi, type BlockTerminal, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
@@ -22,8 +22,6 @@ export interface CommandBlocksProps {
   interrupt?: (() => void) | undefined;
   /** Bumped after the drawer cleared this terminal's blocks: the list is read again from the start, so what was dropped is gone. */
   cleared?: number;
-  /** The project's crew brief action, read once by the drawer; absent hides the action. */
-  crew?: CrewBrief | null;
 }
 
 /**
@@ -36,8 +34,10 @@ export function CommandBlocks(props: CommandBlocksProps) {
 
 type Load = { status: "loading" } | { status: "error" } | { status: "ready" };
 
-function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt, cleared, crew }: CommandBlocksProps & { api: CommandBlocksApi }) {
+function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt, cleared }: CommandBlocksProps & { api: CommandBlocksApi }) {
   const terminal: BlockTerminal = useRefStable(threadId, terminalId);
+  // One crews read for this terminal's block list, however many blocks it draws.
+  const crew = useCrewBrief(threadId);
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [newest, setNewest] = useState<CommandBlock[]>([]);
   const [earlier, setEarlier] = useState<CommandBlock[]>([]);

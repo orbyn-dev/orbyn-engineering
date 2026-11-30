@@ -31,8 +31,6 @@ export interface CrewBriefBlock {
   block: string;
   /** How many output lines the block holds, or null while the web has not read them. */
   lineCount: number | null;
-  /** A failing test's name the block's own data carries, when it has one. */
-  failingTest?: string | null;
 }
 
 /** Everything one start needs; `profile` is sent only when the person chose one. */
@@ -58,9 +56,9 @@ export function cutAtWord(text: string, max: number): string {
   return (space > 0 ? cut.slice(0, space) : cut).trimEnd();
 }
 
-/** The goal: `Fix <subject>, which exited <code>`, a failing test's name before the command when the block has one. */
-export function goalFor(block: Pick<CrewBriefBlock, "command" | "exitCode" | "failingTest">): string {
-  const subject = oneLine(block.failingTest?.trim() || block.command);
+/** The goal: `Fix <command>, which exited <code>`. */
+export function goalFor(block: Pick<CrewBriefBlock, "command" | "exitCode">): string {
+  const subject = oneLine(block.command);
   const head = "Fix ";
   const tail = `, which exited ${block.exitCode}`;
   const room = GOAL_MAX - head.length - tail.length;
@@ -83,17 +81,6 @@ export function evidenceLine(block: Pick<CrewBriefBlock, "command" | "exitCode" 
 export function lineCountOf(text: string): number {
   if (text === "") return 0;
   return text.replace(/\n$/, "").split("\n").length;
-}
-
-/** A failing test's name the block's own data carries, when this service sends one. */
-export function failingTestOf(block: unknown): string | null {
-  if (typeof block !== "object" || block === null) return null;
-  const data = block as Record<string, unknown>;
-  for (const key of ["failing_test", "failingTest", "failing_test_name", "failed_test", "failed_test_name", "test_name", "testName", "test"]) {
-    const value = data[key];
-    if (typeof value === "string" && value.trim() !== "") return value;
-  }
-  return null;
 }
 
 export interface StartFailure {

@@ -1,7 +1,7 @@
-// Whether the block's project already has a crew, read once for the terminal drawer rather than once for each block. The
+// Whether the block's project already has a crew, read once for a terminal's block list rather than once for each block. The
 // crews read is the Flow inventory: its rows are lead threads, and the workspace's threads and thread list say which
-// project each lead belongs to. A service that puts a project on the row itself is read too. While the read is loading
-// or has failed the words are the safe ones ("Ask Crew to fix"), the same as a project that has a crew.
+// project each lead belongs to. While the read is loading or has failed the words are the safe ones ("Ask Crew to fix"),
+// the same as a project that has a crew.
 import { useEffect, useState } from "react";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
@@ -20,35 +20,20 @@ export interface CrewBrief {
   hasCrew: boolean;
 }
 
-const textOf = (row: FlowCrewRow, key: string): string | null => {
-  const value = (row as unknown as Record<string, unknown>)[key];
-  return typeof value === "string" && value !== "" ? value : null;
-};
-
-/** Whether one crews row names this project: by a project field, by a lead-thread id, or by the workspace's thread list. */
+/** Whether one crews row belongs to this project: its lead thread does, or its id is in the project's thread list. */
 export function crewBelongsToProject(
   row: FlowCrewRow,
   project: CrewBriefProject,
   threads: Record<string, { project_id: string }>,
-  threadIds: readonly string[] | undefined,
+  threadIds: readonly string[] | null | undefined,
 ): boolean {
-  for (const key of ["project", "project_id", "projectId", "project_name", "projectName"]) {
-    const named = textOf(row, key);
-    if (named !== null && (named === project.id || named === project.name)) return true;
-    const value = (row as unknown as Record<string, unknown>)[key];
-    if (typeof value === "object" && value !== null) {
-      const nested = value as Record<string, unknown>;
-      if (nested.id === project.id || nested.name === project.name) return true;
-    }
-  }
-  if (row.id === project.id || row.id === project.name) return true;
   if (threads[row.id]?.project_id === project.id) return true;
   return threadIds?.includes(row.id) === true;
 }
 
 /**
- * The drawer's crew brief action. It asks for the crews once when Crew Preview is on, however many blocks the drawer
- * holds, and answers `Ask Crew to fix` until that read settles.
+ * A terminal's crew brief action. It asks for the crews once when Crew Preview is on, however many blocks the terminal's
+ * block list holds, and answers `Ask Crew to fix` until that read settles.
  */
 export function useCrewBrief(threadId: string): CrewBrief | null {
   const on = useCrewFlag();

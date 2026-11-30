@@ -96,7 +96,6 @@ export function StartCrewDialog({ project, block, onClose }: {
       title="Start a crew"
       onClose={onClose}
       busy={busy}
-      className="start-crew"
       footer={
         <>
           <Button onClick={onClose} disabled={busy}>Cancel</Button>

@@ -283,10 +283,8 @@ export function flowMock(scenario: string, method: string, path: string, query: 
   if (path === "/api/crew/flow/crews") {
     if (scenario === "crew-empty") return { status: 200, body: { crews: [], total: 0, next_offset: null } satisfies FlowCrewList };
     const crews = [
-      // The sample crews work in the first project. The service's row is a lead thread id, so the app also resolves one through
-      // the workspace; the read below carries the project for tests that do not seed the workspace.
-      { id: MOCK_CREW, project: "p-app", label: MOCK_CREW.slice(0, 12), tasks: all.length, finished: all.filter((one) => one.row.state === "passed").length, updated_at: "2026-11-07T14:02:30Z" },
-      ...(scenario === "crew" ? [{ id: MOCK_CREW_TWO, project: "p-site", label: MOCK_CREW_TWO.slice(0, 12), tasks: 1, finished: 0, updated_at: "2026-11-06T09:00:00Z" }] : []),
+      { id: MOCK_CREW, label: MOCK_CREW.slice(0, 12), tasks: all.length, finished: all.filter((one) => one.row.state === "passed").length, updated_at: "2026-11-07T14:02:30Z" },
+      ...(scenario === "crew" ? [{ id: MOCK_CREW_TWO, label: MOCK_CREW_TWO.slice(0, 12), tasks: 1, finished: 0, updated_at: "2026-11-06T09:00:00Z" }] : []),
     ];
     return { status: 200, body: { crews, total: crews.length, next_offset: null } satisfies FlowCrewList };
   }

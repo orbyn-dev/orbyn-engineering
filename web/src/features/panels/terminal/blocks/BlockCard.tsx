@@ -1,7 +1,7 @@
 import { ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, RotateCw, Copy, Search, SlidersHorizontal, Square, SquareArrowOutUpRight, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useUi } from "../../../../product/state/ui";
-import { StartCrewDialog, failingTestOf, lineCountOf, useCrewFlag, type CrewBrief } from "../../../crew";
+import { StartCrewDialog, lineCountOf, useCrewFlag, type CrewBrief } from "../../../crew";
 import { addTerminalChip } from "../terminalChip";
 import { Button, IconButton } from "../../../../ui/controls";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
@@ -347,7 +347,6 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
             terminal: terminal.terminalId,
             block: block.id,
             lineCount: reading.status === "ready" ? reading.output.total_lines ?? lineCountOf(reading.output.text) : null,
-            failingTest: failingTestOf(block),
           }}
           onClose={() => setCrewOpen(false)}
         />

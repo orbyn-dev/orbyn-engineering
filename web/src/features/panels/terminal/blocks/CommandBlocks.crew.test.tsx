@@ -1,10 +1,13 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Project, Thread } from "../../../../api/types";
 import { installMockFetch } from "../../../../test-support";
 import { useConnection } from "../../../../product/state/connection";
 import { useUi } from "../../../../product/state/ui";
-import type { CrewBrief } from "../../../crew";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { MOCK_CREW } from "../../../../../mock/flow";
+import { wire } from "../../../../wire.test-support";
 import { setBlocksApi, type BlockList, type BlockOutputPage, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
 import { CommandBlocks } from "./CommandBlocks";
 
@@ -35,38 +38,53 @@ function install(blocks: CommandBlock[], outputs: Record<string, BlockOutputPage
 }
 
 const props = { threadId: "th", terminalId: "main" };
-const project = { id: "p-app", name: "Orbyn" };
-const crew = (hasCrew: boolean): CrewBrief => ({ project, hasCrew });
-const mount = (crewBrief: CrewBrief, extra: Partial<Parameters<typeof CommandBlocks>[0]> = {}) =>
-  render(<CommandBlocks {...props} crew={crewBrief} {...extra} />);
+const project = { id: "p-app", name: "Orbyn" } as Project;
+const thread = { id: "th", project_id: "p-app" } as Thread;
+const lead = { id: MOCK_CREW, project_id: "p-app" } as Thread;
+const mount = (extra: Partial<Parameters<typeof CommandBlocks>[0]> = {}) => render(<CommandBlocks {...props} {...extra} />);
 const group = (command: string) => screen.getByRole("group", { name: `Command ${command}` });
+const crewReads = () => wire().filter((call) => call.method === "GET" && call.path.startsWith("/api/crew/flow/crews"));
+
+/** The workspace the hook reads: the thread's project, and the project's lead when it has one. */
+function serveWorkspace(withLead: boolean) {
+  useWorkspace.setState({
+    projects: { data: [project], error: null, loading: false },
+    threads: { th: thread, ...(withLead ? { [MOCK_CREW]: lead } : {}) },
+    threadIds: { "p-app": { data: withLead ? ["th", MOCK_CREW] : ["th"], error: null, loading: false } },
+  } as never);
+}
 
 beforeEach(() => {
-  installMockFetch();
+  installMockFetch().reset("crew");
   useUi.setState({ toasts: [] });
   useConnection.setState({ crewPreview: true, offline: false, serviceDown: false });
+  serveWorkspace(true);
 });
 afterEach(() => {
   setBlocksApi(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useConnection.setState({ crewPreview: false });
+  useWorkspace.setState({ projects: { data: null, error: null, loading: false }, threads: {}, threadIds: {} });
 });
 
 describe("the crew action on a failed block", () => {
   it("reads Ask Crew to fix when the project already has a crew", async () => {
     install([block()], { b1: page("one\ntwo") });
-    mount(crew(true));
+    mount();
     await screen.findByRole("group", { name: "Command npm test" });
+    await waitFor(() => expect(crewReads()).toHaveLength(1));
     expect(within(group("npm test")).getByRole("button", { name: "Ask Crew to fix" })).toBeVisible();
     expect(within(group("npm test")).getByRole("button", { name: "Send to agent" })).toBeVisible();
   });
 
-  it("reads Start a crew with this brief when the project has no crew yet", async () => {
+  it("reads Start a crew with this brief when no crews row belongs to the project", async () => {
+    serveWorkspace(false);
     install([block()]);
-    mount(crew(false));
+    mount();
     await screen.findByRole("group", { name: "Command npm test" });
-    expect(within(group("npm test")).getByRole("button", { name: "Start a crew with this brief" })).toBeVisible();
+    expect(await within(group("npm test")).findByRole("button", { name: "Start a crew with this brief" })).toBeVisible();
+    expect(crewReads()).toHaveLength(1);
   });
 
   it("is absent for a command that exited 0, while one runs, and for a full-screen program", async () => {
@@ -75,8 +93,10 @@ describe("the crew action on a failed block", () => {
       block({ id: "run", command: "sleep 9", ended_at: null, exit_code: null }),
       block({ id: "full", command: "vim notes.md", fullscreen: true }),
     ]);
-    mount(crew(true));
+    mount();
     await screen.findByRole("group", { name: "Command git status" });
+    await waitFor(() => expect(crewReads()).toHaveLength(1));
+    // Three blocks, one crews read: the list shares the read.
     expect(screen.queryByRole("button", { name: "Ask Crew to fix" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start a crew with this brief" })).toBeNull();
   });
@@ -84,14 +104,16 @@ describe("the crew action on a failed block", () => {
   it("is absent while Crew Preview is off, even for a failed block with a crew", async () => {
     useConnection.setState({ crewPreview: false });
     install([block()]);
-    mount(crew(true));
+    mount();
     await screen.findByRole("group", { name: "Command npm test" });
+    expect(crewReads()).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Ask Crew to fix" })).toBeNull();
   });
 
   it("is absent without a project (the drawer has no project to send)", async () => {
+    useWorkspace.setState({ threads: {}, threadIds: {} });
     install([block()]);
-    render(<CommandBlocks {...props} crew={null} />);
+    mount();
     await screen.findByRole("group", { name: "Command npm test" });
     expect(screen.queryByRole("button", { name: "Ask Crew to fix" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start a crew with this brief" })).toBeNull();
@@ -100,7 +122,7 @@ describe("the crew action on a failed block", () => {
   it("opens the Start a crew dialog with the block's command and exit code", async () => {
     const user = userEvent.setup();
     install([block()], { b1: page("one\ntwo\nthree") });
-    mount(crew(true));
+    mount();
     await screen.findByText(/one\s+two\s+three/);
     await user.click(await screen.findByRole("button", { name: "Ask Crew to fix" }));
     expect(await screen.findByRole("dialog", { name: "Start a crew" })).toBeVisible();
