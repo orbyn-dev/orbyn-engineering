@@ -1315,15 +1315,18 @@ export function createMockApi(options: MockOptions = {}) {
           },
         };
       }
-      case "GET /api/forges":
+      case "GET /api/forges": {
+        const off = (preferenceValues.disabled_source_control_hosts ?? []) as string[];
+        const enabled = !off.includes("github");
         return {
           status: 200,
           body: [
             scenario === "pulls-signed-out"
-              ? { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: false, enabled: true, accounts: [], problem: null }
-              : { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: true, enabled: true, accounts: ["you"], viewer: "you", problem: null },
+              ? { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: false, enabled, accounts: [], problem: null }
+              : { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: true, enabled, accounts: ["you"], viewer: "you", problem: null },
           ],
         };
+      }
       case "GET /api/clones":
         return { status: 200, body: clones };
       case "POST /api/clones": {

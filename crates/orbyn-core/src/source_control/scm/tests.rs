@@ -1,4 +1,5 @@
 use crate::app::Core;
+use crate::source_control::forge::PullFilter;
 use orbyn_contracts::{ForgeStatus, PublishProject, PullFile, PullRequest};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -356,6 +357,58 @@ async fn a_disabled_host_stays_listed_with_enabled_false_without_a_rescan() {
     )
     .unwrap();
     assert!(core.forges(false).await.iter().all(|forge| forge.enabled));
+}
+
+#[tokio::test]
+async fn turning_a_host_off_never_serves_the_pull_request_list_kept_for_it_being_on() {
+    let dir = crate::testing::TempDir::new();
+    let mut config =
+        crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    let folder = dir.path().join("app");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.to_string_lossy().into_owned();
+    let project = core
+        .store
+        .add_project(crate::store::NewProject {
+            path: &path,
+            name: "app",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    let filter = PullFilter {
+        state: "open".into(),
+        search: None,
+        author: None,
+        label: None,
+        head: None,
+    };
+    let key = crate::util::swr::key(&[&project.id, &format!("{filter:?}"), &path, ""]);
+    core.scm_reads
+        .project_list
+        .put(&key, vec![pull(7, "feature", "main")]);
+    let kept = core
+        .project_pulls(&project.id, &filter, false)
+        .await
+        .unwrap();
+    assert_eq!(kept.len(), 1, "with every host on, the kept list answers");
+    core.set_preferences(
+        None,
+        &BTreeMap::from([(
+            "disabled_source_control_hosts".into(),
+            serde_json::json!(["github"]),
+        )]),
+    )
+    .unwrap();
+    let after = core.project_pulls(&project.id, &filter, false).await;
+    assert!(
+        !matches!(&after, Ok(rows) if rows.iter().any(|row| row.number == 7)),
+        "the list kept for the host being on is not served once it is off"
+    );
 }
 
 #[tokio::test]

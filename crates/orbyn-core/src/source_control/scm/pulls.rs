@@ -280,8 +280,13 @@ impl Core {
     ) -> Result<Vec<PullRequest>> {
         check_state(&filter.state)?;
         let project = self.trusted_project(project_id)?;
-        let key = crate::util::swr::key(&[&project.id, &format!("{filter:?}"), &project.path]);
         let disabled = self.disabled_source_control_hosts()?;
+        let key = crate::util::swr::key(&[
+            &project.id,
+            &format!("{filter:?}"),
+            &project.path,
+            &disabled.join(","),
+        ]);
         let filter = filter.clone();
         self.scm_reads
             .project_list
@@ -307,8 +312,13 @@ impl Core {
             .iter()
             .map(|project| format!("{}={}", project.id, project.path))
             .collect();
-        let key = crate::util::swr::key(&["all", &format!("{filter:?}"), &covered.join(",")]);
         let disabled = self.disabled_source_control_hosts()?;
+        let key = crate::util::swr::key(&[
+            "all",
+            &format!("{filter:?}"),
+            &covered.join(","),
+            &disabled.join(","),
+        ]);
         let filter = filter.clone();
         self.scm_reads
             .list
