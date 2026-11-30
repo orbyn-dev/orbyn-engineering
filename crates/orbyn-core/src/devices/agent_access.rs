@@ -4,7 +4,7 @@
 //! is on only when both are. H27 PR 1 has no request or grant producer yet, so both
 //! are always `None`.
 
-use orbyn_contracts::{AgentAccessState, DeviceToolList};
+use orbyn_contracts::{AgentAccessState, DeviceToolList, DeviceToolState};
 
 use super::PACKAGE;
 use crate::app::Core;
@@ -29,13 +29,14 @@ impl Core {
     }
 }
 
-/// Whether the optional H21 install is present. A row for it exists even when it is
-/// missing; a version is reported only when the files are installed.
+/// Whether the optional H21 install can run. A row for it exists even when it is
+/// missing; only `ready` (files present and Node works) counts, so a tool that cannot
+/// run never unlocks the setting.
 fn agent_device_installed(tools: &DeviceToolList) -> bool {
     tools
         .tools
         .iter()
-        .any(|tool| tool.id == PACKAGE && tool.version.is_some())
+        .any(|tool| tool.id == PACKAGE && tool.state == DeviceToolState::Ready)
 }
 
 /// The one rule, kept separate from the reads so tests can hold every input pair.
@@ -52,6 +53,8 @@ fn combine(setting: bool, installed: bool) -> (bool, Option<&'static str>) {
 
 #[cfg(test)]
 mod tests {
+    use orbyn_contracts::DeviceToolRow;
+
     use super::*;
 
     #[test]
@@ -72,5 +75,38 @@ mod tests {
     #[test]
     fn access_stays_off_when_the_setting_is_off_even_if_the_cli_is_installed() {
         assert_eq!(combine(false, true), (false, None));
+    }
+
+    fn list(state: DeviceToolState, version: Option<&str>) -> DeviceToolList {
+        DeviceToolList {
+            tools: vec![DeviceToolRow {
+                id: PACKAGE.to_owned(),
+                name: "agent-device".to_owned(),
+                required: false,
+                state,
+                version: version.map(str::to_owned),
+                note: None,
+            }],
+        }
+    }
+
+    #[test]
+    fn only_a_ready_install_counts_as_installed() {
+        let installed = |state, version| agent_device_installed(&list(state, version));
+        assert!(installed(DeviceToolState::Ready, Some("1.0.0")));
+        assert!(!installed(DeviceToolState::Missing, None));
+        assert!(!installed(DeviceToolState::Update, Some("0.9.0")));
+    }
+
+    #[test]
+    fn files_present_but_no_working_node_is_not_installed() {
+        // The failed row keeps its version because the files are on disk.
+        let tools = list(DeviceToolState::Failed, Some("1.0.0"));
+        assert!(!agent_device_installed(&tools));
+        let setting_on = true;
+        assert_eq!(
+            combine(setting_on, agent_device_installed(&tools)),
+            (false, Some(INSTALL_FIRST_MESSAGE))
+        );
     }
 }

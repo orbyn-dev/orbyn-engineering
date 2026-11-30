@@ -398,7 +398,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   hub keeps its access step.
 - **Agent access state (H27 PR 1).** `GET /api/devices/agent-access` is a Local read for the environment or one `?project=` scope,
   answering `AgentAccessState` (`enabled`, `request`, `grant` and an optional `reason`). Access is on only when
-  `enable_agent_device_access` is on and the H21 agent-device install is present; a switch that is on without the CLI answers
+  `enable_agent_device_access` is on and the H21 agent-device install is `ready` (files present and Node works); a switch that is on without a working CLI answers
   `enabled: false` with "Install agent-device first.". `request` and `grant` are always `null` until the request, answer and revoke
   routes land, and the setting still refuses `true`, so the state is off today. The web Planned client is not wired to the route and
   still answers `null`.

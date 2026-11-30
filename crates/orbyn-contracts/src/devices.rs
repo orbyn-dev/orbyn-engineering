@@ -366,7 +366,7 @@ pub struct AgentDeviceGrant {
 
 wire! {
 /// `GET /api/devices/agent-access`: H27's one state. `enabled` is true only when
-/// the setting is on and the optional agent-device CLI is installed.
+/// the setting is on and the optional agent-device CLI is ready.
 #[serde(deny_unknown_fields)]
 pub struct AgentAccessState {
     pub enabled: bool,
