@@ -1,11 +1,12 @@
-//! Bounded, payload-free local operation timings and an offline summary reader.
-use std::collections::BTreeMap;
+//! Bounded, payload-free local operation timings plus offline summary and recent readers.
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use orbyn_contracts::RecentRequest;
 use serde::{Deserialize, Serialize};
 
 const MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -126,6 +127,16 @@ pub enum Outcome {
     Succeeded,
     Failed,
     Interrupted,
+}
+
+impl Outcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,32 +283,10 @@ pub fn summarize(data: &Path, since: Option<Duration>) -> io::Result<TraceSummar
             if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            let record = serde_json::from_slice::<SpanRecord>(&line)
-                .ok()
-                .filter(|record| {
-                    !record.name.is_empty()
-                        && record.name.len() <= 160
-                        && !record.name.chars().any(char::is_control)
-                        && record.duration_ms.is_finite()
-                        && record.duration_ms >= 0.0
-                });
-            let Some(record) = record else {
+            let Some((record, nanos)) = parse_record(&line) else {
                 skipped += 1;
                 continue;
             };
-            let Some(nanos) = record
-                .end_time_unix_nano
-                .parse::<i128>()
-                .ok()
-                .filter(|nanos| *nanos >= 0)
-            else {
-                skipped += 1;
-                continue;
-            };
-            if time::OffsetDateTime::from_unix_timestamp_nanos(nanos).is_err() {
-                skipped += 1;
-                continue;
-            }
             let end = (nanos / 1_000_000) as u64;
             if since_ms.is_some_and(|since| u128::from(end) < since) {
                 continue;
@@ -354,6 +343,103 @@ pub fn summarize(data: &Path, since: Option<Duration>) -> io::Result<TraceSummar
     })
 }
 
+/// A record the summary and the recent read both accept: bounded name, finite duration and a
+/// timestamp that names a real instant.
+fn parse_record(line: &[u8]) -> Option<(SpanRecord, i128)> {
+    let record = serde_json::from_slice::<SpanRecord>(line).ok()?;
+    if record.name.is_empty()
+        || record.name.len() > 160
+        || record.name.chars().any(char::is_control)
+        || !record.duration_ms.is_finite()
+        || record.duration_ms < 0.0
+    {
+        return None;
+    }
+    let nanos = record
+        .end_time_unix_nano
+        .parse::<i128>()
+        .ok()
+        .filter(|nanos| *nanos >= 0)?;
+    time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?;
+    Some((record, nanos))
+}
+
+/// The newest existing records, newest first, from the active trace file and then its newest
+/// backups until `limit` is reached. Reads only what is there and never creates a folder.
+pub fn recent(data: &Path, limit: usize) -> io::Result<Vec<RecentRequest>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let path = trace_path(data);
+    let mut remaining = MAX_SCAN;
+    let mut found = Vec::new();
+    for path in std::iter::once(path.clone()).chain((1..=BACKUPS).map(|index| backup(&path, index)))
+    {
+        if found.len() >= limit {
+            break;
+        }
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let bytes = file.metadata()?.len();
+        if bytes > remaining {
+            return Err(io::Error::other("Trace files exceed the scan budget."));
+        }
+        remaining -= bytes;
+        // Concurrent appends cannot extend this snapshot without a bound.
+        let mut reader = BufReader::new(file.take(bytes));
+        // Only the newest `room` records of this file can be used.
+        let room = limit - found.len();
+        let mut newest = VecDeque::with_capacity(room);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if reader
+                .by_ref()
+                .take(MAX_LINE + 1)
+                .read_until(b'\n', &mut line)?
+                == 0
+            {
+                break;
+            }
+            if line.len() as u64 > MAX_LINE {
+                if !line.ends_with(b"\n") {
+                    reader.skip_until(b'\n')?;
+                }
+                continue;
+            }
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            let Some((record, nanos)) = parse_record(&line) else {
+                continue;
+            };
+            let Some(ended_at) = time::OffsetDateTime::from_unix_timestamp_nanos(nanos)
+                .ok()
+                .and_then(|at| {
+                    at.format(&time::format_description::well_known::Rfc3339)
+                        .ok()
+                })
+            else {
+                continue;
+            };
+            if newest.len() == room {
+                newest.pop_front();
+            }
+            newest.push_back(RecentRequest {
+                name: record.name,
+                duration_ms: record.duration_ms,
+                ended_at,
+                outcome: record.outcome.as_str().to_owned(),
+            });
+        }
+        found.extend(newest.into_iter().rev());
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +470,65 @@ mod tests {
             assert_eq!(value.as_object().unwrap().len(), 4);
             assert!(value.get("attributes").is_none());
         }
+    }
+
+    fn record_line(name: &str, nanos: i128, outcome: Outcome) -> Vec<u8> {
+        let record = SpanRecord {
+            name: name.to_owned(),
+            duration_ms: 1.0,
+            end_time_unix_nano: nanos.to_string(),
+            outcome,
+        };
+        let mut line = serde_json::to_vec(&record).unwrap();
+        line.push(b'\n');
+        line
+    }
+
+    #[test]
+    fn recent_reads_newest_first_skips_malformed_lines_and_continues_into_backups() {
+        let dir = TempDir::new();
+        let path = trace_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            record_line("active", 4_000_000_000, Outcome::Succeeded),
+        )
+        .unwrap();
+        let mut older = b"not-json\n".to_vec();
+        older.extend(record_line("backup", 3_000_000_000, Outcome::Failed));
+        std::fs::write(backup(&path, 1), older).unwrap();
+        std::fs::write(
+            backup(&path, 2),
+            record_line("oldest", 2_000_000_000, Outcome::Interrupted),
+        )
+        .unwrap();
+
+        let rows = recent(dir.path(), 2).unwrap();
+        let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["active", "backup"]);
+        assert_eq!(rows[0].outcome, "succeeded");
+        assert_eq!(rows[1].outcome, "failed");
+        assert!(rows[1].ended_at.starts_with("1970-01-01T00:00:03"));
+        assert_eq!(recent(&dir.path().join("missing"), 10).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn recent_keeps_only_the_newest_records_of_a_long_file() {
+        let dir = TempDir::new();
+        let path = trace_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut lines = Vec::new();
+        for index in 1..=5_i128 {
+            lines.extend(record_line(
+                &format!("r{index}"),
+                index * 1_000_000_000,
+                Outcome::Succeeded,
+            ));
+        }
+        std::fs::write(&path, lines).unwrap();
+        let rows = recent(dir.path(), 2).unwrap();
+        let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["r5", "r4"]);
     }
 
     #[test]
