@@ -53,7 +53,7 @@ export interface WatchPanelProps {
   onToggle?(crew: WireCrew, enabled: boolean): void;
   /** Opens the Needs you inbox, where the row this change raised waits. */
   onOpenNeeds?(): void;
-  /** Opens the run the newest change started, when the read holds that run. */
+  /** Opens the run the newest started-template change row names, or the newest run the watch's own runs read holds for a row written before the id was kept. */
   onOpenRun?(): void;
 }
 

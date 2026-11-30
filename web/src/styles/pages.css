@@ -109,11 +109,15 @@
   flex: none;
   padding: 8px 28px 6px;
 }
-.settings-title {
+/* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
+   h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
+   reads one size for the title whichever of them it lands on. */
+.settings-title,
+.settings-main > h1 {
   font-size: var(--text-page);
   font-weight: 500;
   letter-spacing: -0.015em;
-  line-height: 1.25;
+  line-height: 28px;
 }
 .settings-head .icon-btn {
   align-self: center;
@@ -288,11 +292,14 @@ p.settings-scope {
   display: flex;
   flex-direction: column;
 }
+/* The one section-heading style (Components v30, type-scale-pages): 13/500/19 in ink, so a settings group, a
+   Usage section and a skill's section read alike. */
 .setting-group > h2,
 .settings-body .section > h2 {
   padding: 16px 0 6px;
   font-size: var(--text-small);
   font-weight: 500;
+  line-height: 19px;
 }
 .setting-group-desc {
   padding: 0 0 6px;
@@ -705,6 +712,11 @@ button.folder-row:hover {
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
+    /* The chips keep their place: the box grows 4 px each way (cancelled by the margin) so a tabbed chip's 2 px ring
+       and its 2 px offset stay inside this scroller's clip, and scroll-padding keeps the same room at either end. */
+    margin: -4px;
+    padding: 4px;
+    scroll-padding: 4px;
   }
   .settings-nav::-webkit-scrollbar {
     display: none;

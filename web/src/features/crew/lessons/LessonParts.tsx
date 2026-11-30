@@ -45,7 +45,7 @@ export function PermissionsNote() {
 
 /** The intro a form carries above its field. */
 export function Intro({ children }: { children: ReactNode }) {
-  return <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>{children}</p>;
+  return <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>{children}</p>;
 }
 
 /** The one form field a lesson's text is written in: the label, the box, and the 300-character count under it. */
@@ -253,18 +253,20 @@ function FragmentRow({ label, value }: { label: string; value: ReactNode }) {
 
 /**
  * One evidence id as its own element: a task opens its thread, an escape the Escapes page, and a revert or merge is plain
- * text. Shared by a lesson's card and the proposal screens, so every place that names evidence links it the same way.
+ * text. Shared by a lesson's card and the proposal screens, so every place that names evidence links it the same way; the
+ * shared .cx-t10r class gives the inline link the crew's 24 px target (WCAG 2.2 AA 2.5.8).
  */
 export function EvidenceId({ one }: { one: LessonEvidence }) {
   if (one.kind === "task")
     return (
-      <a href={routeHref({ name: "thread", id: one.id })} style={{ color: "var(--color-text)" }}>
+      <a className="cx-t10r" href={routeHref({ name: "thread", id: one.id })} style={{ color: "var(--color-text)" }}>
         {evidenceWord(one)}
       </a>
     );
   if (one.kind === "escape")
     return (
       <a
+        className="cx-t10r"
         href={routeHref({ name: "settings", section: "crew", crewPage: "escapes" })}
         style={{ color: "var(--color-text)" }}
       >

@@ -9,7 +9,7 @@ use super::sandbox::{
     approval_policy, collaboration_mode, sandbox_policy, thread_config, tier_param,
 };
 use super::tools::codex_tools;
-use super::turn::started_turn;
+use super::turn::{started_turn, turn_params};
 use crate::agents::driver::{EngineOutcome, RunKind};
 use crate::agents::selection::SERVICE_TIER;
 use crate::governance::approvals::Verdict;
@@ -491,7 +491,6 @@ fn turn_spec() -> RunSpec {
         context: "<orbyn_context>c</orbyn_context>".into(),
         kind: RunKind::Turn,
         mode: PermissionMode::Supervised,
-        plan: false,
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
@@ -500,6 +499,7 @@ fn turn_spec() -> RunSpec {
         run_dir: "/run".into(),
         confine: None,
         crew_task: None,
+        result_schema: None,
     }
 }
 
@@ -529,12 +529,11 @@ fn without_a_url_only_the_startup_grace_is_set() {
 #[test]
 fn collaboration_uses_effective_settings_without_inventing_defaults() {
     let mut spec = turn_spec();
-    spec.plan = true;
     let thread = json!({ "model": "returned-model", "reasoningEffort": "medium" });
     let mode = collaboration_mode(&spec, &thread).unwrap();
     assert_eq!(
         mode,
-        json!({ "mode": "plan", "settings": {
+        json!({ "mode": "default", "settings": {
             "model": "returned-model", "reasoning_effort": "medium", "developer_instructions": null,
         }})
     );
@@ -542,7 +541,6 @@ fn collaboration_uses_effective_settings_without_inventing_defaults() {
     assert!(collaboration_mode(&spec, &json!({ "model": "" })).is_err());
     spec.model = Some("selected-model".into());
     spec.effort = Some("high".into());
-    spec.plan = false;
     let mode = collaboration_mode(&spec, &thread).unwrap();
     assert_eq!(mode["mode"], "default");
     assert_eq!(mode["settings"]["model"], "selected-model");
@@ -1240,4 +1238,22 @@ fn a_usage_limit_takes_its_reset_from_the_error_first_then_the_account_window_th
         limited(&mapper().on_notification("error", &bare)),
         Some(None)
     );
+}
+
+#[test]
+fn a_result_schema_goes_to_codex_with_the_turn_and_only_then() {
+    let thread = json!({ "model": "m", "reasoningEffort": "low" });
+    let plain = turn_params(&turn_spec(), "workspace-write", "s", &thread).unwrap();
+    assert!(plain.get("outputSchema").is_none(), "{plain}");
+
+    let schema = json!({
+        "type": "object",
+        "properties": { "n": { "type": "integer" } },
+        "required": ["n"],
+        "additionalProperties": false,
+    });
+    let mut spec = turn_spec();
+    spec.result_schema = Some(schema.clone());
+    let asked = turn_params(&spec, "workspace-write", "s", &thread).unwrap();
+    assert_eq!(asked["outputSchema"], schema);
 }

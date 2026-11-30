@@ -9,6 +9,8 @@ import { SearchEngineRows } from "./SearchEngineRows";
 
 const MOD = typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘" : "Ctrl";
 
+const IDLE_COMPACTION_WHY = "Planned: compaction spends model usage you did not ask for at that moment";
+
 export function ChatSection() {
   const math = useUi((state) => state.mathRendering);
   const wordWrap = useUi((state) => state.wordWrap);
@@ -121,11 +123,13 @@ export function ChatSection() {
               {
                 key: "idle_compaction",
                 title: settingsLabel("chat-idle-compaction"),
-                description: "When an idle thread is compacted",
+                description: "When an idle thread is compacted. The other two choices are Planned: compaction spends model usage you did not ask for at that moment.",
                 segmented: true,
+                // Never is the only live choice; a stored value of either planned choice reads as Never, because nothing compacts.
+                shown: () => "never",
                 options: [
-                  { value: "on_return", label: "On return" },
-                  { value: "before_cache_expiry", label: "Before cache expiry" },
+                  { value: "on_return", label: "On return", disabled: true, why: IDLE_COMPACTION_WHY },
+                  { value: "before_cache_expiry", label: "Before cache expiry", disabled: true, why: IDLE_COMPACTION_WHY },
                   { value: "never", label: "Never" },
                 ],
               },

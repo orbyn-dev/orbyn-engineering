@@ -12,13 +12,13 @@ import { Composer } from "./Composer";
 import { controlsMenuItems } from "./controlsMenu";
 import { loadSuggestions } from "./suggestions";
 
-// Plan mode is removed, as in T3 (parity B66): every thread builds. The service still has a
-// plan_mode field, and these tests hold that the web offers no way to set it.
+// Plan mode is removed, as in T3 (parity B66): every thread builds. The service has no plan_mode field either, and these
+// tests hold that the web offers no way to set one.
 const thread: Thread = {
   id: "t1", project_id: "p", title: "Thread", engine: "claude", model: "opus", cwd: "/r", worktree: null,
   skill_profile: null, scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "",
   lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
-    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised", plan_mode: false },
+    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised" },
 };
 const run = { id: "r1" } as Run;
 const box = () => screen.getByRole("textbox");

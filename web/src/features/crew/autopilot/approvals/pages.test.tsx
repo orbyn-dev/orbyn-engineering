@@ -49,7 +49,7 @@ describe("Crew Preview off", () => {
     const user = userEvent.setup();
     render(<CrewSurface tab="approvals" />);
     const tabs = await screen.findByRole("tablist", { name: "Crew" });
-    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Approvals", "Trust", "Background", "Inbox", "Flow", "Board", "Map", "Lanes"]);
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Approvals", "Trust", "Background", "Inbox", "Review", "Flow", "Board", "Map", "Lanes"]);
     within(tabs).getByRole("tab", { name: "Approvals" }).focus();
     await user.keyboard("{ArrowRight}");
     expect(window.location.hash).toBe("#/crew/trust");
@@ -287,8 +287,9 @@ describe("Background crews", () => {
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Crew", "Starts when", "Last run or check", "State", "Switch"]);
   });
 
-  it("is a small card per crew in the 320 px panel", () => {
+  it("is a small card per crew in the 320 px panel, with no Planned chip now that it is mounted", () => {
     render(<BackgroundCards crews={crews} />);
+    expect(screen.queryByText("Planned")).toBeNull();
     const cards = screen.getAllByRole("listitem");
     expect(cards).toHaveLength(2);
     expect(cards[0]).toHaveTextContent("Fix failing CINeeds reviewWhen CI fails on main");

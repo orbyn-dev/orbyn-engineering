@@ -17,10 +17,16 @@ export type CrewDashboardLive = {
 needs_you: Array<CrewDashboardWaiting>, 
 /**
  * The workers of this repository that own live work now (KC3), by why, most first then by why;
- * their sum is the page's Working count. Not served: Idle. The store keeps no crew member that
- * holds no task, so a genuine idle worker cannot be told from one that never joined.
+ * their sum is the page's Working count. There is no count of idle workers: a worker is one task and is
+ * never reused, so Idle is the crew-level `idle` below.
  */
 working: Array<CrewDashboardWorking>, 
+/**
+ * Nothing waits and nothing is working in this repository (M23): it has run Crew work, no worker owns live work
+ * and the needs-you list is empty. A repository that never ran a task has no workers yet and is not idle. A
+ * crew-level state, not a count of idle workers: a worker is one task and is never reused.
+ */
+idle: boolean, 
 /**
  * The live read cut older workers at its bound ([LIVE_WORKERS_MAX] in the store), so `working` covers the
  * newest ones only. Never a figure the page should draw as complete.

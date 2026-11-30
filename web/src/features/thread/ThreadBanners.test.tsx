@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../api/client";
@@ -37,7 +37,7 @@ const reset = "2100-01-01T00:00:00Z";
 const thread: Thread = { id: "t", project_id: "p", title: "Limited", engine: "codex", model: null,
   cwd: "/fixture", worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: "failed", created_at: "", updated_at: "",
   lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
-    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised", plan_mode: false,
+    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised",
     limit: { message: "Usage limit reached", stopped_at: "2026-11-01T00:00:00Z", resets_at: reset, resume_at: null } } };
 afterEach(() => { vi.restoreAllMocks(); useUi.setState({ toasts: [] }); });
 
@@ -98,6 +98,55 @@ it("sends Resume once however fast it is pressed, and says why when the service 
   await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't do that. The service did not answer."]));
   expect(run).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Resume at reset" })).toBeVisible();
+});
+
+function limitLines() {
+  const banner = screen.getByRole("group", { name: "Limited" });
+  const head = banner.querySelector<HTMLElement>(".limit-head");
+  const row = banner.querySelector<HTMLElement>(".limit-row");
+  if (!head || !row) throw new Error("the limit banner is not drawn in two lines");
+  return { banner, head, row };
+}
+
+function actionNames(actions: HTMLElement) {
+  return within(actions).getAllByRole("button").map((button) => button.textContent);
+}
+
+it("draws the countdown on the left of line 2 and the actions on its right", () => {
+  render(<LimitBanner thread={thread} />);
+  const { banner, head, row } = limitLines();
+  const wait = row.querySelector<HTMLElement>(".limit-wait");
+  const actions = row.querySelector<HTMLElement>(".limit-actions");
+  if (!wait || !actions) throw new Error("the waiting banner is missing its countdown or actions");
+  expect(banner.children).toHaveLength(2);
+  expect(within(head).getByRole("status")).toHaveTextContent("Rate limited");
+  expect(row.firstElementChild).toBe(wait);
+  expect(row.lastElementChild).toBe(actions);
+  expect(actionNames(actions)).toEqual(["Resume", "Resume at reset", "Snooze until reset"]);
+});
+
+it("keeps line 2 to the right-aligned Resume action once the wait is over", () => {
+  render(<LimitBanner thread={{ ...thread, lifecycle: { ...thread.lifecycle!, limit: { ...thread.lifecycle!.limit!, resets_at: "2020-01-01T00:00:00Z" } } }} />);
+  const { head, row } = limitLines();
+  const actions = row.querySelector<HTMLElement>(".limit-actions");
+  if (!actions) throw new Error("the limit actions are missing");
+  expect(row.querySelector(".limit-wait")).toBeNull();
+  expect(row.children).toHaveLength(1);
+  expect(row.firstElementChild).toBe(actions);
+  expect(actionNames(actions)).toEqual(["Resume"]);
+  expect(within(head).getByRole("status")).toHaveTextContent("The wait is over.");
+});
+
+it("keeps line 2 to the right-aligned Resume action without a reset time", () => {
+  render(<LimitBanner thread={{ ...thread, lifecycle: { ...thread.lifecycle!, limit: { ...thread.lifecycle!.limit!, resets_at: null } } }} />);
+  const { head, row } = limitLines();
+  const actions = row.querySelector<HTMLElement>(".limit-actions");
+  if (!actions) throw new Error("the limit actions are missing");
+  expect(row.querySelector(".limit-wait")).toBeNull();
+  expect(row.children).toHaveLength(1);
+  expect(row.firstElementChild).toBe(actions);
+  expect(actionNames(actions)).toEqual(["Resume"]);
+  expect(within(head).getByRole("status")).not.toHaveTextContent("Resets");
 });
 
 const failed: Thread = { ...thread, lifecycle: { ...thread.lifecycle!, limit: undefined } };

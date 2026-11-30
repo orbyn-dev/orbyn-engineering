@@ -629,7 +629,6 @@ async fn a_program_that_is_another_cli_is_never_launched() {
         context: String::new(),
         kind: RunKind::Turn,
         mode: orbyn_contracts::PermissionMode::Supervised,
-        plan: false,
         model: None,
         effort: None,
         options: std::collections::BTreeMap::new(),
@@ -638,6 +637,7 @@ async fn a_program_that_is_another_cli_is_never_launched() {
         run_dir: dir.path().join("run"),
         confine: None,
         crew_task: None,
+        result_schema: None,
     };
     refused(driver.start_run(spec, tx).await.err().expect("refused"));
     refused(driver.models().await.unwrap_err());

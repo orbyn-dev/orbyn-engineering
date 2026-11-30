@@ -167,21 +167,21 @@ export function FlowLongLoop() {
               <div className="cx-r" style={{ gridTemplateColumns: "48px minmax(0,1fr) 190px 150px 110px", minHeight: "28px", padding: "3px 0" }}>
                 <span className="cx-num">F1–F4</span>
                 <b style={{ fontWeight: 400 }}>4 earlier findings, each confirmed and sent back once</b>
-                <span className="cx-pa" style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--color-muted)" }}>auth/redirect.ts and 1 more</span>
+                <span className="cx-pa" style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px", color: "var(--color-muted)" }}>auth/redirect.ts and 1 more</span>
                 <span>found r1–r4 · fixed r2–r5</span>
                 <span className="cx-ffs cx-f">Fixed</span>
               </div>
               <div className="cx-r" style={{ gridTemplateColumns: "48px minmax(0,1fr) 190px 150px 110px", minHeight: "28px", padding: "3px 0" }}>
                 <span className="cx-num">F5</span>
                 <b style={{ fontWeight: 400 }}>next survives a failed login</b>
-                <span className="cx-pa" style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--color-muted)" }}>auth/login.ts:71</span>
+                <span className="cx-pa" style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px", color: "var(--color-muted)" }}>auth/login.ts:71</span>
                 <span>found r5 · open in r6, r7</span>
                 <span className="cx-ffs cx-o">Still open</span>
               </div>
               <div className="cx-r" style={{ gridTemplateColumns: "48px minmax(0,1fr) 190px 150px 110px", minHeight: "28px", padding: "3px 0" }}>
                 <span className="cx-num">F6</span>
                 <b style={{ fontWeight: 400 }}>F1 returned after the refactor</b>
-                <span className="cx-pa" style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--color-muted)" }}>auth/redirect.ts:42</span>
+                <span className="cx-pa" style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px", color: "var(--color-muted)" }}>auth/redirect.ts:42</span>
                 <span>fixed r2 · back in r6</span>
                 <span className="cx-ffs cx-rg">Regressed</span>
               </div>

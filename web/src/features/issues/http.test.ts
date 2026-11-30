@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetPersonKey, PERSON_HEADER } from "../../api/personKey";
 import { createHttpIssuesApi, createLiveIssuesApi } from "./http";
+import { NO_SUCH_ROUTE } from "./edit";
 import type { IssueQuery } from "./contract";
 
 const TOKEN = "glpat-SECRET-0123456789";
@@ -244,6 +245,17 @@ describe("the routes", () => {
     expect(await createHttpIssuesApi().candidates(REF)).toEqual({ labels: [], assignees: [], truncated: false });
   });
 
+  it("keeps the whole name of a label the picker offers, because a write sends that name for the label", async () => {
+    // Longer than the 80 a login is kept to, the longest name a reader offers whole, and one that is long only in
+    // UTF-16 units: a label travels by name, so any cut here would send a name that is a different label.
+    const long = "l".repeat(120);
+    const longest = "m".repeat(199);
+    const emoji = "🚩".repeat(150);
+    service(() => json({ labels: [{ name: long }, { name: longest }, { name: emoji }], assignees: [], truncated: false }));
+    const found = await createHttpIssuesApi().candidates(REF);
+    expect(found.labels).toEqual([{ name: long }, { name: longest }, { name: emoji }]);
+  });
+
   it("reads the tracker's templates for a scope, with string labels, capped bodies and no entry a create cannot name", async () => {
     service(() => json([
       { id: "bug", name: "Bug report", description: "Something is broken", body: "Steps to reproduce:", labels: ["bug", 7, ""] },
@@ -310,10 +322,16 @@ describe("the routes", () => {
     expect((await createHttpIssuesApi().react(REF, "eyes", false)).reactions).toBeUndefined();
   });
 
-  it("offers() reads once, and only a 404 or 405 that is not a missing issue says no", async () => {
+  it("offers() reads once, and only a 405 or a 404 that says the route is absent says no", async () => {
     service(() => json({ code: "invalid", message: "tracker is required" }, 400));
     expect(await createHttpIssuesApi().offers()).toBe(true);
     service(() => json({ code: "tracker_not_connected", message: "m" }, 409));
+    expect(await createHttpIssuesApi().offers()).toBe(true);
+    // The SPA fallback answering a path no route matched: the same code as a missing issue, a different fact (#1530).
+    service(() => json({ code: "not_found", message: NO_SUCH_ROUTE }, 404));
+    expect(await createHttpIssuesApi().offers()).toBe(false);
+    // The route's own 404 about the thing it was asked for: the route is there, and this is its answer.
+    service(() => json({ code: "not_found", message: "issue not found" }, 404));
     expect(await createHttpIssuesApi().offers()).toBe(true);
     service(() => new Response("", { status: 404 }));
     expect(await createHttpIssuesApi().offers()).toBe(false);
@@ -377,7 +395,8 @@ describe("the client the app starts with", () => {
     expect(calls.map((call) => call.url.pathname)).toEqual(["/api/issues/trackers", "/api/issues/candidates"]);
     service((call) => (call.url.pathname === "/api/issues/trackers" ? json([{ tracker: "github", connected: true }]) : json({ code: "invalid", message: "m" }, 400)));
     expect(await createLiveIssuesApi().offers()).toBe(true);
-    service(() => json({ code: "not_found", message: "Not found." }, 404));
+    // A service without the routes answers the SPA fallback's own sentence, not a 404 about an issue (#1530).
+    service(() => json({ code: "not_found", message: NO_SUCH_ROUTE }, 404));
     const absent = createLiveIssuesApi();
     expect(await absent.offers()).toBe(false);
     await expect(absent.update(REF, { body: "x" })).rejects.toThrow(/not reported/);
@@ -389,6 +408,20 @@ describe("the client the app starts with", () => {
     // The templates read is quiet: a service that reports no issues has none, so the dialog draws no Template row.
     await expect(absent.templates(REF)).resolves.toEqual([]);
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+  });
+
+  it("keeps the writes offered when the probe's 404 is the API's own not_found for an issue", async () => {
+    // The route is there and answered about the issue it was asked for: that is an answer, never "not offered" (#1530).
+    service((call) => (call.url.pathname === "/api/issues/trackers"
+      ? json([{ tracker: "github", connected: true }])
+      : json({ code: "not_found", message: "issue not found" }, 404)));
+    const api = createLiveIssuesApi();
+    expect(await api.offers()).toBe(true);
+    // The write's own not_found is shown as the service's answer, not cached as Planned.
+    await expect(api.update(REF, { body: "x" })).rejects.toMatchObject({ code: "not_found", status: 404 });
+    expect(calls.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+      "GET /api/issues/trackers", "GET /api/issues/candidates", "POST /api/issues/item/update",
+    ]);
   });
 
   it("turns the real routes on once the trackers answer, and not before", async () => {

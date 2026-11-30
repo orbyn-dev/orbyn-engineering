@@ -4,9 +4,10 @@
 //!
 //! This version runs the command kinds (`command`, `test`, `lint`, `typecheck`,
 //! `custom_script`), `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required` and
-//! `http_probe`. Any other kind reports `skipped`, so the result lists it as not verified rather
-//! than passing or failing on a guess; `manual` is one of those until a person's Gate exists to
-//! wait for.
+//! `http_probe`; `manual` is a person's decision, taken in the verifier itself. Any other kind
+//! reports `skipped` with the accepted limit it records (#793): what it needs and the decision
+//! that has to come first, so the result lists it as not verified and says why rather than passing
+//! or failing on a guess.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -142,6 +143,16 @@ pub(super) fn fix_touched(path: &str, digest: &str, site: &Site<'_>) -> Ran {
 
 /// Runs one check.
 pub async fn run_check(check: &CrewCheck, site: &Site<'_>) -> Ran {
+    run_check_with(check, site, None).await
+}
+
+/// Runs one check, with the desktop browser for the page kinds when this device has one. Without it a page kind reports
+/// `skipped` with its recorded limit, as before.
+pub(super) async fn run_check_with(
+    check: &CrewCheck,
+    site: &Site<'_>,
+    page: Option<&super::browser::PageHost>,
+) -> Ran {
     let started = Instant::now();
     let description = format!("{}: {}", kind_name(check), check.id);
     match check.typed_params() {
@@ -187,19 +198,126 @@ pub async fn run_check(check: &CrewCheck, site: &Site<'_>) -> Ran {
                 skipped(check, started)
             }
         }
-        Ok(_) => skipped(check, started),
+        Ok(CheckParams::Visual(params)) => match page {
+            Some(page) => {
+                super::visual::visual(check.id.as_str(), &params, page, site, description, started)
+                    .await
+            }
+            None => skipped(check, started),
+        },
+        Ok(CheckParams::Budget(params)) => match page {
+            Some(page) => super::budget::budget(&params, page, site, description, started).await,
+            None => skipped(check, started),
+        },
+        Ok(CheckParams::Preview(params)) => match page {
+            Some(page) => {
+                super::preview::preview(check, &params, page, site, description, started).await
+            }
+            None => skipped(check, started),
+        },
+        Ok(CheckParams::Page(params)) => match (&check.kind, page) {
+            (CheckKind::ScreenshotOnly, Some(page)) => {
+                super::browser::screenshot_only(
+                    check,
+                    &params,
+                    page,
+                    site.deadline,
+                    description,
+                    started,
+                )
+                .await
+            }
+            _ => skipped(check, started),
+        },
         Err(why) => error(description, &why.message, started),
     }
 }
 
-/// The result of a kind this version does not run: it says so, and it passes and fails nothing.
+/// The result of a kind this version does not run: it says so, says what it needs, and it passes
+/// and fails nothing. A skip is never silent: the limit travels as the reason, the log (the
+/// Evidence excerpt) and the result's not-verified line, which comes from `command`.
 fn skipped(check: &CrewCheck, started: Instant) -> Ran {
-    ran(
+    let why = skip_reason(&check.kind);
+    let mut result = ran(
         CheckOutcome::Skipped,
-        format!("{}: not run by this version", kind_name(check)),
-        String::new(),
+        format!("{}: not run by this version. {why}", kind_name(check)),
+        why.to_owned(),
         started,
-    )
+    );
+    result.reason = Some(why.to_owned());
+    result
+}
+
+/// The kinds this version does not run, each with the accepted limit it records (#793): what the
+/// kind needs and the decision that has to come before it can run. The sentence is also the
+/// result's not-verified line, which the run page cuts at 200 characters, so each one stays well
+/// under that. The same sentences are recorded in docs/crew.md, "Check kinds this version does not
+/// run", and a test compares the two.
+const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
+    (
+        CheckKind::Preview,
+        "A preview needs the desktop app's browser engine, and this device offers none. The decision is made: the key's serve command serves the page, and an error-level console message fails it.",
+    ),
+    (
+        CheckKind::VisualCompare,
+        "A visual compare needs the desktop app's browser engine, and this device offers none. The decision is made: a protected baseline, 0.1% of pixels, images kept in the run's evidence.",
+    ),
+    (
+        CheckKind::ScreenshotOnly,
+        "A screenshot needs the desktop app's browser engine, and this device offers none. The decision on storage is made: the image stays in the run's evidence.",
+    ),
+    (
+        CheckKind::AccessibilityAudit,
+        "An accessibility audit needs a rendered page and a decision on which accessibility bar counts as passing.",
+    ),
+    (
+        CheckKind::PerformanceBudget,
+        "A performance budget needs the desktop app's browser engine, and this device offers none. The decision is made: the key names the metric and its maximum.",
+    ),
+    (
+        CheckKind::LicenceScan,
+        "A licence scan needs a decision on allowed licences as data the owner signs off, and an offline dependency licence source.",
+    ),
+];
+
+/// A kind whose limit is in [`ACCEPTED_LIMITS`] but whose sentence was not found there: the list is
+/// the record, so this is only reachable if the two disagree.
+const NO_LIMIT_RECORDED: &str =
+    "This kind has no runner in this version and no accepted limit recorded for it.";
+
+/// A kind that does have a runner reached `skipped`, which is a bug here rather than a limit.
+const HAS_A_RUNNER: &str =
+    "This kind has a runner in this version, so a skip is a bug and not a limit.";
+
+/// Why one kind this version does not run stays skipped, in one sentence: its accepted limit, or
+/// `manual`'s own answer (a person decides it in the verifier). Every kind is listed, so a kind
+/// added later has to be classified here rather than skipping without a word.
+fn skip_reason(kind: &CheckKind) -> &'static str {
+    match kind {
+        CheckKind::Preview
+        | CheckKind::VisualCompare
+        | CheckKind::ScreenshotOnly
+        | CheckKind::AccessibilityAudit
+        | CheckKind::PerformanceBudget
+        | CheckKind::LicenceScan => ACCEPTED_LIMITS
+            .iter()
+            .find(|(listed, _)| listed == kind)
+            .map_or(NO_LIMIT_RECORDED, |(_, why)| *why),
+        CheckKind::Manual => {
+            "A manual check is decided by a person in the verifier, so no runner runs it."
+        }
+        CheckKind::Command
+        | CheckKind::Test
+        | CheckKind::Lint
+        | CheckKind::Typecheck
+        | CheckKind::CustomScript
+        | CheckKind::FileScope
+        | CheckKind::DiffSize
+        | CheckKind::Schema
+        | CheckKind::HttpProbe
+        | CheckKind::RepoRequired
+        | CheckKind::SecretScan => HAS_A_RUNNER,
+    }
 }
 
 /// Runs one command line in `worktree`, as the answer key's command checks run: it passes on exit 0.

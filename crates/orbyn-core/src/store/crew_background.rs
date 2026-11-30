@@ -107,6 +107,8 @@ pub struct NewWatchChange<'a> {
     pub action: &'a str,
     /// Why a template start was refused, in the fixed codes `crate::crew::watch` owns; only a refused start carries one.
     pub reason_code: Option<&'a str>,
+    /// The run a started template created; only a `started_template` row carries one.
+    pub run_id: Option<&'a str>,
     pub at_unix: i64,
     pub exit_code: Option<i64>,
     pub tail: Option<&'a str>,
@@ -120,6 +122,8 @@ pub struct WatchChangeRow {
     pub action: String,
     /// Why a template start was refused, in the fixed codes `crate::crew::watch` owns; None on every other row.
     pub reason_code: Option<String>,
+    /// The run a started template created; None on every other row and on a row written before migration 94.
+    pub run_id: Option<String>,
     pub at_unix: i64,
     pub exit_code: Option<i64>,
     pub tail: Option<String>,
@@ -161,6 +165,7 @@ fn watch_change_row(row: &Row<'_>) -> rusqlite::Result<WatchChangeRow> {
         kind: row.get("kind")?,
         action: row.get("action")?,
         reason_code: row.get("reason_code")?,
+        run_id: row.get("run_id")?,
         at_unix: row.get("at_unix")?,
         exit_code: row.get("exit_code")?,
         tail: row.get("tail")?,
@@ -888,19 +893,20 @@ impl Store {
         })
     }
 
-    /// The newest schedule bucket this crew has fired (claimed), or none. A bucket at or before it never fires again, so a clock
-    /// that moves back cannot re-fire a bucket the crew already had, and a bucket that was only claimed counts as fired.
+    /// The newest schedule window start (in unix seconds) this crew has fired (claimed), or none. A start at or before it
+    /// never fires again, so a clock that moves back cannot re-fire a window the crew already had, and a window that was only
+    /// claimed counts as fired.
     pub fn latest_schedule_bucket(&self, crew: &str) -> Result<Option<i64>> {
         self.latest_bucket("schedule", crew)
     }
 
-    /// The newest watch bucket this crew has checked (claimed), or none: the same rule as a schedule's bucket, so a watch checks
-    /// once per bucket and a clock that moves back checks nothing again.
+    /// The newest watch window start (in unix seconds) this crew has checked (claimed), or none: the same rule as a
+    /// schedule's start, so a watch checks once per window and a clock that moves back checks nothing again.
     pub fn latest_watch_bucket(&self, crew: &str) -> Result<Option<i64>> {
         self.latest_bucket("watch", crew)
     }
 
-    /// The newest bucket claimed for a crew under `prefix` (`schedule` or `watch`).
+    /// The newest window start claimed for a crew under `prefix` (`schedule` or `watch`).
     fn latest_bucket(&self, prefix: &str, crew: &str) -> Result<Option<i64>> {
         let low = format!("{prefix}:{crew}:");
         // ':' is followed by ';' in byte order, so this range is every identity that starts with `low`.
@@ -1465,8 +1471,8 @@ impl Store {
             )?;
             if let Some(change) = change {
                 tx.execute(
-                    "INSERT INTO crew_watch_changes (background_id, kind, at_unix, exit_code, action, tail, reason_code)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO crew_watch_changes (background_id, kind, at_unix, exit_code, action, tail, reason_code, run_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         state.background_id,
                         change.kind,
@@ -1475,6 +1481,7 @@ impl Store {
                         change.action,
                         change.tail,
                         change.reason_code,
+                        change.run_id,
                     ],
                 )?;
             }

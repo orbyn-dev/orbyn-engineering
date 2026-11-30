@@ -1,0 +1,339 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MockApi } from "../../../../../mock/api";
+import type { Project } from "../../../../api/types";
+import type { CapacityState } from "../../../../generated/CapacityState";
+import type { HeldStart } from "../../../../generated/HeldStart";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { installMockFetch } from "../../../../test-support";
+import { RESUMED_DISMISSED_KEY } from "./capacityBannerModel";
+import { ReviewTab } from "./ReviewTab";
+
+let mock: MockApi;
+beforeEach(() => {
+  mock = installMockFetch();
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("the live Review queue", () => {
+  it("lists the service's merges ranked as sent, with the proof its record holds and no guess where it holds none", async () => {
+    mock.reset("crew-review-queue");
+    render(<ReviewTab />);
+    const list = await screen.findByRole("list", { name: "Merges to review" });
+    const [top, late] = within(list).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    expect(top).toHaveTextContent("crew/keys-rotate");
+    expect(top).toHaveTextContent("Checks 2 of 3");
+    expect(top).toHaveTextContent("Reviewed by 3 lanes · 2 engines");
+    expect(top).toHaveTextContent("1 finding · 2 fixed");
+    expect(top).toHaveTextContent("Not verified: 2");
+    expect(top).toHaveTextContent("3 files, 41 lines · 9be4410");
+    expect(top.querySelector(".crew-apq-top")).not.toBeNull();
+    expect(late).toHaveTextContent("crew/docs-login");
+    expect(late).toHaveTextContent("Overdue");
+    expect(late).toHaveTextContent("The review window has passed");
+    expect(late).not.toHaveTextContent("Checks");
+    const chips = screen.getByRole("group", { name: "Filter the Review queue" });
+    expect(within(chips).getByRole("button", { name: "To review 2" })).toBeVisible();
+    expect(within(chips).getByRole("button", { name: "High 1" })).toBeVisible();
+    expect(within(chips).getByRole("button", { name: "Overdue 1" })).toBeVisible();
+  });
+
+  it("has no page to open and no write: titles are text and Looks good says it is not connected", async () => {
+    mock.reset("crew-review-queue");
+    render(<ReviewTab />);
+    const list = await screen.findByRole("list", { name: "Merges to review" });
+    expect(within(list).queryByRole("button", { name: "crew/keys-rotate" })).toBeNull();
+    expect(within(list).queryByRole("button", { name: "Comment" })).toBeNull();
+    expect(within(list).queryByRole("button", { name: "Revert" })).toBeNull();
+    for (const button of within(list).getAllByRole("button", { name: "Looks good" })) expect(button).toBeDisabled();
+  });
+
+  it("says Nothing to review for an empty queue", async () => {
+    mock.reset("crew-empty");
+    render(<ReviewTab />);
+    expect(await screen.findByText("Nothing to review")).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Merges to review" })).toBeNull();
+  });
+
+  it("says how many more wait in the Inbox, with a link there, beside a queue or an empty one, and says nothing at zero", async () => {
+    mock.reset("crew-review-queue");
+    const first = render(<ReviewTab />);
+    const line = await screen.findByTestId("waiting-elsewhere");
+    expect(line).toHaveTextContent("5 more wait for you in the Inbox");
+    expect(within(line).getByRole("link", { name: "the Inbox" })).toHaveAttribute("href", "#/crew/inbox");
+    first.unmount();
+    mock.reset("crew-review-queue-elsewhere-only");
+    const second = render(<ReviewTab />);
+    expect(await screen.findByText("Nothing to review")).toBeVisible();
+    expect(screen.getByTestId("waiting-elsewhere")).toHaveTextContent("5 more wait for you in the Inbox");
+    second.unmount();
+    mock.reset("crew-empty");
+    render(<ReviewTab />);
+    expect(await screen.findByText("Nothing to review")).toBeVisible();
+    expect(screen.queryByTestId("waiting-elsewhere")).toBeNull();
+  });
+
+  it("says it is reading while the read is on its way, and names a failed read with a way to try again", async () => {
+    mock.reset("crew-review-queue");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/crew/autopilot/review")) await held;
+      return real(input, init);
+    });
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    expect(screen.getByRole("status")).toHaveTextContent("Reading the Review queue");
+    answer();
+    expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
+    cleanup();
+
+    mock.fail("/api/crew/autopilot/review", 1);
+    render(<ReviewTab />);
+    expect(await screen.findByText("Can’t read the Review queue")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
+  });
+
+  it("says 1 more waits for a single wait elsewhere", async () => {
+    mock.reset("crew-review-queue");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await real(input, init);
+      if (!String(input).includes("/api/crew/autopilot/review")) return response;
+      const body = (await response.json()) as { waiting_elsewhere?: unknown };
+      body.waiting_elsewhere = [{ kind: "task_needs_person", count: 1 }];
+      return new Response(JSON.stringify(body), { status: response.status });
+    });
+    render(<ReviewTab />);
+    expect(await screen.findByTestId("waiting-elsewhere")).toHaveTextContent("1 more waits for you in the Inbox");
+  });
+
+  it("presses a filter chip, shows its merges only, and leaves To review pressed off", async () => {
+    mock.reset("crew-review-queue");
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    const chips = await screen.findByRole("group", { name: "Filter the Review queue" });
+    expect(within(chips).getByRole("button", { name: "To review 2" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(chips).getByRole("button", { name: "Overdue 1" }));
+    expect(within(chips).getByRole("button", { name: "Overdue 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(chips).getByRole("button", { name: "To review 2" })).toHaveAttribute("aria-pressed", "false");
+    const items = within(screen.getByRole("list", { name: "Merges to review" })).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent("crew/docs-login");
+  });
+});
+
+const project: Project = {
+  id: "p-app",
+  name: "orbyn-engineering-app",
+  path: "/fixture/app",
+  trusted: true,
+  is_git: true,
+  managed: false,
+  scratch: false,
+  created_at: "2026-10-01T00:00:00Z",
+};
+
+const capacityState = (over: Partial<CapacityState> = {}): CapacityState => ({
+  project: "p-app",
+  waiting: 6,
+  limit: 8,
+  sampling: "off",
+  pause_enabled: true,
+  settings_saved: true,
+  plan: [],
+  held: [],
+  picked: [],
+  ...over,
+});
+
+const started = (id: string, started_unix: number): HeldStart => ({
+  id,
+  kind: "background",
+  key: id,
+  state: "started",
+  waiting: 6,
+  limit: 8,
+  first_seen_unix: started_unix,
+  last_seen_unix: started_unix,
+  started_unix,
+});
+
+/** What the wrapped capacity read answers: a state, or a 500. */
+let servedCapacity: CapacityState | "error" = "error";
+
+function serveCapacity(answer: CapacityState | "error") {
+  servedCapacity = answer;
+}
+
+const writes = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST" || init?.method === "PUT");
+
+async function bannerOf(heading: string): Promise<HTMLElement> {
+  const text = await screen.findByText(heading);
+  const banner = text.closest(".crew-bn");
+  if (!(banner instanceof HTMLElement)) throw new Error("The capacity banner is not drawn");
+  return banner;
+}
+
+describe("the capacity banners on the live Review tab", () => {
+  beforeEach(() => {
+    servedCapacity = "error";
+    useWorkspace.setState({ projects: { data: [project], error: null, loading: false } });
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if ((init?.method ?? "GET") === "GET" && url.startsWith("/api/crew/capacity?")) {
+        const answer = servedCapacity;
+        return answer === "error"
+          ? new Response(JSON.stringify({ code: "internal", message: "The store is busy." }), { status: 500 })
+          : new Response(JSON.stringify(answer), { status: 200 });
+      }
+      return real(input, init);
+    });
+  });
+
+  it("draws the over banner with the paused counts, a link to the limit, and a Planned way to the oldest merge", async () => {
+    mock.reset("crew-review-queue");
+    serveCapacity(capacityState({ waiting: 9, paused: { waiting: 9, limit: 8 } }));
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+
+    const banner = await bannerOf("New low-priority starts are paused: your review queue is over its limit.");
+    expect(banner).toHaveAttribute("role", "status");
+    expect(banner).toHaveTextContent(
+      "New low-priority starts are paused: your review queue is over its limit. 9 changes are waiting for your review and your limit is 8. Running work carries on, and tasks you start and High-priority work are not paused.",
+    );
+    const oldest = within(banner).getByRole("button", { name: /Open the oldest/ });
+    expect(oldest).toBeDisabled();
+    expect(oldest).toHaveTextContent("Planned");
+    expect(within(banner).queryByRole("button", { name: "Dismiss" })).toBeNull();
+
+    await user.click(within(banner).getByRole("button", { name: "Change the limit" }));
+    expect(window.location.hash).toBe("#/settings/crew/capacity");
+    expect(writes()).toEqual([]);
+  });
+
+  it("draws the resumed banner with the starts in the newest one's minute, in the viewer's local time", async () => {
+    const at = 1_793_923_230;
+    mock.reset("crew-review-queue");
+    serveCapacity(
+      capacityState({
+        held: [started("newest", at), started("within", at - 30), started("older", 1_793_900_000)],
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+
+    const banner = await bannerOf("New low-priority starts have resumed.");
+    const time = new Date(at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    expect(banner).toHaveAttribute("role", "status");
+    expect(banner).toHaveTextContent(
+      `New low-priority starts have resumed. 6 changes are waiting for your review, under your limit of 8. 2 paused tasks began at ${time}.`,
+    );
+    const dismiss = within(banner).getByRole("button", { name: "Dismiss" });
+    expect(dismiss).toHaveClass("btn-small", "btn-quiet");
+
+    await user.click(within(banner).getByRole("button", { name: "Open the Board" }));
+    expect(window.location.hash).toBe("#/crew/board");
+    expect(writes()).toEqual([]);
+  });
+
+  it("hides the resumed banner when dismissed, and a later render of the tab keeps it hidden", async () => {
+    const at = 1_793_923_230;
+    mock.reset("crew-review-queue");
+    serveCapacity(capacityState({ held: [started("only", at)] }));
+    const reads = vi.spyOn(Storage.prototype, "getItem");
+    const user = userEvent.setup();
+    const first = render(<ReviewTab />);
+
+    const banner = await bannerOf("New low-priority starts have resumed.");
+    await user.click(within(banner).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("New low-priority starts have resumed.")).toBeNull();
+    expect(globalThis.localStorage.getItem(RESUMED_DISMISSED_KEY)).toBe(String(at));
+
+    first.unmount();
+    const before = reads.mock.calls.filter(([key]) => key === RESUMED_DISMISSED_KEY).length;
+    render(<ReviewTab />);
+    await waitFor(() =>
+      expect(reads.mock.calls.filter(([key]) => key === RESUMED_DISMISSED_KEY).length).toBeGreaterThan(before),
+    );
+    expect(screen.queryByText("New low-priority starts have resumed.")).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
+  it("draws the resumed banner again when a later resume has a newer at", async () => {
+    const at = 1_793_923_230;
+    mock.reset("crew-review-queue");
+    serveCapacity(capacityState({ held: [started("first", at)] }));
+    const user = userEvent.setup();
+    const first = render(<ReviewTab />);
+
+    const banner = await bannerOf("New low-priority starts have resumed.");
+    await user.click(within(banner).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("New low-priority starts have resumed.")).toBeNull();
+    first.unmount();
+
+    const later = at + 3_600;
+    serveCapacity(capacityState({ held: [started("later", later)] }));
+    render(<ReviewTab />);
+    const again = await bannerOf("New low-priority starts have resumed.");
+    const time = new Date(later * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    expect(again).toHaveTextContent(`1 paused task began at ${time}.`);
+  });
+
+  it("draws the resumed banner and dismisses it for the session where storage refuses", async () => {
+    const at = 1_793_923_230;
+    mock.reset("crew-review-queue");
+    serveCapacity(capacityState({ held: [started("only", at)] }));
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("Storage is blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("Storage is blocked");
+    });
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+
+    const banner = await bannerOf("New low-priority starts have resumed.");
+    await user.click(within(banner).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("New low-priority starts have resumed.")).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
+  it("says at your limit when the queue is back exactly at it, in the singular", async () => {
+    const at = 1_793_923_230;
+    mock.reset("crew-review-queue");
+    serveCapacity(capacityState({ waiting: 1, limit: 1, held: [started("only", at)] }));
+    render(<ReviewTab />);
+
+    const banner = await bannerOf("New low-priority starts have resumed.");
+    const time = new Date(at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    expect(banner).toHaveTextContent(
+      `New low-priority starts have resumed. 1 change is waiting for your review, at your limit of 1. 1 paused task began at ${time}.`,
+    );
+  });
+
+  it("draws the over banner above Nothing to review as well", async () => {
+    mock.reset("crew-empty");
+    serveCapacity(capacityState({ waiting: 9, paused: { waiting: 9, limit: 8 } }));
+    render(<ReviewTab />);
+
+    expect(await screen.findByText("Nothing to review")).toBeVisible();
+    expect(await bannerOf("New low-priority starts are paused: your review queue is over its limit.")).toBeVisible();
+    expect(writes()).toEqual([]);
+  });
+
+  it("keeps the queue and draws no banner when the capacity read fails", async () => {
+    mock.reset("crew-review-queue");
+    serveCapacity("error");
+    render(<ReviewTab />);
+
+    expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
+    expect(screen.queryByText(/New low-priority starts/)).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+});
+

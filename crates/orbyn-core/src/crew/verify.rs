@@ -15,7 +15,7 @@ use orbyn_contracts::{
 };
 use sha2::{Digest, Sha256};
 
-use super::checks::{Ran, Site, run_check, tail};
+use super::checks::{Ran, Site, tail};
 use super::guard::{key_needles, redact, refuse_leak, refuse_secret, withhold};
 use super::leases::{core_author, internal, timestamp};
 use super::protect::{Snapshot, protected_changes};
@@ -506,7 +506,11 @@ impl Core {
                     } else {
                         // Boxed: this future is the biggest one in the verify chain, and the chain is awaited from the
                         // forge watch, so it sits on a small stack (a 2 MiB thread overflowed there).
-                        Box::pin(run_check(check, &site)).await
+                        let page = self.browser_host().map(|host| super::browser::PageHost {
+                            host,
+                            evidence: self.crew_page_evidence_dir(&task.id),
+                        });
+                        Box::pin(super::checks::run_check_with(check, &site, page.as_ref())).await
                     }
                 }
             };

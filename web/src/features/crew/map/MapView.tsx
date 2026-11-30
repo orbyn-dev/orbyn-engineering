@@ -65,7 +65,13 @@ function CrewMap({ crew }: { crew: string }) {
           A list was cut at its cap; the newest are shown.
         </p>
       ) : null}
-      {summary ? <p className="mp-summary" data-testid="map-summary">{summary}</p> : null}
+      {summary ? (
+        <p className="mp-summary" data-testid="map-summary">
+          {summary}
+          {/* The whole crew is idle: it has run work, nothing is working and nothing waits. Never a word of one worker. */}
+          {map.idle === true ? <> · <b className="mp-idle">Idle</b></> : null}
+        </p>
+      ) : null}
       <ul className="mp-engines" aria-label="Engines">
         {map.engines.map((row) => (
           <li key={row.engine}>

@@ -6,9 +6,8 @@
 :root[data-theme="dark"] .settings-page {
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-opacity='.94' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E");
 }
-.settings-page .settings-title {
-  font-size: var(--text-section);
-}
+/* The page title keeps the shared page-title size from pages.css: Settings draws its title in a span rather than an h1, but it
+   is the page title every other page draws, and re-declaring its size here drew Settings one step smaller than those pages (#1115). */
 .settings-page .setting-group h2 {
   padding: 12px 0 6px;
 }
@@ -212,7 +211,7 @@
   box-shadow: inset 0 -1px 0 var(--color-borderStrong);
   color: var(--color-textSoft);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 .kc.warn {
   color: var(--color-warnText);
@@ -339,7 +338,7 @@
   margin: 0;
   padding: 6px 9px 3px;
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 .settings-search-menu a {
   display: flex;
@@ -410,12 +409,13 @@
   color: var(--color-textSoft);
 }
 
-/* Titled groups read as a quiet label between lists. */
+/* Titled groups take the one section-heading style (Components v30, type-scale-pages): 13/500 in ink, as Usage's sections. */
 .settings-page .setting-group > h2 {
   padding: 18px 0 4px;
-  color: var(--color-muted);
-  font-size: var(--text-label);
-  font-weight: 400;
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+  line-height: 19px;
 }
 .set-hosts-head {
   display: flex;
@@ -587,7 +587,7 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--color-muted);
 }
 .set-checkouts .mono {
@@ -868,7 +868,7 @@
   display: block;
   margin-top: 2px;
   color: var(--color-muted);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
 }
 .set-track .set-pill {
@@ -1094,6 +1094,13 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-page [data-anchored="true"] { animation: none; }
+}
+/* The anchored row above declares outline: none, but base.css's [tabindex]:focus-visible ring has the same specificity
+   and comes later in the cascade, so it applied anyway: this rule wins the tie. The blue inset ring is the focus
+   indicator, and forced colors gets a real outline below because that mode drops the inset shadow. */
+.settings-page [data-anchored="true"]:focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .settings-page [data-anchored="true"]:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; }
 }
 
 /* Theme editor: the element inspector (parity K15). Settings is hidden while picking so the app behind it can be pointed at. */

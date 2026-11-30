@@ -108,6 +108,8 @@ mod crew_retry_tests;
 #[cfg(test)]
 mod crew_skill_proposals_tests;
 #[cfg(test)]
+mod crew_start_from_brief_tests;
+#[cfg(test)]
 mod crew_tasks_tests;
 #[cfg(test)]
 mod crew_tests;

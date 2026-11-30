@@ -5,7 +5,7 @@
 // was in, and it is a Person write. Nothing is sent until a person saves: with no offset stored the service cannot
 // resolve "17:00 local", and it sends nothing rather than early.
 import { useRef, useState } from "react";
-import { toFailure, useAsync } from "../../../../lib/useAsync";
+import { useAsync } from "../../../../lib/useAsync";
 import type { AutopilotDigestSchedule } from "../../../../generated/AutopilotDigestSchedule";
 import { crewApi } from "./api";
 
@@ -39,8 +39,9 @@ function Row() {
         setSaved(view);
         setDraft(null);
       },
-      (error: unknown) => {
-        setFailed(toFailure(error).message);
+      () => {
+        // The service answers with its own error text (an internal error reads "Orbyn hit an internal error"); the row says it in its own words.
+        setFailed("Could not save the daily digest time.");
         setDraft(null);
       },
     ).finally(() => {

@@ -14,7 +14,8 @@ export function ReviewCard({
   onLooksGood,
 }: {
   entry: QueueEntry;
-  onOpen(entry: QueueEntry, dialog?: OpenDialog): void;
+  /** Absent where there is no page for one merge yet: the title is text and Comment and Revert are not drawn. */
+  onOpen?(entry: QueueEntry, dialog?: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
 }) {
   const classes = ["crew-apq", entry.top ? "crew-apq-top" : "", entry.state === "overdue" ? "crew-apq-od" : "", entry.state === "reverted" ? "crew-apq-rv" : ""];
@@ -25,9 +26,13 @@ export function ReviewCard({
         <RiskChip tier={entry.tier} />
       </div>
       <div className="crew-apq-tt">
-        <button type="button" className="crew-link" onClick={() => onOpen(entry)}>
-          {entry.title}
-        </button>
+        {onOpen ? (
+          <button type="button" className="crew-link" onClick={() => onOpen(entry)}>
+            {entry.title}
+          </button>
+        ) : (
+          <span className="crew-link">{entry.title}</span>
+        )}
         <div className="crew-apq-m">
           {entry.meta}
           {entry.marker ? <span className="crew-mk">{entry.marker}</span> : null}
@@ -43,26 +48,34 @@ export function ReviewCard({
           <>
             <Act label="Open the revert" primary />
             <Act label="Create a check" />
-            <Button small onClick={() => onOpen(entry, "comment")}>
-              Comment
-            </Button>
+            {onOpen ? (
+              <Button small onClick={() => onOpen(entry, "comment")}>
+                Comment
+              </Button>
+            ) : null}
           </>
         ) : batch ? (
           <>
             <Act label={`Looks good for all ${batch}`} primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} />
-            <Button small onClick={() => onOpen(entry)}>
-              {`Open the ${batch}`}
-            </Button>
+            {onOpen ? (
+              <Button small onClick={() => onOpen(entry)}>
+                {`Open the ${batch}`}
+              </Button>
+            ) : null}
           </>
         ) : (
           <>
             <Act label="Looks good" primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} />
-            <Button small onClick={() => onOpen(entry, "comment")}>
-              Comment
-            </Button>
-            <Button small onClick={() => onOpen(entry, "revert")}>
-              Revert
-            </Button>
+            {onOpen ? (
+              <>
+                <Button small onClick={() => onOpen(entry, "comment")}>
+                  Comment
+                </Button>
+                <Button small onClick={() => onOpen(entry, "revert")}>
+                  Revert
+                </Button>
+              </>
+            ) : null}
           </>
         )}
       </div>

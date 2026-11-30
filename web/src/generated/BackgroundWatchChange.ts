@@ -16,6 +16,11 @@ reason?: string | null,
  */
 reason_code?: string | null, 
 /**
+ * The run a started template created, so "Open the run" opens that run; absent on every other row and on a row
+ * written before the run was recorded.
+ */
+run_id?: string | null, 
+/**
  * When the change happened, as RFC 3339.
  */
 at: string, exit_code?: number | null, 

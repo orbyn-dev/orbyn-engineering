@@ -148,6 +148,14 @@ impl ResultRequest {
         )
     }
 
+    /// The schema an engine may enforce itself, or none. Native structured output is strict: an object lists every one of
+    /// its properties as required and allows no others, and a few keywords it cannot take are left out. A schema outside
+    /// that shape is not sent natively (the engine would refuse the turn); it keeps the prompt instruction, and the core
+    /// validates the answer either way.
+    pub fn native_schema(&self) -> Option<&Value> {
+        strict_shape(&self.schema, true).then_some(&self.schema)
+    }
+
     /// The value in a final assistant message, checked against the schema.
     pub fn read(&self, text: &str) -> std::result::Result<Value, Reason> {
         let body = extract(text)?;
@@ -187,6 +195,80 @@ impl ResultRequest {
                 json!({ "ok": false, "reason": reason.code() }),
             )],
         }
+    }
+}
+
+/// Whether `schema` is in the shape native structured output takes: a root object, every object listing all its
+/// properties as `required` with `additionalProperties: false`, and none of the keywords it does not support.
+fn strict_shape(schema: &Value, root: bool) -> bool {
+    const UNSUPPORTED: [&str; 8] = [
+        "$ref",
+        "oneOf",
+        "allOf",
+        "not",
+        "if",
+        "patternProperties",
+        "propertyNames",
+        "unevaluatedProperties",
+    ];
+    let Some(map) = schema.as_object() else {
+        return false;
+    };
+    if root && map.get("type").and_then(Value::as_str) != Some("object") {
+        return false;
+    }
+    if UNSUPPORTED.iter().any(|key| map.contains_key(*key)) {
+        return false;
+    }
+    let is_object =
+        map.get("type").and_then(Value::as_str) == Some("object") || map.contains_key("properties");
+    if is_object {
+        let Some(properties) = map.get("properties").and_then(Value::as_object) else {
+            return false;
+        };
+        let required: HashSet<&str> = map
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if map.get("additionalProperties") != Some(&Value::Bool(false))
+            || properties.len() != required.len()
+            || !properties.keys().all(|key| required.contains(key.as_str()))
+        {
+            return false;
+        }
+        if !properties.values().all(|child| strict_shape(child, false)) {
+            return false;
+        }
+    }
+    let nested = |key: &str| map.get(key).is_none_or(|child| strict_shape(child, false));
+    let branches = map
+        .get("anyOf")
+        .and_then(Value::as_array)
+        .is_none_or(|list| list.iter().all(|child| strict_shape(child, false)));
+    nested("items")
+        && branches
+        && map
+            .get("$defs")
+            .and_then(Value::as_object)
+            .is_none_or(|defs| defs.values().all(|child| strict_shape(child, false)))
+}
+
+impl super::RunManager {
+    /// What `run_id`'s engine is given to enforce, when it takes a schema itself and the run's schema is in its shape.
+    pub(super) fn native_result_schema(
+        &self,
+        run_id: &str,
+        engine_takes_it: bool,
+    ) -> Option<Value> {
+        if !engine_takes_it {
+            return None;
+        }
+        self.results
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(run_id)
+            .and_then(|request| request.native_schema().cloned())
     }
 }
 

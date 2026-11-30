@@ -104,7 +104,7 @@ pub struct AutopilotRateRow {
 }
 
 wire! {
-/// The trust record the risk score reads: revert rates by area and by engine over the window, on this device.
+/// The trust record the risk score reads: revert rates by area, by engine and by reviewer over the window, on this device.
 pub struct AutopilotTrust {
     pub window_days: u32,
     pub min_sample: u32,
@@ -112,6 +112,12 @@ pub struct AutopilotTrust {
     pub total: AutopilotRate,
     pub areas: Vec<AutopilotRateRow>,
     pub engines: Vec<AutopilotRateRow>,
+    /// The reviewer numbers (slice 4g): for each engine whose review lanes read a merge, the merges it read and how many of them
+    /// were reverted. A reviewer's own precision (the findings it filed, and how many a finding check confirmed) needs a per-finding
+    /// read this one does not make, and a person's solo work is not recorded, so neither is here.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<AutopilotRateRow>>")]
+    pub reviewers: Vec<AutopilotRateRow>,
     /// The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Earning a higher mode is not built.
     pub autonomy_by_area: bool,
     pub truncated: bool,
@@ -188,6 +194,14 @@ pub struct AutopilotReviewItem {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaMode>>")]
     pub area_modes: Vec<AutopilotAreaMode>,
+    /// The engine routed to build the task, when the task has a route decision.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub engine: Option<String>,
+    /// The routed model, set with `engine`; redacted, at most 80 characters.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
 }
 }
 
@@ -503,6 +517,18 @@ pub struct AutopilotBisectCheck {
 }
 
 wire! {
+/// The repository check that failed at the commit that broke main: its command line, its exit code when it ended with one,
+/// and the last lines of its output, redacted, at most 600 characters.
+pub struct AutopilotFailingCheck {
+    pub command: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub exit_code: Option<i32>,
+    pub output: String,
+}
+}
+
+wire! {
 pub struct AutopilotWatch {
     pub rows: Vec<AutopilotWatchRow>,
     pub total: u32,
@@ -597,6 +623,10 @@ pub struct AutopilotLogRow {
     pub second: Option<AutopilotSecondKey>,
     /// The second key was missing, so the person is told to sign in to a second engine.
     pub needs_second_engine: bool,
+    /// Set on a `main_broken` row when the watch observed the failing run; absent otherwise.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub failing_check: Option<AutopilotFailingCheck>,
     /// The row as stored, cleaned.
     pub body: Value,
 }

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orbyn_contracts::{AuditEvent, CreateThread, NeedsYouKind, StopDetail};
+use orbyn_contracts::{AuditEvent, CreateThread, ModelSelection, NeedsYouKind, StopDetail};
 use rusqlite::params;
 use serde_json::json;
 
@@ -490,4 +490,69 @@ async fn a_crash_between_the_resume_commit_and_the_prompt_stops_once() {
             .any(|item| item.id == id),
         "the person is asked about the second death"
     );
+}
+
+/// A message left on the worker with no run to start it: what a restart leaves behind a tool approval it took away.
+fn strand(w: &World, worker: &str) {
+    w.core
+        .store
+        .enqueue(
+            worker,
+            "stale resume brief",
+            &[],
+            &ModelSelection::default(),
+        )
+        .unwrap();
+    assert_eq!(w.core.store.list_queue(worker).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_queue_stranded_behind_a_dead_run_does_not_hold_the_first_resume() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let (id, worker, _) = dead_task(&w, "worker-stranded", 30).await;
+    strand(&w, &worker);
+    w.core.recover_crew_tasks().await;
+
+    let run = w.core.store.crew_run(&id).unwrap().unwrap();
+    assert_eq!((run.resume_count, run.attempts), (1, 1), "resumed once");
+    assert_eq!(w.task(&id).state, "running");
+    w.until("the resume brief starts", |w| {
+        !w.sent_to(&worker).is_empty()
+    })
+    .await;
+    let prompts = w.sent_to(&worker);
+    assert_eq!(prompts.len(), 1, "only the resume brief ran: {prompts:?}");
+    assert!(
+        prompts
+            .iter()
+            .all(|p| p.contains("lost when Orbyn restarted")),
+        "{prompts:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_queue_stranded_after_the_one_resume_stops_the_task_instead_of_waiting() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let (id, worker, _) = dead_task(&w, "worker-stranded-twice", 30).await;
+    // The first restart spent the one resume; the second finds its prompt stranded on the worker.
+    match w.core.store.resume_crew_task(&id).unwrap() {
+        ResumeOutcome::Resumed { .. } => {}
+        ResumeOutcome::Refused(why) => panic!("the resume was refused: {why}"),
+        ResumeOutcome::NotInFlight => panic!("the task was not in flight"),
+    }
+    strand(&w, &worker);
+    w.core.recover_crew_tasks().await;
+
+    let task = w.task(&id);
+    assert_eq!(task.state, "stopped");
+    assert_eq!(task.stop_reason.as_deref(), Some("engine_error"));
+    assert_eq!(
+        one_audit(&w, &id, "crew.task.restart_stopped").detail,
+        json!({ "why": "already_resumed" })
+    );
+    assert!(
+        w.core.store.list_queue(&worker).unwrap().is_empty(),
+        "the stranded message was cleared"
+    );
+    assert!(w.sent_to(&worker).is_empty(), "nothing ran on the worker");
 }

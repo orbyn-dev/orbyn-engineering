@@ -83,7 +83,19 @@ pub struct HttpProbeParams {
     pub expect_status: u16,
 }
 
-/// A page that must load; a preview also requires no console errors.
+/// A page that must load, served by the key's own command: it passes with an HTTP 200 and no error-level console message
+/// or uncaught exception in the 5 seconds after load. `serve` runs in the task's worktree like a `command` check and is
+/// stopped when the page has been seen.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewParams {
+    pub serve: String,
+    pub url: CrewLoopbackUrl,
+    #[serde(default)]
+    pub screenshot: Option<bool>,
+}
+
+/// A page that must load.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageParams {
@@ -95,16 +107,34 @@ pub struct PageParams {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VisualParams {
+    /// A name for the frame, shown with the result.
     pub frame: CrewShortText,
-    pub tolerance_permille: u32,
+    /// The baseline PNG, a repository file the answer key protects (the worker cannot rewrite it).
+    pub baseline: CrewPath,
+    /// The command that serves the page, as for a `preview`.
+    pub serve: String,
+    pub url: CrewLoopbackUrl,
+    /// The share of differing pixels that still passes, in thousandths. It can only tighten [`DEFAULT_TOLERANCE_PERMILLE`].
+    #[serde(default)]
+    pub tolerance_permille: Option<u32>,
 }
+
+/// The share of differing pixels a `visual_compare` allows when the key does not tighten it: 0.1%.
+pub const DEFAULT_TOLERANCE_PERMILLE: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetParams {
+    /// The command that serves the page, as for a `preview`.
+    pub serve: String,
+    pub url: CrewLoopbackUrl,
+    /// One of [`BUDGET_METRICS`]; the unit is in its name.
     pub metric: CrewToken,
     pub max: u64,
 }
+
+/// The metrics a `performance_budget` can bound: counts and bytes, measured exactly, and `lcp_ms`, the one timing metric.
+pub const BUDGET_METRICS: [&str; 4] = ["total_bytes", "js_bytes", "dom_nodes", "lcp_ms"];
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,6 +157,7 @@ pub enum CheckParams {
     DiffSize(DiffSizeParams),
     Schema(SchemaParams),
     HttpProbe(HttpProbeParams),
+    Preview(PreviewParams),
     Page(PageParams),
     Visual(VisualParams),
     Budget(BudgetParams),
@@ -162,7 +193,8 @@ impl CrewCheck {
             DiffSize => CheckParams::DiffSize(read(kind, params)?),
             Schema => CheckParams::Schema(read(kind, params)?),
             HttpProbe => CheckParams::HttpProbe(read(kind, params)?),
-            Preview | ScreenshotOnly | AccessibilityAudit => CheckParams::Page(read(kind, params)?),
+            Preview => CheckParams::Preview(read(kind, params)?),
+            ScreenshotOnly | AccessibilityAudit => CheckParams::Page(read(kind, params)?),
             VisualCompare => CheckParams::Visual(read(kind, params)?),
             PerformanceBudget => CheckParams::Budget(read(kind, params)?),
             RepoRequired | Manual => CheckParams::Named(read(kind, params)?),
@@ -187,9 +219,29 @@ impl CrewCheck {
                     "params: a diff_size check sets max_files or max_lines",
                 ));
             }
+            CheckParams::Budget(p) => {
+                text("serve", &p.serve, 1000)?;
+                if !BUDGET_METRICS.contains(&p.metric.as_str()) {
+                    return Err(CrewError::invalid(format!(
+                        "params: metric is one of {}",
+                        BUDGET_METRICS.join(", ")
+                    )));
+                }
+                if p.max == 0 {
+                    return Err(CrewError::invalid("params: max is at least 1"));
+                }
+            }
+            CheckParams::Preview(p) => text("serve", &p.serve, 1000)?,
             CheckParams::HttpProbe(p) => within("expect_status", p.expect_status.into(), 100, 599)?,
             CheckParams::Visual(p) => {
-                within("tolerance_permille", p.tolerance_permille.into(), 0, 1000)?
+                text("serve", &p.serve, 1000)?;
+                if p.tolerance_permille
+                    .is_some_and(|t| t > DEFAULT_TOLERANCE_PERMILLE)
+                {
+                    return Err(CrewError::invalid(format!(
+                        "params: tolerance_permille only tightens the default of {DEFAULT_TOLERANCE_PERMILLE} (0.1% of pixels)"
+                    )));
+                }
             }
             _ => {}
         }

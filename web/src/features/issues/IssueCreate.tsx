@@ -61,7 +61,7 @@ const scopeOf = (row: TrackerRow): string => row.scope ?? "";
 const badgeOf = (tracker: TrackerKind): string => TRACKER_NAMES[tracker].slice(0, 2).toUpperCase();
 
 /** Whether a candidates read means this tracker has no label and people list (`422 unsupported`) or no route at all. */
-const noCandidates = (failure: ApiFailure): boolean => failure.status === 422 || routeAbsent(failure.status, failure.code);
+const noCandidates = (failure: ApiFailure): boolean => failure.status === 422 || routeAbsent(failure.status, failure.code, failure.message);
 
 function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: TrackerRow[]; preferred: TrackerKind | null; onClose(): void; onCheckList(): void }) {
   const version = useApiVersion();
@@ -71,6 +71,8 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
   const [labels, setLabels] = useState<string[]>([]);
   const [assignees, setAssignees] = useState<{ login: string; id: string }[]>([]);
   const [template, setTemplate] = useState("");
+  // A template chosen over text the person already wrote: asked about, and nothing is replaced until they say so.
+  const [replacing, setReplacing] = useState<string | null>(null);
   const [trackerMenu, setTrackerMenu] = useState<{ x: number; y: number } | null>(null);
   const [templateMenu, setTemplateMenu] = useState<{ x: number; y: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +99,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     if (row.tracker === picked.tracker) return;
     setPicked(row);
     setTemplate("");
+    setReplacing(null);
     setLabels([]);
     setAssignees([]);
     setError(null);
@@ -105,9 +108,12 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
   const pickTemplate = (id: string) => {
     const before = (templates.status === "ready" ? templates.data : []).find((one) => one.id === template)?.body ?? "";
     setTemplate(id);
+    setReplacing(null);
     const chosen = (templates.status === "ready" ? templates.data : []).find((one) => one.id === id);
-    // A template fills a missing description only: text the person typed is never replaced, and its labels are never merged in.
-    if (chosen && (body === "" || body === before)) setBody(chosen.body);
+    // A template fills a missing description at once; over text the person wrote it asks first, and its labels are never merged in.
+    if (!chosen) return;
+    if (body === "" || body === before) setBody(chosen.body);
+    else if (body !== chosen.body) setReplacing(id);
   };
   const checkList = () => {
     // The one answer that can mean the issue exists: the list is re-read, and this draft is never sent again.
@@ -134,7 +140,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
       if (outcomeUnknown(failure)) {
         // The service's own sentence is the screen's: it says the issue was possibly created, so nothing re-sends the draft.
         setUnknown(reasonOf(failure));
-      } else if (failure instanceof ApiFailure && routeAbsent(failure.status, failure.code)) {
+      } else if (failure instanceof ApiFailure && routeAbsent(failure.status, failure.code, failure.message)) {
         markNotOffered("create");
         onClose();
       } else {
@@ -186,7 +192,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
           </button>
         </div>
         {offersTemplates ? (
-          <Field label="Template" hint="Fills the description if it is empty.">
+          <Field label="Template" hint="Fills the description. Asks before it replaces text you wrote.">
             {(props) => (
               <button
                 {...props}
@@ -206,6 +212,15 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
               </button>
             )}
           </Field>
+        ) : templates.status === "error" ? (
+          <p className="iss-quiet iss-new-note">Templates could not be read. Write the issue yourself.</p>
+        ) : null}
+        {replacing !== null ? (
+          <div className="iss-new-ask" role="alert">
+            <span>Replace what you wrote with “{(templates.status === "ready" ? templates.data : []).find((one) => one.id === replacing)?.name}”?</span>
+            <Button tone="quiet" small onClick={() => setReplacing(null)}>Keep my text</Button>
+            <Button tone="primary" small onClick={() => { const chosen = (templates.status === "ready" ? templates.data : []).find((one) => one.id === replacing); if (chosen) setBody(chosen.body); setReplacing(null); }}>Replace</Button>
+          </div>
         ) : null}
         <Field label="Title" error={titleProblem}>
           {(props) => <input {...props} data-dialog-focus type="text" placeholder="A one-line title" value={title} disabled={busy || unknown !== null} onChange={(event) => setTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void submit(); }} />}
@@ -263,6 +278,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
               { label: "Blank", selected: template === "", leadCheck: true, onSelect: () => pickTemplate("") },
               ...(templates.status === "ready" ? templates.data : []).map((one) => ({
                 label: one.name,
+                ...(one.description ? { content: <span className="iss-new-opt"><span>{one.name}</span><span className="iss-quiet">{one.description}</span></span> } : {}),
                 selected: template === one.id,
                 leadCheck: true,
                 onSelect: () => pickTemplate(one.id),

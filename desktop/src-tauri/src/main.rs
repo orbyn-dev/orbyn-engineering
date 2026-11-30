@@ -2,6 +2,7 @@
 
 mod activity;
 mod app_update;
+mod browser;
 mod chrome;
 mod core_process;
 mod desktop_origin;
@@ -184,6 +185,33 @@ fn launch_core(app: &AppHandle) {
                 }
             }
             ServiceMessage::Activity(now) => activity::apply(&messages, now),
+            ServiceMessage::PageCheck {
+                request_id,
+                url,
+                viewport,
+                screenshot,
+                allowed_ms,
+            } => {
+                // A request from a service this shell no longer runs is answered by nobody: the
+                // next service asks again for the work it still has.
+                if messages
+                    .state::<ServiceGeneration>()
+                    .0
+                    .load(Ordering::SeqCst)
+                    == generation
+                {
+                    browser::on_request(
+                        &messages,
+                        browser::Request {
+                            request_id,
+                            url,
+                            viewport,
+                            screenshot,
+                            allowed_ms,
+                        },
+                    );
+                }
+            }
             ServiceMessage::ChooseProjectImage { request_id } => {
                 image_picker::choose(&messages, request_id)
             }
@@ -516,6 +544,10 @@ fn main() {
                     tauri_plugin_window_state::StateFlags::all()
                         - tauri_plugin_window_state::StateFlags::DECORATIONS,
                 )
+                // A page check's window is hidden and belongs to no one: the plugin would restore
+                // it, and a restore ends in `show()` and `set_focus()`, so it is left out entirely.
+                // Application windows keep their state.
+                .with_filter(|label| !browser::is_check_window(label))
                 .build(),
         )
         .manage(Core(Mutex::new(None)))

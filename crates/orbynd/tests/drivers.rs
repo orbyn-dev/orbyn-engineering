@@ -140,7 +140,7 @@ async fn a_codex_turn_waits_for_its_tools_to_start() {
 }
 
 #[tokio::test]
-async fn codex_runs_in_default_collaboration_even_with_plan_mode_saved() {
+async fn codex_runs_every_turn_in_default_collaboration() {
     let dir = TempDir::new();
     let file = dir.path().join("launches");
     let options = Options {
@@ -151,10 +151,9 @@ async fn codex_runs_in_default_collaboration_even_with_plan_mode_saved() {
         ..Options::default()
     };
     let (service, thread) = setup(&dir, options, "codex").await;
-    service.patch(&thread, json!({ "plan_mode": true, "model": "fake-big", "effort": "xhigh", "options": { "service_tier": "priority" } })).await;
+    service.patch(&thread, json!({ "model": "fake-big", "effort": "xhigh", "options": { "service_tier": "priority" } })).await;
     service.admit(&thread, "plan it").await;
     assert_eq!(service.finished(&thread).await, "completed");
-    service.patch(&thread, json!({ "plan_mode": false })).await;
     service.admit(&thread, "continue normally").await;
     assert_eq!(service.finished(&thread).await, "completed");
     let entries: Vec<Value> = std::fs::read_to_string(file)
@@ -179,7 +178,7 @@ async fn codex_runs_in_default_collaboration_even_with_plan_mode_saved() {
         assert_eq!(turn["approvalPolicy"], "on-request");
         assert_eq!(turn["serviceTier"], "priority");
     }
-    // A saved plan_mode no longer restricts a run (the web dropped plan mode): both turns can write.
+    // Plan mode is gone: both turns can write.
     assert_eq!(turns[0]["sandboxPolicy"]["type"], "workspaceWrite");
     assert_eq!(turns[1]["sandboxPolicy"]["type"], "workspaceWrite");
     assert_eq!(turns[0]["threadId"], turns[1]["threadId"]);
@@ -190,13 +189,10 @@ async fn codex_runs_in_default_collaboration_even_with_plan_mode_saved() {
         .collect();
     assert!(threads[0]["threadId"].is_null());
     assert_eq!(threads[1]["threadId"], turns[0]["threadId"]);
-    let plan_context = threads[0]["developerInstructions"].as_str().unwrap();
+    let first_context = threads[0]["developerInstructions"].as_str().unwrap();
     let ordinary_context = threads[1]["developerInstructions"].as_str().unwrap();
-    let plan_instruction = "Plan mode: read and propose a plan. Change nothing.\n";
-    assert!(!plan_context.contains(plan_instruction));
-    assert!(!ordinary_context.contains(plan_instruction));
     assert!(ordinary_context.starts_with("<orbyn_context>\nCheckout:"));
-    assert_eq!(plan_context, ordinary_context);
+    assert_eq!(first_context, ordinary_context);
 }
 
 #[tokio::test]

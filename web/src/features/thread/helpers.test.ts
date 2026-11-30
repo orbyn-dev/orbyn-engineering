@@ -80,8 +80,7 @@ describe("groupThreads", () => {
       position: 0,
       parent_thread_id: null,
       relation: null,
-      permission_mode: "supervised",
-      plan_mode: false,
+      permission_mode: "supervised"
     } satisfies Thread["lifecycle"];
     const groups = arrangeThreads(
       [

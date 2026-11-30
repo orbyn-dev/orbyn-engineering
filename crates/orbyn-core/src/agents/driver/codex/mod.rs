@@ -82,6 +82,10 @@ impl CodexDriver {
 
 #[async_trait]
 impl EngineDriver for CodexDriver {
+    fn native_result_schema(&self) -> bool {
+        true
+    }
+
     fn descriptor(&self) -> EngineDescriptor {
         let (id, name) = self
             .named
@@ -163,6 +167,10 @@ impl EngineDriver for CodexDriver {
 
     fn npm_package(&self) -> Option<&str> {
         Some(maintenance::CODEX.npm_package)
+    }
+
+    fn supports_one_shot(&self) -> bool {
+        true
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {

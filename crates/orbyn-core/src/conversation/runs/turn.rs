@@ -86,7 +86,8 @@ impl RunManager {
             }
         };
         if !retry {
-            self.checkpoint_start(scope, &checkout, run_dir).await;
+            self.checkpoint_start(thread, scope, &checkout, run_dir)
+                .await;
         }
         if let Some(token) = token.take() {
             self.mcp.revoke(&token);
@@ -179,7 +180,6 @@ impl RunManager {
             library_thread,
             route: &route,
             skill_tools: descriptor.capabilities.mcp,
-            plan: scope.plan,
             files: &files,
             handoff: handoff.as_deref(),
         });
@@ -191,6 +191,13 @@ impl RunManager {
             kind.clone()
         } else {
             RunKind::parse(&sent_prompt)
+        };
+        // An engine that enforces a result schema itself is given it with the turn (M20); `execute` then left the prompt
+        // instruction out.
+        let result_schema = if sent_kind == RunKind::Turn {
+            self.native_result_schema(&scope.run_id, driver.native_result_schema())
+        } else {
+            None
         };
         // An app's note rides with the next ordinary turn only, and the timeline
         // records exactly what was sent before the engine sees it.
@@ -250,7 +257,6 @@ impl RunManager {
             context,
             kind: sent_kind,
             mode: scope.mode,
-            plan: scope.plan,
             user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),
@@ -260,6 +266,7 @@ impl RunManager {
             run_dir: run_dir.to_path_buf(),
             confine,
             crew_task,
+            result_schema,
         };
         let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
         let mut warm = warm;

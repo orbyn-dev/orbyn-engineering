@@ -1,20 +1,20 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { Thread } from "../../api/types";
+import type { MockApi } from "../../../mock/api";
+import { createReposMock } from "../../../mock/repos";
+import { setReposApi } from "../repos";
 import { useWorkspace } from "../../product/state/workspace";
 import { useConnection } from "../../product/state/connection";
-import { fileTabId, useUi, type RightTab } from "../../product/state/ui";
+import { cleanTabs, fileTabId, useUi, type RightTab } from "../../product/state/ui";
+import { installMockFetch } from "../../test-support";
 import { PanelHost, type PanelMode } from "./PanelHost";
 import { useEditorSessions, type EditorSession } from "./editor/editorSessions";
 
-vi.mock("./browser/BrowserPanel", () => ({ BrowserPanel: () => <div>Browser content</div> }));
-vi.mock("./diff/DiffPanel", () => ({ DiffPanel: () => <div>Diff content</div> }));
-vi.mock("./files/FileTab", () => ({ FileTab: () => <div>Files content</div> }));
-vi.mock("./activity/ActivityPanel", () => ({ ActivityPanel: () => null }));
-
-const thread = { id: "thread-1" } as Thread;
+/** The engine is part of every real thread: the Tools tab names the engine it lists tools for. */
+const thread = { id: "thread-1", engine: "claude" } as Thread;
 /** A file opened from the left bar: the sixth tab, named by its file. */
 const FILE = fileTabId({ kind: "thread", path: "notes.md" });
 const names = () => screen.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"));
@@ -23,8 +23,11 @@ async function closeOpenTab(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Tab menu" }));
   await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
 }
+let mock: MockApi;
 
 beforeEach(() => {
+  // The panel host draws the real panels; the service is the only fake.
+  mock = installMockFetch();
   vi.spyOn(api, "diff").mockResolvedValue([]);
   vi.spyOn(api, "keybindings").mockResolvedValue({
     rules: [
@@ -34,7 +37,7 @@ beforeEach(() => {
     issues: [],
   } as never);
   useConnection.setState({ offline: false, serviceDown: false });
-  useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library", FILE], panelTabsClosed: ["tools", "linked", "review", "devices", "library"] });
+  useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", FILE], panelTabsClosed: ["tools", "linked", "review", "devices", "library"] });
 });
 
 function panel(props: { mode?: PanelMode; onReturn?: () => void; onToggleMaximize?: () => void; maximized?: boolean } = {}) {
@@ -53,6 +56,30 @@ function panel(props: { mode?: PanelMode; onReturn?: () => void; onToggleMaximiz
 }
 
 describe("surface tabs", () => {
+  it("passes the full repository folder to file actions even when its display label is shortened", async () => {
+    const user = userEvent.setup();
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => { written.push(text); } }, configurable: true });
+    const fullName = `repo-${"x".repeat(59)}`;
+    setReposApi(createReposMock({ threads: { "thread-1": [{ repo_id: "long-repo", name: fullName, branch: "main", added: 0, deleted: 0, trusted: true }] } }));
+    useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "p", cwd: "/w" } as never } });
+    const file = fileTabId({ kind: "thread", path: "notes.txt", repoId: "long-repo" });
+    useUi.setState({ panelTab: file, panelTabOrder: [file] });
+    try {
+      panel();
+      // The real tab menu builds its absolute path from the repository's own folder name, never from the shortened label.
+      await user.click(await screen.findByRole("button", { name: "Tab menu" }));
+      const copy = await screen.findByRole("menuitem", { name: "Copy path" });
+      await waitFor(() => expect(copy).toBeEnabled());
+      await user.click(copy);
+      expect(written).toContain(`/w/${fullName}/notes.txt`);
+    } finally {
+      setReposApi(null);
+      Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+      useWorkspace.setState({ threads: {} });
+    }
+  });
+
   it("opens the file picker from the launcher and shows its configured shortcut", async () => {
     const user = userEvent.setup();
     vi.mocked(api.keybindings).mockResolvedValue({ rules: [{ key: "ctrl+shift+o", command: "filePicker.toggle", when: "!terminalFocus" }], issues: [] } as never);
@@ -93,12 +120,15 @@ describe("surface tabs", () => {
   it("shows the first surface until another is chosen, and keeps the chosen one when its tab is pressed again", async () => {
     const user = userEvent.setup();
     panel();
-    expect(screen.getByText("Diff content")).toBeInTheDocument();
+    // The real DiffPanel draws its scope and, over the empty diff, its working-tree empty state.
+    expect(await screen.findByRole("button", { name: "Scope: Working tree" })).toBeInTheDocument();
+    expect(await screen.findByText("No changes in Working tree.")).toBeInTheDocument();
     expect(screen.queryByLabelText("Open a surface")).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "notes.md" }));
-    expect(screen.getByText("Files content")).toBeInTheDocument();
+    // The real FileTab: this thread has no folder the fake service could resolve it against, so it draws its own loading state.
+    expect(screen.getByText("Loading file")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "notes.md" }));
-    expect(screen.getByText("Files content")).toBeInTheDocument();
+    expect(screen.getByText("Loading file")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Side chat" }));
     expect(screen.getByText("Side chat content")).toBeInTheDocument();
     expect(useUi.getState().panelTab).toBe("side");
@@ -167,7 +197,7 @@ describe("surface tabs", () => {
     await user.click(screen.getByRole("tab", { name: "notes.md" }));
     expect(tabs().filter((tab) => tab.tabIndex === 0)).toEqual([screen.getByRole("tab", { name: "notes.md" })]);
     expect(tabs().filter((tab) => tab.hasAttribute("aria-controls"))).toHaveLength(1);
-    expect(screen.getByRole("tabpanel")).toHaveTextContent("Files content");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("Loading file");
     screen.getByRole("tab", { name: "notes.md" }).focus();
     await user.keyboard("{ArrowLeft}");
     expect(useUi.getState().panelTab).toBe("side");
@@ -190,7 +220,7 @@ describe("surface tabs", () => {
     expect(await screen.findByText("No comments yet")).toBeInTheDocument();
   });
 
-  it("shows Crew views in the launcher as Planned, before Open file…, and opens nothing", async () => {
+  it("shows Crew views in the launcher as Planned while Crew Preview is off, and opens nothing", async () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
@@ -198,19 +228,94 @@ describe("surface tabs", () => {
     expect(item).toHaveTextContent("Planned");
     expect(item).toBeDisabled();
     expect(item).toHaveAttribute("title", "Crew views is not built yet.");
-    // The drawn entry carries no key and no submenu until a read of the thread's crew exists.
+    // The drawn entry carries no key and no submenu until Crew Preview is on.
     expect(item).not.toHaveAttribute("aria-haspopup");
     expect(item.querySelector(".menu-shortcut")).toBeNull();
     await user.click(item);
     expect(useUi.getState().panelTab).toBeNull();
   });
 
+  it("draws the Crew tab after Side chat only while Crew Preview is on, and falls back when it is off", async () => {
+    useUi.setState({
+      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", FILE],
+      panelTabsClosed: ["tools", "linked", "review", "devices", "library"],
+      panelTab: "crew",
+    });
+    const first = panel();
+    expect(screen.queryByRole("tab", { name: "Crew" })).toBeNull();
+    // The saved choice falls back like a saved Library tab when the surface is not offered.
+    expect(screen.getByRole("button", { name: "Tab menu" }).closest(".ctx-title")!.querySelector("b")).toHaveTextContent("Changes");
+    first.unmount();
+
+    mock.reset("crew");
+    panel();
+    expect(await screen.findByRole("tab", { name: "Crew" })).toBeInTheDocument();
+    const labels = within(screen.getByRole("tablist", { name: "Panel tabs" })).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"));
+    expect(labels).toEqual(["Changes", "Browser", "Activity", "Side chat", "Crew", "notes.md"]);
+  });
+
+  it("puts Crew after Side chat when a tab order saved before Crew existed loads", async () => {
+    mock.reset("crew");
+    const { order, closed } = cleanTabs(
+      ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library"],
+      ["tools", "linked", "review", "devices", "library"],
+    );
+    useUi.setState({ panelTabOrder: order, panelTabsClosed: closed.filter((id) => id !== "crew") });
+    panel();
+    expect(await screen.findByRole("tab", { name: "Crew" })).toBeInTheDocument();
+    const labels = within(screen.getByRole("tablist", { name: "Panel tabs" })).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"));
+    expect(labels).toEqual(["Changes", "Browser", "Activity", "Side chat", "Crew"]);
+  });
+
+  it("opens or focuses the one Crew tab on Background from the live Crew views submenu", async () => {
+    mock.reset("crew");
+    useUi.setState({
+      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", FILE],
+      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library"],
+      panelTab: null,
+    });
+    const user = userEvent.setup();
+    panel();
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    const item = await screen.findByRole("menuitem", { name: "Crew views" });
+    await waitFor(() => expect(item).not.toBeDisabled());
+    expect(item).toHaveAttribute("aria-haspopup", "menu");
+    expect(item.querySelector(".menu-shortcut")).toBeNull();
+    await user.click(item);
+    await user.click(await screen.findByRole("menuitem", { name: "Background" }));
+    expect(useUi.getState().panelTab).toBe("crew");
+    expect(screen.getAllByRole("tab", { name: "Crew" })).toHaveLength(1);
+
+    await user.click(screen.getByRole("tab", { name: "Changes" }));
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Crew views" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Background" }));
+    expect(useUi.getState().panelTab).toBe("crew");
+    expect(screen.getAllByRole("tab", { name: "Crew" })).toHaveLength(1);
+    expect(useUi.getState().panelTabOrder.filter((id) => id === "crew")).toHaveLength(1);
+  });
+
+  it("draws the entries shell 1a left out, in the launcher, with the Files tab the explorer replaced gone", async () => {
+    const user = userEvent.setup();
+    panel();
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    const labels = screen.getAllByRole("menuitem").map((item) => item.getAttribute("data-label"));
+    // The three the frame adds after the tabs: Review and comments, Crew views, then Open file….
+    expect(labels.filter((label) => label === "Review and comments" || label === "Crew views" || label === "Open file…")).toEqual([
+      "Review and comments",
+      "Crew views",
+      "Open file…",
+    ]);
+    expect(labels).not.toContain("Files");
+  });
+
   it("always draws the plus; it lists everything that can be opened, and Reset tab order only once the order has changed", async () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
-    // Only entries whose commands have keys show them.
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["ChangesCtrl+D", "BrowserCtrl+Shift+J", "Activity", "Side chat", "Tools", "Linked threads", "Review and comments", "Crew viewsPlanned", "Open file…Ctrl+P"]);
+    // Only entries whose commands have keys show them. The fake service answers 404 for the device routes,
+    // so the real Devices entry is drawn disabled with its reason.
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["ChangesCtrl+D", "BrowserCtrl+Shift+J", "Activity", "Side chat", "Tools", "Linked threads", "Review and comments", "Devices BetaDevices are not available on this service.", "Crew viewsPlanned", "Open file…Ctrl+P"]);
     await user.click(screen.getByRole("menuitem", { name: "Tools" }));
     expect(useUi.getState().panelTab).toBe("tools");
     expect(useUi.getState().panelTabsClosed).toEqual(["linked", "review", "devices", "library"]);
@@ -252,7 +357,7 @@ describe("surface tabs", () => {
     panel();
     await closeOpenTab(user);
     expect(screen.queryByRole("tab", { name: "notes.md" })).not.toBeInTheDocument();
-    expect(useUi.getState().panelTab).toBe("side");
+    expect(useUi.getState().panelTab).toBe("crew");
     expect(useUi.getState().panelTabOrder).not.toContain(FILE);
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     expect(screen.queryByRole("menuitem", { name: "notes.md" })).not.toBeInTheDocument();
@@ -273,7 +378,8 @@ describe("surface tabs", () => {
   it("keeps Changes for a Jujutsu checkout, which is no Git repository but has changes", async () => {
     const user = userEvent.setup();
     useWorkspace.setState({ projects: { data: [{ id: "p", is_git: false } as never], error: null, loading: false } });
-    vi.spyOn(api, "jjStatus").mockResolvedValue({ change_id: "kxq" } as never);
+    // A complete change: the real DiffPanel draws its bookmarks, description and conflict beside the diff.
+    vi.spyOn(api, "jjStatus").mockResolvedValue({ change_id: "kxq", commit_id: "z1", bookmarks: [], description: "worked", conflict: false, changed_files: 1, additions: 2, deletions: 0 } as never);
     render(<PanelHost thread={{ id: "thread-1", project_id: "p" } as Thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => undefined} onReturn={() => undefined} />);
     await waitFor(() => expect(api.jjStatus).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
@@ -328,6 +434,8 @@ describe("surface tabs", () => {
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Tab menu" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open a tab" })).toBeInTheDocument();
+    // The line the frame draws, which came back when the left-bar explorer replaced the Files tab.
+    expect(screen.getByText("Add a tab with +, or open a file from the left bar.")).toBeInTheDocument();
     const choices = screen.getByText("Nothing open").parentElement!;
     expect([...choices.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Changes", "Browser", "Tools"]);
     await user.click(screen.getByRole("button", { name: "Browser" }));
@@ -403,7 +511,9 @@ describe("reordering by drag", () => {
       release(10);
       expect(names()).toEqual(["Side chat", "Changes", "Browser", "Activity", "notes.md"]);
       expect(document.querySelector(".ctx-ins")).toBeNull();
-      expect(screen.getByRole("status")).toHaveTextContent("Tab moved");
+      // The panel's own live region: the DiffPanel's loading state has a status role too, so the region is named by
+      // the one attribute only it carries.
+      expect(document.querySelector('[role="status"][aria-live="polite"]')).toHaveTextContent("Tab moved");
       await user.click(screen.getByRole("button", { name: "Open a tab" }));
       await user.click(screen.getByRole("menuitem", { name: "Reset tab order" }));
       expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
@@ -500,7 +610,7 @@ describe("connection states in the panel", () => {
     panel();
     expect(screen.getByText("Waiting for the Orbyn service")).toBeInTheDocument();
     expect(screen.getByText("The diff comes back when the service does.")).toBeInTheDocument();
-    expect(screen.queryByText("Diff content")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Scope: Working tree" })).not.toBeInTheDocument();
   });
 
   it("names the maximise button Restore once the panel is maximised", () => {
@@ -525,7 +635,9 @@ describe("connection states in the panel", () => {
     }
     useUi.setState({ panelTab: "browser" });
     panel();
-    expect(screen.getByText("Browser content")).toBeInTheDocument();
+    // The real BrowserPanel is still drawn: its tab strip and start view, not the waiting line.
+    expect(screen.getByRole("tablist", { name: "Browser tabs" })).toBeInTheDocument();
+    expect(screen.getByText("No preview yet")).toBeInTheDocument();
     expect(screen.queryByText("Waiting for the Orbyn service")).not.toBeInTheDocument();
   });
 
@@ -534,7 +646,9 @@ describe("connection states in the panel", () => {
     useUi.setState({ panelTab: "browser" });
     panel();
     expect(document.querySelector("[data-offline]")).toBeNull();
-    expect(screen.getByText("Browser content")).toBeInTheDocument();
+    // The Browser draws its own offline note; the panel draws none for it.
+    expect(screen.getByText("You’re offline")).toBeInTheDocument();
+    expect(document.querySelector(".conn-panel-banner")).toBeNull();
     expect(screen.queryByText("You’re offline.")).not.toBeInTheDocument();
   });
 });
@@ -613,6 +727,8 @@ describe("tabs that do not fit", () => {
     await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
     await waitFor(() => expect(screen.getByRole("tab", { selected: true })).toHaveFocus());
     expect(screen.getByRole("tab", { selected: true })).toHaveAttribute("aria-label", "Activity");
+    // The real ActivityPanel over a thread with no log yet: it draws its own empty state instead of looping on the store.
+    expect(screen.getByText("No activity yet")).toBeInTheDocument();
   });
 
   it("fits all six tabs at 320px with Tools open, with no more button", () => {
@@ -715,6 +831,48 @@ describe("unsaved files and the tab menu", () => {
     await user.click(screen.getByRole("button", { name: "Tab menu" }));
     const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
     expect(items).toEqual(expect.arrayContaining(["Copy path", "Copy relative path", "Close tabAlt+W", "Close other tabs", "Close all tabs", "Maximise panel"]));
+  });
+
+  it("copies the open tab's absolute path with the repository folder the thread names", async () => {
+    const user = userEvent.setup();
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => { written.push(text); } }, configurable: true });
+    setReposApi(createReposMock({ threads: { "thread-1": [{ repo_id: "planner", name: "orbyn-planner", branch: "orbyn/1058", added: 0, deleted: 0, trusted: true }] } }));
+    useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", cwd: "/w" } as never } });
+    const FOREIGN = fileTabId({ kind: "thread", path: "notes.txt", repoId: "planner" });
+    useUi.setState({ panelTab: FOREIGN, panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library", FOREIGN] });
+    panel();
+    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    const copy = await screen.findByRole("menuitem", { name: "Copy path" });
+    // The menu builds the path once the thread's repositories have been read and name this repository.
+    await waitFor(() => expect(copy).toBeEnabled());
+    await user.click(copy);
+    expect(written).toContain("/w/orbyn-planner/notes.txt");
+    setReposApi(null);
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    useWorkspace.setState({ threads: {} });
+  });
+
+  it("copies a primary-repository tab's absolute path with that repository's folder and names it on the tab", async () => {
+    const user = userEvent.setup();
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => { written.push(text); } }, configurable: true });
+    setReposApi(createReposMock({ threads: { "thread-1": [{ repo_id: "p", name: "orbyn-engineering", branch: "orbyn/1058", added: 0, deleted: 0, trusted: true }] } }));
+    useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "p", cwd: "/w" } as never } });
+    const PRIMARY = fileTabId({ kind: "thread", path: "main.ts", repoId: "p", primary: true });
+    useUi.setState({ panelTab: PRIMARY, panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library", PRIMARY] });
+    panel();
+    // The primary repository's tab names it, so two files of the same name in two repositories are told apart.
+    expect(await screen.findByRole("tab", { name: "main.ts (orbyn-engineering)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    const copy = await screen.findByRole("menuitem", { name: "Copy path" });
+    // The menu builds the path once the thread's repositories have been read and name this repository.
+    await waitFor(() => expect(copy).toBeEnabled());
+    await user.click(copy);
+    expect(written).toContain("/w/orbyn-engineering/main.ts");
+    setReposApi(null);
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    useWorkspace.setState({ threads: {} });
   });
 });
 

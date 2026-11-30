@@ -99,6 +99,16 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   useEffect(() => {
     if (proposal && text === null) setText(proposal.text);
   }, [proposal, text]);
+  // A read that no longer holds this proposal open (the person's write got through before the connection failed, or it was
+  // dismissed elsewhere) leaves nothing to review: the person goes back to the Lessons page, told what became of it.
+  const settled = proposals.status === "ready" ? proposals.list.proposals.find((one) => one.id === id) : undefined;
+  const gone = proposals.status === "ready" && !proposal;
+  useEffect(() => {
+    if (!gone || !here.current) return;
+    if (settled?.state === "approved") markSkillAdded(settled.skill?.name ?? proposalName(settled), settled.lessons.length);
+    else useUi.getState().pushToast("This proposal is not open any more.");
+    navigate({ name: "settings", section: "crew", crewPage: "lessons", repo });
+  }, [gone, settled, repo]);
   if (proposals.status === "missing") return null;
   const head = (
     <>
@@ -188,7 +198,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
         ) : !proposal.can_approve ? (
           <div className="cx-fbx cx-amber" role="status" style={{ flexDirection: "row", gap: "8px", alignItems: "flex-start" }}>
             <Ic n="alert" sm />
-            <span style={{ color: "var(--color-text)", fontSize: "12.5px" }}>
+            <span style={{ color: "var(--color-text)", fontSize: "13px" }}>
               <Lead colon>{active === null ? STALE_APPROVE_OFF_WAITING : staleWords(active)}</Lead>
             </span>
           </div>
@@ -245,7 +255,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
             {lines} lines · {padding.length} characters
           </span>
         </div>
-        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>
+        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           {busy ? REVIEW_NOTE_BUSY : REVIEW_NOTE}
         </p>
         <div className="cx-ppfoot">

@@ -303,6 +303,10 @@ pub(super) fn turn_params(
     if let Some(tier) = tier_param(spec) {
         params["serviceTier"] = tier;
     }
+    // Codex enforces the schema on this turn's final message itself (M20).
+    if let Some(schema) = &spec.result_schema {
+        params["outputSchema"] = schema.clone();
+    }
     Ok(params)
 }
 
@@ -310,8 +314,6 @@ pub(super) fn turn_params(
 fn sandbox_mode<'a>(spec: &RunSpec, sandbox: &'a str) -> &'a str {
     if spec.confine.is_some() {
         "danger-full-access"
-    } else if spec.plan {
-        "read-only"
     } else {
         sandbox
     }

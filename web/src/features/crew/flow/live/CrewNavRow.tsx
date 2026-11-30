@@ -1,5 +1,8 @@
 import { Users } from "lucide-react";
 import { routeHref, type Route } from "../../../../product/state/route";
+import { useRepo } from "../../autopilot/approvals/AutonomyAreas";
+import { useNeedsYou, type NeedsState } from "../../needsyou/useNeedsYou";
+import { useSharedNeeds } from "../../needsyou/NeedsYouShared";
 import "./flow-live.css";
 import { useCrewFlag } from "./useCrewFlag";
 
@@ -16,6 +19,28 @@ export function CrewNavRow({ route }: { route: Route }) {
       <Users size={15} aria-hidden />
       <span className="nav-row-label">Crew</span>
       <span className="fv-nav-note">Preview</span>
+      <NeedsCount />
     </a>
+  );
+}
+
+/** What waits for the person: the Inbox's own read and number, in the muted ink, and nothing at zero or while it is not known. */
+function NeedsCount() {
+  const shared = useSharedNeeds();
+  return shared ? <Count state={shared.state} /> : <Alone />;
+}
+
+function Alone() {
+  const repo = useRepo();
+  return <Count state={useNeedsYou(repo === "loading" || repo === null ? null : repo.id)} />;
+}
+
+function Count({ state }: { state: NeedsState }) {
+  const count = state.status === "ready" ? state.items.length : 0;
+  if (count === 0) return null;
+  return (
+    <span className="fv-nav-count" aria-label={`${count} ${count === 1 ? "thing waits" : "things wait"} for you`}>
+      {count}
+    </span>
   );
 }

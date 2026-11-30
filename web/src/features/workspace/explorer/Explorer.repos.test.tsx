@@ -1,20 +1,24 @@
-import { act, configure, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dataChanged } from "../../../api/shell";
+import "../../../app/routeScreens.test-support";
 import { App } from "../../../app/App";
 import { createReposMock } from "../../../../mock/repos";
 import { startDataRefresh } from "../../../lib/dataRefresh";
+import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { installMockFetch } from "../../../test-support";
+import { FILE_MENTION_REPO_TYPE, FILE_MENTION_TYPE } from "../../../product/composer/skillMention";
 import { setReposApi, type RepoRow, type ThreadRepo } from "../../repos";
 import { useExplorer } from "./store";
 
 // F70 (#1058): the left explorer browses the open multi-repository thread's chosen repository through the thread's own
 // file tree route (`?repo_id=`); a thread in one repository keeps exactly the explorer it had, with no chooser and no
-// such read. The repository also governs the file tab: a file of the primary repository opens as the thread's own tab,
-// a file of another repository as that repository's tab, so its read and write name that repository.
+// such read. The repository also governs the file tab: a file opens as its repository's tab, which names it. The primary
+// repository's tab is still the thread's own for reads, writes and failures and only names the repository; another
+// repository's tab reads and writes with its `repo_id`.
 const THREAD = "t-done";
 const PRIMARY = "p-app";
 const OTHER = "orbyn-planner";
@@ -77,12 +81,16 @@ function serveTrees() {
   return reads;
 }
 
+/** The tree reads of the thread under test: the dev mock's own multi-repository thread is read too. */
+const threadReads = (reads: string[]) => reads.filter((url) => url.startsWith(`/api/threads/${THREAD}/`));
+
 // Whole-App renders that wait for the tree reads: at the file's top, so the first test gets the longer timeout too.
 vi.setConfig({ testTimeout: 30_000 });
 configure({ asyncUtilTimeout: 8000 });
 
 beforeEach(() => {
   useExplorer.getState().reset();
+  useComposerChips.setState({ chips: {}, reviewDrafts: {} });
   installMockFetch();
   useUi.setState({ projectFolders: true, panelOpen: false, panelTab: null, panelTabOrder: ["diff", "browser", "activity", "side", "tools"], panelTabsClosed: ["diff", "browser", "activity", "side", "tools"], layouts: {}, leftBarView: "files", explorerOpen: {}, sidebarWidth: 224 });
   useUi.getState().setPrefs({ welcomeDone: true });
@@ -110,12 +118,12 @@ it("offers the repository chooser, opens the primary repository's tree, and send
   expect(within(checkout).getByRole("img", { name: "This thread’s repository" })).toBeInTheDocument();
   // Its root is read through the thread's file tree route, with no repo_id: the primary repository.
   expect(await findRow(/^main\.ts/)).toBeInTheDocument();
-  await waitFor(() => expect(reads).toHaveLength(1));
-  const asked = new URL(reads[0]!, "http://x");
+  await waitFor(() => expect(threadReads(reads)).toHaveLength(1));
+  const asked = new URL(threadReads(reads)[0]!, "http://x");
   expect(asked.pathname).toBe(`/api/threads/${THREAD}/files`);
   expect(asked.searchParams.get("path")).toBe("");
   expect(asked.searchParams.has("repo_id")).toBe(false);
-  expect(reads.every((url) => !url.includes("repo_id="))).toBe(true);
+  expect(threadReads(reads).every((url) => !url.includes("repo_id="))).toBe(true);
 });
 
 it("switching loads the other repository's tree with repo_id, and each file opens as its repository's tab", async () => {
@@ -132,26 +140,67 @@ it("switching loads the other repository's tree with repo_id, and each file open
   // The other repository's tree replaces the checkout row's: its own files, none of the primary's.
   expect(await findRow(/^planner\.ts/)).toBeInTheDocument();
   expect(maybeRow(/^main\.ts/)).toBeNull();
-  expect(reads.some((url) => url.includes(`repo_id=${OTHER}`) && url.includes("path="))).toBe(true);
-  const other = new URL(reads.find((url) => url.includes(`repo_id=${OTHER}`))!, "http://x");
+  expect(threadReads(reads).some((url) => url.includes(`repo_id=${OTHER}`) && url.includes("path="))).toBe(true);
+  const other = new URL(threadReads(reads).find((url) => url.includes(`repo_id=${OTHER}`))!, "http://x");
   expect(other.pathname).toBe(`/api/threads/${THREAD}/files`);
   expect(other.searchParams.get("repo_id")).toBe(OTHER);
   expect(other.searchParams.get("path")).toBe("");
 
   // A folder of that repository is one level deeper, with the same repo_id ...
   await user.click(await findRow(/^plans/));
-  await waitFor(() => expect(reads.some((url) => url.includes("path=plans") && url.includes(`repo_id=${OTHER}`))).toBe(true));
+  await waitFor(() => expect(threadReads(reads).some((url) => url.includes("path=plans") && url.includes(`repo_id=${OTHER}`))).toBe(true));
   // ... and its file opens as the thread's tab of that repository.
   await user.click(await findRow(/^plan\.md/));
   expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "plans/plan.md", repoId: OTHER }));
 
-  // The primary repository's own file opens as the thread's own tab, without a repository on it, as the rest of the app
-  // opens its files: preview, line comments and the composer's actions are the normal file tab's.
+  // The primary repository's own file opens as the thread's own tab, which names the repository: its read, write and
+  // failure paths stay the thread's own, and its chip and Copy path say `<name>/<path>` rather than the task folder's.
   await waitFor(() => expect(chooser()).toHaveAccessibleName("Repository: orbyn-planner"));
   await user.click(chooser());
   await user.click(await screen.findByRole("menuitem", { name: "orbyn-engineering" }));
   await user.click(await findRow(/^main\.ts/));
-  expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "main.ts" }));
+  expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "main.ts", repoId: PRIMARY, primary: true }));
+});
+
+it("carries another repository's identity when its file is dragged or added, and leaves the primary's file alone", async () => {
+  const user = userEvent.setup();
+  twoRepositories();
+  serveTrees();
+  render(<App />);
+
+  // The primary repository's checkout row is the thread's own: its files stay undraggable and unaddable from here, as before.
+  const primary = await findRow(/^main\.ts/);
+  const primaryDrag = vi.fn();
+  fireEvent.dragStart(primary, { dataTransfer: { setData: primaryDrag } });
+  expect(primaryDrag).not.toHaveBeenCalled();
+  expect(primary).not.toHaveAttribute("draggable");
+
+  // The other repository's file carries its client-only id and name beside the path in its worktree.
+  await waitFor(() => expect(chooser()).toHaveAccessibleName("Repository: orbyn-engineering"));
+  await user.click(chooser());
+  await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
+  const foreign = await findRow(/^planner\.ts/);
+  const setData = vi.fn();
+  fireEvent.dragStart(foreign, { dataTransfer: { setData } });
+  expect(setData).toHaveBeenCalledWith(FILE_MENTION_TYPE, "planner.ts");
+  expect(setData).toHaveBeenCalledWith(FILE_MENTION_REPO_TYPE, JSON.stringify({ repoId: OTHER, repoName: "orbyn-planner" }));
+
+  // Its own row menu adds it to the open thread's message as that repository's file.
+  await user.pointer({ keys: "[MouseRight]", target: foreign });
+  const menu = await screen.findByRole("menu", { name: "File actions" });
+  expect(within(menu).queryByRole("menuitem", { name: /Add to this thread/ })).toBeInTheDocument();
+  await user.click(within(menu).getByRole("menuitem", { name: /Add to this thread/ }));
+  expect(useComposerChips.getState().chips[THREAD]?.[0]).toMatchObject({
+    kind: "file",
+    path: "planner.ts",
+    repoId: OTHER,
+    repoName: "orbyn-planner",
+  });
+
+  // Put the shared repository choice back to the primary for the tests after this one.
+  await waitFor(() => expect(chooser()).toHaveAccessibleName("Repository: orbyn-planner"));
+  await user.click(chooser());
+  await user.click(await screen.findByRole("menuitem", { name: "orbyn-engineering" }));
 });
 
 it("an ordinary thread draws no chooser and asks for no repository tree", async () => {
@@ -202,17 +251,17 @@ it("reads the thread's repository tree again on re-entry", async () => {
   const reads = serveTrees();
   render(<App />);
   await findRow(/^main\.ts/);
-  await waitFor(() => expect(reads).toHaveLength(1));
+  await waitFor(() => expect(threadReads(reads)).toHaveLength(1));
 
   await user.click(await findRow("Tool call states"));
   await waitFor(() => expect(window.location.hash).toBe("#/threads/t-tools"));
 
-  const before = reads.length;
+  const before = threadReads(reads).length;
   await user.click(await findRow("Explain how the event log resumes"));
   await waitFor(() => expect(window.location.hash).toBe(`#/threads/${THREAD}`));
 
   expect(await findRow(/^main\.ts/)).toBeInTheDocument();
-  await waitFor(() => expect(reads.length).toBeGreaterThan(before));
+  await waitFor(() => expect(threadReads(reads).length).toBeGreaterThan(before));
 });
 
 it("reads the thread's repository tree again when the project's files change", async () => {
@@ -221,10 +270,10 @@ it("reads the thread's repository tree again when the project's files change", a
   const reads = serveTrees();
   render(<App />);
   await findRow(/^main\.ts/);
-  await waitFor(() => expect(reads).toHaveLength(1));
+  await waitFor(() => expect(threadReads(reads)).toHaveLength(1));
 
   act(() => dataChanged("explorer:p-app"));
-  await waitFor(() => expect(reads).toHaveLength(2));
+  await waitFor(() => expect(threadReads(reads)).toHaveLength(2));
   stop();
 });
 

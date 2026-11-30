@@ -182,21 +182,60 @@ it("draws the Template row only where the service offers templates, fills a miss
   expect(mock.creates[0]!.labels).toBeUndefined();
 });
 
-it("a template fills only a missing description: text the person typed is never replaced", async () => {
+it("a template chosen over text the person wrote asks first: Keep my text leaves it, Replace puts the template in", async () => {
   const mock = createIssuesMock({ trackers: trackers(), templates: { gitlab: TEMPLATES }, unsupportedCandidates: ["gitlab"] });
   setIssuesApi(mock);
   const user = userEvent.setup();
   list();
   const dialog = await open(user);
-  await user.click(within(dialog).getByRole("button", { name: `Tracker: GitHub · ${REPO}` }));
+  await user.click(within(dialog).getByRole("button", { name: `Tracker: GitHub \u00b7 ${REPO}` }));
   const trackerMenu = await screen.findByRole("menu", { name: "Tracker" });
-  await user.click(within(trackerMenu).getByRole("menuitem", { name: `GitLab · ${GITLAB}` }));
+  await user.click(within(trackerMenu).getByRole("menuitem", { name: `GitLab \u00b7 ${GITLAB}` }));
   const templateButton = await within(dialog).findByRole("button", { name: "Template: Blank" });
-  await user.type(within(dialog).getByRole("textbox", { name: "Description" }), "My own words");
+  expect(within(dialog).getByText("Fills the description. Asks before it replaces text you wrote.")).toBeVisible();
+  const description = within(dialog).getByRole("textbox", { name: "Description" });
+  await user.type(description, "My own words");
   await user.click(templateButton);
-  const templateMenu = await screen.findByRole("menu", { name: "Template" });
+  let templateMenu = await screen.findByRole("menu", { name: "Template" });
+  // Each template names its own one line, as the tracker gave it.
+  expect(within(templateMenu).getByText("Something is broken")).toBeVisible();
   await user.click(within(templateMenu).getByRole("menuitem", { name: "Bug report" }));
-  expect(within(dialog).getByRole("textbox", { name: "Description" })).toHaveValue("My own words");
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Replace what you wrote with \u201cBug report\u201d?");
+  // Nothing is replaced until they say so.
+  expect(description).toHaveValue("My own words");
+  await user.click(within(dialog).getByRole("button", { name: "Keep my text" }));
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  expect(description).toHaveValue("My own words");
+  // Choosing again and answering Replace puts the template's text in.
+  await user.click(within(dialog).getByRole("button", { name: "Template: Bug report" }));
+  templateMenu = await screen.findByRole("menu", { name: "Template" });
+  await user.click(within(templateMenu).getByRole("menuitem", { name: "Blank" }));
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Template: Blank" }));
+  templateMenu = await screen.findByRole("menu", { name: "Template" });
+  await user.click(within(templateMenu).getByRole("menuitem", { name: "Bug report" }));
+  await user.click(await within(dialog).findByRole("button", { name: "Replace" }));
+  expect(description).toHaveValue("Steps to reproduce:");
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+});
+
+it("says so when the templates could not be read, and the form still works", async () => {
+  const mock = createIssuesMock({ trackers: trackers(), templates: { gitlab: TEMPLATES }, unsupportedCandidates: ["gitlab"] });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  list();
+  const dialog = await open(user);
+  // GitHub's own templates read has answered by the time its pickers are drawn; the next read, GitLab's, is the one that fails.
+  expect(await within(dialog).findByRole("group", { name: "Labels" })).toBeVisible();
+  mock.failNext("templates");
+  await user.click(within(dialog).getByRole("button", { name: `Tracker: GitHub \u00b7 ${REPO}` }));
+  const trackerMenu = await screen.findByRole("menu", { name: "Tracker" });
+  await user.click(within(trackerMenu).getByRole("menuitem", { name: `GitLab \u00b7 ${GITLAB}` }));
+  expect(await within(dialog).findByText("Templates could not be read. Write the issue yourself.")).toBeVisible();
+  expect(within(dialog).queryByRole("button", { name: /^Template:/ })).toBeNull();
+  await user.type(within(dialog).getByRole("textbox", { name: "Title" }), "By hand");
+  await user.click(within(dialog).getByRole("button", { name: "Create issue" }));
+  await waitFor(() => expect(mock.creates).toHaveLength(1));
 });
 
 it("does not offer the Person-class New issue control in a browser tab with no desktop shell", async () => {

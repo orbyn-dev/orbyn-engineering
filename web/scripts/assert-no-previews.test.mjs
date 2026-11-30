@@ -36,7 +36,7 @@ describe("assert-no-previews", () => {
   });
 
   it("passes the real Crew screens, which ship behind the service's own flag", () => {
-    const real = `"Crew is not connected to this app yet";"/api/crew/preview";.ap-chip{display:inline-flex};"/api/crew/trust";.cx-dash{display:flex}`;
+    const real = `"Crew is not connected to this app yet";"/api/crew/preview";.ap-chip{display:inline-flex};.crew-apq{display:grid};"/api/crew/trust";.cx-dash{display:flex}`;
     expect(run({ "crew.js": real }).status).toBe(0);
   });
 
@@ -44,7 +44,6 @@ describe("assert-no-previews", () => {
     ["the Crew hash route", `const r=/^#\\/preview\\/crew\\/([a-z-]+)$/;`],
     ["the Crew route as text", `location.hash="#/preview/crew/review-queue"`],
     ["a Crew frame id", `["mergequeue-narrow-panel"]`],
-    ["a Crew screen class", `.crew-apq{display:grid}`],
     ["the Issues hash route", `location.hash.startsWith("#/preview/issues")`],
     ["the Issues mock", `module.createIssuesMock({ delayMs: 400 })`],
     ["a Crew dashboard frame id", `["dash-narrow-window"]`],

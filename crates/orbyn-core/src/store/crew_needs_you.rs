@@ -24,11 +24,12 @@ pub struct NeedsYouDismissal {
     pub since: String,
 }
 
-/// One task and the project of its lead thread, when it still has one.
+/// One task, the project of its lead thread and that thread, when it still has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NeedsYouTask {
     pub task: CrewTask,
     pub project_id: Option<String>,
+    pub lead_thread_id: Option<String>,
 }
 
 /// One task whose last cancel attempt failed, with the project of its lead thread and when that attempt was recorded.
@@ -66,7 +67,7 @@ impl Store {
             .map(|state| rusqlite::types::Value::from((*state).to_owned()))
             .collect();
         let mut sql = format!(
-            "SELECT t.*, th.project_id AS lead_project
+            "SELECT t.*, th.project_id AS lead_project, r.lead_thread_id AS lead_thread_id
              FROM crew_tasks t
              LEFT JOIN crew_runs r ON r.task_id = t.id
              LEFT JOIN threads th ON th.id = r.lead_thread_id
@@ -88,6 +89,7 @@ impl Store {
                 Ok(NeedsYouTask {
                     task: super::crew::task_row(row)?,
                     project_id: row.get("lead_project")?,
+                    lead_thread_id: row.get("lead_thread_id")?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

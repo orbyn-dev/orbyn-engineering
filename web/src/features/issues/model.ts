@@ -1,6 +1,8 @@
+import type { PullChecks } from "../../generated/PullChecks";
 import type { IssueQuery, IssueRef, IssueState, IssueSummary, LinkedPullRequest, TrackerKind, TrackerRow, TrackerStatus } from "./contract";
 import { TRACKER_KINDS, TRACKER_NAMES } from "./contract";
 import { relativeTime } from "../../lib/format";
+import { checksWord } from "../../product/pulls/labels";
 
 /** The word the state shows: Open, Closed, or Closed as not planned when the tracker says so. Never colour alone. */
 export function stateWord(state: IssueState): string {
@@ -211,5 +213,21 @@ export function pullWord(pull: Pick<LinkedPullRequest, "state" | "is_draft">): s
   if (pull.state === "closed") return "Closed";
   return pull.is_draft ? "Draft" : null;
 }
+
+/** Where a linked pull request's checks stand, in the Pull requests list's own words: the same `PullChecks` counts. */
+export interface LinkedChecksWord {
+  tone: "fail" | "running" | "pass" | "neutral" | "none";
+  label: string;
+}
+
+/**
+ * The checks word for a linked pull request, from the counts the tracker reported. `null` when it reported none: absent is
+ * unknown, never "no checks" (docs/issues.md), so the row says nothing rather than claiming there are no checks.
+ */
+export const linkedChecksWord = (checks: PullChecks | null | undefined): LinkedChecksWord | null => {
+  if (!checks) return null;
+  const { tone, label } = checksWord(checks, 60);
+  return { tone, label };
+};
 
 export const capText = capped;

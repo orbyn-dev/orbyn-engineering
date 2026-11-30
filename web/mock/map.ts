@@ -63,6 +63,7 @@ function nodes(scenario: string): FlowNode[] {
     case "crew-map-empty": return [lead()];
     case "crew-map-engine-states": return [lead(), ...Object.keys(FIVE).slice(1).map((engine) => worker(engine, engine, "Model", "needs_person", `Work on ${engine}`, { engine_status: FIVE[engine] }))];
     case "crew-map-scrubbed": return [lead(), worker("[redacted]", "codex", "GPT-5.5", "running", "Work whose member name was scrubbed"), worker("Withheld.", "opencode", "DeepSeek V4", "running", "Work whose member name was withheld"), base[2]!];
+    case "crew-map-idle": return [lead(), worker("implement", "claude", "Sonnet 5.5", "passed", "Rename returnTo to next"), worker("review", "codex", "GPT-5.5", "passed", "Review the rename")];
     case "crew-map-one": return [lead(), base[2]!];
     case "crew-map-many": return [lead(), ...Array.from({ length: 12 }, (_, i) => worker(`worker-${i + 1}`, ["claude", "codex", "opencode"][i % 3]!, "Sonnet 5.5", i % 4 === 0 ? "passed" : "running", `Task ${i + 1}`))];
     case "crew-map-deep": return [lead(), base[1]!];
@@ -130,7 +131,7 @@ export function mapMock(scenario: string, method: string, path: string, query: U
   if (path === "/api/crew/flow/map") {
     const list = nodes(scenario);
     const engines = [...new Set(list.map((node) => node.engine))].map((engine) => ({ engine, status: status(engine, scenario) }));
-    const body: FlowMap = { crew, nodes: list, edges: edges(scenario), engines, truncated: scenario === "crew-map-truncated" };
+    const body: FlowMap = { crew, idle: scenario === "crew-map-idle", nodes: list, edges: edges(scenario), engines, truncated: scenario === "crew-map-truncated" };
     return { status: 200, body: hostile ? { ...body, nodes: list.map((node) => ({ ...node, thread: HOSTILE.thread, worktree: HOSTILE.worktree, tokens: HOSTILE.tokens, level: HOSTILE.level })) } : body };
   }
   if (path === "/api/crew/flow/messages") {

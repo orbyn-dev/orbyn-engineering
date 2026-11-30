@@ -112,7 +112,7 @@ export function PromptPage({ prompt, repo, onUse, onEdit, onDelete, onCopy, busy
 /**
  * Frame `workflow-env`: the variables of a set, each saying whether a value is kept on this computer. A value is never shown, not even
  * masked to its length: `present` draws the same fixed mask. Add value opens the one-field form of `ValueForm`; Remove value deletes
- * the keychain item and keeps the name. Not drawn (the contract has no route): Reveal here, plain values from the repo, Apply to a terminal.
+ * the keychain item and keeps the name. Not drawn (the contract has no route): plain values from the repo, Apply to a terminal. Reveal here is rejected: a keychain secret is never shown again.
  */
 export function EnvSetPage({ set, repo, onChanged, onEdit, onDelete, onCopy, busyCopy }: {
   set: EnvSet | RepoEnvSet;

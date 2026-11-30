@@ -36,9 +36,9 @@ HTTP and real subprocess pipes, with engines replaced only at the executable bou
 | --- | --- | --- |
 | Service | [support/mod.rs](../../crates/orbynd/tests/support/mod.rs) | `Service::start` runs `orbynd serve --data-dir`, sets `ORBYN_CLAUDE_BIN`/`ORBYN_CODEX_BIN` to the fake engine and `ORBYN_OFFLINE=1`; HTTP and SSE helpers; `kill()`; a fresh `Service::start` on the same data folder; `setup()` makes a trusted project and a thread |
 | Protocol double | [orbyn_fake_engine/](../../crates/orbynd/src/bin/orbyn_fake_engine/) | one `orbyn-fake-engine` binary speaking Codex app-server ([codex/](../../crates/orbynd/src/bin/orbyn_fake_engine/codex)), Claude stream-json ([claude.rs](../../crates/orbynd/src/bin/orbyn_fake_engine/claude.rs)), ACP, AG-UI, one-shot, PTY and command blocks; frames are written by hand from the real schemas; a prompt tag picks the scenario and `ORBYN_FAKE_*` env knobs pick variants; it asserts some launch flags itself |
-| Fake device tools | [devices.rs](../../crates/orbynd/tests/devices.rs) (edge) and [test_support.rs](../../crates/orbyn-core/src/devices/test_support.rs) (unit), both running [devices-fake-tool.js](../../crates/orbynd/tests/fixtures/devices-fake-tool.js) | one Node program for `adb`, `emulator` and `xcrun`, answering from files in its fake dir; the edge puts shims that pass `ORBYN_DEVICES_FAKE_DIR` on the service's `PATH` |
-| Crash and restart | [support/mod.rs](../../crates/orbynd/tests/support/mod.rs) + `Service::restart()` and `Service::wait_for_launch(mode)` (H3) | `restart` kills the process and starts a fresh service on the same data folder and options; `wait_for_launch` waits on the fake engine's own `ORBYN_FAKE_LAUNCH_FILE` record, so a case kills at a point the engine recorded, not a sleep. Used by [service.rs](../../crates/orbynd/tests/service.rs) `a_crash_while_an_approval_is_open_closes_the_tool_call_and_interrupts_the_run`; the older kill/start cases [service.rs](../../crates/orbynd/tests/service.rs) `crash_recovery_interrupts_runs_and_expires_approvals`, [composer.rs](../../crates/orbynd/tests/composer.rs) `a_crash_holds_the_queue_across_restart` and `an_interrupted_thread_continues_after_a_restart`, [code_mode_runs.rs](../../crates/orbynd/tests/code_mode_runs.rs) `a_restart_marks_a_run_held_on_an_approval_as_lost` still call `kill()` + `Service::start` directly |
-| Old-database fixture | [old_database.rs](../../crates/orbynd/tests/old_database.rs) + [database_rows.sql](../../crates/orbynd/tests/fixtures/database_rows.sql) + `support::old_database` (H4) | schema 1 is a frozen file ([database_v1.sql](../../crates/orbynd/tests/fixtures/database_v1.sql)); later versions are built by `support::old_database(data, through)`, which applies the real `MIGRATIONS` list up to a chosen version, and `support::latest_schema()` names the newest. The real binary upgrades one at start, keeps the rows readable, applies nothing on a second start, and refuses a database newer than the build unchanged (landed 27 Nov 2026) |
+| Fake device tools | [devices.rs](../../crates/orbynd/tests/devices.rs) (edge) and [test_support.rs](../../crates/orbyn-core/src/devices/test_support.rs) (unit), both running [devices-fake-tool.js](../../crates/orbynd/tests/fixtures/devices-fake-tool.js) | one Node program for `adb`, `emulator` and `xcrun`, answering from files in its fake dir; the edge puts a launcher for each tool on the service's `PATH`, and its per-tool script adds the tool name and fake dir in front of the service's argv |
+| Crash and restart | [support/mod.rs](../../crates/orbynd/tests/support/mod.rs) + `Service::restart()` and `Service::wait_for_launch(mode)` (H3) | `restart` kills the process and starts a fresh service on the same data folder and options; `wait_for_launch` waits on the fake engine's own `ORBYN_FAKE_LAUNCH_FILE` record, so a case kills at a point the engine recorded, not a sleep. Used by [service.rs](../../crates/orbynd/tests/service.rs) `a_crash_while_an_approval_is_open_closes_the_tool_call_and_interrupts_the_run`; the older kill/start cases [service.rs](../../crates/orbynd/tests/service.rs) `crash_recovery_interrupts_runs_and_expires_approvals`, [composer.rs](../../crates/orbynd/tests/composer.rs) `a_crash_holds_the_queue_across_restart` and `an_interrupted_thread_continues_after_a_restart`, [code_mode_runs.rs](../../crates/orbynd/tests/code_mode_runs.rs) `a_restart_marks_a_run_held_on_an_approval_as_lost` still call `kill()` + `Service::start` directly. A case that spawns the process itself adopts it through `support::Spawned`, and `Service::adopt` refuses options that would drop the environment that spawn was given: a restart re-applies exactly those options, so anything else would come back with another home. The H3 case starts through `support::setup_adopted` for that reason |
+| Old-database fixture | [old_database.rs](../../crates/orbynd/tests/old_database.rs) + [database_rows.sql](../../crates/orbynd/tests/fixtures/database_rows.sql) + `support::old_database` (H4) | schema 1 is a frozen file ([database_v1.sql](../../crates/orbynd/tests/fixtures/database_v1.sql)); later versions are built by `support::old_database(data, through)`, which applies the real `MIGRATIONS` list up to a chosen version, and `support::latest_schema()` names the newest. The real binary upgrades one at start, keeps the rows readable, applies nothing on a second start, and refuses a database newer than the build unchanged (landed 27 Nov 2026). The recorded `schema_migrations` versions are compared with `support::migration_versions()`, the list itself, rather than counted against the newest version |
 | Recorded frames | [driver/fixtures/](../../crates/orbyn-core/src/agents/driver/fixtures/) | `claude-2.1.150-initialize.json`, `codex-0.166.0-model-list.json` and `codex-0.166.0-mcp-server-status.json`, used only by unit tests today |
 | Web real-service edge | [web/e2e/real/service.ts](../../web/e2e/real/service.ts) | starts the real binary with `ORBYN_CLAUDE_BIN`/`ORBYN_CODEX_BIN` pointing at [scripted-engine.mjs](../../web/e2e/real/scripted-engine.mjs)/[usage-engine.mjs](../../web/e2e/real/usage-engine.mjs), which replay [scenes.mjs](../../web/e2e/real/scenes.mjs); [stand-in-gh.mjs](../../web/e2e/real/stand-in-gh.mjs) is a fake `gh` on `PATH`. This is the existing precedent for replaying a recorded scene at an edge |
 
@@ -131,11 +131,12 @@ Since H2 that program is one file,
 [devices-fake-tool.js](../../crates/orbynd/tests/fixtures/devices-fake-tool.js):
 [test_support.rs](../../crates/orbyn-core/src/devices/test_support.rs) includes it with
 `include_str!` and runs it with the tool name and fake dir as argv, and
-[devices.rs](../../crates/orbynd/tests/devices.rs) includes the same file and puts shims for `adb`,
-`emulator` and `xcrun` on the service's `PATH`; the shims pass the same two arguments, and
-`ORBYN_DEVICES_FAKE_DIR` names the directory the program answers from. Every knob the unit tests
-have is therefore reachable at the edge: the delivered busy case uses `action_delay_ms`. The
-trimmed edge copy is gone.
+[devices.rs](../../crates/orbynd/tests/devices.rs) includes the same file and puts a launcher for
+`adb`, `emulator` and `xcrun` on the service's `PATH`. A launcher carries no arguments of its
+own: Windows follows a `.cmd` to the script it wraps and runs that script with only the argv the
+service built, so a per-tool script adds the tool name and fake dir in front of it, the same two
+the unit support puts in its tool prefix. Every knob the unit tests have is therefore reachable
+at the edge: the delivered busy case uses `action_delay_ms`. The trimmed edge copy is gone.
 
 | Unit test (real name) | Edge today | Harness needed | Invariant to pin | Cost |
 | --- | --- | --- | --- | --- |
@@ -197,9 +198,10 @@ copied into the fake.
 [devices-fake-tool.js](../../crates/orbynd/tests/fixtures/devices-fake-tool.js);
 [test_support.rs](../../crates/orbyn-core/src/devices/test_support.rs) includes it with
 `include_str!` and [devices.rs](../../crates/orbynd/tests/devices.rs) does the same, so the two
-suites exercise one file and it is the source of truth. The edge keeps `ORBYN_DEVICES_FAKE_DIR`:
-its shims pass the tool name and that directory to the same program the unit support invokes with
-argv, so a knob added for either suite is reachable from both. The cross-crate `include_str!` path
+suites exercise one file and it is the source of truth. The edge's per-tool launchers pass the
+tool name and its fake dir to the same program the unit support invokes with argv, and they carry
+no argument of their own, so Windows shim resolution keeps exactly the service's argv. A knob
+added for either suite is therefore reachable from both. The cross-crate `include_str!` path
 is judged acceptable: both crates live in this workspace and the file is source, not a build
 artifact.
 
@@ -356,3 +358,21 @@ and the files were restored. No product behaviour changed: the new frames and th
 are test doubles, and the only `src/` edit is `#[cfg]`-gated (H4's `#[cfg(feature = "test-support")]`
 re-export of `MIGRATIONS`, which a normal build never sees; the fake engine is untouched on this branch).
 Windows behaviour of the device fake and the `.cmd` shims is unobserved here; the CI matrix owns it.
+
+The three assertion tightenings the review of PR #1832 asked for (issue #1835) ran on the box on
+27 Nov 2026, on `test/h3-h4-harness-assertions-1835` from `origin/main` `016dfbb85`:
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p orbynd --test old_database` | 3 passed, 0 failed (the recording is compared with `support::migration_versions()`) |
+| `cargo test -p orbynd --test service` | 40 passed, 0 failed (Windows, which compiles the two cfg'd cases out; the H3 crash case starts through `support::setup_adopted`) |
+| `cargo test -p orbynd --test project_icon_metadata` | 9 passed, 0 failed |
+| `cargo fmt --all --check` and `cargo clippy -p orbyn-core --all-targets` / `-p orbynd --all-targets` `-- -D warnings` | both exit 0 |
+
+Each break-check was applied alone, failed for its stated reason, and the file was restored. `migrate`
+recording version 35 as 999 with the row count unchanged fails the old-database test on "the upgrade
+must record every migration once" (`left` holds 999 and no 35), where the count against the newest
+version still matched; `setup_adopted` handing `Options::default()` to `Service::adopt` fails the H3
+case on "restarting with these options would drop the spawn's environment"; and a `set_preferences`
+route that silently drops `continue_threads_after_update` fails that same case on the stored value,
+a failure the earlier unchecked PUT hid behind "recovery must not start an engine turn".

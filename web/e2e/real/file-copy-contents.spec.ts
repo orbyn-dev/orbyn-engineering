@@ -5,8 +5,16 @@ import { startProject, type Service } from "./service";
 
 /**
  * Copy contents in the file viewer's panel bar, through the real service and Chromium's real clipboard: the text that
- * reaches the clipboard is the file's bytes as the service reads them, not what the viewer happens to render.
+ * reaches the clipboard is the file's text as the service reads it, with the platform clipboard's own line ending, not
+ * what the viewer happens to render.
  */
+
+/**
+ * The text the clipboard holds for a file of these contents. The Windows clipboard's text format separates lines with
+ * CRLF, so Chromium writes the file's LF line breaks as CRLF and reads them back that way; every other platform hands
+ * back the file's own text. Every other character is the file's, so the copy still proves it is the file's contents.
+ */
+const clipboardText = (contents: string) => (process.platform === "win32" ? contents.replace(/\n/g, "\r\n") : contents);
 
 let service: Service;
 let projectId: string;
@@ -38,7 +46,7 @@ test("Copy contents puts the file's complete text on the clipboard and says so",
   await page.evaluate(() => navigator.clipboard.writeText("stale clipboard"));
   await copy.click();
   await expect(page.getByText("Contents copied")).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(contents);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(clipboardText(contents));
 
   // A file changed on disk and reopened copies its new text, never a cached older one.
   const changed = "# Copy me\n\nchanged on disk\n";
@@ -50,5 +58,36 @@ test("Copy contents puts the file's complete text on the clipboard and says so",
   await palette.getByRole("button", { name: /copy-source\.md/ }).first().click();
   await expect(copy).toBeEnabled();
   await copy.click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(changed);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(clipboardText(changed));
+});
+
+async function openFile(page: import("@playwright/test").Page, name: string) {
+  await page.keyboard.press("ControlOrMeta+p");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("combobox", { name: "Search" }).fill(name);
+  await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+}
+
+test("Save file raises the Download started toast, and a file too big to read in full cannot be copied", async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(service.page).origin });
+  writeFileSync(join(service.repo, "save-me.md"), "# Save me\n");
+  // Over the service's 4 MiB read limit, so the service answers it truncated.
+  writeFileSync(join(service.repo, "too-big.txt"), "x".repeat(5 * 1024 * 1024));
+  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
+    project_id: projectId, engine: "codex", model: null, title: "Save and big", worktree: null, skill_profile: null,
+  });
+  await page.goto(`${service.page}#/threads/${thread.id}`);
+  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
+
+  await openFile(page, "save-me.md");
+  const viewer = page.locator(".files-viewer");
+  const download = page.waitForEvent("download");
+  await viewer.getByRole("link", { name: "Save file" }).click();
+  expect((await download).suggestedFilename()).toBe("save-me.md");
+  await expect(page.getByText("Download started")).toBeVisible();
+
+  await openFile(page, "too-big.txt");
+  await expect(page.locator(".files-viewer").getByRole("button", { name: "Copy contents" })).toBeDisabled({ timeout: 30_000 });
+  await expect(page.locator(".files-viewer").getByRole("link", { name: "Save file" })).toBeVisible();
 });

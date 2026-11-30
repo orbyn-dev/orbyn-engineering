@@ -8,6 +8,8 @@ mod background_daily;
 mod background_listeners;
 mod background_start;
 pub mod backtest;
+mod browser;
+mod budget;
 mod bus;
 mod cancel;
 pub(crate) mod capacity;
@@ -35,8 +37,11 @@ mod lessons_person;
 pub mod lessons_view;
 pub(crate) mod lifecycle;
 mod needs_you;
+pub mod oracle;
 mod persist;
 mod person_check;
+mod person_start;
+mod preview;
 pub mod proposals;
 mod protect;
 mod recover;
@@ -57,9 +62,11 @@ mod tool;
 pub mod triggers;
 mod verify;
 mod view;
+mod visual;
 mod watch;
 mod workers;
 mod working;
+mod worktree;
 
 #[cfg(test)]
 mod tests;
@@ -80,6 +87,9 @@ pub use background::{
     BackgroundEnd, EVERY_HOURS_MAX, MINUTES_MAX, NAME_MAX, SETTING_MAX, TURNS_MAX,
     WATCH_COMMAND_MAX,
 };
+pub use browser::{
+    BrowserHost, HostFailure, PageMetrics, PageReport, PageRequest, ShellBrowserHost, VIEWPORT,
+};
 pub use bus::{ASK_TOOL, BOARD_READ_TOOL, BOARD_WRITE_TOOL, BUS_TOOLS, Bus, Limits, POST_TOOL};
 pub use classes::{
     BUILT_IN as CLASS_BUILT_IN, ClassFile, Glob, PathClasses, base_commit, classify,
@@ -87,7 +97,8 @@ pub use classes::{
 };
 pub use gather::{LeftOut, Machine};
 pub use guard::{find_secret, key_needles, redact, refuse_leak, refuse_secret, withhold};
-pub use leases::refuse_protected;
+pub(crate) use leases::LeaseGuard;
+pub use leases::{LEASE_RELEASE_TOOL, LEASE_REQUEST_TOOL, LEASE_TOOLS, refuse_protected};
 pub use needs_you::WORKER_STOPPED_TWICE;
 pub use protect::protected_changes;
 pub use review::{

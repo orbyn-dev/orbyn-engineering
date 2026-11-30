@@ -133,6 +133,37 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
     });
 }
 
+/** The service's own sentence for a merge held at the gate, when its item carries none. */
+export const MERGE_GATE = "A merge waits for your release.";
+
+/**
+ * A merge the merge queue holds for the person before it lands (`merge_gate_waiting`, needs-one-source-inbox and
+ * needs-one-source-merge-gate-waiting): a Merges row with the service's own line. Not dismissible: the queue answers it, and a
+ * release drops the item. "Open the merge" goes to the task's Flow line, where its Merge cell says Needs you (no Merge queue tab
+ * exists yet).
+ */
+export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "merge_gate_waiting")
+    .map((item) => {
+      const engine = [item.engine, item.model].filter(Boolean).join(" · ");
+      return {
+        id: `merge-gate:${item.id}`,
+        kind: "merge" as const,
+        title: item.name?.trim() || `Task ${item.id}`,
+        risk: null,
+        undo: null,
+        from: engine || `Task ${item.id}`,
+        cost: item.reason?.trim() || MERGE_GATE,
+        since: time(item.since),
+        ...(item.engine ? { engine: item.engine } : {}),
+        actions: [{ key: "open-merge" as const, label: "Open the merge", primary: true }],
+        ref: item.id,
+        ...(item.project_id ? { project: item.project_id } : {}),
+      };
+    });
+}
+
 /** Dismissing a stop is local to this device: nothing is sent to the service. */
 export const STOP_HINT = "Dismiss hides this stop on this device.";
 
@@ -159,6 +190,34 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
       hint: STOP_HINT,
       actions: [{ key: "dismiss" as const, label: "Dismiss" }],
       ref: item.id,
+      ...(item.project_id ? { project: item.project_id } : {}),
+    }));
+}
+
+/** The sentence of the design when the service's question item carries no line of its own. */
+export const QUESTION_WAITING = "The worker is waiting for your answer.";
+
+/**
+ * A task whose worker asked the person a question (`task_needs_person`). The row shows the service's own redacted question line and
+ * opens the lead thread it was asked in, when the task has one. Nothing in the app answers from the Inbox, so there is no Answer;
+ * the service clears the item when the question is answered, so there is no Dismiss either. A task with no lead thread has nowhere
+ * to open and keeps no actions.
+ */
+export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "task_needs_person")
+    .map((item) => ({
+      id: `question:${item.id}`,
+      kind: "questions" as const,
+      title: "Asked you a question",
+      risk: null,
+      undo: null,
+      from: `Task ${item.id}`,
+      cost: item.reason?.trim() || QUESTION_WAITING,
+      since: time(item.since),
+      actions: item.thread_id ? [{ key: "open-thread" as const, label: "Open thread", primary: true }] : [],
+      ref: item.thread_id || item.id,
+      ...(item.thread_id ? { thread: item.thread_id } : {}),
       ...(item.project_id ? { project: item.project_id } : {}),
     }));
 }

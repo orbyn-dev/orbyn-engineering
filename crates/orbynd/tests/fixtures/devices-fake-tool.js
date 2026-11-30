@@ -1,8 +1,9 @@
 // One fake adb, emulator and xcrun program, run by two suites: the unit device tests
 // (orbyn-core/src/devices/test_support.rs) and the edge device tests
-// (orbynd/tests/devices.rs). Both copy it beside a temp dir and invoke it as
-// `node <script> <tool> <fake-dir> <args...>`; the files in the fake dir pick the
-// answer, so each case is a fixture file rather than a different program.
+// (orbynd/tests/devices.rs). Both run it as `node <script> <tool> <fake-dir> <args...>`:
+// the unit tests put the two in their fixed tool prefix, and the edge tests' per-tool
+// launcher script puts the same two in front of the service's argv. The files in the fake
+// dir pick the answer, so each case is a fixture file rather than a different program.
 //
 // Every call is appended to calls.ndjson before it answers. Files the tests use (for example):
 //   calls.ndjson          every {tool, args} this program was run with
@@ -18,6 +19,10 @@
 //   ios_mode              "normal", "timeout" or "fail"
 //   booted, ios_booted    "0" lists the device as missing or shutdown
 //   fold, hinge           the emulator's posture and hinge angle
+//   wm_size               the Physical size line for `wm size` (1080x2400)
+//   wm_size_override      the Override size line for `wm size` (none by default)
+//   wm_size_fail          "1" exits non-zero for `wm size`
+//   wm_size_timeout       "1" hangs `wm size` past the service's timeout
 //
 // The unit tests came first and own the defaults below; the edge tests set the files
 // they need, so one program is the source of truth for both.
@@ -56,7 +61,7 @@ const writeAll = (data) => {
 const action = (args) =>
   (args.includes('emu') && (args.includes('fold') || args.includes('unfold') || args.includes('kill') || args.includes('set')))
   || (args.includes('settings') && args.includes('put'))
-  || (args.includes('input') && args.includes('keyevent'));
+  || (args.includes('input') && (args.includes('keyevent') || args.includes('tap') || args.includes('swipe') || args.includes('text')));
 const maybeAction = () => {
   if (!action(args)) return false;
   write('action_started', process.pid);
@@ -122,6 +127,19 @@ if (tool === 'adb') {
   }
   if (args.includes('sensor') && args.includes('get') && args.includes('hinge-angle0')) {
     fs.writeSync(1, read('hinge', '180') + '\nOK\n');
+    process.exit(0);
+  }
+  if (args.includes('wm') && args.includes('size')) {
+    if (read('wm_size_fail', '0') === '1') exit(2, 'no wm size');
+    if (read('wm_size_timeout', '0') === '1') {
+      write('pid', process.pid);
+      sleep(30000);
+      process.exit(0);
+    }
+    const physical = read('wm_size', '1080x2400');
+    const override = read('wm_size_override', '');
+    if (physical) fs.writeSync(1, 'Physical size: ' + physical + '\n');
+    if (override) fs.writeSync(1, 'Override size: ' + override + '\n');
     process.exit(0);
   }
   if (args.includes('exec-out') && args.includes('screencap')) {

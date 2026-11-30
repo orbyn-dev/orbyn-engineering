@@ -1,4 +1,5 @@
 import type { PullRequest } from "../../api/types";
+import type { PullChecks } from "../../generated/PullChecks";
 
 /** The service says `pass` and `fail`; older stand-ins say `passing` and `failing`. */
 export const checksOf = (state: string | null): "pass" | "fail" | "pending" | "none" =>
@@ -70,3 +71,38 @@ export function forgeName(url: string | undefined): string {
 
 export const WATCH_TIP =
   "Tells you when a check fails, all checks pass, the branch conflicts with its base, or there are new comments or reviews. Yours are skipped.";
+
+/** What a pull request's checks say, from the counts the service carries. */
+export interface ChecksWord {
+  tone: "fail" | "running" | "pass" | "neutral" | "none";
+  label: string;
+  /** The tooltip's lines, when the failing checks do not all fit the label. */
+  tip?: { title: string; lines: string[] };
+}
+
+/**
+ * The one wording of a pull request's checks (Pull requests list and a linked pull request on an issue): Failing with the
+ * first failing check and how many more, Running done of total, Passing, how many were skipped, No checks, No checks ran.
+ * `nameLimit` cuts a long failing name for a row that has little room.
+ */
+export function checksWord(counts: PullChecks, nameLimit?: number): ChecksWord {
+  if (counts.total === 0) return { tone: "none", label: "No checks" };
+  if (counts.failing > 0) {
+    const names = Array.isArray(counts.failing_names) ? counts.failing_names : [];
+    const name = names[0] ?? "";
+    const first = nameLimit !== undefined && name.length > nameLimit ? `${name.slice(0, nameLimit - 1)}\u2026` : name;
+    const more = counts.failing - 1;
+    const hidden = counts.failing - names.length;
+    return {
+      tone: "fail",
+      label: `Failing${first ? ` \u00b7 ${first}` : ""}${more > 0 && first ? ` +${more}` : ""}`,
+      ...(counts.failing > 1 || hidden > 0
+        ? { tip: { title: "Failing", lines: [...names, ...(hidden > 0 ? [`and ${hidden} more`] : [])] } }
+        : {}),
+    };
+  }
+  if (counts.running > 0) return { tone: "running", label: `Running \u00b7 ${counts.total - counts.running} of ${counts.total}` };
+  if (counts.passing === 0) return { tone: "neutral", label: "No checks ran" };
+  const skipped = counts.total - counts.passing;
+  return { tone: "pass", label: skipped > 0 ? `Passing \u00b7 ${skipped} skipped` : "Passing" };
+}

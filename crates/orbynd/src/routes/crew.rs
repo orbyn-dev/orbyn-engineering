@@ -190,6 +190,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/tasks",
+        "core crew_start_from_brief: Preview, a trusted project, a one-line goal of 1 to 200 characters, a brief of 1 to 8000 and evidence read server-side from a terminal block of the same project (another project's thread, an unknown thread, terminal or block, and a still-running block are one not_found), redacted and cut to 16 KiB; a known crew profile, everything secret-scanned and redacted before storage; one start per project per 5 seconds (409 too_soon); a Medium person-started task through the router whose key is the project's writable files and a size cap; audit ids and counts only; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/cancel",
         "core crew_cancel_task: the person's stop button; the intent audit row before any effect, the worker's engine stopped and confirmed (else the state is kept and a failed-attempt row is written), then the state and its row in one transaction; already cancelled answers already and writes nothing; passed or stopped is a conflict; optional reason 1 to 200 characters, redacted; no agent tool reaches it; local only",
     ),
@@ -418,6 +423,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/api/crew/background/runs/{id}/acknowledge",
             post(background_acknowledge),
         )
+        .route("/api/crew/tasks", post(start_from_brief))
         .route("/api/crew/tasks/{id}/cancel", post(cancel_task))
         .route(
             "/api/crew/projects/{id}/pinned-ref/confirm",
@@ -488,6 +494,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/crew/stops", get(stops))
         .route("/api/crew/trust", get(trust))
         .route("/api/crew/dashboard", get(dashboard))
+        .route("/api/crew/dashboard/projects", get(dashboard_projects))
         .route("/api/crew/needs-you", get(needs_you))
         .route("/api/crew/lead/{thread_id}/live", get(lead_live))
         .route("/api/crew/background", get(background_list))
@@ -819,6 +826,19 @@ async fn dashboard(State(state): State<AppState>, query: QueryMap) -> ApiResult<
     )?))
 }
 
+/// Every repository's merges in a window, one row each: the count the dashboard's project menu draws beside a name
+/// without one request per repository. `days` is the dashboard's own (30, 60 or 90, 60 by default), and there is no
+/// UTC offset because no week is counted here. Read-only.
+async fn dashboard_projects(
+    State(state): State<AppState>,
+    query: QueryMap,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_dashboard_projects(
+        number(&query, "days")?,
+        unix_now(),
+    )?))
+}
+
 /// The areas of a project under the circuit breaker (shadow): `project`, `limit`, `offset`. Read-only.
 async fn areas(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.autopilot_areas(
@@ -1128,6 +1148,15 @@ async fn background_acknowledge(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.background_acknowledge_review(&id)?))
+}
+
+/// Starts a Crew task from the person's brief. The body names the project, the goal, the brief and optionally the terminal block
+/// the service reads as evidence; the answer is the task's id and its Taskboard card.
+async fn start_from_brief(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<wire::CrewTaskFromBrief>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_start_from_brief(&body, "user").await?))
 }
 
 /// The person's stop button: cancels a task. The body may be empty, or `{ "reason": "..." }`.

@@ -67,8 +67,6 @@ function CrewRows({ crews, onToggle, onOpenWatch, busy }: { crews: BackgroundCre
 /** The 320 px side panel: each background crew is a small card with its trigger and state. */
 export function BackgroundCards({ crews, onOpen }: { crews: BackgroundCrew[]; onOpen?(crew: BackgroundCrew): void }) {
   return (
-    <>
-    <Chip tone="plain">Planned</Chip>
     <ul className="ap-cards" aria-label="Background crews">
       {crews.map((crew) => (
         <li key={crew.id}>
@@ -79,7 +77,6 @@ export function BackgroundCards({ crews, onOpen }: { crews: BackgroundCrew[]; on
         </li>
       ))}
     </ul>
-    </>
   );
 }
 
@@ -268,6 +265,9 @@ function Background({ project, repo }: { project: string; repo: string }) {
   // "Open the run" opens the newest run of the watch's own runs read: the banner names the change that started it, and no run
   // id travels with a change row. A watch whose runs read holds none draws no button.
   const startedRun = opened ? read.data.runs[opened.id]?.[0] : undefined;
+  // The run the newest started template created, when the change row names it; older rows name none, so the crew's newest run stands in.
+  const changeRunId = openedWatch?.changes.find((change) => change.action === "started_template")?.run_id ?? undefined;
+  const openRunId = changeRunId ?? startedRun?.id;
   const shared = (
     <>
       {refused ? <p className="ap-error" role="alert">{refused}</p> : null}
@@ -302,7 +302,7 @@ function Background({ project, repo }: { project: string; repo: string }) {
           onBack={() => setOpenWatch(null)}
           onToggle={toggle}
           onOpenNeeds={() => navigate({ name: "crew", tab: "inbox" })}
-          onOpenRun={startedRun ? () => setOpenRun(startedRun.id) : undefined}
+          onOpenRun={openRunId ? () => setOpenRun(openRunId) : undefined}
         />
       </>
     );

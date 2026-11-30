@@ -68,7 +68,7 @@ function RightNow({ live }: { live: DashLive }) {
   return (
     <div className="cx-t10g" role="group" aria-label="Right now" data-testid="dashboard-right-now">
       <div style={{ gridColumn: "1 / -1", display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }}>
-        <small style={{ color: "var(--color-text)", fontSize: "12px", fontWeight: 500 }}>Right now</small>
+        <small style={{ color: "var(--color-text)", fontSize: "12px", fontWeight: 500 }}>Right now{live.idle ? <span style={{ color: "var(--color-muted)", fontSize: "12px", fontWeight: 400 }}> · Idle</span> : null}</small>
         <span style={{ color: "var(--color-muted)", fontSize: "11.5px" }}>Live count. Ignores the 30, 60 and 90 day range.</span>
       </div>
       <div className="cx-t10g cx-t10two" style={{ gridColumn: "1 / -1" }}>
@@ -106,10 +106,7 @@ function Empty({ name }: { name: string }) {
     <div className="cx-cwstate" style={{ margin: "32px auto" }}>
       <b>No merges yet</b>
       <p>When Crew merges a change in {name}, this page shows how often it needed you, how long it took, what it cost per engine and whether it was reverted. Each figure appears with the number of merges it rests on.</p>
-      <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-        <Planned why={WHY.queue} />
-        <button type="button" className="cx-ghost" disabled title={`Planned: ${WHY.queue}`} aria-description={`Planned: ${WHY.queue}`}>Open the Review queue</button>
-      </span>
+      <a className="cx-ghost" href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
     </div>
   );
 }
@@ -199,7 +196,8 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
   if (read.status === "loading") return slow ? <Skeleton /> : <span className="sr-only" role="status">Reading the history</span>;
   if (read.status === "error") return <><Failure failure={read.error} onRetry={() => void read.reload()} /><Unread /></>;
   const model = read.data;
-  if (model.merges === 0) return <Empty name={name} />;
+  // Right now ignores the window: a repository with no merges still shows what waits for the person and what works.
+  if (model.merges === 0) return <>{!compact && model.live ? <RightNow live={model.live} /> : null}<Empty name={name} /></>;
   if (metric && model.weeks && model.weeks.length > 0 && !compact) return <MetricView model={model} metric={metric} onBack={() => onMetric(null)} />;
   const few = model.merges < model.minRate;
   return (

@@ -24,8 +24,8 @@ const executable = join(dirname(process.env.ORBYN_BIN ?? resolve(import.meta.dir
  * refuses a file symlink without Developer Mode (EPERM, or EACCES when a policy takes the right away). A copy runs the
  * same, so discovery reads the same on either machine.
  */
-function linkEngine(name: string): string {
-  const target = join(forgeBin, `${name}${suffix}`);
+function linkEngine(name: string, folder = forgeBin): string {
+  const target = join(folder, `${name}${suffix}`);
   if (!existsSync(target)) {
     try {
       symlinkSync(executable, target);
@@ -76,6 +76,22 @@ test("a fake engine named on PATH and a cursor-agent binary are discovered with 
   expect(readdirSync(forgeBin).sort()).toEqual([`cline${suffix}`, `cursor-agent${suffix}`]);
 });
 
+test("an instance's program override outside PATH is the program the service uses", async () => {
+  // A folder that is not on the service's PATH: only the configured `program` can reach it, so this is the override alone.
+  const off = mkdtempSync(join(tmpdir(), "orbyn-provider-override-"));
+  const away = linkEngine("away-agent", off);
+  const lone = { id: "offpath", driver: "_local_acp", name: "Off PATH override", program: away, args: [], enabled: true };
+  await service.api("PUT", "/api/preferences", { values: { provider_instances: [lone] } });
+  const engines = await service.api<Engine[]>("GET", "/api/engines");
+  expect(engines.find((engine) => engine.id === "offpath")).toMatchObject({ id: "offpath", name: "Off PATH override", installed: true, path: away, instance_of: "_local_acp" });
+  // A program that does not exist is reported as not installed, never silently replaced by a PATH lookup.
+  const missing = { ...lone, id: "nowhere", name: "Missing override", program: join(off, `no-such-agent${suffix}`) };
+  await service.api("PUT", "/api/preferences", { values: { provider_instances: [lone, missing] } });
+  const again = await service.api<Engine[]>("GET", "/api/engines");
+  expect(again.find((engine) => engine.id === "nowhere")?.installed).toBe(false);
+  await service.api("PUT", "/api/preferences", { values: { provider_instances: [] } });
+});
+
 test("an instance's program override is the program the service uses", async () => {
   const override = linkEngine("custom-agent");
   const instance = { id: "pathless", driver: "_local_acp", name: "Pathless override", program: override, args: [], enabled: true };
@@ -85,4 +101,15 @@ test("an instance's program override is the program the service uses", async () 
   // The override is the program the service uses for this instance; it is not a known engine name, and it lives in the same
   // PATH folder, so the assertion is about the configured program rather than about PATH discovery.
   expect(readdirSync(forgeBin).sort()).toEqual([`cline${suffix}`, `cursor-agent${suffix}`, `custom-agent${suffix}`]);
+});
+
+test("Settings › Providers lists the engines the service found on PATH as installed", async ({ page }) => {
+  await page.goto(`${service.page}#/settings/providers`);
+  const providers = page.getByRole("table", { name: "Providers" });
+  await expect(providers).toBeVisible();
+  for (const name of ["Cline", "Cursor"]) {
+    const row = providers.getByRole("row").filter({ hasText: name }).first();
+    await expect(row).toBeVisible();
+    await expect(row).not.toContainText(/not installed/i);
+  }
 });

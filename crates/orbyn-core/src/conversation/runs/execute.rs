@@ -15,7 +15,12 @@ impl RunManager {
         write_scope: WriteScope,
         stops: Stops,
     ) {
-        // A run that asked for a typed result gets Orbyn's fixed instruction after the person's text (M20).
+        // A run that asked for a typed result gets Orbyn's fixed instruction after the person's text (M20), unless its engine
+        // enforces the schema itself and takes it with the turn.
+        let native = self
+            .engines
+            .driver(&thread.engine)
+            .is_ok_and(|driver| driver.native_result_schema());
         let prompt = match self
             .results
             .lock()
@@ -24,7 +29,10 @@ impl RunManager {
         {
             // Only an ordinary message gets the instruction: a slash command or goal action is classified from the
             // person's own words and must reach the engine as written.
-            Some(request) if matches!(RunKind::parse(&prompt), RunKind::Turn) => {
+            Some(request)
+                if matches!(RunKind::parse(&prompt), RunKind::Turn)
+                    && !(native && request.native_schema().is_some()) =>
+            {
                 request.instructed(&prompt)
             }
             _ => prompt,
@@ -51,8 +59,6 @@ impl RunManager {
                         saved,
                     )
                 }),
-            // Plan mode is gone from the product: a saved flag never restricts a run.
-            plan: false,
         };
         let run_dir = self.runs_dir.join(&run_id);
         let mut token = None;
@@ -216,7 +222,6 @@ impl RunManager {
             &descriptor.capabilities.permission_modes,
             saved,
         );
-        let plan = false; // a saved plan_mode never restricts a run
         let scope = RunScope {
             run_id: format!("warm-{}", new_id()),
             thread_id: thread.id.clone(),
@@ -230,7 +235,6 @@ impl RunManager {
                 warm_start.1,
             )),
             mode,
-            plan,
         };
         let token = self.mcp.register(McpBinding {
             scope,
@@ -253,7 +257,6 @@ impl RunManager {
             context: String::new(),
             kind: RunKind::Turn,
             mode,
-            plan,
             model: chosen.model,
             effort: chosen.effort,
             options: chosen.options,
@@ -266,6 +269,7 @@ impl RunManager {
                 .join(format!("warm-{}", crate::util::new_id())),
             confine: None,
             crew_task: None,
+            result_schema: None,
         };
         // No update may begin while this process starts and is parked: it would hold
         // the binary being replaced, which Windows refuses.

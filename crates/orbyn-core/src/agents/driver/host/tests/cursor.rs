@@ -256,20 +256,6 @@ async fn cursor_open_and_send_carry_model_mode_and_mcp() {
         assert!(!text.contains("apiKey"), "no key is sent: {text}");
     }
 
-    let mut plan = spec("[cursor]");
-    plan.model = Some("composer-2.5".into());
-    plan.plan = true;
-    let (_, outcome) = start(&driver, plan).await.unwrap().outcome().await;
-    assert_eq!(outcome, EngineOutcome::Completed);
-    let log = rig.log();
-    for kind in ["open", "send"] {
-        let frame = log
-            .iter()
-            .rev()
-            .find(|line| line["type"] == kind)
-            .expect("the plan run sent it");
-        assert_eq!(frame["options"]["mode"], "plan");
-    }
     rig.pool.shutdown().await;
 }
 

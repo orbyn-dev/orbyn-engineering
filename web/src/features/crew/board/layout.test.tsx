@@ -27,12 +27,12 @@ const column = (name: RegExp) => screen.getByRole("region", { name });
 const cardOf = (name: RegExp, id: string) => column(name).querySelector<HTMLElement>(`[data-task="${id}"]`)!;
 
 /** Adds a field the mock scenario does not carry, by changing the board answer before the page reads it. */
-function patchBoard(patch: (card: { id: string; reason?: string | null }) => void) {
+function patchBoard(patch: (card: { id: string; reason?: string | null; needs_you?: string | null; resumed?: boolean }) => void) {
   const real = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (input, init) => {
     const response = await real(input, init);
     if ((init?.method ?? "GET") !== "GET" || !String(input).includes("/api/crew/flow/board")) return response;
-    const body = (await response.json()) as { columns?: Array<{ cards?: Array<{ id: string; reason?: string | null }> }> };
+    const body = (await response.json()) as { columns?: Array<{ cards?: Array<{ id: string; reason?: string | null; needs_you?: string | null; resumed?: boolean }> }> };
     for (const held of body.columns ?? []) for (const card of held.cards ?? []) patch(card);
     return new Response(JSON.stringify(body), { status: response.status });
   });
@@ -95,6 +95,44 @@ it("measures the 320 px panel: the Needs you group keeps the one field's words, 
   expect(question.querySelector(".bd-amber")).toHaveTextContent("Asked you a question · Which target wins when both next and returnTo are set?");
   expect(cardOf(/^Needs you/, "b-merge").querySelector(".bd-amber")).toHaveTextContent("The merge waits for you");
   expect(cardOf(/^Needs you/, "b-manual").querySelector(".bd-amber")).toHaveTextContent("A distinct check only a person can make.");
+  expect(writes()).toHaveLength(0);
+});
+
+// needs-one-source-merge-gate-waiting: the field's twelfth kind is a card in Needs you with the service's own sentence, as amber.
+it("draws a merge held at the gate as a Needs you card with the service's sentence, at 320 px", async () => {
+  panelWidth(320);
+  mock.reset("crew-board-needs-kinds");
+  patchBoard((card) => {
+    if (card.id === "b-manual") {
+      card.needs_you = "merge_gate_waiting";
+      card.reason = "A merge waits for your release.";
+    }
+  });
+  render(<BoardView />);
+  await screen.findByRole("region", { name: /^Queued/ });
+  const gate = cardOf(/^Needs you/, "b-manual");
+  expect(gate.querySelector(".bd-amber")).toHaveTextContent("A merge waits for your release.");
+  expect(gate).toHaveAttribute("data-needs");
+  expect(within(gate).queryByRole("button", { name: /Stop|Dismiss|Retry/ })).toBeNull();
+  expect(writes()).toHaveLength(0);
+});
+
+// kc8-resumed-card-narrow: the resumed line wraps under the engine in the panel's list, in the Running group, which is open.
+it("draws the resumed line on a Running card in the 320 px panel and raises nothing", async () => {
+  panelWidth(320);
+  mock.reset("crew");
+  patchBoard((card) => {
+    if (card.id === "b-running") card.resumed = true;
+  });
+  render(<BoardView />);
+  await screen.findByRole("region", { name: /^Queued/ });
+  expect(document.querySelector(".bd-body")).toHaveAttribute("data-narrow");
+  expect(within(column(/^Running/)).getByRole("button", { name: /Running/ })).toHaveAttribute("aria-expanded", "true");
+  const resumed = cardOf(/^Running/, "b-running");
+  expect(resumed.querySelector(".bd-resumed")).toHaveTextContent("↻");
+  expect(resumed.querySelector(".bd-amber")).toBeNull();
+  expect(resumed).not.toHaveAttribute("data-needs");
+  expect(within(column(/^Needs you/)).queryByText(resumed.querySelector(".bd-t")?.textContent ?? "")).toBeNull();
   expect(writes()).toHaveLength(0);
 });
 

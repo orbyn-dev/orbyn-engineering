@@ -149,7 +149,9 @@ impl Core {
                 ))
         });
         // KC3: what waits elsewhere is read from the one needs-you field, never assembled here. The review waits this
-        // queue answers (`MergeWaiting` and `BackgroundReview`) are left out: they are its own lists above.
+        // queue answers (`MergeWaiting` and `BackgroundReview`) are left out: they are its own lists above. A held command
+        // and a merge-gate wait are counted: the Inbox draws a row for each (#1902), so "N more wait for you in the Inbox"
+        // includes them, and this queue answers neither.
         let mut elsewhere: BTreeMap<String, (wire::NeedsYouKind, u32)> = BTreeMap::new();
         for item in self.needs_you_all(Scope::Device)? {
             match item.kind {

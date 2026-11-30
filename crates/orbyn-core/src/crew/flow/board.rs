@@ -5,9 +5,11 @@
 //!
 //! KC3: the Needs you column reads the one needs-you field, not the task's run state. A card sits there when the field names it
 //! (a task that waits on a person, a merge that waits, a trip-wire stop), with the field's kind and reason. A task whose
-//! dismissible wait was dismissed on this device keeps its card, because its run state is still `needs_person` and the board never
-//! hides a task that still cannot run: it has no field kind and no reason, so it draws no sentence, and the Inbox and dashboard
-//! (which read only the field) do not list it. The board reads the same field they do, not necessarily the same count. A card's
+//! dismissible wait was dismissed on this device leaves the Needs you column like it leaves the Inbox and the dashboard: the field no
+//! longer names it, and the board follows the field (M23). Its run state is still `needs_person`, so the card moves to the Stopped
+//! rail with no field kind and the task's own refusal sentence (the web draws "Could not start · <sentence>", or plain "Stopped" with none,
+//! never "Cancelled": the task never ran), and stays there, still cancellable, until the person opens it. The board reads the
+//! same field the Inbox and the dashboard do, not necessarily the same count. A card's
 //! Working line comes from the one `working` function (`crew/working.rs`), never from a copy of its truth table.
 
 use std::collections::BTreeMap;
@@ -108,8 +110,8 @@ impl Core {
     /// One card, and whether it is urgent in the Needs you column. `wait` is the one needs-you field's item for this task,
     /// when the field names it: the column, the kind and the reason then come from that field, never from a second rule. The
     /// reason is the field's own line (a task's scrubbed result, or the core's fixed words for a merge or a stop). A card the
-    /// field does not name, because its dismissible wait was dismissed here, has no kind and no reason: its run state puts it in
-    /// Needs you and it draws no sentence.
+    /// field does not name, because its dismissible wait was dismissed here, has no kind but keeps the task's own refusal sentence:
+    /// it sits on the Stopped rail and says why it never ran.
     fn board_card(
         &self,
         facts: &Facts,
@@ -117,7 +119,15 @@ impl Core {
         wait: Option<&wire::NeedsYouItem>,
     ) -> Result<(bool, wire::FlowCard)> {
         let task = &facts.task;
-        let reason = wait.and_then(|item| item.reason.clone());
+        // A card the field names carries the field's reason. A could-not-start task whose wait was dismissed is named by no item,
+        // but its refusal sentence is still the task's own latest result, so the Stopped card can say why it never ran.
+        let reason = match wait {
+            Some(item) => item.reason.clone(),
+            None if task.state == "needs_person" && facts.could_not_start() => {
+                self.needs_you_reason(facts, scrub)?.0
+            }
+            None => None,
+        };
         let overdue = facts.record.as_ref().is_some_and(|r| {
             r.review_state == "waiting"
                 && r.due_unix.is_some_and(|due| due < crate::util::unix_now())
@@ -172,6 +182,27 @@ impl Core {
                 working: flow_working(working(&task.state, latest_fix)),
             },
         ))
+    }
+
+    /// One task's card, exactly as the Taskboard draws it, for the answer a start returns. Read-only, like the board.
+    pub(in crate::crew) fn crew_flow_card(&self, task_id: &str) -> Result<wire::FlowCard> {
+        self.crew_preview_only()?;
+        valid_id(task_id)?;
+        let Some(task) = self.store.crew_task(task_id)? else {
+            return Err(CoreError::NotFound("task".into()));
+        };
+        if !self.store.crew_task_is_work(task_id)? {
+            return Err(CoreError::NotFound("task".into()));
+        }
+        let person = self.display_redactor()?;
+        let scrub = Scrub::of_crew(self, &person, &task.crew_id)?;
+        let facts = self.flow_facts(task)?;
+        let wait = self
+            .needs_you_all(Scope::Crew(&facts.task.crew_id))?
+            .into_iter()
+            .find(|item| item.id == facts.task.id);
+        let (_, card) = self.board_card(&facts, &scrub, wait.as_ref())?;
+        Ok(card)
     }
 
     /// One crew's work tasks as the seven columns. `per_column` (1 to 50, default 8) caps the cards of each; with `column` set only
@@ -259,19 +290,17 @@ impl Core {
                     continue;
                 }
             }
-            // The field decides the column when it names the card; otherwise the task's run state does. A task whose dismissible
-            // wait was dismissed still reads needs_person and stays in Needs you, with no field kind and no sentence.
-            let at = if card.needs_you.is_some() {
-                COLUMNS
-                    .iter()
-                    .position(|c| *c == Column::NeedsYou)
-                    .unwrap_or(4)
+            // The field decides the Needs you column, and only the field: a task whose dismissible wait was dismissed still reads
+            // needs_person but the field no longer names it, so its card sits on the Stopped rail with no field kind and the
+            // refusal sentence, as the Inbox and the dashboard no longer list it.
+            let column = if card.needs_you.is_some() {
+                Column::NeedsYou
+            } else if card.state == "needs_person" {
+                Column::StoppedCancelled
             } else {
-                COLUMNS
-                    .iter()
-                    .position(|c| *c == column_of(&card.state))
-                    .unwrap_or(2)
+                column_of(&card.state)
             };
+            let at = COLUMNS.iter().position(|c| *c == column).unwrap_or(2);
             grouped[at].push((urgent, card));
         }
 

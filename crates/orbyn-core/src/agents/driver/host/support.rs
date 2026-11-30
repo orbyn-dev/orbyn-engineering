@@ -20,7 +20,6 @@ pub fn run_spec() -> RunSpec {
         context: "context".into(),
         kind: RunKind::Turn,
         mode: orbyn_contracts::PermissionMode::Supervised,
-        plan: false,
         model: Some("sonnet".into()),
         effort: Some("high".into()),
         options: std::collections::BTreeMap::new(),
@@ -29,6 +28,7 @@ pub fn run_spec() -> RunSpec {
         run_dir: PathBuf::from("/run"),
         confine: None,
         crew_task: None,
+        result_schema: None,
     }
 }
 

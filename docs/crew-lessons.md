@@ -70,7 +70,7 @@ Rules a client can rely on:
 
 - The switch off stops injection of repository and global lessons for that repository; learning continues; add by hand still works.
   `in_next_brief` is false for every lesson of it.
-- Delete is a 10 s Undo and then final; the deleted lesson's fingerprint is remembered so it is not rewritten.
+- Delete is a 10 s Undo and then final; the deleted lesson's fingerprint is remembered so it is not rewritten. Only the newest delete keeps an Undo window: a second delete within ten seconds replaces the first one's Undo (accepted, #1352).
 - Nothing promotes by itself. A new lesson from a source is written `active`; at cap the oldest unused one becomes `hidden_by_cap`,
   never deleted.
 - Lessons are never synced and are not in any export.

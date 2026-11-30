@@ -6,6 +6,7 @@ import { useUi } from "../../../../product/state/ui";
 import { blocksApi, setBlocksApi, type BlockList, type BlockOutputPage, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
 import { realBlocksApi } from "./blocksClient";
 import { CommandBlocks } from "./CommandBlocks";
+import { useComposerChips } from "../../../../product/state/composerChipStore";
 
 const T0 = Date.UTC(2026, 10, 22, 14, 0, 0);
 const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
@@ -382,6 +383,58 @@ describe("run again", () => {
   });
 });
 
+describe("run again in a new tab", () => {
+  it("is the row after Run again and hands the line to the drawer, writing nothing to this terminal", async () => {
+    install([block({ command: "npm test -- --run" })]);
+    const write = vi.fn();
+    const onRunAgainInNewTab = vi.fn();
+    const user = userEvent.setup();
+    mount({ write, onRunAgainInNewTab });
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    const row = screen.getByRole("menuitem", { name: "Run again in a new tab" });
+    expect(row).toBeEnabled();
+    await user.click(row);
+    expect(onRunAgainInNewTab).toHaveBeenCalledExactlyOnceWith("npm test -- --run");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("opens from its own header icon, once for a double click", async () => {
+    install([block({ command: "npm test" })]);
+    const onRunAgainInNewTab = vi.fn();
+    const user = userEvent.setup();
+    mount({ onRunAgainInNewTab });
+    await user.dblClick(await screen.findByRole("button", { name: "Run again in a new tab" }));
+    expect(onRunAgainInNewTab).toHaveBeenCalledExactlyOnceWith("npm test");
+  });
+
+  it("is off exactly where Run again is: a running block and a command the line refuses", async () => {
+    install([
+      block({ id: "r", command: "npm run dev", ended_at: null, exit_code: null }),
+      block({ id: "b2", command: "ls\nrm -rf x" }),
+    ]);
+    const onRunAgainInNewTab = vi.fn();
+    const user = userEvent.setup();
+    mount({ write: vi.fn(), onRunAgainInNewTab });
+    await screen.findByRole("group", { name: "Command npm run dev" });
+    for (const command of ["npm run dev", "ls rm -rf x"]) {
+      await user.click(within(group(command)).getByRole("button", { name: "More" }));
+      expect(screen.getByRole("menuitem", { name: "Run again in a new tab" })).toBeDisabled();
+      expect(within(group(command)).getByRole("button", { name: "Run again in a new tab" })).toBeDisabled();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Run again in a new tab" })).not.toBeInTheDocument());
+    }
+    expect(onRunAgainInNewTab).not.toHaveBeenCalled();
+  });
+
+  it("is off when the drawer cannot open one", async () => {
+    install([block()]);
+    const user = userEvent.setup();
+    mount({ write: vi.fn() });
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    expect(screen.getByRole("menuitem", { name: "Run again in a new tab" })).toBeDisabled();
+  });
+});
+
 describe("long output", () => {
   const long = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join("\n");
 
@@ -605,5 +658,25 @@ describe("filter and find controls", () => {
     await user.click(within(card).getByRole("button", { name: "Filter output" }));
     expect(within(card).getByRole("textbox", { name: "Filter output" })).toHaveFocus();
     expect(card.querySelector(".cb-out")).toBeInTheDocument();
+  });
+});
+
+describe("Send to agent", () => {
+  beforeEach(() => useComposerChips.setState({ chips: {} }));
+
+  it("adds the block to the message as a chip naming the command, its exit and its lines, and sends nothing", async () => {
+    install([block({ command: "npm test", exit_code: 1 })], { b1: page("one\ntwo\nthree") });
+    mount();
+    await userEvent.click(await screen.findByRole("button", { name: "Send to agent" }));
+    await waitFor(() => expect(useComposerChips.getState().chips.th).toHaveLength(1));
+    expect(useComposerChips.getState().chips.th?.[0]).toMatchObject({ kind: "terminal", command: "npm test", exitCode: 1, output: "one\ntwo\nthree", lineStart: 1, lineEnd: 3 });
+    expect(useUi.getState().toasts.map((t) => t.text)).toContain("Output added to your message");
+  });
+
+  it("is absent while the command runs and for a full-screen program", async () => {
+    install([block({ id: "r", command: "sleep 9", ended_at: null, exit_code: null }), block({ id: "f", command: "vim", fullscreen: true })]);
+    mount();
+    await screen.findByRole("group", { name: "Command sleep 9" });
+    expect(screen.queryByRole("button", { name: "Send to agent" })).toBeNull();
   });
 });

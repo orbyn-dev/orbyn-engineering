@@ -1,6 +1,6 @@
 //! After a restart. A task's verification and its budget timer live in memory, so a task left
 //! `running` or `verifying` is picked up when the core starts: a verifying task is verified now,
-//! a running builder or fix task whose worker has no run and nothing queued resumes once with the
+//! a running builder or fix task whose worker has no run (a queue stranded behind a dead run is cleared) resumes once with the
 //! same thread and key, and every other running task (a reviewer, a second death) stops with
 //! `engine_error`. Every budget timer is set again with what is left of its budget, off time free.
 
@@ -15,14 +15,20 @@ use crate::app::Core;
 use crate::store::ResumeOutcome;
 
 impl Core {
-    /// Starts `recover_crew_tasks` in the background when there is a runtime to run it in.
+    /// Starts `recover_crew_tasks` in the background when there is a runtime to run it in. The task holds the core weakly: it
+    /// is never joined, so a strong handle would keep the app (its store and its data-folder lock) alive past its owner, and
+    /// on Windows that keeps the folder from being removed.
     pub(crate) fn recover_crew_tasks_soon(self: &Arc<Self>) {
         if !self.crew_enabled() {
             return;
         }
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let core = self.clone();
-            runtime.spawn(async move { core.recover_crew_tasks().await });
+            let core = Arc::downgrade(self);
+            runtime.spawn(async move {
+                if let Some(core) = core.upgrade() {
+                    core.recover_crew_tasks().await;
+                }
+            });
         }
     }
 
@@ -70,17 +76,18 @@ impl Core {
             let Some(worker) = run.worker_thread_id.as_deref() else {
                 continue;
             };
-            let busy = self
+            // Only a live run keeps the worker busy. The startup fence already ended every run of the dead
+            // process, so a queue with no run behind it is stranded: nothing drains it until the next turn
+            // ends, and a task that waited on it would wait on a dead run for good (a resume prompt queued
+            // behind a tool approval the restart took away). Clear it and decide the task now: resume once or stop.
+            if self
                 .store
                 .thread(worker)
                 .is_ok_and(|thread| thread.active_run.is_some())
-                || self
-                    .store
-                    .list_queue(worker)
-                    .is_ok_and(|queued| !queued.is_empty());
-            if busy {
+            {
                 continue;
             }
+            self.clear_stranded_queue(&task.id, worker);
             if task.state == "verifying" {
                 let core = self.clone();
                 let id = task.id.clone();
@@ -124,6 +131,19 @@ impl Core {
             let off = crate::util::unix_now().saturating_sub(last);
             if let Err(error) = self.store.excuse_crew_downtime(&task.id, off) {
                 tracing::warn!(%error, task = %task.id, "could not record a held crew task's off time");
+            }
+        }
+    }
+
+    /// Drops what is queued on a worker that has no run, so the restart's one resume (or its stop) is not skipped
+    /// behind a message nothing will start. The resume sends its own brief; a stop ends the task.
+    fn clear_stranded_queue(&self, task_id: &str, worker: &str) {
+        let Ok(queued) = self.store.list_queue(worker) else {
+            return;
+        };
+        for message in queued {
+            if let Err(error) = self.store.remove_queued(&message.id) {
+                tracing::warn!(%error, task = task_id, "could not clear a stranded crew message");
             }
         }
     }

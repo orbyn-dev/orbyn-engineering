@@ -126,6 +126,8 @@ export interface LiveWork {
 export interface DashLive {
   needsYou: LiveWait[];
   working: LiveWork[];
+  /** The whole crew is idle (crew-level, from the service). Drawn as the Idle word in the Right now heading. */
+  idle: boolean;
   truncated: boolean;
 }
 
@@ -157,6 +159,8 @@ export interface DashModel {
 const WAITING_KIND_LABELS = new Map<string, string>([
   ["task_needs_person", "Asked a question"],
   ["merge_waiting", "A merge that waits"],
+  ["merge_gate_waiting", "A merge to release"],
+  ["command_approval", "A command to approve"],
   ["manual_check", "A check only you can make"],
   ["could_not_start", "A task that could not start"],
   ["could_not_stop", "A task that could not be stopped"],
@@ -195,6 +199,7 @@ const liveOf = (live: DashboardHistory["live"]): DashLive | null => {
     working: works
       .map((row) => ({ why: typeof row?.why === "string" ? row.why : "", count: count(row?.count) }))
       .filter((row) => row.count > 0),
+    idle: live.idle === true,
     truncated: live.truncated === true,
   };
 };

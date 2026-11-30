@@ -3,6 +3,8 @@ export interface TerminalControls {
   clear(): void;
   /** Types text into the shell as if it were typed in the terminal itself. Nothing when the terminal only watches. */
   write(data: string): void;
+  /** Types text once this shell's socket is open, for a line that must reach a shell that has just opened. */
+  writeWhenReady?(data: string): void;
   /** Sends Ctrl-C. */
   interrupt(): void;
   /** Everything in the scrollback and on screen, as text. */

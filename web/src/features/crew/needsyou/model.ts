@@ -3,11 +3,11 @@
 import type { Risk } from "../autopilot/approvals/model";
 
 /** The kinds the designs name, in the order their filters are drawn. The kinds with a route behind them are in LIVE_KINDS. */
-export const NEEDS_KINDS = ["autonomy", "approval", "denied", "questions", "review", "main", "conflict", "stopped", "could_not_start", "could_not_stop", "background"] as const;
+export const NEEDS_KINDS = ["autonomy", "approval", "denied", "questions", "merge", "review", "main", "conflict", "stopped", "could_not_start", "could_not_stop", "background"] as const;
 export type NeedsKind = (typeof NEEDS_KINDS)[number];
 
 /** The kinds `assemble.ts` builds from a route today. The rest are drawn by the frames only. */
-export const LIVE_KINDS = ["autonomy", "approval", "denied", "stopped", "could_not_start", "could_not_stop", "main", "background"] as const satisfies readonly NeedsKind[];
+export const LIVE_KINDS = ["autonomy", "approval", "denied", "stopped", "could_not_start", "could_not_stop", "merge", "main", "background"] as const satisfies readonly NeedsKind[];
 
 /** A filter chip's word, from the designs: Approvals, Denied, Questions, Main, Conflicts, Reviews, Autonomy. */
 export const KIND_FILTER: Record<NeedsKind, string> = {
@@ -15,6 +15,7 @@ export const KIND_FILTER: Record<NeedsKind, string> = {
   approval: "Approvals",
   denied: "Denied",
   questions: "Questions",
+  merge: "Merges",
   review: "Reviews",
   main: "Main",
   conflict: "Conflicts",
@@ -30,6 +31,7 @@ export const KIND_ONE: Record<NeedsKind, string> = {
   approval: "Approval",
   denied: "Denied",
   questions: "Questions",
+  merge: "Merge",
   review: "Review",
   main: "Main",
   conflict: "Conflict",
@@ -41,7 +43,7 @@ export const KIND_ONE: Record<NeedsKind, string> = {
 
 /** An answer an item offers. `key` names what the screen's owner does; none is a merge, a revert or an approval of its own. */
 export interface NeedsAction {
-  key: "approve" | "deny" | "dismiss" | "sign-in" | "open" | "decide" | "open-both" | "answer" | "rerun" | "review" | "override" | "later" | "open-review" | "open-thread" | "retry" | "stop-again";
+  key: "approve" | "deny" | "dismiss" | "sign-in" | "open" | "decide" | "open-both" | "answer" | "rerun" | "review" | "override" | "later" | "open-review" | "open-merge" | "open-thread" | "retry" | "stop-again";
   label: string;
   primary?: boolean;
 }
@@ -70,6 +72,8 @@ export interface NeedsItem {
   engine?: string;
   /** The source's own id the screen's handlers act on (a held command's id, a task id, a crew id). */
   ref: string;
+  /** The lead thread a question was asked in, when the source names one: Open thread goes there. */
+  thread?: string;
   /** The project the item belongs to, when the source names one (a watch row opens its page on that project). */
   project?: string;
 }

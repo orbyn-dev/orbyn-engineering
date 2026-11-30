@@ -11,10 +11,10 @@ use crate::error::CoreError;
 use crate::testing::TempDir;
 
 struct Fixture {
-    _dir: TempDir,
     path: PathBuf,
     store: Store,
     thread: String,
+    _dir: TempDir,
 }
 
 fn fixture() -> Fixture {

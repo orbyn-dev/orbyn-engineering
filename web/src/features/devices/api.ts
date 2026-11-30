@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
 import type { ActionResult, DeviceAction, DeviceDetail, DeviceList, DevicesApi, PlatformStatus } from "./contract";
+import { setLiveDevicesApi } from "./liveStream";
 import { usePlannedSupport } from "./planned";
 
 const q = encodeURIComponent;
@@ -29,6 +30,9 @@ const http: DevicesApi = {
 };
 
 let current: DevicesApi = http;
+// The production live screen reads through this one getter, so liveStream.ts never imports this file (and its Planned
+// surface) and the api -> planned -> liveStream graph stays acyclic.
+setLiveDevicesApi(() => current);
 let version = 0;
 /** What the one strip probe found: read once per client, so the panel strip asks the service one time. */
 type Probe = { kind: "list"; list: DeviceList } | { kind: "missing" } | { kind: "failed" };

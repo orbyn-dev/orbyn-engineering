@@ -13,6 +13,13 @@ export const LABELS_MAX = 50;
 export const ASSIGNEES_MAX = 25;
 /** The most of each a picker draws; the service reads at most 200 and says `truncated` when there were more. */
 export const CANDIDATES_MAX = 200;
+/**
+ * The label ceiling the picker must not cut below, in characters: `MAX_LABEL_CHARS` (`crates/orbyn-core/src/issues/mod.rs`)
+ * and GitLab's `MAX_LABEL` (`crates/orbyn-core/src/issues/gitlab.rs`) are both 200, and a reader's `candidates` offers
+ * every name shorter than that whole. A label travels by name, so a shortened name is a different label: a write would
+ * create or assign that one instead of the label the person picked. Keep this in step with those two constants.
+ */
+export const LABEL_NAME_MAX = 200;
 /** 64 KiB, counted in bytes of UTF-8 as the service counts them: a comment is 1 to 64 KiB and not blank. */
 export const COMMENT_MAX = 64 * 1024;
 
@@ -55,10 +62,36 @@ export function commentProblem(body: string): string | null {
   return null;
 }
 
-/** The one status that says "this service has no such route" rather than "no such issue": a 404 or 405 whose code is not `not_found`. */
-export const routeAbsent = (status: number, code: string): boolean => status === 405 || (status === 404 && code !== "not_found");
+/**
+ * The transport's own sentence for a path no route claimed: a request under `/api` that the router did not claim is answered by
+ * the SPA fallback as `404` `not_found` with this message (`crates/orbynd/src/routes/ui.rs`, the `SERVICE_PREFIXES` branch, where
+ * the sentence is written). A route that exists and cannot find the thing it was asked for answers `not_found` with a sentence
+ * naming that thing, so the two `404`s are different facts that only this sentence tells apart. It is the one copy of the string
+ * on the web side; the service's copy is pinned by `a_service_prefix_miss_answers_no_such_route` in
+ * `crates/orbynd/src/routes/tests.rs`, so a reword there fails a test and this constant has to change with it.
+ */
+export const NO_SUCH_ROUTE = "No such route.";
+
+/**
+ * Whether an answer says "this service has no such route" rather than "the thing you asked for is not here": a `405`, a `404`
+ * whose code is not `not_found`, or the SPA fallback's own `404 not_found`. The fallback answering a path no route matched is not
+ * an offered route, and a route's own `not_found` is not an absent one: reading either as the other offers controls the service
+ * does not have (#1530) or hides controls it does.
+ */
+export const routeAbsent = (status: number, code: string, message: string): boolean =>
+  status === 405 || (status === 404 && (code !== "not_found" || message === NO_SUCH_ROUTE));
 
 const asText = (value: unknown, length: number): string | null => (typeof value === "string" ? value.slice(0, length) : null);
+
+/**
+ * `text` cut to at most `max` characters, counted as the service counts them (`chars().count()`, one per Unicode scalar
+ * value) and never in the middle of one. A `slice` cut counts UTF-16 units, so it would shorten a name that holds
+ * characters outside the basic plane while leaving the shorter ones whole.
+ */
+const capChars = (text: string, max: number): string => {
+  const chars = Array.from(text);
+  return chars.length > max ? chars.slice(0, max).join("") : text;
+};
 
 /** `states` as the service sent them, keeping only well-formed entries with capped names; `undefined` when it sent no list at all. */
 export function readStates(value: unknown): IssueState[] | undefined {
@@ -80,7 +113,9 @@ export function readCandidates(value: unknown): IssueCandidates {
   const row = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
   const labels: IssueCandidates["labels"] = [];
   for (const entry of (Array.isArray(row.labels) ? row.labels : []).slice(0, CANDIDATES_MAX)) {
-    const name = typeof entry === "object" && entry !== null ? asText((entry as Record<string, unknown>).name, 80) : null;
+    // The name a label is drawn by is the name a write sends, so it is never cut below what the reader offers whole.
+    const raw = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).name : null;
+    const name = typeof raw === "string" ? capChars(raw, LABEL_NAME_MAX) : null;
     if (name) labels.push({ name });
   }
   const assignees: IssueCandidates["assignees"] = [];

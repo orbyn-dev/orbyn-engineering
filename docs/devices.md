@@ -1,7 +1,7 @@
 # Devices contract
 
 What the web Device panel needs from the service: a list of Android AVDs and iOS simulators, and typed controls for them (toolbar
-actions, fold, unfold, hinge). **Built, not run against real tools**: the web side is built against a mock and the service side (list, detail and typed actions; not the live stream, tools drawer or agent access) is built (see "As built"). Eng 4 owns the service side. A name here changes only if the service
+actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions; not the tools drawer or agent access) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
 PR says so. Rows: H20-H25 and H31 in [parity](parity.md) (H22 is the tabs and float, H24 and H25 the fold and hinge controls, H31 tool versions).
 
 Source: T3 Code at `9168ca73d` (MIT), ideas and field names only, no code copied. T3's contract is `packages/contracts/src/device.ts`
@@ -59,12 +59,17 @@ If the check fails or times out the device is listed with `foldable: false`; det
 ## Actions
 
 `POST /api/devices/{id}/actions` takes a typed body `{type, ...fields}` (JSON, max 4 KiB) and answers `{ok: true, device: Device}`
-with the state read back after the change (T3 reads settings back rather than trusting the request). Unknown `type` or fields are
-`invalid_action`. `{id}` in the path is the only device selector; the body has no device id.
+with the state read back after the change (T3 reads settings back rather than trusting the request). `frame` is the one exception:
+it answers the device row the call already listed, with no second list read, because the live screen polls it. Unknown `type` or
+fields are `invalid_action`. `{id}` in the path is the only device selector; the body has no device id.
 
 | `type` | Fields | Platforms | T3 |
 | --- | --- | --- | --- |
 | `screenshot` | none; answers `{ok, device, image}` where `image` is a PNG, base64, capped at 16 MiB before encoding | both | save screenshot |
+| `frame` | none; answers `{ok, device, image}` where `image` is a PNG, base64, capped at 16 MiB before encoding; `device` is the row this call already listed, so the poll costs one list plus one capture | both | live screen poll (H20) |
+| `tap` | `x`, `y`: finite numbers in 0 to 1, fractions of the screen | Android; iOS answers `action_unsupported` | tap |
+| `swipe` | `x1`, `y1`, `x2`, `y2`: finite numbers in 0 to 1; `duration_ms`: integer 50 to 2000 | Android; iOS answers `action_unsupported` | swipe |
+| `type_text` | `text`: 1 to 200 characters: ASCII letters, digits, space, `.` `,` `_` `-` `@` `:` `/` `+` `=`, and `\n` | Android; iOS answers `action_unsupported` | Type text; `\n` is Return |
 | `rotate` | `value`: `portrait`, `landscape_left`, `portrait_upside_down` or `landscape_right` | Android; iOS answers `action_unsupported` | rotate; `setOrientation` |
 | `button` | `value`: `home` (both), `back` or `recents` (Android only) | see value | Home, Back, Recents |
 | `power_off` | none; boots nothing, shuts the device down | both | power off |
@@ -73,8 +78,22 @@ with the state read back after the change (T3 reads settings back rather than tr
 | `hinge` | `angle`: integer 1 to 179 | foldable | hinge angle control |
 | `hinge_preset` | `preset`: `closed`, `half_open` or `open` | foldable | Closed, Half open, Open |
 
-Not in this contract: tap, swipe and typing (streaming and input belong to the preview stream, H22 and H23), the tools drawer (H26:
-appearance, text size, location, permissions, push) and the agent CLI (H27). They get their own contract.
+`tap` and `swipe` coordinates are fractions of the screen at the device's current orientation. The service reads the screen size
+once per action with `wm size`, treats it as the natural portrait size, swaps width and height when the reported orientation is
+`landscape_left` or `landscape_right`, and sends `round(fraction * (dimension - 1))`, clamped to the dimension. A failed or
+unparsable size read is `tool_failed`. `type_text` splits on `\n`: each non-empty run is one `input text` command with every space
+written as `%s`, and each newline is one Enter key event, run in order and stopping at the first failure. The allowed typing
+characters are exactly the set in the table, because `adb shell` joins its arguments into one device-shell string; a disallowed
+character is `invalid_action` before any process starts.
+
+Not in this contract: iOS tap, swipe and typing (`simctl` has no touch or text input; pointer and typing exist for Android), Record
+(the preview stream, H22 and H23), the tools drawer (H26: appearance, text size, location, permissions, push) and the agent CLI
+(H27). They get their own contract.
+
+`frame` reuses the `screenshot` argv and capture path with no new command, and `actions_for` lists it after `screenshot` for every
+booted device of both platforms; on Android it is followed by `tap`, `swipe` and `type_text`. **Not verified on a real adb:** the
+Android capture and the reused argv are covered only by the fake tools. The iOS frame was not run on a real simulator either; its
+temp-directory cleanup is covered only by the fake `xcrun`.
 
 ### Hinge presets
 
@@ -89,8 +108,8 @@ and the 1 to 179 `hinge` bound below, are still to confirm.**
 
 Open questions: whether Android reports `half_opened` for 130 or only by angle, and what the emulator accepts at exactly 0 and 180.
 The service never derives a posture name from an angle: it reports the name the tool gave, and `half_opened` at 130 stays an open
-question. `action_unsupported` is only for a platform/action combination the service refuses (iOS rotate and `button` `back`/`recents`);
-a tool that rejects a value exits non-zero and the answer is `502 tool_failed`.
+question. `action_unsupported` is only for a platform/action combination the service refuses (iOS `rotate`, `tap`, `swipe`,
+`type_text`, and `button` `back`/`recents`); a tool that rejects a value exits non-zero and the answer is `502 tool_failed`.
 
 `fold` and `unfold` are required on every foldable. `hinge` and `hinge_preset` are listed for **every booted foldable**; there is no
 further capability check. A tool that rejects a value is `502 tool_failed`, not `action_unsupported`. Failure leaves the previous
@@ -115,8 +134,8 @@ no error is shown. On `404 device_not_found` from a `{id}` route the web removes
 | Argv only | Every platform command is spawned as an argv array. No shell, no `sh -c`, no string interpolation, no `adb shell` with composed strings. |
 | Command allowlist | A fixed table maps each action `type` to its exact `adb`, `emulator` or `xcrun simctl` argv. Anything not in the table is refused; a platform/action combination the service does not implement is `action_unsupported`. No client text becomes a command name, subcommand or flag. |
 | Device ids | `{id}` is matched, as a whole string, against the list the service itself produced in the same call. Unlisted ids are `device_not_found`, and the client's text is never passed to a command; the service passes its own stored tool id: the booted AVD's adb serial (`emulator-5554`) for Android, or `android:<serial>` when the AVD name cannot be read; the simulator UDID for iOS. |
-| Values | `angle` is an integer 1 to 179; enums are matched against the fixed sets above; the body is decoded against the typed schema before any process starts. |
-| Timeouts | List: 10 s per list read. Action command: 12 s (T3's fold request uses 12 s). Screenshot: 15 s. An action reads the list once before the command and once again after it, so an HTTP action can take about 32 s (12 s plus two 10 s list reads). On a command timeout the process group is killed and the code is `tool_timeout`. |
+| Values | `angle` is an integer 1 to 179; pointer fractions are finite numbers 0 to 1; `duration_ms` is an integer 50 to 2000; `text` is 1 to 200 characters of the typing set (`A-Z`, `a-z`, `0-9`, space, `.` `,` `_` `-` `@` `:` `/` `+` `=`, `\n`), so no shell metacharacter reaches a `type_text` argv; enums are matched against the fixed sets above; the body is decoded against the typed schema before any process starts. |
+| Timeouts | List: 10 s per list read. Action command: 12 s (T3's fold request uses 12 s), including the one `wm size` read a `tap` or `swipe` makes before its input command. Screenshot and `frame`: 15 s. An action reads the list once before the command and once again after it, so an HTTP action can take about 32 s (12 s plus two 10 s list reads). `frame` reads the list once and answers that row, so its worst case is about 25 s (15 s capture plus one 10 s list read). On a command timeout the process group is killed and the code is `tool_timeout`. |
 | Output caps | Tool stdout and stderr are capped at 1 MiB each. Android screenshots stream through a 16 MiB stdout cap; over it the process is killed and the code is `tool_output_too_large`. iOS `simctl io` writes a file, so its size is checked **after simctl exits**; the 15 s screenshot timeout bounds how long simctl can write it. An oversized iOS file answers `tool_output_too_large`, but the process has already exited, so there is no kill. |
 | No secrets in logs | Log the action type, device id, exit status and duration only. Never log request bodies, screenshots, paths from `$HOME`, or tool environment. Error `message` text is fixed copy, never raw tool output. |
 | Tool absent | Android needs both `adb` and `emulator`; iOS needs `xcrun`. If a platform's tool is missing, that platform is `available: false` with `tool_missing`, and its actions answer `409 tool_missing` with the fixed copy below. The other platform keeps working. |
@@ -129,7 +148,7 @@ Body: `{code, message, ...}`. The web acts on `code` and shows `message`.
 
 | Status | `code` | When |
 | --- | --- | --- |
-| 400 | `invalid_action` | Unknown `type`, bad or missing field, angle outside 1 to 179, body over 4 KiB |
+| 400 | `invalid_action` | Unknown `type`, bad or missing field, angle outside 1 to 179, fraction outside 0 to 1 or non-finite, duration outside 50 to 2000, empty or over-200 or disallowed text, body over 4 KiB |
 | 403 | `person_required` | A write on a service with a person key, with no valid person key on the request |
 | 403 | `desktop_required` | A write on a shell-less service, which has no person key at all |
 | 404 | `device_not_found` | `{id}` is not in the list the service produced |
@@ -138,7 +157,7 @@ Body: `{code, message, ...}`. The web acts on `code` and shows `message`.
 | 409 | `device_not_booted` | Action needs a booted device (every action; a shutdown device lists none) |
 | 409 | `device_busy` | Another action is running on this device |
 | 422 | `not_foldable` | `fold`, `unfold`, `hinge` or `hinge_preset` on a device with `foldable: false` |
-| 422 | `action_unsupported` | The platform/action combination is not implemented (iOS rotate, `button` `back`/`recents`) |
+| 422 | `action_unsupported` | The platform/action combination is not implemented (iOS `rotate`, `tap`, `swipe`, `type_text`, and `button` `back`/`recents`) |
 | 502 | `tool_failed` | The tool exited non-zero or its result could not be read; `message` is fixed copy |
 | 504 | `tool_timeout` | A timeout above elapsed |
 | 413 | `tool_output_too_large` | Output cap above exceeded |
@@ -167,8 +186,10 @@ not an HTTP error: that platform answers `available: false` with code `tool_fail
 
 ## Commands (argv)
 
-Every command is spawned as an argv array. The device id and tool id are the service's own, and only a validated enum or the
-1-to-179 angle fills a client value. **Not verified on a real machine:** every row below.
+Every command is spawned as an argv array. The device id and tool id are the service's own, and only a validated enum, a bounded
+number, a normalized fraction or a safe typing run fills a client value. **Not verified on a real machine:** every row below.
+The `wm size`, `tap`, `swipe` and `type_text` rows are marked UNVERIFIED: this Mac has no adb, so none was run against a real
+emulator.
 
 | When | Argv |
 | --- | --- |
@@ -179,11 +200,17 @@ Every command is spawned as an argv array. The device id and tool id are the ser
 | Android orientation | `adb -s <serial> shell dumpsys input` (`SurfaceOrientation`) |
 | Android fold support/state | `adb -s <serial> shell cmd device_state print-states`, `adb -s <serial> shell cmd device_state print-state` |
 | Hinge angle read | `adb -s <serial> emu sensor get hinge-angle0` |
+| Screen size (UNVERIFIED) | `adb -s <serial> shell wm size` (`Override size:`, else `Physical size:`) |
 | List simulators | `xcrun simctl list devices --json` |
 | `screenshot` Android | `adb -s <serial> exec-out screencap -p` |
 | `screenshot` iOS | `xcrun simctl io <udid> screenshot --type=png <service temp file>` |
+| `frame` Android | `adb -s <serial> exec-out screencap -p` (the screenshot row; `frame` adds no command) |
+| `frame` iOS | `xcrun simctl io <udid> screenshot --type=png <service temp file>` (the screenshot row; `frame` adds no command) |
 | `rotate` Android | `adb -s <serial> shell settings put system accelerometer_rotation 0`, then `adb -s <serial> shell settings put system user_rotation <0-3>` |
 | `button` Android | `adb -s <serial> shell input keyevent KEYCODE_HOME` / `KEYCODE_BACK` / `KEYCODE_APP_SWITCH` |
+| `tap` Android (UNVERIFIED) | `adb -s <serial> shell input tap <px> <py>` after the screen size read |
+| `swipe` Android (UNVERIFIED) | `adb -s <serial> shell input swipe <x1> <y1> <x2> <y2> <duration_ms>` after the screen size read |
+| `type_text` Android (UNVERIFIED) | `adb -s <serial> shell input text <run>` for each non-empty run (a space is `%s`), and `adb -s <serial> shell input keyevent KEYCODE_ENTER` for each `\n`, in order |
 | `button` iOS home | `xcrun simctl ui <udid> home` |
 | `power_off` Android | `adb -s <serial> emu kill` |
 | `power_off` iOS | `xcrun simctl shutdown <udid>` |
@@ -191,7 +218,10 @@ Every command is spawned as an argv array. The device id and tool id are the ser
 | `unfold` / preset `open` | `adb -s <serial> emu unfold` |
 | `hinge` / preset `half_open` | `adb -s <serial> emu sensor set hinge-angle0 <angle>` (`half_open` uses 130) |
 
-iOS `rotate` and `button` `back`/`recents` are `action_unsupported`; iOS is never foldable, so its fold actions are `not_foldable`.
+The `frame` rows are the screenshot rows and add no argv of their own. **Not verified on a real adb**, and iOS was not run on a real simulator; the capture path is covered by the fake tools, including the iOS temp-directory cleanup.
+
+iOS `rotate`, `tap`, `swipe` and `type_text`, and iOS `button` `back`/`recents`, are `action_unsupported`; iOS is never foldable, so
+its fold actions are `not_foldable`.
 
 ## Not in the beta
 
@@ -208,17 +238,23 @@ the live screen and its input, and the agent that may be driving a device. This 
 `web/src/features/devices/planned.ts` declares them as clearly marked typed clients. `DevicesPlannedApi` holds status, tools, check,
 install, setAccess, restart and versions. Its phase-2 surface is additive at the end of the file: `DevicesLivePlannedApi` holds
 `stream` (PNG frames and the agent's cursor), `pointer` (tap, swipe and scroll in normalized screen coordinates), `typeText` (text,
-with `\n` for Return) and `agentState` (read, `take_over`, `hand_back`). **There is no production implementation**: every method
-answers `null` and sends nothing, so the UI draws the frame's Planned or unavailable state. The dev-only mock
-(`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. No service route exists for any of them, and
-Eng 4 has not built them. `frozen` and `crashed` are likewise target states of the frames; the service contract has `booted` and
-`shutdown` only.
+with `\n` for Return) and `agentState` (read, `take_over`, `hand_back`).
+
+`stream` now has a production implementation, `web/src/features/devices/liveStream.ts`. When the detail's `actions` list `frame` it
+polls `POST /api/devices/{id}/actions` with `{"type":"frame"}`: one capture per call, one request in flight, the next poll 400 ms after
+the previous answer (about 1 to 2 frames a second at most). A `device_busy` answer waits 1 s and retries without counting a failure;
+other failures back off 1 s, 2 s, 4 s and 8 s and give up after five in a row; a hidden window does no frame work until it is visible
+again. A detail without `frame` answers `null`, so the live screen stays Planned. **Not verified against a real adb or simulator**;
+iOS has not run on a real simulator. `pointer`, `typeText` and `agentState` remain Planned: every call answers `null` and sends
+nothing, because no service route exists for them. The dev-only mock (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for
+tests and the preview, including the frames, pointer, typing and agent state. `frozen` and `crashed` are likewise target states of the
+frames; the service contract has `booted` and `shutdown` only.
 
 ## As built
 
-**Web (Beta, hidden until the service reports devices; built against the mock and not run against a real service).**
+**Web (Beta, hidden until the service reports devices; built against the mock and the service contract, not run against a real service).**
 `web/src/features/devices` holds the typed client interface (`contract.ts`), the real HTTP client (`api.ts`), the planned client
-(`planned.ts`), the panel (`DevicesPanel.tsx`), the per-device view (`DeviceView.tsx`), tabs (`DeviceTabs.tsx`), the float
+(`planned.ts`), the production live screen (`liveStream.ts`), the panel (`DevicesPanel.tsx`), the per-device view (`DeviceView.tsx`), tabs (`DeviceTabs.tsx`), the float
 (`FloatingDevice.tsx`), the setup pages (`setup/`) and the dev-only live frames (`DevicesLivePreview.tsx`). The mock is
 `web/mock/devices.ts` (`createDevicesMock`, `createDevicesPlannedMock`); the dev-only route `#/preview/devices?frame=<id>`
 installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the route, the mock or the Planned preview screens.
@@ -236,8 +272,8 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   says "Could not read what this device can do." for any code. A `404 device_not_found` from that read or a write removes the device,
   clears its tab, shows the service's sentence and reads the list again. Running, Not responding, Stopped and Shut down get the bar
   and stage the frames draw; any other state word, including `booting`, is shown as Unknown and gets no Starting stage. The frozen
-  and crashed overlays call the Planned restart method (no production implementation). The live screen, Record, Type text and Device
-  tools stay Planned pills until the live client answers; Record and Device tools always do.
+  and crashed overlays call the Planned restart method (no production implementation). Record, Type text and Device tools stay Planned
+  pills; the Live screen pill leaves only once its stream answers `true` for a detail that lists `frame`.
 - **Per-device tabs and float (device-tabs, device-tab-rename, device-float, device-float-docked-hint).** Each open device is a tab
   inside the Devices tab; closing a tab never shuts the device down. `+` lists the other devices from the service and opens one. A tab
   menu holds Float over chat, Rename, Device tools (Planned), Setup and tools…, Agent access… (Planned) and Shut down. Double click or
@@ -263,15 +299,25 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   to 179 with a Set angle button, and the presets Closed, Half open and Open (`hinge_preset`, never a raw number). The panel shows the
   posture and angle the service answered (`Open · 180°`), whatever the request was, and never assumes `half_opened` at 130. The
   fold frames (`device-fold-*`) stay for phase 3.
-- **Live screen and input (device-input-touch, -text, -android, device-agent-driving, -tools, -paused; H22, H23, H27; Planned).**
-  `DeviceView` asks `devicesLivePlannedApi()` for a stream when a device is booted. In production that client answers `null` and sends
-  nothing, so the stage keeps "No screenshot yet. The live screen is Planned." while Screenshot, Rotate, the Android buttons, Power off
-  and the fold controls keep working. The dev mock answers with PNG frames: the stage draws the frame, a tap/swipe/scroll sends
-  normalized pointer coordinates, `Type text` opens a field under the device (Send, or Return sends `\n`), and a driving agent shows its
-  cursor and a chip with Take over; touching the screen or taking over pauses it and Hand back returns control. The rail is dimmed while
-  an agent drives. `initialTyping`/`initialText` are the dev preview's only entrance to the typing frame; the app never passes them. The
-  preview frames are `DevicesLivePreview.tsx` behind `#/preview/devices?frame=<id>`: touch, text, Android controls, agent driving, the
-  agent's four thread tools and paused. Record, the tools drawer and agent permission stay Planned.
+- **Live screen and input (device-input-touch, -text, -android, device-agent-driving, -tools, -paused; H22, H23, H27; live screen and service pointer/typing built, web input and agent Planned).**
+  `DeviceView` asks `devicesLivePlannedApi()` for a stream when a device is booted. Production returns `liveStream.ts`: when the
+  detail's `actions` list `frame` it polls the built `frame` action (one request in flight, the next 400 ms after the previous answer,
+  about 1 to 2 frames a second at most) and draws each PNG in the stage. A booted device whose detail lists `frame` but has no first
+  frame yet says "Starting the live screen…"; a stream that gives up after five failures (or a terminal `device_not_booted`,
+  `device_not_found`, `person_required`/`desktop_required`) says "The live screen stopped. Try again." and offers Try again, which
+  restarts it. A `device_busy` answer waits 1 s; the poll pauses while the view's own write is in flight and while the window is
+  hidden, a write waits for the frame already in flight and polling resumes after it, and an abort drops a late frame. The Live screen Planned pill leaves the list only once the stream answers `true`, so a
+  device whose detail does not list `frame` keeps "No screenshot yet. The live screen is Planned." while Screenshot, Rotate, the
+  Android buttons, Power off and the fold controls keep working. **The live screen has not run against a real adb; iOS has not run on
+  a real simulator.** The web sends pointer and typing for Android: tap, swipe and scroll (a vertical swipe) become `tap`/`swipe`, typed text becomes `type_text` in pieces of at most 200 characters, each after the frame in flight and retried on `device_busy`; the client refuses text the service would refuse. For a device whose detail does not list the action (iOS) it answers `null` and sends nothing. The driving agent stays Planned. The service does accept `tap`,
+  `swipe` and `type_text` for booted Android devices, listed after `frame`; iOS refuses them with `action_unsupported` and never lists
+  them. The service tests below cover that path. The dev mock answers with PNG frames: the stage
+  draws the frame, a tap/swipe/scroll sends normalized pointer coordinates, `Type text` opens a field under the device (Send, or
+  Return sends `\n`), and a driving agent shows its cursor and a chip with Take over; touching the screen or taking over pauses it and
+  Hand back returns control. The rail is dimmed while an agent drives. `initialTyping`/`initialText` are the dev preview's only
+  entrance to the typing frame; the app never passes them. The preview frames are `DevicesLivePreview.tsx` behind
+  `#/preview/devices?frame=<id>`: touch, text, Android controls, agent driving, the agent's four thread tools and paused. Record, the
+  tools drawer and agent permission stay Planned.
 - **One click, one write.** A ref guards every write, the controls are disabled while one runs, and a failure shows the app's own
   sentence plus the service's message, capped, with Try again. `404 device_not_found` drops the device, clears its tab, shows the
   service's sentence and reads the list again. All writes go through the Person route
@@ -297,32 +343,40 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   the same typed state. The production Planned client answers `null`, so access always resolves off and the permission flow cannot
   happen until the agent-device CLI exists (H42). The frames are preview-only; the setup hub keeps its access step.
 
-**Planned.** The service side of the live screen stream, pointer and typing (phase 2), the Devices settings frames, and the service side
-of tool install, version check, agent access, restart and the H26 tools route. The web draws the live frames, the tools drawer and the
-agent permission frames only against the Planned client and its dev mock; production shows their Planned state. These services are not
-started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real device.
+**Planned.** iOS pointer and typing, agent
+driving and its permission (H27), the Devices settings frames, and the service side of tool install, version check, agent access,
+restart and the H26 tools route. The live screen itself is built: when
+the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
+one capture per poll and no read-back, about 1 to 2 frames a second, with a hidden window paused. **It has not run against a real `adb`,
+`xcrun` or simulator.** Pointer, typing and agent state still answer `null` in production. The web draws the remaining live frames, the
+tools drawer and the agent permission frames only against the Planned client and its dev mock; production shows their Planned state.
+These services are not started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real
+device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
 For the Planned H26/H27 client there is no route at all: its state shape, the 12 text-size steps (Default is step 3), the short place list,
 Ask/Allow/Deny as reset/grant/deny, the 4000-character push cap, the once/thread agent scopes and the lead answer are the preview's own
 stand-ins. The accessibility element outlines need the live screen (phase 2): Show elements stays disabled with "Outlines need a live screen."
 until that stream runs, the element rows read "No screen is live." instead, and a stream that goes away turns the switch off once.
-Not verified: every route and field against a real service, `adb` and `simctl` behavior, the hinge preset values (0, 130, 180) and the
-1 to 179 bound.
+Not verified: every route and field against a real service, `adb` and `simctl` behavior, the hinge preset values (0, 130, 180), the
+1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands (this Mac has no adb).
 
 **Service (built, not run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table and the one-writer set; `crates/orbynd/src/routes/devices.rs` owns the three routes. The contracts are `Device`,
 `PlatformStatus`, `DeviceList`, `DeviceDetail`, `DeviceActionType`, `DeviceActionInput` and `DeviceActionOutput` in
 `crates/orbyn-contracts/src/devices.rs`.
 
-- **Verified, with fake `adb`, `emulator` and `xcrun` programs:** every parser, the argv for every action and refusal (unknown
-  type, extra field, angle 0/180/1000/-1, body over 4 KiB, unlisted ids answered `device_not_found`, injection-shaped ids
-  starting no process), platform isolation when a tool is missing, a list failure or timeout, foldable detection true/false/failure, orientation and posture
-  reads, state read-back after an action, one writer keyed on the tool id, the 1 MiB/16 MiB caps, iOS screenshot directory
+- **Verified, with fake `adb`, `emulator` and `xcrun` programs:** every parser (including the `wm size` override and physical
+  lines), the argv for every action and refusal (unknown type, extra field, angle 0/180/1000/-1, body over 4 KiB, unlisted ids
+  answered `device_not_found`, injection-shaped ids starting no process, iOS `tap`/`swipe`/`type_text` refused), a `frame`
+  answering the listed device with one capture and no second list read, pixel math in portrait and landscape and the override
+  preference, the `type_text` split with spaces and newlines and every refused character class, a log line that never holds the
+  typed text, platform isolation when a tool is missing, a list failure or timeout, foldable detection true/false/failure, orientation
+  and posture reads, state read-back after an action, one writer keyed on the tool id, the 1 MiB/16 MiB caps, iOS screenshot directory
   cleanup and symlink refusal, and a process-group kill on timeout.
 - **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, on any platform. The hinge presets (0/130/180), the
   1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The command table marks every
-  argv as unverified.
+  argv as unverified, and the new pointer and typing rows were not run on a real adb.
 - **Always on, no feature flag**, like the neighbouring preview and media routes; a client that reaches an older service still
   gets the `404` for which the web draws the disabled entry.
 

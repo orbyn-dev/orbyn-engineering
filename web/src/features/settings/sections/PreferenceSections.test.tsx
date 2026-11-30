@@ -65,3 +65,19 @@ it("sets the diff view from settings and follows the diff panel's stored layout"
   act(() => useUi.getState().setPrefs({ diffLayout: "stacked" }));
   expect(within(group).getByRole("radio", { name: "Unified" })).toBeChecked();
 });
+
+it("offers Never as the only live idle-compaction choice and says why the other two wait", async () => {
+  const user = userEvent.setup();
+  render(<ChatSection />);
+  const group = await screen.findByRole("radiogroup", { name: "Idle compaction" });
+  // Whatever is stored, nothing compacts: the control reads Never.
+  expect(within(group).getByRole("radio", { name: "Never" })).toBeChecked();
+  for (const name of ["On return", "Before cache expiry"]) {
+    const choice = within(group).getByRole("radio", { name });
+    expect(choice).toBeDisabled();
+    expect(choice).toHaveAttribute("title", "Planned: compaction spends model usage you did not ask for at that moment");
+    await user.click(choice);
+  }
+  expect(screen.getByText(/compaction spends model usage you did not ask for at that moment/)).toBeVisible();
+  expect(sentEdits().filter((edit) => "idle_compaction" in edit)).toEqual([]);
+});

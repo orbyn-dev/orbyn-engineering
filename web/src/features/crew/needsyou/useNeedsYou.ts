@@ -6,7 +6,7 @@ import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, rank, secondEngineItems, stopItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, mergeGateItems, questionItems, rank, secondEngineItems, stopItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
@@ -129,6 +129,8 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
       ...(refused.data ? couldNotStartItems(refused.data) : []),
       ...(shared.data ? couldNotStopItems(shared.data.stopped) : []),
+      ...(shared.data ? mergeGateItems(shared.data.gate) : []),
+      ...(shared.data ? questionItems(shared.data.questions) : []),
       ...(review.data ? mainItems(review.data) : []),
       ...(background.data ? backgroundItems(background.data) : []),
       ...(shared.data ? watchItems(shared.data.watch) : []),
@@ -204,9 +206,10 @@ export function useNeedsYou(project: string | null): NeedsState {
   ];
   const failed = reads.filter((one) => one.failed);
   // The held read has no loading flag of its own: the inbox waits for the other sources, and held commands join when they arrive.
-  // Without a repository there is no areas read to wait for.
-  const loading = stops.status === "loading" && review.status === "loading" && background.status === "loading" && shared.status === "loading" && refused.status === "loading" && notices.status === "loading" && (project === null || areas.status === "loading");
+  // Without a repository there is no areas read to wait for. While any source is still reading and nothing is listed yet the inbox is
+  // loading, never empty: a first read that answered "nothing" must not say "Nothing needs you" before the others have answered.
+  const pending = [stops, review, background, shared, refused, notices].some((read) => read.status === "loading") || (project !== null && areas.status === "loading");
   if (failed.length === reads.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
-  if (loading) return { status: "loading" };
+  if (pending && items.length === 0) return { status: "loading" };
   return { status: "ready", items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
 }

@@ -7,6 +7,8 @@
 
 import { useEffect, useState } from "react";
 import type { Device, Platform } from "./contract";
+import { pointerDevice, typeDevice, type DevicePoint, type DevicePointerInput } from "./liveInput";
+import { streamDeviceFrames, type LiveStreamOptions } from "./liveStream";
 
 /** A row's state in the setup hub. `not_checked` is an installed version whose update was not checked. */
 export type ToolState = "ready" | "missing" | "update" | "not_checked" | "checking" | "failed";
@@ -277,17 +279,7 @@ export interface AgentDevicePlannedApi {
 /* additive: the production default answers `null` and sends nothing, and the dev-only mock supplies the frames.     */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
-/** A point as fractions of the device screen (0 to 1), never a device pixel or a device-chosen selector. */
-export interface DevicePoint {
-  x: number;
-  y: number;
-}
-
-/** Touch, swipe and scroll as normalized screen coordinates. */
-export type DevicePointerInput =
-  | { type: "tap"; x: number; y: number }
-  | { type: "swipe"; from: DevicePoint; to: DevicePoint; durationMs: number }
-  | { type: "scroll"; x: number; y: number; deltaY: number };
+export type { DevicePoint, DevicePointerInput } from "./liveInput";
 
 /** One live screen frame: a PNG as base64, plus the agent's cursor when it is driving. */
 export interface DeviceLiveFrame {
@@ -302,10 +294,18 @@ export interface DeviceAgentState {
   name: string | null;
 }
 
-/** The Planned live members. No production implementation: every call answers `null` and sends nothing. */
+/**
+ * The live members. `stream` has a production implementation now (the polled `frame` action); pointer, typing and
+ * agent state stay Planned: their service routes are not built, so they answer `null` and send nothing.
+ */
 export interface DevicesLivePlannedApi {
-  /** Start the stream. `null` is Planned; `true` means frames may arrive until `signal` aborts. */
-  stream(id: string, onFrame: (frame: DeviceLiveFrame) => void, signal?: AbortSignal): Promise<boolean | null>;
+  /** Start the stream. `null` is Planned (the detail does not list `frame`); `true` means frames may arrive until `signal` aborts. */
+  stream(
+    id: string,
+    onFrame: (frame: DeviceLiveFrame) => void,
+    signal?: AbortSignal,
+    options?: LiveStreamOptions,
+  ): Promise<boolean | null>;
   /** Send one touch, swipe or scroll. `null` is Planned. */
   pointer(id: string, input: DevicePointerInput): Promise<boolean | null>;
   /** Type text into the focused device field; `\n` is Return. `null` is Planned. */
@@ -314,10 +314,11 @@ export interface DevicesLivePlannedApi {
   agentState(id: string, change?: "take_over" | "hand_back", signal?: AbortSignal): Promise<DeviceAgentState | null>;
 }
 
-const absentLive: DevicesLivePlannedApi = {
-  stream: async () => null,
-  pointer: async () => null,
-  typeText: async () => null,
+/** Production: the live screen polls `frame`; the pointer, typing and agent calls stay Planned and send nothing. */
+const productionLive: DevicesLivePlannedApi = {
+  stream: streamDeviceFrames,
+  pointer: pointerDevice,
+  typeText: typeDevice,
   agentState: async () => null,
 };
 
@@ -331,5 +332,8 @@ const liveMembers = (api: DevicesPlannedApi): DevicesLivePlannedApi | null => {
     : null;
 };
 
-/** The live surface of the installed Planned client, or the production default that sends nothing. */
-export const devicesLivePlannedApi = (): DevicesLivePlannedApi => liveMembers(current) ?? absentLive;
+/** The live surface of the installed Planned client, or production: a real frame stream but Planned input and agent reads. */
+export const devicesLivePlannedApi = (): DevicesLivePlannedApi => liveMembers(current) ?? productionLive;
+
+/** True when the live surface is the production one, not an installed Planned client such as the dev mock: only then does the live screen stop being Planned. */
+export const liveScreenIsReal = (): boolean => liveMembers(current) === null;

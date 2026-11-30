@@ -43,8 +43,12 @@
       "then": { "properties": { "params": { "$ref": "#/$defs/http_probe_params" } } }
     },
     {
-      "if": { "required": ["kind"], "properties": { "kind": { "enum": ["preview", "screenshot_only", "accessibility_audit"] } } },
+      "if": { "required": ["kind"], "properties": { "kind": { "enum": ["screenshot_only", "accessibility_audit"] } } },
       "then": { "properties": { "params": { "$ref": "#/$defs/page_params" } } }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "preview" } } },
+      "then": { "properties": { "params": { "$ref": "#/$defs/preview_params" } } }
     },
     {
       "if": { "required": ["kind"], "properties": { "kind": { "const": "visual_compare" } } },
@@ -111,8 +115,19 @@
         "expect_status": { "type": "integer", "minimum": 100, "maximum": 599 }
       }
     },
+    "preview_params": {
+      "description": "A page the key's own serve command serves: HTTP 200 and no error-level console message or uncaught exception in the 5 seconds after load.",
+      "type": "object",
+      "required": ["serve", "url"],
+      "additionalProperties": false,
+      "properties": {
+        "serve": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "url": { "$ref": "common.schema.json#/$defs/loopback_url" },
+        "screenshot": { "type": "boolean" }
+      }
+    },
     "page_params": {
-      "description": "A page that must load; preview also requires no console errors.",
+      "description": "A page that must load.",
       "type": "object",
       "required": ["url"],
       "additionalProperties": false,
@@ -123,20 +138,25 @@
     },
     "visual_params": {
       "type": "object",
-      "required": ["frame", "tolerance_permille"],
+      "required": ["frame", "baseline", "serve", "url"],
       "additionalProperties": false,
       "properties": {
         "frame": { "$ref": "common.schema.json#/$defs/text_short" },
-        "tolerance_permille": { "type": "integer", "minimum": 0, "maximum": 1000 }
+        "baseline": { "$ref": "common.schema.json#/$defs/rel_path" },
+        "serve": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "url": { "$ref": "common.schema.json#/$defs/loopback_url" },
+        "tolerance_permille": { "description": "Share of differing pixels that passes, in thousandths. Only tightens the default of 1 (0.1%).", "type": "integer", "minimum": 0, "maximum": 1 }
       }
     },
     "budget_params": {
       "type": "object",
-      "required": ["metric", "max"],
+      "required": ["serve", "url", "metric", "max"],
       "additionalProperties": false,
       "properties": {
-        "metric": { "$ref": "common.schema.json#/$defs/token" },
-        "max": { "type": "integer", "minimum": 0 }
+        "serve": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "url": { "$ref": "common.schema.json#/$defs/loopback_url" },
+        "metric": { "enum": ["total_bytes", "js_bytes", "dom_nodes", "lcp_ms"] },
+        "max": { "type": "integer", "minimum": 1 }
       }
     },
     "named_params": {

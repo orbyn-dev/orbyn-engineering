@@ -2,12 +2,13 @@
 import type { NeedsYouKind } from "./NeedsYouKind";
 
 /**
- * One thing that waits for the person. `id` is the task's id, a background run's id or a watch crew's id; `since` is when it
- * began to wait. `name`, `engine`, `model` and `task_kind` are set only for a `could_not_stop` item.
+ * One thing that waits for the person. `id` is the task's id, a background run's id, a watch crew's id or a held
+ * command's id; `since` is when it began to wait. `name`, `engine`, `model` and `task_kind` are set only for a
+ * `could_not_stop` item.
  */
 export type NeedsYouItem = { 
 /**
- * The task's id, a background run's id, or a watch crew's id.
+ * The task's id, a background run's id, a watch crew's id, or a held command's id.
  */
 id: string, kind: NeedsYouKind, 
 /**
@@ -15,7 +16,7 @@ id: string, kind: NeedsYouKind,
  */
 project_id?: string | null, 
 /**
- * The crew the item belongs to: a task's crew, a merge's crew, a background crew, or a watch crew.
+ * The crew the item belongs to: a task's crew, a merge's or held command's crew, a background crew, or a watch crew.
  */
 crew_id?: string | null, 
 /**
@@ -58,4 +59,9 @@ question?: string | null,
  * patterns or a crew's answer key was in it. `question` is then absent and `reason` falls back to the kind's fixed words,
  * so no part of the text is shown.
  */
-question_hidden: boolean, };
+question_hidden: boolean, 
+/**
+ * The lead thread that leads the item's task (crew_runs.lead_thread_id), set only for a `task_needs_person` item so a
+ * window can open the thread the question was asked in; absent for every other kind and when the task has no lead thread.
+ */
+thread_id?: string | null, };

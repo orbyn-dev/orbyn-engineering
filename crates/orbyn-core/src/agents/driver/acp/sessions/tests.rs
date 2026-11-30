@@ -73,7 +73,6 @@ impl Fixture {
             context: String::new(),
             kind: RunKind::Turn,
             mode: PermissionMode::Supervised,
-            plan: false,
             model: None,
             effort: None,
             options: BTreeMap::new(),
@@ -82,6 +81,7 @@ impl Fixture {
             run_dir: self.dir.path().join("run"),
             confine: None,
             crew_task: None,
+            result_schema: None,
         };
         let handle = self.driver.start_run(spec, tx).await.unwrap();
         let mut events = Vec::new();

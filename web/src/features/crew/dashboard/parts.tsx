@@ -17,7 +17,6 @@ export const WHY = {
   cost: "the service does not total what each engine used per merge yet, so there is no cost",
   weeks: "the service has no merges per week yet, so there are no bars",
   period: "the service reads one window; 30 and 90 days wait for the dashboard read",
-  queue: "the Review queue is not in the beta, so there is no button to open it",
   earning: "earning a higher mode for an area is not built; an area only goes down and back to your ceiling",
 } as const;
 

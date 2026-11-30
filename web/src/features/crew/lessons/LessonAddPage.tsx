@@ -47,7 +47,12 @@ export function LessonAddPage({ repo }: { repo?: string }) {
   if (projects === null)
     return (
       <Card>
-        {failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} /> : <Loading label="Reading projects" rows={2} />}
+        {failure ? (
+          <>
+            <BackToLessons repo={repo ?? ""} />
+            <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} />
+          </>
+        ) : <Loading label="Reading projects" rows={2} />}
       </Card>
     );
   // A named repository must be one the person sees; only an address that names none falls back to the first project.

@@ -2019,4 +2019,21 @@ mod templates {
         assert!(reader(&server).templates("ENG").await.unwrap().is_empty());
         assert_eq!(server.seen().len(), 1);
     }
+
+    #[tokio::test]
+    async fn a_failed_label_read_fails_the_template_read_instead_of_dropping_the_labels() {
+        let server = Server::start(|req| {
+            if query_of(req).contains("OrbynTeamTemplates") {
+                return Reply::json(&json!({ "data": { "teams": { "nodes": [{
+                    "templates": { "nodes": [template_row(1, "Steps:")] },
+                }] } } }));
+            }
+            Reply::status(500)
+        })
+        .await;
+        assert!(
+            reader(&server).templates("ENG").await.is_err(),
+            "templates must not answer with empty labels when the label read failed"
+        );
+    }
 }

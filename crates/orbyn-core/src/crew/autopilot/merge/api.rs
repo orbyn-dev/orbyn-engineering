@@ -27,6 +27,7 @@ use crate::crew::background::parse_wire;
 use crate::crew::needs_you::Scope;
 use crate::crew::{key_needles, redact, withhold};
 use crate::error::{CoreError, Result};
+use crate::redaction::cut_safely;
 use crate::store::{AutopilotEvent, EVENT_KINDS, MergeEntry, MergeRecord};
 
 /// The most a page holds, and what it holds when the caller says nothing.
@@ -41,6 +42,9 @@ pub const DIGEST_HOURS_MAX: u32 = 720;
 const MODES_MAX: u32 = 500;
 const ROWS_MAX: usize = 100;
 const RECENT: u32 = 20;
+/// The most a failed check's command and output keep on the read.
+const FAILING_COMMAND_MAX: usize = 300;
+const FAILING_OUTPUT_MAX: usize = 600;
 /// How many queued candidates one queue read dry-runs. Each is one `git merge-tree`, so the bound keeps a page cheap and a
 /// very long queue from turning a read into a many-second call.
 const FORECAST_MAX: u32 = 8;
@@ -275,6 +279,25 @@ fn answer_of(value: &Value) -> Option<wire::AutopilotAnswer> {
     })
 }
 
+/// The failing check a `main_broken` row observed, cut to what a row shows. The body is already masked.
+fn failing_check_of(body: &Value) -> Option<wire::AutopilotFailingCheck> {
+    let check = body.get("failing_check")?;
+    Some(wire::AutopilotFailingCheck {
+        command: cut_safely(check.get("command")?.as_str()?, FAILING_COMMAND_MAX),
+        exit_code: check
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .and_then(|code| i32::try_from(code).ok()),
+        output: cut_safely(
+            check
+                .get("output")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            FAILING_OUTPUT_MAX,
+        ),
+    })
+}
+
 fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
     // The row reads its fields from the values-masked body; only what is shown gets its keys masked.
     let body = scrub.fields(&event.body);
@@ -314,6 +337,7 @@ fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
         lead: body.get("lead").and_then(answer_of),
         second,
         needs_second_engine: body["needs_second_engine"].as_bool() == Some(true),
+        failing_check: failing_check_of(&body),
         body: scrub.mask_keys(body),
     }
 }
@@ -437,8 +461,9 @@ impl Core {
         self.set_crew_autopilot_mode(&ModeScope::Default, mode)
     }
 
-    /// Revert rates by area and engine over the window the risk score reads. With `project` only the merges made for that repository
-    /// are counted; with none, every repository on this device is (the total of the device).
+    /// Revert rates by area and engine over the window the risk score reads, and the reviewer numbers (slice 4g): the same rates for
+    /// each engine whose review lanes read a merge. With `project` only the merges made for that repository are counted; with none,
+    /// every repository on this device is (the total of the device).
     pub fn autopilot_trust(&self, now: i64, project: Option<&str>) -> Result<wire::AutopilotTrust> {
         self.crew_preview_only()?;
         let merges = match project {
@@ -453,6 +478,7 @@ impl Core {
         let mut total = Rate::default();
         let mut areas: BTreeMap<String, Rate> = BTreeMap::new();
         let mut engines: BTreeMap<String, Rate> = BTreeMap::new();
+        let mut reviewers: BTreeMap<String, Rate> = BTreeMap::new();
         for merge in merges.iter().filter(|m| m.merged_unix >= since) {
             let reverted = u32::from(merge.review_state == "reverted");
             let bump = |rate: &mut Rate| {
@@ -464,6 +490,22 @@ impl Core {
                 bump(areas.entry(area.clone()).or_default());
             }
             bump(engines.entry(merge.engine.clone()).or_default());
+            // A reviewer is the engine of a review lane, as `record_merge` wrote the proof. A lane that checks one finding is not
+            // review work, and an engine on two lanes of one merge is one reviewer of that merge, counted once.
+            let mut read: Vec<&str> = Vec::new();
+            for lane in merge.proof["reviewers"].as_array().into_iter().flatten() {
+                if lane["role"].as_str() != Some("review") {
+                    continue;
+                }
+                let Some(engine) = lane["engine"].as_str().filter(|e| !e.is_empty()) else {
+                    continue;
+                };
+                if read.contains(&engine) {
+                    continue;
+                }
+                read.push(engine);
+                bump(reviewers.entry(engine.to_owned()).or_default());
+            }
         }
         let rows = |map: BTreeMap<String, Rate>| {
             let mut rows: Vec<wire::AutopilotRateRow> = map
@@ -478,6 +520,7 @@ impl Core {
         };
         let (areas, more_areas) = rows(areas);
         let (engines, more_engines) = rows(engines);
+        let (reviewers, more_reviewers) = rows(reviewers);
         Ok(wire::AutopilotTrust {
             window_days: u32::try_from(WINDOW_DAYS).unwrap_or(60),
             min_sample: MIN_SAMPLE,
@@ -485,8 +528,9 @@ impl Core {
             total: rate_wire(total),
             areas,
             engines,
+            reviewers,
             autonomy_by_area: true,
-            truncated: more_areas || more_engines,
+            truncated: more_areas || more_engines || more_reviewers,
         })
     }
 
@@ -628,6 +672,17 @@ impl Core {
                             .collect()
                     })
                     .unwrap_or_default();
+                // The route that built the task, read before its id moves. A store error is no route: the rest of the row
+                // still reads.
+                let route = self
+                    .store
+                    .crew_route_decisions(&item.task_id)
+                    .ok()
+                    .and_then(|mut decisions| decisions.pop());
+                let engine = route.as_ref().map(|route| route.engine.as_str().to_owned());
+                let model = route
+                    .as_ref()
+                    .map(|route| cut_safely(&scrub.text(route.model.as_str()), 80));
                 wire::AutopilotReviewItem {
                     risk: risk_wire(item.risk.name()),
                     reasons: scrub.texts(&item.reasons),
@@ -645,6 +700,8 @@ impl Core {
                     watch,
                     needs_person: item.needs_person.as_deref().map(|n| scrub.text(n)),
                     area_modes,
+                    engine,
+                    model,
                     task_id: item.task_id,
                 }
             })

@@ -173,7 +173,7 @@ export function FlowArtifactPruned() {
                 <span>Status</span>
                 <b>Artifact pruned · hash kept<span className="cx-cwpv">Preview only: no retention window yet</span></b>
                 <span>Hash</span>
-                <b style={{ fontFamily: "var(--font-mono)", fontSize: "11px" }}>sha256 7e1c…b94a</b>
+                <b style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px" }}>sha256 7e1c…b94a</b>
                 <span>Pruned</span>
                 <b>Wed 28 Oct 2026 (example)</b>
                 <span>Result kept</span>

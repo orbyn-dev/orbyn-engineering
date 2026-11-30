@@ -14,7 +14,8 @@ import { useConnection } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
 import { kindChips, NeedsBar, NeedsEmpty, NeedsList, CHIP_NOTE, useNarrow, type NeedsActions } from "./NeedsYou";
-import { useNeedsYou } from "./useNeedsYou";
+import { useNeedsYou, type NeedsState } from "./useNeedsYou";
+import { useSharedNeeds } from "./NeedsYouShared";
 
 /**
  * The Needs you inbox on live data. Nothing is drawn while Crew Preview is off. Deny goes through the held-command client that
@@ -24,14 +25,23 @@ import { useNeedsYou } from "./useNeedsYou";
  */
 export function NeedsYouInbox() {
   // A service with Crew Preview off answers 404, and so does one with no Crew routes: both read as off, and no other route is read.
-  return useCrewPreview() ? <Inbox /> : null;
+  const shared = useSharedNeeds();
+  const on = useCrewPreview();
+  if (!on) return null;
+  return shared ? <Inbox project={shared.project} state={shared.state} /> : <Alone />;
 }
 
-function Inbox() {
+/** Where no shared read is mounted (the Preview route), the inbox reads for itself. */
+function Alone() {
   // The same repository the Background tab reads: the first git project, or the one in the address.
   const repo = useRepo();
   const project = repo === "loading" || repo === null ? null : repo.id;
   const state = useNeedsYou(project);
+  return <Inbox project={project} state={state} />;
+}
+
+function Inbox({ project, state }: { project: string | null; state: NeedsState }) {
+  const repo = useRepo();
   const override = useAreaOverride({ project, reload: () => { if (state.status === "ready") void state.reloadAreas(); } });
   const [filter, setFilter] = useState<NeedsKind | "all">("all");
   const [ref, narrow] = useNarrow();
@@ -48,12 +58,17 @@ function Inbox() {
 
   const handlers: NeedsActions = {
     act(item: NeedsItem, action: NeedsAction, anchor: HTMLElement) {
-      if (item.kind === "could_not_start") setAsking({ id: item.ref, name: item.from, kind: action.key === "retry" ? "retry" : "dismiss" });
+      if (item.kind === "questions") {
+        // The question was asked in the task's lead thread; the row only opens it.
+        if (action.key === "open-thread" && item.thread) navigate({ name: "thread", id: item.thread });
+      }
+      else if (item.kind === "could_not_start") setAsking({ id: item.ref, name: item.from, kind: action.key === "retry" ? "retry" : "dismiss" });
       else if (item.kind === "could_not_stop") {
         // Stop again is the person's own cancel of the task, as the Board card's Stop again; Open task goes to the task's page.
         if (action.key === "stop-again") void runWrite("cancel", item.ref, "", state.retry);
         else navigate({ name: "crew", tab: "flow", task: item.ref });
       }
+      else if (item.kind === "merge") navigate({ name: "crew", tab: "flow", task: item.ref });
       else if (item.kind === "autonomy") {
         // The demotion's own actions (needsyou-demoted): the row's Review opens the area, Override… the page's menu, Dismiss is remembered here.
         if (action.key === "dismiss") state.dismiss(item.id);
