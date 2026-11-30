@@ -144,7 +144,11 @@ async fn the_key_can_raise_the_bar_to_moderate_but_never_lower_it() {
     let raised = run(moderate(), Some("moderate")).await;
     assert_eq!(raised.outcome, CheckOutcome::Fail, "{raised:?}");
     assert!(
-        raised.reason.clone().unwrap_or_default().contains("moderate"),
+        raised
+            .reason
+            .clone()
+            .unwrap_or_default()
+            .contains("moderate"),
         "{raised:?}"
     );
     for impact in ["minor", "serious", "critical"] {
