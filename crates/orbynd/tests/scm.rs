@@ -1209,6 +1209,7 @@ async fn forges_report_each_cli_and_bitbucket_says_why_not() {
         .unwrap();
     assert_eq!(github["installed"], true);
     assert_eq!(github["signed_in"], true);
+    assert_eq!(github["enabled"], true);
     assert_eq!(github["accounts"][0], "octo");
     assert_eq!(github["viewer"], "me");
     let bitbucket = forges
@@ -1219,6 +1220,18 @@ async fn forges_report_each_cli_and_bitbucket_says_why_not() {
         .unwrap();
     assert!(bitbucket["program"].is_null());
     assert!(bitbucket["problem"].as_str().unwrap().contains("tokens"));
+    // Turning a host off is a setting; the list still carries its real CLI state.
+    let off = json!({ "values": { "disabled_source_control_hosts": ["github"] } });
+    assert_eq!(put_json(&f.service, "/api/preferences", off).await, 200);
+    let forges = f.service.json("/api/forges").await;
+    let github = forges
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|forge| forge["id"] == "github")
+        .unwrap();
+    assert_eq!(github["enabled"], false);
+    assert_eq!(github["signed_in"], true);
     f.hosted();
     run_git(
         &f.checkout,

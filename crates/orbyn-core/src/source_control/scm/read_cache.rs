@@ -13,6 +13,7 @@ use orbyn_contracts::{
     PullRequest, PullRequestDetail, PullRevision, PullStack, PullTimelineEvent,
 };
 
+use super::forges::ensure_host_enabled_for;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::forge::{Forge, forge_of};
@@ -223,6 +224,7 @@ async fn read_pull<V, F, Fut>(
     project: Project,
     number: u64,
     refresh: bool,
+    disabled: Vec<String>,
     read: F,
 ) -> Result<V>
 where
@@ -235,6 +237,7 @@ where
         .get(&key, &topic, refresh, move || async move {
             let cwd = PathBuf::from(&project.path);
             let forge = forge_of(&cwd).await?;
+            ensure_host_enabled_for(&disabled, forge)?;
             read(forge, cwd).await
         })
         .await
@@ -258,11 +261,13 @@ impl Core {
         refresh: bool,
     ) -> Result<PullRequestDetail> {
         let project = self.trusted_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.detail,
             project,
             number,
             refresh,
+            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::pull_detail(forge, &cwd, number).await
             },
@@ -277,11 +282,13 @@ impl Core {
         refresh: bool,
     ) -> Result<Vec<PullCheck>> {
         let project = self.trusted_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.checks,
             project,
             number,
             refresh,
+            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::pull_checks(forge, &cwd, number).await
             },
@@ -296,11 +303,13 @@ impl Core {
         refresh: bool,
     ) -> Result<PullConversation> {
         let project = self.trusted_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.conversation,
             project,
             number,
             refresh,
+            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::conversation(forge, &cwd, number).await
             },
@@ -315,11 +324,13 @@ impl Core {
         refresh: bool,
     ) -> Result<Vec<PullTimelineEvent>> {
         let project = self.trusted_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.timeline,
             project,
             number,
             refresh,
+            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::timeline(forge, &cwd, number).await
             },
@@ -338,11 +349,13 @@ impl Core {
         refresh: bool,
     ) -> Result<Vec<PullFile>> {
         let project = self.trusted_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
         let mut read = read_pull(
             &self.scm_reads.files,
             project,
             number,
             refresh,
+            disabled,
             move |forge, cwd| async move { read_pull_files(forge, cwd, number).await },
         )
         .await?;
@@ -418,11 +431,13 @@ impl Core {
         refresh: bool,
     ) -> Result<Vec<PullRevision>> {
         let project = self.trusted_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.revisions,
             project,
             number,
             refresh,
+            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::pull_revisions(forge, &cwd, number).await
             },
@@ -437,11 +452,13 @@ impl Core {
         refresh: bool,
     ) -> Result<PullStack> {
         let project = self.trusted_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.stack,
             project,
             number,
             refresh,
+            disabled,
             move |forge, cwd| async move {
                 let filter = crate::source_control::forge::PullFilter {
                     state: "open".into(),
@@ -469,10 +486,12 @@ impl Core {
         };
         let key = key(&[&project.id, &project.path]);
         let topic = format!("pull-people:{}", project.id);
+        let disabled = self.disabled_source_control_hosts()?;
         cache
             .get(&key, &topic, refresh, move || async move {
                 let cwd = PathBuf::from(&project.path);
                 let forge = forge_of(&cwd).await?;
+                ensure_host_enabled_for(&disabled, forge)?;
                 if labels {
                     crate::source_control::forge::label_candidates(forge, &cwd).await
                 } else {

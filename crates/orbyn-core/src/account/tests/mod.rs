@@ -130,6 +130,9 @@ fn globals(core: &Core) -> BTreeMap<String, String> {
 
 /// A valid value for `key` that differs from its current one, as a peer could send.
 fn foreign_value(core: &Core, key: &str) -> (Value, bool) {
+    if key == "disabled_source_control_hosts" {
+        return (json!(["github"]), true);
+    }
     let candidates = [
         json!(true),
         json!(false),

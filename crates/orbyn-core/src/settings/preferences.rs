@@ -4,7 +4,7 @@
 //! then the project file for its supported keys, then default. Provider
 //! environments and tokens are left out under rule 1.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts::{ModelSelection, PreferenceView};
 
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use crate::source_control::forge::ALL_FORGES;
 use crate::store::{AuditRecord, Store};
 
 #[derive(Clone, Copy)]
@@ -116,6 +117,7 @@ const DEFINITIONS: &[Definition] = defs![
     "branch_name_instructions" Kind::Text, "", true;
     "remove_agent_credits_on_merge" Kind::Bool, false, true;
     "source_control_writing_style" Kind::Object, {}, true;
+    "disabled_source_control_hosts" Kind::List, [], false;
     "review_guides_enabled" Kind::Bool, false, true;
     "review_guide_instructions" Kind::Text, "", true;
     "review_guide_model" Kind::Text, "", true;
@@ -188,6 +190,32 @@ fn refuse_agent_device_access(key: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// A source-control host is a known forge id, and a host can be listed only once.
+fn validate_disabled_source_control_hosts(value: &Value) -> Result<()> {
+    let Some(hosts) = value.as_array() else {
+        return Ok(());
+    };
+    let mut seen = BTreeSet::new();
+    for host in hosts {
+        let Some(id) = host.as_str() else {
+            return Err(CoreError::Invalid(
+                "Every source-control host is a forge id, like github.".into(),
+            ));
+        };
+        if !ALL_FORGES.iter().any(|forge| forge.id() == id) {
+            return Err(CoreError::Invalid(format!(
+                "Unknown source-control host {id}."
+            )));
+        }
+        if !seen.insert(id) {
+            return Err(CoreError::Invalid(format!(
+                "The source-control host {id} is listed twice."
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// A theme name is a scheme or a preset id: short lowercase words joined by hyphens.
 fn theme_name(value: &Value) -> bool {
     value.as_str().is_some_and(|name| {
@@ -234,6 +262,9 @@ fn check(definition: &Definition, value: &Value) -> Result<()> {
     }
     if fits && definition.key == "source_control_writing_style" {
         crate::source_control::scm::writing::validate_style(value)?;
+    }
+    if fits && definition.key == "disabled_source_control_hosts" {
+        validate_disabled_source_control_hosts(value)?;
     }
     if fits && definition.key == CREW_DIGEST && digest_schedule(value).is_none() {
         return Err(CoreError::Invalid(
@@ -1018,6 +1049,50 @@ mod scoped_consumer_tests {
         )
         .unwrap();
         assert_eq!(core.preference("auto_pull", None).unwrap(), json!(true));
+    }
+
+    #[test]
+    fn disabled_source_control_hosts_is_a_global_list_of_known_forges() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        let key = "disabled_source_control_hosts";
+        let setting = definition(key).unwrap();
+        assert_eq!((setting.default)(), json!([]));
+        assert!(!setting.project, "one list for the whole computer");
+        assert_eq!(core.preference(key, None).unwrap(), json!([]));
+        core.set_preferences(
+            None,
+            &BTreeMap::from([(key.to_owned(), json!(["github", "gitlab"]))]),
+        )
+        .unwrap();
+        assert_eq!(
+            core.preference(key, None).unwrap(),
+            json!(["github", "gitlab"])
+        );
+        invalid(
+            core.set_preferences(
+                None,
+                &BTreeMap::from([(key.to_owned(), json!(["github", "unknown"]))]),
+            ),
+            "Unknown source-control host unknown.",
+        );
+        invalid(
+            core.set_preferences(
+                None,
+                &BTreeMap::from([(key.to_owned(), json!(["github", "github"]))]),
+            ),
+            "The source-control host github is listed twice.",
+        );
+        invalid(
+            core.set_preferences(None, &BTreeMap::from([(key.to_owned(), json!([1]))])),
+            "Every source-control host is a forge id, like github.",
+        );
+        assert_eq!(
+            core.preference(key, None).unwrap(),
+            json!(["github", "gitlab"])
+        );
     }
 
     #[test]

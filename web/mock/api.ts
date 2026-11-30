@@ -1299,8 +1299,8 @@ export function createMockApi(options: MockOptions = {}) {
           status: 200,
           body: [
             scenario === "pulls-signed-out"
-              ? { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: false, accounts: [], problem: null }
-              : { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: true, accounts: ["you"], viewer: "you", problem: null },
+              ? { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: false, enabled: true, accounts: [], problem: null }
+              : { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: true, enabled: true, accounts: ["you"], viewer: "you", problem: null },
           ],
         };
       case "GET /api/clones":
