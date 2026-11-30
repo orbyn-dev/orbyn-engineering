@@ -87,11 +87,13 @@ async fn request_state(
     AgentScope(scope): AgentScope,
     Path(id): Path<String>,
 ) -> ApiResult<Json<AgentDeviceState>> {
-    let status = state
+    // The denial's words are returned only for a request of the caller's own
+    // thread (the core refuses any other) and only on the first read.
+    let answer = state
         .core
-        .wait_agent_device_request(&id, &scope.thread_id, orbyn_core::devices::LONG_POLL)
+        .poll_agent_device_request(&id, &scope.thread_id, orbyn_core::devices::LONG_POLL)
         .await?;
-    Ok(Json(AgentDeviceState { status }))
+    Ok(Json(answer))
 }
 
 async fn answer_request(
@@ -204,4 +206,3 @@ fn agent_scope(state: &AppState, headers: &HeaderMap) -> ApiResult<RunScope> {
         )
     })
 }
-

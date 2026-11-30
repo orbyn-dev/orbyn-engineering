@@ -4,4 +4,8 @@ import type { DeviceToolRow } from "./DeviceToolRow";
 /**
  * `GET /api/devices/tools`.
  */
-export type DeviceToolList = { tools: Array<DeviceToolRow>, };
+export type DeviceToolList = { tools: Array<DeviceToolRow>, 
+/**
+ * When the service read the tool rows, as an RFC 3339 UTC timestamp.
+ */
+checked_at: string, };

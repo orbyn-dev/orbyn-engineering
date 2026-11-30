@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use orbyn_contracts::{
-    AgentDeviceDecision, AgentDeviceStatus, Approval, Device, DevicePlatform,
+    AgentDeviceDecision, AgentDeviceState, AgentDeviceStatus, Approval, Device, DevicePlatform,
 };
 use serde_json::Value;
 
@@ -36,6 +36,12 @@ impl Core {
             return Err(access_refused(reason));
         }
         let device = self.live_device(&ask.device_id).await?;
+        // The agent may name the device by id or by name; the request, the grant and
+        // the audit all carry the resolved id.
+        let ask = DeviceAsk {
+            device_id: device.id.clone(),
+            ..ask
+        };
         let facts = facts_of(&device);
         let granted = match self.store.device_grant(&scope.thread_id, &device.id)? {
             Some(grant) if grant_matches(&grant, &facts) => true,
@@ -123,6 +129,23 @@ impl Core {
         }
     }
 
+    /// As [`Self::wait_agent_device_request`], with a denial's words attached.
+    /// The words go out on the first read of a denied request and are gone after.
+    pub async fn poll_agent_device_request(
+        &self,
+        id: &str,
+        thread_id: &str,
+        cap: Duration,
+    ) -> Result<AgentDeviceState> {
+        let status = self.wait_agent_device_request(id, thread_id, cap).await?;
+        let reply = if status == AgentDeviceStatus::Denied {
+            self.gate.take_device_reply(id)
+        } else {
+            None
+        };
+        Ok(AgentDeviceState { status, reply })
+    }
+
     /// Records a person's answer. The setting and the live device are checked
     /// again here, so a request opened before either changed cannot be granted.
     pub async fn decide_agent_device_request(
@@ -149,7 +172,6 @@ impl Core {
             AgentDeviceDecision::Deny => (DeviceDecision::Deny, reply),
         };
         self.gate.decide_device(id, decision, reply, actor)?;
-        self.gate.discard_feedback(id);
         self.agent_access_state(Some(&thread.project_id)).await
     }
 
@@ -163,7 +185,11 @@ impl Core {
     ) -> Result<usize> {
         match (thread, device) {
             (Some(thread), Some(device)) => {
-                Ok(if self.store.revoke_device_grant(thread, device, actor)? { 1 } else { 0 })
+                Ok(if self.store.revoke_device_grant(thread, device, actor)? {
+                    1
+                } else {
+                    0
+                })
             }
             (Some(thread), None) => self.store.revoke_thread_device_grants(thread, actor),
             _ => self.store.revoke_all_device_grants(actor),
@@ -195,24 +221,42 @@ impl Core {
         Ok(())
     }
 
-    async fn live_device(&self, id: &str) -> Result<Device> {
+    /// The live device a request value names, by id or by name.
+    async fn live_device(&self, value: &str) -> Result<Device> {
+        resolve_device(self.live_devices().await?, value)
+    }
+
+    /// The live device with exactly this id. A stored approval or grant id is never
+    /// matched by name: a device named like a removed device's id is another device.
+    async fn live_device_exact(&self, id: &str) -> Result<Device> {
+        exact_device(self.live_devices().await?, id)
+    }
+
+    async fn live_devices(&self) -> Result<Vec<Device>> {
         let list = self.devices.list().await;
-        // A failed platform read is not proof that every device on it is gone;
-        // only a list this call could build drops the grants for absent ones.
-        if list.platforms.iter().any(|platform| platform.available) {
-            let live: Vec<String> = list.devices.iter().map(|device| device.id.clone()).collect();
+        // A failed platform read is not proof that its devices are gone: only
+        // grants on a platform this call could read are dropped for absent ones.
+        let read: Vec<&str> = list
+            .platforms
+            .iter()
+            .filter(|platform| platform.available)
+            .map(|platform| platform_name(platform.platform))
+            .collect();
+        if !read.is_empty() {
+            let live: Vec<String> = list
+                .devices
+                .iter()
+                .map(|device| device.id.clone())
+                .collect();
             self.store
-                .revoke_absent_device_grants(&live, "system:device_removed")?;
+                .revoke_absent_device_grants(&live, &read, "system:device_removed")?;
         }
-        list.devices
-            .into_iter()
-            .find(|device| device.id == id)
-            .ok_or_else(device_not_found)
+        Ok(list.devices)
     }
 
     /// The device still has the platform and name the request was opened for.
     async fn require_same_device(&self, approval: &Approval) -> Result<Device> {
-        let device = self.live_device(&target(approval)).await?;
+        let device = self.live_device_exact(&target(approval)).await?;
         if let Some(facts) = facts_in(&approval.detail)
             && facts != facts_of(&device)
         {
@@ -224,6 +268,38 @@ impl Core {
             return Err(device_changed());
         }
         Ok(device)
+    }
+}
+
+/// The live device a value names: an exact Orbyn id first, else an exact match on
+/// the device's name. No match is `device_not_found`; more than one is
+/// `device_ambiguous`, never a guess.
+fn resolve_device(mut devices: Vec<Device>, value: &str) -> Result<Device> {
+    if let Some(index) = devices.iter().position(|device| device.id == value) {
+        return Ok(devices.swap_remove(index));
+    }
+    let mut named = devices.into_iter().filter(|device| device.name == value);
+    match (named.next(), named.next()) {
+        (Some(device), None) => Ok(device),
+        (Some(_), Some(_)) => Err(device_ambiguous()),
+        _ => Err(device_not_found()),
+    }
+}
+
+fn exact_device(mut devices: Vec<Device>, id: &str) -> Result<Device> {
+    let index = devices
+        .iter()
+        .position(|device| device.id == id)
+        .ok_or_else(device_not_found)?;
+    Ok(devices.swap_remove(index))
+}
+
+fn device_ambiguous() -> CoreError {
+    CoreError::Refused {
+        status: 409,
+        code: "device_ambiguous",
+        message: "More than one device has that name. Use its id.".into(),
+        detail: Value::Null,
     }
 }
 
@@ -299,7 +375,6 @@ fn device_changed() -> CoreError {
         detail: Value::Null,
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -490,6 +565,97 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_denials_words_reach_the_agent_on_the_first_poll_only() {
+        let f = fixture();
+        let device = DeviceAsk {
+            device_id: "android:Pixel_8".into(),
+            agent: "claude".into(),
+        };
+        let facts = DeviceFacts {
+            platform: "android".into(),
+            name: "Pixel_8".into(),
+        };
+        let opened = f
+            .core
+            .gate
+            .open_device_request(&f.scope, &device, Some(&facts), false)
+            .await
+            .unwrap();
+        f.core
+            .gate
+            .decide_device(
+                &opened.id,
+                DeviceDecision::Deny,
+                Some("Use the emulator, not my phone.".into()),
+                "user",
+            )
+            .unwrap();
+        let wait = Duration::from_millis(50);
+        let first = f
+            .core
+            .poll_agent_device_request(&opened.id, &f.scope.thread_id, wait)
+            .await
+            .unwrap();
+        assert_eq!(first.status, AgentDeviceStatus::Denied);
+        assert_eq!(
+            first.reply.as_deref(),
+            Some("Use the emulator, not my phone.")
+        );
+        let second = f
+            .core
+            .poll_agent_device_request(&opened.id, &f.scope.thread_id, wait)
+            .await
+            .unwrap();
+        assert_eq!(second.status, AgentDeviceStatus::Denied);
+        assert_eq!(second.reply, None);
+        let other = f
+            .core
+            .poll_agent_device_request(&opened.id, "other-thread", wait)
+            .await
+            .unwrap_err();
+        assert_eq!(other.code(), "not_found");
+    }
+
+    #[tokio::test]
+    async fn a_failed_platform_read_keeps_its_grants_while_another_platform_is_judged() {
+        let f = fixture();
+        f.fake.set("android_mode", "fail");
+        for device in ["android:Pixel_8", "ios:Gone", "ios:UDID-1"] {
+            let platform = device.split_once(':').map(|(head, _)| head.to_owned());
+            f.core
+                .store
+                .insert_device_grant_with(
+                    &f.scope.thread_id,
+                    device,
+                    "claude",
+                    &DeviceGrantFacts {
+                        platform,
+                        ..DeviceGrantFacts::default()
+                    },
+                )
+                .unwrap();
+        }
+        let device = f.core.live_device("ios:UDID-1").await.unwrap();
+        assert_eq!(device.platform, DevicePlatform::Ios);
+        let held = |id: &str| {
+            f.core
+                .store
+                .device_grant(&f.scope.thread_id, id)
+                .unwrap()
+                .is_some()
+        };
+        assert!(
+            held("android:Pixel_8"),
+            "an unreadable platform lost a grant"
+        );
+        assert!(
+            !held("ios:Gone"),
+            "an absent device on a read platform kept its grant"
+        );
+        assert!(held("ios:UDID-1"));
+    }
+
+    #[tokio::test]
     async fn the_status_follows_once_thread_and_deny() {
         let f = fixture();
         let device = DeviceAsk {
@@ -555,6 +721,81 @@ mod tests {
         );
     }
 
+    fn live(id: &str, name: &str, platform: DevicePlatform) -> Device {
+        Device {
+            id: id.into(),
+            name: name.into(),
+            platform,
+            state: orbyn_contracts::DeviceState::Booted,
+            version: String::new(),
+            foldable: false,
+            fold: None,
+            orientation: None,
+        }
+    }
+
+    #[test]
+    fn a_device_value_is_an_exact_id_first() {
+        let devices = vec![
+            live("android:Pixel_8", "Pixel_8", DevicePlatform::Android),
+            // A device whose NAME equals another's id never shadows the id.
+            live("ios:UDID-1", "android:Pixel_8", DevicePlatform::Ios),
+        ];
+        assert_eq!(
+            resolve_device(devices, "android:Pixel_8").unwrap().id,
+            "android:Pixel_8"
+        );
+    }
+
+    #[test]
+    fn revalidating_an_approval_never_falls_back_to_a_name() {
+        // Device A is gone and device B is named like A's id.
+        let devices = vec![live("android:B", "android:A", DevicePlatform::Android)];
+        assert_eq!(
+            exact_device(devices.clone(), "android:A")
+                .unwrap_err()
+                .code(),
+            "device_not_found"
+        );
+        // A request still resolves that name to B.
+        assert_eq!(
+            resolve_device(devices, "android:A").unwrap().id,
+            "android:B"
+        );
+    }
+
+    #[test]
+    fn a_unique_device_name_resolves_to_its_id() {
+        let devices = vec![
+            live("android:Pixel_8", "Pixel_8", DevicePlatform::Android),
+            live("ios:UDID-1", "iPhone 15", DevicePlatform::Ios),
+        ];
+        assert_eq!(
+            resolve_device(devices, "iPhone 15").unwrap().id,
+            "ios:UDID-1"
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_or_unknown_name_is_refused_never_guessed() {
+        let devices = vec![
+            live("ios:UDID-1", "iPhone 15", DevicePlatform::Ios),
+            live("ios:UDID-2", "iPhone 15", DevicePlatform::Ios),
+        ];
+        assert_eq!(
+            resolve_device(devices.clone(), "iPhone 15")
+                .unwrap_err()
+                .code(),
+            "device_ambiguous"
+        );
+        assert_eq!(
+            resolve_device(devices, "iPhone 16").unwrap_err().code(),
+            "device_not_found"
+        );
+        // Matching is exact: no case folding, no prefix.
+        assert!(resolve_device(Vec::new(), "iphone 15").is_err());
+    }
+
     fn grant(platform: Option<&str>, name: Option<&str>) -> DeviceGrant {
         DeviceGrant {
             thread_id: "thread".into(),
@@ -574,9 +815,15 @@ mod tests {
             platform: "android".into(),
             name: "Pixel_8".into(),
         };
-        assert!(grant_matches(&grant(Some("android"), Some("Pixel_8")), &facts));
+        assert!(grant_matches(
+            &grant(Some("android"), Some("Pixel_8")),
+            &facts
+        ));
         assert!(!grant_matches(&grant(Some("ios"), Some("Pixel_8")), &facts));
-        assert!(!grant_matches(&grant(Some("android"), Some("Pixel_9")), &facts));
+        assert!(!grant_matches(
+            &grant(Some("android"), Some("Pixel_9")),
+            &facts
+        ));
         assert!(
             !grant_matches(&grant(None, None), &facts),
             "a grant stored before the facts were kept never matches"

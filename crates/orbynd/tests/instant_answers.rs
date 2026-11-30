@@ -357,6 +357,34 @@ async fn a_merge_drops_what_was_kept_for_that_pull_request() {
 }
 
 #[tokio::test]
+async fn linking_and_unlinking_a_pull_request_announces_its_topic() {
+    let f = fixture().await;
+    let pulls = format!("/api/threads/{}/pulls", f.thread);
+    let mut stream = f.service.get("/api/shell/events").send().await.unwrap();
+    let (code, body) = f.service.send(&pulls, json!({ "number": 12 })).await;
+    assert_eq!(code, 201, "{body}");
+    let topic = format!("pull:{}:12", f.project);
+    assert!(
+        f.announced(&mut stream, &topic).await,
+        "no data_changed for a linked pull request"
+    );
+    let response = f
+        .service
+        .client
+        .delete(format!("{}{pulls}/12", f.service.url))
+        .bearer_auth(&f.service.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+    assert_eq!(f.service.json(&pulls).await, json!([]));
+    assert!(
+        f.announced(&mut stream, &topic).await,
+        "no data_changed for an unlinked pull request"
+    );
+}
+
+#[tokio::test]
 async fn a_failing_forge_keeps_the_last_good_answer_and_reports_a_forced_read_as_before() {
     let f = fixture().await;
     let base = format!("/api/projects/{}/pulls/12", f.project);

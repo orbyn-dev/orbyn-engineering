@@ -1174,6 +1174,34 @@ async fn linked_threads_list_the_projects_threads_that_link_the_pull_request() {
 }
 
 #[tokio::test]
+async fn thread_link_metadata_is_the_thread_row() {
+    let f = fixture().await;
+    f.hosted();
+    let project = f.project().await;
+    let (code, body) = f
+        .service
+        .send(
+            &format!("/api/threads/{}/pulls", f.thread),
+            json!({ "number": 12 }),
+        )
+        .await;
+    assert_eq!(code, 201, "{body}");
+    let thread = f.service.json(&format!("/api/threads/{}", f.thread)).await;
+    let linked = f
+        .service
+        .json(&format!("/api/projects/{project}/pulls/12/linked-threads"))
+        .await;
+    let link = &linked[0];
+    assert_eq!(link["id"], thread["id"]);
+    assert_eq!(link["title"], thread["title"]);
+    assert_eq!(link["project_id"], thread["project_id"]);
+    assert_eq!(link["active_run"], thread["active_run"]);
+    assert_eq!(link["id"], f.thread.as_str());
+    assert_eq!(link["project_id"], project.as_str());
+    assert_eq!(link["active_run"], Value::Null);
+}
+
+#[tokio::test]
 async fn change_breakdown_counts_the_files_by_change_kind() {
     let f = fixture().await;
     f.hosted();

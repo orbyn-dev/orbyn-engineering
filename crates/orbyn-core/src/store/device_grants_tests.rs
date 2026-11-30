@@ -3,8 +3,8 @@
 
 use orbyn_contracts::UpdateThread;
 
-use super::tests::{fixture, thread_in};
 use super::DeviceGrantFacts;
+use super::tests::{fixture, thread_in};
 
 #[test]
 fn a_device_grant_covers_one_thread_and_device_and_archive_drops_it() {
@@ -99,7 +99,6 @@ fn device_grants_revoke_one_thread_device_or_all() {
     );
 }
 
-
 #[test]
 fn a_grant_keeps_the_live_facts_and_an_absent_device_loses_it() {
     let f = fixture();
@@ -126,15 +125,28 @@ fn a_grant_keeps_the_live_facts_and_an_absent_device_loses_it() {
     assert_eq!(grant.name.as_deref(), Some("Pixel_8"));
     assert_eq!(grant.by.as_deref(), Some("lead"));
     assert_eq!(grant.mode.as_deref(), Some("full"));
-    let latest = f.store.latest_device_grant(Some(&project)).unwrap().unwrap();
+    let latest = f
+        .store
+        .latest_device_grant(Some(&project))
+        .unwrap()
+        .unwrap();
     assert_eq!(latest.device_id, "android:Pixel_8");
     assert_eq!(
         f.store
-            .revoke_absent_device_grants(&["android:Pixel_8".into()], "system:device_removed")
+            .revoke_absent_device_grants(
+                &["android:Pixel_8".into()],
+                &["android", "ios"],
+                "system:device_removed",
+            )
             .unwrap(),
         1
     );
-    assert!(f.store.device_grant(&other, "android:Gone").unwrap().is_none());
+    assert!(
+        f.store
+            .device_grant(&other, "android:Gone")
+            .unwrap()
+            .is_none()
+    );
     assert!(
         f.store
             .device_grant(&f.thread, "android:Pixel_8")

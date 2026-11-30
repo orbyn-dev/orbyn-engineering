@@ -2191,6 +2191,33 @@ dimensions and known background and shape colours, with no console or page error
 The PNG is attached to the test result. This adds no browser download or runtime
 verification API; automatic page measurement remains unimplemented.
 
+## Assets
+
+An asset URL is the existing URL of the owner that already holds the bytes; there is no
+asset store, no `/api/assets/{id}` identity, no new upload or delete route, and no signed
+or expiring URL (owner ruling for R2, 30 Nov 2026). `POST /api/assets/url` is the one
+route: a Local read behind the service credential (no person key) that takes an
+`AssetResource` and answers `AssetUrl { url }`, always a service-relative path and never
+an absolute or caller-supplied URL.
+
+- An attachment resource is `{kind: "attachment", id}` and answers
+  `/api/attachments/{id}/content`, the route the composer already serves. Core's
+  `attachment_url` asks the store for the record and its stored file, so a removed,
+  unknown or missing id is `404`. The content route names no thread or project, so an
+  id from another project answers exactly as it does there.
+- A render resource is `{kind: "render", thread_id, id}` and answers
+  `/api/threads/{thread_id}/renders/{id}`, exactly the route `POST
+  /api/threads/{id}/renders` already answers. Core's `render_url` asks a page read's own
+  checks without reading the page: the thread must exist, the id must be one this
+  service could write, and that thread's folder must hold the page. Another thread's
+  render id is `404`, as it is on the page route. The URL carries no service token and
+  no frame token, so opening it still needs the render's own `?render=` capability,
+  `?token=` with the service token, or a session cookie.
+
+`attachments.createUploadUrl` and `assets.persistChatAttachments` remain direct-upload
+equivalents: the raw-body `POST /api/threads/{id}/attachments` persists under
+`<data>/attachments` and is not a separate asset store.
+
 ## MCP Apps
 
 An MCP App is a page an MCP server names on a tool's descriptor with a `ui://` resource.
@@ -4142,6 +4169,7 @@ every method, path and which routes need a credential.
 | `POST /api/threads/:id/attachments/convert?name=` | Raw photo body; `ConvertedPhoto`: the stored attachment, its size and what was done (`converted`, `shrunk` or `none`); `415 unsupported_type`, `422 unreadable_image` or `still_too_large`, `413 file_too_large` |
 | `DELETE /api/attachments/:id` | Remove an attachment |
 | `GET /api/attachments/:id/content` | The stored bytes with their recorded `Content-Type`; `404` once gone |
+| `POST /api/assets/url` | `AssetResource` to `AssetUrl`: the existing attachment content route or render page route; `404` unknown or gone, and a render named with another thread is not found; Local read |
 | `PUT /api/attachments/:id/source` | `AttachmentSource`: keeps a Snap Shot's app name, title, app id and accessible text beside an image attachment; `404` unknown or already sent, `422 unsupported_type` when it is not an image, `413 source_too_large` over a character limit |
 | `GET /api/threads/:id/mentions?q=` | `Mentions`: profile skills, ranked unignored files, this project's threads |
 | `GET /api/search/messages?q=&project_id=&thread_id=&archived=&limit=` | `MessageSearch`: `MessageHit[]`, newest first, each with `seq` and `message_id` to open at |

@@ -285,9 +285,15 @@ impl RunManager {
             self.mcp.revoke(&token);
             return Ok(());
         }
-        // The warm process reads its token from this file, never the environment. The
-        // process's folder lives as long as the process and removes it on drop.
+        // The warm process reads its token from this file, never the environment, and
+        // finds the shim beside it. The process's folder lives as long as the process
+        // and removes both on drop.
         if let Err(error) = crate::agents::agent_access::write_token(&spec.run_dir, &token) {
+            self.mcp.revoke(&token);
+            return Err(error);
+        }
+        if let Err(error) = crate::agents::agent_access::write_shim(&spec.run_dir) {
+            let _ = std::fs::remove_dir_all(&spec.run_dir);
             self.mcp.revoke(&token);
             return Err(error);
         }

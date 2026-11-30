@@ -23,6 +23,9 @@
 //   wm_size_override      the Override size line for `wm size` (none by default)
 //   wm_size_fail          "1" exits non-zero for `wm size`
 //   wm_size_timeout       "1" hangs `wm size` past the service's timeout
+//   adb_version, emulator_version, xcrun_version   stdout for that tool's version argv
+//   adb_version_exit, emulator_version_exit, xcrun_version_exit   its exit code
+//   adb_version_stderr, emulator_version_stderr, xcrun_version_stderr   its stderr
 //
 // The unit tests came first and own the defaults below; the edge tests set the files
 // they need, so one program is the source of truth for both.
@@ -58,6 +61,13 @@ const writeAll = (data) => {
   let offset = 0;
   while (offset < bytes.length) offset += fs.writeSync(1, bytes, offset);
 };
+const version = (name, fallback) => {
+  const text = read(`${name}_version`, fallback);
+  if (text) fs.writeSync(1, text);
+  const code = Number(read(`${name}_version_exit`, '0'));
+  if (code !== 0) exit(code, read(`${name}_version_stderr`, 'tool version failed'));
+  process.exit(0);
+};
 const action = (args) =>
   (args.includes('emu') && (args.includes('fold') || args.includes('unfold') || args.includes('kill') || args.includes('set')))
   || (args.includes('settings') && args.includes('put'))
@@ -80,6 +90,9 @@ const maybeAction = () => {
 };
 
 if (tool === 'adb') {
+  if (args.length === 1 && args[0] === 'version') {
+    version('adb', 'Android Debug Bridge version 1.0.41\nVersion 35.0.2-12147458\nInstalled as /fake/adb\nRunning on Linux 6.0\n');
+  }
   if (read('android_mode', 'flat') === 'fail') exit(2, 'adb broke');
   if (args[0] === 'devices' && read('android_mode', 'flat') === 'timeout') {
     write('pid', process.pid);
@@ -167,6 +180,9 @@ if (tool === 'adb') {
 }
 
 if (tool === 'emulator') {
+  if (args.length === 1 && args[0] === '-version') {
+    version('emulator', 'Android emulator version 35.1.4.0 (build_id 11672324) (CL:N/A)\nCopyright (C) 2006-2023 The Android Open Source Project and more contributors\n');
+  }
   if (read('android_mode', 'flat') === 'fail') exit(2, 'emulator broke');
   if (args.includes('-list-avds')) {
     fs.writeSync(1, read('android_mode', 'flat') === 'foldable' ? 'Pixel_Fold\nTablet\n' : 'Pixel_8\nTablet\n');
@@ -176,6 +192,7 @@ if (tool === 'emulator') {
 }
 
 if (tool === 'xcrun') {
+  if (args.length === 1 && args[0] === '--version') version('xcrun', 'xcrun version 66.\n');
   if (read('ios_mode', 'normal') === 'fail') exit(2, 'simctl broke');
   if (read('ios_mode', 'normal') === 'timeout') {
     write('pid', process.pid);

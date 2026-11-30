@@ -148,15 +148,20 @@ refreshes. An empty `devices` array with `available: false` platforms shows the 
 ## Tool inspection and the agent-device install
 
 `GET /api/devices/tools` is a local read, like the device list. It answers
-`{tools: DeviceToolRow[]}` for the platform tools the device service already inspects (`adb`,
-`emulator`, `xcrun`) and the optional `agent-device` row. A platform row is `ready` when its
-program resolves on PATH and `missing` when it does not; the service does not run the program again
-to learn a version, so `version` is absent for those rows. The `agent-device` row is `missing` until
-the pinned version directory exists, `ready` when it exists and `node --version` succeeds, and
-`failed` with the plain note "agent-device needs Node.js." when the files are installed but Node is
-not. Its `version` is `0.21.44` once installed, and `required` is `false`: the platform tools gate
-Continue, agent-device does not. The `update` state exists in the contract for the version check,
-which is not built.
+`{tools: DeviceToolRow[], checked_at}` for the platform tools the device service already inspects
+(`adb`, `emulator`, `xcrun`) and the optional `agent-device` row. A platform row is `ready` when its
+program resolves on PATH and `missing` when it does not. For a ready row the service runs that tool's
+own version argv once, under the same 10 s list timeout as the device reads: `adb version`,
+`emulator -version` or `xcrun --version`. It keeps only the version token from the tool's own line
+(`Version …` for adb, `emulator version …`, `xcrun version …`); a missing program, a non-zero exit, a
+timeout or an answer without a recognisable token leaves `version` absent, and no raw output reaches
+the row, a note or a message. `checked_at` is when the list ran those reads, as an RFC 3339 UTC
+timestamp. The `agent-device` row is `missing` until the pinned version directory exists, `ready` when
+it exists and `node --version` succeeds, and `failed` with the plain note "agent-device needs Node.js."
+when the files are installed but Node is not. Its `version` is `0.21.44` once installed, and `required`
+is `false`: the platform tools gate Continue, agent-device does not. The `update` state needs a
+tested-version pin, which this contract does not have: the service reads installed versions only and
+never sets it. There is no `latest` field, pin comparison or offline state.
 
 `POST /api/devices/tools/agent-device/install` is the one install Orbyn runs. It is a `Person`
 route, so it needs this launch's person key; a service token alone (an agent's, for example) is
@@ -303,14 +308,15 @@ its fold actions are `not_foldable`.
 
 ## Planned service pieces
 
-Tool inspection and the one agent-device install are defined above and built. The frames also draw a version check, an
-agent-access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may be driving a
-device. This document does not define those routes, so `web/src/features/devices/planned.ts` declares them as clearly marked typed
-clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface is additive
-at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap, swipe and
-scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
-`hand_back`). For the version check, the agent-access writes, restart, pointer, typing and agent state **there is no production implementation**: the
-planned client answers `null` and sends nothing, so the UI draws the frame's Planned or unavailable state. The dev-only mock
+Tool inspection and the one agent-device install are defined above and built. The frames also draw a latest-tested version
+comparison, an agent-access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may
+be driving a device. This document does not define those routes, so `web/src/features/devices/planned.ts` declares them as clearly
+marked typed clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface
+is additive at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap,
+swipe and scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
+`hand_back`). For the latest-tested comparison, the agent-access writes, restart, pointer, typing and agent state **there is no
+production implementation**: the planned client answers `null` and sends nothing, so the UI draws the frame's Planned or
+unavailable state. The dev-only mock
 (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built, and
 the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the agent-access
 toggle still draw Planned.
@@ -418,9 +424,9 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
   person's switch turns it on; reading the Planned client never grants anything. The service routes now exist: the shim opens a
   request, the person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running.
-  The lead answer, the running-as Device chip ("Claude Code · this thread") and the revoked and off messages are drawn from the same
-  typed state. The production Planned client is still not wired to those routes, and the setting still refuses `true`, so access
-  resolves off today. The frames are preview-only; the setup hub keeps its access step.
+  The shim and its `PATH` wiring are built too (below). The lead answer, the running-as Device chip ("Claude Code · this thread") and
+  the revoked and off messages are drawn from the same typed state. The production Planned client is still not wired to those routes,
+  and the setting still refuses `true`, so access resolves off today. The frames are preview-only; the setup hub keeps its access step.
 - **Agent access state (H27).** `GET /api/devices/agent-access` is a Local read for the environment or one `?project=` scope,
   answering `AgentAccessState` (`enabled`, `request`, `grant` and an optional `reason`). Access is on only when
   `enable_agent_device_access` is on and the H21 agent-device install is `ready` (files present and Node works); a switch that is on without a working CLI answers
@@ -429,7 +435,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   is not wired to the route and still answers `null`.
 
 **Planned.** iOS pointer and typing, agent
-driving and its permission (H27), the Devices settings frames, and the service side of the version check,
+driving and its permission (H27), the Devices settings frames, and the latest-tested half of the version check,
 restart, and the web wiring of the H26 tools route. The agent-access service routes are built but stay off: the setting still refuses
 `true`, and no web client calls them. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
@@ -450,6 +456,7 @@ Not verified: every route and field against a real service, `adb` and `simctl` b
 
 **Service (built, not run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table, the one-writer set, tool inspection, the agent-device install, the agent-access state and the request/grant decisions;
+`crates/orbyn-core/src/agents/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
 `crates/orbynd/src/routes/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`, `GET
 /api/devices/tools`, `POST /api/devices/tools/agent-device/install` and `GET /api/devices/agent-access`, and
 `crates/orbynd/src/routes/agent_device.rs` owns the shim, answer, switch and revoke routes below. The contracts are `Device`,
@@ -466,7 +473,8 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
   preference, the `type_text` split with spaces and newlines and every refused character class, a log line that never holds the
   typed text, platform isolation when a tool is missing, a list failure or timeout, foldable detection true/false/failure, orientation
   and posture reads, state read-back after an action, one writer keyed on the tool id, the 1 MiB/16 MiB caps, iOS screenshot directory
-  cleanup and symlink refusal, and a process-group kill on timeout.
+  cleanup and symlink refusal, a process-group kill on timeout, the installed version reads with a failed or unreadable answer staying
+  absent, and the tool list's `checked_at` stamp through the real service.
 - **Verified, with a local tarball listener and an injected Node check:** the tool rows for both platform and agent-device
   states, a good tarball unpacked under the versioned directory, a wrong SHA-512 refused before any write, `..`, symlink and
   outside-`package/` entries refused, the download, entry-count and unpacked-size caps, temporary-directory cleanup, the
@@ -474,11 +482,14 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
   the audit row's version and outcome.
 - **Verified for agent access:** the pure setting/install combiner (off, on and installed, on and missing with the install
   sentence, off and installed) and, through the real service, the default `false`/`null` state plus a real device's detail route
-  still answering.
-- **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, on any platform. The hinge presets (0/130/180), the
-  1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The command table marks every
-  argv as unverified, and the new pointer and typing rows were not run on a real adb. The pinned tarball was not downloaded by
-  the tests (they serve a local one with a test digest), and no installed agent-device CLI was run.
+  still answering. The shim's file is `0700`, its environment names `ORBYN_AGENT_SHIM_DIR`, and the shipped script, run with `sh`
+  against a local stand-in service and a fake `agent-device` on `PATH`, runs the fake CLI on an `once` answer, prints the person's
+  words and exits 4 on `denied`, and exits 1 without a token; the real CLI is a fake in every case.
+- **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, or the installed-version reads, on any platform. The
+  hinge presets (0/130/180), the 1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The
+  command tables in `tools` and `versions` mark every argv as unverified, and the new pointer and typing rows were not run on a real
+  adb. The pinned tarball was not downloaded by the tests (they serve a local one with a test digest), and no installed agent-device
+  CLI was run.
 - **Always on, no feature flag**, like the neighbouring preview and media routes; a client that reaches an older service still
   gets the `404` for which the web draws the disabled entry.
 
@@ -493,7 +504,7 @@ the run ends.
 | Route | Class | Does |
 | --- | --- | --- |
 | `POST /api/devices/agent-access/requests` | agent token | Opens one request for `{device, agent}` and returns `{id, status}`. The thread comes from the token, never the body. |
-| `GET /api/devices/agent-access/requests/{id}` | agent token | Returns `{status}`: `waiting`, `once`, `thread` or `denied`; it long-polls for up to 60 s, then answers `waiting`. |
+| `GET /api/devices/agent-access/requests/{id}` | agent token | Returns `{status, reply?}`: `waiting`, `once`, `thread` or `denied`; it long-polls for up to 60 s, then answers `waiting`. A denied request of the caller's own thread carries the person's words in `reply` on the first read only; later reads have none. |
 | `POST /api/devices/agent-access/requests/{id}/answer` | Person | Answers `{decision: once \| thread \| deny, reply?}` and returns the new state. |
 | `DELETE /api/devices/agent-access/grant` | Person | Revokes one grant (`?thread=&device=`), a thread's grants (`?thread=`), or every grant. The device keeps running. |
 | `PUT /api/devices/agent-access` | Person | The switch. `true` is still refused while H27 is not enabled; `false` is accepted and clears every grant and waiting request. |
@@ -509,10 +520,43 @@ devices that are gone, and keeps the device's platform and name with the grant; 
 does not inherit the old permission. The lead path (Autopilot Full, through the existing Crew approval chain) is the only non-person
 answerer and is recorded `by: lead` in the audit; the thread's Auto or Full Access permission mode never answers a device request.
 
+### The shim
+
+`agent_access::write_shim` writes `<run>/bin/agent-device` (mode `0700`, in an owner-only folder) at the
+same time as the token file. `agent_access::env` puts that folder first on `PATH` and adds
+`ORBYN_AGENT_SHIM_DIR`; the token file path, service origin and thread stay the three variables above.
+The script is `crates/orbyn-core/src/agents/agent_device_shim.sh`, included with `include_str!`. The token
+is read from its file and sent with `curl --config -` on stdin, so it never appears in argv.
+
+The shim parses only the real CLI's `--device <name or id>` and `--device=<name or id>` flags; it does not parse
+`--udid` or `--serial`, and passes the value through unchanged. The real CLI says a device name, the service
+speaks Orbyn ids, so the service resolves the value against its live device list: an exact Orbyn id first,
+else an exact match on the device name. No match is `device_not_found`; more than one is `device_ambiguous`
+("More than one device has that name. Use its id."), never a guess. The request, the grant and the audit
+carry the resolved id. The value may hold spaces, quotes and backslashes (real device names do); it is JSON-escaped into the request body and
+never interpolated into a command. A control character or a value over 256 characters is refused before any request with exit 2. The agent name is `ORBYN_AGENT_NAME` when it is a
+short safe display name, otherwise `agent`. A command without a device flag asks nothing and runs the
+real CLI only for these read-only invocations: `help`, `--help`, `-h`, `--version`, `-V` and
+`device status`. Every other command without a device flag exits 2 and says a device is needed.
+
+With a device it POSTs `{"device": <id>, "agent": <name>}` to
+`/api/devices/agent-access/requests` with `x-orbyn-agent-token` from the file. A `waiting` answer is
+polled with `GET /api/devices/agent-access/requests/{id}`; the server long-polls each read for up to
+60 s and the shim gives up after 10 minutes with exit 3. `once` and `thread` run the real CLI found by
+searching `PATH` with the shim's own folder removed; a missing real CLI is refused. `denied` prints
+the person's `reply` words on stderr, or a plain denial when there are none, and exits 4. Missing
+setup (one of the three variables or the token file) exits 1. Any non-2xx answer, curl error,
+malformed answer or malformed request id exits 5 with one fixed message, and the real CLI never starts.
+
+The switch is still refused (`enable_agent_device_access` stays off, see below), so a request today
+answers `403 agent_access_off` and the shim exits 5. The gate is built; access is not yet grantable.
+
 **Only terminals Orbyn starts for the Claude, Codex and ACP engine paths are gated**: the Claude, Codex and ACP Rust drivers, the
-Claude host and the ACP host receive the three variables. Orbyn terminals, the engine console, Cursor, AG-UI and confined Crew
-workers are not gated. A person can still run the real CLI by hand, and a process that finds the real binary bypasses the shim;
-this is a permission flow for agents Orbyn starts, not a sandbox.
+Claude host and the ACP host receive the shim variables and put the shim's folder first on `PATH`. Orbyn terminals, the engine
+console, Cursor, AG-UI and confined Crew workers are not gated, and they receive none of the shim variables. A person can still run
+the real CLI by hand, and a process that finds the real binary bypasses the shim; this is a permission flow for agents Orbyn starts,
+not a sandbox. The shim is POSIX `sh`, so this covers macOS and Linux; a Windows `cmd` or PowerShell shell does not run an
+extensionless `sh` script and no `.cmd` shim is built, so Windows shells are not gated.
 
 ## Agent tools (groups 1 and 3)
 
