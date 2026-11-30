@@ -42,10 +42,17 @@ function newThread(service: Service, projectId: string, title: string) {
  * Gives the thread a session, opens the engine console on it and types `lines` into it. The fake console echoes each line as
  * `console heard <line>`, which is the last line the service's detector reads. The app is already loaded and moves by hash, as the
  * app's own routes do: a fresh document would start a new attention store and forget the items the other threads announced.
+ *
+ * The hash is only a request. The window keeps the thread it was showing, or says "Loading thread", until the route renders, and
+ * typing into whichever composer is mounted then would give the session to the thread before it. So the composer's field is read
+ * by the name it carries for its own thread (`Message <title>`, ComposerField), which waits for this thread's composer to be
+ * mounted, and the send types into that field and waits for this thread's own write.
  */
 async function waitingConsole(service: Service, page: Page, threadId: string, lines: readonly string[]) {
+  const { title } = await service.api<{ title: string }>("GET", `/api/threads/${threadId}`);
   await goTo(page, `#/threads/${threadId}`);
-  await send(page, "hello");
+  await expect(page.getByRole("textbox", { name: `Message ${title}`, exact: true })).toBeVisible({ timeout: 30_000 });
+  await send(page, "hello", { id: threadId, title });
   await settled(service, threadId);
   // The title bar's Terminal button is a toggle, so open the drawer only when it is closed.
   const toggle = page.getByRole("button", { name: "Terminal", exact: true });
@@ -62,7 +69,10 @@ async function waitingConsole(service: Service, page: Page, threadId: string, li
   }
 }
 
-/** Moves the window to a thread by its hash, as the app's own routes are read. */
+/**
+ * Moves the window to a thread by its hash, as the app's own routes are read. The assignment is only a request: the route
+ * renders after it, so a caller waits for what it needs on the thread it moved to rather than on this call.
+ */
 async function goTo(page: Page, hash: string) {
   await page.evaluate((next) => {
     location.hash = next;

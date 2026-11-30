@@ -18,11 +18,10 @@ import { startProject, type Service } from "./service";
  * the head/labels/assignees and the tracker and Sort controls are gone, Filters opens as a modal sheet carrying the
  * tracker, the detail stacks its two columns and both views have no horizontal page overflow.
  *
- * The list's own `Can’t reach GitHub` block is NOT reachable while the stand-in fails, and this spec does not fake it:
- * `crates/orbyn-core/src/issues/mod.rs` turns a `gh issue list` failure into a 200 `IssueList` with the tracker in
- * `failed`, and `IssuesPage.tsx` draws `Unreachable` only when the list read itself rejects (`read.status === "error"`).
- * The last list test drives that failure for real and asserts the 200 + `failed` answer and the empty block the page
- * then draws, so the absence of the error block is evidenced rather than invented.
+ * The list's own `Can’t reach GitHub` block comes from a 200 `IssueList`, not a rejected read: `crates/orbyn-core/src/
+ * issues/mod.rs` turns a `gh issue list` failure into a 200 with the tracker in `failed`, and `IssuesPage.tsx` draws
+ * `Unreachable` only when the list read itself rejects (`read.status === "error"`). The last list test drives that
+ * failure for real and asserts the 200 + `failed` answer and the failed block the page draws for it.
  */
 
 test.setTimeout(45_000);
@@ -219,7 +218,7 @@ test.describe("when the stand-in cannot answer", () => {
     await service.stop();
   });
 
-  test("a failing gh list is a 200 with the tracker in failed, so the list draws its empty block, not the error block", async ({ page }) => {
+  test("a failing gh list is a 200 with the tracker in failed, so the list draws the failed block, not the error block", async ({ page }) => {
     // The stand-in throws while listing (state.issues is not an array), so the real `gh issue list` exits non-zero. The edit
     // is synchronous, and the read-back proves this service's `gh` is the file being changed before the page asks.
     service.ghEdit(0, { issues: "the stand-in cannot answer" });
@@ -239,11 +238,12 @@ test.describe("when the stand-in cannot answer", () => {
         failed: [{ tracker: "github", message: "GitHub did not answer." }],
         next_cursors: {},
       });
-      // IssuesPage.tsx reads `read.status`, never `data.failed`, so this is the empty block: no Unreachable copy, no Retry.
-      await expect(page.getByRole("heading", { name: "No open issues", exact: true })).toBeVisible();
-      await expect(page.getByText("Open issues from o/r on GitHub show up here.")).toBeVisible();
-      await expect(page.getByText("Can’t reach GitHub")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+      // The only selected tracker failed and no issue came back: the page draws the failed block, not the empty one.
+      await expect(page.getByRole("heading", { name: "GitHub can’t be reached", exact: true })).toBeVisible();
+      await expect(page.getByText("GitHub did not answer. Your issues are not changed.")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "No open issues", exact: true })).toHaveCount(0);
+      await expect(page.getByText("Open issues from o/r on GitHub show up here.")).toHaveCount(0);
     } finally {
       restoreState();
     }

@@ -1,7 +1,7 @@
-//! The check kinds this version does not run (#793): each is an accepted limit, recorded with what
-//! it needs and the decision that has to come first, and a skip carries that sentence instead of
-//! reporting `skipped` with nothing beside it. `docs/crew.md`, "Check kinds this version does not
-//! run", holds the same sentences, and the last test compares the two.
+//! The check kinds that still have an accepted limit (#793) where their host or decision is absent:
+//! each is recorded with what it needs and the decision that has to come first, and a skip carries
+//! that sentence instead of reporting `skipped` with nothing beside it. `docs/crew.md`, "Check kinds
+//! this version does not run", holds the same sentences, and the last test compares the two.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -22,8 +22,8 @@ fn check(kind: &str, params: Value) -> CrewCheck {
     .unwrap()
 }
 
-/// The six kinds this version does not run, each with the `params` its own shape takes and a word
-/// its sentence has to name: the missing piece, not a generic apology.
+/// The six kinds a skip can still name, each with the `params` its own shape takes and a word its
+/// sentence has to name: the missing piece, not a generic apology.
 fn unrun_kinds() -> Vec<(&'static str, Value, &'static str)> {
     vec![
         (
@@ -44,7 +44,7 @@ fn unrun_kinds() -> Vec<(&'static str, Value, &'static str)> {
         (
             "accessibility_audit",
             json!({ "url": "http://127.0.0.1:1/" }),
-            "accessibility bar",
+            "browser engine",
         ),
         (
             "performance_budget",
@@ -67,7 +67,7 @@ fn site_of(root: &Path) -> Site<'_> {
 /// decision it waits on: the reason, the log the Evidence keeps, and the not-verified line all
 /// carry that sentence.
 #[tokio::test]
-async fn every_kind_this_version_does_not_run_records_the_limit_it_waits_on() {
+async fn every_kind_without_its_host_or_decision_records_the_limit_it_waits_on() {
     let dir = TempDir::new();
     let site = site_of(dir.path());
     for (kind, params, needle) in unrun_kinds() {
@@ -177,7 +177,8 @@ fn documented_limits() -> Vec<(String, String)> {
     rows
 }
 
-/// The six kinds a skip can name, so a check built from any other kind never reaches this list.
+/// The six kinds with a recorded limit, so a check built from any other kind never reaches this
+/// list without its own runner or decision.
 #[test]
 fn the_unrun_list_holds_the_six_kinds_of_the_issue() {
     let kinds: Vec<&str> = unrun_kinds().iter().map(|(kind, _, _)| *kind).collect();
@@ -192,8 +193,8 @@ fn the_unrun_list_holds_the_six_kinds_of_the_issue() {
             "licence_scan"
         ]
     );
-    // None of them is a kind this version runs: `http_probe` has its runner and `manual` is a
-    // person's decision, so neither is an accepted limit.
+    // `http_probe` has its runner and `manual` is a person's decision, so neither is an accepted
+    // limit. The page kinds above still skip where no desktop host is registered.
     assert!(!kinds.contains(&"http_probe"));
     assert!(!kinds.contains(&"manual"));
 }

@@ -3,8 +3,10 @@
 //! The verifier never starts a browser. A page check (`screenshot_only`, and the page kinds after it) asks the desktop
 //! app's own webview, through one host job, to load a loopback page and answer with plain data. A device with no such host
 //! (a headless service, CI, the Linux build box) registers none, and the check reports `skipped` with its recorded limit, so
-//! nothing passes where nothing could run. The image the host returns is kept in the run's evidence folder and is read by the
-//! person only: its path and bytes never reach the worker or the lead.
+//! nothing passes where nothing could run. A page probe is the check's own script, carried as plain text in the request and
+//! evaluated by the host in the loaded page; a build whose shell cannot evaluate one refuses the job before a page loads. The
+//! image the host returns is kept in the run's evidence folder and is read by the person only: its path and bytes never reach
+//! the worker or the lead.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,9 +38,12 @@ pub struct PageRequest {
     pub settle: Duration,
     /// Whether to measure the page (`PageReport::metrics`).
     pub metrics: bool,
+    /// A script the host evaluates in the loaded page. It is plain text the check owns; the answer
+    /// comes back as `PageReport::probe`. None asks for no probe.
+    pub probe: Option<String>,
 }
 
-/// What the host saw. Plain data: no handle, no page content beyond what is named here.
+/// What the host saw. Plain data: no handle, no page content beyond what is named here and the check's own probe facts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageReport {
     /// The HTTP status of the page's own document.
@@ -49,6 +54,8 @@ pub struct PageReport {
     pub console_errors: Vec<String>,
     /// The page's measures, when asked for. A value the host could not take is `None`, never zero.
     pub metrics: Option<PageMetrics>,
+    /// The plain result of `PageRequest::probe`, when one was asked for.
+    pub probe: Option<serde_json::Value>,
 }
 
 /// What a load of the page weighed and how long it took to paint. Loopback only: it catches a regression, it is not a field
@@ -114,7 +121,7 @@ impl Drop for PageInFlight {
 
 /// One page job as the shell reads it: the page, the viewport and the time it may take.
 fn request_line(id: &str, request: &PageRequest) -> serde_json::Value {
-    serde_json::json!({
+    let mut line = serde_json::json!({
         "type": "page_check",
         "request_id": id,
         "url": request.url,
@@ -122,7 +129,13 @@ fn request_line(id: &str, request: &PageRequest) -> serde_json::Value {
         "screenshot": request.screenshot,
         // A hard limit on this side too: the shell stops the load when it passes.
         "allowed_ms": u64::try_from(request.allowed.as_millis()).unwrap_or(u64::MAX),
-    })
+    });
+    // Data, never a handle: the host loads the page, evaluates this text there, and answers with
+    // the plain value it returned. A request without a probe carries no field at all.
+    if let Some(probe) = &request.probe {
+        line["probe"] = serde_json::Value::String(probe.clone());
+    }
+    line
 }
 
 /// The image a shell answer carries, decoded, and refused over `limit` rather than kept in part.
@@ -160,6 +173,7 @@ fn answer(value: &serde_json::Value) -> Result<PageReport, HostFailure> {
         png,
         console_errors: Vec::new(),
         metrics: None,
+        probe: value.get("probe").cloned(),
     })
 }
 
@@ -176,6 +190,14 @@ impl BrowserHost for ShellBrowserHost {
         if request.metrics {
             return Err(HostFailure(
                 "This desktop build cannot measure the page yet.".to_owned(),
+            ));
+        }
+        // The shell's page job still answers only a status and an image. The probe field is
+        // carried on the request for the host change that evaluates it; until that lands, a probe
+        // job fails closed here instead of passing over a page nobody read.
+        if request.probe.is_some() {
+            return Err(HostFailure(
+                "This desktop build cannot run a page probe yet.".to_owned(),
             ));
         }
         let id = crate::util::new_id();
@@ -255,6 +277,7 @@ pub(super) async fn screenshot_only(
         allowed,
         settle: Duration::ZERO,
         metrics: false,
+        probe: None,
     };
     let report = match tokio::time::timeout(allowed, page.host.page(request)).await {
         Ok(Ok(report)) => report,
@@ -359,6 +382,7 @@ mod tests {
             allowed: Duration::from_secs(30),
             settle: Duration::ZERO,
             metrics: false,
+            probe: None,
         }
     }
 
@@ -422,7 +446,31 @@ mod tests {
             host.page(measuring).await.unwrap_err().0,
             "This desktop build cannot measure the page yet."
         );
+        let probing = PageRequest {
+            probe: Some("(() => ({ violations: [] }))()".to_owned()),
+            ..ask()
+        };
+        assert_eq!(
+            host.page(probing).await.unwrap_err().0,
+            "This desktop build cannot run a page probe yet."
+        );
         assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_probe_is_plain_data_on_the_request_and_its_answer_is_kept_whole() {
+        let probing = PageRequest {
+            probe: Some("(() => ({ violations: [] }))()".to_owned()),
+            ..ask()
+        };
+        let line = request_line("r1", &probing);
+        assert_eq!(line["probe"], "(() => ({ violations: [] }))()");
+        assert!(request_line("r1", &ask()).get("probe").is_none());
+        let reported = json!({ "status": 200, "probe": { "violations": [] } });
+        assert_eq!(
+            answer(&reported).unwrap().probe,
+            Some(json!({ "violations": [] }))
+        );
     }
 
     #[tokio::test]

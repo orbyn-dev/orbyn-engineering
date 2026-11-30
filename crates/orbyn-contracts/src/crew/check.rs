@@ -95,6 +95,17 @@ pub struct PreviewParams {
     pub screenshot: Option<bool>,
 }
 
+/// An accessibility impact level. The audit's own bar is `serious`; only `moderate` is stricter
+/// than it, and every other value leaves the bar where it is, so a key can never lower it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditImpact {
+    Minor,
+    Moderate,
+    Serious,
+    Critical,
+}
+
 /// A page that must load.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +113,10 @@ pub struct PageParams {
     pub url: CrewLoopbackUrl,
     #[serde(default)]
     pub screenshot: Option<bool>,
+    /// The failing bar an `accessibility_audit` asks for. `moderate` makes moderate violations fail
+    /// too; `minor`, `serious` and `critical` keep the default `serious` bar.
+    #[serde(default)]
+    pub impact: Option<AuditImpact>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

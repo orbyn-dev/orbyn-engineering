@@ -54,7 +54,11 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
     if !agent.is_empty() {
         sdk.insert(
             "env".into(),
-            json!(agent.into_iter().collect::<std::collections::BTreeMap<_, _>>()),
+            json!(
+                agent
+                    .into_iter()
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            ),
         );
     }
     let mut options = Map::new();

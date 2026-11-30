@@ -133,7 +133,11 @@
       "additionalProperties": false,
       "properties": {
         "url": { "$ref": "common.schema.json#/$defs/loopback_url" },
-        "screenshot": { "type": "boolean" }
+        "screenshot": { "type": "boolean" },
+        "impact": {
+          "enum": ["minor", "moderate", "serious", "critical"],
+          "description": "The accessibility_audit bar. The default is serious; only moderate is stricter, and every other value leaves it there, so a key cannot lower it."
+        }
       }
     },
     "visual_params": {

@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use orbyn_contracts::TerminalInfo;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -21,6 +22,16 @@ use crate::redaction::LiteralMasker;
 const SCROLLBACK_BYTES: usize = 8 * 1024 * 1024;
 const SCROLLBACK_LINES: usize = 5_000;
 const MAX_TERMINALS: usize = 32;
+
+/// How long after a resize the pty can still be redrawing that resize. ConPTY rewrites the
+/// screen when its pseudo console is resized, and the repaint comes back through the reader
+/// as ordinary output: no byte says it is a repaint and not the program printing. The
+/// service asked for the resize, so it knows when one happened, and output that follows one
+/// inside this window is taken for its repaint (measured on Windows 11: a ConPTY repaint
+/// arrives 2 ms after the resize, in one read). It is a window and not an identity: a program
+/// that prints this soon after a resize is read as a repaint too. The window is read once, by
+/// the reader, when it takes the bytes: the answer travels with them as [`PtyChunk::repaint`].
+pub(crate) const REPAINT_WINDOW: Duration = Duration::from_millis(250);
 
 /// The terminal a thread's plain socket and a terminal-tier run use.
 pub const MAIN_TERMINAL: &str = "main";
@@ -90,10 +101,54 @@ pub enum PtyOutputState {
     Closed,
 }
 
+/// One read of a pty as the reader hands it on: the bytes, and whether the pty was redrawing a
+/// resize when it read them. The attribution is fixed at the read and travels with the bytes, so
+/// a watcher that gets to the chunk later reads what the chunk was, not what the session is
+/// doing by then: a resize landing between the two used to reclassify the chunk either way,
+/// which could lose an item no repaint dismissed or keep one a real print should have cleared.
+#[derive(Clone, Debug)]
+pub struct PtyChunk {
+    bytes: Vec<u8>,
+    repaint: bool,
+}
+
+impl PtyChunk {
+    /// One read under one attribution. The reader builds these from what it read and what the
+    /// session recorded at that moment; transport tests build them to feed a fake receiver.
+    pub fn new(bytes: Vec<u8>, repaint: bool) -> Self {
+        Self { bytes, repaint }
+    }
+
+    /// The pty output itself, after the workflow mask when the terminal has one.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Whether these bytes are the pty redrawing the screen after a resize the service asked
+    /// for, judged when the reader took them.
+    pub fn repaint(&self) -> bool {
+        self.repaint
+    }
+
+    /// The output, consumed.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// These bytes under the attribution already recorded for the read: a mask rewrites the
+    /// output, never the moment it was taken.
+    fn with_bytes(self, bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            repaint: self.repaint,
+        }
+    }
+}
+
 pub struct PtySession {
     writer: Mutex<Box<dyn Write + Send>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
-    output: broadcast::Sender<Vec<u8>>,
+    output: broadcast::Sender<PtyChunk>,
     scrollback: Mutex<Scrollback>,
     exit: watch::Sender<Option<i32>>,
     output_state: watch::Sender<PtyOutputState>,
@@ -104,6 +159,9 @@ pub struct PtySession {
     /// Counts writes to the child, never the bytes. A watcher uses it as the only
     /// signal that the person wrote something, without reading what was written.
     writes: watch::Sender<u64>,
+    /// When the service last resized this pty, so a watcher can tell the screen repaint a
+    /// resize causes from the program's own output.
+    resized: Mutex<Option<Instant>>,
     tree: ProcessTree,
 }
 
@@ -125,21 +183,62 @@ impl PtySession {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
-        lock(&self.master)
+        // The window, the native call and the rollback all sit under the control lock. The pty
+        // must find its window already open when it starts redrawing, which this call makes it
+        // do; no other resize may publish between this window and its rollback, which is what
+        // makes the rollback exact; and the rollback puts back what was there, because an older
+        // resize's window can still be live and its repaint still unread. The reader takes only
+        // the short `resized` lock, so a call in flight never holds up the output it causes.
+        let control = lock(&self.master);
+        let previous = lock(&self.resized).replace(Instant::now());
+        let resized = control
             .as_ref()
-            .ok_or_else(|| CoreError::NotFound("terminal".into()))?
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|error| CoreError::Internal(format!("resize failed: {error}")))
+            .ok_or_else(|| CoreError::NotFound("terminal".into()))
+            .and_then(|control| {
+                control
+                    .resize(PtySize {
+                        rows,
+                        cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .map_err(|error| CoreError::Internal(format!("resize failed: {error}")))
+            });
+        if resized.is_err() {
+            // A call that failed asked the pty for nothing, so its window closes and whatever was
+            // open before it comes back: clearing unconditionally would drop another resize's
+            // live window and read its repaint as the program printing.
+            *lock(&self.resized) = previous;
+        }
+        resized
+    }
+
+    /// Whether the pty may still be redrawing the screen after a resize the service asked for.
+    /// Output carries its own answer ([`PtyChunk::repaint`]), taken when the reader read it, so a
+    /// watcher does not ask here: this is the session's state now, not the chunk's then.
+    pub fn repainting(&self) -> bool {
+        lock(&self.resized).is_some_and(|at| at.elapsed() < REPAINT_WINDOW)
+    }
+
+    /// One read of the pty, attributed now. The attribution travels with the bytes to every
+    /// watcher instead of being asked again when one gets to them.
+    pub(crate) fn read_chunk(&self, bytes: Vec<u8>) -> PtyChunk {
+        PtyChunk {
+            bytes,
+            repaint: self.repainting(),
+        }
+    }
+
+    /// The resize record itself. The window is a clock, so a test that pins the record reads it
+    /// here rather than through [`PtySession::repainting`].
+    #[cfg(test)]
+    fn resized_at(&self) -> Option<Instant> {
+        *lock(&self.resized)
     }
 
     /// Recent output plus a receiver for everything after it. Taken under the
     /// scrollback lock so nothing falls between the two.
-    pub fn attach(&self) -> (Vec<u8>, broadcast::Receiver<Vec<u8>>) {
+    pub fn attach(&self) -> (Vec<u8>, broadcast::Receiver<PtyChunk>) {
         let scrollback = lock(&self.scrollback);
         let receiver = self.output.subscribe();
         (scrollback.bytes.iter().copied().collect(), receiver)
@@ -540,6 +639,7 @@ fn spawn(
         blocks,
         engine: spec.engine,
         writes,
+        resized: Mutex::new(None),
         tree: tree_for(pid),
     });
     // PTY reads block, and a blocking thread must not hold a strong reference
@@ -555,24 +655,25 @@ fn spawn(
             let Some(session) = reading.upgrade() else {
                 break;
             };
-            let mut chunk = buffer[..read].to_vec();
-            if awaiting_cursor_query && take_cursor_query(&mut chunk) {
+            let mut chunk = session.read_chunk(buffer[..read].to_vec());
+            if awaiting_cursor_query && take_cursor_query(&mut chunk.bytes) {
                 awaiting_cursor_query = false;
                 let _ = session.write_raw(CURSOR_REPLY);
             }
             // The block parser reads the unmasked stream, before the workflow mask below.
             if let Some(recorder) = &recorder {
-                recorder.push(&chunk);
+                recorder.push(chunk.bytes());
             }
             // A workflow run's output passes its mask before any byte reaches the saved output or a frame.
             if let Some(mask) = masker.as_mut() {
-                chunk = mask.push(&chunk);
-                if chunk.is_empty() {
+                let masked = mask.push(chunk.bytes());
+                if masked.is_empty() {
                     continue;
                 }
+                chunk = chunk.with_bytes(masked);
             }
             let mut scrollback = lock(&session.scrollback);
-            scrollback.push(&chunk, SCROLLBACK_BYTES, SCROLLBACK_LINES);
+            scrollback.push(chunk.bytes(), SCROLLBACK_BYTES, SCROLLBACK_LINES);
             let _ = session.output.send(chunk);
         }
         if let Some(recorder) = &recorder {
@@ -585,7 +686,8 @@ fn spawn(
                 && let Some(session) = reading.upgrade()
             {
                 let mut scrollback = lock(&session.scrollback);
-                scrollback.push(&tail, SCROLLBACK_BYTES, SCROLLBACK_LINES);
+                let tail = session.read_chunk(tail);
+                scrollback.push(tail.bytes(), SCROLLBACK_BYTES, SCROLLBACK_LINES);
                 let _ = session.output.send(tail);
             }
         }
@@ -901,6 +1003,129 @@ mod tests {
         let (replay, _) = session.attach();
         assert!(String::from_utf8_lossy(&replay).contains("conpty-final-output"));
         assert!(!session.is_alive());
+    }
+
+    /// A command that starts a console and stays in it, so a resize has a live pty to act on.
+    fn keep_alive_command() -> &'static str {
+        #[cfg(windows)]
+        {
+            "ping -n 30 127.0.0.1 >nul"
+        }
+        #[cfg(not(windows))]
+        {
+            "sleep 30"
+        }
+    }
+
+    /// The repaint window is published under the terminal's control, not before taking it: a call
+    /// that is still queued for the control must not have a window open, or another resize's
+    /// rollback could find and close a window that call had not opened yet.
+    #[tokio::test]
+    async fn a_resize_publishes_its_window_under_the_control() {
+        let dir = crate::testing::TempDir::new();
+        let (program, args) = shell_command(keep_alive_command());
+        let session = spawn(
+            PtySpec {
+                program,
+                args,
+                cwd: dir.path().to_owned(),
+                cols: 80,
+                rows: 24,
+                engine: false,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(!session.repainting(), "nothing has been resized yet");
+        // Held from the test, so the spawned resize cannot reach its native call.
+        let control = lock(&session.master);
+        let resizing = {
+            let session = session.clone();
+            std::thread::spawn(move || session.resize(80, 6))
+        };
+        // The resize is queued for the control, so its window stays unpublished: on the other
+        // order it publishes before taking the control, and this sees it open.
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < deadline {
+            assert!(
+                session.resized_at().is_none(),
+                "the window is published under the control, not before taking it"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(control);
+        resizing.join().unwrap().unwrap();
+        assert!(
+            session.repainting(),
+            "the call returns inside the window it opened"
+        );
+        assert!(session.resized_at().is_some());
+    }
+
+    /// A failed resize restores the record it found instead of clearing it. An older resize's
+    /// window can still be live with its repaint unread: clearing it would read that repaint as
+    /// the program printing and clear the item it was keeping.
+    #[tokio::test]
+    async fn a_failed_resize_puts_back_the_window_that_was_open() {
+        let dir = crate::testing::TempDir::new();
+        let (program, args) = shell_command(keep_alive_command());
+        let session = spawn(
+            PtySpec {
+                program,
+                args,
+                cwd: dir.path().to_owned(),
+                cols: 80,
+                rows: 24,
+                engine: false,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        session.resize(80, 6).unwrap();
+        let first = session
+            .resized_at()
+            .expect("a resize that worked opens its window");
+        // Teardown nulls the control, so the next call has nothing to resize and fails.
+        retire_control(&session.master);
+        let failed = session.resize(80, 8);
+        assert!(failed.is_err(), "a resize with no control cannot run");
+        assert_eq!(
+            session.resized_at(),
+            Some(first),
+            "a failed call puts back the window it found, it does not clear it"
+        );
+        assert!(session.repainting(), "the older window is still live");
+    }
+
+    /// With no earlier window, the rollback leaves none: a failed resize must not leave a window
+    /// of its own either.
+    #[tokio::test]
+    async fn a_failed_resize_leaves_no_window_when_none_was_open() {
+        let dir = crate::testing::TempDir::new();
+        let (program, args) = shell_command(keep_alive_command());
+        let session = spawn(
+            PtySpec {
+                program,
+                args,
+                cwd: dir.path().to_owned(),
+                cols: 80,
+                rows: 24,
+                engine: false,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        retire_control(&session.master);
+        let failed = session.resize(80, 8);
+        assert!(failed.is_err(), "a resize with no control cannot run");
+        assert!(
+            session.resized_at().is_none(),
+            "a failed resize opens no window and has none to restore"
+        );
+        assert!(!session.repainting());
     }
 
     #[test]
