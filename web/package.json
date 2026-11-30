@@ -6,7 +6,7 @@
   "type": "module",
   "packageManager": "npm@11.4.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=22 <23"
   },
   "scripts": {
     "dev": "vite",

@@ -1,11 +1,12 @@
 // Builds the UI and the release service, then stages them for the Tauri bundle,
 // along with a snapshot of the skills library so first launch needs no network.
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hostPlan } from "./host-plan.mjs";
+import { hostNodeProblem } from "./node-host-check.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
@@ -18,6 +19,33 @@ const host = /host: (\S+)/.exec(
 const target = process.env.ORBYN_TARGET ?? host;
 // Pull request checks build a faster profile (see `[profile.ci-release]` in Cargo.toml); anything else is `release`.
 const profile = process.env.ORBYN_CARGO_PROFILE || "release";
+
+const suffix = target.includes("windows") ? ".exe" : "";
+// The engine host (Node single executable) and its SDKs ship for macOS arm64 and Windows x64, as
+// `scripts/host-plan.mjs` decides. Every other target stages an empty placeholder and an empty sdk folder,
+// because Tauri needs each `externalBin` file and resource path to exist; the app treats an empty file as
+// "no host" and the service keeps the Rust drivers. Intel Macs stay on the Rust drivers (the executable
+// crashes there), and a Windows arm64 host would need an arm64 Node.
+const plan = hostPlan({ target, platform: process.platform, arch: process.arch });
+const hostFile = join(root, "desktop/src-tauri/binaries", `orbyn-engine-host-${target}${suffix}`);
+const noEngineHost = process.env.ORBYN_NO_ENGINE_HOST === "1";
+
+// The one-file host copies the Node that runs this build, so say no here, before the web and cargo builds,
+// when that Node cannot make it.
+if (plan.ship) {
+  if (noEngineHost) {
+    console.log("ORBYN_NO_ENGINE_HOST=1: this build has no engine host; the app keeps the Rust drivers.");
+  } else {
+    const problem = hostNodeProblem({
+      version: process.versions.node,
+      executableBytes: readFileSync(process.execPath),
+    });
+    if (problem) {
+      writeSync(2, `${problem}\n`);
+      process.exit(1);
+    }
+  }
+}
 
 run("npm", ["run", "build"], join(root, "web"));
 // A static C runtime, so the installer needs no redistributable.
@@ -52,7 +80,6 @@ writeFileSync(join(library, "LICENSE"), git("show", `${revision}:LICENSE`));
 writeFileSync(join(library, "REVISION"), `${revision}\n`);
 rmSync(fetched, { recursive: true, force: true });
 
-const suffix = target.includes("windows") ? ".exe" : "";
 for (const program of ["orbynd", "orbyn"]) {
   cpSync(
     join(root, "target", target, profile, `${program}${suffix}`),
@@ -60,14 +87,7 @@ for (const program of ["orbynd", "orbyn"]) {
   );
 }
 
-// The engine host (Node single executable) and its SDKs ship for macOS arm64 and Windows x64, as
-// `scripts/host-plan.mjs` decides. Every other target stages an empty placeholder and an empty sdk folder,
-// because Tauri needs each `externalBin` file and resource path to exist; the app treats an empty file as
-// "no host" and the service keeps the Rust drivers. Intel Macs stay on the Rust drivers (the executable
-// crashes there), and a Windows arm64 host would need an arm64 Node.
-const hostFile = join(root, "desktop/src-tauri/binaries", `orbyn-engine-host-${target}${suffix}`);
-const plan = hostPlan({ target, platform: process.platform, arch: process.arch });
-if (plan.ship) {
+if (plan.ship && !noEngineHost) {
   const hostDir = join(root, "engine-host");
   run("npm", ["ci"], hostDir);
   run("npm", ["run", "build:sea"], hostDir);
