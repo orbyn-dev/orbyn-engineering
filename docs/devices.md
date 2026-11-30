@@ -493,7 +493,7 @@ the run ends.
 | Route | Class | Does |
 | --- | --- | --- |
 | `POST /api/devices/agent-access/requests` | agent token | Opens one request for `{device, agent}` and returns `{id, status}`. The thread comes from the token, never the body. |
-| `GET /api/devices/agent-access/requests/{id}` | agent token | Returns `{status}`: `waiting`, `once`, `thread` or `denied`; it long-polls for up to 60 s, then answers `waiting`. |
+| `GET /api/devices/agent-access/requests/{id}` | agent token | Returns `{status, reply?}`: `waiting`, `once`, `thread` or `denied`; it long-polls for up to 60 s, then answers `waiting`. A denied request of the caller's own thread carries the person's words in `reply` on the first read only; later reads have none. |
 | `POST /api/devices/agent-access/requests/{id}/answer` | Person | Answers `{decision: once \| thread \| deny, reply?}` and returns the new state. |
 | `DELETE /api/devices/agent-access/grant` | Person | Revokes one grant (`?thread=&device=`), a thread's grants (`?thread=`), or every grant. The device keeps running. |
 | `PUT /api/devices/agent-access` | Person | The switch. `true` is still refused while H27 is not enabled; `false` is accepted and clears every grant and waiting request. |
