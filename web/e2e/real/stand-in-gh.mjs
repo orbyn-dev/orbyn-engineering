@@ -3,6 +3,7 @@
  * Answers the `gh` calls the service makes, from a JSON file, so forge routes run with
  * no network. ORBYN_GH_STATE names the file; ORBYN_GH_LOG collects each call.
  */
+import { Buffer } from "node:buffer";
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import process from "node:process";
 import { acquireForgeLock } from "./forge-lock.mjs";
