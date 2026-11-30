@@ -5,8 +5,8 @@
 //! access is on only when both are. The switch still refuses to be turned on.
 
 use orbyn_contracts::{
-    AgentAccessState, AgentDeviceGrant, AgentDeviceRequest, AgentGrantBy, AgentGrantScope, Approval,
-    DeviceToolList, DeviceToolState,
+    AgentAccessState, AgentDeviceGrant, AgentDeviceRequest, AgentGrantBy, AgentGrantScope,
+    Approval, DeviceToolList, DeviceToolState,
 };
 
 use super::PACKAGE;
@@ -153,6 +153,7 @@ mod tests {
                 version: version.map(str::to_owned),
                 note: None,
             }],
+            checked_at: "2026-11-08T10:00:00Z".to_owned(),
         }
     }
 

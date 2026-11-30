@@ -148,15 +148,20 @@ refreshes. An empty `devices` array with `available: false` platforms shows the 
 ## Tool inspection and the agent-device install
 
 `GET /api/devices/tools` is a local read, like the device list. It answers
-`{tools: DeviceToolRow[]}` for the platform tools the device service already inspects (`adb`,
-`emulator`, `xcrun`) and the optional `agent-device` row. A platform row is `ready` when its
-program resolves on PATH and `missing` when it does not; the service does not run the program again
-to learn a version, so `version` is absent for those rows. The `agent-device` row is `missing` until
-the pinned version directory exists, `ready` when it exists and `node --version` succeeds, and
-`failed` with the plain note "agent-device needs Node.js." when the files are installed but Node is
-not. Its `version` is `0.21.44` once installed, and `required` is `false`: the platform tools gate
-Continue, agent-device does not. The `update` state exists in the contract for the version check,
-which is not built.
+`{tools: DeviceToolRow[], checked_at}` for the platform tools the device service already inspects
+(`adb`, `emulator`, `xcrun`) and the optional `agent-device` row. A platform row is `ready` when its
+program resolves on PATH and `missing` when it does not. For a ready row the service runs that tool's
+own version argv once, under the same 10 s list timeout as the device reads: `adb version`,
+`emulator -version` or `xcrun --version`. It keeps only the version token from the tool's own line
+(`Version …` for adb, `emulator version …`, `xcrun version …`); a missing program, a non-zero exit, a
+timeout or an answer without a recognisable token leaves `version` absent, and no raw output reaches
+the row, a note or a message. `checked_at` is when the list ran those reads, as an RFC 3339 UTC
+timestamp. The `agent-device` row is `missing` until the pinned version directory exists, `ready` when
+it exists and `node --version` succeeds, and `failed` with the plain note "agent-device needs Node.js."
+when the files are installed but Node is not. Its `version` is `0.21.44` once installed, and `required`
+is `false`: the platform tools gate Continue, agent-device does not. The `update` state needs a
+tested-version pin, which this contract does not have: the service reads installed versions only and
+never sets it. There is no `latest` field, pin comparison or offline state.
 
 `POST /api/devices/tools/agent-device/install` is the one install Orbyn runs. It is a `Person`
 route, so it needs this launch's person key; a service token alone (an agent's, for example) is
@@ -303,14 +308,15 @@ its fold actions are `not_foldable`.
 
 ## Planned service pieces
 
-Tool inspection and the one agent-device install are defined above and built. The frames also draw a version check, an
-agent-access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may be driving a
-device. This document does not define those routes, so `web/src/features/devices/planned.ts` declares them as clearly marked typed
-clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface is additive
-at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap, swipe and
-scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
-`hand_back`). For the version check, the agent-access writes, restart, pointer, typing and agent state **there is no production implementation**: the
-planned client answers `null` and sends nothing, so the UI draws the frame's Planned or unavailable state. The dev-only mock
+Tool inspection and the one agent-device install are defined above and built. The frames also draw a latest-tested version
+comparison, an agent-access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may
+be driving a device. This document does not define those routes, so `web/src/features/devices/planned.ts` declares them as clearly
+marked typed clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface
+is additive at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap,
+swipe and scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
+`hand_back`). For the latest-tested comparison, the agent-access writes, restart, pointer, typing and agent state **there is no
+production implementation**: the planned client answers `null` and sends nothing, so the UI draws the frame's Planned or
+unavailable state. The dev-only mock
 (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built, and
 the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the agent-access
 toggle still draw Planned.
@@ -429,7 +435,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   is not wired to the route and still answers `null`.
 
 **Planned.** iOS pointer and typing, agent
-driving and its permission (H27), the Devices settings frames, and the service side of the version check,
+driving and its permission (H27), the Devices settings frames, and the latest-tested half of the version check,
 restart, and the web wiring of the H26 tools route. The agent-access service routes are built but stay off: the setting still refuses
 `true`, and no web client calls them. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
@@ -466,7 +472,8 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
   preference, the `type_text` split with spaces and newlines and every refused character class, a log line that never holds the
   typed text, platform isolation when a tool is missing, a list failure or timeout, foldable detection true/false/failure, orientation
   and posture reads, state read-back after an action, one writer keyed on the tool id, the 1 MiB/16 MiB caps, iOS screenshot directory
-  cleanup and symlink refusal, and a process-group kill on timeout.
+  cleanup and symlink refusal, a process-group kill on timeout, the installed version reads with a failed or unreadable answer staying
+  absent, and the tool list's `checked_at` stamp through the real service.
 - **Verified, with a local tarball listener and an injected Node check:** the tool rows for both platform and agent-device
   states, a good tarball unpacked under the versioned directory, a wrong SHA-512 refused before any write, `..`, symlink and
   outside-`package/` entries refused, the download, entry-count and unpacked-size caps, temporary-directory cleanup, the
@@ -475,10 +482,11 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
 - **Verified for agent access:** the pure setting/install combiner (off, on and installed, on and missing with the install
   sentence, off and installed) and, through the real service, the default `false`/`null` state plus a real device's detail route
   still answering.
-- **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, on any platform. The hinge presets (0/130/180), the
-  1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The command table marks every
-  argv as unverified, and the new pointer and typing rows were not run on a real adb. The pinned tarball was not downloaded by
-  the tests (they serve a local one with a test digest), and no installed agent-device CLI was run.
+- **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, or the installed-version reads, on any platform. The
+  hinge presets (0/130/180), the 1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The
+  command tables in `tools` and `versions` mark every argv as unverified, and the new pointer and typing rows were not run on a real
+  adb. The pinned tarball was not downloaded by the tests (they serve a local one with a test digest), and no installed agent-device
+  CLI was run.
 - **Always on, no feature flag**, like the neighbouring preview and media routes; a client that reaches an older service still
   gets the `404` for which the web draws the disabled entry.
 
