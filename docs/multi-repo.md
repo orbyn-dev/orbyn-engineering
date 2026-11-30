@@ -540,9 +540,14 @@ Web side of pull requests and removal (mock-tested, not run against a live `orby
 - **Remove from thread.** A button on each non-primary row of the Repos popover, behind a confirm dialog; the service's `400` message is shown as written.
 - **Diff.** The service answers one repository per read, so the Changes panel still reads once per trusted repository; `FileDiff.repo_id` is not needed to group.
 - **Merge dialog.** The "Remove agent credits" switch is the person's choice for that merge and is sent as `remove_agent_credits` (the account setting when untouched).
-- **Not done.** A pull request screen per repository (the pulls page is keyed by project, not repository), and a Watch control for
-  another repository's pull request: the service keeps that watch (`repo_id` on the watch routes), but the header PR chip and its Watch
-  switch read the primary repository only (the `multirepo-pr-*` frames cover the other repository's state word, Review and Merge).
+- **Not done.** A pull request screen per repository (the pulls page is keyed by project, not repository).
+- **Built, mock-tested (not run against a live `orbynd`).** The header PR chip, its list and its Watch switch read every repository of the
+  thread: the primary with no `repo_id`, and one `?repo_id=` read per other repository (up to 8). The chip counts what they answered.
+  The popover is one combined list, each row named by its repository (`orbyn-planner #31`), with a watch kept per (repository, number);
+  Watch and Unlink send that row's `repo_id` (none for the primary). A failed repository read names itself in one muted line with Retry,
+  which reads only the failed repositories, while the other repositories' rows stay; a thread in one repository (or one whose list has
+  not settled) keeps the old reads and rows, with no repository name and no `repo_id`. The mergeable detail read stays the primary
+  repository's: other repositories' rows keep the label they have without it.
 
 ## Not in the beta
 
