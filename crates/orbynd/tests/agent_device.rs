@@ -260,6 +260,31 @@ async fn run_shim(
     marker: &Path,
     args_file: &Path,
 ) -> std::process::Output {
+    run_shim_for(
+        FAKE_DEVICE,
+        shim,
+        bin,
+        service_url,
+        token_file,
+        thread,
+        marker,
+        args_file,
+    )
+    .await
+}
+
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+async fn run_shim_for(
+    device: &str,
+    shim: &Path,
+    bin: &Path,
+    service_url: &str,
+    token_file: Option<&Path>,
+    thread: &str,
+    marker: &Path,
+    args_file: &Path,
+) -> std::process::Output {
     let mut search = vec![bin.to_path_buf()];
     search.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
@@ -267,7 +292,7 @@ async fn run_shim(
     let mut command = tokio::process::Command::new("sh");
     command
         .arg(shim)
-        .args(["--device", FAKE_DEVICE, "snapshot", "-i"])
+        .args(["--device", device, "snapshot", "-i"])
         .env_clear()
         .env("PATH", std::env::join_paths(search).unwrap())
         .env("ORBYN_SERVICE_URL", service_url)
@@ -314,9 +339,10 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
     let token_path = path.to_string_lossy().into_owned();
     let mut launched = Value::Null;
     for _ in 0..1500 {
-        if let Some(found) = launches(&launch_file).into_iter().find(|entry| {
-            entry["agent_token_file"].as_str() == Some(token_path.as_str())
-        }) {
+        if let Some(found) = launches(&launch_file)
+            .into_iter()
+            .find(|entry| entry["agent_token_file"].as_str() == Some(token_path.as_str()))
+        {
             launched = found;
             break;
         }
@@ -327,10 +353,7 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
         "the engine launch never named the token file"
     );
     assert_eq!(launched["thread_id"], json!(&_thread));
-    assert_eq!(
-        launched["service_url"],
-        json!(service.url.clone())
-    );
+    assert_eq!(launched["service_url"], json!(service.url.clone()));
     assert!(
         !launched.to_string().contains(&token),
         "the token reached the launch record: {launched}"
@@ -354,7 +377,10 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
         .unwrap();
     let status = accepted.status().as_u16();
     let reply: Value = accepted.json().await.unwrap();
-    assert_eq!((status, reply["code"].as_str()), (403, Some("agent_access_off")));
+    assert_eq!(
+        (status, reply["code"].as_str()),
+        (403, Some("agent_access_off"))
+    );
 
     // The same route takes neither the service token nor the shell's person key.
     for request in [
@@ -379,7 +405,11 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
     .unwrap();
     for row in routes["protected"].as_array().unwrap() {
         let method = row[0].as_str().unwrap();
-        let route = row[1].as_str().unwrap().replace(['{', '}'], "").replace("pid", "1");
+        let route = row[1]
+            .as_str()
+            .unwrap()
+            .replace(['{', '}'], "")
+            .replace("pid", "1");
         let response = service
             .client
             .request(method.parse().unwrap(), format!("{}{route}", service.url))
@@ -440,10 +470,7 @@ async fn a_person_session_cookie_is_not_an_agent_token() {
         .to_owned();
     let response = service
         .client
-        .post(format!(
-            "{}/api/devices/agent-access/requests",
-            service.url
-        ))
+        .post(format!("{}/api/devices/agent-access/requests", service.url))
         .header("Cookie", cookie)
         .json(&json!({ "device": "android:Pixel_8", "agent": "claude" }))
         .send()
@@ -477,7 +504,10 @@ async fn the_switch_still_refuses_to_turn_on() {
         .unwrap();
     let status = refused.status().as_u16();
     let reply: Value = refused.json().await.unwrap();
-    assert_eq!((status, reply["code"].as_str()), (400, Some("invalid_input")));
+    assert_eq!(
+        (status, reply["code"].as_str()),
+        (400, Some("invalid_input"))
+    );
     assert!(
         reply["message"]
             .as_str()
@@ -523,7 +553,10 @@ async fn the_shim_runs_the_real_cli_after_a_once_answer() {
     assert!(args.lines().any(|line| line == "--device"), "{args}");
     assert!(args.lines().any(|line| line == FAKE_DEVICE), "{args}");
     assert!(args.lines().any(|line| line == "snapshot"), "{args}");
-    assert!(!args.contains(&token), "the token reached the real CLI argv");
+    assert!(
+        !args.contains(&token),
+        "the token reached the real CLI argv"
+    );
 
     let calls = fake.calls();
     assert_eq!(calls.len(), 3, "{calls:?}");
@@ -544,6 +577,80 @@ async fn the_shim_runs_the_real_cli_after_a_once_answer() {
             .iter()
             .all(|call| call.token.as_deref() == Some(token.as_str()))
     );
+    let _ = service
+        .post(&format!("/api/runs/{run}/cancel"))
+        .send()
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_shim_sends_a_device_name_with_a_space_a_quote_and_a_backslash_as_one_json_string() {
+    let dir = TempDir::new();
+    let launch_file = dir.path().join("launches.jsonl");
+    let service = Service::start(&dir.path().join("data"), options(&launch_file));
+    let (thread, run) = hanging_run(&service, &dir).await;
+    let (token_path, token) = token_file(&dir, &run).await;
+    let shim = shim_file(&dir, &run).await;
+    // The stand-in refuses any device but its own, so the real CLI never runs; the
+    // recorded body proves the value reached the service as exactly one JSON string.
+    let fake = FakeDeviceService::start(token.clone(), vec!["waiting"], "").await;
+    let bin = fake_cli(dir.path());
+    let marker = dir.path().join("marker");
+    let args_file = dir.path().join("args");
+    let name = r#"Pixel 8 "Pro" \ $(touch /tmp/never)"#;
+
+    let output = run_shim_for(
+        name,
+        &shim,
+        &bin,
+        &fake.url,
+        Some(&token_path),
+        &thread,
+        &marker,
+        &args_file,
+    )
+    .await;
+    assert!(!output.status.success());
+    assert!(!marker.exists(), "the real CLI ran");
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].body.as_ref().unwrap()["device"], json!(name));
+    assert!(!std::path::Path::new("/tmp/never").exists());
+    let _ = service
+        .post(&format!("/api/runs/{run}/cancel"))
+        .send()
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_shim_refuses_a_device_value_with_a_control_character() {
+    let dir = TempDir::new();
+    let launch_file = dir.path().join("launches.jsonl");
+    let service = Service::start(&dir.path().join("data"), options(&launch_file));
+    let (thread, run) = hanging_run(&service, &dir).await;
+    let (token_path, token) = token_file(&dir, &run).await;
+    let shim = shim_file(&dir, &run).await;
+    let fake = FakeDeviceService::start(token.clone(), vec!["waiting"], "").await;
+    let bin = fake_cli(dir.path());
+    let marker = dir.path().join("marker");
+    let args_file = dir.path().join("args");
+
+    let output = run_shim_for(
+        "Pixel\n8",
+        &shim,
+        &bin,
+        &fake.url,
+        Some(&token_path),
+        &thread,
+        &marker,
+        &args_file,
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(fake.calls().is_empty(), "a request was made");
+    assert!(!marker.exists());
     let _ = service
         .post(&format!("/api/runs/{run}/cancel"))
         .send()

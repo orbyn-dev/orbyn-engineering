@@ -155,12 +155,14 @@ if [ -z "$orbyn_device" ]; then
     exit 2
 fi
 
-case "$orbyn_device" in
-    *[!A-Za-z0-9._:-]*)
-        printf '%s\n' "The device id is not valid. Use --device <id>." >&2
-        exit 2
-        ;;
-esac
+# A device name has spaces and may hold quotes or backslashes. Only control characters
+# are refused here; the value is JSON-escaped below and never interpolated into a command.
+orbyn_plain=$(printf '%s' "$orbyn_device" | LC_ALL=C tr -d '\000-\037\177')
+if [ "$orbyn_plain" != "$orbyn_device" ] || [ "${#orbyn_device}" -gt 256 ]; then
+    printf '%s\n' "The device name or id is not valid. Use --device <name or id>." >&2
+    exit 2
+fi
+orbyn_device_json=$(printf '%s' "$orbyn_device" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g') || orbyn_fail_check
 
 orbyn_token=$(tr -d '\r\n' < "$orbyn_token_file" 2>/dev/null) || orbyn_token=
 if [ -z "$orbyn_token" ]; then
@@ -180,7 +182,7 @@ trap 'rm -rf "$orbyn_tmp"' 0
 trap 'exit 1' HUP INT TERM
 orbyn_body=$orbyn_tmp/body
 orbyn_json=$orbyn_tmp/request.json
-printf '{"device":"%s","agent":"%s"}' "$orbyn_device" "$orbyn_agent" > "$orbyn_json" || orbyn_fail_check
+printf '{"device":"%s","agent":"%s"}' "$orbyn_device_json" "$orbyn_agent" > "$orbyn_json" || orbyn_fail_check
 
 orbyn_base=${orbyn_service_url%/}
 orbyn_code=$(curl_config | curl --disable --config - --silent --show-error \

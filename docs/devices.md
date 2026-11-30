@@ -520,9 +520,13 @@ same time as the token file. `agent_access::env` puts that folder first on `PATH
 The script is `crates/orbyn-core/src/agents/agent_device_shim.sh`, included with `include_str!`. The token
 is read from its file and sent with `curl --config -` on stdin, so it never appears in argv.
 
-The shim parses only the real CLI's `--device <id>` and `--device=<id>` flags; it does not parse
-`--udid` or `--serial`, and the service validates the id against its live device list. An id outside
-`[A-Za-z0-9._:-]` is refused before any request with exit 2. The agent name is `ORBYN_AGENT_NAME` when it is a
+The shim parses only the real CLI's `--device <name or id>` and `--device=<name or id>` flags; it does not parse
+`--udid` or `--serial`, and passes the value through unchanged. The real CLI says a device name, the service
+speaks Orbyn ids, so the service resolves the value against its live device list: an exact Orbyn id first,
+else an exact match on the device name. No match is `device_not_found`; more than one is `device_ambiguous`
+("More than one device has that name. Use its id."), never a guess. The request, the grant and the audit
+carry the resolved id. The value may hold spaces, quotes and backslashes (real device names do); it is JSON-escaped into the request body and
+never interpolated into a command. A control character or a value over 256 characters is refused before any request with exit 2. The agent name is `ORBYN_AGENT_NAME` when it is a
 short safe display name, otherwise `agent`. A command without a device flag asks nothing and runs the
 real CLI only for these read-only invocations: `help`, `--help`, `-h`, `--version`, `-V` and
 `device status`. Every other command without a device flag exits 2 and says a device is needed.
