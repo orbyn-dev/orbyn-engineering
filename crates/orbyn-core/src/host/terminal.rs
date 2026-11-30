@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use orbyn_contracts::TerminalInfo;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -21,6 +22,15 @@ use crate::redaction::LiteralMasker;
 const SCROLLBACK_BYTES: usize = 8 * 1024 * 1024;
 const SCROLLBACK_LINES: usize = 5_000;
 const MAX_TERMINALS: usize = 32;
+
+/// How long after a resize the pty can still be redrawing that resize. ConPTY rewrites the
+/// screen when its pseudo console is resized, and the repaint comes back through the reader
+/// as ordinary output: no byte says it is a repaint and not the program printing. The
+/// service asked for the resize, so it knows when one happened, and output that follows one
+/// inside this window is taken for its repaint (measured on Windows 11: a ConPTY repaint
+/// arrives 2 ms after the resize, in one read). It is a window and not an identity: a program
+/// that prints this soon after a resize is read as a repaint too.
+pub(crate) const REPAINT_WINDOW: Duration = Duration::from_millis(250);
 
 /// The terminal a thread's plain socket and a terminal-tier run use.
 pub const MAIN_TERMINAL: &str = "main";
@@ -104,6 +114,9 @@ pub struct PtySession {
     /// Counts writes to the child, never the bytes. A watcher uses it as the only
     /// signal that the person wrote something, without reading what was written.
     writes: watch::Sender<u64>,
+    /// When the service last resized this pty, so a watcher can tell the screen repaint a
+    /// resize causes from the program's own output.
+    resized: Mutex<Option<Instant>>,
     tree: ProcessTree,
 }
 
@@ -134,7 +147,18 @@ impl PtySession {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|error| CoreError::Internal(format!("resize failed: {error}")))
+            .map_err(|error| CoreError::Internal(format!("resize failed: {error}")))?;
+        // A resized pty redraws its screen, and the reader gets that repaint as ordinary
+        // output, so the session keeps when the service asked for one.
+        *lock(&self.resized) = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Whether the pty may still be redrawing the screen after a resize the service asked
+    /// for. A repaint shows what the person already saw, so a watcher that must not treat it
+    /// as news asks here first.
+    pub fn repainting(&self) -> bool {
+        lock(&self.resized).is_some_and(|at| at.elapsed() < REPAINT_WINDOW)
     }
 
     /// Recent output plus a receiver for everything after it. Taken under the
@@ -540,6 +564,7 @@ fn spawn(
         blocks,
         engine: spec.engine,
         writes,
+        resized: Mutex::new(None),
         tree: tree_for(pid),
     });
     // PTY reads block, and a blocking thread must not hold a strong reference

@@ -249,6 +249,44 @@ fn emit_all(
 
 type Key = (String, String);
 
+/// What one pty output chunk is to the item. A pending write and a fresh resize can both be
+/// true at once: the person answered, and the pty is also redrawing after a resize.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Print {
+    /// The person wrote in the terminal: the clear says input.
+    Input,
+    /// The pty redrew the screen after a resize the service asked for. A repaint shows what
+    /// the person already saw, so it is not the program printing.
+    Repaint,
+    /// The program printed again.
+    Program,
+}
+
+impl Print {
+    /// What one chunk is: the person's answer first, then the pty's own repaint of a resize,
+    /// then the program printing. The write wins over a resize, because what follows a
+    /// person's answer is the echo of what they typed.
+    fn of(wrote: bool, repainting: bool) -> Self {
+        if wrote {
+            Self::Input
+        } else if repainting {
+            Self::Repaint
+        } else {
+            Self::Program
+        }
+    }
+
+    /// The clear this chunk earns. A repaint earns none: the item stays and its quiet time
+    /// keeps counting from the last print the program made.
+    fn notices(self, hub: &AttentionHub, thread_id: &str, terminal_id: &str) -> Vec<Notice> {
+        match self {
+            Self::Input => hub.input(thread_id, terminal_id),
+            Self::Program => hub.output(thread_id, terminal_id),
+            Self::Repaint => Vec::new(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Episode {
     active: Option<Active>,
@@ -692,11 +730,15 @@ async fn run(watch: Watch) {
                     if wrote {
                         let _ = written.borrow_and_update();
                     }
-                    let notices = if wrote {
-                        hub.input(&thread_id, &terminal_id)
-                    } else {
-                        hub.output(&thread_id, &terminal_id)
-                    };
+                    // A pty redraws its screen when the pane is resized, and that repaint is
+                    // output like any other: it arrives on this same read, with no byte to
+                    // say it is a repaint. It shows what the screen already showed, so it
+                    // neither clears the item nor restarts the quiet time.
+                    let cause = Print::of(wrote, session.repainting());
+                    if cause == Print::Repaint {
+                        continue;
+                    }
+                    let notices = cause.notices(&hub, &thread_id, &terminal_id);
                     emit_all(&store, &shell, notices, &terminal_title, &engine);
                     printed = true;
                     last_output = Instant::now();

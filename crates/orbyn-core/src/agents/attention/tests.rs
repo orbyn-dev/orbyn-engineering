@@ -10,11 +10,13 @@ use orbyn_contracts::{
     TerminalAttentionKind,
 };
 use regex::Regex;
+#[cfg(windows)]
+use serde_json::Value;
 use serde_json::json;
 
 use super::*;
 use crate::app::{Core, CoreConfig};
-use crate::host::terminal::{PtySpec, TerminalLabel};
+use crate::host::terminal::{PtySpec, REPAINT_WINDOW, TerminalLabel};
 use crate::redaction::Custom;
 use crate::store::{NewProject, NewThread};
 use crate::testing::TempDir;
@@ -550,6 +552,234 @@ async fn a_quiet_console_with_a_question_appends_the_waiting_event() {
         "{excerpt:?}"
     );
     let _ = core.terminals.close_one(&thread_id, "engine-console");
+    task.abort();
+}
+
+/// The attention values in a thread's log, oldest first, as the window reads them.
+#[cfg(windows)]
+fn attention_values(core: &Core, thread_id: &str) -> Vec<Value> {
+    core.store
+        .events_after(thread_id, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match &event.event {
+            AgUiEvent::Custom { name, value } if name == EVENT_NAME => Some(value.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Waits for one attention value whose `op` is `want`.
+#[cfg(windows)]
+async fn wait_for_op(core: &Core, thread_id: &str, want: &str, timeout: Duration) -> Option<Value> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = attention_values(core, thread_id)
+            .into_iter()
+            .find(|value| value["op"] == want)
+        {
+            return Some(value);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// #2040: a pty redraws the screen it already showed when its pane is resized (ConPTY
+/// rewrites it), and that repaint comes back as output with nothing typed. Read as a print it
+/// cleared the item, so the item's lifetime depended on whether its pane was laid out. The
+/// sequence is modelled here on the rule's own parts, with a real pty for the resize: item
+/// present → the service resizes the pty → the repaint comes back → the item is still present.
+/// The control is the same rule after the redraw window: the program printing clears it.
+#[tokio::test]
+async fn a_resize_repaint_keeps_the_item_and_a_real_print_still_clears_it() {
+    let dir = TempDir::new();
+    let (core, thread_id) = core_with_thread(&dir);
+    let spec = PtySpec {
+        program: console_program_absolute(),
+        args: console_args_blocking(),
+        cwd: dir.path().to_owned(),
+        cols: 80,
+        rows: 8,
+        engine: true,
+    };
+    core.terminals
+        .open_named(
+            &thread_id,
+            "engine-console",
+            TerminalLabel {
+                title: Some("Fake console".into()),
+                ..TerminalLabel::default()
+            },
+            spec,
+        )
+        .unwrap();
+    let session = core.terminals.named(&thread_id, "engine-console").unwrap();
+
+    // 1. The console is waiting, and its item is present.
+    let notices = core.attention.quiet(
+        &thread_id,
+        "engine-console",
+        T0,
+        SINCE.to_owned(),
+        evaluation(TerminalAttentionKind::YesNo, &["Continue? (y/N)"]),
+    );
+    let id = waiting_id(&notices);
+
+    // 2. The attention strip appears and the pane shrinks from 8 rows to 6: the service resizes
+    //    the pty, which makes it redraw the screen it already showed.
+    assert!(!session.repainting(), "nothing has been resized yet");
+    session.resize(80, 6).unwrap();
+
+    // 3. The repaint arrives on the pty's output read and nothing was typed: it is the pty
+    //    redrawing, not the program printing, so it clears no item.
+    let repaint = Print::of(false, session.repainting());
+    assert_eq!(
+        repaint,
+        Print::Repaint,
+        "output right after a resize is its repaint"
+    );
+    assert!(
+        repaint
+            .notices(&core.attention, &thread_id, "engine-console")
+            .is_empty(),
+        "a repaint is not a print"
+    );
+
+    // 4. The item is still there, and still the same episode.
+    let items = core.terminal_attention(&thread_id).unwrap();
+    assert!(
+        matches!(&items[..], [TerminalAttentionEvent::Waiting { id: still, .. }] if *still == id),
+        "{items:?}"
+    );
+
+    // 5. The control: once the redraw window has passed, output is the program printing again,
+    //    and the item is cleared for it.
+    tokio::time::sleep(REPAINT_WINDOW + Duration::from_millis(20)).await;
+    assert!(!session.repainting(), "the redraw window closes");
+    let printed = Print::of(false, session.repainting());
+    assert_eq!(printed, Print::Program);
+    assert!(
+        matches!(
+            printed
+                .notices(&core.attention, &thread_id, "engine-console")
+                .as_slice(),
+            [Notice::Clear {
+                reason: TerminalAttentionClearReason::Output,
+                id: cleared,
+                ..
+            }] if *cleared == id
+        ),
+        "a real print clears the item"
+    );
+    assert!(core.terminal_attention(&thread_id).unwrap().is_empty());
+
+    // 6. A person's write is never read as a repaint, even inside the window: they answered.
+    session.resize(80, 20).unwrap();
+    assert_eq!(
+        Print::of(true, session.repainting()),
+        Print::Input,
+        "the echo of an answer says input"
+    );
+    let _ = core.terminals.close_one(&thread_id, "engine-console");
+}
+
+/// #2040 on the host that has the defect: ConPTY rewrites the screen when its pane is resized,
+/// and that repaint reaches the watcher as output. The watcher used to take it for a print and
+/// clear the item, so an item vanished whenever its pane was laid out. The console here is a
+/// real `cmd.exe` that prints a question, waits, and prints again: the resize is the strip
+/// appearing, and the later print is the control that a real one still clears the item.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
+    let dir = TempDir::new();
+    let (core, thread_id) = core_with_thread(&dir);
+    let spec = PtySpec {
+        program: console_program_absolute(),
+        args: [
+            "/D",
+            "/C",
+            "echo Continue? (y/N) & ping -n 6 127.0.0.1 >nul & echo Finished profile",
+        ]
+        .into_iter()
+        .map(Into::into)
+        .collect(),
+        cwd: dir.path().to_owned(),
+        cols: 80,
+        rows: 8,
+        engine: true,
+    };
+    core.terminals
+        .open_named(
+            &thread_id,
+            "engine-console",
+            TerminalLabel {
+                title: Some("Fake console".into()),
+                ..TerminalLabel::default()
+            },
+            spec,
+        )
+        .unwrap();
+    let session = core.terminals.named(&thread_id, "engine-console").unwrap();
+    let watch = Watch {
+        thread_id: thread_id.clone(),
+        terminal_id: "engine-console".into(),
+        terminal_title: "Fake console".into(),
+        engine: "claude".into(),
+        quiet: Duration::from_millis(100),
+        redactor: Arc::new(Redactor::default()),
+        hub: core.attention.clone(),
+        store: core.store.clone(),
+        shell: core.shell.clone(),
+        session: session.clone(),
+    };
+    let task = tokio::spawn(run(watch));
+
+    // The question, then quiet: the item is present.
+    let waiting = wait_for_op(&core, &thread_id, "waiting", Duration::from_secs(20))
+        .await
+        .expect("the quiet question should become an item");
+    let id = waiting["id"].as_str().unwrap().to_owned();
+
+    // The strip appears and the pane shrinks: the service resizes the pty and ConPTY redraws it.
+    let before = session.scrollback().len();
+    session.resize(80, 6).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.scrollback().len() == before {
+        assert!(
+            Instant::now() < deadline,
+            "this host's ConPTY should repaint after a resize; if it no longer does, the case has nothing to pin"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // Nothing was typed and the program printed nothing: the repaint leaves the item alone.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(
+        wait_for_op(&core, &thread_id, "clear", Duration::ZERO)
+            .await
+            .is_none(),
+        "the repaint of a resize clears no item: {:?}",
+        attention_values(&core, &thread_id)
+    );
+    assert!(
+        matches!(
+            &core.terminal_attention(&thread_id).unwrap()[..],
+            [TerminalAttentionEvent::Waiting { id: still, .. }] if *still == id
+        ),
+        "{:?}",
+        attention_values(&core, &thread_id)
+    );
+
+    // The control: the console prints for real, and that does clear the item.
+    let cleared = wait_for_op(&core, &thread_id, "clear", Duration::from_secs(15))
+        .await
+        .expect("the program printing again should clear the item");
+    assert_eq!(cleared["reason"], "output");
+    assert_eq!(cleared["id"], id.as_str());
+    assert!(core.terminal_attention(&thread_id).unwrap().is_empty());
     task.abort();
 }
 

@@ -85,8 +85,12 @@ is the last lines of the screen's text.
   `Choose …`), or a numbered or arrow-marked choice list under such a header is `question`.
 - The no-echo check reads the pty master's termios `ECHO` flag with `tcgetattr` on unix. Windows ConPTY has no such mode, so
   `secret` is never reported there. `kind: "secret"` is decided by the mode, never by the words.
-- `input` comes from `PtySession::write` alone, a count with no bytes kept. `output` is any new pty output. `closed` is the output
-  ending or the terminal being closed.
+- `input` comes from `PtySession::write` alone, a count with no bytes kept. `output` is the program printing again. A
+  pty redraws its screen when its pane is resized (ConPTY rewrites it), and that repaint arrives on the same read as any
+  output: output that follows a resize the service asked for within 250 ms is taken for its repaint, which shows what the
+  screen already showed, so it is not a print and the item stays ([#2040](https://github.com/orbyn-dev/orbyn-engineering/issues/2040)).
+  A program that prints within that window reads as a repaint too, and its item stays until the next print. `closed` is the
+  output ending or the terminal being closed.
 
 ## Limits, rate and dedupe
 
@@ -167,3 +171,10 @@ row dots, the system notification and the Settings rows are not in this run.
    are 8 active items per thread and 32 per service, dropping the oldest with `closed`. IDs are service-made, at most 64 characters
    and never reused. The heuristic and the no-echo check are in the service; unix reads termios `ECHO` with `tcgetattr`, and Windows
    ConPTY has no such mode, so `secret` is never reported there.
+4. **A resize repaint is not a print.** A pty redraws its screen when its pane is resized, and that repaint used to clear the item,
+   so an item's lifetime depended on whether its pane was laid out ([#2040](https://github.com/orbyn-dev/orbyn-engineering/issues/2040)).
+   The repaint carries no byte that tells it from the program's own output, but the service asked for the resize, so it knows when one
+   happened: output within 250 ms of a resize the service made is that repaint, and it neither clears the item nor restarts its quiet
+   time. Measured on Windows 11: a ConPTY repaint arrives about 2 ms after the resize, in one read. The window is an attribution and
+   not an identity, so a program that prints within it also reads as a repaint; that errs towards keeping an item rather than
+   silently dismissing one, and the next print clears it.
