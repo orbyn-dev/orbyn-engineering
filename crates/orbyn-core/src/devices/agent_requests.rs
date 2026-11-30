@@ -36,6 +36,12 @@ impl Core {
             return Err(access_refused(reason));
         }
         let device = self.live_device(&ask.device_id).await?;
+        // The agent may name the device by id or by name; the request, the grant and
+        // the audit all carry the resolved id.
+        let ask = DeviceAsk {
+            device_id: device.id.clone(),
+            ..ask
+        };
         let facts = facts_of(&device);
         let granted = match self.store.device_grant(&scope.thread_id, &device.id)? {
             Some(grant) if grant_matches(&grant, &facts) => true,
@@ -234,10 +240,7 @@ impl Core {
             self.store
                 .revoke_absent_device_grants(&live, &read, "system:device_removed")?;
         }
-        list.devices
-            .into_iter()
-            .find(|device| device.id == id)
-            .ok_or_else(device_not_found)
+        resolve_device(list.devices, id)
     }
 
     /// The device still has the platform and name the request was opened for.
@@ -254,6 +257,30 @@ impl Core {
             return Err(device_changed());
         }
         Ok(device)
+    }
+}
+
+/// The live device a value names: an exact Orbyn id first, else an exact match on
+/// the device's name. No match is `device_not_found`; more than one is
+/// `device_ambiguous`, never a guess.
+fn resolve_device(mut devices: Vec<Device>, value: &str) -> Result<Device> {
+    if let Some(index) = devices.iter().position(|device| device.id == value) {
+        return Ok(devices.swap_remove(index));
+    }
+    let mut named = devices.into_iter().filter(|device| device.name == value);
+    match (named.next(), named.next()) {
+        (Some(device), None) => Ok(device),
+        (Some(_), Some(_)) => Err(device_ambiguous()),
+        _ => Err(device_not_found()),
+    }
+}
+
+fn device_ambiguous() -> CoreError {
+    CoreError::Refused {
+        status: 409,
+        code: "device_ambiguous",
+        message: "More than one device has that name. Use its id.".into(),
+        detail: Value::Null,
     }
 }
 
@@ -673,6 +700,64 @@ mod tests {
                 .code(),
             "not_found"
         );
+    }
+
+    fn live(id: &str, name: &str, platform: DevicePlatform) -> Device {
+        Device {
+            id: id.into(),
+            name: name.into(),
+            platform,
+            state: orbyn_contracts::DeviceState::Booted,
+            version: String::new(),
+            foldable: false,
+            fold: None,
+            orientation: None,
+        }
+    }
+
+    #[test]
+    fn a_device_value_is_an_exact_id_first() {
+        let devices = vec![
+            live("android:Pixel_8", "Pixel_8", DevicePlatform::Android),
+            // A device whose NAME equals another's id never shadows the id.
+            live("ios:UDID-1", "android:Pixel_8", DevicePlatform::Ios),
+        ];
+        assert_eq!(
+            resolve_device(devices, "android:Pixel_8").unwrap().id,
+            "android:Pixel_8"
+        );
+    }
+
+    #[test]
+    fn a_unique_device_name_resolves_to_its_id() {
+        let devices = vec![
+            live("android:Pixel_8", "Pixel_8", DevicePlatform::Android),
+            live("ios:UDID-1", "iPhone 15", DevicePlatform::Ios),
+        ];
+        assert_eq!(
+            resolve_device(devices, "iPhone 15").unwrap().id,
+            "ios:UDID-1"
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_or_unknown_name_is_refused_never_guessed() {
+        let devices = vec![
+            live("ios:UDID-1", "iPhone 15", DevicePlatform::Ios),
+            live("ios:UDID-2", "iPhone 15", DevicePlatform::Ios),
+        ];
+        assert_eq!(
+            resolve_device(devices.clone(), "iPhone 15")
+                .unwrap_err()
+                .code(),
+            "device_ambiguous"
+        );
+        assert_eq!(
+            resolve_device(devices, "iPhone 16").unwrap_err().code(),
+            "device_not_found"
+        );
+        // Matching is exact: no case folding, no prefix.
+        assert!(resolve_device(Vec::new(), "iphone 15").is_err());
     }
 
     fn grant(platform: Option<&str>, name: Option<&str>) -> DeviceGrant {

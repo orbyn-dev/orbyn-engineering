@@ -418,9 +418,9 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
   person's switch turns it on; reading the Planned client never grants anything. The service routes now exist: the shim opens a
   request, the person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running.
-  The lead answer, the running-as Device chip ("Claude Code · this thread") and the revoked and off messages are drawn from the same
-  typed state. The production Planned client is still not wired to those routes, and the setting still refuses `true`, so access
-  resolves off today. The frames are preview-only; the setup hub keeps its access step.
+  The shim and its `PATH` wiring are built too (below). The lead answer, the running-as Device chip ("Claude Code · this thread") and
+  the revoked and off messages are drawn from the same typed state. The production Planned client is still not wired to those routes,
+  and the setting still refuses `true`, so access resolves off today. The frames are preview-only; the setup hub keeps its access step.
 - **Agent access state (H27).** `GET /api/devices/agent-access` is a Local read for the environment or one `?project=` scope,
   answering `AgentAccessState` (`enabled`, `request`, `grant` and an optional `reason`). Access is on only when
   `enable_agent_device_access` is on and the H21 agent-device install is `ready` (files present and Node works); a switch that is on without a working CLI answers
@@ -450,6 +450,7 @@ Not verified: every route and field against a real service, `adb` and `simctl` b
 
 **Service (built, not run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table, the one-writer set, tool inspection, the agent-device install, the agent-access state and the request/grant decisions;
+`crates/orbyn-core/src/agents/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
 `crates/orbynd/src/routes/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`, `GET
 /api/devices/tools`, `POST /api/devices/tools/agent-device/install` and `GET /api/devices/agent-access`, and
 `crates/orbynd/src/routes/agent_device.rs` owns the shim, answer, switch and revoke routes below. The contracts are `Device`,
@@ -474,7 +475,9 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
   the audit row's version and outcome.
 - **Verified for agent access:** the pure setting/install combiner (off, on and installed, on and missing with the install
   sentence, off and installed) and, through the real service, the default `false`/`null` state plus a real device's detail route
-  still answering.
+  still answering. The shim's file is `0700`, its environment names `ORBYN_AGENT_SHIM_DIR`, and the shipped script, run with `sh`
+  against a local stand-in service and a fake `agent-device` on `PATH`, runs the fake CLI on an `once` answer, prints the person's
+  words and exits 4 on `denied`, and exits 1 without a token; the real CLI is a fake in every case.
 - **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, on any platform. The hinge presets (0/130/180), the
   1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The command table marks every
   argv as unverified, and the new pointer and typing rows were not run on a real adb. The pinned tarball was not downloaded by
@@ -509,10 +512,43 @@ devices that are gone, and keeps the device's platform and name with the grant; 
 does not inherit the old permission. The lead path (Autopilot Full, through the existing Crew approval chain) is the only non-person
 answerer and is recorded `by: lead` in the audit; the thread's Auto or Full Access permission mode never answers a device request.
 
+### The shim
+
+`agent_access::write_shim` writes `<run>/bin/agent-device` (mode `0700`, in an owner-only folder) at the
+same time as the token file. `agent_access::env` puts that folder first on `PATH` and adds
+`ORBYN_AGENT_SHIM_DIR`; the token file path, service origin and thread stay the three variables above.
+The script is `crates/orbyn-core/src/agents/agent_device_shim.sh`, included with `include_str!`. The token
+is read from its file and sent with `curl --config -` on stdin, so it never appears in argv.
+
+The shim parses only the real CLI's `--device <name or id>` and `--device=<name or id>` flags; it does not parse
+`--udid` or `--serial`, and passes the value through unchanged. The real CLI says a device name, the service
+speaks Orbyn ids, so the service resolves the value against its live device list: an exact Orbyn id first,
+else an exact match on the device name. No match is `device_not_found`; more than one is `device_ambiguous`
+("More than one device has that name. Use its id."), never a guess. The request, the grant and the audit
+carry the resolved id. The value may hold spaces, quotes and backslashes (real device names do); it is JSON-escaped into the request body and
+never interpolated into a command. A control character or a value over 256 characters is refused before any request with exit 2. The agent name is `ORBYN_AGENT_NAME` when it is a
+short safe display name, otherwise `agent`. A command without a device flag asks nothing and runs the
+real CLI only for these read-only invocations: `help`, `--help`, `-h`, `--version`, `-V` and
+`device status`. Every other command without a device flag exits 2 and says a device is needed.
+
+With a device it POSTs `{"device": <id>, "agent": <name>}` to
+`/api/devices/agent-access/requests` with `x-orbyn-agent-token` from the file. A `waiting` answer is
+polled with `GET /api/devices/agent-access/requests/{id}`; the server long-polls each read for up to
+60 s and the shim gives up after 10 minutes with exit 3. `once` and `thread` run the real CLI found by
+searching `PATH` with the shim's own folder removed; a missing real CLI is refused. `denied` prints
+the person's `reply` words on stderr, or a plain denial when there are none, and exits 4. Missing
+setup (one of the three variables or the token file) exits 1. Any non-2xx answer, curl error,
+malformed answer or malformed request id exits 5 with one fixed message, and the real CLI never starts.
+
+The switch is still refused (`enable_agent_device_access` stays off, see below), so a request today
+answers `403 agent_access_off` and the shim exits 5. The gate is built; access is not yet grantable.
+
 **Only terminals Orbyn starts for the Claude, Codex and ACP engine paths are gated**: the Claude, Codex and ACP Rust drivers, the
-Claude host and the ACP host receive the three variables. Orbyn terminals, the engine console, Cursor, AG-UI and confined Crew
-workers are not gated. A person can still run the real CLI by hand, and a process that finds the real binary bypasses the shim;
-this is a permission flow for agents Orbyn starts, not a sandbox.
+Claude host and the ACP host receive the shim variables and put the shim's folder first on `PATH`. Orbyn terminals, the engine
+console, Cursor, AG-UI and confined Crew workers are not gated, and they receive none of the shim variables. A person can still run
+the real CLI by hand, and a process that finds the real binary bypasses the shim; this is a permission flow for agents Orbyn starts,
+not a sandbox. The shim is POSIX `sh`, so this covers macOS and Linux; a Windows `cmd` or PowerShell shell does not run an
+extensionless `sh` script and no `.cmd` shim is built, so Windows shells are not gated.
 
 ## Agent tools (groups 1 and 3)
 
