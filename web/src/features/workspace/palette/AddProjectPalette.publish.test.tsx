@@ -1,15 +1,18 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { createReposMock } from "../../../../mock/repos";
-import { api as client } from "../../../api/client";
+import { ApiFailure, api as client } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { pullsApi } from "../../../api/pulls";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { setReposApi, type RepoRow } from "../../repos";
 import { AddProjectPalette } from "./AddProjectPalette";
+
+// The publish path is built but not offered yet, so these tests run with the row offered.
+vi.mock("./newProjectCreation", async (importOriginal) => ({ ...(await importOriginal<typeof import("./newProjectCreation")>()), PUBLISH_OFFERED: true }));
 
 let mock: MockApi;
 
@@ -133,10 +136,56 @@ it("finishes the create and says to publish later when the new repository cannot
   await user.type(within(dialog).getByLabelText("Name"), "no-repo");
   await user.click(await within(dialog).findByRole("checkbox", { name: publishBox }));
   await user.click(within(dialog).getByRole("button", { name: "Create and publish…" }));
-  expect(await within(dialog).findByText("The project was created. Publish it later from Repositories.")).toBeVisible();
+  expect(await within(dialog).findByText(
+    "The project was created. Publish it later from Repositories. The project's repository was not listed yet.",
+  )).toBeVisible();
   expect(listed("no-repo")).toBeDefined();
   expect(useWorkspace.getState().projects.data?.some((project) => project.name === "no-repo")).toBe(true);
   expect(onClose).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "Done" }));
   expect(onClose).toHaveBeenCalled();
+});
+
+it("says why the repository read failed when the project was created but cannot be published", async () => {
+  const repos = createReposMock();
+  vi.spyOn(repos, "list").mockRejectedValue(new ApiFailure("repo_unavailable", "The repository list could not be read.", 503));
+  setReposApi(repos);
+  const onClose = vi.fn();
+  const { user, dialog } = await openNew(onClose);
+  await user.type(within(dialog).getByLabelText("Name"), "unread-repo");
+  await user.click(await within(dialog).findByRole("checkbox", { name: publishBox }));
+  await user.click(within(dialog).getByRole("button", { name: "Create and publish…" }));
+  expect(await within(dialog).findByText(
+    "The project was created. Publish it later from Repositories. The repository list could not be read.",
+  )).toBeVisible();
+  expect(listed("unread-repo")).toBeDefined();
+  expect(useWorkspace.getState().projects.data?.some((project) => project.name === "unread-repo")).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+  await user.click(within(dialog).getByRole("button", { name: "Done" }));
+  expect(onClose).toHaveBeenCalled();
+});
+
+it("does not leave the New project dialog through Change while the create is running", async () => {
+  mock.handle("PUT", "/api/preferences", { values: { add_project_base_directory: "/Users/dev/projects" } });
+  const project: Project = {
+    id: "p-held", name: "held-open", path: "/Users/dev/projects/held-open", trusted: true, is_git: true,
+    managed: true, scratch: false, created_at: "2026-01-01T00:00:00.000Z",
+  };
+  let release!: (project: Project) => void;
+  const created = new Promise<Project>((resolve) => { release = resolve; });
+  vi.spyOn(client, "createProject").mockReturnValue(created);
+  // Opened on the New project view, where a cancel from its Change link is the palette's own onClose.
+  const onClose = vi.fn();
+  const user = userEvent.setup();
+  render(<AddProjectPalette initialView="new" onClose={onClose} onSubdialog={() => {}} />);
+  const dialog = await screen.findByRole("dialog", { name: "New project" });
+  const change = await within(dialog).findByRole("link", { name: "Change" });
+  await user.type(within(dialog).getByLabelText("Name"), "held-open");
+  await user.click(within(dialog).getByRole("button", { name: "Create project" }));
+  await waitFor(() => expect(change).toHaveAttribute("aria-disabled", "true"));
+  await user.click(change);
+  expect(screen.getByRole("dialog", { name: "New project" })).toBeVisible();
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => { release(project); });
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
 });

@@ -10,7 +10,7 @@ import { Dialog } from "../../../ui/Dialog";
 import type { RepoRow } from "../../repos";
 import { api } from "../api";
 import { dropTrailingSlash, expandHome } from "./pathInput";
-import { primaryRepoOf, useGitHubSignedIn, writeNewProjectIcon } from "./newProjectCreation";
+import { PUBLISH_OFFERED, primaryRepoOf, useGitHubSignedIn, writeNewProjectIcon } from "./newProjectCreation";
 import "../addProject.css";
 
 const FIELD_ID = "add-project-new-field";
@@ -27,8 +27,8 @@ function iconLabel(icon: ProjectIconOverride): string {
  * The New project dialog. The icon and the private-publish choice belong to this dialog only, not to Clone. A chosen icon is
  * staged here and written after the project exists; a checked publish opens the existing Publish dialog on its repository step
  * and never publishes by itself. When a write after the create fails, the project is already real: it is added exactly as a
- * created project is, and this dialog stays to say what failed (and for the Publish repo read, to say where to publish later)
- * until Done leaves the flow.
+ * created project is, and this dialog stays to say what failed (and for the Publish repo read, to say where to publish later
+ * and why it could not open) until Done leaves the flow.
  */
 export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone, onPublish }: {
   base: string | null;
@@ -104,10 +104,14 @@ export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone
         setBusy(false);
         onPublish(shown, repo);
         return;
-      } catch {
+      } catch (failure) {
         if (!mounted.current) return;
         onAdd(shown);
-        setCreated({ project: shown, message: "The project was created. Publish it later from Repositories.", alert: false });
+        setCreated({
+          project: shown,
+          message: `The project was created. Publish it later from Repositories. ${toFailure(failure).message}`,
+          alert: false,
+        });
         running.current = false;
         setBusy(false);
         return;
@@ -182,7 +186,20 @@ export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone
               {base ? (
                 <span className="add-project-note">
                   Created in <span className="mono">{base}</span>, your base directory.{" "}
-                  <a className="add-project-link" href={routeHref({ name: "settings", section: "general" })} onClick={onCancel}>Change</a>
+                  <a
+                    className="add-project-link"
+                    href={routeHref({ name: "settings", section: "general" })}
+                    aria-disabled={busy || undefined}
+                    onClick={(event) => {
+                      if (busy) {
+                        event.preventDefault();
+                        return;
+                      }
+                      onCancel();
+                    }}
+                  >
+                    Change
+                  </a>
                 </span>
               ) : null}
               <div className="add-project-row">
@@ -195,7 +212,7 @@ export function NewProjectDialog({ base, home, onCancel, onAdd, onFinish, onDone
                   </Button>
                 </span>
               </div>
-              {signedIn ? (
+              {PUBLISH_OFFERED && signedIn ? (
                 <label className="check add-project-publish">
                   <input type="checkbox" checked={publish} disabled={busy} onChange={(event) => setPublish(event.target.checked)} />
                   Publish to GitHub as a private repository

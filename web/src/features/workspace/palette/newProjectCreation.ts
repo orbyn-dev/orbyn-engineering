@@ -6,6 +6,12 @@ import { useAsync } from "../../../lib/useAsync";
 import { reposApi, type RepoRow } from "../../repos";
 import { api, pullsApi, queryProjectScopes } from "../api";
 
+/**
+ * Whether the New project dialog offers private publishing. It is offered only once the service's publish_repo can complete
+ * (today it answers 422 unsupported), so the row is absent until then; flip it when publishing is built.
+ */
+export const PUBLISH_OFFERED = false;
+
 /** The GitHub forge as the pull requests page reads it: signed in is what shows the publish choice, and nothing here reads a credential. */
 export function useGitHubSignedIn(): boolean {
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
