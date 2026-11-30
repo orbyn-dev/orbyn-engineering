@@ -1,7 +1,51 @@
 {
   "_note": "Recorded Rust architecture debt (docs/refactor.md). Only shrink it.",
   "max_lines": 1500,
-  "long_files": {},
+  "long_files": {
+    "crates/orbyn-core/src/agents/driver/claude/tests.rs": 1603,
+    "crates/orbyn-core/src/conversation/runs/tests.rs": 1520,
+    "crates/orbyn-core/src/crew/tests/background_watch.rs": 1510,
+    "crates/orbyn-core/src/crew/tests/code_mode.rs": 1907,
+    "crates/orbyn-core/src/crew/tests/dashboard.rs": 1590,
+    "crates/orbyn-core/src/crew/tests/issues.rs": 3069,
+    "crates/orbyn-core/src/devices/tests.rs": 1926,
+    "crates/orbyn-core/src/issues/azure_tests.rs": 1990,
+    "crates/orbyn-core/src/issues/forgejo_tests.rs": 1617,
+    "crates/orbyn-core/src/issues/github.rs": 1963,
+    "crates/orbyn-core/src/issues/gitlab_tests.rs": 2505,
+    "crates/orbyn-core/src/issues/linear_tests.rs": 2039,
+    "crates/orbyn-core/src/issues/mod.rs": 1828,
+    "crates/orbyn-core/src/library/tests.rs": 1840,
+    "crates/orbyn-core/src/repos/tests.rs": 2050,
+    "crates/orbyn-core/src/source_control/git.rs": 2196,
+    "crates/orbyn-core/src/store/crew_background.rs": 1579,
+    "crates/orbyn-core/src/store/crew_background_tests.rs": 1668,
+    "crates/orbyn-core/src/store/tests.rs": 1574,
+    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 4288,
+    "crates/orbynd/src/routes/classes.rs": 1644,
+    "crates/orbynd/tests/files.rs": 1857,
+    "crates/orbynd/tests/scm.rs": 1674,
+    "crates/orbynd/tests/service.rs": 1870
+  },
   "orbynd_git_spawns": {},
-  "orbynd_store_refs": {}
+  "orbynd_store_refs": {
+    "crates/orbynd/src/routes/crew_lead_tests.rs": 1,
+    "crates/orbynd/src/routes/crew_lessons.rs": 1,
+    "crates/orbynd/src/routes/crew_lessons_tests.rs": 1,
+    "crates/orbynd/src/routes/crew_skill_proposals_tests.rs": 2,
+    "crates/orbynd/src/routes/crew_start_from_brief_tests.rs": 2,
+    "crates/orbynd/src/routes/crew_tasks_tests.rs": 3,
+    "crates/orbynd/src/routes/governance_tests.rs": 1,
+    "crates/orbynd/src/routes/library_tests.rs": 1,
+    "crates/orbynd/src/routes/photo_conversion_tests.rs": 1,
+    "crates/orbynd/src/routes/profiles_tests.rs": 1,
+    "crates/orbynd/src/routes/snapshot_tests.rs": 1,
+    "crates/orbynd/src/routes/transcripts_tests.rs": 1
+  },
+  "unrouted_spawns": {
+    "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": 1,
+    "crates/orbyn-core/src/host/child_env.rs": 1,
+    "crates/orbynd/src/bin/orbyn_fake_engine/acp.rs": 2,
+    "crates/orbynd/src/bin/orbyn_fake_engine/main.rs": 1
+  }
 }

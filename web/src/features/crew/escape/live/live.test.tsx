@@ -105,31 +105,6 @@ describe("the escape log on the real routes", () => {
   });
 });
 
-describe("the escape table when the shared 460 px rule stacks it", () => {
-  // The layout those rules draw is measured in a browser, where the container query resolves:
-  // e2e/crew-escape-table.spec.ts holds the header row, the stacked labels and the wide cells at 460 and 461 px.
-  it("keeps every stacked cell's column heading in the cell itself", async () => {
-    render(<LiveEscapes view="log" />);
-    await screen.findByText("When found");
-    const table = document.querySelector<HTMLElement>(".cx-esc-table");
-    expect(table).not.toBeNull();
-    const headings = [...table!.querySelectorAll(":scope > .cx-h")].map((cell) => cell.textContent);
-    expect(headings).toEqual(["When found", "What escaped", "State", "Gap", "Counts against"]);
-    // Each cell the heading names repeats its words in a label the stacked layout shows and the wide one hides.
-    const labels = [...table!.querySelectorAll(".cx-esc-narrow")].map((label) => label.textContent ?? "");
-    expect(labels).toEqual([
-      "Gap: Test gap",
-      "Counts against: claude · web/auth",
-      "Gap: Tooling gap",
-      "Counts against: codex · web/auth",
-      "Gap: Not set",
-      "Counts against: claude · web/auth",
-    ]);
-    // The wide table's own cells stay for the wide layout, and are what the stacked breakpoint hides.
-    expect(table!.querySelectorAll(".cx-esc-wide")).toHaveLength(9);
-  });
-});
-
 /** Six escapes, as the design's sample page holds: enough for the panel's four-card limit to show. */
 const sixRows = () =>
   Array.from({ length: 6 }, (_, index) =>

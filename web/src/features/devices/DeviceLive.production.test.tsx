@@ -35,6 +35,8 @@ function install(options: {
       calls.push(action);
       return options.act ? options.act(action) : answer();
     },
+    tools: async () => ({ tools: [] }),
+    installAgentDevice: async () => ({ state: "done" as const }),
   };
   setDevicesApi(api);
   return { api, calls };

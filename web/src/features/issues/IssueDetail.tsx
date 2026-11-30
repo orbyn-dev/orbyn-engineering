@@ -12,7 +12,7 @@ import { Button } from "../../ui/controls";
 import { ApiFailure } from "../../api/client";
 import { Markdown } from "../content";
 import { issuesApi, useApiVersion, useEditOffered } from "./api";
-import { capText, closedWords, isIssueKey, isTracker, linkedChecksWord, pullWord, stateWord, trackerName } from "./model";
+import { activityEventWords, capText, closedWords, isIssueKey, isTracker, linkedChecksWord, pullWord, stateWord, trackerName } from "./model";
 import type { IssueDetail as Detail, LinkedPullRequest } from "./contract";
 import { CommentBox } from "./IssueComment";
 import { PickerEditor, useDescriptionEditor, type EditProps, type IssueWriter } from "./IssueEdit";
@@ -139,12 +139,28 @@ function EditableEntry({ issue, edit }: { issue: Detail; edit: EditProps }) {
   );
 }
 
+/** The issue's own state changes, oldest first, as one quiet row each: a dot, the sentence, then the time on the right. */
+function Activity({ events }: { events: Detail["activity"] }) {
+  if (!events || events.length === 0) return null;
+  return (
+    <ul className="iss-activity" aria-label="Activity">
+      {events.map((event, at) => (
+        <li key={`${at}:${event.kind}:${event.at}`} className="iss-activity-row">
+          <span className="iss-activity-words">{activityEventWords(event)}</span>
+          <span className="iss-activity-age">{relativeTime(event.at).toLowerCase()}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** `page` is the issue as a page: it adds the description pencil (Planned until the service offers editing) and the linked pull requests after the description; the panel tab does not. */
 export function Body({ issue, page = false, edit }: { issue: Detail; page?: boolean; edit?: EditProps }) {
   return (
     <div className="iss-main">
       {page && edit ? <EditableEntry issue={issue} edit={edit} /> : <Entry issue={issue} />}
       {page ? <LinkedPullRequests pulls={issue.linked_pull_requests} /> : null}
+      <Activity events={issue.activity} />
       {issue.comments.map((comment) => (
         <article key={comment.id} className="iss-entry">
           <header>{comment.author ? <Person login={comment.author.login} /> : <span className="iss-quiet">Unknown author</span>}<span className="iss-quiet">{relativeTime(comment.created_at).toLowerCase()}</span></header>

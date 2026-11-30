@@ -9,6 +9,7 @@
  * the connect route. No shape has a field for a token on the way out. Titles, bodies, labels and names are the tracker's text and
  * are untrusted: render them as text only.
  */
+import type { IssueActivity } from "../../generated/IssueActivity";
 import type { PullChecks } from "../../generated/PullChecks";
 
 export const TRACKER_KINDS = ["github", "gitlab", "azure_devops", "forgejo", "linear"] as const;
@@ -120,6 +121,11 @@ export interface IssueDetail extends IssueSummary {
   body: string;
   /** The first 50, oldest first; never more in the beta. */
   comments: IssueComment[];
+  /**
+   * The issue's own state changes as its tracker's timeline reports them, oldest first (docs/issues.md). Absent when the
+   * tracker reports no timeline or the read did not answer: unknown, never "nothing happened".
+   */
+  activity?: IssueActivity[];
   /** What the tracker reports of its own accord; `[]` for a tracker that does not report them. */
   linked_pull_requests: LinkedPullRequest[];
   /** The ids of the threads that link this issue. */

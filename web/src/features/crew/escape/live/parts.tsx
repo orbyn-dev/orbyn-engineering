@@ -88,7 +88,14 @@ function Row({ row, onOpen }: { row: EscapeRow; onOpen(id: string): void }) {
   );
 }
 
-/** The log's table of escapes, newest found first. A row's name opens the escape's own page. */
+/**
+ * The log's table of escapes, newest found first. A row's name opens the escape's own page.
+ *
+ * Its columns are this table's own words — When found, What escaped, State, Gap, Counts against — not the backtest
+ * report's (Lane, Escapes it would have caught, Findings raised, Findings that matched an escape). Below the shared
+ * 460 px rule the header row is hidden, so Gap and Counts against repeat their column's words in a .cx-esc-narrow
+ * label: the date, the escape's name and its state chip already say themselves, as the backtest's lane cell does.
+ */
 export function EscapeTable({ rows, onOpen }: { rows: readonly EscapeRow[]; onOpen(id: string): void }) {
   return (
     <div className="cx-aptb cx-esc-table" style={{ gridTemplateColumns: COLUMNS }}>
