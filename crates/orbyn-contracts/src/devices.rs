@@ -112,6 +112,9 @@ wire_enum! {
 pub enum DeviceActionType {
     Screenshot,
     Frame,
+    Tap,
+    Swipe,
+    TypeText,
     Rotate,
     Button,
     PowerOff,
@@ -142,11 +145,22 @@ pub enum HingePreset {
 
 wire! {
 /// The typed body of `POST /api/devices/{id}/actions`. The body never carries a
-/// device id; unknown fields are refused. `hinge.angle` is an integer 1 to 179.
+/// device id; unknown fields are refused. `hinge.angle` is an integer 1 to 179;
+/// pointer coordinates are finite fractions of the screen in 0 to 1, and
+/// `type_text.text` is 1 to 200 characters of the safe typing set.
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeviceActionInput {
     Screenshot {},
     Frame {},
+    Tap { x: f64, y: f64 },
+    Swipe {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        duration_ms: i32,
+    },
+    TypeText { text: String },
     Rotate { value: DeviceOrientation },
     Button { value: DeviceButton },
     PowerOff {},
@@ -162,6 +176,9 @@ impl DeviceActionInput {
         match self {
             Self::Screenshot { .. } => DeviceActionType::Screenshot,
             Self::Frame { .. } => DeviceActionType::Frame,
+            Self::Tap { .. } => DeviceActionType::Tap,
+            Self::Swipe { .. } => DeviceActionType::Swipe,
+            Self::TypeText { .. } => DeviceActionType::TypeText,
             Self::Rotate { .. } => DeviceActionType::Rotate,
             Self::Button { .. } => DeviceActionType::Button,
             Self::PowerOff { .. } => DeviceActionType::PowerOff,
@@ -175,10 +192,43 @@ impl DeviceActionInput {
     /// The values the schema itself refuses before any process starts.
     pub fn is_valid(&self) -> bool {
         match self {
+            Self::Tap { x, y } => fraction(*x) && fraction(*y),
+            Self::Swipe {
+                x1,
+                y1,
+                x2,
+                y2,
+                duration_ms,
+            } => {
+                fraction(*x1)
+                    && fraction(*y1)
+                    && fraction(*x2)
+                    && fraction(*y2)
+                    && (50..=2000).contains(duration_ms)
+            }
+            Self::TypeText { text } => {
+                let length = text.chars().count();
+                (1..=200).contains(&length) && text.chars().all(typing_character)
+            }
             Self::Hinge { angle } => (1..=179).contains(angle),
             _ => true,
         }
     }
+}
+
+/// A pointer coordinate is a finite fraction of a screen dimension.
+fn fraction(value: f64) -> bool {
+    value.is_finite() && (0.0..=1.0).contains(&value)
+}
+
+/// The characters `adb shell input text` can carry without becoming shell syntax
+/// when `adb` joins the argv into one device-shell string.
+fn typing_character(character: char) -> bool {
+    character.is_ascii_alphanumeric()
+        || matches!(
+            character,
+            ' ' | '.' | ',' | '_' | '-' | '@' | ':' | '/' | '+' | '=' | '\n'
+        )
 }
 
 impl DeviceActionType {
@@ -186,6 +236,9 @@ impl DeviceActionType {
         match self {
             Self::Screenshot => "screenshot",
             Self::Frame => "frame",
+            Self::Tap => "tap",
+            Self::Swipe => "swipe",
+            Self::TypeText => "type_text",
             Self::Rotate => "rotate",
             Self::Button => "button",
             Self::PowerOff => "power_off",
@@ -296,6 +349,16 @@ mod tests {
         for body in [
             json!({ "type": "screenshot" }),
             json!({ "type": "frame" }),
+            json!({ "type": "tap", "x": 0.5, "y": 0.25 }),
+            json!({
+                "type": "swipe",
+                "x1": 0.1,
+                "y1": 0.2,
+                "x2": 0.8,
+                "y2": 0.9,
+                "duration_ms": 300
+            }),
+            json!({ "type": "type_text", "text": "hello world\n" }),
             json!({ "type": "rotate", "value": "landscape_left" }),
             json!({ "type": "button", "value": "recents" }),
             json!({ "type": "power_off" }),
@@ -306,19 +369,25 @@ mod tests {
         ] {
             serde_json::from_value::<DeviceActionInput>(body).unwrap();
         }
+        assert!(serde_json::from_value::<DeviceActionInput>(json!({ "type": "scroll" })).is_err());
         assert!(serde_json::from_value::<DeviceActionInput>(json!({ "type": "tap" })).is_err());
-        assert!(
-            serde_json::from_value::<DeviceActionInput>(
-                json!({ "type": "screenshot", "extra": true })
-            )
-            .is_err()
-        );
-        assert!(
-            serde_json::from_value::<DeviceActionInput>(
-                json!({ "type": "hinge", "angle": 90, "extra": true })
-            )
-            .is_err()
-        );
+        for body in [
+            json!({ "type": "screenshot", "extra": true }),
+            json!({ "type": "tap", "x": 0.5, "y": 0.5, "extra": true }),
+            json!({
+                "type": "swipe",
+                "x1": 0.1,
+                "y1": 0.2,
+                "x2": 0.8,
+                "y2": 0.9,
+                "duration_ms": 300,
+                "extra": true
+            }),
+            json!({ "type": "type_text", "text": "hello", "extra": true }),
+            json!({ "type": "hinge", "angle": 90, "extra": true }),
+        ] {
+            assert!(serde_json::from_value::<DeviceActionInput>(body).is_err());
+        }
     }
 
     #[test]
@@ -354,6 +423,17 @@ mod tests {
             json!({ "type": "frame" })
         );
         assert_eq!(
+            serde_json::to_value(DeviceActionInput::Tap { x: 0.5, y: 0.25 }).unwrap(),
+            json!({ "type": "tap", "x": 0.5, "y": 0.25 })
+        );
+        assert_eq!(
+            serde_json::to_value(DeviceActionInput::TypeText {
+                text: "hello world\n".into()
+            })
+            .unwrap(),
+            json!({ "type": "type_text", "text": "hello world\n" })
+        );
+        assert_eq!(
             serde_json::to_value(DeviceActionInput::Hinge { angle: 90 }).unwrap(),
             json!({ "type": "hinge", "angle": 90 })
         );
@@ -377,6 +457,103 @@ mod tests {
             let input: DeviceActionInput =
                 serde_json::from_value(json!({ "type": "hinge", "angle": angle })).unwrap();
             assert!(!input.is_valid(), "{angle}");
+        }
+    }
+
+    #[test]
+    fn pointer_fractions_and_durations_belong_to_the_schema() {
+        for (x, y) in [(0.0, 0.0), (0.5, 0.25), (1.0, 1.0)] {
+            let input = DeviceActionInput::Tap { x, y };
+            assert!(input.is_valid(), "{x}, {y}");
+        }
+        for (x, y) in [
+            (-0.01, 0.5),
+            (1.01, 0.5),
+            (0.5, -0.01),
+            (0.5, 1.01),
+            (f64::NAN, 0.5),
+            (0.5, f64::INFINITY),
+        ] {
+            assert!(!DeviceActionInput::Tap { x, y }.is_valid(), "{x}, {y}");
+        }
+
+        for duration_ms in [50, 300, 2000] {
+            assert!(
+                DeviceActionInput::Swipe {
+                    x1: 0.0,
+                    y1: 0.0,
+                    x2: 1.0,
+                    y2: 1.0,
+                    duration_ms,
+                }
+                .is_valid(),
+                "{duration_ms}"
+            );
+        }
+        for duration_ms in [-1, 0, 49, 2001] {
+            assert!(
+                !DeviceActionInput::Swipe {
+                    x1: 0.0,
+                    y1: 0.0,
+                    x2: 1.0,
+                    y2: 1.0,
+                    duration_ms,
+                }
+                .is_valid(),
+                "{duration_ms}"
+            );
+        }
+        assert!(
+            !DeviceActionInput::Swipe {
+                x1: 0.0,
+                y1: 0.0,
+                x2: f64::NAN,
+                y2: 1.0,
+                duration_ms: 300,
+            }
+            .is_valid()
+        );
+    }
+
+    #[test]
+    fn typed_text_is_one_to_two_hundred_safe_characters() {
+        for text in [
+            "a".to_owned(),
+            "hello world".to_owned(),
+            "abcXYZ019 .,_-@:/+=".to_owned(),
+            "hello\nworld\n".to_owned(),
+            "\n".to_owned(),
+            "a".repeat(200),
+        ] {
+            assert!(
+                DeviceActionInput::TypeText { text: text.clone() }.is_valid(),
+                "{text:?}"
+            );
+        }
+        for text in [
+            String::new(),
+            "a".repeat(201),
+            "semi;colon".to_owned(),
+            "pipe|".to_owned(),
+            "amp&".to_owned(),
+            "dollar$".to_owned(),
+            "back`tick".to_owned(),
+            "single'quote".to_owned(),
+            "double\"quote".to_owned(),
+            "back\\slash".to_owned(),
+            "paren(thesis)".to_owned(),
+            "angle<less".to_owned(),
+            "greater>than".to_owned(),
+            "star*".to_owned(),
+            "percent%".to_owned(),
+            "tab\there".to_owned(),
+            "carriage\rreturn".to_owned(),
+            "non-ascii é".to_owned(),
+        ] {
+            assert!(
+                !DeviceActionInput::TypeText { text: text.clone() }.is_valid(),
+                "{text:?}"
+            );
         }
     }
 

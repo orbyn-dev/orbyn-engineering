@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use orbyn_contracts::{
     Device, DeviceActionInput, DeviceActionOutput, DeviceActionType, DeviceButton, DeviceDetail,
-    DeviceList, DevicePlatform, DeviceState, PlatformStatus,
+    DeviceList, DeviceOrientation, DevicePlatform, DeviceState, PlatformStatus,
 };
 use tokio::process::Command;
 
@@ -309,6 +309,9 @@ impl Devices {
             (
                 DevicePlatform::Ios,
                 DeviceActionInput::Rotate { .. }
+                    | DeviceActionInput::Tap { .. }
+                    | DeviceActionInput::Swipe { .. }
+                    | DeviceActionInput::TypeText { .. }
                     | DeviceActionInput::Button {
                         value: DeviceButton::Back | DeviceButton::Recents
                     }
@@ -358,13 +361,35 @@ impl Devices {
             });
         }
 
-        let commands = tools::action_commands(device.platform, input, tool_id, None)
+        // A pointer action reads the screen size once, before its input command; the
+        // read and the input share the one action timeout. Type text needs no size.
+        let mut deadline = None;
+        let screen = if matches!(
+            input,
+            DeviceActionInput::Tap { .. } | DeviceActionInput::Swipe { .. }
+        ) {
+            let action_deadline = Instant::now() + self.timeouts.action;
+            let (width, height) = self
+                .read_screen_size(&tool, tool_id, self.timeouts.action, exit)
+                .await?;
+            deadline = Some(action_deadline);
+            Some(Screen::new(width, height, device.orientation))
+        } else {
+            None
+        };
+        let commands = tools::action_commands(device.platform, input, tool_id, None, screen)
             .ok_or_else(action_unsupported)?;
+        let timeout = deadline.map_or(self.timeouts.action, |deadline| {
+            deadline.saturating_duration_since(Instant::now())
+        });
+        if timeout.is_zero() {
+            return Err(tool_timeout());
+        }
         self.execute(
             &tool,
             device.platform,
             &commands.argv,
-            self.timeouts.action,
+            timeout,
             STDOUT_CAP,
             exit,
         )
@@ -410,6 +435,27 @@ impl Devices {
         Err(device_not_found())
     }
 
+    /// The device's current display size from `wm size`, under the action timeout.
+    /// A failed or unparsable read is `tool_failed`; a hang is `tool_timeout`.
+    async fn read_screen_size(
+        &self,
+        tool: &Tool,
+        tool_id: &str,
+        timeout: Duration,
+        exit: &mut Option<i32>,
+    ) -> Result<(u32, u32)> {
+        let argv = tools::screen_size_command(tool_id);
+        let output = self
+            .run_tool(tool, &argv, timeout, STDOUT_CAP)
+            .await
+            .map_err(|error| action_error(error, DevicePlatform::Android))?;
+        *exit = output.status.code();
+        if !output.status.success() {
+            return Err(tool_failed());
+        }
+        parse::wm_size(&String::from_utf8_lossy(&output.stdout)).ok_or_else(tool_failed)
+    }
+
     async fn capture_screenshot(
         &self,
         tool: &Tool,
@@ -419,7 +465,7 @@ impl Devices {
         exit: &mut Option<i32>,
     ) -> Result<Vec<u8>> {
         if device.platform == DevicePlatform::Android {
-            let commands = tools::action_commands(device.platform, action, tool_id, None)
+            let commands = tools::action_commands(device.platform, action, tool_id, None, None)
                 .ok_or_else(action_unsupported)?;
             let bytes = self
                 .execute(
@@ -459,7 +505,7 @@ impl Devices {
             std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
                 .map_err(|_| tool_failed())?;
         }
-        let commands = tools::action_commands(device.platform, action, tool_id, Some(&path))
+        let commands = tools::action_commands(device.platform, action, tool_id, Some(&path), None)
             .ok_or_else(action_unsupported)?;
         self.execute(
             tool,
@@ -928,6 +974,42 @@ fn unavailable_error(platforms: &[PlatformStatus], platform: DevicePlatform) -> 
     }
 }
 
+/// The screen a pointer action targets, in pixels. `wm size` reports the natural
+/// portrait size, so a landscape device swaps the two dimensions.
+#[derive(Clone, Copy, Debug)]
+struct Screen {
+    width: u32,
+    height: u32,
+}
+
+impl Screen {
+    fn new(width: u32, height: u32, orientation: Option<DeviceOrientation>) -> Self {
+        if matches!(
+            orientation,
+            Some(DeviceOrientation::LandscapeLeft | DeviceOrientation::LandscapeRight)
+        ) {
+            Self {
+                width: height,
+                height: width,
+            }
+        } else {
+            Self { width, height }
+        }
+    }
+
+    /// A point from two fractions, rounded to the nearest pixel and clamped to the
+    /// screen. The largest pixel coordinate is `dimension - 1`.
+    fn point(self, x: f64, y: f64) -> (u32, u32) {
+        (pixel(x, self.width), pixel(y, self.height))
+    }
+}
+
+fn pixel(fraction: f64, dimension: u32) -> u32 {
+    let maximum = dimension.saturating_sub(1);
+    let value = (fraction * f64::from(maximum)).round();
+    value.clamp(0.0, f64::from(maximum)) as u32
+}
+
 fn actions_for(device: &Device) -> Vec<DeviceActionType> {
     if device.state != DeviceState::Booted {
         return Vec::new();
@@ -937,6 +1019,9 @@ fn actions_for(device: &Device) -> Vec<DeviceActionType> {
             let mut actions = vec![
                 DeviceActionType::Screenshot,
                 DeviceActionType::Frame,
+                DeviceActionType::Tap,
+                DeviceActionType::Swipe,
+                DeviceActionType::TypeText,
                 DeviceActionType::Rotate,
                 DeviceActionType::Button,
                 DeviceActionType::PowerOff,

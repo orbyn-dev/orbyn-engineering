@@ -49,7 +49,7 @@ export interface DeviceList {
   platforms: PlatformStatus[];
 }
 
-export type ActionType = "screenshot" | "frame" | "rotate" | "button" | "power_off" | "fold" | "unfold" | "hinge" | "hinge_preset";
+export type ActionType = "screenshot" | "frame" | "tap" | "swipe" | "type_text" | "rotate" | "button" | "power_off" | "fold" | "unfold" | "hinge" | "hinge_preset";
 export type ButtonName = "home" | "back" | "recents";
 export type HingePreset = "closed" | "half_open" | "open";
 
@@ -57,6 +57,9 @@ export type HingePreset = "closed" | "half_open" | "open";
 export type DeviceAction =
   | { type: "screenshot" }
   | { type: "frame" }
+  | { type: "tap"; x: number; y: number }
+  | { type: "swipe"; x1: number; y1: number; x2: number; y2: number; duration_ms: number }
+  | { type: "type_text"; text: string }
   | { type: "rotate"; value: Orientation }
   | { type: "button"; value: ButtonName }
   | { type: "power_off" }

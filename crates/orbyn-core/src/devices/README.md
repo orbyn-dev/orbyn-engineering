@@ -9,8 +9,8 @@ are `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions
 | --- | --- |
 | `mod` | `Devices`: list, detail, action validation, the busy set, timeouts and fixed errors |
 | `agent_device` | Tool inspection and the one optional install: the pinned tarball, SHA-512 check, safe unpack and Node check |
-| `parse` | The tools' text and JSON: `adb devices`, AVDs, device-state names, `SurfaceOrientation`, simctl JSON and AVD `config.ini` |
-| `tools` | The fixed argv table; no client text becomes a program, subcommand or flag |
+| `tools` | The fixed argv table, including pixel-scaled tap/swipe and the per-run typing argv; no client text becomes a program, subcommand or flag |
+>>>>>>> origin/main
 
 The list is rebuilt from the tools on every read. A missing tool is a platform
 status (`tool_missing`), never an error for the other platform; a failing or
@@ -27,12 +27,16 @@ of both platforms and is not an agent tool.
 
 ## Verified and not
 
-Verified with fake tools (unit tests in `tests.rs`): every parser, the argv for
-every action, platform isolation, list failure and timeout, foldable detection
-true/false/failure, orientation and posture reads, read-back after an action, a
-`frame` with one list read and no read-back, every refusal, the 1 MiB/16 MiB caps,
-iOS screenshot directory cleanup and symlink refusal, process-group timeout, one
-writer and the log-line builder. The 4 KiB body bound is route-tested in
+Verified with fake tools (unit tests in `tests.rs`): every parser (including the
+`wm size` override and physical lines), the argv for every action (including pixel
+math in portrait and landscape, the `Override size:` preference, the text split on
+spaces and newlines and every refused typing character class), platform isolation,
+list failure and timeout, foldable detection true/false/failure, orientation and
+posture reads, read-back after an action, a `frame` with one list read and no
+read-back, every refusal (iOS tap, swipe and type text included), the 1 MiB/16 MiB
+caps, iOS screenshot directory cleanup and symlink refusal, process-group timeout,
+one writer, and the log-line builder, which has no field for typed text or
+coordinates. The 4 KiB body and Person-class checks are route-tested in
 `crates/orbynd/tests/devices.rs`.
 
 `agent_device` is verified with a local tarball listener and an injected Node check:
@@ -42,8 +46,11 @@ a time. No real registry download, npm script or installed CLI is tested.
 
 Not verified: any real `adb`, emulator console or `xcrun simctl` call, on any
 platform; the `frame` capture was not run on a real adb or simulator either. Every
-command is marked `UNVERIFIED` in `tools` and listed in the contract. The hinge preset angles (0, 130, 180) and the 1..179 bound are unverified,
-and whether Android names 130 `half_opened` stays open; the service reports the
-tool's posture name and never derives one from the angle.
+command is marked `UNVERIFIED` in `tools` and listed in the contract. The hinge
+preset angles (0, 130, 180) and the 1..179 bound are unverified, and whether
+Android names 130 `half_opened` stays open; the service reports the tool's posture
+name and never derives one from the angle. The `wm size` output shapes and the
+`input tap`, `input swipe` and `input text` commands were not run against a real
+adb (this Mac has none).
 
 The crate's [group table](../../README.md#groups) lists every group.

@@ -142,6 +142,16 @@ async fn device_reads_are_local_and_every_action_is_person_class() {
     let actions = [
         json!({ "type": "screenshot" }),
         json!({ "type": "frame" }),
+        json!({ "type": "tap", "x": 0.5, "y": 0.25 }),
+        json!({
+            "type": "swipe",
+            "x1": 0.1,
+            "y1": 0.2,
+            "x2": 0.8,
+            "y2": 0.9,
+            "duration_ms": 300
+        }),
+        json!({ "type": "type_text", "text": "hello world\n" }),
         json!({ "type": "rotate", "value": "portrait" }),
         json!({ "type": "button", "value": "home" }),
         json!({ "type": "power_off" }),
@@ -174,6 +184,24 @@ async fn device_reads_are_local_and_every_action_is_person_class() {
     assert_eq!(detail["name"], "Pixel_8");
     assert_eq!(detail["actions"][0], "screenshot");
     assert_eq!(detail["actions"][1], "frame");
+    assert!(
+        detail["actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("tap"))
+    );
+    assert!(
+        detail["actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("swipe"))
+    );
+    assert!(
+        detail["actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("type_text"))
+    );
     assert!(detail.get("device").is_none(), "{detail}");
 }
 
@@ -228,7 +256,9 @@ async fn device_errors_have_the_fixed_copy() {
     assert_eq!(answer["code"], "invalid_action");
     assert_eq!(answer["message"], "That action is not valid.");
 
-    let (status, answer) = service.send(action_path(), json!({ "type": "tap" })).await;
+    let (status, answer) = service
+        .send(action_path(), json!({ "type": "scroll" }))
+        .await;
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["code"], "invalid_action");
     assert_eq!(answer["message"], "That action is not valid.");
@@ -238,6 +268,26 @@ async fn device_errors_have_the_fixed_copy() {
         .await;
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["code"], "invalid_action");
+
+    for body in [
+        json!({ "type": "tap", "x": 0.5, "y": 0.5, "extra": true }),
+        json!({
+            "type": "swipe",
+            "x1": 0.1,
+            "y1": 0.2,
+            "x2": 0.8,
+            "y2": 0.9,
+            "duration_ms": 300,
+            "extra": true
+        }),
+        json!({ "type": "type_text", "text": "hello", "extra": true }),
+        json!({ "type": "tap", "x": 1.5, "y": 0.5 }),
+        json!({ "type": "type_text", "text": "semi;colon" }),
+    ] {
+        let (status, answer) = service.send(action_path(), body).await;
+        assert_eq!(status, 400, "{answer}");
+        assert_eq!(answer["code"], "invalid_action");
+    }
 
     let long = format!(
         "{{\"type\":\"screenshot\",\"pad\":\"{}\"}}",
@@ -334,6 +384,67 @@ async fn a_screenshot_answers_a_png_and_the_log_keeps_no_body_or_image() {
     for secret in [PNG_CANARY, "ORBYN_BODY_CANARY", image.as_str()] {
         assert!(!log.contains(secret), "{secret} leaked into the log");
     }
+}
+
+#[tokio::test]
+async fn pointer_and_typing_actions_run_and_the_log_keeps_no_text_or_coordinates() {
+    let dir = TempDir::new();
+    let mut service = service(&dir);
+
+    let (status, answer) = service
+        .send(action_path(), json!({ "type": "tap", "x": 0.5, "y": 0.25 }))
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["ok"], true);
+    assert!(answer.get("image").is_none(), "{answer}");
+    assert!(calls(&dir).contains("\"tap\""), "{}", calls(&dir));
+
+    let (status, answer) = service
+        .send(
+            action_path(),
+            json!({
+                "type": "swipe",
+                "x1": 0.1,
+                "y1": 0.2,
+                "x2": 0.8,
+                "y2": 0.9,
+                "duration_ms": 300
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(calls(&dir).contains("\"swipe\""), "{}", calls(&dir));
+
+    // The typed text reaches the fake only as a device-shell input run; it must never
+    // reach the service log.
+    let canary = "ORBYN_TYPED_CANARY hello";
+    let (status, answer) = service
+        .send(
+            action_path(),
+            json!({ "type": "type_text", "text": canary }),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["device"]["id"], "android:Pixel_8");
+    let calls = calls(&dir);
+    assert!(
+        calls.contains("ORBYN_TYPED_CANARY%shello"),
+        "the typed text did not become an input text run: {calls}"
+    );
+
+    service.kill();
+    let mut log = String::new();
+    service
+        .child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut log)
+        .unwrap();
+    assert!(log.contains("type_text"), "{log}");
+    assert!(log.contains("android:Pixel_8"), "{log}");
+    assert!(log.contains("duration_ms"), "{log}");
+    assert!(!log.contains("ORBYN_TYPED_CANARY"), "{log}");
 }
 
 /// Waits for the shared fake's action marker, which it writes after logging its argv

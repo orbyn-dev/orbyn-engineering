@@ -435,7 +435,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   color: var(--tint);
   font-family: var(--font-mono);
   font-size: var(--text-micro);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
 }
 .engine-glyph {
@@ -1205,7 +1205,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 .project-image-pending { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .badge-image img { width: 100%; height: 100%; object-fit: contain; }
 
-.project-monogram { border-radius: 25%; background: color-mix(in srgb, currentColor 14%, transparent); font-size: var(--text-micro); user-select: none; }
+.project-monogram { border-radius: 25%; background: color-mix(in srgb, currentColor 14%, transparent); font-size: var(--text-micro); font-weight: 600; user-select: none; }
 .project-color-gray { --tint: var(--project-color-gray); }
 .project-color-red { --tint: var(--project-color-red); }
 .project-color-orange { --tint: var(--project-color-orange); }
