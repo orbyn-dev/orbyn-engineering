@@ -98,15 +98,16 @@ posture; the answer's `device.fold` is what the web shows.
 
 ## Person-class and 404
 
-Reads (`GET /api/devices`, `GET /api/devices/{id}`) are local only and not Person-class. **Every write is Person-class: all
-`POST /api/devices/{id}/actions` types**, including `screenshot` (it exposes the screen) and `power_off`. A service started with a
-desktop shell has a person key: a request without it is `403 person_required`. A shell-less service has no person key at all, so every
-write is `403 desktop_required`. Both refusals happen before the body is read and before any process starts.
+Reads (`GET /api/devices`, `GET /api/devices/{id}`, `GET /api/devices/tools`) are local only and not Person-class. **Every write is
+Person-class: all `POST /api/devices/{id}/actions` types**, including `screenshot` (it exposes the screen) and `power_off`, and the
+one `POST /api/devices/tools/agent-device/install`. A service started with a desktop shell has a person key: a request without it is
+`403 person_required`. A shell-less service has no person key at all, so every write is `403 desktop_required`. Both refusals happen
+before the body is read, before any process starts and before any download starts.
 
-The three routes are always on, like the preview and media routes; there is no feature flag. An older service without them answers
-`404`: `GET /api/devices` opens no Device panel, the "+" entry after Review and comments is drawn **disabled with a short reason**, and
-no error is shown. On `404 device_not_found` from a `{id}` route the web removes that device from its list and refreshes. An empty
-`devices` array with `available: false` platforms shows the platform message, not a hidden feature.
+These routes are always on, like the preview and media routes; there is no feature flag. An older service without the device routes
+answers `404`: `GET /api/devices` opens no Device panel, the "+" entry after Review and comments is drawn **disabled with a short
+reason**, and no error is shown. On `404 device_not_found` from a `{id}` route the web removes that device from its list and
+refreshes. An empty `devices` array with `available: false` platforms shows the platform message, not a hidden feature.
 
 ## Security
 
@@ -123,6 +124,52 @@ no error is shown. On `404 device_not_found` from a `{id}` route the web removes
 | One writer | One action per **tool id** at a time; a second is `409 device_busy`, even if the device's wire id changed between lists. |
 | Scope | Local devices only. No hub proxy, no shell-exec route, no SSH, no remote hosts. (T3's own docs call a shell-exec hub route a hazard; this contract has none.) |
 
+## Tool inspection and the agent-device install
+
+`GET /api/devices/tools` is a local read, like the device list. It answers
+`{tools: DeviceToolRow[]}` for the platform tools the device service already inspects (`adb`,
+`emulator`, `xcrun`) and the optional `agent-device` row. A platform row is `ready` when its
+program resolves on PATH and `missing` when it does not; the service does not run the program again
+to learn a version, so `version` is absent for those rows. The `agent-device` row is `missing` until
+the pinned version directory exists, `ready` when it exists and `node --version` succeeds, and
+`failed` with the plain note "agent-device needs Node.js." when the files are installed but Node is
+not. Its `version` is `0.21.44` once installed, and `required` is `false`: the platform tools gate
+Continue, agent-device does not. The `update` state exists in the contract for the version check,
+which is not built.
+
+`POST /api/devices/tools/agent-device/install` is the one install Orbyn runs. It is a `Person`
+route, so it needs this launch's person key; a service token alone (an agent's, for example) is
+refused with `403 person_required`, before anything is downloaded. The route takes an empty body
+and is only ever called by the person's explicit click in the setup hub, never from a setting, a
+startup step or a background check. Nothing runs automatically: no tool is installed or checked at
+startup, and `GET /api/devices/tools` only inspects.
+
+The install is pinned to `agent-device` `0.21.44` from
+`https://registry.npmjs.org/agent-device/-/agent-device-0.21.44.tgz`, with npm's published
+`sha512-yVRFB30s9XY5sabyygMZUN6sM/k7G6o/bO4PomwhqZKhNYp+7PHr0JHsSudNKY4ixR+mK/o+MAXid/Xw1xvXKQ==`.
+The tarball is downloaded over HTTPS (a local test listener is the only other base URL, and is not
+reachable from a release route), capped at 32 MiB, hashed with SHA-512, and compared with the pin in
+constant time **before** any extraction. Redirects are refused, so the download cannot be sent to
+another host; a hash mismatch writes nothing and answers one fixed install error. The pin proves
+the bytes are the ones npm published for that version, not that the package is safe: the person's
+click is the trust decision. The gzip archive
+is then unpacked into a fresh `.tmp-<random>` directory under
+`<data dir>/devices/agent-device/`; only regular files and directories under `package/` are
+accepted, with no absolute path, no `..`, no symlink, hardlink or device entry, at most 5000
+entries and at most 128 MiB unpacked. The temporary directory is removed on every failure, and a
+completed unpack is renamed atomically to `<data dir>/devices/agent-device/0.21.44/`. A second
+install of the same version is an idempotent success. One install runs at a time: a click while one
+runs answers `409 install_busy` with "Another agent-device install is already running." The answer
+is `DeviceToolInstallResult`: `{state: "done" | "failed", version?, error?}`.
+
+No package script runs. The service never invokes npm, never runs a `preinstall`/`postinstall` or
+any other lifecycle script, and never puts anything on the default PATH. The real
+`bin/agent-device.mjs` exists only under Orbyn's data folder; running it later is the person's or
+an agent's separate action, and it needs `node`. **Installing is not a sandbox**: the download and
+unpack checks make the archive safe to write, but they do not contain the CLI or anything it does
+later. The audit row `devices.agent_device.install` carries the pinned `version` and the `outcome`
+only.
+
 ## Errors and codes
 
 Body: `{code, message, ...}`. The web acts on `code` and shows `message`.
@@ -137,6 +184,7 @@ Body: `{code, message, ...}`. The web acts on `code` and shows `message`.
 | 409 | `tool_missing` | `adb`/`emulator` or `xcrun` not installed, or not the right toolchain (Android: platform-tools and emulator; iOS: Xcode) |
 | 409 | `device_not_booted` | Action needs a booted device (every action; a shutdown device lists none) |
 | 409 | `device_busy` | Another action is running on this device |
+| 409 | `install_busy` | Another agent-device install is already running |
 | 422 | `not_foldable` | `fold`, `unfold`, `hinge` or `hinge_preset` on a device with `foldable: false` |
 | 422 | `action_unsupported` | The platform/action combination is not implemented (iOS rotate, `button` `back`/`recents`) |
 | 502 | `tool_failed` | The tool exited non-zero or its result could not be read; `message` is fixed copy |
@@ -158,6 +206,7 @@ not an HTTP error: that platform answers `available: false` with code `tool_fail
 | `tool_missing` (iOS) | "Xcode was not found. Install Xcode, then try again." |
 | `device_not_booted` | "Start the device first." |
 | `device_busy` | "Another action is running on this device." |
+| `install_busy` | "Another agent-device install is already running." |
 | `not_foldable` | "This device does not fold." |
 | `action_unsupported` | "This device cannot do that." |
 | `tool_failed` | "The device tool could not do that. Try again." |
@@ -203,16 +252,17 @@ iOS `rotate` and `button` `back`/`recents` are `action_unsupported`; iOS is neve
 
 ## Planned service pieces
 
-The frames also draw tool inspection and install, a version check, an agent-access toggle, restarting a frozen or crashed device,
-the live screen and its input, and the agent that may be driving a device. This document does not define those routes, so
-`web/src/features/devices/planned.ts` declares them as clearly marked typed clients. `DevicesPlannedApi` holds status, tools, check,
-install, setAccess, restart and versions. Its phase-2 surface is additive at the end of the file: `DevicesLivePlannedApi` holds
-`stream` (PNG frames and the agent's cursor), `pointer` (tap, swipe and scroll in normalized screen coordinates), `typeText` (text,
-with `\n` for Return) and `agentState` (read, `take_over`, `hand_back`). **There is no production implementation**: every method
-answers `null` and sends nothing, so the UI draws the frame's Planned or unavailable state. The dev-only mock
-(`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. No service route exists for any of them, and
-Eng 4 has not built them. `frozen` and `crashed` are likewise target states of the frames; the service contract has `booted` and
-`shutdown` only.
+Tool inspection and the one agent-device install are defined above and built. The frames also draw a version check, an
+agent-access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may be driving a
+device. This document does not define those routes, so `web/src/features/devices/planned.ts` declares them as clearly marked typed
+clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface is additive
+at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap, swipe and
+scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
+`hand_back`). For the version check, agent access, restart and the live surface **there is no production implementation**: the
+planned client answers `null` and sends nothing, so the UI draws the frame's Planned or unavailable state. The dev-only mock
+(`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built but
+the web setup hub is not wired to them yet (part 2), so its tool rows and install still draw Planned. `frozen` and `crashed` are
+likewise target states of the frames; the service contract has `booted` and `shutdown` only.
 
 ## As built
 
@@ -311,18 +361,26 @@ Not verified: every route and field against a real service, `adb` and `simctl` b
 1 to 179 bound.
 
 **Service (built, not run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
-argv table and the one-writer set; `crates/orbynd/src/routes/devices.rs` owns the three routes. The contracts are `Device`,
-`PlatformStatus`, `DeviceList`, `DeviceDetail`, `DeviceActionType`, `DeviceActionInput` and `DeviceActionOutput` in
-`crates/orbyn-contracts/src/devices.rs`.
+argv table, the one-writer set, tool inspection and the agent-device install; `crates/orbynd/src/routes/devices.rs` owns `GET
+/api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`, `GET /api/devices/tools` and `POST
+/api/devices/tools/agent-device/install`. The contracts are `Device`, `PlatformStatus`, `DeviceList`, `DeviceDetail`,
+`DeviceActionType`, `DeviceActionInput`, `DeviceActionOutput`, `DeviceToolRow`, `DeviceToolList`, `DeviceToolState`,
+`DeviceToolInstallState` and `DeviceToolInstallResult` in `crates/orbyn-contracts/src/devices.rs`.
 
 - **Verified, with fake `adb`, `emulator` and `xcrun` programs:** every parser, the argv for every action and refusal (unknown
   type, extra field, angle 0/180/1000/-1, body over 4 KiB, unlisted ids answered `device_not_found`, injection-shaped ids
   starting no process), platform isolation when a tool is missing, a list failure or timeout, foldable detection true/false/failure, orientation and posture
   reads, state read-back after an action, one writer keyed on the tool id, the 1 MiB/16 MiB caps, iOS screenshot directory
   cleanup and symlink refusal, and a process-group kill on timeout.
+- **Verified, with a local tarball listener and an injected Node check:** the tool rows for both platform and agent-device
+  states, a good tarball unpacked under the versioned directory, a wrong SHA-512 refused before any write, `..`, symlink and
+  outside-`package/` entries refused, the download, entry-count and unpacked-size caps, temporary-directory cleanup, the
+  idempotent second install, one install at a time (`409 install_busy`), the Person refusals through the real service, and
+  the audit row's version and outcome.
 - **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, on any platform. The hinge presets (0/130/180), the
   1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The command table marks every
-  argv as unverified.
+  argv as unverified. The pinned tarball was not downloaded by the tests (they serve a local one with a test digest), and no
+  installed agent-device CLI was run.
 - **Always on, no feature flag**, like the neighbouring preview and media routes; a client that reaches an older service still
   gets the `404` for which the web draws the disabled entry.
 

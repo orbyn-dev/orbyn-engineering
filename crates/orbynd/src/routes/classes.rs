@@ -127,7 +127,9 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/lead/{thread_id}/close"),
     // Code Mode: stopping a live script run is the person's own stop button (docs/code-mode.md).
     ("POST", "/api/code-runs/{id}/cancel"),
-    // Devices: every action is a Person write (docs/devices.md).
+    // Devices: every action is a Person write, and only the person's click installs agent-device
+    // (docs/devices.md).
+    ("POST", "/api/devices/tools/agent-device/install"),
     ("POST", "/api/devices/{id}/actions"),
     // Engines, updates, workspace and the shell.
     ("POST", "/api/acp/registry/{id}"),
@@ -1379,6 +1381,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/threads/{id}/repos/{repo_id}",
         "the person removes a repository from a thread, which removes its worktree",
+    ),
+    (
+        "POST",
+        "/api/devices/tools/agent-device/install",
+        "the person's explicit click installs the optional agent-device beside Orbyn and never on PATH (docs/devices.md)",
     ),
     (
         "POST",

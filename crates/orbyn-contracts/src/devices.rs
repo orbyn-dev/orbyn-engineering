@@ -193,6 +193,71 @@ impl DeviceActionType {
     }
 }
 
+wire_enum! {
+/// What one tool row's inspection found. `update` is the version check's answer,
+/// which this contract does not run yet.
+pub enum DeviceToolState {
+    Ready,
+    Missing,
+    Update,
+    Failed,
+}
+}
+
+wire! {
+/// One row of `GET /api/devices/tools`: a platform tool the device service already
+/// inspects, or the optional `agent-device`. No field is a path or a command.
+#[serde(deny_unknown_fields)]
+pub struct DeviceToolRow {
+    /// A fixed id from the service, never used as a command or a selector.
+    pub id: String,
+    pub name: String,
+    /// Required tools are the platform's own; `agent-device` is optional.
+    pub required: bool,
+    pub state: DeviceToolState,
+    /// The pinned version, only when that tool is installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    /// A plain sentence for a failed row, never raw tool output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
+}
+}
+
+wire! {
+/// `GET /api/devices/tools`.
+#[serde(deny_unknown_fields)]
+pub struct DeviceToolList {
+    pub tools: Vec<DeviceToolRow>,
+}
+}
+
+wire_enum! {
+/// `POST /api/devices/tools/agent-device/install`'s outcome. A failed install is a
+/// normal answer: the files were refused or the download failed and nothing is installed.
+pub enum DeviceToolInstallState {
+    Done,
+    Failed,
+}
+}
+
+wire! {
+/// The answer to the one install Orbyn runs. `error` is fixed copy, never raw
+/// download or archive output; `version` is the pin that was attempted.
+#[serde(deny_unknown_fields)]
+pub struct DeviceToolInstallResult {
+    pub state: DeviceToolInstallState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+}
+
 wire! {
 /// `GET /api/devices/{id}`: the device's own fields, flat, plus the actions it
 /// supports right now. The web reads `detail.id` and `detail.actions`.

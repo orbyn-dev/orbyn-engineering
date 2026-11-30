@@ -2,11 +2,13 @@
 
 Local Android AVDs and iOS simulators, the actions each supports now, and one writer
 per tool id. The contract is [docs/devices.md](../../../../docs/devices.md); the routes
-are `GET /api/devices`, `GET /api/devices/{id}` and `POST /api/devices/{id}/actions`.
+are `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`,
+`GET /api/devices/tools` and `POST /api/devices/tools/agent-device/install`.
 
 | Module | Owns |
 | --- | --- |
 | `mod` | `Devices`: list, detail, action validation, the busy set, timeouts and fixed errors |
+| `agent_device` | Tool inspection and the one optional install: the pinned tarball, SHA-512 check, safe unpack and Node check |
 | `parse` | The tools' text and JSON: `adb devices`, AVDs, device-state names, `SurfaceOrientation`, simctl JSON and AVD `config.ini` |
 | `tools` | The fixed argv table; no client text becomes a program, subcommand or flag |
 
@@ -26,6 +28,11 @@ true/false/failure, orientation and posture reads, read-back after an action,
 every refusal, the 1 MiB/16 MiB caps, iOS screenshot directory cleanup and symlink
 refusal, process-group timeout, one writer and the log-line builder. The 4 KiB body
 bound is route-tested in `crates/orbynd/tests/devices.rs`.
+
+`agent_device` is verified with a local tarball listener and an injected Node check:
+the tool rows, a good tarball, a wrong digest, refused `..`/symlink/outside entries,
+the download, entry-count and unpacked caps, cleanup, idempotence and one install at
+a time. No real registry download, npm script or installed CLI is tested.
 
 Not verified: any real `adb`, emulator console or `xcrun simctl` call, on any
 platform. Every command is marked `UNVERIFIED` in `tools` and listed in the
