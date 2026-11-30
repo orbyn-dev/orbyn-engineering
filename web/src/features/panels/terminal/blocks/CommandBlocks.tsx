@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useCrewBrief } from "../../../crew";
 import { Button } from "../../../../ui/controls";
 import { useNow } from "../../../../lib/useNow";
 import { blocksApi, type BlockTerminal, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
@@ -35,6 +36,8 @@ type Load = { status: "loading" } | { status: "error" } | { status: "ready" };
 
 function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt, cleared }: CommandBlocksProps & { api: CommandBlocksApi }) {
   const terminal: BlockTerminal = useRefStable(threadId, terminalId);
+  // One crews read for this terminal's block list, however many blocks it draws.
+  const crew = useCrewBrief(threadId);
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [newest, setNewest] = useState<CommandBlock[]>([]);
   const [earlier, setEarlier] = useState<CommandBlock[]>([]);
@@ -172,6 +175,7 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
             write={write}
             onRunAgainInNewTab={onRunAgainInNewTab}
             interrupt={interrupt}
+            crew={crew}
           />
         ),
       )}

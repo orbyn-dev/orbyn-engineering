@@ -97,6 +97,7 @@ scrollback or another terminal's blocks.
 | Stop | The web, over the terminal socket | Writes Ctrl-C, as the drawer's Stop does today. |
 | Filter output | The web, per block | A bar under the block's header keeps the lines of the text the block already holds that contain the typed text (plain text, case-insensitive, never a pattern) and says how many of the block's lines remain, such as `1 of 7 lines`; the block's own line numbers are not shown. Show all and Esc clear it, and collapsing the block drops it. It calls no route; a running block filters only the text its live view holds. |
 | Find in output | The web, per block | A bar under the block's header marks every match in the held output, with the current one filled, and shows a count, Previous and Next. Enter goes to the next match and Shift+Enter to the previous; with no match the bar says `No matches` and keeps the field's text. It binds no global shortcut. It calls no route; a running block sees only the text its live view holds. |
+| Ask Crew to fix / Start a crew with this brief | The web, with `POST /api/crew/tasks` | One quiet text button in the foot of a finished block with a non-zero exit, beside Send to agent. It is absent while the block runs, for exit 0 and for a full-screen program, and hidden while Crew Preview is off. The label is `Ask Crew to fix` once a crew in the crews read (`GET /api/crew/flow/crews`) belongs to the block's project, and `Start a crew with this brief` while it has no crew; while that read is loading or has failed the label is `Ask Crew to fix`. The drawer reads the crews once on mount, not per block. The button opens a Start a crew dialog prefilled from the command and exit code (a failing test name the block carries replaces the command in the goal), with an evidence chip that names the block and can be removed; the dialog also sends the goal, the brief and an optional profile. **The web sends only `{ kind: "terminal_block", thread, terminal, block }`, never output:** the service reads the kept block, redacts it again and cuts it. A success toast links to the new task on the Taskboard. |
 
 The service cannot tell a rerun from typing, which is the point: the line is the person's to run.
 
@@ -108,8 +109,9 @@ running full-screen block is drawn as one line and the blocks resume when the pr
 that tab's input with no newline; the block's own tab is untouched. A refused open says `Couldn't do that.` and the service's own
 words once, opens and writes nothing and leaves the person on the tab they were on.
 
-Not in this version (listed in the [parity row](parity.md)): Ask Crew to fix and Start a crew with this brief (`block-ask-crew`,
-`block-start-crew`), because no route takes a brief for a crew task yet. Clear all blocks is a Person write the tab menu calls
+Ask Crew to fix and Start a crew with this brief (`block-ask-crew`, `block-start-crew`) are built (see the table above).
+
+Not in this version (listed in the [parity row](parity.md)): Clear all blocks is a Person write the tab menu calls
 (`DELETE /api/threads/{id}/terminals/{terminal}/blocks`, above): it drops that terminal's finished blocks and their kept output,
 never the terminal, its scrollback or another terminal's blocks, and a running block stays. The web entry, its confirmation and its
 after state are `block-clear-menu`, `block-clear-confirm` and `block-clear-empty` (built; see [Web side](#web-side)).
@@ -149,7 +151,9 @@ production client for the two reads: every path segment and cursor encoded, the 
 `cursor_expired`, and a `404` list as an empty list; and `clearTerminalBlocks`, the Person clear through the app's `request`),
 `readOutput.ts` (every output page, started again from the top once after `410`), `blockText.ts` (cleaning, caps, durations, the
 case-insensitive plain-text line filter and match finder), `CommandBlocks.tsx` and `BlockCard.tsx` (the drawer's blocks, the filter and
-find bars of `block-filter` and `block-find`, and their header controls), `CommandBlocksPreview.tsx` (the dev-only screen). Filter and
+find bars of `block-filter` and `block-find`, and their header controls), `CommandBlocksPreview.tsx` (the dev-only screen). The crew brief action is
+`web/src/features/crew/brief/` (`StartCrewDialog.tsx`, its words and failure mapping in `model.ts`, and `useCrewBrief.ts`, the
+one crews read the drawer makes), wired through `CommandBlocks.tsx` and `BlockCard.tsx`. Filter and
 Find run in the web over the text `readBlockOutput` already returned: they call no route, draw matches as text nodes and `<mark>`
 elements, and the preview mock exercises both. The drawer's tab menu offers Clear all blocks… only where `canSendPersonKey()` is
 true, and asks in `ClearBlocksDialog.tsx` before it sends one `clearTerminalBlocks` for each terminal of the tab (a split tab holds
