@@ -358,7 +358,9 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   scan 2, git 4, changes 4 — the two tests above included — file-read 3, foreign-actions 4). That run adds the turn totals
   and the 200-file cap above, and the Changes list's Open in editor opening another repository's file tab with its
   `files/content?repo_id=` read, so that item leaves the unrun list. Still not run against a live service: per-repository
-  push and pull requests, which wait on a per-repository pull request field in the service.
+  push and pull requests. Neither waits on a service field: `GitAction.repo_id` on the write and `?repo_id=` on the thread
+  pull request routes carry a repository, and `thread_pull_requests` has been keyed by one since migration 70; what the run
+  lacked was a real forge to raise a pull request against.
 
 ### As built: web UI (repo threads)
 
