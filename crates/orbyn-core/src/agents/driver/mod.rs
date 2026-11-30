@@ -731,19 +731,40 @@ impl ProbeDir {
     /// A private folder at `path`, for a process that holds a run's token before the run
     /// exists. `path` is under Orbyn's runs folder, never a shared temporary one: the
     /// worker profile denies the data folder, and a start-up sweep removes what is left.
+    /// A folder the caller already made there (it holds the token file) is taken over
+    /// and set to owner-only; a symlink or a file at `path` is refused.
     pub(crate) fn create(path: PathBuf) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        let builder = {
-            use std::os::unix::fs::DirBuilderExt;
-            let mut builder = builder;
-            builder.mode(0o700);
-            builder
-        };
-        builder.create(&path)?;
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+                }
+            }
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "the private folder's path is taken by something that is not a folder",
+                )
+                .into());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let builder = std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                let builder = {
+                    use std::os::unix::fs::DirBuilderExt;
+                    let mut builder = builder;
+                    builder.mode(0o700);
+                    builder
+                };
+                builder.create(&path)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
         Ok(Self(path))
     }
 
@@ -837,6 +858,57 @@ pub(crate) fn diff_activity(diff: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_dir_is_created_private_and_removed_on_drop() {
+        let root = crate::testing::TempDir::new();
+        let path = root.path().join("runs").join("warm-1");
+        let dir = ProbeDir::create(path.clone()).unwrap();
+        assert!(path.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        drop(dir);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_probe_dir_takes_over_a_folder_that_already_holds_the_token() {
+        let root = crate::testing::TempDir::new();
+        let path = root.path().join("warm-2");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("agent-device-token"), "t").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let dir = ProbeDir::create(path.clone()).unwrap();
+        assert!(path.join("agent-device-token").is_file(), "the token stays");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        drop(dir);
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_dir_refuses_a_symlink_at_its_path() {
+        let root = crate::testing::TempDir::new();
+        let target = root.path().join("elsewhere");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = root.path().join("warm-3");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(ProbeDir::create(link).is_err());
+        assert!(target.is_dir(), "the link's target is left alone");
+    }
 
     #[test]
     fn slash_commands_are_recognized_only_when_exact() {
