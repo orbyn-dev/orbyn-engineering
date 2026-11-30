@@ -598,10 +598,12 @@ async fn the_shim_sends_a_device_name_with_a_space_a_quote_and_a_backslash_as_on
     let bin = fake_cli(dir.path());
     let marker = dir.path().join("marker");
     let args_file = dir.path().join("args");
-    let name = r#"Pixel 8 "Pro" \ $(touch /tmp/never)"#;
+    // The payload would create this file if the value were ever run as a command.
+    let never = dir.path().join("never-created");
+    let name = format!(r#"Pixel 8 "Pro" \ $(touch {})"#, never.display());
 
     let output = run_shim_for(
-        name,
+        &name,
         &shim,
         &bin,
         &fake.url,
@@ -616,7 +618,48 @@ async fn the_shim_sends_a_device_name_with_a_space_a_quote_and_a_backslash_as_on
     let calls = fake.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0].body.as_ref().unwrap()["device"], json!(name));
-    assert!(!std::path::Path::new("/tmp/never").exists());
+    assert!(!never.exists(), "the device value ran as a command");
+    let _ = service
+        .post(&format!("/api/runs/{run}/cancel"))
+        .send()
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_shim_counts_its_wait_before_the_first_request() {
+    let dir = TempDir::new();
+    let launch_file = dir.path().join("launches.jsonl");
+    let service = Service::start(&dir.path().join("data"), options(&launch_file));
+    let (thread, run) = hanging_run(&service, &dir).await;
+    let (token_path, token) = token_file(&dir, &run).await;
+    let shim = shim_file(&dir, &run).await;
+    // An allowed answer is ready at once, but the wait is already spent.
+    let fake = FakeDeviceService::start(token.clone(), vec!["once"], "").await;
+    let bin = fake_cli(dir.path());
+    let marker = dir.path().join("marker");
+    let args_file = dir.path().join("args");
+    let mut search = vec![bin.clone()];
+    search.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let output = tokio::process::Command::new("sh")
+        .arg(&shim)
+        .args(["--device", FAKE_DEVICE, "snapshot"])
+        .env_clear()
+        .env("PATH", std::env::join_paths(search).unwrap())
+        .env("ORBYN_SERVICE_URL", &fake.url)
+        .env("ORBYN_THREAD_ID", &thread)
+        .env("ORBYN_TEST_MARKER", &marker)
+        .env("ORBYN_TEST_ARGS", &args_file)
+        .env("ORBYN_AGENT_TOKEN_FILE", &token_path)
+        .env("ORBYN_AGENT_WAIT_SECS", "0")
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(fake.calls().is_empty(), "a request was made after the wait was spent");
+    assert!(!marker.exists(), "the real CLI ran after the deadline");
     let _ = service
         .post(&format!("/api/runs/{run}/cancel"))
         .send()
