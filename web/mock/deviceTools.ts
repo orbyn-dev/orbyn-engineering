@@ -5,6 +5,7 @@
  */
 import { ApiFailure } from "../src/api/client.ts";
 import type { DeviceToolInstallResult } from "../src/generated/DeviceToolInstallResult.ts";
+import type { DeviceToolList } from "../src/generated/DeviceToolList.ts";
 import type { DeviceToolRow } from "../src/generated/DeviceToolRow.ts";
 import type { DeviceToolState } from "../src/generated/DeviceToolState.ts";
 
@@ -43,7 +44,7 @@ export interface DeviceToolsMock {
   /** Holds the next install until the returned function runs, so a test can see the one busy state. */
   holdInstall(): () => void;
   /** The `GET /api/devices/tools` body, copied. */
-  list(): { tools: DeviceToolRow[] };
+  list(): DeviceToolList;
   /** The install result after the next hold, for the feature client. */
   install(): Promise<DeviceToolInstallResult>;
   /** The install result immediately, for the sync service mock. */
@@ -107,7 +108,7 @@ export function createDeviceToolsMock(): DeviceToolsMock {
     },
     list() {
       reads += 1;
-      return { tools: rows.map((row) => ({ ...row })) };
+      return { tools: rows.map((row) => ({ ...row })), checked_at: "2026-11-08T14:02:00Z" };
     },
     async install() {
       installs += 1;

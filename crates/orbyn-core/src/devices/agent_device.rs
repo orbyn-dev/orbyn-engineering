@@ -48,9 +48,10 @@ pub struct InstallOutcome {
 }
 
 impl Devices {
-    /// The setup hub's tool rows: each platform tool this build already inspects,
-    /// then the optional `agent-device`. Resolving a platform tool is the same read
-    /// the list and `tools_available` do; nothing is run to learn its version yet.
+    /// The setup hub's tool rows: each platform tool this build inspects with the
+    /// version it reports, then the optional `agent-device`. Resolving a platform
+    /// tool is the same read the list and `tools_available` do; a tool that
+    /// resolves is asked its version once, and an unreadable version stays absent.
     pub async fn tools(&self) -> DeviceToolList {
         let mut tools = Vec::new();
         for (id, source) in [
@@ -58,16 +59,21 @@ impl Devices {
             ("emulator", &self.tools.emulator),
             ("xcrun", &self.tools.xcrun),
         ] {
+            let tool = source.get();
+            let version = match &tool {
+                Some(tool) => self.installed_version(id, tool).await,
+                None => None,
+            };
             tools.push(DeviceToolRow {
                 id: id.to_owned(),
                 name: id.to_owned(),
                 required: true,
-                state: if source.get().is_some() {
+                state: if tool.is_some() {
                     DeviceToolState::Ready
                 } else {
                     DeviceToolState::Missing
                 },
-                version: None,
+                version,
                 note: None,
             });
         }
@@ -92,7 +98,10 @@ impl Devices {
             version: installed.then(|| VERSION.to_owned()),
             note,
         });
-        DeviceToolList { tools }
+        DeviceToolList {
+            tools,
+            checked_at: crate::util::now(),
+        }
     }
 
     /// Installs the pinned tarball under `<data_dir>/devices/agent-device/<version>`.

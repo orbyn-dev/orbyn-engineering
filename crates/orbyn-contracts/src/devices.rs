@@ -255,8 +255,8 @@ impl DeviceActionType {
 }
 
 wire_enum! {
-/// What one tool row's inspection found. `update` is the version check's answer,
-/// which this contract does not run yet.
+/// What one tool row's inspection found. `update` needs a tested-version pin, which
+/// this contract does not have.
 pub enum DeviceToolState {
     Ready,
     Missing,
@@ -276,7 +276,8 @@ pub struct DeviceToolRow {
     /// Required tools are the platform's own; `agent-device` is optional.
     pub required: bool,
     pub state: DeviceToolState,
-    /// The pinned version, only when that tool is installed.
+    /// The version the tool reports, or the pinned `agent-device` version; absent
+    /// when a platform tool is missing or its version could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version: Option<String>,
@@ -292,6 +293,8 @@ wire! {
 #[serde(deny_unknown_fields)]
 pub struct DeviceToolList {
     pub tools: Vec<DeviceToolRow>,
+    /// When the service read the tool rows, as an RFC 3339 UTC timestamp.
+    pub checked_at: String,
 }
 }
 

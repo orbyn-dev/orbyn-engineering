@@ -15,7 +15,8 @@ id: string, name: string,
  */
 required: boolean, state: DeviceToolState, 
 /**
- * The pinned version, only when that tool is installed.
+ * The version the tool reports, or the pinned `agent-device` version; absent
+ * when a platform tool is missing or its version could not be read.
  */
 version?: string, 
 /**

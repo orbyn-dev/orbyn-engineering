@@ -35,7 +35,7 @@ function install(options: {
       calls.push(action);
       return options.act ? options.act(action) : answer();
     },
-    tools: async () => ({ tools: [] }),
+    tools: async () => ({ tools: [], checked_at: "2026-11-08T10:00:00Z" }),
     installAgentDevice: async () => ({ state: "done" as const }),
   };
   setDevicesApi(api);

@@ -27,10 +27,14 @@ const PNG_CANARY: &str = "ORBYN_SCREEN_CANARY";
 const FAKE: &str = include_str!("fixtures/devices-fake-tool.js");
 
 fn fake(dir: &Path) -> PathBuf {
+    fake_tools(dir, &["adb", "emulator", "xcrun"])
+}
+
+fn fake_tools(dir: &Path, tools: &[&str]) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("devices-fake-tool.cjs"), FAKE).unwrap();
-    for tool in ["adb", "emulator", "xcrun"] {
+    for tool in tools.iter().copied() {
         // This script sits in the fake dir's `bin`, so it finds the fake dir as its parent,
         // and the service's argv follows the two arguments the shared program always takes.
         std::fs::write(
@@ -60,6 +64,57 @@ fn fake(dir: &Path) -> PathBuf {
         }
     }
     bin
+}
+
+/// A service whose PATH can find only the fake tools and node, so a tool left out is
+/// genuinely missing rather than found on this machine. The few programs the service
+/// and the fake launchers still call by name come along on Unix.
+fn service_without_tool(dir: &TempDir, missing: &str) -> Service {
+    let tools: Vec<&str> = ["adb", "emulator", "xcrun"]
+        .into_iter()
+        .filter(|tool| *tool != missing)
+        .collect();
+    let bin = fake_tools(dir.path(), &tools);
+    link_into(&bin, "git");
+    link_into(&bin, "dirname");
+    let path = std::env::join_paths([bin, node_folder()]).unwrap();
+    Service::start(
+        &dir.path().join("data"),
+        Options {
+            args: vec!["--parent-stdin".into()],
+            env: vec![
+                ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
+                ("ORBYN_LOG".into(), "info".into()),
+                ("PATH".into(), path.to_string_lossy().into_owned()),
+            ],
+        },
+    )
+}
+
+/// The folder the test process found `node` in, so the fake launchers can run with
+/// only the fake bin and this folder on PATH.
+fn node_folder() -> PathBuf {
+    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|folder| folder.join(&name))
+        .find(|candidate| candidate.is_file())
+        .and_then(|node| node.parent().map(Path::to_path_buf))
+        .expect("node is installed for the device tests")
+}
+
+/// Links the machine's own `program` into `folder`, the way the restricted PATH keeps
+/// `git` (the service opens its library folder) and `dirname` (the fake launchers use
+/// it) reachable. Windows finds node by folder and needs neither link.
+fn link_into(folder: &Path, program: &str) {
+    #[cfg(unix)]
+    if let Some(found) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(program))
+        .find(|candidate| candidate.is_file())
+    {
+        let _ = std::os::unix::fs::symlink(found, folder.join(program));
+    }
+    #[cfg(not(unix))]
+    let _ = (folder, program);
 }
 
 fn options(bin: &Path, with_person_key: bool) -> Options {
@@ -562,12 +617,16 @@ async fn tool_inspection_is_local_and_the_install_needs_the_person() {
         .map(|tool| tool["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, ["adb", "emulator", "xcrun", "agent-device"]);
-    for id in ["adb", "emulator", "xcrun"] {
+    for (id, version, state) in [
+        ("adb", "35.0.2-12147458", "ready"),
+        ("emulator", "35.1.4.0", "ready"),
+        ("xcrun", "66", "ready"),
+    ] {
         let row = tool(&tools, id);
         assert_eq!(row["name"], id);
         assert_eq!(row["required"], true);
-        assert_eq!(row["state"], "ready");
-        assert!(row.get("version").is_none(), "{row}");
+        assert_eq!(row["state"], state);
+        assert_eq!(row["version"], version, "{row}");
     }
     let agent = tool(&tools, "agent-device");
     assert_eq!(agent["name"], "agent-device");
@@ -602,6 +661,34 @@ async fn tool_inspection_is_local_and_the_install_needs_the_person() {
             .join("data/devices/agent-device/0.21.44")
             .exists(),
         "a refused install wrote the version directory"
+    );
+}
+
+#[tokio::test]
+async fn tool_versions_are_local_and_a_missing_tool_is_missing() {
+    let dir = TempDir::new();
+    let service = service_without_tool(&dir, "xcrun");
+
+    let tools = service.json(TOOLS).await;
+    assert_eq!(tool(&tools, "adb")["version"], "35.0.2-12147458");
+    assert_eq!(tool(&tools, "emulator")["version"], "35.1.4.0");
+    let xcrun = tool(&tools, "xcrun");
+    assert_eq!(xcrun["state"], "missing", "{xcrun}");
+    assert!(xcrun.get("version").is_none(), "{xcrun}");
+}
+
+#[tokio::test]
+async fn tool_inspection_reports_when_it_checked() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    let tools = service.json(TOOLS).await;
+    let checked_at = tools["checked_at"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{tools} has no checked_at"));
+    assert!(
+        checked_at.contains('T') && checked_at.ends_with('Z'),
+        "{checked_at}"
     );
 }
 
