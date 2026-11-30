@@ -222,7 +222,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     setTypingFailure("");
     try {
       const answer = await devicesLivePlannedApi().pointer(device.id, input);
-      if (answer === null) setTypingFailure("Touch, swipe and scroll are Planned. The service has no live screen yet.");
+      if (answer === null) setTypingFailure("This device can’t take touch, swipe or scroll yet.");
       else void readAgent();
     } catch (error) {
       setTypingFailure(error instanceof ApiFailure ? `Couldn’t use the screen. ${plain(error.message, 200)}` : "Couldn’t use the screen.");
@@ -252,7 +252,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     setTypingFailure("");
     try {
       const answer = await devicesLivePlannedApi().typeText(device.id, text);
-      if (answer === null) setTypingFailure("Typing on a device is Planned. The service has no such action yet.");
+      if (answer === null) setTypingFailure("This device can’t take typed text yet.");
       else setTyped("");
     } catch (error) {
       setTypingFailure(error instanceof ApiFailure ? `Couldn’t type on ${plain(device.name, 40)}. ${plain(error.message, 200)}` : "Couldn’t type on the device.");

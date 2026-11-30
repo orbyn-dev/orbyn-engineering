@@ -13,24 +13,39 @@ use std::path::Path;
 
 use orbyn_contracts::{DeviceActionInput, DeviceButton, DevicePlatform, HingePreset};
 
+use super::Screen;
+
 /// The argv for one action.
 pub(super) struct Commands {
     pub(super) argv: Vec<Vec<String>>,
 }
 
 /// The only way an action becomes argv. `tool_id` is the stored adb serial or
-/// simulator UDID, and `screenshot_file` is the service's own temporary path,
-/// used by `xcrun simctl io`; neither is ever client text.
+/// simulator UDID, `screenshot_file` is the service's own temporary path used by
+/// `xcrun simctl io`, and `screen` is the current pixel size of a pointer action;
+/// none is ever client text.
 pub(super) fn action_commands(
     platform: DevicePlatform,
     action: &DeviceActionInput,
     tool_id: &str,
     screenshot_file: Option<&Path>,
+    screen: Option<Screen>,
 ) -> Option<Commands> {
     match platform {
-        DevicePlatform::Android => android_commands(action, tool_id),
+        DevicePlatform::Android => android_commands(action, tool_id, screen),
         DevicePlatform::Ios => ios_commands(action, tool_id, screenshot_file),
     }
+}
+
+/// `adb -s <serial> shell wm size`, read once before a pointer action.
+pub(super) fn screen_size_command(serial: &str) -> Vec<String> {
+    adb(serial, &["shell", "wm", "size"])
+}
+
+fn adb(serial: &str, rest: &[&str]) -> Vec<String> {
+    let mut argv = vec!["-s".to_owned(), serial.to_owned()];
+    argv.extend(rest.iter().map(|part| (*part).to_owned()));
+    argv
 }
 
 // UNVERIFIED: `emulator -list-avds`.
@@ -46,17 +61,48 @@ pub(super) fn action_commands(
 // UNVERIFIED: `adb -s <serial> exec-out screencap -p`.
 // UNVERIFIED: `adb -s <serial> shell settings put system ...`.
 // UNVERIFIED: `adb -s <serial> shell input keyevent ...`.
+// UNVERIFIED: `adb -s <serial> shell input tap <x> <y>`.
+// UNVERIFIED: `adb -s <serial> shell input swipe <x1> <y1> <x2> <y2> <duration>`.
+// UNVERIFIED: `adb -s <serial> shell input text <run>`.
+// UNVERIFIED: `adb -s <serial> shell wm size`.
 // UNVERIFIED: `adb -s <serial> emu kill`.
-fn android_commands(action: &DeviceActionInput, serial: &str) -> Option<Commands> {
-    let adb = |rest: &[&str]| {
-        let mut argv = vec!["-s".to_owned(), serial.to_owned()];
-        argv.extend(rest.iter().map(|part| (*part).to_owned()));
-        argv
-    };
+fn android_commands(
+    action: &DeviceActionInput,
+    serial: &str,
+    screen: Option<Screen>,
+) -> Option<Commands> {
     let argv = match action {
         DeviceActionInput::Screenshot { .. } | DeviceActionInput::Frame { .. } => {
-            vec![adb(&["exec-out", "screencap", "-p"])]
+            vec![adb(serial, &["exec-out", "screencap", "-p"])]
         }
+        DeviceActionInput::Tap { x, y } => {
+            let (x, y) = screen?.point(*x, *y);
+            let (x, y) = (x.to_string(), y.to_string());
+            vec![adb(serial, &["shell", "input", "tap", &x, &y])]
+        }
+        DeviceActionInput::Swipe {
+            x1,
+            y1,
+            x2,
+            y2,
+            duration_ms,
+        } => {
+            let screen = screen?;
+            let (x1, y1) = screen.point(*x1, *y1);
+            let (x2, y2) = screen.point(*x2, *y2);
+            let (x1, y1, x2, y2) = (
+                x1.to_string(),
+                y1.to_string(),
+                x2.to_string(),
+                y2.to_string(),
+            );
+            let duration_ms = duration_ms.to_string();
+            vec![adb(
+                serial,
+                &["shell", "input", "swipe", &x1, &y1, &x2, &y2, &duration_ms],
+            )]
+        }
+        DeviceActionInput::TypeText { text } => typing_commands(text, serial),
         DeviceActionInput::Rotate { value } => {
             // User rotation is locked first, then set; the client owns cycling.
             let rotation = match value {
@@ -66,22 +112,28 @@ fn android_commands(action: &DeviceActionInput, serial: &str) -> Option<Commands
                 orbyn_contracts::DeviceOrientation::LandscapeRight => "3",
             };
             vec![
-                adb(&[
-                    "shell",
-                    "settings",
-                    "put",
-                    "system",
-                    "accelerometer_rotation",
-                    "0",
-                ]),
-                adb(&[
-                    "shell",
-                    "settings",
-                    "put",
-                    "system",
-                    "user_rotation",
-                    rotation,
-                ]),
+                adb(
+                    serial,
+                    &[
+                        "shell",
+                        "settings",
+                        "put",
+                        "system",
+                        "accelerometer_rotation",
+                        "0",
+                    ],
+                ),
+                adb(
+                    serial,
+                    &[
+                        "shell",
+                        "settings",
+                        "put",
+                        "system",
+                        "user_rotation",
+                        rotation,
+                    ],
+                ),
             ]
         }
         DeviceActionInput::Button { value } => {
@@ -90,22 +142,47 @@ fn android_commands(action: &DeviceActionInput, serial: &str) -> Option<Commands
                 DeviceButton::Back => "KEYCODE_BACK",
                 DeviceButton::Recents => "KEYCODE_APP_SWITCH",
             };
-            vec![adb(&["shell", "input", "keyevent", key])]
+            vec![adb(serial, &["shell", "input", "keyevent", key])]
         }
-        DeviceActionInput::PowerOff { .. } => vec![adb(&["emu", "kill"])],
-        DeviceActionInput::Fold { .. } => vec![adb(&["emu", "fold"])],
-        DeviceActionInput::Unfold { .. } => vec![adb(&["emu", "unfold"])],
+        DeviceActionInput::PowerOff { .. } => vec![adb(serial, &["emu", "kill"])],
+        DeviceActionInput::Fold { .. } => vec![adb(serial, &["emu", "fold"])],
+        DeviceActionInput::Unfold { .. } => vec![adb(serial, &["emu", "unfold"])],
         DeviceActionInput::Hinge { angle } => {
             let angle = angle.to_string();
-            vec![adb(&["emu", "sensor", "set", "hinge-angle0", &angle])]
+            vec![adb(
+                serial,
+                &["emu", "sensor", "set", "hinge-angle0", &angle],
+            )]
         }
         DeviceActionInput::HingePreset { preset } => match preset {
-            HingePreset::Closed => vec![adb(&["emu", "fold"])],
-            HingePreset::HalfOpen => vec![adb(&["emu", "sensor", "set", "hinge-angle0", "130"])],
-            HingePreset::Open => vec![adb(&["emu", "unfold"])],
+            HingePreset::Closed => vec![adb(serial, &["emu", "fold"])],
+            HingePreset::HalfOpen => vec![adb(
+                serial,
+                &["emu", "sensor", "set", "hinge-angle0", "130"],
+            )],
+            HingePreset::Open => vec![adb(serial, &["emu", "unfold"])],
         },
     };
     Some(Commands { argv })
+}
+
+/// One `input text` for each non-empty run and one Enter for each newline, in
+/// order. A space becomes `%s`, which is how `input text` receives one.
+fn typing_commands(text: &str, serial: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    for (index, run) in text.split('\n').enumerate() {
+        if index > 0 {
+            commands.push(adb(
+                serial,
+                &["shell", "input", "keyevent", "KEYCODE_ENTER"],
+            ));
+        }
+        if !run.is_empty() {
+            let run = run.replace(' ', "%s");
+            commands.push(adb(serial, &["shell", "input", "text", &run]));
+        }
+    }
+    commands
 }
 
 // UNVERIFIED: `xcrun simctl list devices --json`.
@@ -140,8 +217,12 @@ fn ios_commands(
         DeviceActionInput::PowerOff { .. } => Some(Commands {
             argv: vec![simctl(&["shutdown", udid])],
         }),
-        // Rotate, fold and hinge are Android-only; iOS is never foldable.
-        DeviceActionInput::Rotate { .. }
+        // Pointer, typing, rotate, fold and hinge are Android-only; simctl has no
+        // touch or text input and iOS is never foldable.
+        DeviceActionInput::Tap { .. }
+        | DeviceActionInput::Swipe { .. }
+        | DeviceActionInput::TypeText { .. }
+        | DeviceActionInput::Rotate { .. }
         | DeviceActionInput::Fold { .. }
         | DeviceActionInput::Unfold { .. }
         | DeviceActionInput::Hinge { .. }
