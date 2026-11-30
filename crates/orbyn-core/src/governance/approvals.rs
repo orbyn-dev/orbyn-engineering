@@ -625,9 +625,9 @@ mod tests {
     use orbyn_contracts::{CreatePolicyRule, RunState};
 
     struct Fixture {
-        _dir: TempDir,
         store: Arc<Store>,
         scope: RunScope,
+        _dir: TempDir,
     }
 
     fn fixture() -> Fixture {

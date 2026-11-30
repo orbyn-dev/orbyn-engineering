@@ -96,11 +96,11 @@ impl EngineDriver for Fake {
 }
 
 struct Fixture {
-    _dir: TempDir,
     core: Core,
     upstream: PathBuf,
     thread: String,
     fake: Arc<Fake>,
+    _dir: TempDir,
 }
 
 async fn fixture(update: &'static str) -> Fixture {
