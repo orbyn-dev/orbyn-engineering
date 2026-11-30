@@ -149,6 +149,15 @@
     color: ButtonFace;
     border-color: ButtonText;
   }
+  /* An inactive window's muted foreground outranks those two states (0,3,0 against 0,2,0), which
+     leaves ButtonText on Highlight, and ButtonText on ButtonText when pressed: the state's own
+     system pair is restated for that window, as the close button's is below. */
+  [data-window-control="hover"] .window-controls[data-inactive] .window-control-maximize {
+    color: HighlightText;
+  }
+  [data-window-control="press"] .window-controls[data-inactive] .window-control-maximize {
+    color: ButtonFace;
+  }
   .window-control:disabled {
     color: GrayText;
     border-color: GrayText;

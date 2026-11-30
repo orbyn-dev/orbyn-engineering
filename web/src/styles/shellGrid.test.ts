@@ -9,6 +9,19 @@ const rules = walk(join(process.cwd(), "src"))
   .filter((file) => file.endsWith(".css"))
   .flatMap((file) => [...stripped(readFileSync(file, "utf8")).matchAll(/([^{}]+)\{([^}]*)\}/g)].map((match) => ({ file, selector: (match[1] ?? "").trim().replace(/\s+/g, " "), body: match[2] ?? "" })));
 
+// A selector's specificity, as the cascade compares it: ids, then classes and attributes and
+// pseudo-classes, then elements and pseudo-elements.
+const specificity = (selector: string) => ({
+  ids: (selector.match(/#[\w-]+/g) ?? []).length,
+  classes: (selector.match(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+/g) ?? []).length,
+  elements: (selector.match(/::[\w-]+/g) ?? []).length,
+});
+const outranks = (one: ReturnType<typeof specificity>, other: ReturnType<typeof specificity>) => {
+  if (one.ids !== other.ids) return one.ids > other.ids;
+  if (one.classes !== other.classes) return one.classes > other.classes;
+  return one.elements > other.elements;
+};
+
 describe("where the main area sits in the shell grid", () => {
   it("never puts .main in a second row except on the phone, where the title bar has a row of its own", () => {
     const second = rules.filter(({ selector, body }) => /(^|[ >])\.main$/.test(selector) && /grid-area:\s*2 \/ 1/.test(body));
@@ -50,6 +63,30 @@ describe("the Windows bar", () => {
     expect(press).toBeTruthy();
     expect(body('[data-window-control="hover"] .window-control-maximize')).toBe(hover);
     expect(body('[data-window-control="press"] .window-control-maximize')).toBe(press);
+  });
+
+  it("keeps the forced-colors Maximize states legible on an inactive window", () => {
+    // `.window-controls[data-inactive] .window-control` sets the muted foreground at (0,3,0), which
+    // outranks the (0,2,0) shell-state rules: in forced colors the button came out ButtonText on
+    // Highlight, and ButtonText on ButtonText while pressed. The state's own system pair has to be
+    // restated with the inactive scope, as the close button's already is.
+    const css = readFileSync(join(process.cwd(), "src/styles/windowFrame.css"), "utf8");
+    const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
+    const forcedBody = (selector: string) =>
+      new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(forced)?.[1] ?? "";
+    const inactive = specificity(".window-controls[data-inactive] .window-control");
+    for (const [state, color] of [
+      ["hover", "HighlightText"],
+      ["press", "ButtonFace"],
+    ] as const) {
+      const stateRule = `[data-window-control="${state}"] .window-control-maximize`;
+      // The plain state rule loses the foreground to the inactive one, which is the bug.
+      expect(outranks(specificity(stateRule), inactive)).toBe(false);
+      expect(forcedBody(stateRule)).toContain(`color: ${color};`);
+      const scoped = `[data-window-control="${state}"] .window-controls[data-inactive] .window-control-maximize`;
+      expect(outranks(specificity(scoped), inactive)).toBe(true);
+      expect(forcedBody(scoped)).toContain(`color: ${color};`);
+    }
   });
 });
 
