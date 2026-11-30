@@ -59,12 +59,14 @@ If the check fails or times out the device is listed with `foldable: false`; det
 ## Actions
 
 `POST /api/devices/{id}/actions` takes a typed body `{type, ...fields}` (JSON, max 4 KiB) and answers `{ok: true, device: Device}`
-with the state read back after the change (T3 reads settings back rather than trusting the request). Unknown `type` or fields are
-`invalid_action`. `{id}` in the path is the only device selector; the body has no device id.
+with the state read back after the change (T3 reads settings back rather than trusting the request). `frame` is the one exception:
+it answers the device row the call already listed, with no second list read, because the live screen polls it. Unknown `type` or
+fields are `invalid_action`. `{id}` in the path is the only device selector; the body has no device id.
 
 | `type` | Fields | Platforms | T3 |
 | --- | --- | --- | --- |
 | `screenshot` | none; answers `{ok, device, image}` where `image` is a PNG, base64, capped at 16 MiB before encoding | both | save screenshot |
+| `frame` | none; answers `{ok, device, image}` where `image` is a PNG, base64, capped at 16 MiB before encoding; `device` is the row this call already listed, so the poll costs one list plus one capture | both | live screen poll (H20) |
 | `rotate` | `value`: `portrait`, `landscape_left`, `portrait_upside_down` or `landscape_right` | Android; iOS answers `action_unsupported` | rotate; `setOrientation` |
 | `button` | `value`: `home` (both), `back` or `recents` (Android only) | see value | Home, Back, Recents |
 | `power_off` | none; boots nothing, shuts the device down | both | power off |
@@ -75,6 +77,10 @@ with the state read back after the change (T3 reads settings back rather than tr
 
 Not in this contract: tap, swipe and typing (streaming and input belong to the preview stream, H22 and H23), the tools drawer (H26:
 appearance, text size, location, permissions, push) and the agent CLI (H27). They get their own contract.
+
+`frame` reuses the `screenshot` argv and capture path with no new command, and `actions_for` lists it after `screenshot` for every
+booted device of both platforms. **Not verified on a real adb:** the Android capture and the reused argv are covered only by the fake
+tools. The iOS frame was not run on a real simulator either; its temp-directory cleanup is covered only by the fake `xcrun`.
 
 ### Hinge presets
 
@@ -116,7 +122,7 @@ no error is shown. On `404 device_not_found` from a `{id}` route the web removes
 | Command allowlist | A fixed table maps each action `type` to its exact `adb`, `emulator` or `xcrun simctl` argv. Anything not in the table is refused; a platform/action combination the service does not implement is `action_unsupported`. No client text becomes a command name, subcommand or flag. |
 | Device ids | `{id}` is matched, as a whole string, against the list the service itself produced in the same call. Unlisted ids are `device_not_found`, and the client's text is never passed to a command; the service passes its own stored tool id: the booted AVD's adb serial (`emulator-5554`) for Android, or `android:<serial>` when the AVD name cannot be read; the simulator UDID for iOS. |
 | Values | `angle` is an integer 1 to 179; enums are matched against the fixed sets above; the body is decoded against the typed schema before any process starts. |
-| Timeouts | List: 10 s per list read. Action command: 12 s (T3's fold request uses 12 s). Screenshot: 15 s. An action reads the list once before the command and once again after it, so an HTTP action can take about 32 s (12 s plus two 10 s list reads). On a command timeout the process group is killed and the code is `tool_timeout`. |
+| Timeouts | List: 10 s per list read. Action command: 12 s (T3's fold request uses 12 s). Screenshot and `frame`: 15 s. An action reads the list once before the command and once again after it, so an HTTP action can take about 32 s (12 s plus two 10 s list reads). `frame` reads the list once and answers that row, so its worst case is about 25 s (15 s capture plus one 10 s list read). On a command timeout the process group is killed and the code is `tool_timeout`. |
 | Output caps | Tool stdout and stderr are capped at 1 MiB each. Android screenshots stream through a 16 MiB stdout cap; over it the process is killed and the code is `tool_output_too_large`. iOS `simctl io` writes a file, so its size is checked **after simctl exits**; the 15 s screenshot timeout bounds how long simctl can write it. An oversized iOS file answers `tool_output_too_large`, but the process has already exited, so there is no kill. |
 | No secrets in logs | Log the action type, device id, exit status and duration only. Never log request bodies, screenshots, paths from `$HOME`, or tool environment. Error `message` text is fixed copy, never raw tool output. |
 | Tool absent | Android needs both `adb` and `emulator`; iOS needs `xcrun`. If a platform's tool is missing, that platform is `available: false` with `tool_missing`, and its actions answer `409 tool_missing` with the fixed copy below. The other platform keeps working. |
@@ -182,6 +188,8 @@ Every command is spawned as an argv array. The device id and tool id are the ser
 | List simulators | `xcrun simctl list devices --json` |
 | `screenshot` Android | `adb -s <serial> exec-out screencap -p` |
 | `screenshot` iOS | `xcrun simctl io <udid> screenshot --type=png <service temp file>` |
+| `frame` Android | `adb -s <serial> exec-out screencap -p` (the screenshot row; `frame` adds no command) |
+| `frame` iOS | `xcrun simctl io <udid> screenshot --type=png <service temp file>` (the screenshot row; `frame` adds no command) |
 | `rotate` Android | `adb -s <serial> shell settings put system accelerometer_rotation 0`, then `adb -s <serial> shell settings put system user_rotation <0-3>` |
 | `button` Android | `adb -s <serial> shell input keyevent KEYCODE_HOME` / `KEYCODE_BACK` / `KEYCODE_APP_SWITCH` |
 | `button` iOS home | `xcrun simctl ui <udid> home` |
@@ -190,6 +198,8 @@ Every command is spawned as an argv array. The device id and tool id are the ser
 | `fold` / preset `closed` | `adb -s <serial> emu fold` |
 | `unfold` / preset `open` | `adb -s <serial> emu unfold` |
 | `hinge` / preset `half_open` | `adb -s <serial> emu sensor set hinge-angle0 <angle>` (`half_open` uses 130) |
+
+The `frame` rows are the screenshot rows and add no argv of their own. **Not verified on a real adb**, and iOS was not run on a real simulator; the capture path is covered by the fake tools, including the iOS temp-directory cleanup.
 
 iOS `rotate` and `button` `back`/`recents` are `action_unsupported`; iOS is never foldable, so its fold actions are `not_foldable`.
 
@@ -298,7 +308,9 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   happen until the agent-device CLI exists (H42). The frames are preview-only; the setup hub keeps its access step.
 
 **Planned.** The service side of the live screen stream, pointer and typing (phase 2), the Devices settings frames, and the service side
-of tool install, version check, agent access, restart and the H26 tools route. The web draws the live frames, the tools drawer and the
+of tool install, version check, agent access, restart and the H26 tools route. The live screen now polls the built `frame` action
+(`{"type":"frame"}` on `POST /api/devices/{id}/actions`): one list plus one capture per poll, no read-back, so the still-frame half is
+built and only the stream stays Planned. The web draws the remaining live frames, the tools drawer and the
 agent permission frames only against the Planned client and its dev mock; production shows their Planned state. These services are not
 started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real device.
 
@@ -318,7 +330,8 @@ argv table and the one-writer set; `crates/orbynd/src/routes/devices.rs` owns th
 - **Verified, with fake `adb`, `emulator` and `xcrun` programs:** every parser, the argv for every action and refusal (unknown
   type, extra field, angle 0/180/1000/-1, body over 4 KiB, unlisted ids answered `device_not_found`, injection-shaped ids
   starting no process), platform isolation when a tool is missing, a list failure or timeout, foldable detection true/false/failure, orientation and posture
-  reads, state read-back after an action, one writer keyed on the tool id, the 1 MiB/16 MiB caps, iOS screenshot directory
+  reads, state read-back after an action, a `frame` answering the listed device with one capture and no second list read, one writer
+  keyed on the tool id, the 1 MiB/16 MiB caps, iOS screenshot directory
   cleanup and symlink refusal, and a process-group kill on timeout.
 - **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, on any platform. The hinge presets (0/130/180), the
   1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The command table marks every

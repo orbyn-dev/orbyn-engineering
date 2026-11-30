@@ -54,7 +54,7 @@ fn android_commands(action: &DeviceActionInput, serial: &str) -> Option<Commands
         argv
     };
     let argv = match action {
-        DeviceActionInput::Screenshot { .. } => {
+        DeviceActionInput::Screenshot { .. } | DeviceActionInput::Frame { .. } => {
             vec![adb(&["exec-out", "screencap", "-p"])]
         }
         DeviceActionInput::Rotate { value } => {
@@ -123,7 +123,7 @@ fn ios_commands(
         argv
     };
     match action {
-        DeviceActionInput::Screenshot { .. } => {
+        DeviceActionInput::Screenshot { .. } | DeviceActionInput::Frame { .. } => {
             let file = screenshot_file?;
             let file = file.to_str()?;
             Some(Commands {

@@ -18,18 +18,24 @@ reaches argv: an Android id is the AVD name, while its tool id is the booted
 emulator serial (`emulator-5554`); an iOS tool id is the simulator UDID. One action
 per tool id; a second is `device_busy`.
 
+`frame` is the live screen's poll. It reuses the screenshot capture and argv and
+answers the device row the call already listed, with no read-back, so one poll is
+one list plus one capture. It is listed after `screenshot` on every booted device
+of both platforms and is not an agent tool.
+
 ## Verified and not
 
 Verified with fake tools (unit tests in `tests.rs`): every parser, the argv for
 every action, platform isolation, list failure and timeout, foldable detection
-true/false/failure, orientation and posture reads, read-back after an action,
-every refusal, the 1 MiB/16 MiB caps, iOS screenshot directory cleanup and symlink
-refusal, process-group timeout, one writer and the log-line builder. The 4 KiB body
-bound is route-tested in `crates/orbynd/tests/devices.rs`.
+true/false/failure, orientation and posture reads, read-back after an action, a
+`frame` with one list read and no read-back, every refusal, the 1 MiB/16 MiB caps,
+iOS screenshot directory cleanup and symlink refusal, process-group timeout, one
+writer and the log-line builder. The 4 KiB body bound is route-tested in
+`crates/orbynd/tests/devices.rs`.
 
 Not verified: any real `adb`, emulator console or `xcrun simctl` call, on any
-platform. Every command is marked `UNVERIFIED` in `tools` and listed in the
-contract. The hinge preset angles (0, 130, 180) and the 1..179 bound are unverified,
+platform; the `frame` capture was not run on a real adb or simulator either. Every
+command is marked `UNVERIFIED` in `tools` and listed in the contract. The hinge preset angles (0, 130, 180) and the 1..179 bound are unverified,
 and whether Android names 130 `half_opened` stays open; the service reports the
 tool's posture name and never derives one from the angle.
 
