@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Viewer } from "../files/FileViewer";
@@ -344,9 +344,14 @@ it("does not comment on a file with unsaved edits: the + is off with a hint, no 
   // An edit that shifts every line below it.
   await userEvent.type(box, "\n");
   pointAt(view.container, 2);
-  const plus = screen.getByRole("button", { name: "Comment on line 2" });
-  expect(plus).toBeDisabled();
-  expect(plus).toHaveAttribute("title", "Save to comment");
+  // The line now wears a dot too; the + is found by its own class.
+  const plusButton = () => {
+    const button = view.container.querySelector<HTMLButtonElement>(".ed-plus");
+    if (!button) throw new Error("No + button");
+    return button;
+  };
+  expect(plusButton()).toBeDisabled();
+  expect(plusButton()).toHaveAttribute("title", "Save to comment");
   expect(view.container.querySelectorAll(".ed-dot")).toHaveLength(0);
   expect(screen.queryByRole("textbox", { name: "File comment" })).toBeNull();
   expect(useComposerChips.getState().chips["t"]).toHaveLength(1);
@@ -354,7 +359,7 @@ it("does not comment on a file with unsaved edits: the + is off with a hint, no 
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
   pointAt(view.container, 2);
-  expect(screen.getByRole("button", { name: "Comment on line 2" })).toBeEnabled();
+  expect(plusButton()).toBeEnabled();
 });
 
 it("asks before writing a file that mixes line endings, and then writes them all as its commonest (editor-default status)", async () => {
@@ -558,4 +563,116 @@ it("marks a file comment out of date when its text is edited, and never re-point
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
   expect(useComposerChips.getState().chips["t"]?.[0]).toMatchObject({ stale: true, line: 3, sourceRevision: "r2", excerpt: "export const LIMIT = 25" });
+});
+
+const dotAt = (container: HTMLElement, line: number): HTMLButtonElement => {
+  const dot = container.querySelector<HTMLButtonElement>(`.ed-dot[data-line="${line}"]`);
+  if (!dot) throw new Error(`No comment dot on line ${line}`);
+  return dot;
+};
+
+it("opens a comment peek card from the line's dot, with the author, text and one Remove (D19)", async () => {
+  serve();
+  const view = open();
+  const box = await editor();
+  act(() => useComposerChips.getState().add("t", comment()));
+  const dot = dotAt(view.container, 3);
+  expect(dot).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(dot);
+  const card = screen.getByRole("dialog", { name: "Comment on line 3" });
+  expect(card).toHaveFocus();
+  expect(card).not.toHaveAttribute("aria-modal");
+  expect(dot).toHaveAttribute("aria-expanded", "true");
+  expect(within(card).getByText("You")).toBeInTheDocument();
+  expect(within(card).getByText("why 25")).toBeInTheDocument();
+  expect(within(card).getAllByRole("button")).toHaveLength(1);
+  // The list under the editor still shows the same comment while the card is open.
+  expect(screen.getByRole("list", { name: "File comments" })).toHaveTextContent("why 25");
+  await userEvent.click(within(card).getByRole("button", { name: "Remove comment" }));
+  expect(useComposerChips.getState().chips["t"]).toEqual([]);
+  expect(screen.queryByRole("dialog", { name: "Comment on line 3" })).toBeNull();
+  expect(box).toHaveFocus();
+});
+
+it("opens the peek card from its dot with Enter and with Space, and Esc returns to the dot", async () => {
+  serve();
+  const view = open();
+  await editor();
+  act(() => useComposerChips.getState().add("t", comment()));
+  const dot = dotAt(view.container, 3);
+  act(() => dot.focus());
+  await userEvent.keyboard("{Enter}");
+  expect(screen.getByRole("dialog", { name: "Comment on line 3" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Comment on line 3" })).toBeNull();
+  expect(dot).toHaveFocus();
+  await userEvent.keyboard(" ");
+  expect(screen.getByRole("dialog", { name: "Comment on line 3" })).toBeInTheDocument();
+});
+
+it("keeps one peek card open at a time, and a line with several comments stacks them", async () => {
+  serve();
+  const view = open();
+  await editor();
+  act(() => {
+    useComposerChips.getState().add("t", comment({ id: "c1" }));
+    useComposerChips.getState().add("t", comment({ id: "c2", comment: "and why 30?" }));
+    useComposerChips.getState().add("t", comment({ id: "c3", line: 4, endLine: 4, comment: "next" }));
+  });
+  const first = dotAt(view.container, 3);
+  const second = dotAt(view.container, 4);
+  await userEvent.click(first);
+  const stacked = screen.getByRole("dialog", { name: "Comment on line 3" });
+  expect(within(stacked).getAllByText("You")).toHaveLength(2);
+  expect(within(stacked).getByText("why 25")).toBeInTheDocument();
+  expect(within(stacked).getByText("and why 30?")).toBeInTheDocument();
+  await userEvent.click(second);
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(screen.getByRole("dialog", { name: "Comment on line 4" })).toBeInTheDocument();
+  expect(first).toHaveAttribute("aria-expanded", "false");
+  expect(second).toHaveAttribute("aria-expanded", "true");
+});
+
+it("keeps Tab inside the peek card and closes on an outside click", async () => {
+  serve();
+  const view = open();
+  await editor();
+  act(() => useComposerChips.getState().add("t", comment()));
+  const dot = dotAt(view.container, 3);
+  await userEvent.click(dot);
+  const card = screen.getByRole("dialog", { name: "Comment on line 3" });
+  const remove = within(card).getByRole("button", { name: "Remove comment" });
+  await userEvent.tab();
+  expect(remove).toHaveFocus();
+  await userEvent.tab();
+  expect(remove).toHaveFocus();
+  await userEvent.tab({ shift: true });
+  expect(remove).toHaveFocus();
+  fireEvent.click(document.body);
+  expect(screen.queryByRole("dialog", { name: "Comment on line 3" })).toBeNull();
+  expect(dot).toHaveAttribute("aria-expanded", "false");
+});
+
+it("shows a stale comment on its original line with Out of date and Was, and only Remove as its act", async () => {
+  serve();
+  const view = open();
+  await editor();
+  act(() => useComposerChips.getState().add("t", comment()));
+  useEditorSessions.getState().patch(KEY, { text: TEXT.replace("LIMIT = 25", "LIMIT = 30") });
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(useComposerChips.getState().chips["t"]?.[0]).toMatchObject({ stale: true }));
+  const chip = useComposerChips.getState().chips["t"]?.[0];
+  const dot = dotAt(view.container, 3);
+  expect(chip).toMatchObject({ line: 3, excerpt: "export const LIMIT = 25" });
+  await userEvent.click(dot);
+  const card = screen.getByRole("dialog", { name: "Comment on line 3" });
+  expect(within(card).getByText("Out of date: the file was edited")).toBeInTheDocument();
+  expect(within(card).getByText("Was: export const LIMIT = 25")).toBeInTheDocument();
+  expect(within(card).getByText("Was: export const LIMIT = 25")).toHaveClass("ed-peek-was");
+  expect(within(card).getAllByRole("button")).toHaveLength(1);
+  expect(within(card).getByRole("button", { name: "Remove comment" })).toBeInTheDocument();
+  expect(within(card).queryByText("Resolve")).toBeNull();
+  await userEvent.click(within(card).getByRole("button", { name: "Remove comment" }));
+  expect(useComposerChips.getState().chips["t"]).toEqual([]);
+  expect(screen.queryByRole("dialog", { name: "Comment on line 3" })).toBeNull();
 });
