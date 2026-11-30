@@ -189,6 +189,38 @@ async fn a_denied_device_request_keeps_the_reply_for_the_agent() {
 }
 
 #[tokio::test]
+async fn a_second_denial_of_a_decided_request_keeps_the_first_words() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+    let waiting = {
+        let (gate, scope) = (gate.clone(), f.scope.clone());
+        tokio::spawn(async move { gate.request_device(&scope, device_ask("sim-1")).await })
+    };
+    let approval = next_pending(&f.store, &f.scope.thread_id).await;
+    gate.decide_device(
+        &approval.id,
+        DeviceDecision::Deny,
+        Some("First words.".into()),
+        "person",
+    )
+    .unwrap();
+    // The waiter is gone, so the words stay for a shim poll to take.
+    let _ = waiting.await.unwrap();
+    gate.decide_device(
+        &approval.id,
+        DeviceDecision::Deny,
+        Some("Second words.".into()),
+        "person",
+    )
+    .unwrap_err();
+    assert_eq!(
+        gate.take_device_reply(&approval.id),
+        None,
+        "the waiter already took the first words and the refused answer left none"
+    );
+}
+
+#[tokio::test]
 async fn a_run_cannot_heap_up_device_approvals_past_the_cap() {
     let f = fixture();
     let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(30)));
