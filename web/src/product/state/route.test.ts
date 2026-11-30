@@ -1,4 +1,4 @@
-import { act } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { closeSettings, navigate, parseRoute, routeHref, type Route } from "./route";
 
@@ -209,8 +209,7 @@ describe("closing Settings", () => {
     expect(window.history.length).toBe(length + 1);
 
     closeSettings({ name: "thread", id: "t-done" });
-    await settle();
-    expect(parseRoute(window.location.hash)).toEqual({ name: "thread", id: "t-done" });
+    await waitFor(() => expect(parseRoute(window.location.hash)).toEqual({ name: "thread", id: "t-done" }));
     expect(window.location.hash).toBe(page);
     // Closing added nothing: one entry for the visit, and no second one to walk back out of.
     expect(window.history.length).toBe(length + 1);
@@ -219,8 +218,7 @@ describe("closing Settings", () => {
 
     // The negative the issue reported: Back from here must not land on Settings again.
     window.history.back();
-    await settle();
-    expect(parseRoute(window.location.hash)).toEqual({ name: "usage" });
+    await waitFor(() => expect(parseRoute(window.location.hash)).toEqual({ name: "usage" }));
   });
 
   it("replaces its own entry when it arrived on its own address, so nothing grows", async () => {
