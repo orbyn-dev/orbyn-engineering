@@ -69,20 +69,22 @@ describe("a task whose worker stopped twice after its one resume (kc8-resumed-in
     expect(note).toBeVisible();
   });
 
-  it("Dismiss hides the row on this device and a remount keeps it hidden", async () => {
+  it("Dismiss asks the service for that item, then a fresh shared read drops it here and on remount", async () => {
     const { user, row, view } = await open("crew-worker-stopped-twice");
     await user.click(within(row).getByRole("button", { name: `Dismiss: ${TITLE}` }));
     await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
-    expect(posts()).toHaveLength(0);
-    expect(JSON.parse(window.localStorage.getItem(KEY) ?? "[]")).toHaveLength(1);
+    expect(posts()).toHaveLength(1);
+    expect(String(posts()[0]![0])).toBe("/api/crew/needs-you/dismiss");
+    expect(JSON.parse(String(posts()[0]![1]!.body))).toEqual({ kind: "worker_stopped_twice", id: "7a3e91c" });
+    expect(window.localStorage.getItem(KEY)).toBeNull();
     view.unmount();
     render(<NeedsYouInbox />);
-    // The only row stays hidden, so the inbox is empty once the read has answered again.
+    // The only row stays hidden because the service's read no longer serves it, not because this browser hid it.
     expect(await screen.findByText("Nothing needs you")).toBeVisible();
-    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/crew/needs-you")).toHaveLength(2));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/crew/needs-you")).toHaveLength(3));
     expect(screen.queryByText(TITLE)).toBeNull();
     expect(screen.queryByText(NOTE)).toBeNull();
-    expect(JSON.parse(window.localStorage.getItem(KEY) ?? "[]")).toHaveLength(1);
+    expect(window.localStorage.getItem(KEY)).toBeNull();
   });
 
   it("says the design's sentence when the service's line is empty", async () => {

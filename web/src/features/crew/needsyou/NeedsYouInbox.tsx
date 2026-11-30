@@ -131,6 +131,7 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
           {items.filter((item) => item.kind === "could_not_start" || item.kind === "could_not_stop").map((item) => <WriteStatus key={item.id} id={item.ref} op={ops[item.ref]} />)}
           {errors.map((one) => <p key={one.id} className="ny-note" role="alert">{one.message}</p>)}
           {state.noticeFailure ? <p className="ny-note" role="alert">{state.noticeFailure.message}</p> : null}
+          {state.dismissFailure ? <p className="ny-note" role="alert">{state.dismissFailure.message}</p> : null}
         </>
       )}
       {repo !== "loading" && repo?.several ? <p className="ny-note">Autonomy shows {repo.name} only.</p> : null}

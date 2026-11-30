@@ -20,6 +20,9 @@ const time = (text: string | null | undefined) => {
   return Number.isNaN(at) ? null : at;
 };
 
+/** The service's own kind, id and dismissible flag a shared-read row keeps, so its Dismiss can address the route. */
+const shared = (item: NeedsYouItem) => ({ serviceKind: item.kind, serviceId: item.id, dismissible: item.dismissible });
+
 /** Existing approval-one-vendor frame, pinned to design Git a582a9ba4fb9.
  * Ordinary notices have Sign in and Dismiss; guarded-command authority is separate. */
 export function secondEngineItems(notices: AutopilotSecondEngineNotice[]): NeedsItem[] {
@@ -126,6 +129,7 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
         cost: item.reason?.trim() || WORKER_MAY_RUN,
         since: time(item.since),
         ...(item.engine ? { engine: item.engine } : {}),
+        ...shared(item),
         actions: [{ key: "stop-again" as const, label: "Stop again", primary: true }, { key: "open" as const, label: "Open task" }],
         ref: item.id,
         ...(item.project_id ? { project: item.project_id } : {}),
@@ -157,6 +161,7 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
         cost: item.reason?.trim() || MERGE_GATE,
         since: time(item.since),
         ...(item.engine ? { engine: item.engine } : {}),
+        ...shared(item),
         actions: [{ key: "open-merge" as const, label: "Open the merge", primary: true }],
         ref: item.id,
         ...(item.project_id ? { project: item.project_id } : {}),
@@ -164,7 +169,7 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     });
 }
 
-/** Dismissing a stop is local to this device: nothing is sent to the service. */
+/** The design's words for a Stops row's Dismiss: the stop from the stops read hides here; a shared stopped-twice row asks the service. */
 export const STOP_HINT = "Dismiss hides this stop on this device.";
 
 /** The sentence of the design when the service's worker-stopped-twice item carries no line of its own. */
@@ -172,8 +177,8 @@ export const WORKER_STOPPED_TWICE = "The worker’s engine stopped with an error
 
 /**
  * A task whose worker died again after its one resume (kc8-resumed-inbox). It is a Stops row: the service's own line, or the design's
- * when it sends none, and Dismiss alone (dismissing a stop is local to this device). The time is part of the id, so a later second
- * stop of another attempt is another row.
+ * when it sends none, and Dismiss alone (the shared read's own dismissal, device-local on the service). The time is part of the id, so
+ * a later second stop of another attempt is another row.
  */
 export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
   return read.items
@@ -188,6 +193,7 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
       cost: item.reason?.trim() || WORKER_STOPPED_TWICE,
       since: time(item.since),
       hint: STOP_HINT,
+      ...shared(item),
       actions: [{ key: "dismiss" as const, label: "Dismiss" }],
       ref: item.id,
       ...(item.project_id ? { project: item.project_id } : {}),
@@ -215,6 +221,7 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
       from: `Task ${item.id}`,
       cost: item.reason?.trim() || QUESTION_WAITING,
       since: time(item.since),
+      ...shared(item),
       actions: item.thread_id ? [{ key: "open-thread" as const, label: "Open thread", primary: true }] : [],
       ref: item.thread_id || item.id,
       ...(item.thread_id ? { thread: item.thread_id } : {}),
@@ -342,6 +349,7 @@ export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, 
         ? `${reason} This is raised once for this change and is meant not to repeat while the check keeps failing. It resolves itself when a check passes.`
         : `${reason} One row for the whole stretch: it is updated at each later check, not repeated, and it resolves itself when a check passes.`,
       since: time(item.since),
+      ...shared(item),
       actions: [{ key: "open" as const, label: "Open", primary: true }],
       ref: item.crew_id ?? item.id,
       ...(item.project_id ? { project: item.project_id } : {}),
