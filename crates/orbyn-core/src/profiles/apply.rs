@@ -180,6 +180,24 @@ impl Core {
         })
     }
 
+    /// Applies the profile a person selected when starting a crew from a brief to the new crew. The start carries no grant codes,
+    /// so a profile that raises permissions is refused with `confirm_required` before the task is stored. The router still picks
+    /// the worker's engine: a crew keeps no engine or permission mode of its own, so only the Autopilot mode and the recorded
+    /// application change.
+    pub(crate) async fn apply_crew_profile_at_start(
+        &self,
+        crew_id: &str,
+        profile_id: &str,
+    ) -> Result<()> {
+        let profile = self.profile_row(profile_id)?;
+        let grants = check_grants(&profile, &[])?;
+        let machine = self
+            .profile_machine(profile.settings.engine.as_slice(), true)
+            .await?;
+        self.apply_crew_with(crew_id, &profile, grants, &machine)
+            .map(|_| ())
+    }
+
     pub(super) async fn apply_crew(&self, body: &ApplyCrewProfile) -> Result<ApplyProfileAnswer> {
         if !self.config.crew_preview {
             return Err(CoreError::NotFound("route".into()));
