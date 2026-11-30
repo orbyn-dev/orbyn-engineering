@@ -1,0 +1,70 @@
+import { ChevronUp, SquareTerminal } from "lucide-react";
+import { useEffect, useState } from "react";
+import { listTerminals } from "../api";
+import type { TerminalInfo } from "../../../api/types";
+import { useConnectionKind } from "../../../product/state/connection";
+import { useUi } from "../../../product/state/ui";
+import { IconButton } from "../../../ui/controls";
+
+const MAIN = "main";
+
+/** Terminals still going: the shells aren't counted, only what a script or the agent started. */
+export const runningCount = (terminals: readonly TerminalInfo[] | null | undefined) =>
+  (terminals ?? []).filter((terminal) => terminal.id !== MAIN && terminal.alive && terminal.script !== null).length;
+
+/** How often the closed drawer asks what still runs: 10 s, doubling to a minute after empty answers, and then a slow minute that never stops while it is mounted. */
+const BAR_POLL_MS = 10_000;
+const BAR_POLL_MAX_MS = 60_000;
+
+/** The slim bar left under the thread when the drawer is closed and something is still running. */
+export function TerminalBar({ threadId, onOpen }: { threadId: string; onOpen(): void }) {
+  const [count, setCount] = useState(0);
+  // Offline or with the service away there is nothing to ask.
+  const away = useConnectionKind();
+  // A terminal revealed for this thread (a script started, the agent ran something) starts the quick asking again.
+  const revealed = useUi((state) => (state.terminalReveal?.threadId === threadId ? state.terminalReveal.nonce : 0));
+  useEffect(() => {
+    if (away) return;
+    let live = true;
+    let empty = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      try {
+        const terminals = await listTerminals(threadId);
+        if (!live) return;
+        const running = runningCount(terminals);
+        setCount(running);
+        empty = running === 0 ? empty + 1 : 0;
+      } catch {
+        empty += 1;
+      }
+    };
+    const next = () => {
+      if (!live) return;
+      timer = setTimeout(async () => {
+        if (!document.hidden) await read();
+        next();
+      }, Math.min(BAR_POLL_MS * 2 ** Math.min(empty, 3), BAR_POLL_MAX_MS));
+    };
+    void read().then(next);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [threadId, away, revealed]);
+  if (count === 0) return null;
+  return (
+    <div className="term-bar" role="group" aria-label="Terminal">
+      <SquareTerminal size={14} aria-hidden />
+      Terminal
+      <span className="term-bar-dot" aria-hidden>
+        ·
+      </span>
+      <i className="spin" aria-hidden />
+      {count === 1 ? "1 process running" : `${count} processes running`}
+      <IconButton className="term-bar-open" label="Open terminal" onClick={onOpen}>
+        <ChevronUp size={14} aria-hidden />
+      </IconButton>
+    </div>
+  );
+}
