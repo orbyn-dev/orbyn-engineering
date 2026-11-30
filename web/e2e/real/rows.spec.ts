@@ -279,7 +279,9 @@ test("another thread's finish reaches you as a toast, a sound and a system alert
         seen.alerts.push(title);
       }
     } as unknown as typeof Notification;
-    Object.defineProperty(document, "hidden", { get: () => true });
+    // The window counts as hidden, except while it is told to come back for one read (below).
+    Object.assign(window, { shown: false });
+    Object.defineProperty(document, "hidden", { get: () => !(window as unknown as { shown: boolean }).shown });
   });
   await page.goto(`${service.page}#/settings/general`);
   await page.getByRole("radiogroup", { name: "Thread notifications" }).getByRole("radio", { name: "Both" }).click();
@@ -295,6 +297,16 @@ test("another thread's finish reaches you as a toast, a sound and a system alert
   await page.goto(`${service.page}#/new/${projectId}`);
   await expect(page.locator("li[data-thread-item]").filter({ hasText: "Busy elsewhere" })).toBeVisible();
   await service.api("POST", `/api/threads/${other.id}/runs`, { prompt: "[scene:usage] elsewhere" });
+  await settled(service, other.id);
+  // A hidden window reads nothing for a run another client started, and this one is over before it could be seen (the
+  // shell's poll, see polling.ts). Coming back to the window makes one read; it is hidden again before the answer lands,
+  // so the system alert still goes out.
+  await page.evaluate(() => {
+    const flag = window as unknown as { shown: boolean };
+    flag.shown = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    flag.shown = false;
+  });
   await expect(page.getByText(/Busy elsewhere (finished|failed)/).first()).toBeVisible({ timeout: 25_000 });
   await expect.poll(() => page.evaluate(() => (window as unknown as { seen: { sounds: number } }).seen.sounds)).toBeGreaterThan(0);
   const alerts = await page.evaluate(() => (window as unknown as { seen: { alerts: string[] } }).seen.alerts);

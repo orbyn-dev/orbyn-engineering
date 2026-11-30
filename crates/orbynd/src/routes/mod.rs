@@ -5,6 +5,7 @@
 pub mod account;
 mod agent_device;
 mod agent_mcp;
+mod assets;
 mod auth;
 mod automations;
 mod blocks;
@@ -169,6 +170,7 @@ pub fn router(state: AppState) -> Router {
         .merge(shell::routes())
         .merge(updates::routes())
         .merge(composer::routes())
+        .merge(assets::routes())
         .merge(checkpoints::routes())
         .merge(code_mode::routes())
         .merge(issues::routes())

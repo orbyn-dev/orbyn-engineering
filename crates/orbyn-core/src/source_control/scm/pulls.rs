@@ -56,7 +56,18 @@ impl Core {
                 other => other,
             })?;
         self.store.link_pull(id, &repo, &pull)?;
+        self.scm_reads.pull_changed(&thread.project_id, number);
         Ok(pull)
+    }
+
+    /// Deletes a thread's link to a pull request, and tells the windows so every list and
+    /// screen that shows it reads again.
+    pub fn unlink_pull(&self, id: &str, number: u64) -> Result<()> {
+        let thread = self.scoped_thread(id)?;
+        let repo = self.pull_repo(id)?;
+        self.store.unlink_pull(id, &repo, number)?;
+        self.scm_reads.pull_changed(&thread.project_id, number);
+        Ok(())
     }
 
     /// Reads each linked pull request again. A merge settles the thread when the

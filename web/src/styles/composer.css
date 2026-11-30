@@ -162,6 +162,8 @@
   overflow: hidden;
   color: var(--color-text);
   font: inherit;
+  /* The textarea takes `--control-fs` from the global field rule; inherit alone gave 13px under 14px text. */
+  font-size: var(--control-fs);
   line-height: 1.625;
   white-space: pre-wrap;
   overflow-wrap: break-word;

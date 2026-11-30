@@ -835,8 +835,7 @@ impl Core {
             }
             "orbyn_pull_link" => json!(self.link_pull(&own.id, number(args, "number")?).await?),
             "orbyn_pull_unlink" => {
-                self.store
-                    .unlink_pull(&own.id, &own.project_id, number(args, "number")?)?;
+                self.unlink_pull(&own.id, number(args, "number")?)?;
                 json!({ "unlinked": true })
             }
             "orbyn_pull_watch" => json!(self.watch_pull(&own.id, number(args, "number")?)?),

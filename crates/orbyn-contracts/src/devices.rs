@@ -3,6 +3,10 @@
 //! The service lists Android AVDs and iOS simulators from the platform tools and
 //! never stores the list. An action is typed and carries no device id: the path
 //! names the device.
+//!
+//! The Device tools drawer's read, typed change and iOS push are contracted
+//! below for routes that are Person-only and not built yet. No real `adb` or
+//! `simctl` run backs any of it.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -453,6 +457,218 @@ pub struct AgentAccessState {
 }
 }
 
+wire_enum! {
+/// A control the Device tools drawer offers for a device. A platform that cannot
+/// do a control leaves it out of `DeviceToolsState::controls`, so the row is
+/// hidden, never disabled. Not verified: no real `adb` or `simctl` run backs
+/// these controls.
+pub enum ToolControl {
+    Appearance,
+    IncreaseContrast,
+    ReduceMotion,
+    TextSize,
+    Bold,
+    Location,
+    Permissions,
+    Push,
+}
+}
+
+wire_enum! {
+/// The device's light or dark appearance. Not verified: no real `adb` or
+/// `simctl` run backs this setting.
+pub enum AppearanceMode {
+    Light,
+    Dark,
+}
+}
+
+wire_enum! {
+/// What a permission change asks the platform to do: grant it, revoke it, or
+/// reset it so the app asks again. Not verified: no real `adb` or `simctl` run
+/// backs these changes.
+pub enum PermissionDecision {
+    Grant,
+    Revoke,
+    Reset,
+}
+}
+
+wire! {
+/// The appearance read from the device. A field the platform cannot read is
+/// `None`, drawn as Unknown, never guessed. Not verified: no real `adb` or
+/// `simctl` run backs these controls.
+#[serde(deny_unknown_fields)]
+pub struct ToolsAppearance {
+    /// The device's mode, or `None` when it cannot be read.
+    pub mode: Option<AppearanceMode>,
+    /// The device's increase-contrast setting, or `None` when it cannot be read.
+    pub increase_contrast: Option<bool>,
+    /// The device's reduce-motion setting. `None` on iOS, whose row is hidden.
+    pub reduce_motion: Option<bool>,
+}
+}
+
+wire! {
+/// The device's text size on the one 12-step scale both platforms share: step 1
+/// is smallest, step 12 largest, and step 3 is Default. The service maps the
+/// step to the platform's own value; the Android `font_scale` table is core
+/// work not built yet. Not verified: no real `adb` or `simctl` run backs this
+/// control.
+#[serde(deny_unknown_fields)]
+pub struct ToolsText {
+    /// The step, 1 to 12.
+    pub step: u8,
+    /// The service's fixed name for the step on the shared scale, such as `Large`.
+    pub name: String,
+    /// The device's bold setting. `None` where the platform has no bold control
+    /// (iOS and Android today), so the row is hidden.
+    pub bold: Option<bool>,
+}
+}
+
+wire! {
+/// The device's simulated location. `place` names a preset from the service's
+/// own table; `latitude` and `longitude` are free coordinates, which the service
+/// validates in -90..=90 and -180..=180. A field the platform cannot read is
+/// `None`, drawn as Unknown, never guessed. Not verified: no real `adb` or
+/// `simctl` run backs this control.
+#[serde(deny_unknown_fields)]
+pub struct ToolsLocation {
+    /// The selected preset's name, or `None` when no preset is set.
+    pub place: Option<String>,
+    /// The free latitude, in -90..=90, or `None` when not set.
+    pub latitude: Option<f64>,
+    /// The free longitude, in -180..=180, or `None` when not set.
+    pub longitude: Option<f64>,
+    /// The preset names the service offers for this platform.
+    pub places: Vec<String>,
+}
+}
+
+wire! {
+/// One row of a platform's fixed permission list. `id` and `name` come from the
+/// service's list; `app` is an installed bundle or package id, never free text.
+/// A field the platform cannot read is `None`, drawn as Unknown, never guessed.
+/// Not verified: no real `adb` or `simctl` run backs these rows.
+#[serde(deny_unknown_fields)]
+pub struct ToolsPermission {
+    /// A fixed permission id from the service, never used as free text.
+    pub id: String,
+    /// The service's fixed label for `id`.
+    pub name: String,
+    /// The installed bundle or package id this row applies to.
+    pub app: String,
+    /// Whether the app has asked at least once, or `None` when not readable.
+    pub asked_once: Option<bool>,
+    /// The device's current answer, or `None` when the platform cannot read it.
+    pub decision: Option<PermissionDecision>,
+}
+}
+
+wire! {
+/// The push part of the tools state: the installed bundle ids the simulator
+/// reports. Android answers an empty list and leaves `push` out of `controls`.
+/// Not verified: no real `simctl` run backs this list.
+#[serde(deny_unknown_fields)]
+pub struct ToolsPush {
+    /// The installed bundle ids the simulator reports.
+    pub apps: Vec<String>,
+}
+}
+
+wire! {
+/// `GET /api/devices/{id}/tools`: the device's own tools settings, read back.
+/// This route is Person-only and not built yet; this type is its contract.
+/// `controls` lists what the device offers, so a row the platform cannot do is
+/// hidden, never disabled. A field the platform cannot read is `None`, drawn as
+/// Unknown, never guessed. Not verified: no real `adb` or `simctl` run backs
+/// these controls.
+#[serde(deny_unknown_fields)]
+pub struct DeviceToolsState {
+    /// The controls this device offers. A control not listed is hidden.
+    pub controls: Vec<ToolControl>,
+    /// The device's appearance, with `None` where it cannot be read.
+    pub appearance: ToolsAppearance,
+    /// The device's text size and bold setting.
+    pub text: ToolsText,
+    /// The device's simulated location and the preset names it can use.
+    pub location: ToolsLocation,
+    /// The fixed permission rows for the device's platform.
+    pub permissions: Vec<ToolsPermission>,
+    /// The installed bundle ids for push; empty on Android.
+    pub push: ToolsPush,
+    // Show elements stays Planned on both platforms: no real tree read backs it,
+    // so there is no accessibility state here. When one exists, add an
+    // accessibility field after `text` and a `show_elements` change below.
+}
+}
+
+wire! {
+/// `PUT /api/devices/{id}/tools`: one typed change, after which the service
+/// reads the state back. This route is Person-only and not built yet; this type
+/// is its contract. `location` names a preset or carries free coordinates; the
+/// service validates the ranges in core, and Android answers
+/// `action_unsupported` for a clear. `app` is an installed bundle or package id,
+/// so no client text reaches argv. Not verified: no real `adb` or `simctl` run
+/// backs these changes.
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DeviceToolChange {
+    Appearance { mode: AppearanceMode },
+    IncreaseContrast { on: bool },
+    ReduceMotion { on: bool },
+    TextSize { step: u8 },
+    Bold { on: bool },
+    // Show elements stays Planned on both platforms. When a live accessibility
+    // tree exists, add `ShowElements { on: bool }` here.
+    Location {
+        place: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        latitude: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        longitude: Option<f64>,
+    },
+    Permission {
+        app: String,
+        id: String,
+        decision: PermissionDecision,
+    },
+}
+}
+
+wire! {
+/// `POST /api/devices/{id}/push`: the body of the iOS-only push. This route is
+/// Person-only and not built yet; this type is its contract. `app` is an
+/// installed bundle id from the state's push list, and `payload` is APNs JSON
+/// with an `aps` dictionary, capped at 4000 characters in core. Not verified:
+/// no real `simctl` run backs this request.
+#[serde(deny_unknown_fields)]
+pub struct PushRequest {
+    /// An installed bundle id from `ToolsPush::apps`, never free text.
+    pub app: String,
+    /// APNs JSON with an `aps` dictionary, at most 4000 characters.
+    pub payload: String,
+}
+}
+
+wire! {
+/// The answer to `POST /api/devices/{id}/push`: whether the simulator accepted
+/// the notification. `reason` is the platform's fixed failure sentence, never
+/// raw tool output, and it is absent when `ok` is true. Not verified: no real
+/// `simctl` run backs this answer.
+#[serde(deny_unknown_fields)]
+pub struct PushOutcome {
+    /// Whether the simulator accepted the notification.
+    pub ok: bool,
+    /// The platform's fixed failure sentence, absent when `ok`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+}
+}
+
 wire! {
 /// `GET /api/devices/{id}`: the device's own fields, flat, plus the actions it
 /// supports right now. The web reads `detail.id` and `detail.actions`.
@@ -773,5 +989,147 @@ mod tests {
         assert_eq!(value["thread"], "thread-1");
         assert_eq!(value["by"], "lead");
         assert_eq!(value["mode"], "full_access");
+    }
+
+    #[test]
+    fn a_tools_state_round_trips_and_keeps_unreadable_fields_null() {
+        let state = DeviceToolsState {
+            controls: vec![
+                ToolControl::Appearance,
+                ToolControl::IncreaseContrast,
+                ToolControl::ReduceMotion,
+                ToolControl::TextSize,
+                ToolControl::Bold,
+                ToolControl::Location,
+                ToolControl::Permissions,
+                ToolControl::Push,
+            ],
+            appearance: ToolsAppearance {
+                mode: Some(AppearanceMode::Dark),
+                increase_contrast: Some(true),
+                reduce_motion: None,
+            },
+            text: ToolsText {
+                step: 3,
+                name: "Default".into(),
+                bold: None,
+            },
+            location: ToolsLocation {
+                place: Some("Berlin".into()),
+                latitude: None,
+                longitude: None,
+                places: vec!["Berlin".into(), "Tokyo".into()],
+            },
+            permissions: vec![ToolsPermission {
+                id: "camera".into(),
+                name: "Camera".into(),
+                app: "com.example.app".into(),
+                asked_once: None,
+                decision: None,
+            }],
+            push: ToolsPush {
+                apps: vec!["com.example.app".into()],
+            },
+        };
+        let value = serde_json::to_value(&state).unwrap();
+        assert_eq!(value["controls"][0], "appearance");
+        assert_eq!(value["appearance"]["mode"], "dark");
+        assert!(value["appearance"]["reduce_motion"].is_null(), "{value}");
+        assert!(value["text"]["bold"].is_null(), "{value}");
+        assert!(value["location"]["latitude"].is_null(), "{value}");
+        assert!(value["permissions"][0]["decision"].is_null(), "{value}");
+        assert_eq!(
+            serde_json::from_value::<DeviceToolsState>(value).unwrap(),
+            state
+        );
+    }
+
+    #[test]
+    fn tools_changes_are_tagged_and_refuse_unknown_fields() {
+        for body in [
+            json!({ "type": "appearance", "mode": "dark" }),
+            json!({ "type": "increase_contrast", "on": true }),
+            json!({ "type": "reduce_motion", "on": false }),
+            json!({ "type": "text_size", "step": 3 }),
+            json!({ "type": "bold", "on": true }),
+            json!({ "type": "location", "place": null }),
+            json!({ "type": "location", "place": "Berlin" }),
+            json!({
+                "type": "location",
+                "place": null,
+                "latitude": 52.52,
+                "longitude": 13.405
+            }),
+            json!({
+                "type": "permission",
+                "app": "com.example.app",
+                "id": "camera",
+                "decision": "grant"
+            }),
+        ] {
+            serde_json::from_value::<DeviceToolChange>(body.clone())
+                .unwrap_or_else(|error| panic!("{body}: {error}"));
+        }
+        assert_eq!(
+            serde_json::to_value(DeviceToolChange::Location {
+                place: None,
+                latitude: None,
+                longitude: None,
+            })
+            .unwrap(),
+            json!({ "type": "location", "place": null })
+        );
+        for body in [
+            json!({ "type": "show_elements", "on": false }),
+            json!({ "type": "appearance", "mode": "dark", "extra": true }),
+            json!({ "type": "location", "place": null, "extra": true }),
+            json!({
+                "type": "permission",
+                "app": "com.example.app",
+                "id": "camera",
+                "decision": "allow"
+            }),
+        ] {
+            assert!(serde_json::from_value::<DeviceToolChange>(body).is_err());
+        }
+    }
+
+    #[test]
+    fn a_push_request_and_outcome_round_trip_and_refuse_unknown_fields() {
+        let request = PushRequest {
+            app: "com.example.app".into(),
+            payload: r#"{"aps":{"alert":"Order shipped"}}"#.into(),
+        };
+        let value = serde_json::to_value(&request).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PushRequest>(value.clone()).unwrap(),
+            request
+        );
+        let mut unknown = value;
+        unknown["bundle"] = json!("com.example.other");
+        assert!(serde_json::from_value::<PushRequest>(unknown).is_err());
+
+        let outcome = PushOutcome {
+            ok: false,
+            reason: Some("The simulator was not running.".into()),
+        };
+        let value = serde_json::to_value(&outcome).unwrap();
+        assert_eq!(value["ok"], json!(false));
+        assert_eq!(value["reason"], "The simulator was not running.");
+        let mut unknown = value.clone();
+        unknown["request"] = json!("granted");
+        assert!(serde_json::from_value::<PushOutcome>(unknown).is_err());
+        assert_eq!(
+            serde_json::from_value::<PushOutcome>(value).unwrap(),
+            outcome
+        );
+        assert_eq!(
+            serde_json::to_value(PushOutcome {
+                ok: true,
+                reason: None,
+            })
+            .unwrap(),
+            json!({ "ok": true })
+        );
     }
 }
