@@ -298,8 +298,9 @@ impl Core {
                 deliver(
                     format!("digest:{}:{day}", run.lead_thread_id),
                     format!(
-                        "Crew daily digest: {} merged in the last day; {} waiting for review; {} overdue; {} need a person.",
+                        "Crew daily digest: {} merged in the last day; {} reverted; {} waiting for review; {} overdue; {} need a person.",
                         digest.merged_count,
+                        digest.reverted_count,
                         digest.waiting_review,
                         digest.overdue,
                         digest.needs_person
