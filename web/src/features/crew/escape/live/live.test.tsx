@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,6 +106,8 @@ describe("the escape log on the real routes", () => {
 });
 
 describe("the escape table when the shared 460 px rule stacks it", () => {
+  // The layout those rules draw is measured in a browser, where the container query resolves:
+  // e2e/crew-escape-table.spec.ts holds the header row, the stacked labels and the wide cells at 460 and 461 px.
   it("keeps every stacked cell's column heading in the cell itself", async () => {
     render(<LiveEscapes view="log" />);
     await screen.findByText("When found");
@@ -127,15 +127,6 @@ describe("the escape table when the shared 460 px rule stacks it", () => {
     ]);
     // The wide table's own cells stay for the wide layout, and are what the stacked breakpoint hides.
     expect(table!.querySelectorAll(".cx-esc-wide")).toHaveLength(9);
-  });
-
-  it("hides those labels above the breakpoint and shows them only where the shared rule hides the header row", () => {
-    // jsdom runs no container query: the rules that keep each stacked cell's heading are read from their source.
-    const css = readFileSync(join(process.cwd(), "src", "features", "crew", "escape", "live", "escape-live.css"), "utf8");
-    const [wide = "", stacked = ""] = css.split("@container (max-width: 460px)");
-    expect(wide).toMatch(/\.cx-t14pg \.cx-aptb \.cx-esc-narrow \{\s*display: none;/);
-    expect(stacked).toMatch(/\.cx-t14pg \.cx-esc-table \.cx-esc-wide \{\s*display: none;/);
-    expect(stacked).toMatch(/\.cx-t14pg \.cx-esc-table \.cx-esc-narrow \{\s*display: block;/);
   });
 });
 
