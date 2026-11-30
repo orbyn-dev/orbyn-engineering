@@ -18,9 +18,16 @@ const STEP_LABEL: Record<Step, string> = { provider: "Step 1 of 3 · Provider", 
  * button while it runs. The write sends the name and the visibility only (`PublishInput` in docs/multi-repo.md); the provider step is the page's own and sends nothing. A failure stays on the second step and says why. The repository name is the person's text: it is checked
  * before it is sent and drawn only as text; the link to the host is built from the checked name, never taken from the service.
  */
-export function PublishDialog({ projectId, repo, onClose, onDone }: { projectId: string; repo: RepoRow; onClose(): void; onDone(): void /* the list reads again; the dialog stays for the summary */ }) {
-  const [step, setStep] = useState<Step>("provider");
-  const [provider, setProvider] = useState<string | null>(null);
+export function PublishDialog({ projectId, repo, onClose, onDone, startAtRepository = false }: {
+  projectId: string;
+  repo: RepoRow;
+  onClose(): void;
+  onDone(): void /* the list reads again; the dialog stays for the summary */;
+  /** Opens on the repository step with GitHub already chosen, for a project whose creation just offered to publish it. */
+  startAtRepository?: boolean;
+}) {
+  const [step, setStep] = useState<Step>(startAtRepository ? "repository" : "provider");
+  const [provider, setProvider] = useState<string | null>(startAtRepository ? "github" : null);
   const [name, setName] = useState(`orbyn-dev/${plain(repo.name)}`);
   const [visibility, setVisibility] = useState<"private" | "public">("private");
   const [busy, setBusy] = useState(false);

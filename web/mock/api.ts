@@ -685,6 +685,7 @@ export function createMockApi(options: MockOptions = {}) {
   function scopeCatalog(scope: ProjectScopesQuery): ProjectScopeCatalog {
     const member = (project: Project) => ({
       project_id: project.id, physical_key: `mock-physical:${project.id}`, name: project.name, path: project.path,
+      project_icon: project.project_icon ?? null, metadata_revision: project.metadata_revision ?? "1",
       repository_key: repositoryOf(project), repository_label: repositoryOf(project), repository_relative_path: "",
       grouping_mode: repositoryOf(project) ? "repository" as const : "separate" as const,
       metadata_complete: true, unavailable: null,
@@ -1029,6 +1030,20 @@ export function createMockApi(options: MockOptions = {}) {
       }
       case "POST /api/settings":
         if (seg[2] === "project-scopes") return { status: 200, body: scopeCatalog(data as ProjectScopesQuery) };
+        if (seg[2] === "projects" && seg[3] === "icon") {
+          const expected = (data.expected_revisions ?? {}) as Record<string, string>;
+          const ids = Object.keys(expected);
+          for (const id of ids) {
+            const project = projects.find((entry) => entry.id === id);
+            if (!project) return err(404, "not_found", "Project not found.");
+            if ((project.metadata_revision ?? "1") !== expected[id]) return err(409, "settings_conflict", "The project list changed. Read it again.");
+          }
+          const icon = (data.icon ?? null) as Project["project_icon"];
+          projects = projects.map((project) => ids.includes(project.id)
+            ? { ...project, project_icon: icon, metadata_revision: String(Number(project.metadata_revision ?? "1") + 1) }
+            : project);
+          return { status: 200, body: projects.filter((project) => ids.includes(project.id)) };
+        }
         if (seg[2] === "preferences" && seg[3] === "query") {
           if (!data.scope) return err(400, "invalid_input", "Choose a settings scope.");
           const result = scopedPreferences(data.scope as ProjectScopesQuery, (data.keys ?? []) as string[]);

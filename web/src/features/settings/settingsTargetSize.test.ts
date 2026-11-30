@@ -19,7 +19,7 @@ const SETTINGS_CSS = [
   "features/settings/ScheduledTasks.css",
   "features/settings/browser/browserProfiles.css",
   "features/settings/secrets/Secrets.css",
-  "features/settings/ProjectIconPicker.css",
+  "product/ui/ProjectIconPicker.css",
   "features/settings/ProjectImagePicker.css",
   "features/settings/engineHost/engineHost.css",
   "styles/pages.css",
