@@ -202,6 +202,10 @@ pub struct AutopilotReviewItem {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub model: Option<String>,
+    /// The check run that made the crew certain this merge broke main; absent when the break was not certain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub certain_run: Option<AutopilotCertainRun>,
 }
 }
 
@@ -525,6 +529,17 @@ pub struct AutopilotFailingCheck {
     #[ts(optional = nullable)]
     pub exit_code: Option<i32>,
     pub output: String,
+}
+}
+
+wire! {
+/// The check run that made the crew certain which merge broke main, and why it was certain.
+pub struct AutopilotCertainRun {
+    /// The run of the repository's checks that made the cause certain: the first run of a watch is 1.
+    #[ts(type = "number")]
+    pub run: u64,
+    /// Why the crew was certain, in one plain sentence.
+    pub reason: String,
 }
 }
 

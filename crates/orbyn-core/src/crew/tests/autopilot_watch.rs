@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use orbyn_contracts::AutopilotLogRow;
+use orbyn_contracts::{AutopilotLogRow, AutopilotReviewItem};
 use serde_json::json;
 
 use super::autopilot_merge::{gitq, main_branch};
@@ -147,6 +147,12 @@ const MARKED_CHECK: &str = "echo check-marker; git grep --no-index -q GOOD -- sr
 #[cfg(windows)]
 const MARKED_CHECK: &str = "echo check-marker && git grep --no-index -q GOOD -- src/state.txt";
 
+/// Fails only the first time the checks run, then passes: a break that does not reproduce, so the watch is not certain.
+#[cfg(not(windows))]
+const ONCE_CHECK: &str = "if [ -f .crew-once ]; then exit 0; else touch .crew-once; exit 1; fi";
+#[cfg(windows)]
+const ONCE_CHECK: &str = "if exist .crew-once (exit /b 0) else (type nul > .crew-once & exit /b 1)";
+
 const BROKEN_EDITS: [&[(&str, &str)]; 4] = [
     &[("src/a.txt", "a\n")],
     &[("src/b.txt", "b\n")],
@@ -188,6 +194,23 @@ fn main_broken_row(h: &Watched, task: &str) -> AutopilotLogRow {
         panic!("one main_broken row, got {:?}", log.rows)
     };
     row.clone()
+}
+
+/// The Review queue row of `task`, found by its id: the queue ranks its rows, so a test never relies on where one
+/// landed.
+fn review_item<'a>(items: &'a [AutopilotReviewItem], task: &str) -> &'a AutopilotReviewItem {
+    items
+        .iter()
+        .find(|item| item.task_id == task)
+        .unwrap_or_else(|| panic!("the Review queue row of {task}"))
+}
+
+/// The Review queue as the service reads it after a watch.
+fn review_queue(h: &Watched) -> Vec<AutopilotReviewItem> {
+    h.w.core
+        .autopilot_review_queue(NOW + 200, Page::new(None, None).unwrap())
+        .unwrap()
+        .items
 }
 
 impl Watched {
@@ -291,6 +314,86 @@ async fn a_secret_cut_by_the_output_tail_is_never_stored() {
         .failing_check
         .expect("the row names the failing check");
     assert!(!check.output.contains("ZqZqZqZq"), "{check:?}");
+}
+
+#[tokio::test]
+async fn a_certain_break_row_carries_the_run_that_made_it_certain() {
+    let (h, culprit) = broken_watch(MARKED_CHECK).await;
+    let review = review_queue(&h);
+    let item = review_item(&review, &culprit);
+    let certain = item
+        .certain_run
+        .as_ref()
+        .expect("the certain break names its run");
+    // Tip, boundary, two bisect steps, then the culprit's first and second confirmation runs: the second made it
+    // certain.
+    assert_eq!(certain.run, 6);
+    assert_eq!(
+        certain.reason,
+        "Bisect found this change as the first failing commit."
+    );
+}
+
+/// A certain break whose revert cannot be applied still names the run that made it certain.
+#[tokio::test]
+async fn a_certain_break_that_cannot_be_reverted_still_carries_the_run() {
+    let h = history([
+        &[("src/a.txt", "a\n")],
+        &[("src/b.txt", "b\n")],
+        &[("src/state.txt", "BAD\n")],
+        &[("src/state.txt", "STILL BAD\n")],
+    ])
+    .await;
+    let broke = h.task_saying("Task 3.");
+    let outcome =
+        h.w.core
+            .crew_watch_main(&h.target, NOW + 100)
+            .await
+            .unwrap();
+    assert!(
+        matches!(&outcome, WatchOutcome::NeedsPerson { culprit: Some(task), .. } if task == &broke),
+        "{outcome:?}"
+    );
+    let review = review_queue(&h);
+    let item = review_item(&review, &broke);
+    let certain = item
+        .certain_run
+        .as_ref()
+        .expect("the certain break names its run");
+    assert_eq!(
+        certain.run, 6,
+        "the same second confirmation made it certain"
+    );
+}
+
+/// A break that does not reproduce twice is not certain, so its Review row records the failing check but no run.
+#[tokio::test]
+async fn a_break_that_is_not_certain_carries_no_run() {
+    let h = history_with(
+        &rules_with(ONCE_CHECK),
+        [
+            &[("src/a.txt", "a\n")],
+            &[("src/b.txt", "b\n")],
+            &[("src/c.txt", "c\n")],
+            &[("src/d.txt", "d\n")],
+        ],
+    )
+    .await;
+    let culprit = h.task_saying("Task 4.");
+    let outcome =
+        h.w.core
+            .crew_watch_main(&h.target, NOW + 100)
+            .await
+            .unwrap();
+    assert!(
+        matches!(&outcome, WatchOutcome::NeedsPerson { culprit: Some(task), .. } if task == &culprit),
+        "{outcome:?}"
+    );
+    // The break is in the ledger, with the check that failed, but the watch is not certain.
+    assert!(main_broken_row(&h, &culprit).failing_check.is_some());
+    let review = review_queue(&h);
+    let item = review_item(&review, &culprit);
+    assert!(item.certain_run.is_none(), "{item:?}");
 }
 
 /// Slice 4f's last "done when": main breaks at the third merge, and the watch bisects to that merge and reverts it.
