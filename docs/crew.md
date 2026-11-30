@@ -1552,6 +1552,13 @@ within a minute of the newest, and when, with Open the Board and Dismiss. Dismis
 (the newest `started_unix`); a later pause and resume shows the banner again. A failed capacity read draws no banner and leaves the
 queue as it is; the tab sends no write.
 
+**As built (web, the Crew tab in the side panel):** while Crew Preview is on, the right panel has an icon-only Crew tab after Side chat
+(Crew Designs `background-narrow-panel`, `crew-panel-*`). A tab order saved before it existed gets it after Side chat. Its body holds
+the Preview chip, Open in Crew, the Crew views control with only Background live (a view joins the control when its panel version is
+built; none is drawn disabled), and one card per background crew of the first git project. A card, or Open in Crew, opens the Crew
+page's Background tab (a watch's card asks for that watch). The launcher's Crew views entry stays the Planned row while Preview is off;
+with it on, its submenu opens or focuses the one Crew tab. The tab reads and navigates only.
+
 **As built (slice 4l, merge hook):** `crew/capacity/hooks.rs` is called by one line in `merge/queue.rs`, right after the area
 breaker's look at a stored merge, and does nothing with the Crew Preview flag off. It records the merged range's hunks and
 note in a detached task (the merge path is synchronous, git is async), against the project's `crew_person_commits` (the list an app path
