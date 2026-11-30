@@ -59,7 +59,7 @@ export function HostRow({ forge, off, busy, offline, onTurn, onRescan }: {
                   label={`${forge.name} actions`}
                   items={[
                     { label: "Turn off", onSelect: () => onTurn(false) },
-                    { label: "Rescan this host", disabled: offline, onSelect: onRescan },
+                    { label: "Rescan", disabled: offline, onSelect: onRescan },
                   ]}
                   onClose={() => setAt(null)}
                 />

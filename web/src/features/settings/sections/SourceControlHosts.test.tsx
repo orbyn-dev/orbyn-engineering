@@ -11,7 +11,7 @@ it("turns a host off from its More menu and back on with Turn on, with no confir
   render(<SourceControlSection />);
   const row = async () => within(await screen.findByRole("row", { name: /GitHub/ }));
   await user.click(await screen.findByRole("button", { name: "More for GitHub" }));
-  expect(screen.getByRole("menuitem", { name: "Rescan this host" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Rescan" })).toBeVisible();
   await user.click(screen.getByRole("menuitem", { name: "Turn off" }));
   const off = await row();
   await waitFor(() => expect(off.getByText("Off")).toBeVisible());
