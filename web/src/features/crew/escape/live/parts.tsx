@@ -76,11 +76,13 @@ function Row({ row, onOpen }: { row: EscapeRow; onOpen(id: string): void }) {
         ) : null}
       </div>
       <div>
-        <GapChip gap={row.gap} by={row.gap_by} />
+        <span className="cx-esc-wide"><GapChip gap={row.gap} by={row.gap_by} /></span>
+        <small className="cx-esc-narrow">Gap: {row.gap ? gapText(row.gap, row.gap_by) : "Not set"}</small>
       </div>
       <div>
-        <b>{row.engine}</b>
-        {row.areas.length ? <small>{row.areas.join(" · ")}</small> : null}
+        <b className="cx-esc-wide">{row.engine}</b>
+        {row.areas.length ? <small className="cx-esc-wide">{row.areas.join(" · ")}</small> : null}
+        <small className="cx-esc-narrow">Counts against: {row.engine}{row.areas.length ? ` · ${row.areas.join(" · ")}` : ""}</small>
       </div>
     </>
   );
@@ -89,7 +91,7 @@ function Row({ row, onOpen }: { row: EscapeRow; onOpen(id: string): void }) {
 /** The log's table of escapes, newest found first. A row's name opens the escape's own page. */
 export function EscapeTable({ rows, onOpen }: { rows: readonly EscapeRow[]; onOpen(id: string): void }) {
   return (
-    <div className="cx-aptb" style={{ gridTemplateColumns: COLUMNS }}>
+    <div className="cx-aptb cx-esc-table" style={{ gridTemplateColumns: COLUMNS }}>
       <div className="cx-h">When found</div>
       <div className="cx-h">What escaped</div>
       <div className="cx-h">State</div>
