@@ -22,11 +22,14 @@ const answer = (): ActionResult => ({ ok: true, device: DEVICE, image: PIXEL_PNG
 function install(options: {
   actions?: ActionType[];
   act?: (action: DeviceAction) => Promise<ActionResult>;
+  detail?: () => Promise<DeviceDetail>;
 } = {}) {
   const calls: DeviceAction[] = [];
   const api: DevicesApi = {
     list: async (): Promise<DeviceList> => ({ devices: [DEVICE], platforms: [] }),
-    detail: async (): Promise<DeviceDetail> => ({ ...DEVICE, actions: options.actions ?? ["screenshot", "frame", "power_off"] }),
+    detail: async (): Promise<DeviceDetail> => options.detail
+      ? options.detail()
+      : ({ ...DEVICE, actions: options.actions ?? ["screenshot", "frame", "power_off"] }),
     act: async (id, action) => {
       if (id !== DEVICE.id) throw new Error("wrong device");
       calls.push(action);
@@ -152,4 +155,67 @@ it("does not poll while a write of the view is in flight", async () => {
   releaseShot(answer());
   await flush(100);
   expect(calls.filter((action) => action.type === "frame")).toHaveLength(2);
+});
+
+it("shows the stopped note, not Starting, when the capability read fails", async () => {
+  install({ detail: () => Promise.reject(new ApiFailure("tool_failed", "The device tool could not do that. Try again.", 502)) });
+  renderView();
+  await flush();
+
+  expect(screen.getByText("The live screen stopped. Try again.")).toBeVisible();
+  expect(screen.queryByText("Starting the live screen…")).toBeNull();
+});
+
+it("restarts the stream on the new client when the installed DevicesApi is replaced", async () => {
+  let firstSignal: AbortSignal | undefined;
+  const first = install({});
+  const firstDetail = first.api.detail;
+  first.api.detail = (id, signal) => { firstSignal = signal; return firstDetail(id, signal); };
+  renderView();
+  await flush();
+  expect(first.calls.map((action) => action.type)).toEqual(["frame"]);
+  expect(firstSignal?.aborted).toBe(false);
+
+  const second = install({});
+  await flush();
+
+  expect(firstSignal?.aborted).toBe(true);
+  expect(second.calls.some((action) => action.type === "frame")).toBe(true);
+});
+
+it("makes a write wait for the frame in flight, sends it once, and starts no frame beside it", async () => {
+  let releaseFrame!: (value: ActionResult) => void;
+  let releaseWrite!: (value: ActionResult) => void;
+  const calls: DeviceAction[] = [];
+  install({
+    actions: ["screenshot", "frame", "rotate", "power_off"],
+    act: (action) => {
+      calls.push(action);
+      if (action.type === "frame") return new Promise<ActionResult>((resolve) => { releaseFrame = resolve; });
+      return new Promise<ActionResult>((resolve) => { releaseWrite = resolve; });
+    },
+  });
+  renderView();
+  await flush();
+  expect(calls.map((action) => action.type)).toEqual(["frame"]);
+
+  const rotate = screen.getByRole("button", { name: "Rotate" });
+  fireEvent.click(rotate);
+  fireEvent.click(rotate);
+  await flush(2000);
+  // The frame has not answered: the write is held back and no second frame starts.
+  expect(calls.map((action) => action.type)).toEqual(["frame"]);
+
+  releaseFrame(answer());
+  await flush();
+  expect(calls.map((action) => action.type)).toEqual(["frame", "rotate"]);
+
+  // The write is in flight: still no new frame, however long it takes.
+  await flush(5000);
+  expect(calls.filter((action) => action.type === "frame")).toHaveLength(1);
+  expect(calls.filter((action) => action.type !== "frame")).toHaveLength(1);
+
+  releaseWrite(answer());
+  await flush(1000);
+  expect(calls.filter((action) => action.type === "frame").length).toBeGreaterThanOrEqual(2);
 });

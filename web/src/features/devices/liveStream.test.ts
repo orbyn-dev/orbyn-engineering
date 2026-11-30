@@ -3,6 +3,7 @@ import { ApiFailure } from "../../api/client";
 import { PIXEL_PNG } from "../../../mock/devices";
 import { setDevicesApi } from "./api";
 import type { ActionResult, ActionType, Device, DeviceAction, DeviceDetail, DeviceList, DevicesApi } from "./contract";
+import { whenLiveIdle } from "./liveStream";
 import { devicesLivePlannedApi, setDevicesPlannedApi } from "./planned";
 
 const DEVICE: Device = {
@@ -20,11 +21,14 @@ const answer = (): ActionResult => ({ ok: true, device: DEVICE, image: PIXEL_PNG
 function install(options: {
   actions?: ActionType[];
   act?: (action: DeviceAction) => Promise<ActionResult>;
+  detail?: () => Promise<DeviceDetail>;
 } = {}) {
   const calls: DeviceAction[] = [];
   const api: DevicesApi = {
     list: async (): Promise<DeviceList> => ({ devices: [DEVICE], platforms: [] }),
-    detail: async (): Promise<DeviceDetail> => ({ ...DEVICE, actions: options.actions ?? ["screenshot", "frame", "power_off"] }),
+    detail: async (): Promise<DeviceDetail> => options.detail
+      ? options.detail()
+      : ({ ...DEVICE, actions: options.actions ?? ["screenshot", "frame", "power_off"] }),
     act: (id, action) => {
       calls.push(action);
       if (id !== DEVICE.id) return Promise.reject(new Error("wrong device"));
@@ -198,4 +202,44 @@ it("drops a frame that arrives after abort", async () => {
   await vi.advanceTimersByTimeAsync(1000);
   expect(frame).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("answers false when the capability read fails, and null when it is aborted", async () => {
+  const { calls } = install({ detail: () => Promise.reject(new ApiFailure("tool_failed", "The device tool could not do that. Try again.", 502)) });
+  const frame = vi.fn();
+
+  await expect(devicesLivePlannedApi().stream(DEVICE.id, frame)).resolves.toBe(false);
+
+  const controller = new AbortController();
+  let fail!: (error: unknown) => void;
+  install({ detail: () => new Promise<DeviceDetail>((_resolve, reject) => { fail = reject; }) });
+  const pending = devicesLivePlannedApi().stream(DEVICE.id, frame, controller.signal);
+  controller.abort();
+  fail(new DOMException("aborted", "AbortError"));
+  await expect(pending).resolves.toBeNull();
+
+  expect(frame).not.toHaveBeenCalled();
+  expect(calls).toEqual([]);
+});
+
+it("whenLiveIdle waits for the frame request in flight and resolves at once without one", async () => {
+  let release!: (value: ActionResult) => void;
+  install({ act: () => new Promise<ActionResult>((resolve) => { release = resolve; }) });
+  const controller = new AbortController();
+
+  await expect(whenLiveIdle(DEVICE.id)).resolves.toBeUndefined();
+
+  await devicesLivePlannedApi().stream(DEVICE.id, () => {}, controller.signal);
+  await vi.advanceTimersByTimeAsync(0);
+
+  let idle = false;
+  void whenLiveIdle(DEVICE.id).then(() => { idle = true; });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(idle).toBe(false);
+
+  release(answer());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(idle).toBe(true);
+
+  controller.abort();
 });

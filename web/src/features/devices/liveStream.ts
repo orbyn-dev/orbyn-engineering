@@ -41,6 +41,14 @@ export function setLiveDevicesApi(get: (() => DevicesApi) | null): void {
   source = get;
 }
 
+/** The frame request in flight per device id, so a person's write can wait for it instead of hitting `device_busy`. */
+const inFlight = new Map<string, Promise<void>>();
+
+/** Resolves once the frame request already in flight for this device (if any) has answered or failed. */
+export async function whenLiveIdle(id: string): Promise<void> {
+  await inFlight.get(id);
+}
+
 const codeOf = (error: unknown): string => {
   if (error instanceof ApiFailure) return error.code;
   if (typeof error === "object" && error !== null && "code" in error) {
@@ -51,7 +59,8 @@ const codeOf = (error: unknown): string => {
 };
 
 /**
- * Start the poll. Resolves `null` when the service does not list `frame` (Planned), `true` once the stream is running;
+ * Start the poll. Resolves `null` when the service does not list `frame` (Planned) or on abort, `false` when the
+ * capability read failed, `true` once the stream is running;
  * frames then arrive through `onFrame` until `signal` aborts. Failures that stop the stream are reported through
  * `options.onStopped`, because this promise has already answered by then.
  */
@@ -70,8 +79,9 @@ export async function streamDeviceFrames(
     if (signal?.aborted) return null;
     if (!Array.isArray(detail.actions) || !detail.actions.includes("frame")) return null;
   } catch {
-    // Without the detail's action list there is no proof the stream exists: the view keeps its Planned note.
-    return null;
+    // An abort is not a failure. A failed capability read is: answer `false` so the view shows Try again instead of
+    // "Starting the live screen..." forever.
+    return signal?.aborted ? null : false;
   }
 
   let stopped = false;
@@ -165,7 +175,12 @@ export async function streamDeviceFrames(
 
       let wait = FRAME_DELAY_MS;
       try {
-        const answer = await api.act(id, { type: "frame" });
+        const request = api.act(id, { type: "frame" });
+        const tracked: Promise<void> = request.then(() => undefined, () => undefined).then(() => {
+          if (inFlight.get(id) === tracked) inFlight.delete(id);
+        });
+        inFlight.set(id, tracked);
+        const answer = await request;
         if (stopped) return;
         failures = 0;
         // A frame that arrives after the window hid is not drawn; the next poll waits for visibility.

@@ -6,6 +6,7 @@ import { Button, IconButton, Pill } from "../../ui/controls";
 import { devicesApi, useApiVersion } from "./api";
 import { HINGE_MAX, HINGE_MIN, type ButtonName, type Device, type DeviceAction, type HingePreset } from "./contract";
 import { clampAngle, controlsFor, hingeLabel, nextOrientation, orientationLabel, plain, postureLabel, screenshotSrc, stateLabel } from "./model";
+import { whenLiveIdle } from "./liveStream";
 import { devicesLivePlannedApi, devicesPlannedApi, liveScreenIsReal, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
 import { DeviceToolsButton } from "./tools/DeviceTools";
 
@@ -118,7 +119,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       alive = false;
       controller.abort();
     };
-  }, [device.id, device.state, plannedSeen, initialTyping, initialText, liveAttempt]);
+  }, [device.id, device.state, seen, plannedSeen, initialTyping, initialText, liveAttempt]);
 
   useEffect(() => () => { if (ringTimer.current) clearTimeout(ringTimer.current); }, []);
 
@@ -143,6 +144,8 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     setFailure(null);
     const fail = (text: string) => setFailure({ text, again: () => { void run(body, verb); } });
     try {
+      // The poll is already stopped for new requests; let the frame in flight answer before the write.
+      await whenLiveIdle(device.id);
       const result = await devicesApi().act(device.id, body);
       if (typeof result.device === "object" && result.device !== null && result.device.id === device.id) {
         answered.current = true;
@@ -178,6 +181,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     setBusy(true);
     setFailure(null);
     try {
+      await whenLiveIdle(device.id);
       const answer = await devicesPlannedApi().restart(device.id);
       if (answer === null) setFailure({ text: "Restarting a device is Planned. The service has no such action yet.", again: () => { void restart(); } });
       else onRestart();

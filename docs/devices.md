@@ -286,7 +286,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   frame yet says "Starting the live screen…"; a stream that gives up after five failures (or a terminal `device_not_booted`,
   `device_not_found`, `person_required`/`desktop_required`) says "The live screen stopped. Try again." and offers Try again, which
   restarts it. A `device_busy` answer waits 1 s; the poll pauses while the view's own write is in flight and while the window is
-  hidden, and an abort drops a late frame. The Live screen Planned pill leaves the list only once the stream answers `true`, so a
+  hidden, a write waits for the frame already in flight and polling resumes after it, and an abort drops a late frame. The Live screen Planned pill leaves the list only once the stream answers `true`, so a
   device whose detail does not list `frame` keeps "No screenshot yet. The live screen is Planned." while Screenshot, Rotate, the
   Android buttons, Power off and the fold controls keep working. **The live screen has not run against a real adb; iOS has not run on
   a real simulator.** Pointer, typing and the driving agent stay Planned: the production client answers `null` and sends nothing, so
