@@ -11,6 +11,7 @@ import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
+import { useCrewBrief } from "../../crew";
 import { CommandBlocks } from "./blocks/CommandBlocks";
 import { SilenceStrip } from "./attention/SilenceStrip";
 import { useWaitingTerminals } from "./attention/store";
@@ -136,6 +137,8 @@ export function TerminalDrawerBody({
   const [ending, setEnding] = useState<TerminalInfo[] | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const pushToast = useUi((state) => state.pushToast);
+  // One crews read for the drawer, however many blocks it draws.
+  const crew = useCrewBrief(threadId);
   const { reload } = terminals;
   const reveal = useUi((state) => state.terminalReveal);
   const waiting = useWaitingTerminals(threadId);
@@ -519,6 +522,7 @@ export function TerminalDrawerBody({
                   write={watching ? undefined : (text) => controlsOf(keyOf(terminal))?.write(text)}
                   onRunAgainInNewTab={watching ? undefined : (text) => void openForRerun(text)}
                   interrupt={watching ? undefined : () => controlsOf(keyOf(terminal))?.interrupt()}
+                  crew={crew}
                 />
                 <TerminalPanel
                   threadId={threadId}
