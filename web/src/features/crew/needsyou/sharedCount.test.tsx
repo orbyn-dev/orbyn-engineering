@@ -21,6 +21,8 @@ beforeEach(() => {
 });
 
 const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew/needs-you")).length;
+const sharedReads = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/api/crew/needs-you" && (init?.method ?? "GET") === "GET").length;
+const dismissPosts = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/api/crew/needs-you/dismiss" && init?.method === "POST");
 
 describe("the sidebar's Crew count and the Inbox", () => {
   it("show one number from one read, and both change at once when a row is dismissed", async () => {
@@ -44,8 +46,15 @@ describe("the sidebar's Crew count and the Inbox", () => {
     expect(count).toHaveTextContent("1");
     // One read feeds both: the sidebar's count adds no read of its own.
     expect(reads()).toBe(inboxReads);
+    const before = sharedReads();
     await user.click(within(list).getByRole("button", { name: /^Dismiss/ }));
+    // The dismissal is the service's, and the one reload that follows drops the row and the shared count together.
+    await waitFor(() => expect(dismissPosts()).toHaveLength(1));
+    expect(JSON.parse(String(dismissPosts()[0]![1]!.body))).toEqual({ kind: "worker_stopped_twice", id: "7a3e91c" });
+    await waitFor(() => expect(sharedReads()).toBe(before + 1));
     await waitFor(() => expect(screen.queryByLabelText(/wait.* for you/)).toBeNull());
     expect(await screen.findByText("Nothing needs you")).toBeVisible();
+    // Nothing was remembered in this browser: the service now answers a shorter read.
+    expect(window.localStorage.getItem("orbyn.needsyou.dismissedStops")).toBeNull();
   });
 });
