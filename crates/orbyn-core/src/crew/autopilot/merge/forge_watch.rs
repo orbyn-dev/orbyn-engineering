@@ -139,7 +139,7 @@ impl Core {
                     }
                     None
                 }
-                super::watch::Found::Certain(record) => {
+                super::watch::Found::Certain { record, .. } => {
                     if crew_id.is_some_and(|crew| record.crew_id != crew) {
                         // Another crew's merge: its own lead or the person decides. This caller records nothing about it.
                         None
