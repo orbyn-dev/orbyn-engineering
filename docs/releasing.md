@@ -68,4 +68,19 @@ Each item is UNVERIFIED: only CI has run.
 - UNVERIFIED: SmartScreen behaviour on the unsigned NSIS installer.
 - UNVERIFIED: macOS Screen Recording, Accessibility and folder access are re-granted after an update.
 - UNVERIFIED: Gatekeeper behaviour with the ad-hoc signed bundle on current macOS (Open Anyway, or "damaged").
-- UNVERIFIED: the updater end to end, check, download, install, relaunch (issues #514 and #515).
+- UNVERIFIED: the updater end to end on Windows (issue #515).
+
+The updater's macOS local leg has a harness in `scripts/updater-e2e-macos.mjs` (issue #515). It
+builds two throwaway releases with a generated minisign key pair, serves `latest.json` and the
+app archive from a loopback server (fixed port 47155, since the endpoint is compiled in; `ORBYN_UPDATER_E2E_PORT` overrides it), installs v1 into a sandbox, and covers the happy path, a
+wrong-key signature, a version-binding mismatch and a no-update answer. The test apps carry a throwaway bundle identifier (`com.kinqsradio.orbyn.engineering.updater-e2e`): the single-instance plugin keys a fixed `/tmp` socket on the identifier, so with the real identifier any installed Orbyn app would swallow every launch. Its limits: macOS arm64
+only; throwaway keys; loopback `http` through `dangerousInsecureTransportProtocol` (the
+production build uses https); a debug-assertions service so `ORBYN_DEV_DISABLE_PERSON_KEY`
+bypasses the person-key gate (the gate itself is not exercised); and an ad hoc signed bundle, so
+Gatekeeper and Developer ID notarization are not exercised. The relaunch uses Tauri's direct-spawn
+fallback because LaunchServices would drop the sandbox environment, so the preferred
+LaunchServices restart is not exercised. Windows is not covered.
+
+result: see the line below
+
+Last run: 1 Dec 2026, macOS 27 arm64 (Apple silicon), all four cases passed on real builds: happy path (available, downloading, ready, installing; installed 0.1.1 and relaunched), wrong key and version binding (both refused before ready, 0.1.0 kept), no update (idle). Windows was not run.
