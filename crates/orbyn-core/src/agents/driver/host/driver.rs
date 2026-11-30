@@ -658,6 +658,10 @@ impl EngineDriver for HostDriver {
         self.inner.supports_writing()
     }
 
+    fn supports_one_shot(&self) -> bool {
+        true
+    }
+
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
         self.inner.one_shot(prompt, model).await
     }

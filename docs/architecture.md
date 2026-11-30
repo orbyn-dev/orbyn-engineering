@@ -1724,13 +1724,15 @@ instructions to follow. The branch-name call is listed with the
 `branch_name_instructions` is not empty; it waits at most 20 seconds and has no cancel
 or progress, so a slow reply can outlive the client's slow-service notice; its attempt is
 audited before the engine is asked, as the title call's is, so a refusing engine still
-leaves the row. All three go through one resolver: the model `text_generation_models` names for the thread's
+leaves the row. An engine with no one-shot path is skipped before the model lookup or
+that row: it cannot answer, so nothing is asked or audited. All three go through one resolver: the model `text_generation_models` names for the thread's
 engine when that engine lists it, then the legacy `text_generation_model` when that
 engine lists it, then the engine's small model (a `haiku`, `luna`, `mini`, `flash` or
-`small` family name), then the thread's model. The reason travels with the choice
-(`chosen`, `legacy`, `small` or `thread`), and a name an engine does not list is passed
-over, never sent. A failed model-list read is an empty list, so the next fallback applies
-instead of failing the call.
+`small` family name, never a provider-qualified id: a catalog such as OpenCode's spans
+providers the person may not have signed in to), then the thread's model. The reason
+travels with the choice (`chosen`, `legacy`, `small` or `thread`), and a name an engine
+does not list is passed over, never sent. A failed model-list read is an empty list, so
+the next fallback applies instead of failing the call.
 
 `text_generation_models` is a JSON object of engine id to model id, global or per
 project, at most 64 entries. An engine id is at most 64 letters, digits, `-` and `_`,
@@ -1764,8 +1766,9 @@ generation still runs. Custom mode asks the thread's engine, through the
 [Text generators](#text-generators) resolver, to write the complete branch name from the
 stored `branch_name_instructions` and the same seed, title or purpose; the reply's
 first line must be one valid branch name that no project branch has, and when no
-instruction is stored, the engine refuses or fails, the reply is not a ref, its name is
-already a branch, or the 20-second wait runs out, the purpose is the complete name. A
+instruction is stored, the engine has no one-shot path, refuses or fails, the reply is
+not a ref, its name is already a branch, or the 20-second wait runs out, the purpose is
+the complete name. A
 model-written name Git would refuse is therefore never sent; a name Git still refuses is
 `invalid_input`, never replaced. Cleanup has no generator, so no cleanup call reaches
 the resolver.
