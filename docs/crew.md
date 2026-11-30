@@ -2066,7 +2066,7 @@ reason.
 ## Start a task from a brief
 
 A person starts a Crew task from their own words: `POST /api/crew/tasks`, a `Person` route, local only and behind the Crew
-Preview flag. The body is `{ project, goal, brief, evidence?, profile? }`; the answer is `{ task_id, card }`, where `card` is
+Preview flag. The body is `{ project, goal, brief, evidence?, profile? }`; the answer is `{ task_id, card? }`, where `card` is
 the Taskboard's `FlowCard` for the new task.
 
 - **What is read.** The project must exist (`404 not_found`) and be trusted (`403 folder_untrusted`). `goal` is one line of
@@ -2086,6 +2086,14 @@ the Taskboard's `FlowCard` for the new task.
   own required checks are inherited like every other start's. **The key proves scope, size and the repository's own checks, not that the change is correct.**
 - **The record.** The audit row `crew.task.start_from_brief` holds ids and counts only: never the goal, the brief or the
   evidence text. With the Preview flag off the route answers as a route that does not exist.
+- **What the worker can see.** A person picks the terminal block and the crew redactor runs over it, but a worker engine that
+  can see the brief can see that text.
+- **If a start is interrupted.** The lead thread (titled with the goal) is taken back when the start is refused before a task
+  exists. If the process stops in that window, the thread may remain as an empty thread with no task, which a person can
+  archive; no task was created. Once a task exists, a failure to read it back or to build its card never fails the answer
+  (a retry would make a second task): `card` is then absent, and the board shows the task.
+- **The gap is reserved, not just checked.** The check and the timestamp are one step, so two overlapping starts cannot both
+  pass; a start that is refused or fails before a task exists gives the gap back.
 
 ## As built (re-run checks)
 

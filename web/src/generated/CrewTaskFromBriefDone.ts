@@ -4,4 +4,9 @@ import type { FlowCard } from "./FlowCard";
 /**
  * The answer to a start: the new task's id, and its card as the Taskboard reads it.
  */
-export type CrewTaskFromBriefDone = { task_id: string, card: FlowCard, };
+export type CrewTaskFromBriefDone = { task_id: string, 
+/**
+ * The task's Taskboard card; absent when the card could not be built right after the start, in which case the task exists and
+ * the board shows it.
+ */
+card?: FlowCard | null, };

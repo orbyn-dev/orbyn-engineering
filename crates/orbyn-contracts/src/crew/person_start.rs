@@ -51,6 +51,10 @@ wire! {
 /// The answer to a start: the new task's id, and its card as the Taskboard reads it.
 pub struct CrewTaskFromBriefDone {
     pub task_id: String,
-    pub card: FlowCard,
+    /// The task's Taskboard card; absent when the card could not be built right after the start, in which case the task exists and
+    /// the board shows it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub card: Option<FlowCard>,
 }
 }

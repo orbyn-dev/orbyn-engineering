@@ -163,13 +163,14 @@ async fn one_start_stores_one_medium_person_started_task_and_answers_its_card() 
     );
     let lead = w.core.store.thread(&task.crew_id).unwrap();
     assert_eq!(lead.title, "Fix the flaky test.");
-    assert_eq!(answer.card.id, task.id);
-    assert_eq!(answer.card.name, "Fix the flaky test.");
+    let card = answer.card.as_ref().expect("the card is built");
+    assert_eq!(card.id, task.id);
+    assert_eq!(card.name, "Fix the flaky test.");
     assert_eq!(key_scope(&task.id, &w), json!(["src/**"]));
-    assert_eq!(answer.card.kind, "implement");
-    assert_eq!(answer.card.state, task.state);
-    assert_eq!(answer.card.state, "running");
-    assert!(!answer.card.could_not_start);
+    assert_eq!(card.kind, "implement");
+    assert_eq!(card.state, task.state);
+    assert_eq!(card.state, "running");
+    assert!(!card.could_not_start);
     let brief = w.core.store.crew_brief(&task.id).unwrap().unwrap();
     assert_eq!(brief.kind, wire::BriefKind::Implement);
     assert_eq!(brief.outcome, "Fix the flaky test.");
@@ -536,4 +537,67 @@ fn the_start_refusals_keep_the_plain_errors_the_other_starts_give() {
         mapped.public_message(),
         "review capacity: 3 merges wait; the limit is 2."
     );
+}
+
+#[tokio::test]
+async fn a_card_that_cannot_be_built_leaves_the_started_task_answered_without_it() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let project = project(&w);
+    let answer = w
+        .core
+        .crew_start_from_brief(&body(&project, "A goal.", "A brief."), "user")
+        .await
+        .unwrap();
+    assert!(
+        w.core.card_best_effort(&answer.task_id).is_some(),
+        "the normal path builds the card"
+    );
+    // The card step failing never takes the task id away: an id that has no card is None, not an error.
+    assert!(w.core.card_best_effort("no-such-task").is_none());
+}
+
+#[tokio::test]
+async fn two_overlapping_starts_in_one_project_let_exactly_one_through() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let project = project(&w);
+    let first = body(&project, "First task.", "Do the first thing.");
+    let second = body(&project, "Second task.", "Do the second thing.");
+    let (a, b) = tokio::join!(
+        w.core
+            .crew_start_from_brief_within(&first, "user", START_GAP_SECS),
+        w.core
+            .crew_start_from_brief_within(&second, "user", START_GAP_SECS),
+    );
+    let (done, refused) = match (a, b) {
+        (Ok(done), Err(error)) | (Err(error), Ok(done)) => (done, error),
+        (Ok(_), Ok(_)) => panic!("both overlapping starts passed the gap"),
+        (Err(a), Err(b)) => panic!("neither start passed: {a:?} {b:?}"),
+    };
+    assert_eq!((refused.status(), refused.code()), (409, "too_soon"));
+    assert!(w.core.store.crew_task(&done.task_id).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_refused_start_does_not_use_up_the_gap() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let project = project(&w);
+    let secret = format!("sk-{}", "a1".repeat(12));
+    let error = w
+        .core
+        .crew_start_from_brief_within(
+            &body(&project, &format!("Use {secret} now"), "A clean brief."),
+            "user",
+            START_GAP_SECS,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!((error.status(), error.code()), (400, "invalid_input"));
+    w.core
+        .crew_start_from_brief_within(
+            &body(&project, "A valid goal.", "A clean brief."),
+            "user",
+            START_GAP_SECS,
+        )
+        .await
+        .expect("a refused start leaves the gap free");
 }

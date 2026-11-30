@@ -15,6 +15,11 @@
 //! exists, takes the thread back. The audit row is `crew.task.start_from_brief`, with ids and counts only.
 //!
 //! **One start per project per five seconds.** The guard is an in-memory timestamp per project, a double-click guard and not a record.
+//! The check and the timestamp are one step under one lock, so two overlapping starts cannot both pass. The timestamp is given back
+//! when the start is refused or fails before a task exists, so a refused start does not use up the gap.
+//!
+//! **A started task is always answered.** Once a task exists, a failure to read it back or to build its card never becomes an
+//! error (a retry would make a second task): the answer carries the task id and, if the card could not be built, no card.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -178,7 +183,7 @@ impl Core {
         }
         let goal = one_line("goal", &body.goal, GOAL_MAX)?;
         let brief = brief_text(&body.brief)?;
-        self.refuse_recent_start(&project.id, gap)?;
+        let reservation = self.reserve_start(&project.id, gap)?;
         // H2 before redaction: a secret is refused, never stored as a few dots. The guard's class is not shown either; the person
         // reads one plain sentence, so the answer cannot confirm what was found. The person's own words are checked before the
         // evidence is read, so a bad evidence reference cannot hide a secret in them.
@@ -278,19 +283,20 @@ impl Core {
                 },
             })
             .await;
-        let task = match launched {
+        let (task_id, task) = match launched {
             Ok(answer) => {
                 let Some(id) = answer.get("task").and_then(Value::as_str) else {
                     return Err(CoreError::Internal("a crew start answered no task".into()));
                 };
-                match self.store.crew_task(id)? {
-                    Some(task) => task,
-                    None => {
-                        return Err(CoreError::Internal(
-                            "a crew start answered a task it did not store".into(),
-                        ));
+                // The task exists now: a failure to read it back is logged and never turns the answer into an error.
+                let task = match self.store.crew_task(id) {
+                    Ok(task) => task,
+                    Err(error) => {
+                        tracing::warn!(%error, task = %id, "could not read a task right after a brief start");
+                        None
                     }
-                }
+                };
+                (id.to_owned(), task)
             }
             Err(error) => {
                 // A refusal before any task existed takes the lead thread back and is the answer. A late refusal that left a task
@@ -301,20 +307,20 @@ impl Core {
                     .into_iter()
                     .next()
                 {
-                    Some((task, _)) => task,
+                    Some((task, _)) => (task.id.clone(), Some(task)),
                     None => return self.discard_lead(&thread.id, refusal(error)),
                 }
             }
         };
-        self.note_start(&project.id);
+        reservation.commit();
         if let Err(error) = self.record_user_audit(
             actor,
             "crew.task.start_from_brief",
-            &task.id,
+            &task_id,
             &thread.id,
             json!({
-                "task": task.id,
-                "run": task.run_id,
+                "task": task_id,
+                "run": task.as_ref().map(|task| task.run_id.clone()),
                 "project": project.id,
                 "files": files.len(),
                 "goal_chars": goal.chars().count(),
@@ -322,13 +328,22 @@ impl Core {
                 "evidence_bytes": evidence.as_ref().map_or(0, String::len),
             }),
         ) {
-            tracing::warn!(%error, task = %task.id, "could not record a task started from a brief");
+            tracing::warn!(%error, task = %task_id, "could not record a task started from a brief");
         }
-        let card = self.crew_flow_card(&task.id)?;
-        Ok(wire::CrewTaskFromBriefDone {
-            task_id: task.id,
-            card,
-        })
+        let card = self.card_best_effort(&task_id);
+        Ok(wire::CrewTaskFromBriefDone { task_id, card })
+    }
+
+    /// The task's Taskboard card, or `None` when it cannot be built. The task already exists, so this never fails the start; the
+    /// log holds the task id and the error, never the task's content.
+    pub(super) fn card_best_effort(&self, task_id: &str) -> Option<wire::FlowCard> {
+        match self.crew_flow_card(task_id) {
+            Ok(card) => Some(card),
+            Err(error) => {
+                tracing::warn!(%error, task = %task_id, "could not build the card of a task started from a brief");
+                None
+            }
+        }
     }
 
     /// The block of the project the person named, as text: the thread must be the project's own, and every lookup that fails or is
@@ -355,31 +370,24 @@ impl Core {
         terminal_block_text(&blocks, &evidence.block)
     }
 
-    /// Refuses a start too soon after the last one in the same project. The gap is a double-click guard; `0` turns it off for a test.
-    fn refuse_recent_start(&self, project: &str, gap: i64) -> Result<()> {
+    /// Refuses a start too soon after the last one in the same project, and otherwise reserves the gap in the same step, under one
+    /// lock, so two overlapping starts cannot both pass. The reservation is given back when it is dropped without `commit`. The gap
+    /// is a double-click guard; `0` turns it off for a test.
+    fn reserve_start(&self, project: &str, gap: i64) -> Result<StartReservation<'_>> {
         if gap <= 0 {
-            return Ok(());
+            return Ok(StartReservation::new(self, project, None, false));
         }
         let now = crate::util::unix_now();
-        let starts = self
+        let mut starts = self
             .crew_brief_starts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if starts
-            .get(project)
-            .is_some_and(|last| now.saturating_sub(*last) < gap)
-        {
+        let previous = starts.get(project).copied();
+        if previous.is_some_and(|last| now.saturating_sub(last) < gap) {
             return Err(too_soon());
         }
-        Ok(())
-    }
-
-    /// Records when a start was accepted, for the next request's gap.
-    fn note_start(&self, project: &str) {
-        self.crew_brief_starts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(project.to_owned(), crate::util::unix_now());
+        starts.insert(project.to_owned(), now);
+        Ok(StartReservation::new(self, project, previous, true))
     }
 
     /// Takes back a lead thread whose start refused before a task existed, and answers the refusal. A failure to clean up is logged;
@@ -397,5 +405,56 @@ impl Core {
             );
         }
         Err(error)
+    }
+}
+
+/// The gap a start reserved for its project. Dropped without `commit`, it puts the previous timestamp back, so a start that
+/// is refused or fails before a task exists does not use up the gap.
+struct StartReservation<'a> {
+    core: &'a Core,
+    project: String,
+    previous: Option<i64>,
+    armed: bool,
+}
+
+impl<'a> StartReservation<'a> {
+    fn new(core: &'a Core, project: &str, previous: Option<i64>, armed: bool) -> Self {
+        Self {
+            core,
+            project: project.to_owned(),
+            previous,
+            armed,
+        }
+    }
+
+    /// A task exists: the start keeps its timestamp, taken again now, for the next request's gap.
+    fn commit(mut self) {
+        self.armed = false;
+        self.core
+            .crew_brief_starts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(self.project.clone(), crate::util::unix_now());
+    }
+}
+
+impl Drop for StartReservation<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut starts = self
+            .core
+            .crew_brief_starts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match self.previous {
+            Some(last) => {
+                starts.insert(self.project.clone(), last);
+            }
+            None => {
+                starts.remove(&self.project);
+            }
+        }
     }
 }
