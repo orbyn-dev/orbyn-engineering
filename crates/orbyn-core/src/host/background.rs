@@ -3,14 +3,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use orbyn_contracts::Project;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use super::shell::PowerState;
 use crate::app::Core;
 use crate::source_control::git;
 
@@ -74,20 +73,11 @@ pub fn period(profile: Profile, minutes: f64) -> Option<Duration> {
     Some(Duration::from_secs(seconds as u64))
 }
 
-/// The gate a later desktop-shell change drives for lock, battery and low-power
-/// pauses. Nothing sets it yet: every caller uses the default, unpaused gate. It
-/// lives with its owner rather than in a global, so only that owner can pause it.
-#[derive(Clone, Default)]
-pub struct Pause(Arc<AtomicBool>);
-
-impl Pause {
-    pub fn is_paused(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
-
-    pub fn set(&self, paused: bool) {
-        self.0.store(paused, Ordering::SeqCst);
-    }
+/// Whether background work steps aside for the machine's power state. Every profile
+/// pauses while the screen is locked; only Saver also pauses on battery or in low
+/// power, because those are the conditions its slower cadence exists for.
+pub fn paused(profile: Profile, power: PowerState) -> bool {
+    power.locked || (profile == Profile::Saver && (power.on_battery || power.low_power))
 }
 
 /// Why a background loop is about to do another pass.
@@ -158,23 +148,26 @@ fn fetch_targets(projects: &[Project]) -> Vec<PathBuf> {
 }
 
 impl Core {
-    /// Runs the background refreshes until `stop` fires, with nothing pausing them.
-    pub async fn run_background_refresh(&self, stop: CancellationToken) {
-        self.run_background_refresh_with(stop, Pause::default())
-            .await;
-    }
-
     /// Runs the provider-health and Git-fetch refreshes until `stop` fires. Both
-    /// wait one full period before their first pass. `pause` skips a pass while set,
-    /// and a period of zero leaves that job off.
-    pub async fn run_background_refresh_with(&self, stop: CancellationToken, pause: Pause) {
+    /// wait one full period before their first pass, skip a pass while the shell
+    /// reports a pause, and a period of zero leaves that job off.
+    pub async fn run_background_refresh(&self, stop: CancellationToken) {
         tokio::join!(
-            self.provider_health_loop(stop.clone(), pause.clone()),
-            self.git_fetch_loop(stop, pause),
+            self.provider_health_loop(stop.clone()),
+            self.git_fetch_loop(stop),
         );
     }
 
-    async fn provider_health_loop(&self, stop: CancellationToken, pause: Pause) {
+    /// The state at this moment: the profile can change between passes, and so can
+    /// the shell's report of the screen and the power source.
+    fn background_paused(&self) -> bool {
+        paused(
+            Profile::from_value(&self.background_setting(PROFILE_SETTING)),
+            self.shell.power(),
+        )
+    }
+
+    async fn provider_health_loop(&self, stop: CancellationToken) {
         loop {
             let wait = self.sleep_until_next(PROVIDER_HEALTH_SETTING, &stop).await;
             if wait == Wait::Stop {
@@ -183,7 +176,7 @@ impl Core {
             if !should_run(wait) {
                 continue;
             }
-            if pause.is_paused() {
+            if self.background_paused() {
                 continue;
             }
             tokio::select! {
@@ -199,7 +192,7 @@ impl Core {
 
     /// Fetches run one at a time: each `fetch_origin` is awaited before the next
     /// target starts.
-    async fn git_fetch_loop(&self, stop: CancellationToken, pause: Pause) {
+    async fn git_fetch_loop(&self, stop: CancellationToken) {
         loop {
             let wait = self.sleep_until_next(GIT_FETCH_SETTING, &stop).await;
             if wait == Wait::Stop {
@@ -208,7 +201,7 @@ impl Core {
             if !should_run(wait) {
                 continue;
             }
-            if pause.is_paused() {
+            if self.background_paused() {
                 continue;
             }
             let projects = match self.store.list_projects() {
@@ -222,9 +215,9 @@ impl Core {
                 if stop.is_cancelled() {
                     return;
                 }
-                // The pause can be set while this pass is walking the projects, so
-                // check it again before every fetch.
-                if pause.is_paused() {
+                // The screen or power source can change while this pass is walking
+                // the projects, so check again before every fetch.
+                if self.background_paused() {
                     continue;
                 }
                 let origin = tokio::select! {
@@ -376,14 +369,83 @@ mod tests {
     }
 
     #[test]
-    fn the_pause_gate_toggles_and_clones_keep_the_same_state() {
-        let pause = Pause::default();
-        assert!(!pause.is_paused());
-        pause.set(true);
-        assert!(pause.is_paused());
-        assert!(pause.clone().is_paused());
-        pause.set(false);
-        assert!(!pause.is_paused());
+    fn the_pause_truth_table_covers_every_profile_and_power_state() {
+        // Balanced, Saver, Performance. Every profile pauses on lock; only Saver
+        // also pauses on battery or in low power.
+        let table = [
+            (
+                PowerState {
+                    locked: false,
+                    on_battery: false,
+                    low_power: false,
+                },
+                [false, false, false],
+            ),
+            (
+                PowerState {
+                    locked: false,
+                    on_battery: true,
+                    low_power: false,
+                },
+                [false, true, false],
+            ),
+            (
+                PowerState {
+                    locked: false,
+                    on_battery: false,
+                    low_power: true,
+                },
+                [false, true, false],
+            ),
+            (
+                PowerState {
+                    locked: false,
+                    on_battery: true,
+                    low_power: true,
+                },
+                [false, true, false],
+            ),
+            (
+                PowerState {
+                    locked: true,
+                    on_battery: false,
+                    low_power: false,
+                },
+                [true, true, true],
+            ),
+            (
+                PowerState {
+                    locked: true,
+                    on_battery: true,
+                    low_power: false,
+                },
+                [true, true, true],
+            ),
+            (
+                PowerState {
+                    locked: true,
+                    on_battery: false,
+                    low_power: true,
+                },
+                [true, true, true],
+            ),
+            (
+                PowerState {
+                    locked: true,
+                    on_battery: true,
+                    low_power: true,
+                },
+                [true, true, true],
+            ),
+        ];
+        for (power, expected) in table {
+            for (profile, want) in [Profile::Balanced, Profile::Saver, Profile::Performance]
+                .into_iter()
+                .zip(expected)
+            {
+                assert_eq!(paused(profile, power), want, "{profile:?} {power:?}");
+            }
+        }
     }
 
     #[test]

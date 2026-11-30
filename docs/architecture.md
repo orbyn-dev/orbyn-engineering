@@ -2853,8 +2853,11 @@ to app updates continue to `UpdateCenter`.
 
 **Background refresh.** With a desktop shell attached, the activity profile paces provider
 health and a fetch of only trusted projects' `origin`: saver 3x, balanced 1x, performance
-0.5x, at least a minute on the stored interval, and a stored 0 turns that job off. The
-pause gate is not driven yet. Fetches run one at a time with `-c protocol.ext.allow=never -c
+0.5x, at least a minute on the stored interval, and a stored 0 turns that job off. On
+macOS the shell polls lock, battery and low-power state every 30 s and tells the service;
+every profile pauses while the screen is locked, Saver also pauses on battery power or
+Low Power Mode; Windows does not report power state yet, so nothing pauses there; an
+unknown reading never pauses. Fetches run one at a time with `-c protocol.ext.allow=never -c
 core.fsmonitor=false -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules --quiet origin`; failures log only the exit code.
 
 **Page checks.** Crew's page checks reach the shell only for a status and an image
