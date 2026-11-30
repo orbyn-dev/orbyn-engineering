@@ -58,11 +58,27 @@
 .iss-age { color: var(--color-muted); font-size: var(--text-label); text-align: right; }
 .iss-bar { display: block; border-radius: 4px; background: var(--color-rowHover); }
 
+/* A tracker that did not answer while the rest did: one strip per failure above the rows or the empty block, with Retry. */
+.iss-strips { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.iss-strip { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--color-warnSoft); color: var(--color-warnText); font-size: var(--text-meta); }
+.iss-strip > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
 /* One-block states */
 .iss-block, .iss-nomatch { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 16px; text-align: center; }
 .iss-block h2, .iss-block b, .iss-nomatch b { margin: 0; font-size: var(--text-body); }
 .iss-block p, .iss-nomatch p { max-width: 46ch; margin: 0; color: var(--color-muted); font-size: var(--text-meta); }
 .iss-block-actions { display: flex; gap: 8px; margin-top: 4px; }
+/* The all-failed block on a phone: Retry then Copy details, each the full width of the block. */
+@media (max-width: 599px) {
+  .iss-failed .iss-block-actions { flex-direction: column; align-self: stretch; }
+  .iss-failed .iss-block-actions .btn { width: 100%; }
+}
+
+/* Under 480px a failed tracker's strip lets its words wrap, and Retry drops under them on the left. */
+@media (max-width: 480px) {
+  .iss-strip { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .iss-strip > span { flex: none; width: 100%; }
+}
 .iss-connect { display: flex; flex-direction: column; gap: 8px; width: min(520px, 100%); margin: 40px auto; padding: 0 16px; }
 .iss-connect h2 { margin: 0; font-size: var(--text-body); }
 .iss-connect > p { margin: 0 0 8px; color: var(--color-muted); font-size: var(--text-meta); }

@@ -2,13 +2,13 @@ import { CircleDot, Copy, RefreshCw, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { navigate } from "../../product/state/route";
 import { Button } from "../../ui/controls";
-import { TRACKER_KINDS, type TrackerKind, type TrackerRow } from "./contract";
+import { TRACKER_KINDS, type IssueList, type TrackerKind, type TrackerRow } from "./contract";
 import { trackerName } from "./model";
 
 /** The one-block states of the list: nothing to show, no way to reach the tracker, no tracker at all. */
-export function Block({ icon, title, children, actions, heading = true }: { icon: ReactNode; title: string; children?: ReactNode; actions?: ReactNode; heading?: boolean }) {
+export function Block({ icon, title, children, actions, heading = true, className }: { icon: ReactNode; title: string; children?: ReactNode; actions?: ReactNode; heading?: boolean; className?: string }) {
   return (
-    <div className="iss-block">
+    <div className={className ? `iss-block ${className}` : "iss-block"}>
       {icon}
       {heading ? <h2>{title}</h2> : <b>{title}</b>}
       {children ? <p>{children}</p> : null}
@@ -44,6 +44,59 @@ export const Unreachable = ({ who, onRetry, onCopy }: { who: string; onRetry(): 
     {who === "the tracker" ? "The tracker" : who} did not answer. Your issues are not changed. Orbyn tries again when you press Retry.
   </Block>
 );
+
+/**
+ * A tracker that did not answer while the list has something to show: one strip per failure above the rows, NoMatch or
+ * NoIssues. Retry asks for the whole list again.
+ */
+export function FailedStrips({ failed, onRetry }: { failed: IssueList["failed"]; onRetry(): void }) {
+  return (
+    <div className="iss-strips">
+      {failed.map(({ tracker, message }) => (
+        <div key={tracker} className="iss-strip" role="alert">
+          <span>{trackerName(tracker)} can’t be reached: {message}</span>
+          <Button tone="quiet" small onClick={onRetry}>Retry</Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Every selected tracker failed and there is nothing to list: the failed block takes the rows' place, and NoIssues and
+ * NoMatch do not draw either, however the filters stand.
+ */
+export function FailedTrackers({ failed, onRetry, onCopy }: { failed: IssueList["failed"]; onRetry(): void; onCopy(): void }) {
+  const one = failed.length === 1 ? failed[0]! : null;
+  return (
+    <Block
+      className="iss-failed"
+      icon={<X size={16} aria-hidden />}
+      title={one ? `${trackerName(one.tracker)} can’t be reached` : `Can’t reach ${failed.length} trackers`}
+      actions={
+        <>
+          <Button tone="primary" icon={<RefreshCw size={14} aria-hidden />} onClick={onRetry}>Retry</Button>
+          <Button tone="secondary" icon={<Copy size={14} aria-hidden />} onClick={onCopy}>Copy details</Button>
+        </>
+      }
+    >
+      {one ? (
+        <>{one.message} Your issues are not changed.</>
+      ) : (
+        <>
+          {failed.map(({ tracker, message }, at) => (
+            <span key={tracker}>
+              {trackerName(tracker)}: {message}
+              {at < failed.length - 1 ? <br /> : null}
+            </span>
+          ))}
+          <br />
+          Your issues are not changed.
+        </>
+      )}
+    </Block>
+  );
+}
 
 export const NoMatch = ({ words, onClear }: { words: string; onClear(): void }) => (
   <div className="iss-nomatch">
