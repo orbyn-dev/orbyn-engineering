@@ -21,6 +21,7 @@ import type { HistorySessionImported } from "../../generated/HistorySessionImpor
 import type { KeybindingReset } from "../../generated/KeybindingReset";
 import type { ProjectScopeCatalog } from "../../generated/ProjectScopeCatalog";
 import type { ProviderList } from "../../generated/ProviderList";
+import type { RecentRequests } from "../../generated/RecentRequests";
 import type { RedactionPatternDetail } from "../../generated/RedactionPatternDetail";
 import type { RedactionPatternInput } from "../../generated/RedactionPatternInput";
 import type { RedactionPatternTest } from "../../generated/RedactionPatternTest";
@@ -92,6 +93,21 @@ export function repairDatabase() {
 
 export function stopServiceProcess(pid: number) {
   return request("POST", `/api/diagnostics/processes/${pid}/stop`);
+}
+
+/** Pauses a process this service started; `started` is the row's own start time. */
+export function pauseServiceProcess(pid: number, started: number) {
+  return request("POST", `/api/diagnostics/processes/${pid}/pause`, { started });
+}
+
+/** Resumes a process this service paused; `started` is the row's own start time. */
+export function resumeServiceProcess(pid: number, started: number) {
+  return request("POST", `/api/diagnostics/processes/${pid}/resume`, { started });
+}
+
+/** The service's newest request timings, newest first; read only when the group opens. */
+export function readRecentRequests(signal?: AbortSignal) {
+  return request<RecentRequests>("GET", "/api/diagnostics/trace", undefined, signal);
 }
 
 export function sendOtlp(url: string) {

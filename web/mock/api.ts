@@ -11,6 +11,7 @@ import type { KeybindingRule } from "../src/generated/KeybindingRule.ts";
 import type { KeybindingsView } from "../src/generated/KeybindingsView.ts";
 import type { ModelInfo } from "../src/generated/ModelInfo.ts";
 import type { ProviderEntry } from "../src/generated/ProviderEntry.ts";
+import type { RecentRequests } from "../src/generated/RecentRequests.ts";
 import type { TextGeneratorEngine } from "../src/generated/TextGeneratorEngine.ts";
 import type { TextGenerators } from "../src/generated/TextGenerators.ts";
 /**
@@ -239,6 +240,8 @@ export function createMockApi(options: MockOptions = {}) {
   const nativeDeleted = new Set<string>();
   /** What a test changed of the diagnostics the service reports (events, processes, database). */
   let diagnosticsPatch: Partial<Diagnostics> = {};
+  /** What the service reports as its newest request timings. */
+  let recentRequests: RecentRequests = { requests: [] };
   /** Projects settings treats as checkouts of one repository, so a group selection has several members. */
   /** Programs the service found on the computer besides the engines it lists, as the provider list reports them. */
   let foundPrograms: ProviderEntry[] = [];
@@ -358,6 +361,7 @@ export function createMockApi(options: MockOptions = {}) {
     importedNative.clear();
     nativeDeleted.clear();
     diagnosticsPatch = {};
+    recentRequests = { requests: [] };
     groupedProjects = [];
     nativeCounts.clear();
     foundPrograms = [];
@@ -1092,7 +1096,7 @@ export function createMockApi(options: MockOptions = {}) {
       case "POST /api/acp":
         return acpRegistry.some((entry) => entry.id === seg[3]) ? { status: 204 } : err(404, "not_found", "That agent is not in the registry.");
       case "GET /api/diagnostics":
-        return { status: 200, body: { ...diagnostics(Date.now()), ...diagnosticsPatch } };
+        return { status: 200, body: seg[2] === "trace" ? recentRequests : { ...diagnostics(Date.now()), ...diagnosticsPatch } };
       case "POST /api/diagnostics":
         return seg[2] === "otlp" ? { status: 200, body: { ok: true, status: 200, message: null } } : { status: 204 };
       // No desktop app is attached to this service.
@@ -1836,6 +1840,10 @@ export function createMockApi(options: MockOptions = {}) {
     /** Changes what Settings › Maintenance reads as the service's diagnostics, until the next reset. */
     patchDiagnostics(patch: Partial<Diagnostics>) {
       diagnosticsPatch = { ...diagnosticsPatch, ...patch };
+    },
+    /** Sets what Settings › Maintenance lists as recent requests, until the next reset. */
+    setRecentRequests(requests: RecentRequests) {
+      recentRequests = requests;
     },
     /** Replaces the extra programs the provider list reports (rows for what is on the computer but is not an engine). */
     setFoundPrograms(entries: ProviderEntry[]) {

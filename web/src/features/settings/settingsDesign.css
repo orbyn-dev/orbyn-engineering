@@ -142,6 +142,9 @@
 .set-tr .t3 {
   color: var(--color-muted);
 }
+.set-tr .fail {
+  color: var(--color-danger);
+}
 .set-tr .sub {
   color: var(--color-muted);
   font-size: var(--text-meta);
