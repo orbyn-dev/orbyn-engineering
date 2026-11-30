@@ -41,8 +41,9 @@
 //!
 //! Run once by hand on a Retina Mac (30 Nov 2026): the shell, with a stand-in service that sent three
 //! page checks, loaded a loopback page that answered 200 and one that answered 404, and each answer carried
-//! a 1280x800 PNG of the page; an `https` address off this machine was refused. A redirect off this
-//! machine, a page script that opens a dialog, a second navigation and a real Crew run were not run. The
+//! a 1280x800 PNG of the page; an `https` address off this machine was refused. A loopback
+//! redirect, a redirect off this machine and an attachment response were run the same way. A page script that
+//! opens a dialog, a second navigation and a real Crew run were not run. The
 //! rules that are not native calls are covered by the tests below and by `mod.rs`.
 
 use std::cell::RefCell;
@@ -185,8 +186,9 @@ impl Progress {
 /// Before the page is requested, only the window's own blank document may load; anything else would
 /// be a document nobody guarded. After that, a URL that is not plain HTTP on this machine is refused
 /// as leaving it. Downloads and new windows are cancelled without failing the page. The first
-/// main-frame navigation is the page's load; a second one moves the page off the document whose
-/// status will be reported, so the job answers with neither.
+/// main-frame navigation is the page's load, and a server redirect of it (before any main-frame
+/// response was accepted) is the same load; a further one after a response moves the page off the
+/// document whose status will be reported, so the job answers with neither.
 fn decide_action(
     url: Option<&str>,
     main_frame: bool,
@@ -217,6 +219,12 @@ fn decide_action(
     }
     if main_frame {
         if progress.started {
+            // No main-frame response has been accepted yet: this is the first navigation's own
+            // server redirect (the loopback check above already ran), still the same document.
+            if progress.status.is_none() && progress.loaded.is_none() {
+                progress.status = None;
+                return ActionDecision::Allow;
+            }
             progress.moved = true;
             progress.generation = progress.generation.saturating_add(1);
             return ActionDecision::Moved;
@@ -246,7 +254,7 @@ enum ResponseDecision {
 /// The response URL is judged like every navigation, for frames included. A redirect is checked by
 /// the `Location` it carries, against the address that answered it; a loopback redirect is allowed
 /// and its 3xx is not reported as the page's status, because the final response follows. A main-frame response with an HTTP status is the page's answer, and a 404 is
-/// as good an answer as a 200. A response that is not HTTP, or carries no usable status, is not a
+/// as good an answer as a 200. A response marked as an attachment is a download. A response that is not HTTP, or carries no usable status, is not a
 /// page status at all.
 fn decide_response(
     main_frame: bool,
@@ -254,6 +262,7 @@ fn decide_response(
     url: Option<&str>,
     status: Option<i64>,
     location: Option<&str>,
+    attachment: bool,
     progress: &mut Progress,
 ) -> ResponseDecision {
     if let Some(url) = url
@@ -280,7 +289,8 @@ fn decide_response(
         progress.left = true;
         return ResponseDecision::Left;
     }
-    if !can_show {
+    // An attachment is a download whatever its type: refused before any status is recorded.
+    if !can_show || attachment {
         return if main_frame {
             ResponseDecision::Failed(DOWNLOAD.to_owned())
         } else {
@@ -517,6 +527,17 @@ define_class!(
                 .as_ref()
                 .and_then(|http| http.valueForHTTPHeaderField(&NSString::from_str("Location")))
                 .map(|location| location.to_string());
+            let attachment = http
+                .as_ref()
+                .and_then(|http| {
+                    http.valueForHTTPHeaderField(&NSString::from_str("Content-Disposition"))
+                })
+                .is_some_and(|value| {
+                    value
+                        .to_string()
+                        .to_ascii_lowercase()
+                        .contains("attachment")
+                });
             let decision = {
                 let mut progress = lock_progress(&self.ivars().job.progress);
                 decide_response(
@@ -525,6 +546,7 @@ define_class!(
                     url.as_deref(),
                     status,
                     location.as_deref(),
+                    attachment,
                     &mut progress,
                 )
             };
@@ -940,9 +962,6 @@ pub(super) fn capture(
             Ok(Event::Failed(why)) => return Err(why),
             Err(_) => return Err(TIMEOUT.to_owned()),
         };
-        let Some(left) = time_left(deadline) else {
-            return Err(TIMEOUT.to_owned());
-        };
         let taking = job.clone();
         let viewport = request.viewport;
         let failed = images.clone();
@@ -955,6 +974,9 @@ pub(super) fn capture(
                 }
             })
             .map_err(|_| "The page's image could not be taken.".to_owned())?;
+        let Some(left) = time_left(deadline) else {
+            return Err(TIMEOUT.to_owned());
+        };
         let png = match taken.recv_timeout(left) {
             Ok(png) => png?,
             Err(_) => return Err(TIMEOUT.to_owned()),
@@ -1097,6 +1119,95 @@ mod tests {
     }
 
     #[test]
+    fn a_server_redirect_of_the_first_navigation_is_the_same_document() {
+        let mut progress = page();
+        // The redirect's 3xx was allowed without a status, so no response was accepted yet.
+        assert_eq!(
+            decide_action(
+                Some("http://127.0.0.1:5173/next"),
+                true,
+                false,
+                false,
+                &mut progress
+            ),
+            ActionDecision::Allow
+        );
+        assert!(progress.started && !progress.moved && !progress.left);
+        assert_eq!(progress.generation, 1);
+        assert_eq!(progress.status, None);
+        // A navigation after a response was accepted is a new document.
+        progress.status = Some(200);
+        assert_eq!(
+            decide_action(
+                Some("http://127.0.0.1:5173/again"),
+                true,
+                false,
+                false,
+                &mut progress
+            ),
+            ActionDecision::Moved
+        );
+        assert!(progress.moved);
+        // A redirect off this machine is still a refusal.
+        let mut progress = page();
+        assert_eq!(
+            decide_action(
+                Some("https://example.com/landing"),
+                true,
+                false,
+                false,
+                &mut progress
+            ),
+            ActionDecision::Left
+        );
+        assert!(progress.left && !progress.moved);
+    }
+
+    #[test]
+    fn an_attachment_is_a_download_and_never_a_page_status() {
+        let mut progress = page();
+        assert_eq!(
+            decide_response(
+                true,
+                true,
+                Some("http://127.0.0.1:5173/report"),
+                Some(200),
+                None,
+                true,
+                &mut progress,
+            ),
+            ResponseDecision::Failed(DOWNLOAD.to_owned())
+        );
+        assert_eq!(progress.status, None);
+        assert_eq!(
+            decide_response(
+                false,
+                true,
+                Some("http://127.0.0.1:5173/report"),
+                Some(200),
+                None,
+                true,
+                &mut progress,
+            ),
+            ResponseDecision::Cancel
+        );
+        // Without the header the same response is the page's answer.
+        assert_eq!(
+            decide_response(
+                true,
+                true,
+                Some("http://127.0.0.1:5173/report"),
+                Some(200),
+                None,
+                false,
+                &mut progress,
+            ),
+            ResponseDecision::Allow
+        );
+        assert_eq!(progress.status, Some(200));
+    }
+
+    #[test]
     fn a_navigation_off_this_machine_is_refused_for_the_page_and_every_frame() {
         let mut progress = requested();
         // The page itself.
@@ -1199,6 +1310,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/missing"),
                 Some(404),
                 None,
+                false,
                 &mut progress,
             ),
             ResponseDecision::Allow
@@ -1212,6 +1324,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/error"),
                 Some(500),
                 None,
+                false,
                 &mut progress,
             ),
             ResponseDecision::Allow
@@ -1229,7 +1342,8 @@ mod tests {
                 Some("http://127.0.0.1:5173/"),
                 None,
                 None,
-                &mut progress
+                false,
+                &mut progress,
             ),
             ResponseDecision::Failed(NO_STATUS.to_owned())
         );
@@ -1241,7 +1355,8 @@ mod tests {
                 Some("http://127.0.0.1:5173/"),
                 Some(0),
                 None,
-                &mut progress
+                false,
+                &mut progress,
             ),
             ResponseDecision::Failed(NO_STATUS.to_owned())
         );
@@ -1252,7 +1367,8 @@ mod tests {
                 Some("http://127.0.0.1:5173/"),
                 Some(600),
                 None,
-                &mut progress
+                false,
+                &mut progress,
             ),
             ResponseDecision::Failed(NO_STATUS.to_owned())
         );
@@ -1273,6 +1389,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/start"),
                 Some(302),
                 Some("/next"),
+                false,
                 &mut progress,
             ),
             ResponseDecision::Allow
@@ -1287,6 +1404,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/start"),
                 Some(302),
                 Some("https://example.com/landing"),
+                false,
                 &mut progress,
             ),
             ResponseDecision::Left
@@ -1303,6 +1421,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/start"),
                 Some(302),
                 Some("https://example.com/landing"),
+                false,
                 &mut progress,
             ),
             ResponseDecision::Left
@@ -1318,6 +1437,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/start"),
                 Some(302),
                 Some("/next"),
+                false,
                 &mut progress,
             ),
             ResponseDecision::Allow
@@ -1332,6 +1452,7 @@ mod tests {
                 Some("https://example.com/"),
                 Some(200),
                 None,
+                false,
                 &mut progress,
             ),
             ResponseDecision::Left
@@ -1353,6 +1474,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/frame"),
                 Some(404),
                 None,
+                false,
                 &mut progress,
             ),
             ResponseDecision::Allow
@@ -1366,6 +1488,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/file.zip"),
                 Some(200),
                 None,
+                false,
                 &mut progress,
             ),
             ResponseDecision::Failed(DOWNLOAD.to_owned())
@@ -1378,6 +1501,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/file.zip"),
                 Some(200),
                 None,
+                false,
                 &mut progress,
             ),
             ResponseDecision::Cancel
@@ -1399,6 +1523,7 @@ mod tests {
                 Some("http://127.0.0.1:5173/again"),
                 Some(200),
                 None,
+                false,
                 &mut progress,
             ),
             ResponseDecision::Cancel

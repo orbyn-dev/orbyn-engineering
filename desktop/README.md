@@ -21,6 +21,7 @@ app updates. Its rules are in
   so the image is exactly the viewport in pixels on a Retina display too. Windows and macOS
   today; every other target registers no browser with the service, so those checks stay
   `skipped`.
+  On macOS, only document navigations (main frame, child frames, redirects, downloads, new windows) are checked against loopback; images, scripts and stylesheets a loopback page loads from elsewhere are not blocked (the Windows host has the same limit). The page lays out at the display's device pixel ratio (2 on a Retina display) while the PNG is 1280x800 pixels. A window creation that never returns keeps the window until the app exits.
 - The product UI comes from `build/ui`, which `npm run prepare-bundle` fills.
   `loader/index.html` is the embedded startup page, the only document allowed to
   call `restart_core`. The product UI restarts the service through the service's
@@ -50,7 +51,7 @@ person is meant to inspect. A page that opens a script dialog as it loads (`aler
 worth checking the same way: the dialog is accepted rather than shown, so the check still
 answers inside its limit. The macOS capture path was run once by hand on a Retina Mac with a stand-in service
 (a page answering 200 and one answering 404 each gave a 1280x800 PNG; an off-machine `https` address was
-refused). A redirect off this machine, a dialog, a second navigation and a real Crew run have not been run.
+refused). A loopback redirect, a redirect off this machine and an attachment were run too. A dialog, a second navigation and a real Crew run have not been run.
 
 ## Known limitations
 
