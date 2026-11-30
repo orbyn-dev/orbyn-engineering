@@ -1012,7 +1012,7 @@
 }
 .settings-crumbs ol {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
   margin: 0;
@@ -1021,8 +1021,10 @@
 }
 .settings-crumbs li {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 .settings-crumbs a {
   color: var(--color-muted);
@@ -1124,6 +1126,8 @@ html[data-inspecting] .main-view[hidden] { display: block; }
   min-width: var(--hit);
 }
 .settings-page .settings-crumbs a {
+  display: inline-flex;
+  align-items: center;
   min-height: var(--hit);
   min-width: var(--hit);
 }
