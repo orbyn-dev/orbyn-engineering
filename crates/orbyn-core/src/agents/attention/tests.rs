@@ -731,25 +731,29 @@ async fn a_resize_repaint_keeps_the_item_and_a_real_print_still_clears_it() {
 /// #2040 on the host that has the defect: ConPTY rewrites the screen when its pane is resized,
 /// and that repaint reaches the watcher as output. The watcher used to take it for a print and
 /// clear the item, so an item vanished whenever its pane was laid out. The console here is a
-/// real `cmd.exe` that prints a question, waits, and prints again: the resize is the strip
-/// appearing, and the later print is the control that a real one still clears the item. The
-/// console stays up after that print, so the clear is observed while the child is still running
-/// and cannot be a symptom of it exiting: the clear happens before the child ends.
+/// real `cmd.exe` that prints a question, waits for the test to open a file, and prints again:
+/// the resize is the strip appearing, and the later print is the control that a real one still
+/// clears the item. The file gates that control print, so it cannot land in the second the test
+/// spends proving the repaint clears nothing, however slowly the item is observed. The console
+/// stays up after that print, so the clear is observed while the child is still running and
+/// cannot be a symptom of it exiting: the clear happens before the child ends.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
     let dir = TempDir::new();
     let (core, thread_id) = core_with_thread(&dir);
+    // A relative name inside the console's own cwd, so no shell quoting can reach the path.
+    std::fs::write(
+        dir.path().join("console.cmd"),
+        "@echo off\r\necho Continue? (y/N)\r\n:wait\r\nif exist release.txt goto done\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:done\r\necho Finished profile\r\nping -n 60 127.0.0.1 >nul\r\n",
+    )
+    .unwrap();
     let spec = PtySpec {
         program: console_program_absolute(),
-        args: [
-            "/D",
-            "/C",
-            "echo Continue? (y/N) & ping -n 6 127.0.0.1 >nul & echo Finished profile & ping -n 60 127.0.0.1 >nul",
-        ]
-        .into_iter()
-        .map(Into::into)
-        .collect(),
+        args: ["/D", "/C", "console.cmd"]
+            .into_iter()
+            .map(Into::into)
+            .collect(),
         cwd: dir.path().to_owned(),
         cols: 80,
         rows: 8,
@@ -817,10 +821,13 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
         attention_values(&core, &thread_id)
     );
 
-    // The control: the console prints for real, and that does clear the item. The console is
-    // still up: it waits for a minute after printing, so the clear is observed with the child
-    // alive and is not what its exit reports.
-    let cleared = wait_for_op(&core, &thread_id, "clear", Duration::from_secs(15))
+    // The control: the console prints for real, and that does clear the item. It prints only once
+    // the gate below opens, which is after the assertions that the repaint cleared nothing, so a
+    // slow observation of the item cannot let the print land inside that check.
+    std::fs::write(dir.path().join("release.txt"), b"print").unwrap();
+    // The console is still up: it waits for a minute after printing, so the clear is observed with
+    // the child alive and is not what its exit reports.
+    let cleared = wait_for_op(&core, &thread_id, "clear", Duration::from_secs(30))
         .await
         .expect("the program printing again should clear the item");
     assert_eq!(cleared["reason"], "output");
