@@ -7,7 +7,7 @@ import type { BackgroundRun } from "../../../generated/BackgroundRun";
 import { heldRow } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
-import { autonomyItems, backgroundItems, couldNotStopItems, heldItems, mainItems, only, rank, stopItems, viewOf, watchItems, WORKER_MAY_RUN } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStopItems, heldItems, mainItems, only, questionItems, QUESTION_WAITING, rank, stopItems, viewOf, watchItems, WORKER_MAY_RUN } from "./assemble";
 import type { NeedsItem } from "./model";
 
 const NOW = Date.parse("2026-11-12T15:04:00");
@@ -42,6 +42,19 @@ const stuckItem = (over: Partial<NeedsYouItem> = {}): NeedsYouItem => ({
   engine: "codex",
   model: "GPT-5.5",
   task_kind: "test",
+  question_hidden: false,
+  ...over,
+});
+
+const questionItem = (over: Partial<NeedsYouItem> = {}): NeedsYouItem => ({
+  id: "task-q",
+  kind: "task_needs_person",
+  project_id: "p-app",
+  crew_id: "crew-app",
+  since: "2026-11-07T14:02:00Z",
+  dismissible: false,
+  reason: "Which target wins when both next and returnTo are set?",
+  question: "Which target wins when both next and returnTo are set?",
   question_hidden: false,
   ...over,
 });
@@ -129,6 +142,41 @@ describe("each source becomes one inbox row", () => {
     expect(one).not.toHaveProperty("engine");
   });
 
+  it("a question is a Questions row with the service's own line, its task and Open thread alone", () => {
+    const items = questionItems({ items: [questionItem({ thread_id: "t-lead" }), questionItem({ id: "task-q2", reason: "  ", thread_id: null }), questionItem({ id: "task-other", kind: "could_not_stop" })] });
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      id: "question:task-q",
+      kind: "questions",
+      title: "Asked you a question",
+      risk: null,
+      undo: null,
+      from: "Task task-q",
+      cost: "Which target wins when both next and returnTo are set?",
+      since: Date.parse("2026-11-07T14:02:00Z"),
+      ref: "t-lead",
+      thread: "t-lead",
+      project: "p-app",
+    });
+    expect(items[0]!.actions).toEqual([{ key: "open-thread", label: "Open thread", primary: true }]);
+    expect(items[1]).toMatchObject({ id: "question:task-q2", from: "Task task-q2", cost: QUESTION_WAITING, since: Date.parse("2026-11-07T14:02:00Z"), ref: "task-q2", project: "p-app" });
+    expect(items[1]!.actions).toEqual([]);
+    expect(items[1]).not.toHaveProperty("thread");
+  });
+
+  it("drops the question's project, thread and action when the item names neither", () => {
+    const [one] = questionItems({ items: [questionItem({ project_id: null, thread_id: null })] });
+    expect(one).not.toHaveProperty("project");
+    expect(one).not.toHaveProperty("thread");
+    expect(one?.ref).toBe("task-q");
+    expect(one?.actions).toEqual([]);
+  });
+
+  it("questions count in the Questions chip", () => {
+    const items = questionItems({ items: [questionItem({ thread_id: "t-1" }), questionItem({ id: "task-q2", thread_id: "t-2" })] });
+    expect(viewOf(items).filters).toEqual([{ kind: "questions", label: "Questions", count: 2 }]);
+  });
+
   it("a daily-cap stop shows the core's reason verbatim and says to wait for the reset; the lifetime stop keeps its words", () => {
     const why = "Engine alpha reached this crew's daily budget: 3 of its 2 turns today. The budget resets at 2026-11-20T00:00:00+11:00.";
     const unreadable = "The crew's daily budget could not be read, so the run stopped instead of going on.";
@@ -202,7 +250,7 @@ describe("each source becomes one inbox row", () => {
   });
 
   it("nothing in, nothing out", () => {
-    expect([...heldItems([], NOW), ...stopItems([], limits), ...mainItems([]), ...backgroundItems([])]).toEqual([]);
+    expect([...heldItems([], NOW), ...stopItems([], limits), ...mainItems([]), ...backgroundItems([]), ...questionItems({ items: [] })]).toEqual([]);
     expect(rank([])).toEqual([]);
     expect(viewOf([])).toEqual({ items: [], filters: [] });
   });
