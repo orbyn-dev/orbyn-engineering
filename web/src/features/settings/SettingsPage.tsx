@@ -16,7 +16,7 @@ import { Button, IconButton } from "../../ui/controls";
 import { AppearanceSection } from "./pages/Appearance";
 import { KeybindingsSection } from "./pages/Keybindings";
 import { AccountSection, useAccountAvailable } from "../account";
-import { CrewSettingsSection, useCrewFlag, useCrewPreview } from "../crew";
+import { CrewSettingsSection, useCrewFlag, useCrewPreviewKnown } from "../crew";
 import { BrowserProfilesSection } from "./browser/BrowserProfiles";
 import { MaintenanceSection } from "./maintenance/Maintenance";
 import { ProjectsSection } from "./projects/Projects";
@@ -118,13 +118,13 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const crewOn = useCrewFlag();
   // The same connection info the Crew flag comes from, with its third answer kept: `null` until it answers, then the service's
   // own on or off. Only a service that answered off may be called off here, so a Crew that is on never flashes the note.
-  const crewPreview = useCrewPreview();
+  const crewPreviewKnown = useCrewPreviewKnown();
   // A page that is off on this device opens General with a note that says so (a page that does not exist has its own note).
   const off = (section === "account" && !accountOn) || (section === "crew" && !crewOn);
   const current = off ? "general" : (section ?? "general");
   const note = unknown !== undefined
     ? { key: `unknown:${unknown}`, text: `There is no setting called “${shown(unknown)}” in this app. Showing General instead.` }
-    : off && section && (section !== "crew" || crewPreview === false) ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
+    : off && section && (section !== "crew" || crewPreviewKnown === false) ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
   const View = views[current];
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;

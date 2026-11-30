@@ -29,7 +29,7 @@ import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useDevicesEntry } from "../devices";
 import { useLibraryOffered } from "../library";
-import { useCrewPreviewRoute } from "../crew";
+import { useCrewPreview } from "../crew";
 import { setPageResizing, type PanelDrag } from "./strip/panelDrag";
 /** The launcher entries that already have a shortcut, by the command it runs. The rest show none. */
 const LAUNCHER_COMMANDS: Partial<Record<BuiltinTab, string>> = { diff: "diff.toggle", browser: "preview.toggle" };
@@ -197,7 +197,7 @@ export function PanelHost({
   const devices = useDevicesEntry();
   const phone = useLayoutWidth() === "phone";
   const libraryOffered = useLibraryOffered();
-  const crewPreview = useCrewPreviewRoute();
+  const crewPreview = useCrewPreview();
   const devicesShown = devices.state === "ready" && devices.enabled;
   const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview)));
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.

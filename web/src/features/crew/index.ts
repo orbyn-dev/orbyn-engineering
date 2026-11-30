@@ -4,12 +4,9 @@ export { askCloseLead, type CloseOutcome } from "./lead/closeLead";
 export { CloseLeadDialog } from "./lead/CloseLeadDialog";
 export { useCrewNotifications } from "./notify/useCrewNotifications";
 export * from "./autopilot/approvals";
-// The Crew Preview route read under a name of its own: the front door also gives the boot-info answer as `useCrewPreview`
-// (from `flow/live` below), and one name cannot be both. A surface that needs the route's live answer reads this one.
-export { useCrewPreview as useCrewPreviewRoute } from "./autopilot/approvals/useCrew";
 export { NeedsYouShared } from "./needsyou/NeedsYouShared";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
-export { useCrewFlag, useCrewPreview } from "./flow/live/useCrewFlag";
+export { useCrewFlag, useCrewPreviewKnown } from "./flow/live/useCrewFlag";
 export { StartCrewDialog } from "./brief/StartCrewDialog";
 export { useCrewBrief, type CrewBrief } from "./brief/useCrewBrief";
 export { lineCountOf } from "./brief/model";
