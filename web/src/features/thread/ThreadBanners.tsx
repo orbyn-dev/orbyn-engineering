@@ -52,7 +52,7 @@ export function LimitBanner({ thread }: { thread: Thread }) {
       <div className="limit-head">
         <Gauge size={14} aria-hidden />
         {/* Only text that does not change each second is announced; the countdown itself is not. */}
-        <span className="limit-status" role="status">
+        <span className="thread-limit-status" role="status">
           <span className="limit-label">Rate limited</span> {limit.message}
           {limit.resets_at ? ` Resets ${resetLabel(limit.resets_at)}.` : ""}
           {over ? " The wait is over." : ""}

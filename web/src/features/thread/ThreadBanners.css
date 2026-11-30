@@ -9,7 +9,7 @@
   margin-top: 1px;
   color: var(--color-warnText);
 }
-.limit-status {
+.thread-limit-status {
   flex: 1;
   min-width: 0;
   line-height: 1.45;
