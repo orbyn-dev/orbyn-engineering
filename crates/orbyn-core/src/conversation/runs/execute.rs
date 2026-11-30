@@ -45,6 +45,7 @@ impl RunManager {
         let scope = RunScope {
             run_id: run_id.clone(),
             thread_id: thread.id.clone(),
+            project_id: thread.project_id.clone(),
             engine: thread.engine.clone(),
             family: driver
                 .as_ref()
@@ -225,6 +226,7 @@ impl RunManager {
         let scope = RunScope {
             run_id: format!("warm-{}", new_id()),
             thread_id: thread.id.clone(),
+            project_id: thread.project_id.clone(),
             engine: thread.engine.clone(),
             family: driver.family(),
             // The same limit the thread's runs get, while this token is live unadopted.

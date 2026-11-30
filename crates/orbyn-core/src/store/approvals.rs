@@ -34,6 +34,16 @@ pub struct RememberRule {
     pub engine: String,
 }
 
+/// What a decision stores beside the approval row itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Remember {
+    Nothing,
+    /// The global policy rule `remember` writes.
+    PolicyRule,
+    /// The thread-scoped device grant a `thread` answer writes.
+    ThreadGrant,
+}
+
 pub(super) fn activity_event(approval: &Approval) -> Result<AgUiEvent> {
     Ok(AgUiEvent::ActivitySnapshot {
         message_id: approval.id.clone(),
@@ -123,17 +133,40 @@ impl Store {
                 created_at: now(),
                 via: new.via.clone(),
             };
+            let device = new.kind == ActionKind::Device;
+            let action = if device {
+                "device.agent.request".to_owned()
+            } else {
+                "approval.request".to_owned()
+            };
+            let source = if device {
+                "device".to_owned()
+            } else {
+                new.decision.source.clone()
+            };
+            let detail = if device {
+                json!({
+                    "approval_id": approval.id,
+                    "agent": approval
+                        .detail
+                        .get("agent")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                })
+            } else {
+                json!({ "approval_id": approval.id, "reason": new.decision.reason })
+            };
             insert_audit(
                 tx,
                 &AuditRecord {
                     actor: format!("engine:{}", new.engine),
-                    action: "approval.request".into(),
+                    action,
                     target: new.target.clone(),
                     decision: Some(new.decision.effect),
-                    source: new.decision.source.clone(),
+                    source,
                     thread_id: Some(guard.thread_id.clone()),
                     run_id: Some(new.run_id.clone()),
-                    detail: json!({ "approval_id": approval.id, "reason": new.decision.reason }),
+                    detail,
                 },
             )?;
             tx.execute(
@@ -204,13 +237,41 @@ impl Store {
         } else {
             ApprovalState::Denied
         };
-        self.resolve(id, state, remember && allow, actor)
+        let remember = if remember && allow {
+            Remember::PolicyRule
+        } else {
+            Remember::Nothing
+        };
+        self.resolve(id, state, remember, actor)
+    }
+
+    /// Records the answer to a device request. A `thread` answer stores the
+    /// grant in this same transaction, so an allowed row and its grant cannot
+    /// disagree.
+    pub fn decide_device_approval(
+        &self,
+        id: &str,
+        allow: bool,
+        thread: bool,
+        actor: &str,
+    ) -> Result<Approval> {
+        let state = if allow {
+            ApprovalState::Allowed
+        } else {
+            ApprovalState::Denied
+        };
+        let remember = if allow && thread {
+            Remember::ThreadGrant
+        } else {
+            Remember::Nothing
+        };
+        self.resolve(id, state, remember, actor)
     }
 
     /// Expires one approval, leaving an existing decision untouched. Returns the
     /// outcome that stands either way.
     pub fn expire_approval(&self, id: &str, actor: &str) -> Result<Approval> {
-        match self.resolve(id, ApprovalState::Expired, false, actor) {
+        match self.resolve(id, ApprovalState::Expired, Remember::Nothing, actor) {
             Err(CoreError::AlreadyDecided(existing)) => Ok(*existing),
             other => other,
         }
@@ -220,7 +281,7 @@ impl Store {
         &self,
         id: &str,
         state: ApprovalState,
-        remember: bool,
+        remember: Remember,
         actor: &str,
     ) -> Result<Approval> {
         self.commit(|tx, appended| {
@@ -232,6 +293,19 @@ impl Store {
             if approval.state != ApprovalState::Pending {
                 return Err(CoreError::AlreadyDecided(Box::new(approval)));
             }
+            match (approval.kind, remember) {
+                (ActionKind::Device, Remember::PolicyRule) => {
+                    return Err(CoreError::Invalid(
+                        "A device request cannot store a global rule.".into(),
+                    ));
+                }
+                (kind, Remember::ThreadGrant) if kind != ActionKind::Device => {
+                    return Err(CoreError::Invalid(
+                        "Only a device request can store a thread grant.".into(),
+                    ));
+                }
+                _ => {}
+            }
             let guard = guard_active(tx, &self.epoch, &approval.run_id)?;
             let engine: String =
                 tx.query_row("SELECT engine FROM approvals WHERE id = ?1", [id], |row| {
@@ -242,17 +316,33 @@ impl Store {
             } else {
                 PolicyEffect::Deny
             };
+            let device = approval.kind == ActionKind::Device;
+            let device_agent = approval
+                .detail
+                .get("agent")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let action = match (device, state) {
+                (true, ApprovalState::Allowed) => "device.agent.grant".to_owned(),
+                (true, ApprovalState::Denied) => "device.agent.deny".to_owned(),
+                _ => format!("approval.{}", wire_name(state)?),
+            };
+            let detail = if device {
+                json!({ "approval_id": id, "agent": device_agent })
+            } else {
+                json!({ "approval_id": id, "remember": remember == Remember::PolicyRule })
+            };
             insert_audit(
                 tx,
                 &AuditRecord {
                     actor: actor.to_owned(),
-                    action: format!("approval.{}", wire_name(state)?),
+                    action,
                     target: target.clone(),
                     decision: Some(effect),
                     source: "user".into(),
                     thread_id: Some(guard.thread_id.clone()),
                     run_id: Some(approval.run_id.clone()),
-                    detail: json!({ "approval_id": id, "remember": remember }),
+                    detail,
                 },
             )?;
             let stamp = now();
@@ -270,8 +360,8 @@ impl Store {
             approval.decided_by = Some(actor.to_owned());
             approval.decided_at = Some(stamp.clone());
             add_run_wait(tx, &approval);
-            if remember {
-                self.remember_rule(
+            match remember {
+                Remember::PolicyRule => self.remember_rule(
                     tx,
                     &RememberRule {
                         kind: approval.kind,
@@ -280,7 +370,15 @@ impl Store {
                     },
                     actor,
                     &stamp,
-                )?;
+                )?,
+                Remember::ThreadGrant => super::device_grants::grant_in(
+                    tx,
+                    &guard.thread_id,
+                    &target,
+                    device_agent,
+                    &stamp,
+                )?,
+                Remember::Nothing => {}
             }
             let remaining = super::questions::open_requests(tx, &approval.run_id)?;
             if remaining == 0 && guard.state == RunState::AwaitingApproval {

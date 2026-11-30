@@ -260,6 +260,7 @@ mod tests {
             scope: RunScope {
                 run_id: run.id,
                 thread_id: caller,
+                project_id: own.id.clone(),
                 engine: "fake".into(),
                 family: "fake".into(),
                 write_scope: None,

@@ -331,6 +331,7 @@ impl Store {
                 }
                 if archived {
                     tx.execute("DELETE FROM pull_watches WHERE thread_id = ?1", [id])?;
+                    super::device_grants::delete_thread_grants(tx, id)?;
                     clear_limit(tx, id)?;
                 }
                 tx.execute(
@@ -792,6 +793,7 @@ fn settle(tx: &Transaction<'_>, appended: &mut Appended, id: &str, actor: &str) 
     )?;
     clear_limit(tx, id)?;
     tx.execute("DELETE FROM pull_watches WHERE thread_id = ?1", [id])?;
+    super::device_grants::delete_thread_grants(tx, id)?;
     audit(tx, actor, "thread.settle", id, Value::Null)?;
     notify(tx, appended, id, "settle")
 }

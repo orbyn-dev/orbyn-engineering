@@ -11,6 +11,13 @@ fn full_access_token(s: &super::review_publication_support::Setup) -> String {
             scope: RunScope {
                 run_id: s.run.clone(),
                 thread_id: s.w.lead.clone(),
+                project_id: s
+                    .w
+                    .core
+                    .store
+                    .thread(&s.w.lead)
+                    .expect("the lead thread exists")
+                    .project_id,
                 engine: "alpha".into(),
                 family: "alpha".into(),
                 write_scope: None,
@@ -369,6 +376,13 @@ async fn forged_claim_reviewer_and_nonexistent_run_cannot_export() {
         let scope = RunScope {
             run_id: s.run.clone(),
             thread_id: s.w.lead.clone(),
+            project_id: s
+                .w
+                .core
+                .store
+                .thread(&s.w.lead)
+                .expect("the lead thread exists")
+                .project_id,
             engine: "alpha".into(),
             family: "alpha".into(),
             write_scope: None,

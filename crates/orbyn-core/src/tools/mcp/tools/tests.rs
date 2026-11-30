@@ -840,6 +840,7 @@ async fn issue_world_reader(connected: bool, origin: &str, reader: Arc<FakeIssue
             scope: RunScope {
                 run_id: "run-issues".into(),
                 thread_id: thread.id.clone(),
+                project_id: thread.project_id.clone(),
                 engine: "alpha".into(),
                 family: "alpha".into(),
                 write_scope: None,
@@ -3054,6 +3055,7 @@ impl DeviceWorld {
             scope: RunScope {
                 run_id: run.id.clone(),
                 thread_id: thread.id.clone(),
+                project_id: thread.project_id.clone(),
                 engine: "alpha".into(),
                 family: "alpha".into(),
                 write_scope: None,

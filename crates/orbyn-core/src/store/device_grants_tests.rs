@@ -1,0 +1,99 @@
+//! Thread device-grant storage tests (H27): one row per thread and device, and
+//! the archive, settle, delete and revoke paths that drop them.
+
+use orbyn_contracts::UpdateThread;
+
+use super::tests::{fixture, thread_in};
+
+#[test]
+fn a_device_grant_covers_one_thread_and_device_and_archive_drops_it() {
+    let f = fixture();
+    let project = f.store.thread(&f.thread).unwrap().project_id;
+    let other = thread_in(&f.store, &project);
+    f.store
+        .insert_device_grant(&f.thread, "sim-1", "alpha")
+        .unwrap();
+    f.store
+        .insert_device_grant(&f.thread, "sim-2", "alpha")
+        .unwrap();
+    f.store
+        .insert_device_grant(&other, "sim-1", "beta")
+        .unwrap();
+    let settled = thread_in(&f.store, &project);
+    f.store
+        .insert_device_grant(&settled, "sim-9", "alpha")
+        .unwrap();
+    assert!(f.store.device_grant(&f.thread, "sim-1").unwrap().is_some());
+    assert!(f.store.device_grant(&f.thread, "sim-3").unwrap().is_none());
+    assert!(f.store.device_grant(&other, "sim-2").unwrap().is_none());
+    let done = UpdateThread {
+        settled: Some(true),
+        ..Default::default()
+    };
+    f.store.update_thread(&settled, &done, "tester").unwrap();
+    assert!(f.store.device_grant(&settled, "sim-9").unwrap().is_none());
+    let archived = UpdateThread {
+        archived: Some(true),
+        ..Default::default()
+    };
+    f.store
+        .update_thread(&f.thread, &archived, "tester")
+        .unwrap();
+    assert!(f.store.device_grant(&f.thread, "sim-1").unwrap().is_none());
+    assert!(f.store.device_grant(&f.thread, "sim-2").unwrap().is_none());
+    assert!(
+        f.store.device_grant(&other, "sim-1").unwrap().is_some(),
+        "archiving one thread leaves another thread's grant alone"
+    );
+    f.store.delete_thread(&other, "tester").unwrap();
+    assert!(f.store.device_grant(&other, "sim-1").unwrap().is_none());
+}
+
+#[test]
+fn device_grants_revoke_one_thread_device_or_all() {
+    let f = fixture();
+    let project = f.store.thread(&f.thread).unwrap().project_id;
+    let other = thread_in(&f.store, &project);
+    f.store
+        .insert_device_grant(&f.thread, "sim-1", "alpha")
+        .unwrap();
+    f.store
+        .insert_device_grant(&f.thread, "sim-2", "alpha")
+        .unwrap();
+    f.store
+        .insert_device_grant(&other, "sim-1", "beta")
+        .unwrap();
+    assert!(
+        f.store
+            .revoke_device_grant(&f.thread, "sim-1", "tester")
+            .unwrap()
+    );
+    assert!(f.store.device_grant(&f.thread, "sim-1").unwrap().is_none());
+    assert!(f.store.device_grant(&f.thread, "sim-2").unwrap().is_some());
+    assert!(
+        !f.store
+            .revoke_device_grant(&f.thread, "sim-1", "tester")
+            .unwrap()
+    );
+    assert_eq!(
+        f.store
+            .revoke_thread_device_grants(&f.thread, "tester")
+            .unwrap(),
+        1
+    );
+    assert!(f.store.device_grant(&other, "sim-1").unwrap().is_some());
+    f.store
+        .insert_device_grant(&f.thread, "sim-2", "alpha")
+        .unwrap();
+    assert_eq!(f.store.revoke_all_device_grants("tester").unwrap(), 2);
+    assert!(f.store.device_grant(&f.thread, "sim-2").unwrap().is_none());
+    assert!(f.store.device_grant(&other, "sim-1").unwrap().is_none());
+    let audit = f.store.list_audit(None, 50).unwrap();
+    assert!(
+        audit
+            .iter()
+            .filter(|row| row.action == "device.agent.revoke")
+            .count()
+            >= 4
+    );
+}
