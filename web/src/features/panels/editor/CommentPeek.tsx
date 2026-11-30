@@ -99,25 +99,6 @@ export function CommentPeek({
       event.preventDefault();
       event.stopPropagation();
       onClose(true);
-      return;
-    }
-    if (event.key !== "Tab") return;
-    // A small trap: the card holds the only actions on screen until it closes.
-    const focusable = [...(card.current?.querySelectorAll<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled)") ?? [])];
-    const first = focusable[0];
-    const last = focusable.at(-1);
-    if (!first || !last) {
-      event.preventDefault();
-      card.current?.focus();
-      return;
-    }
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === card.current)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
     }
   };
 

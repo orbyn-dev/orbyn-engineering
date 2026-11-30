@@ -633,7 +633,7 @@ it("keeps one peek card open at a time, and a line with several comments stacks 
   expect(second).toHaveAttribute("aria-expanded", "true");
 });
 
-it("keeps Tab inside the peek card and closes on an outside click", async () => {
+it("does not trap Tab in the peek card, and closes on an outside click", async () => {
   serve();
   const view = open();
   await editor();
@@ -642,12 +642,16 @@ it("keeps Tab inside the peek card and closes on an outside click", async () => 
   await userEvent.click(dot);
   const card = screen.getByRole("dialog", { name: "Comment on line 3" });
   const remove = within(card).getByRole("button", { name: "Remove comment" });
+  expect(card).toHaveFocus();
   await userEvent.tab();
   expect(remove).toHaveFocus();
   await userEvent.tab();
-  expect(remove).toHaveFocus();
+  expect(document.activeElement).not.toBe(remove);
+  expect(card.contains(document.activeElement)).toBe(false);
+  remove.focus();
   await userEvent.tab({ shift: true });
-  expect(remove).toHaveFocus();
+  expect(document.activeElement).not.toBe(remove);
+  expect(card.contains(document.activeElement)).toBe(false);
   fireEvent.click(document.body);
   expect(screen.queryByRole("dialog", { name: "Comment on line 3" })).toBeNull();
   expect(dot).toHaveAttribute("aria-expanded", "false");
