@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PERIODS } from "../src/features/crew/dashboard/contract.ts";
-import { SAMPLE_PROJECTS, createCrewDashboardMock, sampleHistory } from "./crewDashboard.ts";
+import { SAMPLE_PROJECTS, createCrewDashboardMock, dashboardMock, sampleHistory, sampleProjectCounts } from "./crewDashboard.ts";
 
 describe("the Crew dashboard sample client", () => {
   it("answers the 60-day sample the designs draw", () => {
@@ -18,6 +18,20 @@ describe("the Crew dashboard sample client", () => {
     expect(sample.unaided).toBeLessThanOrEqual(sample.merges);
     expect(sample.reverted_auto + sample.reverted_by_person).toBeLessThanOrEqual(sample.reverted);
     for (const week of sample.weeks) expect(week.reverted + 0).toBeLessThanOrEqual(week.merges);
+  });
+
+  it("answers the menu's counts for every sample project, with zero merges as a row and a real figure", async () => {
+    const counts = sampleProjectCounts(60);
+    expect(counts.projects.map((row) => [row.project, row.merges])).toEqual([
+      ["orbyn-engineering", 38],
+      ["orbyn-planner", 5],
+      ["orbyn-engine", 0],
+      ["orbyn-docs", 14],
+    ]);
+    const mock = createCrewDashboardMock();
+    await mock.projectCounts(30, new AbortController().signal);
+    expect(mock.reads).toContain("projects:30");
+    expect(dashboardMock.handle("default", "GET", "/api/crew/dashboard/projects", new URLSearchParams({ days: "30" }))).toMatchObject({ status: 200, body: { days: 30, truncated: false } });
   });
 
   it("refuses a project it does not know in the service's words, and reads __proto__ as unknown", () => {

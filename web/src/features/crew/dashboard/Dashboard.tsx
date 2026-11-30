@@ -249,6 +249,8 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, in
   const [window_, setWindow] = useState<number | null>(null);
   const fixed = client.history === null || window_ !== null;
   const shown = fixed ? (window_ ?? 60) : days;
+  // The counts read only serves the three periods: a window the service reports itself (a trust record's 45 days, say) gets no counts.
+  const menuDays = PERIODS.find((period) => period === shown) ?? null;
   const choose = (next: string, period: Period) => {
     setProject(next);
     setDays(period);
@@ -263,7 +265,7 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, in
         {sample ? <span className="cx-rtag cx-lo">Sample data</span> : null}
         <span className="cx-rtag cx-lo">This device only</span>
         <span className="cx-t10sp">
-          <ProjectMenu projects={projects} current={project} onPick={(id) => choose(id, days)} open={initial?.menu} />
+          <ProjectMenu projects={projects} current={project} days={menuDays} client={client} onPick={(id) => choose(id, days)} open={initial?.menu} />
           <PeriodChoice days={shown} fixed={fixed} onPick={(period) => choose(project, period)} />
         </span>
       </div>
