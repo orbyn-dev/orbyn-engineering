@@ -4045,7 +4045,7 @@ every method, path and which routes need a credential.
 | `POST /api/workspace/update` | `{apply}`: fetch and report, or fast-forward |
 | `POST /api/workspace/rollback` | Back to the revision before the last update |
 | `GET /api/projects/:id/pulls/:number/revisions`, `GET /api/projects/:id/commits/:sha/files` | A pull request's commits, oldest first, and what one commit changed |
-| `GET /api/diagnostics`, `POST /api/diagnostics/processes/:pid/stop` | `Diagnostics`, in memory only; a stop reaches only this service's own descendants |
+| `GET /api/diagnostics`, `GET /api/diagnostics/trace?limit=`, `POST /api/diagnostics/processes/:pid/{stop,pause,resume}` | `Diagnostics`, in memory only; the process actions reach only this service's own descendants. The trace read returns `RecentRequests` newest first unless `since_minutes` asks for the summary |
 | `GET /api/projects`, `POST /api/projects/:id/trust` | Projects and folder trust |
 | `POST /api/projects/:id/git/init` | `Project`: start Git in a trusted project folder added without one; `403 folder_untrusted`, `400 invalid_input` when it is already a repository or the folder is gone; only `.git` is written and no commit is made |
 | `POST /api/projects/add` | `AddProject`: register a folder in place; `403 workspace_refused`, `409 project_exists` |
@@ -4245,6 +4245,16 @@ every method, path and which routes need a credential.
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
+
+The diagnostics process routes act only on this service's own tree. `/pause` and `/resume` take
+`{ "started": <u64> }`, the start time the caller saw, and answer `204`; a missing or invalid body
+is `422`, a stranger is `404 not_found`, a pid whose start time changed is `409` with "That isn’t
+the same process any more.", and the service itself is refused. Pause lives in memory only, and
+`ServiceProcess` carries both `started` and `paused_seconds`. `GET /api/diagnostics/trace` without
+`since_minutes` reads `logs/server.trace.ndjson`, then its newest backups only while the read has
+fewer than `limit` valid lines, skipping malformed lines like the summary reader and never creating
+the data folder when the file is absent: the newest requests first, at most 100, with a missing,
+zero or unusable limit defaulting to 100. `?since_minutes=` keeps the `TraceDiagnostics` summary.
 
 ## Typed turn result
 
