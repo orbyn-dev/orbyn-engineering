@@ -1,6 +1,7 @@
 import { ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, RotateCw, Copy, Search, SlidersHorizontal, Square, SquareArrowOutUpRight, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useUi } from "../../../../product/state/ui";
+import { StartCrewDialog, lineCountOf, useCrewFlag, type CrewBrief } from "../../../crew";
 import { addTerminalChip } from "../terminalChip";
 import { Button, IconButton } from "../../../../ui/controls";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
@@ -45,11 +46,15 @@ export interface BlockCardProps {
   onRunAgainInNewTab?: ((text: string) => void) | undefined;
   /** Sends Ctrl-C to the terminal. */
   interrupt?: (() => void) | undefined;
+  /** The project's crew brief action; absent when Crew Preview is off or the project is unknown. */
+  crew?: CrewBrief | null;
 }
 
 /** One command's block: header, output as plain text, and the person's actions on it. */
-export function BlockCard({ api, terminal, block, tick, now, selected, collapsed, showAll, onSelect, onToggle, onShowAll, onCollapseAll, write, onRunAgainInNewTab, interrupt }: BlockCardProps) {
+export function BlockCard({ api, terminal, block, tick, now, selected, collapsed, showAll, onSelect, onToggle, onShowAll, onCollapseAll, write, onRunAgainInNewTab, interrupt, crew }: BlockCardProps) {
   const pushToast = useUi((state) => state.pushToast);
+  const crewOn = useCrewFlag();
+  const [crewOpen, setCrewOpen] = useState(false);
   const running = isRunning(block);
   const failed = isFailed(block);
   const command = cleanCommand(block.command);
@@ -218,6 +223,7 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
   };
   const canRerun = rerun !== null && write !== undefined && !running;
   const canRerunInNewTab = rerun !== null && !running && onRunAgainInNewTab !== undefined;
+  const brief = crewOn ? crew ?? null : null;
   const items: MenuItem[] = [
     { label: "Copy command", disabled: command === null, onSelect: copyCommand },
     { label: "Copy output", disabled: block.fullscreen, onSelect: () => void copyOutput(false) },
@@ -324,7 +330,26 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           <Button small onClick={stop(() => void sendToAgent())}>
             Send to agent
           </Button>
+          {failed && brief ? (
+            <Button small tone="quiet" onClick={stop(() => setCrewOpen(true))}>
+              {brief.hasCrew ? "Ask Crew to fix" : "Start a crew with this brief"}
+            </Button>
+          ) : null}
         </div>
+      ) : null}
+      {crewOpen && failed && brief && command !== null && block.exit_code !== null ? (
+        <StartCrewDialog
+          project={brief.project}
+          block={{
+            command,
+            exitCode: block.exit_code,
+            thread: terminal.threadId,
+            terminal: terminal.terminalId,
+            block: block.id,
+            lineCount: reading.status === "ready" ? reading.output.total_lines ?? lineCountOf(reading.output.text) : null,
+          }}
+          onClose={() => setCrewOpen(false)}
+        />
       ) : null}
       <Presence>{menu ? <Menu x={menu.x} y={menu.y} label="Block menu" items={items} onClose={() => setMenu(null)} /> : null}</Presence>
     </div>

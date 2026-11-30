@@ -1,0 +1,26 @@
+/* Start a crew: the one evidence chip, the Preview line and its label. */
+.start-crew-evidence {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.start-crew-evidence .pill {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.start-crew-evidence .icon-btn {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+.start-crew-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
