@@ -45,7 +45,6 @@ impl Core {
         let expected = json!({"crew_review_comment":row.id,"claim":row.claim,"scope_digest":row.admission_digest(),"revision":row.revision,"body_sha256":row.body_sha256,"head":row.target.head});
         if ask.kind != ActionKind::Network
             || !ask.paths.is_empty()
-            || scope.plan
             || row.state != PublicationState::Admitting
             || row.claim.is_none()
             || row.expires <= unix_now()

@@ -20,7 +20,8 @@ pub(super) fn tier_param(spec: &RunSpec) -> Option<Value> {
 }
 
 /// Collaboration mode controls native planning/question behavior independently
-/// of the sandbox. State it on ordinary turns too, to leave a resumed plan.
+/// of the sandbox. State it on ordinary turns too, so a resumed session leaves
+/// any earlier mode.
 pub(super) fn collaboration_mode(spec: &RunSpec, thread: &Value) -> Result<Value> {
     let model = spec
         .model
@@ -42,7 +43,7 @@ pub(super) fn collaboration_mode(spec: &RunSpec, thread: &Value) -> Result<Value
         .as_deref()
         .or_else(|| thread.get("reasoningEffort").and_then(Value::as_str));
     Ok(json!({
-        "mode": if spec.plan { "plan" } else { "default" },
+        "mode": "default",
         "settings": {
             "model": model,
             "reasoning_effort": effort,
@@ -75,8 +76,8 @@ pub(super) fn sandbox_policy(
 }
 
 /// Codex's interactive command line on a run's session, in the thread's checkout.
-/// Plan mode stays read-only, and Codex asks before anything else, as it would
-/// for a person: Orbyn's approval gate does not reach this console.
+/// Codex asks before anything else, as it would for a person: Orbyn's approval
+/// gate does not reach this console.
 pub fn console_args(console: &ConsoleSpec<'_>, sandbox: &str) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["resume".into(), console.session.into()];
     if let Some(model) = console.model {
@@ -84,7 +85,7 @@ pub fn console_args(console: &ConsoleSpec<'_>, sandbox: &str) -> Vec<OsString> {
     }
     args.extend([
         "--sandbox".into(),
-        if console.plan { "read-only" } else { sandbox }.into(),
+        sandbox.into(),
         "--ask-for-approval".into(),
         "on-request".into(),
         "--cd".into(),

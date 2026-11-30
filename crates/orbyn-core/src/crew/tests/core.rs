@@ -150,7 +150,6 @@ fn fixture(preview: bool, build: impl FnOnce(&Arc<AtomicUsize>) -> Vec<Scripted>
                 family: "alpha".into(),
                 write_scope: None,
                 mode: PermissionMode::Supervised,
-                plan: false,
             },
             permission_prompt: false,
             skills: Vec::new(),

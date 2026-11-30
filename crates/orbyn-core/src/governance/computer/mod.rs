@@ -486,7 +486,6 @@ mod tests {
                 family: "fake".into(),
                 write_scope: None,
                 mode: orbyn_contracts::PermissionMode::Supervised,
-                plan: false,
             },
         }
     }
