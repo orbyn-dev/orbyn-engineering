@@ -38,6 +38,8 @@ const PATH_START = /^(\/|\.{1,2}\/|~|\$|!)/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const FLAG = /^-{1,2}[A-Za-z0-9]/;
 const PLAIN_WORD = /^[A-Za-z][A-Za-z'’-]*[.,!?]?$/;
+/** A bare file name with a dotted extension (`README.md`, `notes.v2.txt`), so a question about one reads as a sentence. No slash, so a path never matches. */
+const FILE_WORD = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+[.,!?]?$/;
 
 function classifyOne(line: string): Classification {
   const text = line.trim();
@@ -55,7 +57,7 @@ function classifyOne(line: string): Classification {
   const known = KNOWN_COMMANDS.has(first);
   if (known && (words.length <= 2 || !ENGLISH_LIKE.has(first))) return { verdict: "shell", reason: `Starts with the command ${first}` };
   if (known) return { verdict: "ambiguous", reason: `Starts with ${first} but reads like words` };
-  const plain = words.every((word) => PLAIN_WORD.test(word));
+  const plain = words.every((word) => PLAIN_WORD.test(word) || FILE_WORD.test(word));
   if (words.length >= 3 && plain && text.endsWith("?")) return { verdict: "prompt", reason: "Reads like a question" };
   if (words.length >= 3 && plain && ASK_WORDS.has(first.toLowerCase())) {
     return { verdict: "prompt", reason: "Reads like a question or request" };
