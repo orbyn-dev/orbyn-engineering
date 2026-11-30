@@ -73,7 +73,6 @@ impl Fixture {
             context: String::new(),
             kind: RunKind::Turn,
             mode: PermissionMode::Supervised,
-            plan: false,
             model: None,
             effort: None,
             options: BTreeMap::new(),

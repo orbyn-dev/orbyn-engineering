@@ -314,8 +314,6 @@ pub(super) fn turn_params(
 fn sandbox_mode<'a>(spec: &RunSpec, sandbox: &'a str) -> &'a str {
     if spec.confine.is_some() {
         "danger-full-access"
-    } else if spec.plan {
-        "read-only"
     } else {
         sandbox
     }

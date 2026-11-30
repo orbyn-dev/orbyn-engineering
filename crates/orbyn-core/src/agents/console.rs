@@ -1,7 +1,7 @@
 //! The engine's own console, resumed on a thread's session in an Orbyn terminal.
 //!
 //! The engine's unmodified CLI runs with its own login and its own permission
-//! prompts. Orbyn passes the session, model and plan mode as arguments, never
+//! prompts. Orbyn passes the session and model as arguments, never
 //! through a shell, and reads nothing the console writes. While the console is
 //! alive it owns the session, so the thread admits no run until it exits.
 
@@ -24,7 +24,6 @@ pub const CONSOLE_TERMINAL: &str = "engine-console";
 pub struct ConsoleSpec<'a> {
     pub session: &'a str,
     pub model: Option<&'a str>,
-    pub plan: bool,
     /// Where Orbyn starts this engine's runs, the library for a native engine.
     pub root: &'a Path,
     /// The thread's checkout, the same as `root` on a library thread.
@@ -90,7 +89,6 @@ impl Core {
             .console(&ConsoleSpec {
                 session: &session,
                 model: thread.model.as_deref(),
-                plan: false, // a saved plan_mode never restricts a run
                 root: &root,
                 checkout: &checkout,
             })

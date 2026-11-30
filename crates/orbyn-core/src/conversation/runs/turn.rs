@@ -180,7 +180,6 @@ impl RunManager {
             library_thread,
             route: &route,
             skill_tools: descriptor.capabilities.mcp,
-            plan: scope.plan,
             files: &files,
             handoff: handoff.as_deref(),
         });
@@ -258,7 +257,6 @@ impl RunManager {
             context,
             kind: sent_kind,
             mode: scope.mode,
-            plan: scope.plan,
             user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),

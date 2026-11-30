@@ -123,7 +123,6 @@ pub struct RunScope {
     /// `None` only for callers with no file access at all.
     pub write_scope: Option<WriteScope>,
     pub mode: PermissionMode,
-    pub plan: bool,
 }
 
 /// True when the thread's mode answers an action nobody wrote a rule for.
@@ -313,7 +312,7 @@ impl ApprovalGate {
 
     /// An action whose target, paths, summary or serialized detail names one of
     /// the data folder's protected files is denied after the scope check and
-    /// before plan, policy and review, so no rule, permission mode or person can
+    /// before policy and review, so no rule, permission mode or person can
     /// allow it. The audit row keeps the action kind only, never the text that
     /// matched.
     fn protects_account_files(&self, scope: &RunScope, ask: &ActionAsk) -> Result<Option<Verdict>> {
@@ -347,9 +346,6 @@ impl ApprovalGate {
         }
         if let Some(denied) = self.protects_account_files(scope, &ask)? {
             return Ok(denied);
-        }
-        if scope.plan && ask.kind == ActionKind::FileChange {
-            return Ok(Verdict::Deny("Plan mode changes nothing.".to_owned()));
         }
         // Autopilot's chain answers first when it was bound, so its own ledger and trip wires see the
         // request. When nothing bound it, the lease still holds: the gate asks its own lease check
@@ -676,7 +672,6 @@ mod tests {
                 family: "fake".into(),
                 write_scope: None,
                 mode: PermissionMode::Supervised,
-                plan: false,
             },
         }
     }
@@ -765,27 +760,6 @@ mod tests {
         assert!(!gate.request(&f.scope, outside).await.is_allowed());
         rule(&f.store, PolicyEffect::Deny);
         assert!(!gate.request(&f.scope, ask()).await.is_allowed());
-    }
-
-    #[tokio::test]
-    async fn plan_mode_refuses_edits_without_asking() {
-        let mut f = fixture();
-        f.scope.plan = true;
-        let gate = ApprovalGate::new(f.store.clone(), Duration::from_secs(1));
-        let edit = ActionAsk {
-            kind: ActionKind::FileChange,
-            target: "a".into(),
-            summary: "w".into(),
-            detail: Value::Null,
-            paths: Vec::new(),
-        };
-        assert!(!gate.request(&f.scope, edit).await.is_allowed());
-        assert!(
-            f.store
-                .pending_for_thread(&f.scope.thread_id)
-                .unwrap()
-                .is_empty()
-        );
     }
 
     #[test]

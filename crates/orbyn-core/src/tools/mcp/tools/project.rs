@@ -35,11 +35,6 @@ impl Core {
         name: &str,
         args: &Value,
     ) -> Result<Option<Value>> {
-        if binding.scope.plan && matches!(name, "orbyn_project_create" | "orbyn_project_delete") {
-            return Err(CoreError::Invalid(
-                "Plan mode does not add or remove projects.".into(),
-            ));
-        }
         match name {
             "orbyn_project_create" => {
                 let path = bounded_project_text(args, "path", MAX_PROJECT_PATH_BYTES)?;
