@@ -124,7 +124,10 @@ pub fn stop_process(pid: u32) -> Result<()> {
     }
     let mut paused = lock(&PAUSED);
     let system = snapshot();
-    if !tree(&system, &mut paused).iter().any(|process| process.pid == pid) {
+    if !tree(&system, &mut paused)
+        .iter()
+        .any(|process| process.pid == pid)
+    {
         return Err(CoreError::NotFound("process".into()));
     }
     let process = system
