@@ -108,4 +108,7 @@
   font-size: 13.5px;
   font-weight: 500;
   letter-spacing: 0;
+  /* The bar's title is the page title in its compact 13.5px form, so it keeps the 44px bar's own leading
+     instead of the 28px the full-size title takes. */
+  line-height: 1.25;
 }
