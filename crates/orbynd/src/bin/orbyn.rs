@@ -68,8 +68,13 @@ enum Command {
         #[arg(long)]
         no_open: bool,
     },
-    /// Open the desktop app, on a folder if named.
-    App { path: Option<PathBuf> },
+    /// Open the desktop app, on a folder if named. With no folder, the current
+    /// folder is used only inside a Git repository with a running service;
+    /// otherwise the bare link opens.
+    App {
+        /// A folder to open, registered first if it is new. It starts untrusted.
+        path: Option<PathBuf>,
+    },
     /// Run the service from this user's login, with no terminal.
     #[command(subcommand)]
     Service(ServiceCommand),
@@ -1026,11 +1031,35 @@ async fn start(cli: &Cli, path: Option<&Path>, no_open: bool) -> Outcome<()> {
 
 async fn open_app(cli: &Cli, path: Option<&Path>) -> Outcome<()> {
     let Some(path) = path else {
-        return open("orbyn://");
+        return open_current_folder_in_app(cli).await;
     };
     let service = Service::find(&data_dir(cli)?)?;
     let project = project_for(&service, path).await?;
     open(&format!("orbyn://new/{project}"))
+}
+
+/// With no folder, the current one only when it is in a Git repository and a service runs.
+async fn open_current_folder_in_app(cli: &Cli) -> Outcome<()> {
+    let Some(folder) = std::env::current_dir()
+        .ok()
+        .filter(|folder| inside_git_repo(folder))
+    else {
+        return open("orbyn://");
+    };
+    let Some(service) = data_dir(cli).and_then(|data| Service::find(&data)).ok() else {
+        return open("orbyn://");
+    };
+    match project_for(&service, &folder).await {
+        Ok(project) => open(&format!("orbyn://new/{project}")),
+        Err(_) => open("orbyn://"),
+    }
+}
+
+/// Whether `start` or a parent holds `.git`: a filesystem check, so nothing runs.
+fn inside_git_repo(start: &Path) -> bool {
+    start
+        .ancestors()
+        .any(orbyn_core::source_control::git::is_git_repo)
 }
 
 fn home_dir() -> Outcome<PathBuf> {
@@ -1461,5 +1490,19 @@ mod tests {
             assert_eq!(selected.release_id, "checked-release");
             assert_eq!(selected.operation, operation);
         }
+    }
+
+    #[test]
+    fn inside_git_repo_walks_up_from_a_nested_folder() {
+        let root = std::env::temp_dir().join(format!(
+            "orbyn-inside-git-repo-{}",
+            orbyn_core::util::new_id()
+        ));
+        let nested = root.join("src").join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(!inside_git_repo(&nested), "no .git yet");
+        std::fs::create_dir(root.join(".git")).unwrap();
+        assert!(inside_git_repo(&nested));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

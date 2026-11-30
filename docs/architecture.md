@@ -3934,7 +3934,9 @@ Windows sidecars or in the macOS bundle's Resources folder, just as the shell do
 Explicit `serve` flags override those bundled paths. A bare name counts only if the
 folder exists, and nothing is started otherwise. The token is never printed. `orbyn app`
 goes through the `orbyn://` link, so it starts the desktop app by the system's own route and
-adds no way in. `ORBYN_OPENER` names another program, or `-` to print what would open.
+adds no way in. With no folder, it uses the current folder only when it is inside a Git
+repository and a service is running, and otherwise opens the bare link. `ORBYN_OPENER` names
+another program, or `-` to print what would open.
 
 `orbyn browser setup` needs no service: on macOS and Windows it reports that
 nothing needs setting up, without creating a data directory or changing the host.
