@@ -6,6 +6,7 @@ import { dataChanged } from "../../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
 import { forgetKept } from "../../../lib/keptData";
 import { MOTION } from "../../../lib/motion";
+import { useConnection } from "../../../product/state/connection";
 import { setViewportWidth } from "../../../test-support";
 import { PullsPage } from "./PullsPage";
 
@@ -19,6 +20,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  useConnection.setState({ crewPreview: false });
 });
 
 const skeletonRows = () => document.querySelectorAll(".pull-skel > li");
@@ -79,6 +82,53 @@ it("reads again in the background when the service says pull requests changed, w
   expect(call[3]).toBeUndefined();
   expect(call[4]).toBe(false);
   stop();
+});
+
+describe("the Crew run marker on a row", () => {
+  // Only the run link read answers; every other read this page makes with no service behind it still fails.
+  const linkRead = (made: number) =>
+    vi.fn((input: unknown) => {
+      const url = String(input);
+      if (!url.includes("/api/crew/flow/run-link")) return Promise.reject(new Error("no service in this test"));
+      return Promise.resolve(
+        url.includes(`number=${made}`)
+          ? new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })
+          : new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 }),
+      );
+    });
+
+  it("marks the row whose run link the service names, and leaves the other rows bare", async () => {
+    const list = vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142), entry(143)], failed: [] });
+    const fetch = linkRead(142);
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    render(<PullsPage />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(list).toHaveBeenCalled();
+    // The run link read, one pull request at a time: the marker is its answer, not a guess.
+    expect(fetch).toHaveBeenCalledWith("/api/crew/flow/run-link?project=p&number=142", expect.anything());
+    const marks = screen.getAllByText("Crew run");
+    expect(marks).toHaveLength(1);
+    const marked = marks[0]!.closest("li")!;
+    expect(marked).toHaveTextContent("Pull 142");
+    // First on the row's metadata line, as the frame draws it, with the frame's own tooltip.
+    const line = marked.querySelector("small")!;
+    expect(line.firstElementChild).toBe(marks[0]);
+    expect(marks[0]).toHaveAttribute("title", "Made by a crew. Opens its run page.");
+    expect(marks[0]!.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByText("Pull 143").closest("li")).not.toHaveTextContent("Crew run");
+  });
+
+  it("asks no Crew route and marks no row while Crew Preview is off", async () => {
+    vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142)], failed: [] });
+    const fetch = linkRead(142);
+    vi.stubGlobal("fetch", fetch);
+    render(<PullsPage />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(fetch.mock.calls.filter(([input]) => String(input).includes("/api/crew/"))).toHaveLength(0);
+    expect(screen.queryByText("Crew run")).toBeNull();
+  });
 });
 
 it("sends a real read when the person presses Refresh", async () => {

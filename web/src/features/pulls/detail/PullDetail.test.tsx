@@ -728,4 +728,24 @@ describe("the Run tab", () => {
     expect(forPull).toHaveBeenCalledWith("p", 142, expect.anything());
     expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
   });
+
+  it("marks the header between the title and the sub line when a crew run made the pull request", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    const mark = screen.getByText("Crew run");
+    expect(mark).toHaveAttribute("title", "Made by a crew. Opens its run page.");
+    expect(document.querySelector(".page-bar")).toContainElement(mark);
+    expect(mark.previousElementSibling?.tagName).toBe("H1");
+    expect(mark.nextElementSibling).toHaveClass("pull-sub");
+  });
+
+  it("draws no header mark when no crew task made the pull request", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    expect(screen.queryByText("Crew run")).toBeNull();
+  });
 });

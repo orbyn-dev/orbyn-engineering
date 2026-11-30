@@ -1,0 +1,48 @@
+import { useEffect, useState } from "react";
+import type { PullListEntry } from "../../../api/types";
+import { runLinkClient, useCrewFlag } from "../../crew";
+import { detailsKey } from "./pullModel";
+
+/** How many run link reads run at once, the top of the list first. */
+const CONCURRENT = 4;
+
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * Which of these pull requests a crew run made, by `detailsKey`, from the run link client. The read answers one pull
+ * request at a time and only from the ledger of the device that ran the crew, so a pull request it does not name (a
+ * `404`, another device, or a read that failed) keeps no marker rather than an empty one. Crew Preview is in the key
+ * and the client asks nothing while it is off, so no Crew route is called then and the browser logs no `404`.
+ */
+export function usePullRuns(entries: readonly PullListEntry[]): ReadonlySet<string> {
+  const crewPreview = useCrewFlag();
+  const [runs, setRuns] = useState<ReadonlySet<string>>(NONE);
+  useEffect(() => {
+    const abort = new AbortController();
+    const keys = new Set(entries.map((entry) => detailsKey(entry.project_id, entry.pull.number)));
+    // A row that left the list takes its marker with it; the rows still here keep theirs while this read runs.
+    setRuns((known) => {
+      const kept = new Set([...known].filter((key) => keys.has(key)));
+      return kept.size === known.size ? known : kept;
+    });
+    if (entries.length === 0) return;
+    const found = new Set<string>();
+    let next = 0;
+    const worker = async () => {
+      while (next < entries.length && !abort.signal.aborted) {
+        const entry = entries[next++]!;
+        try {
+          const link = await runLinkClient().forPull(entry.project_id, entry.pull.number, abort.signal);
+          if (abort.signal.aborted || !link) continue;
+          found.add(detailsKey(entry.project_id, entry.pull.number));
+          setRuns(new Set(found));
+        } catch {
+          // A read that failed says no crew run made it, which is the same row: no marker at all.
+        }
+      }
+    };
+    void Promise.all(Array.from({ length: Math.min(CONCURRENT, entries.length) }, worker));
+    return () => abort.abort();
+  }, [entries, crewPreview]);
+  return runs;
+}
