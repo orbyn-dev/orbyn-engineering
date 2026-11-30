@@ -147,7 +147,7 @@ const MARKED_CHECK: &str = "echo check-marker; git grep --no-index -q GOOD -- sr
 #[cfg(windows)]
 const MARKED_CHECK: &str = "echo check-marker && git grep --no-index -q GOOD -- src/state.txt";
 
-const BROKEN_EDITS: [&[(&'static str, &'static str)]; 4] = [
+const BROKEN_EDITS: [&[(&str, &str)]; 4] = [
     &[("src/a.txt", "a\n")],
     &[("src/b.txt", "b\n")],
     &[("src/state.txt", "BAD\n")],
@@ -261,6 +261,36 @@ async fn a_secret_in_the_failing_check_output_is_masked_in_the_read() {
     assert!(check.output.contains("check-marker"), "{check:?}");
     assert!(!check.output.contains(&secret), "{check:?}");
     assert!(!check.output.contains("ghp_"), "{check:?}");
+}
+
+/// The output is cut to its last 600 characters. One line of 30 repeated secrets is far longer than that, so the cut
+/// lands inside a secret and drops its `ghp_` label. Redacting only after the cut would then store the bare payload.
+/// The payload is not hex and the cut leaves 20 payload characters, so no hex or long-token rule masks the remainder.
+/// A secret and its "x" take 43 characters; a 19-character tail puts the last-600 start (690 + 19 + newline) at offset
+/// 22 into a secret (21 without the newline, 23 with CRLF), so the remainder is 8 to 31 characters with no label.
+#[tokio::test]
+async fn a_secret_cut_by_the_output_tail_is_never_stored() {
+    let secret = format!("ghp_{}", "Zq".repeat(19));
+    let line = format!("{}{}", format!("{secret}x").repeat(30), "y".repeat(19));
+    #[cfg(not(windows))]
+    let run = format!("echo {line}; git grep --no-index -q GOOD -- src/state.txt");
+    #[cfg(windows)]
+    let run = format!("echo {line} && git grep --no-index -q GOOD -- src/state.txt");
+    let (h, culprit) = broken_watch(&run).await;
+    let (events, total) =
+        h.w.core
+            .store
+            .crew_autopilot_events_page(Some(&culprit), &["main_broken"], 10, 0)
+            .unwrap();
+    assert_eq!(total, 1, "{events:?}");
+    let [event] = events.as_slice() else {
+        panic!("one main_broken event, got {events:?}")
+    };
+    assert!(!event.body.to_string().contains("ZqZqZqZq"), "{event:?}");
+    let check = main_broken_row(&h, &culprit)
+        .failing_check
+        .expect("the row names the failing check");
+    assert!(!check.output.contains("ZqZqZqZq"), "{check:?}");
 }
 
 /// Slice 4f's last "done when": main breaks at the third merge, and the watch bisects to that merge and reverts it.

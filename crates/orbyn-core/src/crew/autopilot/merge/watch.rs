@@ -191,6 +191,12 @@ fn tail_chars(text: &str, max: usize) -> String {
     text.chars().skip(len.saturating_sub(max)).collect()
 }
 
+/// A failing run's output as a row keeps it: redacted whole, then cut to its end. Cutting first could start inside a
+/// credential and drop the label the redactor needs.
+fn failed_output(log: &str) -> String {
+    tail_chars(&crate::crew::redact(log), FAILED_OUTPUT_MAX)
+}
+
 /// The first failing command at the scratch checkout's current commit, or none when every command passed.
 async fn passes(scratch: &Scratch, commands: &[String]) -> Option<FailedRun> {
     let deadline = Instant::now() + CHECK_TIME * 2;
@@ -199,9 +205,9 @@ async fn passes(scratch: &Scratch, commands: &[String]) -> Option<FailedRun> {
         let ran = Box::pin(run_line(command, &scratch.dir, deadline)).await;
         if ran.outcome != CheckOutcome::Pass {
             return Some(FailedRun {
-                command: command.clone(),
+                command: crate::crew::redact(command),
                 exit_code: ran.exit_code.and_then(|code| i32::try_from(code).ok()),
-                output: tail_chars(&ran.log, FAILED_OUTPUT_MAX),
+                output: failed_output(&ran.log),
             });
         }
     }
@@ -603,4 +609,26 @@ pub(super) enum Found {
         record: Box<MergeRecord>,
         failing_check: Option<FailedRun>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_failed_output_is_redacted_before_it_is_cut() {
+        // A GitHub token is `ghp_` and 36 alphanumerics ending at a word boundary, hence the space between secrets.
+        let secret = format!("ghp_{}", "Zq".repeat(18));
+        assert!(crate::crew::redact(&secret).contains("[redacted]"));
+        // A secret and its space take 41 characters. With 7 more, the log is 30 * 41 + 7 = 1237 long and the last 600
+        // start at 637, which is 637 mod 41 = 22 into a secret: its label is gone and 18 payload characters remain.
+        let log = format!("{}{}", format!("{secret} ").repeat(30), "y".repeat(7));
+        let cut_first = tail_chars(&log, FAILED_OUTPUT_MAX);
+        // Premise: cutting first drops the label and leaves a short bare payload for the redactor to miss.
+        assert!(!cut_first.starts_with("ghp_"), "{cut_first}");
+        assert!(cut_first.contains("ZqZqZqZq"), "{cut_first}");
+        let kept = failed_output(&log);
+        assert!(!kept.contains("ZqZqZqZq"), "{kept}");
+        assert!(kept.chars().count() <= FAILED_OUTPUT_MAX, "{kept}");
+    }
 }
