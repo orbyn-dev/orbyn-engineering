@@ -92,6 +92,39 @@ pub(super) fn surface_orientation(text: &str) -> Option<DeviceOrientation> {
     }
 }
 
+/// `adb shell wm size` prints the display size in pixels. An `Override size:` line
+/// wins over `Physical size:`, so a resized emulator is tapped where it is drawn.
+pub(super) fn wm_size(text: &str) -> Option<(u32, u32)> {
+    let mut physical = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(size) = line
+            .strip_prefix("Override size:")
+            .and_then(parse_pixel_size)
+        {
+            return Some(size);
+        }
+        if let Some(size) = line
+            .strip_prefix("Physical size:")
+            .and_then(parse_pixel_size)
+        {
+            physical = Some(size);
+        }
+    }
+    physical
+}
+
+/// `WxH` from one `wm size` line. Both dimensions must be positive.
+fn parse_pixel_size(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text
+        .trim()
+        .split_once('x')
+        .or_else(|| text.trim().split_once('X'))?;
+    let width = width.trim().parse().ok()?;
+    let height = height.trim().parse().ok()?;
+    (width > 0 && height > 0).then_some((width, height))
+}
+
 /// `adb emu sensor get hinge-angle0` prints a number, possibly with `OK`.
 pub(super) fn hinge_angle(text: &str) -> Option<f64> {
     text.split_whitespace()
