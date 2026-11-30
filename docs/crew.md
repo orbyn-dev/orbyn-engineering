@@ -743,7 +743,7 @@ engine. It is shown with its reasons.
 **After-merge Review queue (the person's stage):**
 
 - Every merge to main is one item, ranked by risk. Each item has the diff, the proof (checks, reviewers by vendor,
-  findings fixed), what was not verified, and the cost.
+  findings fixed), what was not verified, and the cost. The key proves scope, size and the repository's own checks, not that the change is correct.
 - Actions: "Looks good", "Comment" (becomes a fix brief), "Revert" (the crew opens and verifies a revert).
 - **Watch on main:** if main's CI or a post-merge check breaks, the crew finds the merge that caused it by bisecting the
   queue's merges. For a local merge it reverts automatically when the cause is certain. For a forge merge it prepares and verifies a corrective PR and asks the person to choose Revert, because only a person's answer publishes to the forge; otherwise it asks the person.
@@ -2062,6 +2062,30 @@ reason.
 - 4h: background crews
 - Premise check, dependency splitting, cheap-draft escalation
 - Publishing the spec
+
+## Start a task from a brief
+
+A person starts a Crew task from their own words: `POST /api/crew/tasks`, a `Person` route, local only and behind the Crew
+Preview flag. The body is `{ project, goal, brief, evidence?, profile? }`; the answer is `{ task_id, card }`, where `card` is
+the Taskboard's `FlowCard` for the new task.
+
+- **What is read.** The project must exist (`404 not_found`) and be trusted (`403 folder_untrusted`). `goal` is one line of
+  1 to 200 characters and `brief` is 1 to 8,000 characters. `evidence`, when given, is
+  `{ "kind": "terminal_block", "thread", "terminal", "block" }`: the service reads that block's kept output from the terminal
+  block store, redacts it again with the crew redactor and cuts it to 16 KiB. A thread of another project, an unknown thread,
+  terminal or block, and a block still running all answer the same `404 not_found`.
+- **Secrets.** The goal, the brief and the evidence are scanned before anything is stored. A secret is `400 invalid_input`
+  with one plain sentence that never repeats what was found, and nothing is stored.
+- **One start.** A second start in the same project within 5 seconds is `409 too_soon`. Review capacity never pauses a
+  person's start; the crew's turn budget and the disk floor refuse exactly as they do for any start (`403 policy_denied`,
+  with the start's own plain sentence), and a known `profile` is copied onto the new crew (a profile that raises permissions
+  is `409 confirm_required`).
+- **What the worker gets.** The new lead thread is the task's crew. The task is Medium and person-started, and its key is the
+  one a background start uses: a `file_scope` over the project's writable entries and a `diff_size` cap. The goal, the brief
+  and the evidence are text inputs only, so a path named in them never widens the files the worker may write. The repository's
+  own required checks are inherited like every other start's. **The key proves scope, size and the repository's own checks, not that the change is correct.**
+- **The record.** The audit row `crew.task.start_from_brief` holds ids and counts only: never the goal, the brief or the
+  evidence text. With the Preview flag off the route answers as a route that does not exist.
 
 ## As built (re-run checks)
 
