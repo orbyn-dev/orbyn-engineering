@@ -9,6 +9,9 @@
  * (two different kinds), `crew-notify-five` (five mixed kinds, one of them a watch), `crew-notify-claimed` (two questions
  * but the service says another window already has the second) and `crew-notify-missing` (Crew is on, the notify routes
  * answer 404).
+ *
+ * `crew-inbox-question` is the Inbox's two question rows: one task with its lead thread and one without; every other
+ * inbox source is empty.
  */
 import type { AutopilotReviewItem } from "../src/generated/AutopilotReviewItem.ts";
 import type { AutopilotWatch } from "../src/generated/AutopilotWatch.ts";
@@ -212,8 +215,17 @@ const notifyItem = (over: Partial<NeedsYouItem> & Pick<NeedsYouItem, "id" | "kin
   ...over,
 });
 
-const question = (id: string, text: string, since: string): NeedsYouItem =>
-  notifyItem({ id, kind: "task_needs_person", since, reason: text, question: text });
+const question = (id: string, text: string, since: string, thread?: string): NeedsYouItem =>
+  notifyItem({ id, kind: "task_needs_person", since, reason: text, question: text, ...(thread ? { thread_id: thread } : {}) });
+
+/**
+ * The two items of `crew-inbox-question`: a question with its lead thread, and one whose task has none, so its Open thread
+ * is off. The second line carries markup as text, so the Inbox must draw it as words, never as an element.
+ */
+const inboxQuestionRows = (): NeedsYouItem[] => [
+  question("task-q-thread", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z", "t-question-thread"),
+  question("task-q-no-thread", "Is <b>x</b> shown as text?", "2026-11-07T14:03:00Z"),
+];
 
 /** The items of each KC10 scenario, before the notify write marks any of them told. */
 function notifyRows(scenario: string): NeedsYouItem[] {
@@ -281,10 +293,14 @@ export function createNeedsYouMock() {
         const items = notifyRows(scenario);
         return { status: 200, body: { items, count: items.length } };
       }
+      if (scenario === "crew-inbox-question") {
+        const items = inboxQuestionRows();
+        return { status: 200, body: { items, count: items.length } };
+      }
       const items = scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : [];
       return { status: 200, body: { items, count: items.length } };
     }
-    const empty = scenario === "crew-empty" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting";
+    const empty = scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting";
     if (path === "/api/crew/autopilot/watch") return { status: 200, body: watchBody(scenario) };
     if (path === "/api/crew/autopilot/review") {
       const many = scenario === "crew-review-queue";

@@ -21,11 +21,11 @@ use crate::testing::TempDir;
 const SECRET: &str = "s3cr3t-Value/with+odd=chars-7731";
 
 struct Fixture {
-    dir: TempDir,
     core: Core,
     memory: Arc<MemoryBackend>,
     thread: String,
     project: String,
+    dir: TempDir,
 }
 
 fn fixture() -> Fixture {

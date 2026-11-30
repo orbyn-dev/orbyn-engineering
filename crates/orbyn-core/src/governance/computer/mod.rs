@@ -422,12 +422,12 @@ mod tests {
     }
 
     struct Fixture {
-        _dir: TempDir,
         store: Arc<Store>,
         backend: Arc<RecordingBackend>,
         gateway: ComputerGateway,
         gate: Arc<ApprovalGate>,
         scope: RunScope,
+        _dir: TempDir,
     }
 
     fn fixture() -> Fixture {

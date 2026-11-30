@@ -33,6 +33,16 @@ impl BrowserHost for Fake {
     }
 }
 
+struct Failing(HostFailure);
+
+#[async_trait]
+impl BrowserHost for Failing {
+    async fn page(&self, request: PageRequest) -> Result<PageReport, HostFailure> {
+        assert!(request.metrics);
+        Err(self.0.clone())
+    }
+}
+
 async fn serve_once() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -56,6 +66,11 @@ fn lcp(ms: u64) -> PageMetrics {
 }
 
 async fn run(metric: &str, max: u64, loads: Option<Vec<PageMetrics>>) -> Ran {
+    let host = loads.map(|loads| Arc::new(Fake(Mutex::new(loads))) as Arc<dyn BrowserHost>);
+    run_with_host(metric, max, host).await
+}
+
+async fn run_with_host(metric: &str, max: u64, host: Option<Arc<dyn BrowserHost>>) -> Ran {
     let url = serve_once().await;
     let check: CrewCheck = serde_json::from_value(json!({
         "id": "chk-perf", "kind": "performance_budget", "proves": "the page stays light",
@@ -68,8 +83,8 @@ async fn run(metric: &str, max: u64, loads: Option<Vec<PageMetrics>>) -> Ran {
         deadline: Instant::now() + Duration::from_secs(60),
         base: None,
     };
-    let page = loads.map(|loads| PageHost {
-        host: Arc::new(Fake(Mutex::new(loads))),
+    let page = host.map(|host| PageHost {
+        host,
         evidence: tree.path().join("evidence"),
     });
     run_check_with(&check, &site, page.as_ref()).await
@@ -103,6 +118,29 @@ async fn a_timing_metric_is_the_median_of_three_within_a_20_percent_margin() {
 async fn a_metric_the_host_could_not_take_is_an_error_not_a_pass() {
     let ran = run("dom_nodes", 100, Some(vec![PageMetrics::default()])).await;
     assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
+}
+
+#[tokio::test]
+async fn a_host_failure_reads_the_same_and_keeps_the_detail_in_the_log() {
+    let ran = run_with_host(
+        "total_bytes",
+        1000,
+        Some(
+            Arc::new(Failing(HostFailure("the webview process exited".into())))
+                as Arc<dyn BrowserHost>,
+        ),
+    )
+    .await;
+    assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
+    assert_eq!(
+        ran.reason.as_deref(),
+        Some("The browser could not load the page.")
+    );
+    assert!(
+        ran.log.contains("the webview process exited"),
+        "{}",
+        ran.log
+    );
 }
 
 #[tokio::test]

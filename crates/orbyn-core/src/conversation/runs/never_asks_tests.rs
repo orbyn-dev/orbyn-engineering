@@ -14,10 +14,10 @@ use crate::app::CoreConfig;
 use crate::testing::TempDir;
 
 struct Rig {
-    _dir: TempDir,
     core: Core,
     project: String,
     seen: Arc<Mutex<Vec<PermissionMode>>>,
+    _dir: TempDir,
 }
 
 async fn rig(engines: &[(&'static str, Vec<PermissionMode>)]) -> Rig {

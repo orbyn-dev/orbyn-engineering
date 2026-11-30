@@ -1,8 +1,9 @@
 // One fake adb, emulator and xcrun program, run by two suites: the unit device tests
 // (orbyn-core/src/devices/test_support.rs) and the edge device tests
-// (orbynd/tests/devices.rs). Both copy it beside a temp dir and invoke it as
-// `node <script> <tool> <fake-dir> <args...>`; the files in the fake dir pick the
-// answer, so each case is a fixture file rather than a different program.
+// (orbynd/tests/devices.rs). Both run it as `node <script> <tool> <fake-dir> <args...>`:
+// the unit tests put the two in their fixed tool prefix, and the edge tests' per-tool
+// launcher script puts the same two in front of the service's argv. The files in the fake
+// dir pick the answer, so each case is a fixture file rather than a different program.
 //
 // Every call is appended to calls.ndjson before it answers. Files the tests use (for example):
 //   calls.ndjson          every {tool, args} this program was run with

@@ -15,14 +15,20 @@ use crate::app::Core;
 use crate::store::ResumeOutcome;
 
 impl Core {
-    /// Starts `recover_crew_tasks` in the background when there is a runtime to run it in.
+    /// Starts `recover_crew_tasks` in the background when there is a runtime to run it in. The task holds the core weakly: it
+    /// is never joined, so a strong handle would keep the app (its store and its data-folder lock) alive past its owner, and
+    /// on Windows that keeps the folder from being removed.
     pub(crate) fn recover_crew_tasks_soon(self: &Arc<Self>) {
         if !self.crew_enabled() {
             return;
         }
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let core = self.clone();
-            runtime.spawn(async move { core.recover_crew_tasks().await });
+            let core = Arc::downgrade(self);
+            runtime.spawn(async move {
+                if let Some(core) = core.upgrade() {
+                    core.recover_crew_tasks().await;
+                }
+            });
         }
     }
 

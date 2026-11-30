@@ -8,13 +8,12 @@ const markers = [
   "platform-notice",
   "Sign in to Orbyn",
   "sam@example.com",
-  // Crew preview-only code (features/crew/autopilot/review previews): the hash route (plain and as a regex source),
-  // a frame id and a class. The real Crew screens ship in production behind the service's own flag, so their text
-  // and classes ("Crew is not connected to this app yet", ap-*) are not markers.
+  // Crew preview-only code (features/crew/autopilot/review previews): the hash route (plain and as a regex source)
+  // and a frame id. The real Crew screens ship in production behind the service's own flag, so their text and
+  // classes ("Crew is not connected to this app yet", ap-*, the live Review queue's crew-apq-*) are not markers.
   "preview/crew",
   "preview\\/crew",
   "mergequeue-narrow-panel",
-  "crew-apq",
   // Crew Designs v20 to v23 (features/crew/{escape,capacity,oracle,backtest,settings,shared}): a frame id of each group.
   // The shared stage and frame classes (cx-stage, cx-frame) are not markers: the live capacity and escape screens, which ship
   // behind crew_preview, are built on the same shared Frame, so those classes are in the production bundle by design.

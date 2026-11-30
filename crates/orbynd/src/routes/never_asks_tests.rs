@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use orbyn_contracts::{CreateThread, PermissionMode, UpdateThread};
 use orbyn_core::agents::engines::stand_in::StandIn;
+use orbyn_core::crew::fixtures;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -36,6 +37,8 @@ fn library(root: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink("../../skills/how", links.join("how")).unwrap();
     }
+    // Git comes from the shared fixture helper, as in the other route tests, so the
+    // repository is arranged by the one place that spawns it for a fixture.
     for args in [
         &["init", "-q", "-b", "main"][..],
         &["config", "user.email", "t@example.com"],
@@ -43,13 +46,7 @@ fn library(root: &Path) {
         &["add", "."],
         &["commit", "-q", "-m", "library"],
     ] {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
+        fixtures::git(root, args);
     }
 }
 

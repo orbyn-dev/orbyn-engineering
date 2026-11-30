@@ -2,7 +2,23 @@
 
 use std::path::{Path, PathBuf};
 
+/// A folder under the system temp folder, removed when this guard drops.
+///
+/// A removal fails while anything still holds a file open inside the folder, and on
+/// Windows that refusal leaves the whole tree behind. The retries below only cover a
+/// handle that is about to let go; they cannot outlast one that is still held, so drop
+/// order decides the cleanup: a fixture that keeps a `Store`, a `Core` or a child
+/// process alive must declare its `TempDir` **after** that field, because struct fields
+/// drop in declaration order and the handles have to close first. A `TempDir` declared
+/// before them removes the folder while its files are still open and leaks it.
 pub struct TempDir(PathBuf);
+
+/// How many times a removal is retried before the guard reports the folder as left
+/// behind. A scan or a process that has just exited can hold a file for a moment.
+const REMOVAL_ATTEMPTS: u32 = 5;
+
+/// The pause between removal attempts.
+const REMOVAL_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
 
 impl TempDir {
     pub fn new() -> Self {
@@ -19,7 +35,32 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let mut failure = None;
+        for attempt in 0..REMOVAL_ATTEMPTS {
+            match std::fs::remove_dir_all(&self.0) {
+                Ok(()) => return,
+                // Another owner of the same path removed it.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                Err(error) => {
+                    failure = Some(error);
+                    if attempt + 1 < REMOVAL_ATTEMPTS {
+                        std::thread::sleep(REMOVAL_PAUSE);
+                    }
+                }
+            }
+        }
+        // Never panic here: a panic while unwinding aborts the whole test binary. Say
+        // it instead, so a folder that outlives its test is a visible leak rather than
+        // silent growth in the temp folder. Reporting it can fail too, so the write's
+        // result is ignored: the diagnostic must not become the thing that kills the run.
+        if let Some(error) = failure {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "TempDir left {} behind: {error}",
+                self.0.display()
+            );
+        }
     }
 }
 
