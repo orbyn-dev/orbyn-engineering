@@ -255,13 +255,13 @@ mod tests {
     /// A thread over two repositories that share every commit: the second is a clone of the first, so both
     /// worktrees start at the same commit and the same start SHA. What a start over both makes, without an engine.
     struct SharedHistory {
-        dir: TempDir,
         core: Arc<Core>,
         thread: Thread,
         primary: String,
         other: String,
         primary_worktree: PathBuf,
         other_worktree: PathBuf,
+        dir: TempDir,
     }
 
     async fn shared_history() -> SharedHistory {
@@ -406,7 +406,6 @@ mod tests {
             family: "codex".into(),
             write_scope: None,
             mode: PermissionMode::Supervised,
-            plan: false,
         };
         let run_dir = f.dir.path().join("run");
         std::fs::create_dir_all(&run_dir).unwrap();
@@ -544,13 +543,13 @@ mod tests {
     }
 
     struct LinkedWorktrees {
-        dir: TempDir,
         core: Arc<Core>,
         thread: Thread,
         first: String,
         second: String,
         first_worktree: PathBuf,
         second_worktree: PathBuf,
+        dir: TempDir,
     }
 
     fn scope_of(thread: &Thread, run: &str) -> RunScope {
@@ -561,7 +560,6 @@ mod tests {
             family: "codex".into(),
             write_scope: None,
             mode: PermissionMode::Supervised,
-            plan: false,
         }
     }
 

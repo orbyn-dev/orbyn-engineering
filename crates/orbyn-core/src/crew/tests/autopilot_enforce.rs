@@ -9,9 +9,10 @@ use super::autopilot_areas::{DAY, Rig, rig};
 use super::autopilot_merge::{Merging, merging, passed};
 use super::autopilot_support::events;
 use super::autopilot_watch::NOW;
-use super::harness::World;
+use super::harness::{World, brief, key};
 use crate::crew::{MergeOutcome, Mode, Page, ReviewAnswer};
 use crate::error::CoreError;
+use crate::store::MergeRecord;
 
 fn project_of(w: &World) -> String {
     w.core.store.thread(&w.lead).unwrap().project_id
@@ -73,6 +74,55 @@ fn review_item<'a>(
         .iter()
         .find(|item| item.task_id == task)
         .unwrap_or_else(|| panic!("the review row of {task}"))
+}
+
+/// A merge row as the queue writes one, beside a task this fixture made rather than merged.
+fn merge_row(w: &World, task: &str, at: i64) -> MergeRecord {
+    MergeRecord {
+        id: 0,
+        task_id: task.to_owned(),
+        crew_id: w.task(task).crew_id,
+        repo: w.repo.to_string_lossy().into_owned(),
+        branch: "fake-main".into(),
+        before_commit: format!("{:040x}", 1),
+        merge_commit: format!("{:040x}", 2),
+        candidate: format!("{:040x}", 2),
+        risk: "medium".into(),
+        reasons: json!(["ordinary feature work"]),
+        areas: vec!["src/db".into()],
+        engine: "alpha".into(),
+        mode: "full".into(),
+        files: 1,
+        lines: 1,
+        proof: json!({}),
+        not_verified: json!([]),
+        merged_unix: at,
+        due_unix: None,
+        review_state: "waiting".into(),
+        comment: None,
+        watch: "unknown".into(),
+        reverted_commit: None,
+        needs_person: None,
+    }
+}
+
+/// A task with a stored brief and key and no worker, so it has no route decision either.
+fn unrouted_task(w: &World, outcome: &str) -> String {
+    let stamper = crate::crew::Stamper {
+        crew_id: wire::CrewId::new("crew-1").unwrap(),
+        engine: wire::CrewToken::new("alpha").unwrap(),
+        member: wire::CrewMember::new("lead-01").unwrap(),
+        now: wire::CrewTimestamp::new("2026-11-12T10:00:00Z").unwrap(),
+    };
+    let draft = stamper
+        .brief(&brief(json!({ "outcome": outcome })))
+        .unwrap();
+    let answer_key = stamper.answer_key(&key(), &draft.id).unwrap();
+    w.core
+        .store
+        .create_crew_task(&draft, &answer_key, "run-no-route")
+        .unwrap()
+        .id
 }
 
 /// The fixture's merge whose brief carried `outcome`, found through that brief: a test never relies
@@ -783,4 +833,53 @@ async fn a_return_ends_keep_ceiling_in_the_trail_and_an_area_name_is_checked() {
             "{bad:?}"
         );
     }
+}
+
+/// A merge's Review queue row carries the engine and model of the route that built its task.
+#[tokio::test]
+async fn a_review_row_carries_the_route_that_built_the_task() {
+    let m = merging(Mode::Full, |_| vec![("docs/note.md", "A note.\n")]).await;
+    let task = passed(&m.w, &["docs/**"], "Write a note.").await;
+    let entry =
+        m.w.core
+            .crew_queue_merge(&task, &m.target, NOW)
+            .await
+            .unwrap();
+    assert_eq!(entry.state, "queued");
+    assert!(matches!(
+        &m.process(NOW + 1).await[..],
+        [MergeOutcome::Merged { .. }]
+    ));
+    let route =
+        m.w.core
+            .store
+            .crew_route_decisions(&task)
+            .unwrap()
+            .pop()
+            .expect("the task's route");
+    let review =
+        m.w.core
+            .autopilot_review_queue(NOW + 1, Page::new(None, None).unwrap())
+            .unwrap();
+    let item = review_item(&review.items, &task);
+    assert_eq!(item.engine.as_deref(), Some(route.engine.as_str()));
+    assert_eq!(item.model.as_deref(), Some(route.model.as_str()));
+}
+
+/// A merge whose task has no route decision carries no engine or model.
+#[tokio::test]
+async fn a_review_row_without_a_route_carries_no_engine_or_model() {
+    let m = merging(Mode::Full, |_| Vec::new()).await;
+    let task = unrouted_task(&m.w, "A merge with no route.");
+    m.w.core
+        .store
+        .add_crew_merge(&merge_row(&m.w, &task, NOW))
+        .unwrap();
+    let review =
+        m.w.core
+            .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+            .unwrap();
+    let item = review_item(&review.items, &task);
+    assert!(item.engine.is_none(), "{:?}", item.engine);
+    assert!(item.model.is_none(), "{:?}", item.model);
 }

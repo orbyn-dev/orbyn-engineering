@@ -84,7 +84,6 @@ async fn computer_action(
                 family: state.core.engines.driver(&thread.engine)?.family(),
                 write_scope: None,
                 mode: orbyn_contracts::PermissionMode::Supervised,
-                plan: false,
             };
             state.core.computer.act(Caller::Run(&scope), action).await?
         }

@@ -194,6 +194,14 @@ pub struct AutopilotReviewItem {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaMode>>")]
     pub area_modes: Vec<AutopilotAreaMode>,
+    /// The engine routed to build the task, when the task has a route decision.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub engine: Option<String>,
+    /// The routed model, set with `engine`; redacted, at most 80 characters.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
 }
 }
 
@@ -509,6 +517,18 @@ pub struct AutopilotBisectCheck {
 }
 
 wire! {
+/// The repository check that failed at the commit that broke main: its command line, its exit code when it ended with one,
+/// and the last lines of its output, redacted, at most 600 characters.
+pub struct AutopilotFailingCheck {
+    pub command: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub exit_code: Option<i32>,
+    pub output: String,
+}
+}
+
+wire! {
 pub struct AutopilotWatch {
     pub rows: Vec<AutopilotWatchRow>,
     pub total: u32,
@@ -603,6 +623,10 @@ pub struct AutopilotLogRow {
     pub second: Option<AutopilotSecondKey>,
     /// The second key was missing, so the person is told to sign in to a second engine.
     pub needs_second_engine: bool,
+    /// Set on a `main_broken` row when the watch observed the failing run; absent otherwise.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub failing_check: Option<AutopilotFailingCheck>,
     /// The row as stored, cleaned.
     pub body: Value,
 }

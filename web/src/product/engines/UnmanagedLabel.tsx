@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { isUnmanaged, unmanagedReason, type ManagedEngine } from "./unmanaged";
 
-/** A pill in a picker, the frame's chip mark, or the plain warning words beside a control. */
-export type UnmanagedLabelVariant = "pill" | "text" | "chip";
+/** A pill in a picker, the frame's chip mark, the plain warning words beside a control, or the settings status chip. */
+export type UnmanagedLabelVariant = "pill" | "text" | "chip" | "status";
 
 /**
  * The visible "Unmanaged" label rule 8 asks for, in one place. It reads the engine
@@ -23,9 +23,12 @@ export function UnmanagedLabel({
 }) {
   if (!isUnmanaged(engine)) return null;
   const reason = engine?.name ? unmanagedReason(engine) : null;
+  const className = variant === "status"
+    ? "unmanaged-label set-pill dot"
+    : ["unmanaged-label", `unmanaged-label-${variant}`, ...(variant === "pill" ? ["pill", "pill-warn"] : [])].join(" ");
   return (
     <span
-      className={["unmanaged-label", `unmanaged-label-${variant}`, ...(variant === "pill" ? ["pill", "pill-warn"] : [])].join(" ")}
+      className={className}
       title={reason ?? undefined}
     >
       {icon}

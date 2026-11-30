@@ -1,6 +1,7 @@
-import { ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, RotateCw, Copy, Search, SlidersHorizontal, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, RotateCw, Copy, Search, SlidersHorizontal, Square, SquareArrowOutUpRight, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useUi } from "../../../../product/state/ui";
+import { StartCrewDialog, lineCountOf, useCrewFlag, type CrewBrief } from "../../../crew";
 import { addTerminalChip } from "../terminalChip";
 import { Button, IconButton } from "../../../../ui/controls";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
@@ -41,13 +42,19 @@ export interface BlockCardProps {
   onCollapseAll(): void;
   /** Types text into the terminal's input; absent when the terminal cannot take a write. */
   write?: ((text: string) => void) | undefined;
+  /** Opens a terminal of its own, selects it and leaves the text in its input; absent when the drawer cannot. */
+  onRunAgainInNewTab?: ((text: string) => void) | undefined;
   /** Sends Ctrl-C to the terminal. */
   interrupt?: (() => void) | undefined;
+  /** The project's crew brief action; absent when Crew Preview is off or the project is unknown. */
+  crew?: CrewBrief | null;
 }
 
 /** One command's block: header, output as plain text, and the person's actions on it. */
-export function BlockCard({ api, terminal, block, tick, now, selected, collapsed, showAll, onSelect, onToggle, onShowAll, onCollapseAll, write, interrupt }: BlockCardProps) {
+export function BlockCard({ api, terminal, block, tick, now, selected, collapsed, showAll, onSelect, onToggle, onShowAll, onCollapseAll, write, onRunAgainInNewTab, interrupt, crew }: BlockCardProps) {
   const pushToast = useUi((state) => state.pushToast);
+  const crewOn = useCrewFlag();
+  const [crewOpen, setCrewOpen] = useState(false);
   const running = isRunning(block);
   const failed = isFailed(block);
   const command = cleanCommand(block.command);
@@ -154,6 +161,11 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
   const runAgain = () => {
     if (rerun !== null) write?.(rerun);
   };
+  /** The second click of a double click opens nothing; the drawer also refuses a second open that is still under way. */
+  const runAgainInNewTab = (event?: MouseEvent) => {
+    if ((event?.detail ?? 0) > 1) return;
+    if (rerun !== null) onRunAgainInNewTab?.(rerun);
+  };
 
   /** The header controls: one bar at a time, and a collapsed block opens so the bar can show. */
   const openFilter = () => {
@@ -187,9 +199,9 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
     : `${filtered.kept.toLocaleString("en-US")} of ${filtered.total.toLocaleString("en-US")} ${filtered.total === 1 ? "line" : "lines"}`;
   const findCount = find === null || find === "" ? "" : matches.length === 0 ? "No matches" : `${current + 1} of ${matches.length}`;
 
-  const stop = (action: () => void) => (event: MouseEvent) => {
+  const stop = (action: (event: MouseEvent) => void) => (event: MouseEvent) => {
     event.stopPropagation();
-    action();
+    action(event);
   };
   const onKey = (event: KeyboardEvent) => {
     // Esc clears the open bar even when the keyboard is on the block or one of its header controls.
@@ -210,11 +222,14 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
     }
   };
   const canRerun = rerun !== null && write !== undefined && !running;
+  const canRerunInNewTab = rerun !== null && !running && onRunAgainInNewTab !== undefined;
+  const brief = crewOn ? crew ?? null : null;
   const items: MenuItem[] = [
     { label: "Copy command", disabled: command === null, onSelect: copyCommand },
     { label: "Copy output", disabled: block.fullscreen, onSelect: () => void copyOutput(false) },
     { label: "Copy both", disabled: block.fullscreen || command === null, onSelect: () => void copyOutput(true) },
     { label: "Run again", disabled: !canRerun, separatorBefore: true, onSelect: runAgain },
+    { label: "Run again in a new tab", disabled: !canRerunInNewTab, onSelect: runAgainInNewTab },
     { label: collapsed ? "Expand" : "Collapse", separatorBefore: true, onSelect: onToggle },
     { label: "Collapse all", onSelect: onCollapseAll },
   ];
@@ -249,6 +264,9 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           )}
           <IconButton label="Run again" disabled={!canRerun} onClick={stop(runAgain)}>
             <RotateCw size={14} aria-hidden />
+          </IconButton>
+          <IconButton label="Run again in a new tab" disabled={!canRerunInNewTab} onClick={stop(runAgainInNewTab)}>
+            <SquareArrowOutUpRight size={14} aria-hidden />
           </IconButton>
           {block.fullscreen ? null : (
             <>
@@ -312,7 +330,26 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
           <Button small onClick={stop(() => void sendToAgent())}>
             Send to agent
           </Button>
+          {failed && brief ? (
+            <Button small tone="quiet" onClick={stop(() => setCrewOpen(true))}>
+              {brief.hasCrew ? "Ask Crew to fix" : "Start a crew with this brief"}
+            </Button>
+          ) : null}
         </div>
+      ) : null}
+      {crewOpen && failed && brief && command !== null && block.exit_code !== null ? (
+        <StartCrewDialog
+          project={brief.project}
+          block={{
+            command,
+            exitCode: block.exit_code,
+            thread: terminal.threadId,
+            terminal: terminal.terminalId,
+            block: block.id,
+            lineCount: reading.status === "ready" ? reading.output.total_lines ?? lineCountOf(reading.output.text) : null,
+          }}
+          onClose={() => setCrewOpen(false)}
+        />
       ) : null}
       <Presence>{menu ? <Menu x={menu.x} y={menu.y} label="Block menu" items={items} onClose={() => setMenu(null)} /> : null}</Presence>
     </div>

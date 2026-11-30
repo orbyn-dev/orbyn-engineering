@@ -79,12 +79,12 @@ async fn a_denial_carries_the_gates_words_to_the_engine() {
     let request = next_permission(&mut started).await;
     request
         .reply
-        .send(Verdict::Deny("Plan mode changes nothing.".into()))
+        .send(Verdict::Deny("The gate refused this.".into()))
         .unwrap();
     started.outcome().await;
     assert_eq!(
         responds(&rig)[0]["decision"],
-        serde_json::json!({ "behavior": "deny", "message": "Plan mode changes nothing." })
+        serde_json::json!({ "behavior": "deny", "message": "The gate refused this." })
     );
     rig.pool.shutdown().await;
 }

@@ -67,8 +67,6 @@ function CrewRows({ crews, onToggle, onOpenWatch, busy }: { crews: BackgroundCre
 /** The 320 px side panel: each background crew is a small card with its trigger and state. */
 export function BackgroundCards({ crews, onOpen }: { crews: BackgroundCrew[]; onOpen?(crew: BackgroundCrew): void }) {
   return (
-    <>
-    <Chip tone="plain">Planned</Chip>
     <ul className="ap-cards" aria-label="Background crews">
       {crews.map((crew) => (
         <li key={crew.id}>
@@ -79,7 +77,6 @@ export function BackgroundCards({ crews, onOpen }: { crews: BackgroundCrew[]; on
         </li>
       ))}
     </ul>
-    </>
   );
 }
 

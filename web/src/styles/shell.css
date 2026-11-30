@@ -1206,7 +1206,7 @@ details[open] > summary > .chev {
   gap: 6px;
   padding: 0 4px 10px;
   color: var(--color-muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .update-notes b {
   color: var(--color-text);
@@ -1357,7 +1357,7 @@ li[data-file-over] .thread-row {
   border-radius: 4px;
   background: color-mix(in srgb, var(--color-primary) 16%, transparent);
   color: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 16px;
   cursor: pointer;
 }

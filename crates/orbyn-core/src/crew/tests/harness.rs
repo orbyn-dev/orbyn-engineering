@@ -413,7 +413,6 @@ async fn send_tool(
 pub struct World {
     pub approval_turns: ApprovalTurns,
     pub approval_specs: ApprovalSpecs,
-    pub _dir: TempDir,
     pub core: Arc<Core>,
     pub repo: std::path::PathBuf,
     pub lead: String,
@@ -431,6 +430,8 @@ pub struct World {
     pub turns: WorkerTurns,
     /// Every worker run and the turn number its script was handed: `(thread, turn)`.
     pub handed: HandedTurns,
+    /// Last, so the store's connections close before the folder is removed.
+    pub _dir: TempDir,
 }
 
 /// A core with the Crew Preview flag as asked, one git project with a first commit, a lead
@@ -756,7 +757,6 @@ pub fn bind(core: &Core, thread: &str, run: &str) -> String {
                 family: "alpha".into(),
                 write_scope: None,
                 mode: PermissionMode::Supervised,
-                plan: false,
             },
             permission_prompt: false,
             skills: Vec::new(),

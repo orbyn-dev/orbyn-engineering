@@ -219,6 +219,7 @@ impl Core {
                 task_kind,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 
@@ -282,6 +283,9 @@ impl Core {
                     task_kind: None,
                     question,
                     question_hidden,
+                    thread_id: place
+                        .lead_thread_id
+                        .filter(|_| kind == wire::NeedsYouKind::TaskNeedsPerson),
                 });
             }
         }
@@ -313,6 +317,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 
@@ -343,6 +348,7 @@ impl Core {
                     task_kind: None,
                     question: None,
                     question_hidden: false,
+                    thread_id: None,
                 });
             }
         }
@@ -376,6 +382,7 @@ impl Core {
                     task_kind: None,
                     question: None,
                     question_hidden: false,
+                    thread_id: None,
                 });
             }
         }
@@ -409,6 +416,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 
@@ -462,6 +470,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 
@@ -488,6 +497,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
         for place in &stopped {
@@ -511,6 +521,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 

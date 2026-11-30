@@ -29,6 +29,7 @@ import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useDevicesEntry } from "../devices";
 import { useLibraryOffered } from "../library";
+import { useCrewPreviewRoute } from "../crew";
 import { setPageResizing, type PanelDrag } from "./strip/panelDrag";
 /** The launcher entries that already have a shortcut, by the command it runs. The rest show none. */
 const LAUNCHER_COMMANDS: Partial<Record<BuiltinTab, string>> = { diff: "diff.toggle", browser: "preview.toggle" };
@@ -40,6 +41,7 @@ const WAITING_LINE: Partial<Record<BuiltinTab, string>> = {
   diff: "The diff comes back when the service does.",
   activity: "Activity shows again as soon as it is back.",
   side: "Your side chats open again as soon as it is back. Nothing is lost.",
+  crew: "Crew shows again as soon as it is back.",
   linked: "Linked threads show again as soon as it is back.",
   tools: "The tools list comes back when the service does.",
   devices: "Devices show again as soon as it is back.",
@@ -48,7 +50,6 @@ const WAITING_LINE: Partial<Record<BuiltinTab, string>> = {
 };
 /** Tabs that need this device's network. Diff, Files, Activity and the terminal keep working offline. */
 const NEEDS_NETWORK: readonly RightTab[] = ["browser", "side"];
-
 /**
  * The panel's left edge. Dragging it resizes the panel, snapping to 380, 520 or 720 px within 12 px
  * and staying between 320 px and 60% of the window; a pill shows the width and faint ticks mark the
@@ -166,7 +167,6 @@ export function PanelResizer({ drawer = false }: { drawer?: boolean }) {
  * the header (medium and small windows), or "sheet" in place of the thread (phone).
  */
 export type PanelMode = "docked" | "overlay" | "sheet";
-
 const TAB_ID = "context-tab-";
 /** A tab's DOM id: a file tab's own id holds a path, which an id (and a selector) cannot. */
 const domId = (id: RightTab) => (isFileTab(id) ? `f${[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}` : id);
@@ -197,8 +197,9 @@ export function PanelHost({
   const devices = useDevicesEntry();
   const phone = useLayoutWidth() === "phone";
   const libraryOffered = useLibraryOffered();
+  const crewPreview = useCrewPreviewRoute();
   const devicesShown = devices.state === "ready" && devices.enabled;
-  const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered)));
+  const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview)));
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);
   const tab: RightTab | null = chosen && rowIds.includes(chosen) ? chosen : (rowIds[0] ?? null);
@@ -304,12 +305,11 @@ export function PanelHost({
     onSelect: () => reopenTab("devices"),
   }];
   const launcher: MenuItem[] = [
-    ...RIGHT_TABS.filter(({ id }) => id !== "devices" && (id !== "library" || libraryOffered)).map(({ id, label, icon: Icon }) => {
+    ...RIGHT_TABS.filter(({ id }) => id !== "devices" && id !== "crew" && (id !== "library" || libraryOffered)).map(({ id, label, icon: Icon }) => {
       const key = LAUNCHER_COMMANDS[id] ? commandShortcut(keymap.data?.rules, LAUNCHER_COMMANDS[id]!) : null;
       return { label, icon: <Icon size={14} aria-hidden />, shortcut: key ? formatShortcut(key) : undefined, disabled: gitless && id === "diff", onSelect: () => reopenTab(id) };
     }).flatMap((item) => item.label === "Review and comments" ? [item, ...devicesItem] : [item]),
-    // Crew views is drawn in the launcher as Planned: its submenu lists the open thread's crew views, and nothing reads a thread's crew yet.
-    crewViewsItem(),
+    crewViewsItem(crewPreview, () => reopenTab("crew")),
     { label: "Open file…", icon: <File size={14} aria-hidden />, separatorBefore: true, shortcut: formatShortcut(commandShortcut(keymap.data?.rules, "filePicker.toggle") ?? ""), onSelect: () => useUi.getState().setPalette("files") },
     ...(orderChanged(order) ? [{ ...reset, separatorBefore: true }] : []),
   ];

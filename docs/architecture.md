@@ -240,7 +240,7 @@ logged message and always echoed in the answer; a queued steer also names its
 `CUSTOM steer.state` with the message id and `delivered`, `queued` or `failed`, and a
 refusal's `steer.failed` names the message it moved to the queue. A typed decline carries
 its words only on engines with `decline_feedback`, which today is Claude; elsewhere the
-message queues.
+message queues. The web's Delivered, Queued and Not delivered marks live in the window's memory only (a design limit, decided 29 Nov 2026): after a reload or on another device the message shows plain Sent, and the log and queue still carry the events.
 
 Attachments stay in app data, never in a target, and are removed with their thread.
 The limits are 100 per thread, 10 MiB per image, 80 MiB of images and 50 MiB per other
@@ -1724,13 +1724,15 @@ instructions to follow. The branch-name call is listed with the
 `branch_name_instructions` is not empty; it waits at most 20 seconds and has no cancel
 or progress, so a slow reply can outlive the client's slow-service notice; its attempt is
 audited before the engine is asked, as the title call's is, so a refusing engine still
-leaves the row. All three go through one resolver: the model `text_generation_models` names for the thread's
+leaves the row. An engine with no one-shot path is skipped before the model lookup or
+that row: it cannot answer, so nothing is asked or audited. All three go through one resolver: the model `text_generation_models` names for the thread's
 engine when that engine lists it, then the legacy `text_generation_model` when that
 engine lists it, then the engine's small model (a `haiku`, `luna`, `mini`, `flash` or
-`small` family name), then the thread's model. The reason travels with the choice
-(`chosen`, `legacy`, `small` or `thread`), and a name an engine does not list is passed
-over, never sent. A failed model-list read is an empty list, so the next fallback applies
-instead of failing the call.
+`small` family name, never a provider-qualified id: a catalog such as OpenCode's spans
+providers the person may not have signed in to), then the thread's model. The reason
+travels with the choice (`chosen`, `legacy`, `small` or `thread`), and a name an engine
+does not list is passed over, never sent. A failed model-list read is an empty list, so
+the next fallback applies instead of failing the call.
 
 `text_generation_models` is a JSON object of engine id to model id, global or per
 project, at most 64 entries. An engine id is at most 64 letters, digits, `-` and `_`,
@@ -1764,8 +1766,9 @@ generation still runs. Custom mode asks the thread's engine, through the
 [Text generators](#text-generators) resolver, to write the complete branch name from the
 stored `branch_name_instructions` and the same seed, title or purpose; the reply's
 first line must be one valid branch name that no project branch has, and when no
-instruction is stored, the engine refuses or fails, the reply is not a ref, its name is
-already a branch, or the 20-second wait runs out, the purpose is the complete name. A
+instruction is stored, the engine has no one-shot path, refuses or fails, the reply is
+not a ref, its name is already a branch, or the 20-second wait runs out, the purpose is
+the complete name. A
 model-written name Git would refuse is therefore never sent; a name Git still refuses is
 `invalid_input`, never replaced. Cleanup has no generator, so no cleanup call reaches
 the resolver.
@@ -2847,6 +2850,31 @@ the service, which asks the shell over stdin/stdout; results return through
 memory changed ([Instant reads](#instant-reads)). `ShellBridge` owns this Core channel. Events wait, eight at
 most, for the first window; `GET /api/shell` counts attached windows. Lines belonging
 to app updates continue to `UpdateCenter`.
+
+**Page checks.** Crew's page checks reach the shell only for a status and an image
+(`docs/crew.md`, "Page checks with a desktop browser"). The service sends `page_check`
+over that same stdin/stdout channel. A check that asks for the status only opens nothing:
+the shell makes one plain GET to the loopback address, follows no redirect, and reads the
+status of the final response inside the job's limit. A check that asks for an image loads
+the page in a hidden window with a profile folder of its own, refuses every navigation
+that leaves loopback, accepts the page's script dialogs as they open rather than showing
+them - so `alert`, `confirm`, `prompt` and a `beforeunload` prompt cannot spend the
+limit - and answers with the status of that same navigation and a PNG at the requested
+viewport. The answer is within the job's hard limit even while the runtime
+is still creating the window, and work the job no longer waits for is not started: a job
+abandoned while earlier jobs' folders are swept creates no window, and the queued load and
+capture ask again whether a page is still wanted. The folder belongs to
+the image path and is removed once the runtime holding it lets go: cleanup starts when
+the window creation returns and runs after the answer has gone, so a removal can stay
+pending past the answer, and a call that never returns holds the folder until the
+process exits. A folder left behind is tried again by every later image job and by a
+browser-process exit whose callback is still registered; an exit whose callback has
+been removed is not observed and starts no sweep, and no attempt is guaranteed to
+succeed. A status-only check never enters that path, so it sweeps nothing. The window
+state the app keeps covers its own windows only, never a check window.
+Nothing else crosses back: no handle, no cookie, no page text. A device with no
+capture path (Linux, CI, a service started by hand) registers no browser host, so
+those checks stay `skipped`.
 
 Approving a held Crew command needs the person's click in the desktop app's own dialog
 (docs/crew.md, "Approving once: local presence"). Over this channel the shell sends

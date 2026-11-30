@@ -112,6 +112,7 @@ mod run_page;
 mod runs;
 mod scoring;
 mod stamp;
+mod start_from_brief;
 mod starts;
 mod tier_settings;
 mod triggers;

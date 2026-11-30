@@ -66,10 +66,10 @@ weight, never bold. Sizes stay on the scale in `tokens.css`.
 
 The window is a 40px title bar over two columns: the sidebar and the main sheet. Tokens:
 `--titlebar-h` 40px, `--sidebar-w` 224px, `--context-w` 380px, `--rail-w` 300px (Ledger
-details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 12.5px
+details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 13px
 (`--text-nav`), 11.5px (`--text-label`) and 22px (`--text-page`) joined the type scale.
 
-- Title bar (`app/TitleBar.tsx`): 12.5px muted text with the sidebar toggle, "Orbyn"
+- Title bar (`app/TitleBar.tsx`): 13px muted text with the sidebar toggle, "Orbyn"
   (medium weight, ink) and the page label (the thread title on a thread, otherwise the page
   name or the settings section). It carries the build identity at the right and, in Ledger, "N waiting on you" in
   amber. In the desktop app on macOS it leaves `--lights-w` on the left for the traffic
@@ -82,7 +82,7 @@ details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 12.5p
   undo notices above it. The selected row has the `--color-selected` fill.
 - Project folders is the default arrangement ("Group threads by project" in Settings › Threads
   keeps working). A folder row shows the project badge, its name and an amber count of threads
-  waiting on you. Its threads are nested rows (25px, 32px left padding, 12.5px) with the
+  waiting on you. Its threads are nested rows (25px, 32px left padding, 13px) with the
   status at the right: spinner, amber dot, age or "Failed" in red. The flat arrangement
   still has pinned rows, the Working shelf, snoozed and settled groups, and drag and drop.
 - Main sheet: `--color-background`, 12px top-left radius, 1px `--color-border` on the
@@ -101,7 +101,7 @@ details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 12.5p
 ## Thread
 
 - Transcript: your message is a right-aligned `--color-message` bubble; the agent's text is
-  soft ink. Tool calls read as a short trail (a 1px rule at the left, 26px rows, 12.5px
+  soft ink. Tool calls read as a short trail (a 1px rule at the left, 26px rows, 13px
   muted text, ink icons). A failed call is the only red row: a red cross, the command, and
   "Output" at the end. A finished turn folds into one trail row.
 - Needs you: an approval or question is an amber card (`--color-warnSoft`, 16px radius) with

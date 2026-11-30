@@ -97,7 +97,12 @@ async fn compare(
     let report = match tokio::time::timeout(allowed, page.host.page(request)).await {
         Ok(Ok(report)) => report,
         Ok(Err(HostFailure(why))) => {
-            return Err(format!("The browser could not load the page: {why}"));
+            return Ok(unobserved(
+                description.to_owned(),
+                "The browser could not load the page.",
+                started,
+            )
+            .with_log(why));
         }
         Err(_) => return Err("The browser ran out of time and was stopped.".into()),
     };

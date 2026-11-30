@@ -89,11 +89,11 @@ impl EngineDriver for Scripted {
 }
 
 struct Fixture {
-    _dir: TempDir,
     core: Arc<Core>,
     token: String,
     starts: Arc<AtomicUsize>,
     project: String,
+    _dir: TempDir,
 }
 
 fn fixture(preview: bool, build: impl FnOnce(&Arc<AtomicUsize>) -> Vec<Scripted>) -> Fixture {
@@ -150,7 +150,6 @@ fn fixture(preview: bool, build: impl FnOnce(&Arc<AtomicUsize>) -> Vec<Scripted>
                 family: "alpha".into(),
                 write_scope: None,
                 mode: PermissionMode::Supervised,
-                plan: false,
             },
             permission_prompt: false,
             skills: Vec::new(),
@@ -201,6 +200,34 @@ impl Fixture {
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
             .unwrap()
     }
+}
+
+/// The folder a fixture makes is gone once the fixture does: the store's connections and the data-folder lock close first,
+/// because `TempDir` is the fixture's last field. A folder left behind grows the temp folder on every run, and on Windows a
+/// removal that runs while a file is still open refuses and leaves the whole tree.
+#[tokio::test]
+async fn a_fixture_removes_its_temp_directory_when_it_drops() {
+    let f = fixture(true, three);
+    let path = f._dir.path().to_path_buf();
+    assert!(path.exists(), "the fixture made no folder to remove");
+    drop(f);
+    assert!(!path.exists(), "the fixture left {} behind", path.display());
+}
+
+/// The detached recovery start is never joined, so it must not own the core: a strong handle there keeps the store and the
+/// data-folder lock open past the fixture that made them.
+#[tokio::test]
+async fn the_recovery_start_does_not_hold_the_core_alive() {
+    let f = fixture(true, three);
+    let core = Arc::downgrade(&f.core);
+    // Nothing is awaited between the start and the drop, so the spawned task has not run yet: only a strong handle of its
+    // own can still upgrade after the fixture is gone.
+    f.core.recover_crew_tasks_soon();
+    drop(f);
+    assert!(
+        core.upgrade().is_none(),
+        "the detached recovery kept the core, its store and its data-folder lock alive"
+    );
 }
 
 fn three(starts: &Arc<AtomicUsize>) -> Vec<Scripted> {

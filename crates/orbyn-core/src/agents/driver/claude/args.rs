@@ -21,7 +21,7 @@ pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
         // the CLI ran for a finished background agent.
         "--replay-user-messages",
         "--permission-mode",
-        if spec.plan { "plan" } else { "default" },
+        "default",
         "--mcp-config",
     ]
     .iter()
@@ -124,10 +124,7 @@ pub fn console_args(console: &ConsoleSpec<'_>) -> Vec<OsString> {
     if let Some(model) = console.model {
         args.extend(["--model".into(), model.into()]);
     }
-    args.extend([
-        "--permission-mode".into(),
-        if console.plan { "plan" } else { "default" }.into(),
-    ]);
+    args.extend(["--permission-mode".into(), "default".into()]);
     // The same protection as a run: a checkout's allow rules and hooks must not decide a tool call that Orbyn's
     // write scope covers, and the library's settings and agents apply as they do to a run. The person at the
     // terminal still answers every write, so a project's `allow` never skips that question.

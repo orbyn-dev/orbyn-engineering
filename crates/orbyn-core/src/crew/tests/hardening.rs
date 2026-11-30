@@ -242,7 +242,6 @@ async fn every_orbyn_tool_off_the_allow_list_is_refused_to_a_worker() {
             family: "alpha".into(),
             write_scope: None,
             mode: orbyn_contracts::PermissionMode::Supervised,
-            plan: false,
         },
         permission_prompt: false,
         skills: Vec::new(),

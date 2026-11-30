@@ -104,8 +104,6 @@ pub struct RunSpec {
     pub context: String,
     pub kind: RunKind,
     pub mode: orbyn_contracts::PermissionMode,
-    /// Plan mode: the engine may read and propose, not change anything.
-    pub plan: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Choices beyond model and effort, by `ModelOption` id.
@@ -631,6 +629,13 @@ pub trait EngineDriver: Send + Sync {
     /// Whether repository-derived text may enter this driver's strict tool-free
     /// one-shot path. Unsupported drivers retain manual source control text.
     fn supports_writing(&self) -> bool {
+        false
+    }
+
+    /// True only for a driver that overrides `one_shot`, so a caller can skip an
+    /// engine that cannot answer a one-off before it looks up a model or audits
+    /// usage it would not spend.
+    fn supports_one_shot(&self) -> bool {
         false
     }
 

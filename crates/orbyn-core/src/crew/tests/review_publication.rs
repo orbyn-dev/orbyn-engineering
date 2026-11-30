@@ -15,7 +15,6 @@ fn full_access_token(s: &super::review_publication_support::Setup) -> String {
                 family: "alpha".into(),
                 write_scope: None,
                 mode: orbyn_contracts::PermissionMode::FullAccess,
-                plan: false,
             },
             permission_prompt: false,
             skills: vec![],
@@ -374,7 +373,6 @@ async fn forged_claim_reviewer_and_nonexistent_run_cannot_export() {
             family: "alpha".into(),
             write_scope: None,
             mode: PermissionMode::FullAccess,
-            plan: false,
         };
         assert!(
             !s.w.core

@@ -26,8 +26,8 @@
 .fv-row:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; border-radius: var(--radius-sm); }
 .fv-name { display: flex; flex-direction: column; min-width: 0; }
 .fv-name b { font-weight: 500; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fv-name small { color: var(--color-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fv-fc { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 22px; min-width: 54px; border-radius: 7px; font-size: 11px; color: var(--color-textSoft); background: var(--color-sunken); white-space: nowrap; }
+.fv-name small { color: var(--color-muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fv-fc { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 22px; min-width: 54px; border-radius: 7px; font-size: 11.5px; color: var(--color-textSoft); background: var(--color-sunken); white-space: nowrap; }
 .fv-ok { background: var(--color-greenSoft); color: var(--color-green); }
 .fv-run { background: var(--color-blueSoft); color: var(--color-blue); }
 .fv-need { background: var(--color-warnSoft); color: var(--color-warnText); box-shadow: inset 0 0 0 1px var(--color-warnBorder); }
@@ -41,14 +41,14 @@
 .fv-crumb { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .fv-crumb h2 { margin: 0; font-size: 15px; font-weight: 500; color: var(--color-text); min-width: 0; overflow-wrap: anywhere; }
 .fv-spacer { flex: 1; }
-.fv-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11px; color: var(--color-text); background: var(--color-selected); white-space: nowrap; }
+.fv-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11.5px; color: var(--color-text); background: var(--color-selected); white-space: nowrap; }
 .fv-off { display: inline-flex; flex: none; white-space: nowrap; align-items: center; height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-textSoft); font: inherit; font-size: 12px; }
 .fv-off:disabled { opacity: 0.45; cursor: default; }
 .fv-later { margin: 0; color: var(--color-muted); font-size: 11.5px; }
 .fv-muted { color: var(--color-muted); font-size: 12px; margin: 0; }
 
 .fv-stages { display: flex; flex-direction: column; gap: 6px; max-width: 640px; }
-.fv-stage { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--color-sunken); font-size: 12.5px; color: var(--color-text); }
+.fv-stage { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--color-sunken); font-size: 13px; color: var(--color-text); }
 .fv-stage b { font-weight: 500; }
 .fv-stage .fv-st { margin-left: auto; }
 .fv-st { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500; white-space: nowrap; background: var(--color-sunken); color: var(--color-textSoft); box-shadow: inset 0 0 0 1px var(--color-border); }
@@ -70,7 +70,7 @@
 .fv-find { border-radius: 10px; box-shadow: inset 0 0 0 1px var(--color-borderStrong); padding: 9px 11px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-textSoft); min-width: 0; }
 .fv-find-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .fv-find-top b { font-weight: 500; color: var(--color-text); flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.fv-path { font-family: var(--font-mono); font-size: 11px; color: var(--color-muted); overflow-wrap: anywhere; }
+.fv-path { font-family: var(--font-mono); font-size: 11.5px; color: var(--color-muted); overflow-wrap: anywhere; }
 .fv-gates li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; padding: 6px 0; border-top: 1px solid var(--color-border); }
 .fv-gates li b { font-weight: 500; color: var(--color-text); }
 .fv-reason { flex-basis: 100%; color: var(--color-textSoft); overflow-wrap: anywhere; }
@@ -80,7 +80,7 @@
 .fv-tablist { display: flex; gap: 2px; position: relative; min-width: 0; }
 .fv-more-views { display: inline-grid; place-items: center; width: 28px; height: 32px; margin-left: auto; border: 0; background: none; color: var(--color-muted); cursor: pointer; border-radius: var(--radius-sm); }
 .fv-more-views:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.fv-label { display: inline-flex; white-space: nowrap; align-items: center; height: 18px; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--color-textSoft); box-shadow: inset 0 0 0 1px var(--color-borderStrong); }
+.fv-label { display: inline-flex; white-space: nowrap; align-items: center; height: 18px; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11.5px; font-weight: 500; color: var(--color-textSoft); box-shadow: inset 0 0 0 1px var(--color-borderStrong); }
 .fv-lane-facts { flex-basis: 100%; color: var(--color-muted); font-size: 11.5px; }
 
 /* Approved consent drawer geometry; the underlying Flow stays a stage list. */
@@ -93,11 +93,11 @@
 .fv-review-drawer.dialog { position: fixed; inset: 0 0 0 auto; margin: 0; width: 360px; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; border-left: 1px solid var(--color-border); background: var(--color-surface); box-shadow: -14px 0 32px rgb(0 0 0 / 10%); display: flex; flex-direction: column; }
 .fv-review-drawer .dialog-head { padding: 14px 16px; }
 .fv-review-drawer .dialog-head h2 { font-size: 14px; font-weight: 500; }
-.fv-review-drawer .dialog-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; overflow: auto; }
+.fv-review-drawer .dialog-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; overflow: auto; }
 .fv-review-drawer .dialog-foot { margin-top: auto; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px; }
 .fv-review-drawer .dialog-foot .btn { min-height: 30px; }
 .fv-review-drawer h3, .fv-review-drawer h4, .fv-review-drawer p { margin: 0; }
-.fv-review-drawer h3, .fv-review-drawer h4 { font-size: 12.5px; font-weight: 500; color: var(--color-text); }
+.fv-review-drawer h3, .fv-review-drawer h4 { font-size: 13px; font-weight: 500; color: var(--color-text); }
 .fv-review-drawer section, .fv-review-warning { padding: 10px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--color-border); }
 .fv-review-warning { background: var(--color-warnSoft); color: var(--color-warnText); }
 .fv-review-facts { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 4px 10px; margin: 0; }

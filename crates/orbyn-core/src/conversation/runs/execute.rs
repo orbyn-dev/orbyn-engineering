@@ -59,8 +59,6 @@ impl RunManager {
                         saved,
                     )
                 }),
-            // Plan mode is gone from the product: a saved flag never restricts a run.
-            plan: false,
         };
         let run_dir = self.runs_dir.join(&run_id);
         let mut token = None;
@@ -224,7 +222,6 @@ impl RunManager {
             &descriptor.capabilities.permission_modes,
             saved,
         );
-        let plan = false; // a saved plan_mode never restricts a run
         let scope = RunScope {
             run_id: format!("warm-{}", new_id()),
             thread_id: thread.id.clone(),
@@ -238,7 +235,6 @@ impl RunManager {
                 warm_start.1,
             )),
             mode,
-            plan,
         };
         let token = self.mcp.register(McpBinding {
             scope,
@@ -261,7 +257,6 @@ impl RunManager {
             context: String::new(),
             kind: RunKind::Turn,
             mode,
-            plan,
             model: chosen.model,
             effort: chosen.effort,
             options: chosen.options,

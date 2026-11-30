@@ -536,12 +536,15 @@ export function ModelPickerTrigger({
   selected,
   disabled,
   triggerLabel,
+  showUnmanaged = true,
   onPick,
 }: {
   engines: EngineStatus[];
   selected: Selection;
   disabled?: boolean;
   triggerLabel?: string;
+  /** Whether the trigger draws the Unmanaged word itself; a row that draws the label beside it passes false. */
+  showUnmanaged?: boolean;
   onPick(selection: Selection): void;
 }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -572,7 +575,7 @@ export function ModelPickerTrigger({
       >
         {engine ? <EngineGlyph name={engine.name} /> : null}
         <span>{name}</span>
-        <UnmanagedLabel engine={engine} />
+        {showUnmanaged ? <UnmanagedLabel engine={engine} /> : null}
         {/* The designs draw the model chip with its down chevron (`#i-down`), so a picker says it opens one. */}
         <ChevronDown size={12} aria-hidden />
       </button>

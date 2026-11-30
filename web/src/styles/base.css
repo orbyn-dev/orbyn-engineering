@@ -11,13 +11,14 @@ body,
 html {
   -webkit-text-size-adjust: 100%;
 }
+/* One leading for body text: 19px for the 13px body step, the design's body leading. */
 body {
   margin: 0;
   background: var(--color-background);
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--text-body);
-  line-height: 1.43;
+  line-height: 19px;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
@@ -434,7 +435,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   color: var(--tint);
   font-family: var(--font-mono);
   font-size: var(--text-micro);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
 }
 .engine-glyph {
@@ -1204,7 +1205,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 .project-image-pending { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .badge-image img { width: 100%; height: 100%; object-fit: contain; }
 
-.project-monogram { border-radius: 25%; background: color-mix(in srgb, currentColor 14%, transparent); font-size: var(--text-micro); user-select: none; }
+.project-monogram { border-radius: 25%; background: color-mix(in srgb, currentColor 14%, transparent); font-size: var(--text-micro); font-weight: 600; user-select: none; }
 .project-color-gray { --tint: var(--project-color-gray); }
 .project-color-red { --tint: var(--project-color-red); }
 .project-color-orange { --tint: var(--project-color-orange); }

@@ -5,6 +5,8 @@ import type { HingePreset } from "./HingePreset";
 
 /**
  * The typed body of `POST /api/devices/{id}/actions`. The body never carries a
- * device id; unknown fields are refused. `hinge.angle` is an integer 1 to 179.
+ * device id; unknown fields are refused. `hinge.angle` is an integer 1 to 179;
+ * pointer coordinates are finite fractions of the screen in 0 to 1, and
+ * `type_text.text` is 1 to 200 characters of the safe typing set.
  */
-export type DeviceActionInput = { "type": "screenshot", } | { "type": "rotate", value: DeviceOrientation, } | { "type": "button", value: DeviceButton, } | { "type": "power_off", } | { "type": "fold", } | { "type": "unfold", } | { "type": "hinge", angle: number, } | { "type": "hinge_preset", preset: HingePreset, };
+export type DeviceActionInput = { "type": "screenshot", } | { "type": "frame", } | { "type": "tap", x: number, y: number, } | { "type": "swipe", x1: number, y1: number, x2: number, y2: number, duration_ms: number, } | { "type": "type_text", text: string, } | { "type": "rotate", value: DeviceOrientation, } | { "type": "button", value: DeviceButton, } | { "type": "power_off", } | { "type": "fold", } | { "type": "unfold", } | { "type": "hinge", angle: number, } | { "type": "hinge_preset", preset: HingePreset, };

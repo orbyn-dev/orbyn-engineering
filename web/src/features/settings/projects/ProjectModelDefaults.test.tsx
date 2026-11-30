@@ -21,6 +21,17 @@ const keys = ["default_engine", "default_model", "default_effort", "default_mode
 const model = (id: string, options: ModelInfo["options"] = []): ModelInfo => ({ id, label: id, description: null, is_default: id === "old", custom: false, options });
 const codex = { id: "codex", name: "Codex", tier: "native", installed: true, capabilities: { managed: true, approvals: true } } as unknown as EngineStatus;
 
+/** The mock service's Kiro: an ACP engine it says Orbyn cannot gate, saved as the project's default with its own model. */
+async function saveKiroDefault(extra: EngineStatus[] = []) {
+  mock.reset("crew-engine-picker");
+  const kiro = (mock.handle("GET", "/api/engines").body as EngineStatus[]).find((engine) => engine.id === "kiro");
+  if (!kiro) throw new Error("The mock Kiro engine is missing.");
+  mock.setEngines([kiro, ...extra]);
+  await useWorkspace.getState().refreshEngines();
+  mock.setEngineModels("kiro", [model("kiro-default")]);
+  saveFor("p-app", { default_engine: "kiro", default_model: "kiro-default", default_effort: "", default_model_options: {} });
+}
+
 /** What the person saved for one project: its own values, over the global ones. */
 const saveFor = (project: string, values: Record<string, JsonValue>) => mock.handle("PUT", `/api/projects/${project}/preferences`, { values });
 const tuple = (engine: string, model: string, effort = "", options: Record<string, string> = {}) => ({
@@ -170,4 +181,51 @@ it("offers no effort or options until a model is chosen, and shows Mixed effort 
   render(<ProjectModelDefaults query={together} />);
   expect(await screen.findByRole("combobox", { name: "Default Effort" })).toHaveValue("__mixed__");
   expect(saves()).toHaveLength(0);
+});
+
+it("draws Unmanaged and Not verified with the reason for an Unmanaged project default", async () => {
+  await saveKiroDefault();
+  render(<ProjectModelDefaults query={checkout} />);
+  expect(await screen.findByRole("button", { name: "kiro-default" })).toBeVisible();
+  expect(screen.getAllByText(/^(Unmanaged|Not verified)$/).map((chip) => chip.textContent)).toEqual(["Unmanaged", "Not verified"]);
+  expect(screen.getByText("Orbyn cannot ask before Kiro acts. New threads on it carry no access control.")).toBeVisible();
+  expect(saves()).toHaveLength(0);
+});
+
+it("draws no Unmanaged words for a managed project default", async () => {
+  render(<ProjectModelDefaults query={checkout} />);
+  expect(await screen.findByRole("button", { name: "old" })).toBeVisible();
+  expect(screen.queryByText("Unmanaged")).toBeNull();
+  expect(screen.queryByText("Not verified")).toBeNull();
+  expect(screen.queryByText(/carry no access control/)).toBeNull();
+});
+
+it("removes the Unmanaged words when the picker changes the default to a managed engine", async () => {
+  await saveKiroDefault([codex]);
+  mock.setEngineModels("codex", [model("chosen")]);
+  const user = userEvent.setup(); render(<ProjectModelDefaults query={checkout} />);
+  expect(await screen.findByText("Unmanaged")).toBeVisible();
+  await pick(user, "kiro-default", "chosen");
+  expect(await screen.findByRole("button", { name: "chosen" })).toBeVisible();
+  await waitFor(() => expect(screen.queryByText("Unmanaged")).toBeNull());
+  expect(screen.queryByText("Not verified")).toBeNull();
+  expect(screen.queryByText(/carry no access control/)).toBeNull();
+  expect(saves()[0]?.edits.default_engine).toEqual({ op: "set", value: "codex" });
+});
+
+it("draws no Unmanaged words for Automatic or a provider the service no longer lists", async () => {
+  await saveKiroDefault();
+  saveFor("p-app", { default_engine: "", default_model: "" });
+  const { unmount } = render(<ProjectModelDefaults query={checkout} />);
+  expect(await screen.findByRole("button", { name: "Automatic" })).toBeVisible();
+  expect(screen.queryByText("Unmanaged")).toBeNull();
+  expect(screen.queryByText("Not verified")).toBeNull();
+  expect(screen.queryByText(/carry no access control/)).toBeNull();
+  unmount();
+  saveFor("p-app", { default_engine: "removed-provider", default_model: "saved-model" });
+  render(<ProjectModelDefaults query={checkout} />);
+  expect(await screen.findByRole("button", { name: "removed-provider / saved-model" })).toBeVisible();
+  expect(screen.queryByText("Unmanaged")).toBeNull();
+  expect(screen.queryByText("Not verified")).toBeNull();
+  expect(screen.queryByText(/carry no access control/)).toBeNull();
 });

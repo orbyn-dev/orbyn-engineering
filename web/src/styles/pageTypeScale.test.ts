@@ -87,6 +87,19 @@ describe("the page-title scale", () => {
     expect(declaration(body, "font-size"), "font-size").toBe("var(--text-page)");
     expect(declaration(body, "font-weight"), "font-weight").toBe("500");
     expect(em(declaration(body, "letter-spacing")), "letter-spacing").toBeCloseTo(-0.015, 5);
+    // The ruled 28px leading, so a title is not 31.9px lead on one page and 27.5px on the next (#1115).
+    expect(declaration(body, "line-height"), "line-height").toBe("28px");
+  });
+
+  it("keeps the reading bar's 13px title on the bar's own leading", () => {
+    // Reading draws the title in the 44px bar at 13px, so it takes a compact leading rather than the 28px
+    // the full-size title takes. The frame sets that size, and the bar is a compact context, not the page.
+    const body = rule(
+      "styles/layouts.css",
+      ':root[data-workspace="reading"] .thread-main > .topbar .crumbs h1',
+    ).body;
+    expect(declaration(body, "font-size")).toBe("13px");
+    expect(declaration(body, "line-height"), "line-height").toBe("1.25");
   });
 
   it("leaves both Settings titles to the shared rule, so no feature styles them apart", () => {
@@ -129,6 +142,9 @@ describe("the section-heading style", () => {
       expect(declaration(body, "font-size"), file + ": " + selector + " font-size").toBe("var(--text-small)");
       expect(declaration(body, "font-weight"), file + ": " + selector + " font-weight").toBe("500");
       expect(body, file + ": " + selector + " must not read as a quieter label").not.toMatch(/--color-(?:muted|faint)/);
+      // The heading's own 19px leading, so it never inherits the body's and reads 18.59px on one page and
+      // 19px on the next.
+      expect(declaration(body, "line-height"), file + ": " + selector + " line-height").toBe("19px");
     }
   });
 });
@@ -141,6 +157,18 @@ describe("the Settings group label", () => {
     expect(declaration(body, "font-size")).toBe("var(--text-small)");
     expect(declaration(body, "font-weight")).toBe("500");
     expect(declaration(body, "color")).toBe("var(--color-text)");
+    expect(declaration(body, "line-height")).toBe("19px");
+  });
+});
+
+describe("the body leading", () => {
+  it("is one value, so the same size reads the same leading on every page", () => {
+    // Body text is 13px on 19px leading (#1115), the design's body leading.
+    const sizing = RULES.filter((one) => one.file === "styles/base.css" && one.selector === "body" && declaration(one.body, "font-size") !== undefined);
+    expect(sizing, "styles/base.css: body").toHaveLength(1);
+    expect(declaration((sizing[0] as Rule).body, "line-height"), "body line-height").toBe("19px");
+    const strays = RULES.filter((one) => declaration(one.body, "line-height") === "1.43");
+    expect(strays.map((one) => one.file + ": " + one.selector)).toEqual([]);
   });
 });
 
