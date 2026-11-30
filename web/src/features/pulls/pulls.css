@@ -382,7 +382,7 @@
   border-radius: 14px;
   background: var(--color-sunken);
   color: var(--color-text);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .pulls-banner > svg {
   flex: none;
@@ -841,7 +841,7 @@
   border-radius: 8px;
   background: var(--color-sunken);
   color: var(--color-text);
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 .pull-merge-hint {
@@ -910,7 +910,7 @@
   border: 0;
   background: transparent;
   color: var(--color-text);
-  font-size: 12.5px;
+  font-size: 13px;
   outline: 0;
 }
 .pull-filter-field:focus-within {
@@ -1102,7 +1102,7 @@
   gap: 6px;
 }
 .pull-review-done > b {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 .pull-review-note-text {

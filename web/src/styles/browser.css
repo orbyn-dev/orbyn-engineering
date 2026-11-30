@@ -225,7 +225,7 @@ button.context-meter:hover:not(:disabled) {
   /* Like Details beside it (the frames' .dbtn): no fill until hovered or pressed. */
   background: transparent;
   color: var(--color-textSoft);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .git-trigger:hover {
   background: var(--color-hover);
@@ -329,7 +329,7 @@ button.context-meter:hover:not(:disabled) {
 }
 .branch-hint {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .side-chat-panel {
   display: flex;

@@ -50,7 +50,7 @@
 .ap-box-plain { background: transparent; box-shadow: inset 0 0 0 1px var(--color-borderStrong); }
 .ap-list { margin: 0; padding-left: 18px; list-style: disc; display: flex; flex-direction: column; gap: 3px; color: var(--color-textSoft); line-height: 1.4; }
 .ap-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.ap-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 20px 0; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; color: var(--color-text); background: var(--color-chip); }
+.ap-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 20px 0; padding: 9px 12px; border-radius: 10px; font-size: 13px; color: var(--color-text); background: var(--color-chip); }
 .ap-banner p { margin: 0; flex: 1 1 320px; line-height: 1.45; }
 .ap-banner-plain { background: var(--color-chip); }
 .ap-reason { flex-basis: 100%; }
@@ -229,7 +229,7 @@ h4.ap-sub { margin: 0; }
 .ar-who { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; color: var(--color-text); line-height: 1.45; }
 .ar-dialog { display: flex; flex-direction: column; gap: 12px; }
 .ar-dialog p { margin: 0; line-height: 1.5; }
-.ar-ack { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; color: var(--color-text); cursor: pointer; }
+.ar-ack { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: var(--color-text); cursor: pointer; }
 .ar-ack input { margin: 2px 0 0; flex: none; }
 .ar-ack input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .ar-note { margin: 2px 0 0; display: flex; gap: 6px; align-items: flex-start; color: var(--color-muted); font-size: 12px; line-height: 1.45; }
@@ -334,7 +334,7 @@ h4.ap-sub { margin: 0; }
 
 /* Settings › Crew › Worker provider (Crew Designs v75, frames `settings-crew-worker-provider*`): the row's own values. The design's Planned pill
    marked a row that was not built and is not drawn now that it works. At 640 px and below the control sits under the text. */
-.wp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 18px; padding: 12px 0; border-top: 1px solid var(--color-border); align-items: center; font-size: 12.5px; color: var(--color-textSoft); }
+.wp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 18px; padding: 12px 0; border-top: 1px solid var(--color-border); align-items: center; font-size: 13px; color: var(--color-textSoft); }
 .wp-row b { font-weight: 500; color: var(--color-text); }
 .wp-row small { display: block; margin-top: 2px; color: var(--color-muted); font-size: 12px; line-height: 1.4; }
 .wp-seg .segmented { border-radius: var(--radius-9); }
@@ -349,7 +349,7 @@ h4.ap-sub { margin: 0; }
 /* Settings › Crew › Daily digest (Crew Designs, frame `settings-crew`): the same row as Worker provider, with the value
    made editable where the design draws `17:00`. The field keeps the row's own type size and only draws a border on hover
    or focus, so the screen still reads as the design's value row. At 640 px and below the control sits under the text. */
-.dg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 18px; padding: 12px 0; border-top: 1px solid var(--color-border); align-items: center; font-size: 12.5px; color: var(--color-textSoft); }
+.dg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 18px; padding: 12px 0; border-top: 1px solid var(--color-border); align-items: center; font-size: 13px; color: var(--color-textSoft); }
 .dg-row b { font-weight: 500; color: var(--color-text); }
 .dg-row small { display: block; margin-top: 2px; color: var(--color-muted); font-size: 12px; line-height: 1.4; }
 .dg-time { font: inherit; font-size: 12px; color: var(--color-text); background: transparent; border: 1px solid transparent; border-radius: var(--radius-9); padding: 3px 6px; }
@@ -364,7 +364,7 @@ h4.ap-sub { margin: 0; }
 /* Settings › Crew › Device notifications (Crew Designs v140, frames `kc10-notify-settings*`): the same row and grid as
    Daily digest, with the switch where the design draws it and the status line full-width inside the row. At 640 px and
    below the row is one column, and the switch keeps its On or Off label on the same line. */
-.dn-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 18px; padding: 12px 0; border-top: 1px solid var(--color-border); align-items: center; font-size: 12.5px; color: var(--color-textSoft); }
+.dn-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 18px; padding: 12px 0; border-top: 1px solid var(--color-border); align-items: center; font-size: 13px; color: var(--color-textSoft); }
 .dn-row b { font-weight: 500; color: var(--color-text); }
 .dn-row small { display: block; margin-top: 2px; color: var(--color-muted); font-size: 12px; line-height: 1.4; }
 .dn-status { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; margin: 0; padding: 8px 10px; border: 1px solid var(--color-borderStrong); border-radius: 10px; background: var(--color-chip); color: var(--color-textSoft); font-size: 12px; line-height: 1.45; }

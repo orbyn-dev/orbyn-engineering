@@ -91,14 +91,14 @@ describe("the page-title scale", () => {
     expect(declaration(body, "line-height"), "line-height").toBe("28px");
   });
 
-  it("keeps the reading bar's 13.5px title on the bar's own leading", () => {
-    // Reading draws the title in the 44px bar at 13.5px, so it takes a compact leading rather than the 28px
+  it("keeps the reading bar's 13px title on the bar's own leading", () => {
+    // Reading draws the title in the 44px bar at 13px, so it takes a compact leading rather than the 28px
     // the full-size title takes. The frame sets that size, and the bar is a compact context, not the page.
     const body = rule(
       "styles/layouts.css",
       ':root[data-workspace="reading"] .thread-main > .topbar .crumbs h1',
     ).body;
-    expect(declaration(body, "font-size")).toBe("13.5px");
+    expect(declaration(body, "font-size")).toBe("13px");
     expect(declaration(body, "line-height"), "line-height").toBe("1.25");
   });
 
@@ -163,12 +163,10 @@ describe("the Settings group label", () => {
 
 describe("the body leading", () => {
   it("is one value, so the same size reads the same leading on every page", () => {
-    // The default was 1.43 while the feature stylesheets set 1.45, which made 13px read 18.59px on one page
-    // and 18.85px on the next (#1115). Body text now takes the majority value everywhere.
+    // Body text is 13px on 19px leading (#1115), the design's body leading.
     const sizing = RULES.filter((one) => one.file === "styles/base.css" && one.selector === "body" && declaration(one.body, "font-size") !== undefined);
     expect(sizing, "styles/base.css: body").toHaveLength(1);
-    expect(declaration((sizing[0] as Rule).body, "line-height"), "body line-height").toBe("1.45");
-    expect(13 * 1.45, "13px at the one leading").toBeCloseTo(18.85, 5);
+    expect(declaration((sizing[0] as Rule).body, "line-height"), "body line-height").toBe("19px");
     const strays = RULES.filter((one) => declaration(one.body, "line-height") === "1.43");
     expect(strays.map((one) => one.file + ": " + one.selector)).toEqual([]);
   });

@@ -285,7 +285,7 @@ function ProposalCard({
       {proposal.can_approve ? null : (
         <div className="cx-fbx cx-amber" role="status" style={{ flexDirection: "row", gap: "8px", alignItems: "flex-start" }}>
           <Ic n="alert" sm />
-          <span style={{ color: "var(--color-text)", fontSize: "12.5px" }}>
+          <span style={{ color: "var(--color-text)", fontSize: "13px" }}>
             <b className="cx-pplead">{staleLead}</b>
             {staleRest}
           </span>

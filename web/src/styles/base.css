@@ -11,15 +11,14 @@ body,
 html {
   -webkit-text-size-adjust: 100%;
 }
-/* One leading for body text. The feature stylesheets that set 1.45 were the majority and the 1.43 default
-   was the only one left, so the same 13px line read 18.59px on one page and 18.85px on the next. */
+/* One leading for body text: 19px for the 13px body step, the design's body leading. */
 body {
   margin: 0;
   background: var(--color-background);
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--text-body);
-  line-height: 1.45;
+  line-height: 19px;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;

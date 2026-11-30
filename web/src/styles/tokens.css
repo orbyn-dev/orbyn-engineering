@@ -107,11 +107,11 @@
   --text-caption: 11px;
   --text-meta: 12px;
   --text-small: 13px;
-  --text-body: 14px;
+  --text-body: 13px;
   --text-title: 16px;
   --text-heading: 20px;
   --text-hero: 30px;
-  --text-nav: 12.5px;
+  --text-nav: 13px;
   --text-label: 11.5px;
   --text-page: 22px;
   --text-section: 18px;
@@ -120,7 +120,7 @@
   /* Further sizes the internal designs use, at their exact values. */
   --text-kbd: 10.5px;
   --text-lead: 15px;
-  --text-read: 13.5px;
+  --text-read: 13px;
   --text-thread: 14.5px;
 
   --control-h: 36px;
