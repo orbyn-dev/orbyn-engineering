@@ -464,7 +464,11 @@ impl ClaudeDriver {
         });
         let agent = crate::agents::agent_access::env(spec);
         let mut env = with_identity(&env, &identity);
-        env.extend(agent.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+        env.extend(
+            agent
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())
     }
 

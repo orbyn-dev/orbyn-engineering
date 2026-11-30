@@ -658,7 +658,10 @@ async fn the_shim_counts_its_wait_before_the_first_request() {
         .await
         .unwrap();
     assert_eq!(output.status.code(), Some(3), "{output:?}");
-    assert!(fake.calls().is_empty(), "a request was made after the wait was spent");
+    assert!(
+        fake.calls().is_empty(),
+        "a request was made after the wait was spent"
+    );
     assert!(!marker.exists(), "the real CLI ran after the deadline");
     let _ = service
         .post(&format!("/api/runs/{run}/cancel"))
