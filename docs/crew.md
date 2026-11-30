@@ -1543,6 +1543,15 @@ person's start or for High and Medium work nothing is written. `GET /api/crew/ca
 A background crew's Run now (`crew_background_run_now`, the `manual` event) and the listeners start one crew task as Low and Crew-started with a
 `PausedTrigger` of kind `Background`; `crew_background_start_run` still only records a run row.
 
+**As built (web, Review capacity banners):** the live Review tab reads `GET /api/crew/capacity` for the project and draws one banner above
+the queue (Crew Designs `capacity-over`, `capacity-resumed`). It is the read's `paused` field that makes the over banner:
+"New low-priority starts are paused: your review queue is over its limit", with Change the limit (opens Settings › Crew › Review
+capacity) and Open the oldest drawn disabled with the Planned pill, because a merge has no page of its own yet. With pausing on and
+nothing paused, the newest `started` held row makes the resumed banner: the waiting count against the limit, how many starts began
+within a minute of the newest, and when, with Open the Board and Dismiss. Dismiss is remembered on this device for that one resume
+(the newest `started_unix`); a later pause and resume shows the banner again. A failed capacity read draws no banner and leaves the
+queue as it is; the tab sends no write.
+
 **As built (slice 4l, merge hook):** `crew/capacity/hooks.rs` is called by one line in `merge/queue.rs`, right after the area
 breaker's look at a stored merge, and does nothing with the Crew Preview flag off. It records the merged range's hunks and
 note in a detached task (the merge path is synchronous, git is async), against the project's `crew_person_commits` (the list an app path
