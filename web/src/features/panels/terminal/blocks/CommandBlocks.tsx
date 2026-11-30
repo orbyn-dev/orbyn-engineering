@@ -15,6 +15,8 @@ export interface CommandBlocksProps {
   terminalId: string;
   /** Types text into the terminal's input, without a newline; absent when the terminal cannot take a write. */
   write?: ((text: string) => void) | undefined;
+  /** Opens a terminal of its own, selects it and leaves the text in its input; absent when the drawer cannot. */
+  onRunAgainInNewTab?: ((text: string) => void) | undefined;
   /** Sends Ctrl-C to the terminal. */
   interrupt?: (() => void) | undefined;
   /** Bumped after the drawer cleared this terminal's blocks: the list is read again from the start, so what was dropped is gone. */
@@ -31,7 +33,7 @@ export function CommandBlocks(props: CommandBlocksProps) {
 
 type Load = { status: "loading" } | { status: "error" } | { status: "ready" };
 
-function Live({ api, threadId, terminalId, write, interrupt, cleared }: CommandBlocksProps & { api: CommandBlocksApi }) {
+function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt, cleared }: CommandBlocksProps & { api: CommandBlocksApi }) {
   const terminal: BlockTerminal = useRefStable(threadId, terminalId);
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [newest, setNewest] = useState<CommandBlock[]>([]);
@@ -168,6 +170,7 @@ function Live({ api, threadId, terminalId, write, interrupt, cleared }: CommandB
             onShowAll={() => showAll(block.id)}
             onCollapseAll={() => setCollapsed(new Set(blocks.map((one) => one.id)))}
             write={write}
+            onRunAgainInNewTab={onRunAgainInNewTab}
             interrupt={interrupt}
           />
         ),
