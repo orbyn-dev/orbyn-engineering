@@ -222,7 +222,10 @@ Claude stays on `--permission-mode default` and the gate accepts for it, because
 `acceptEdits` trusts its cwd, which is the checkout, and `bypassPermissions` skips
 `mcp__orbyn_engineering__approve`, so either would defeat the write scope. A rule
 still wins, computer and browser actions still ask, and the write scope is checked
-first. Plan mode refuses file changes, runs Claude in `plan` and Codex with both
+first. An agent device request is never answered by policy or the thread's permission
+mode, even under Auto or Full Access. A person's thread answer stores one grant for
+that one device; archiving, settling or deleting the thread drops it. Plan mode
+refuses file changes, runs Claude in `plan` and Codex with both
 the read-only sandbox and native `collaborationMode: plan`. Ordinary Codex turns
 explicitly select native `default` mode, including when resuming a plan session.
 Mode settings retain the selected model/effort or the effective settings returned
