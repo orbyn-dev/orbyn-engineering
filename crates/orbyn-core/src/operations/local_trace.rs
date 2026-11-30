@@ -119,9 +119,10 @@ impl LocalTrace {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy)]
+/// How an operation ended, for the local record and the optional OTLP span.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Outcome {
+pub enum Outcome {
     Succeeded,
     Failed,
     Interrupted,
@@ -168,15 +169,24 @@ impl Drop for TimingSpan {
             return;
         };
         line.push(b'\n');
-        let mut writer = self
-            .trace
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if writer.append(&line).is_err() {
-            // Do not include operation inputs, error strings or paths in a log.
-            tracing::warn!("could not record local operation timing");
+        {
+            let mut writer = self
+                .trace
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if writer.append(&line).is_err() {
+                // Do not include operation inputs, error strings or paths in a log.
+                tracing::warn!("could not record local operation timing");
+            }
         }
+        // The route label and numbers only, and no queue entry when no traces URL is set.
+        crate::operations::telemetry_export::offer_span(
+            &record.name,
+            record.duration_ms,
+            &record.end_time_unix_nano,
+            record.outcome,
+        );
     }
 }
 

@@ -484,6 +484,7 @@ async fn no_secret_of_the_real_adapter_reaches_a_log_an_error_a_debug_line_a_war
     let exporter = Exporter::new(Endpoints {
         logs: Some(url),
         metrics: None,
+        traces: None,
     })
     .unwrap();
     for e in &events {
