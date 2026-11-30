@@ -48,40 +48,46 @@ export function LimitBanner({ thread }: { thread: Thread }) {
   const minutes = Math.ceil((resetsAt - now) / 60_000);
   return (
     <div className="thread-error thread-limit" role="group" aria-label="Limited">
-      <Gauge size={14} aria-hidden />
-      {/* Only text that does not change each second is announced; the countdown itself is not. */}
-      <span role="status">
-        <span className="limit-label">Rate limited</span> {limit.message}
-        {limit.resets_at ? ` Resets ${resetLabel(limit.resets_at)}.` : ""}
-        {over ? " The wait is over." : ""}
-        {future ? <span className="sr-only">{` Try again in about ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`}</span> : null}
-      </span>
-      {future ? <LimitCountdown limit={limit} now={now} /> : null}
-      <Button
-        small
-        tone="quiet"
-        icon={<RotateCcw size={12} aria-hidden />}
-        aria-disabled={held}
-        onClick={() => once(() => api.startRun(thread.id, CONTINUE).then(() => refreshThread(thread.id), failed))}
-      >
-        Resume
-      </Button>
-      {future ? (
-        <Button small tone="quiet" aria-disabled={held} onClick={() => patch({ resume_at_reset: limit.resume_at === null })}>
-          {limit.resume_at ? "Cancel auto-resume" : "Resume at reset"}
-        </Button>
-      ) : null}
-      {future ? (
-        <Button
-          small
-          tone="quiet"
-          icon={<Clock size={12} aria-hidden />}
-          aria-disabled={held}
-          onClick={() => patch(snoozedUntilReset ? { wake: true } : { snoozed_until: limit.resets_at ?? undefined })}
-        >
-          {snoozedUntilReset ? "Wake now" : "Snooze until reset"}
-        </Button>
-      ) : null}
+      <div className="limit-head">
+        <Gauge size={14} aria-hidden />
+        {/* Only text that does not change each second is announced; the countdown itself is not. */}
+        <span className="limit-status" role="status">
+          <span className="limit-label">Rate limited</span> {limit.message}
+          {limit.resets_at ? ` Resets ${resetLabel(limit.resets_at)}.` : ""}
+          {over ? " The wait is over." : ""}
+          {future ? <span className="sr-only">{` Try again in about ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`}</span> : null}
+        </span>
+      </div>
+      <div className="limit-row">
+        {future ? <LimitCountdown limit={limit} now={now} /> : null}
+        <div className="limit-actions">
+          <Button
+            small
+            tone="quiet"
+            icon={<RotateCcw size={12} aria-hidden />}
+            aria-disabled={held}
+            onClick={() => once(() => api.startRun(thread.id, CONTINUE).then(() => refreshThread(thread.id), failed))}
+          >
+            Resume
+          </Button>
+          {future ? (
+            <Button small tone="quiet" aria-disabled={held} onClick={() => patch({ resume_at_reset: limit.resume_at === null })}>
+              {limit.resume_at ? "Cancel auto-resume" : "Resume at reset"}
+            </Button>
+          ) : null}
+          {future ? (
+            <Button
+              small
+              tone="quiet"
+              icon={<Clock size={12} aria-hidden />}
+              aria-disabled={held}
+              onClick={() => patch(snoozedUntilReset ? { wake: true } : { snoozed_until: limit.resets_at ?? undefined })}
+            >
+              {snoozedUntilReset ? "Wake now" : "Snooze until reset"}
+            </Button>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

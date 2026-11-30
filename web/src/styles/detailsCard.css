@@ -323,23 +323,31 @@
   font-weight: 500;
 }
 .limit-left {
+  margin-left: 4px;
+  color: var(--color-text);
   font-weight: 500;
 }
 .xbar {
   display: block;
-  height: 3px;
-  margin-top: 6px;
+  flex: none;
+  width: 110px;
+  height: 4px;
+  margin-left: 8px;
   border-radius: 2px;
-  background: var(--color-sunken);
+  background: var(--color-borderStrong);
   overflow: hidden;
 }
 .xbar > i {
   display: block;
   height: 100%;
+  border-radius: 2px;
   background: var(--color-warnText);
 }
 .limit-wait {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-textSoft);
+  font-size: var(--text-nav);
 }
 .archived-text {
   display: flex;

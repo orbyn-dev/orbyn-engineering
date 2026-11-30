@@ -107,19 +107,43 @@
   flex: none;
   color: var(--color-danger);
 }
-.thread-error span {
+.thread-error > span {
   flex: 1;
   min-width: 0;
 }
 .thread-limit {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   border: 1px solid var(--color-warnBorder);
   background: var(--color-warnSoft);
 }
-.thread-limit > svg:first-child {
-  color: var(--color-warn);
+.limit-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
 }
-.thread-limit {
+.limit-head > svg:first-child {
+  flex: none;
+  margin-top: 1px;
+  color: var(--color-warnText);
+}
+.limit-status {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+}
+.limit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
+}
+.limit-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
 }
 .setup-card {
   display: flex;
