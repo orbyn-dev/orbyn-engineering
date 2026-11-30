@@ -177,6 +177,64 @@ case "$orbyn_agent" in
     ''|*[!A-Za-z0-9._:-]*) orbyn_agent=agent ;;
 esac
 
+# Ten minutes in all from here, counted before the first request. Each request is
+# bounded by what is left, and an allowed answer that arrives after the deadline
+# does not run the CLI. The server long-polls each GET for up to 60 s.
+# ORBYN_AGENT_WAIT_SECS can only shorten the wait (a test uses 0).
+orbyn_wait=600
+case "${ORBYN_AGENT_WAIT_SECS:-}" in
+    ''|*[!0-9]*) ;;
+    *) [ "${ORBYN_AGENT_WAIT_SECS}" -lt 600 ] && orbyn_wait=$ORBYN_AGENT_WAIT_SECS ;;
+esac
+orbyn_started=$(date +%s 2>/dev/null) || orbyn_started=
+if [ -n "$orbyn_started" ]; then
+    orbyn_deadline=$((orbyn_started + orbyn_wait))
+else
+    orbyn_deadline=
+fi
+orbyn_polls=0
+
+orbyn_timed_out() {
+    printf '%s\n' "Orbyn did not answer the device request in time. The device CLI was not run." >&2
+    exit 3
+}
+
+# Seconds left before the deadline, or -1 when there is no clock.
+orbyn_left() {
+    if [ -z "$orbyn_deadline" ]; then
+        printf '%s' -1
+        return
+    fi
+    orbyn_now=$(date +%s 2>/dev/null) || orbyn_now=
+    if [ -z "$orbyn_now" ]; then
+        printf '%s' -1
+        return
+    fi
+    orbyn_remaining=$((orbyn_deadline - orbyn_now))
+    [ "$orbyn_remaining" -gt 0 ] || orbyn_remaining=0
+    printf '%s' "$orbyn_remaining"
+}
+
+# The curl budget for one request: 70 s at most, never more than what is left.
+orbyn_budget() {
+    orbyn_remaining=$(orbyn_left)
+    if [ "$orbyn_remaining" = 0 ]; then
+        orbyn_timed_out
+    fi
+    if [ "$orbyn_remaining" = -1 ] || [ "$orbyn_remaining" -gt 70 ]; then
+        orbyn_remaining=70
+    fi
+    printf '%s' "$orbyn_remaining"
+}
+
+# An allowed answer runs the CLI only inside the deadline.
+orbyn_allowed() {
+    if [ "$(orbyn_left)" = 0 ]; then
+        orbyn_timed_out
+    fi
+    run_real_cli "$@"
+}
+
 orbyn_tmp=$(mktemp -d "${TMPDIR:-/tmp}/orbyn-agent-device.XXXXXX") || orbyn_fail_check
 trap 'rm -rf "$orbyn_tmp"' 0
 trap 'exit 1' HUP INT TERM
@@ -185,8 +243,10 @@ orbyn_json=$orbyn_tmp/request.json
 printf '{"device":"%s","agent":"%s"}' "$orbyn_device_json" "$orbyn_agent" > "$orbyn_json" || orbyn_fail_check
 
 orbyn_base=${orbyn_service_url%/}
+# The budget runs in a subshell, so its timeout exit is passed on here.
+orbyn_post_budget=$(orbyn_budget) || exit 3
 orbyn_code=$(curl_config | curl --disable --config - --silent --show-error \
-    --connect-timeout 10 --max-time 70 \
+    --connect-timeout 10 --max-time "$orbyn_post_budget" \
     --request POST \
     --header 'content-type: application/json' \
     --header 'accept: application/json' \
@@ -214,34 +274,18 @@ if [ "$orbyn_status" = denied ]; then
     deny
 fi
 if [ "$orbyn_status" = once ] || [ "$orbyn_status" = thread ]; then
-    run_real_cli "$@"
+    orbyn_allowed "$@"
 fi
-
-# The server long-polls each GET for up to 60 s. Ten minutes in all is the cap.
-orbyn_started=$(date +%s 2>/dev/null) || orbyn_started=
-if [ -n "$orbyn_started" ]; then
-    orbyn_deadline=$((orbyn_started + 600))
-else
-    orbyn_deadline=
-fi
-orbyn_polls=0
 
 while :; do
-    if [ -n "$orbyn_deadline" ]; then
-        orbyn_now=$(date +%s 2>/dev/null) || orbyn_now=
-        if [ -n "$orbyn_now" ] && [ "$orbyn_now" -ge "$orbyn_deadline" ]; then
-            printf '%s\n' "Orbyn did not answer the device request in time. The device CLI was not run." >&2
-            exit 3
-        fi
-    fi
     orbyn_polls=$((orbyn_polls + 1))
-    if [ -z "$orbyn_deadline" ] && [ "$orbyn_polls" -gt 10 ]; then
-        printf '%s\n' "Orbyn did not answer the device request in time. The device CLI was not run." >&2
-        exit 3
+    if [ "$(orbyn_left)" = -1 ] && [ "$orbyn_polls" -gt 10 ]; then
+        orbyn_timed_out
     fi
+    orbyn_poll_budget=$(orbyn_budget) || exit 3
 
     orbyn_code=$(curl_config | curl --disable --config - --silent --show-error \
-        --connect-timeout 10 --max-time 70 \
+        --connect-timeout 10 --max-time "$orbyn_poll_budget" \
         --header 'accept: application/json' \
         --output "$orbyn_body" \
         --write-out '%{http_code}' \
@@ -255,7 +299,7 @@ while :; do
     orbyn_status=$(status_field "$orbyn_body")
     case "$orbyn_status" in
         waiting) ;;
-        once|thread) run_real_cli "$@" ;;
+        once|thread) orbyn_allowed "$@" ;;
         denied) deny ;;
         *) orbyn_fail_check ;;
     esac

@@ -89,7 +89,7 @@ pub fn cursor(spec: &RunSpec) -> Value {
 /// session rules decide the rest.
 pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     let mut agent = agent.clone();
-    agent.env.extend(crate::agents::agent_access::env(spec));
+    crate::agents::agent_access::merge_env(&mut agent.env, crate::agents::agent_access::env(spec));
     let mut options = Map::new();
     options.insert("agent".into(), agent.json()?);
     if let Some(model) = &spec.model {

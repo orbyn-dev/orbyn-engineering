@@ -103,6 +103,36 @@ pub fn env(spec: &RunSpec) -> Vec<(String, String)> {
     ]
 }
 
+/// Adds `add` to `base`. A name already in `base` is replaced, except `PATH`: the shim
+/// folder goes first and the entries `base` already has follow it, so an engine's own
+/// configured search path is kept.
+pub fn merge_env(base: &mut Vec<(String, String)>, add: Vec<(String, String)>) {
+    for (name, value) in add {
+        if name == "PATH"
+            && let Some(slot) = base.iter_mut().find(|(have, _)| have == "PATH")
+        {
+            slot.1 = shim_first(&value, &slot.1);
+            continue;
+        }
+        base.retain(|(have, _)| *have != name);
+        base.push((name, value));
+    }
+}
+
+/// `shim_path` starts with the shim folder; its remaining entries are dropped in favour
+/// of `existing`, which keeps its own order.
+fn shim_first(shim_path: &str, existing: &str) -> String {
+    let Some(shim_dir) = std::env::split_paths(shim_path).next() else {
+        return existing.to_owned();
+    };
+    let mut entries = vec![shim_dir.clone()];
+    entries.extend(std::env::split_paths(existing).filter(|entry| *entry != shim_dir));
+    std::env::join_paths(entries)
+        .unwrap_or_else(|_| shim_dir.into_os_string())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// The engine's search path with the shim's folder first and every inherited
 /// entry kept. A path that cannot be joined leaves only the shim, so the real CLI
 /// is never found by accident.
@@ -146,6 +176,35 @@ mod tests {
             crew_task: None,
             result_schema: None,
         }
+    }
+
+    #[test]
+    fn a_configured_path_keeps_its_entries_after_the_shim_folder() {
+        let mut base = vec![
+            ("PATH".to_owned(), "/opt/tools:/usr/bin".to_owned()),
+            ("KEEP".to_owned(), "1".to_owned()),
+        ];
+        merge_env(
+            &mut base,
+            vec![
+                ("PATH".to_owned(), "/run/bin:/usr/local/bin".to_owned()),
+                ("KEEP".to_owned(), "2".to_owned()),
+            ],
+        );
+        let path = &base.iter().find(|(name, _)| name == "PATH").unwrap().1;
+        assert_eq!(path, "/run/bin:/opt/tools:/usr/bin");
+        assert_eq!(base.iter().filter(|(name, _)| name == "KEEP").count(), 1);
+        assert!(base.contains(&("KEEP".to_owned(), "2".to_owned())));
+        // No configured PATH: the shim value stands.
+        let mut bare = Vec::new();
+        merge_env(
+            &mut bare,
+            vec![("PATH".to_owned(), "/run/bin:/usr/bin".to_owned())],
+        );
+        assert_eq!(
+            bare,
+            vec![("PATH".to_owned(), "/run/bin:/usr/bin".to_owned())]
+        );
     }
 
     #[test]

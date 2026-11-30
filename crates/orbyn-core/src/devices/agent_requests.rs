@@ -221,7 +221,18 @@ impl Core {
         Ok(())
     }
 
-    async fn live_device(&self, id: &str) -> Result<Device> {
+    /// The live device a request value names, by id or by name.
+    async fn live_device(&self, value: &str) -> Result<Device> {
+        resolve_device(self.live_devices().await?, value)
+    }
+
+    /// The live device with exactly this id. A stored approval or grant id is never
+    /// matched by name: a device named like a removed device's id is another device.
+    async fn live_device_exact(&self, id: &str) -> Result<Device> {
+        exact_device(self.live_devices().await?, id)
+    }
+
+    async fn live_devices(&self) -> Result<Vec<Device>> {
         let list = self.devices.list().await;
         // A failed platform read is not proof that its devices are gone: only
         // grants on a platform this call could read are dropped for absent ones.
@@ -240,12 +251,12 @@ impl Core {
             self.store
                 .revoke_absent_device_grants(&live, &read, "system:device_removed")?;
         }
-        resolve_device(list.devices, id)
+        Ok(list.devices)
     }
 
     /// The device still has the platform and name the request was opened for.
     async fn require_same_device(&self, approval: &Approval) -> Result<Device> {
-        let device = self.live_device(&target(approval)).await?;
+        let device = self.live_device_exact(&target(approval)).await?;
         if let Some(facts) = facts_in(&approval.detail)
             && facts != facts_of(&device)
         {
@@ -273,6 +284,14 @@ fn resolve_device(mut devices: Vec<Device>, value: &str) -> Result<Device> {
         (Some(_), Some(_)) => Err(device_ambiguous()),
         _ => Err(device_not_found()),
     }
+}
+
+fn exact_device(mut devices: Vec<Device>, id: &str) -> Result<Device> {
+    let index = devices
+        .iter()
+        .position(|device| device.id == id)
+        .ok_or_else(device_not_found)?;
+    Ok(devices.swap_remove(index))
 }
 
 fn device_ambiguous() -> CoreError {
@@ -725,6 +744,23 @@ mod tests {
         assert_eq!(
             resolve_device(devices, "android:Pixel_8").unwrap().id,
             "android:Pixel_8"
+        );
+    }
+
+    #[test]
+    fn revalidating_an_approval_never_falls_back_to_a_name() {
+        // Device A is gone and device B is named like A's id.
+        let devices = vec![live("android:B", "android:A", DevicePlatform::Android)];
+        assert_eq!(
+            exact_device(devices.clone(), "android:A")
+                .unwrap_err()
+                .code(),
+            "device_not_found"
+        );
+        // A request still resolves that name to B.
+        assert_eq!(
+            resolve_device(devices, "android:A").unwrap().id,
+            "android:B"
         );
     }
 
