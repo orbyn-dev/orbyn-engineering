@@ -115,6 +115,8 @@ export function TerminalPanel({
   const [selection, setSelection] = useState<Selection | null>(null);
   const theme = useUi((state) => state.theme);
   const applyThemeRef = useRef<() => void>(() => undefined);
+  /** A line for a shell that has just opened, held until a socket can take it: the next one that opens, after a close. */
+  const held = useRef<string[]>([]);
 
   useEffect(() => {
     applyThemeRef.current();
@@ -186,8 +188,6 @@ export function TerminalPanel({
       const socket = new WebSocket(terminalUrl(threadId, window.location, terminalId, observe), protocols);
       socket.binaryType = "arraybuffer";
       const encoder = new TextEncoder();
-      /** A line for a shell that has just opened, held until its socket can take it. */
-      const waiting: string[] = [];
 
       let sentSize = "";
       const resize = () => {
@@ -205,7 +205,7 @@ export function TerminalPanel({
         opened = true;
         setConnection("open");
         resize();
-        for (const data of waiting.splice(0)) socket.send(encoder.encode(data));
+        for (const data of held.current.splice(0)) socket.send(encoder.encode(data));
       };
       socket.onclose = () => {
         // A browser reports a refused upgrade (403 person_required, a stale key) only as a close with no open before it, so forget
@@ -262,7 +262,7 @@ export function TerminalPanel({
         writeWhenReady: (data) => {
           if (observe) return;
           if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
-          else if (socket.readyState === WebSocket.CONNECTING) waiting.push(data);
+          else if (socket.readyState === WebSocket.CONNECTING) held.current.push(data);
         },
         interrupt: () => {
           if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode("\x03"));

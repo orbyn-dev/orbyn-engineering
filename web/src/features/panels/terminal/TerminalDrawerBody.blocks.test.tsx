@@ -123,6 +123,32 @@ describe("command blocks in the drawer", () => {
     stop.forEach((off) => off());
   });
 
+  it("leaves no wait behind when the drawer goes while the new tab is still opening", async () => {
+    mock.terminals.setBlocks("th", "t2", [block], { b1: "ok\n" });
+    setBlocksApi(null);
+    const made = { ...controls(), writeWhenReady: vi.fn() };
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    const { unmount } = render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("tab", { name: /npm test/ }));
+    const slow = holdFetch("POST", "/api/threads/th/terminals");
+    await user.click(await screen.findByRole("button", { name: "Run again in a new tab" }));
+    expect(opened()).toHaveLength(1);
+    unmount();
+    await act(async () => {
+      slow.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // A wait left by the tab that opened after the drawer went would type as soon as its controls register.
+    const stop = registerTerminal(terminalKey("th", "t-new1"), made);
+    expect(made.writeWhenReady).not.toHaveBeenCalled();
+    expect(made.write).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    stop();
+  });
+
   it("opens no tab and writes nothing for a running block or a command the line refuses", async () => {
     const running: CommandBlock = { ...block, id: "b-run", command: "npm run dev", ended_at: null, exit_code: null };
     const refused: CommandBlock = { ...block, id: "b-refused", command: "ls\nrm -rf x" };
