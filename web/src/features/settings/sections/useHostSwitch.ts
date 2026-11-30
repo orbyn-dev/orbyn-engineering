@@ -3,6 +3,7 @@
 // a write replaces the list and the service's answer is what the rows show next.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { queryPreferences, updatePreferences } from "../../../api/preferences";
+import { ApiFailure } from "../../../api/client";
 import { toFailure } from "../../../lib/useAsync";
 
 export const HOSTS_KEY = "disabled_source_control_hosts";
@@ -12,32 +13,37 @@ const idsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter
 export function useHostSwitch(onChanged: () => void) {
   const revision = useRef<string | null>(null);
   const version = useRef<string | null>(null);
+  const alive = useRef(true);
   const [off, setOff] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    void queryPreferences({ scope: {}, keys: [HOSTS_KEY] }).then(
-      (answer) => {
-        if (!live) return;
-        const row = answer.rows.find((entry) => entry.key === HOSTS_KEY);
-        revision.current = row?.revision ?? null;
-        version.current = answer.catalog.version;
-        setOff(idsOf(row?.value));
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
+  // One read of the list: it replaces the revision, the catalog version and the rows, and answers the list.
+  const load = useCallback(async (): Promise<string[]> => {
+    const answer = await queryPreferences({ scope: {}, keys: [HOSTS_KEY] });
+    const row = answer.rows.find((entry) => entry.key === HOSTS_KEY);
+    const ids = idsOf(row?.value);
+    revision.current = row?.revision ?? null;
+    version.current = answer.catalog.version;
+    if (alive.current) {
+      setOff(ids);
+      setLoaded(revision.current !== null);
+    }
+    return ids;
   }, []);
+  useEffect(() => {
+    alive.current = true;
+    load().catch((error: unknown) => {
+      if (alive.current) setFailed(toFailure(error).message);
+    });
+    return () => {
+      alive.current = false;
+    };
+  }, [load]);
   const turn = useCallback(
     async (id: string, on: boolean) => {
-      if (revision.current === null || version.current === null) return;
-      const next = on ? off.filter((one) => one !== id) : [...new Set([...off, id])];
-      setBusy(id);
-      setFailed(null);
-      try {
+      const listFor = (base: string[]) => (on ? base.filter((one) => one !== id) : [...new Set([...base, id])]);
+      const write = async (next: string[]) => {
         const answer = await updatePreferences({
           scope: {},
           membership_version: version.current,
@@ -49,13 +55,27 @@ export function useHostSwitch(onChanged: () => void) {
         version.current = answer.catalog.version;
         setOff(idsOf(row?.value ?? next));
         onChanged();
+      };
+      setBusy(id);
+      setFailed(null);
+      try {
+        let base = off;
+        // A failed first read left no revision: read again before writing.
+        if (revision.current === null || version.current === null) base = await load();
+        try {
+          await write(listFor(base));
+        } catch (error) {
+          if (!(error instanceof ApiFailure) || error.code !== "settings_conflict") throw error;
+          // Someone else changed the list: take theirs, then write once more on top of it.
+          await write(listFor(await load()));
+        }
       } catch (error) {
         setFailed(toFailure(error).message);
       } finally {
         setBusy(null);
       }
     },
-    [off, onChanged],
+    [off, onChanged, load],
   );
-  return { off, busy, failed, turn, ready: revision.current !== null };
+  return { off, busy, failed, turn, ready: loaded };
 }
