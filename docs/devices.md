@@ -1,7 +1,7 @@
 # Devices contract
 
 What the web Device panel needs from the service: a list of Android AVDs and iOS simulators, and typed controls for them (toolbar
-actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions; not the tools drawer or agent access) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
+actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions; not the tools drawer or the agent permission flow) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
 PR says so. Rows: H20-H25 and H31 in [parity](parity.md) (H22 is the tabs and float, H24 and H25 the fold and hinge controls, H31 tool versions).
 
 Source: T3 Code at `9168ca73d` (MIT), ideas and field names only, no code copied. T3's contract is `packages/contracts/src/device.ts`
@@ -117,7 +117,7 @@ posture; the answer's `device.fold` is what the web shows.
 
 ## Person-class and 404
 
-Reads (`GET /api/devices`, `GET /api/devices/{id}`, `GET /api/devices/tools`) are local only and not Person-class. **Every write is
+Reads (`GET /api/devices`, `GET /api/devices/{id}`, `GET /api/devices/tools`, `GET /api/devices/agent-access`) are local only and not Person-class. **Every write is
 Person-class: all `POST /api/devices/{id}/actions` types**, including `screenshot` (it exposes the screen) and `power_off`, and the
 one `POST /api/devices/tools/agent-device/install`. A service started with a desktop shell has a person key: a request without it is
 `403 person_required`. A shell-less service has no person key at all, so every write is `403 desktop_required`. Both refusals happen
@@ -288,7 +288,7 @@ device. This document does not define those routes, so `web/src/features/devices
 clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface is additive
 at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap, swipe and
 scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
-`hand_back`). For the version check, agent access, restart, pointer, typing and agent state **there is no production implementation**: the
+`hand_back`). For the version check, the agent-access writes, restart, pointer, typing and agent state **there is no production implementation**: the
 planned client answers `null` and sends nothing, so the UI draws the frame's Planned or unavailable state. The dev-only mock
 (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built but
 the web setup hub is not wired to them yet (part 2), so its tool rows and install still draw Planned.
@@ -393,12 +393,19 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
   person's switch turns it on; reading the Planned client never grants anything. One request waits with Deny, Allow once and Allow for
   this thread; the lead answer, the running-as Device chip ("Claude Code · this thread") and the revoked and off messages are drawn from
-  the same typed state. The production Planned client answers `null`, so access always resolves off and the permission flow cannot
-  happen until the agent-device CLI exists (H42). The frames are preview-only; the setup hub keeps its access step.
+  the same typed state. The production Planned client is not wired to the read route and sends nothing; the request, answer and revoke
+  routes do not exist yet, and the setting still refuses `true`, so access resolves off today. The frames are preview-only; the setup
+  hub keeps its access step.
+- **Agent access state (H27 PR 1).** `GET /api/devices/agent-access` is a Local read for the environment or one `?project=` scope,
+  answering `AgentAccessState` (`enabled`, `request`, `grant` and an optional `reason`). Access is on only when
+  `enable_agent_device_access` is on and the H21 agent-device install is `ready` (files present and Node works); a switch that is on without a working CLI answers
+  `enabled: false` with "Install agent-device first.". `request` and `grant` are always `null` until the request, answer and revoke
+  routes land, and the setting still refuses `true`, so the state is off today. The web Planned client is not wired to the route and
+  still answers `null`.
 
 **Planned.** iOS pointer and typing, agent
-driving and its permission (H27), the Devices settings frames, and the service side of tool install, version check, agent access,
-restart and the H26 tools route. The live screen itself is built: when
+driving and its permission (H27), the Devices settings frames, and the service side of the version check, the agent-access writes,
+restart, and the web wiring of the H26 tools route. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
 one capture per poll and no read-back, about 1 to 2 frames a second, with a hidden window paused. **It has not run against a real `adb`,
 `xcrun` or simulator.** Pointer, typing and agent state still answer `null` in production. The web draws the remaining live frames, the
@@ -407,7 +414,8 @@ These services are not started; the device list, detail and actions service is b
 device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
-For the Planned H26/H27 client there is no route at all: its state shape, the 12 text-size steps (Default is step 3), the short place list,
+For the H26 tools drawer and the H27 access writes there is no production web client; the H27 state read route exists but is not
+wired. Their state shape, the 12 text-size steps (Default is step 3), the short place list,
 Ask/Allow/Deny as reset/grant/deny, the 4000-character push cap, the once/thread agent scopes and the lead answer are the preview's own
 stand-ins. The accessibility element outlines need the live screen (phase 2): Show elements stays disabled with "Outlines need a live screen."
 until that stream runs, the element rows read "No screen is live." instead, and a stream that goes away turns the switch off once.
@@ -415,11 +423,12 @@ Not verified: every route and field against a real service, `adb` and `simctl` b
 1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands (this Mac has no adb).
 
 **Service (built, not run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
-argv table, the one-writer set, tool inspection and the agent-device install; `crates/orbynd/src/routes/devices.rs` owns `GET
-/api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`, `GET /api/devices/tools` and `POST
-/api/devices/tools/agent-device/install`. The contracts are `Device`, `PlatformStatus`, `DeviceList`, `DeviceDetail`,
-`DeviceActionType`, `DeviceActionInput`, `DeviceActionOutput`, `DeviceToolRow`, `DeviceToolList`, `DeviceToolState`,
-`DeviceToolInstallState` and `DeviceToolInstallResult` in `crates/orbyn-contracts/src/devices.rs`.
+argv table, the one-writer set, tool inspection, the agent-device install and the read-only agent-access state;
+`crates/orbynd/src/routes/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`, `GET
+/api/devices/tools`, `POST /api/devices/tools/agent-device/install` and `GET /api/devices/agent-access`. The contracts are `Device`,
+`PlatformStatus`, `DeviceList`, `DeviceDetail`, `DeviceActionType`, `DeviceActionInput`, `DeviceActionOutput`, `DeviceToolRow`,
+`DeviceToolList`, `DeviceToolState`, `DeviceToolInstallState`, `DeviceToolInstallResult`, `AgentAccessState`, `AgentDeviceRequest`,
+`AgentDeviceGrant`, `AgentGrantScope` and `AgentGrantBy` in `crates/orbyn-contracts/src/devices.rs`.
 
 - **Verified, with fake `adb`, `emulator` and `xcrun` programs:** every parser (including the `wm size` override and physical
   lines), the argv for every action and refusal (unknown type, extra field, angle 0/180/1000/-1, body over 4 KiB, unlisted ids
@@ -434,6 +443,9 @@ argv table, the one-writer set, tool inspection and the agent-device install; `c
   outside-`package/` entries refused, the download, entry-count and unpacked-size caps, temporary-directory cleanup, the
   idempotent second install, one install at a time (`409 install_busy`), the Person refusals through the real service, and
   the audit row's version and outcome.
+- **Verified for agent access:** the pure setting/install combiner (off, on and installed, on and missing with the install
+  sentence, off and installed) and, through the real service, the default `false`/`null` state plus a real device's detail route
+  still answering.
 - **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, on any platform. The hinge presets (0/130/180), the
   1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The command table marks every
   argv as unverified, and the new pointer and typing rows were not run on a real adb. The pinned tarball was not downloaded by

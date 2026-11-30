@@ -206,6 +206,32 @@ async fn device_reads_are_local_and_every_action_is_person_class() {
 }
 
 #[tokio::test]
+async fn agent_access_state_is_off_by_default_and_does_not_shadow_a_device() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    let access = service.json("/api/devices/agent-access").await;
+    assert_eq!(
+        access,
+        json!({ "enabled": false, "request": null, "grant": null })
+    );
+    assert!(access.get("reason").is_none(), "{access}");
+
+    // The optional project is resolved like every other scoped setting.
+    let response = service
+        .get("/api/devices/agent-access?project=missing")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 404);
+
+    // The literal route does not take the place of a real device's detail route.
+    let detail = service.json("/api/devices/android:Pixel_8").await;
+    assert_eq!(detail["id"], "android:Pixel_8");
+    assert_eq!(detail["name"], "Pixel_8");
+}
+
+#[tokio::test]
 async fn a_shell_less_service_answers_desktop_required() {
     let dir = TempDir::new();
     let service = service_with(&dir, false);

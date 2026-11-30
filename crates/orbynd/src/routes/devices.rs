@@ -1,17 +1,18 @@
-//! Devices: the local AVD and simulator list, tool inspection, one device and its
-//! actions, and the one agent-device install (docs/devices.md). Reads are local;
-//! every write is Person-class.
+//! Devices: the local AVD and simulator list, tool inspection, the read-only agent
+//! access state, one device and its actions, and the one agent-device install
+//! (docs/devices.md). Reads are local; every write is Person-class.
 
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use orbyn_contracts::{
-    DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceList, DeviceToolInstallResult,
-    DeviceToolInstallState, DeviceToolList,
+    AgentAccessState, DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceList,
+    DeviceToolInstallResult, DeviceToolInstallState, DeviceToolList,
 };
 use orbyn_core::devices::{INVALID_ACTION_MESSAGE, VERSION};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::http::{ApiFailure, ApiResult, AppState, LOCAL_USER};
@@ -24,8 +25,28 @@ pub fn routes() -> Router<AppState> {
         .route("/api/devices", get(list))
         .route("/api/devices/tools", get(tools))
         .route("/api/devices/tools/agent-device/install", post(install))
+        // The literal route is registered before `{id}`, so a device id can never
+        // take its place in a client or in a future router change.
+        .route("/api/devices/agent-access", get(agent_access))
         .route("/api/devices/{id}", get(detail))
         .route("/api/devices/{id}/actions", post(act))
+}
+
+#[derive(Deserialize)]
+struct AgentAccessQuery {
+    project: Option<String>,
+}
+
+async fn agent_access(
+    State(state): State<AppState>,
+    Query(query): Query<AgentAccessQuery>,
+) -> ApiResult<Json<AgentAccessState>> {
+    Ok(Json(
+        state
+            .core
+            .agent_access_state(query.project.as_deref())
+            .await?,
+    ))
 }
 
 async fn list(State(state): State<AppState>) -> Json<DeviceList> {

@@ -339,6 +339,7 @@ describe("the device actions of docs/devices.md", () => {
     expect(sendsPersonKey("POST", "/api/devices/ios%3AUDID/actions")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/tools/agent-device/install")).toBe(true);
     expect(sendsPersonKey("GET", "/api/devices/tools")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/devices/agent-access")).toBe(false);
     expect(sendsPersonKey("GET", "/api/devices")).toBe(false);
     expect(sendsPersonKey("GET", "/api/devices/android%3Aa")).toBe(false);
     shell(vi.fn(async () => "shell-key"));
