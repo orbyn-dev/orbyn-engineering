@@ -143,6 +143,27 @@ async fn a_host_that_cannot_answer_is_an_error_not_a_pass() {
 }
 
 #[tokio::test]
+async fn a_host_failure_reads_the_same_and_keeps_the_detail_in_the_log() {
+    let url = serve_once().await;
+    let ran = run(
+        "sleep 30",
+        &url,
+        Some(Err(HostFailure("the webview process exited".into()))),
+    )
+    .await;
+    assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
+    assert_eq!(
+        ran.reason.as_deref(),
+        Some("The browser could not load the page.")
+    );
+    assert!(
+        ran.log.contains("the webview process exited"),
+        "{}",
+        ran.log
+    );
+}
+
+#[tokio::test]
 async fn without_a_host_nothing_is_started_and_the_check_is_skipped() {
     let tree = TempDir::new();
     let marker = tree.path().join("started");
