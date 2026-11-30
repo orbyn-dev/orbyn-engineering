@@ -70,7 +70,11 @@ fn snapshot() -> System {
     system
 }
 
-fn tree(system: &System) -> Vec<ServiceProcess> {
+/// Pause records, keyed by process identity. This one lock orders every pause, resume and
+/// process listing: take it first, then the process snapshot.
+type PausedMap = BTreeMap<(u32, u64), Instant>;
+
+fn tree(system: &System, paused: &mut PausedMap) -> Vec<ServiceProcess> {
     let root = std::process::id();
     let rows: Vec<_> = system
         .processes()
@@ -93,7 +97,6 @@ fn tree(system: &System) -> Vec<ServiceProcess> {
         })
         .collect();
     processes.sort_by_key(|process| process.pid);
-    let mut paused = lock(&PAUSED);
     // A pause is kept only while the same process, with the same start time, is still here.
     paused.retain(|(pid, started), _| {
         processes
@@ -110,7 +113,8 @@ fn tree(system: &System) -> Vec<ServiceProcess> {
 
 /// This service and everything it started.
 pub fn service_processes() -> Vec<ServiceProcess> {
-    tree(&snapshot())
+    let mut paused = lock(&PAUSED);
+    tree(&snapshot(), &mut paused)
 }
 
 /// Stops one process this service started. The service itself is not on offer.
@@ -118,8 +122,9 @@ pub fn stop_process(pid: u32) -> Result<()> {
     if pid == std::process::id() {
         return Err(CoreError::Invalid("The service can't stop itself.".into()));
     }
+    let mut paused = lock(&PAUSED);
     let system = snapshot();
-    if !tree(&system).iter().any(|process| process.pid == pid) {
+    if !tree(&system, &mut paused).iter().any(|process| process.pid == pid) {
         return Err(CoreError::NotFound("process".into()));
     }
     let process = system
@@ -144,8 +149,14 @@ pub fn pause_process(pid: u32, started: u64) -> Result<()> {
     if pid == std::process::id() {
         return Err(CoreError::Invalid("The service can't pause itself.".into()));
     }
-    signal_process(pid, started, Signal::Stop, "The process did not pause.")?;
     let mut paused = lock(&PAUSED);
+    signal_process(
+        pid,
+        started,
+        Signal::Stop,
+        "The process did not pause.",
+        &mut paused,
+    )?;
     paused.insert((pid, started), Instant::now());
     Ok(())
 }
@@ -164,21 +175,28 @@ pub fn resume_process(pid: u32, started: u64) -> Result<()> {
             "The service can't resume itself.".into(),
         ));
     }
+    let mut paused = lock(&PAUSED);
     signal_process(
         pid,
         started,
         Signal::Continue,
         "The process did not resume.",
+        &mut paused,
     )?;
-    let mut paused = lock(&PAUSED);
     paused.remove(&(pid, started));
     Ok(())
 }
 
 #[cfg(unix)]
-fn signal_process(pid: u32, started: u64, signal: Signal, refusal: &str) -> Result<()> {
+fn signal_process(
+    pid: u32,
+    started: u64,
+    signal: Signal,
+    refusal: &str,
+    paused: &mut PausedMap,
+) -> Result<()> {
     let system = snapshot();
-    let process = tree(&system)
+    let process = tree(&system, paused)
         .into_iter()
         .find(|process| process.pid == pid)
         .ok_or_else(|| CoreError::NotFound("process".into()))?;
@@ -451,6 +469,45 @@ mod tests {
         assert_eq!(listed.paused_seconds, None);
         wait_for_status(pid, false);
 
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_pause_and_resume_keep_the_record_consistent() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let started = wait_for_process(pid);
+        let paused_for = |pid: u32| {
+            service_processes()
+                .into_iter()
+                .find(|process| process.pid == pid)
+                .expect("the child is in the service tree")
+                .paused_seconds
+        };
+
+        pause_process(pid, started).unwrap();
+        let worker = std::thread::spawn(move || {
+            for _ in 0..10 {
+                pause_process(pid, started).unwrap();
+                resume_process(pid, started).unwrap();
+            }
+        });
+        for _ in 0..20 {
+            let _ = paused_for(pid);
+        }
+        worker.join().expect("pause and resume thread");
+
+        // The last operation was a resume.
+        assert_eq!(paused_for(pid), None);
+        pause_process(pid, started).unwrap();
+        assert!(paused_for(pid).is_some());
+
+        resume_process(pid, started).unwrap();
         let _ = child.kill();
         let _ = child.wait();
     }

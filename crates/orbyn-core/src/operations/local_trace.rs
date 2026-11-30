@@ -1,5 +1,5 @@
 //! Bounded, payload-free local operation timings plus offline summary and recent readers.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -380,7 +380,9 @@ pub fn recent(data: &Path, limit: usize) -> io::Result<Vec<RecentRequest>> {
         remaining -= bytes;
         // Concurrent appends cannot extend this snapshot without a bound.
         let mut reader = BufReader::new(file.take(bytes));
-        let mut newest = Vec::new();
+        // Only the newest `room` records of this file can be used.
+        let room = limit - found.len();
+        let mut newest = VecDeque::with_capacity(room);
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -413,16 +415,17 @@ pub fn recent(data: &Path, limit: usize) -> io::Result<Vec<RecentRequest>> {
             else {
                 continue;
             };
-            newest.push(RecentRequest {
+            if newest.len() == room {
+                newest.pop_front();
+            }
+            newest.push_back(RecentRequest {
                 name: record.name,
                 duration_ms: record.duration_ms,
                 ended_at,
                 outcome: record.outcome.as_str().to_owned(),
             });
         }
-        newest.reverse();
-        let room = limit - found.len();
-        found.extend(newest.into_iter().take(room));
+        found.extend(newest.into_iter().rev());
     }
     Ok(found)
 }
@@ -497,6 +500,25 @@ mod tests {
         assert_eq!(rows[1].outcome, "failed");
         assert!(rows[1].ended_at.starts_with("1970-01-01T00:00:03"));
         assert_eq!(recent(&dir.path().join("missing"), 10).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn recent_keeps_only_the_newest_records_of_a_long_file() {
+        let dir = TempDir::new();
+        let path = trace_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut lines = Vec::new();
+        for index in 1..=5_i128 {
+            lines.extend(record_line(
+                &format!("r{index}"),
+                index * 1_000_000_000,
+                Outcome::Succeeded,
+            ));
+        }
+        std::fs::write(&path, lines).unwrap();
+        let rows = recent(dir.path(), 2).unwrap();
+        let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["r5", "r4"]);
     }
 
     #[test]
