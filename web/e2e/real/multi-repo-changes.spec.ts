@@ -2,10 +2,10 @@ import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { openPanelTab, startProject, type Service } from "./service";
+import { openPanelTab, send, settled, startProject, type Service } from "./service";
 
 /**
- * F70 / #1570: a multi-repository thread's Changes panel shows each repository's OWN diff through the real service.
+ * F70 / #1570 / #1055: a multi-repository thread's Changes panel shows each repository's OWN diff through the real service.
  *
  * The Changes read is `GET /api/threads/{id}/diff?repo_id=`, one repository per read (#1568): the panel reads once per trusted
  * repository and groups the files by the repository each came from. This runs a real `orbynd` with ORBYN_MULTI_REPO=1 and a
@@ -13,6 +13,12 @@ import { openPanelTab, startProject, type Service } from "./service";
  * It opens Changes, picks the second repository's changed file and checks that file's patch, list row and summary are that
  * repository's, then the primary's different ones. The `files?repo_id=` file-read evidence (#1001/#1562) is asserted too, so the
  * file routing keeps passing beside the diff routing this spec covers.
+ *
+ * The last two tests cover what the issues recorded as checked against mocks only. A run in two repositories is snapshotted in
+ * each worktree, so the turn picker's totals are the sum over the thread's trusted repositories rather than the primary's alone
+ * (#1055), and a repository at `ThreadRepo.files`'s 200-file cap says "200 shown" on its header while one below it says nothing.
+ * The turn test runs before the cap test, which leaves 200-odd changed files in both worktrees; the two tests before it only read
+ * the state the fixture set up.
  */
 
 test.setTimeout(60_000);
@@ -211,4 +217,90 @@ test("Changes groups the two repositories and shows the picked repository's own 
   await expect(view.locator(".fh2 .num")).toHaveText(PRIMARY_COUNTS);
   await expect(view.getByText("Only the primary repository says this.")).toBeVisible();
   await expect(view.getByText("This is the second repository's own change.")).toHaveCount(0);
+});
+
+/**
+ * The turn's two files, one in each repository, with counts that differ: the primary's is +1 and the second repository's is +3,
+ * so a row summing both says +4 — the primary's alone would be +1 and the second's alone +3.
+ */
+const TURN_PRIMARY_TEXT = "one\n";
+const TURN_SECOND_TEXT = "one\ntwo\nthree\n";
+
+test("a turn's totals sum both repositories, from the checkpoint each one keeps", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${service.page}#/threads/${threadId}`);
+
+  // `[approve]` pauses the fake engine at the approval card: the run's start checkpoint is taken in every worktree before it
+  // waits, so what this test writes next is what the run changed by the time its end checkpoints are taken.
+  await send(page, "[approve] change both repositories");
+  await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible({ timeout: 30_000 });
+  writeFileSync(join(primaryWorktree, "turn-primary.txt"), TURN_PRIMARY_TEXT);
+  writeFileSync(join(secondWorktree, "turn-second.txt"), TURN_SECOND_TEXT);
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await settled(service, threadId);
+
+  // What #1060 recorded as unknown, answered against the service: the run keeps a checkpoint in the second repository too, so that
+  // repository's turn read answers its own file instead of `404 not_found` because the task folder is not a checkout.
+  const checkpoints = await service.api<{ run_id: string; start: string; end: string | null }[]>("GET", `/api/threads/${threadId}/checkpoints`);
+  const turn = checkpoints.at(-1);
+  if (!turn) throw new Error("The run kept no checkpoint.");
+  expect(turn.end).not.toBeNull();
+  const counts = (files: DiffFile[]) => files.map((file) => [file.path, file.additions, file.deletions]);
+  const primaryTurn = await service.api<DiffFile[]>("GET", `/api/threads/${threadId}/diff?scope=turn&run=${turn.run_id}`);
+  const secondTurn = await service.api<DiffFile[]>("GET", `/api/threads/${threadId}/diff?scope=turn&run=${turn.run_id}${query(secondRepoId)}`);
+  expect(counts(primaryTurn)).toEqual([["turn-primary.txt", 1, 0]]);
+  expect(counts(secondTurn)).toEqual([["turn-second.txt", 3, 0]]);
+
+  // The turn picker's one row is the sum of those two reads and names no repository as uncounted: +4 across 2 files, which counts
+  // a change in the second repository, where the primary's own figures are +1 across 1 file.
+  const panel = await openPanelTab(page, "Diff");
+  const scope = panel.getByRole("button", { name: /^Scope: / });
+  await expect(scope).toBeVisible();
+  await scope.click();
+  await page.getByRole("menuitem", { name: "Turn", exact: true }).click();
+  const rows = page.getByRole("menu", { name: "Turn" }).getByRole("menuitem");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("+4 −0 · 2 files");
+  await expect(rows.first()).not.toContainText("not counted");
+});
+
+/**
+ * `count` changed files in one worktree, in the service's terms: `ThreadRepo.files` is cut from `git diff --numstat HEAD`, which
+ * counts a staged addition, while `notes.txt` stays unstaged so the repository keeps a row in the Changes list beside its header.
+ */
+function stageChanges(worktree: string, prefix: string, count: number) {
+  for (let n = 1; n <= count; n += 1) writeFileSync(join(worktree, `${prefix}-${String(n).padStart(3, "0")}.txt`), "x\n");
+  git(worktree, "add", `${prefix}-*.txt`);
+}
+
+test("a repository at the 200-file cap says 200 shown, and one below it says nothing", async ({ page }) => {
+  // 206 and 199 changed files: notes.txt, modified since beforeAll, plus the staged ones.
+  stageChanges(secondWorktree, "cap-second", 205);
+  stageChanges(primaryWorktree, "cap-primary", 198);
+  const repos = await service.api<{ repo_id: string; files: string[] | null }[]>("GET", `/api/threads/${threadId}/repos`);
+  expect(repos.find((repo) => repo.repo_id === projectId)?.files).toHaveLength(199);
+  expect(repos.find((repo) => repo.repo_id === secondRepoId)?.files).toHaveLength(200);
+
+  // The list draws one page of rows and Show more files draws the rest, and the groups are built from the rows drawn: the first
+  // page is all primary rows here, so the second repository's group (and its header's note) comes with the rest of the rows. The
+  // service's reads take a few seconds on a freshly started service, so these waits are longer than a row's.
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${service.page}#/threads/${threadId}`);
+  const list = (await openPanelTab(page, "Diff")).getByRole("group", { name: "Changed files" });
+  const more = list.getByRole("button", { name: /^Show \d+ more files?$/ });
+  await expect(more).toBeVisible({ timeout: 30_000 });
+  await more.click();
+
+  // The repository at the cap says so quietly on its header, and the title names the service's cap rather than a guess at the list,
+  // because the figure is the one the service reported and a list this long may be cut short.
+  const secondGroup = list.getByRole("group", { name: `${secondName} changes` });
+  await expect(secondGroup).toBeVisible({ timeout: 30_000 });
+  const note = secondGroup.locator(".fl-repo-head .fl-cap");
+  await expect(note).toHaveText("200 shown");
+  await expect(note).toHaveAttribute("title", "The service lists at most 200 files for a repository.");
+
+  // The repository below the cap draws no note, so the header says it only at the service's cut and not for any long list.
+  const primaryGroup = list.getByRole("group", { name: `${primaryName} changes` });
+  await expect(primaryGroup).toBeVisible();
+  await expect(primaryGroup.locator(".fl-cap")).toHaveCount(0);
 });
