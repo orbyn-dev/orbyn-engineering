@@ -160,7 +160,6 @@ async fn a_request_becomes_an_otlp_trace_at_the_collector() {
 
 #[tokio::test]
 async fn an_empty_or_unusable_traces_endpoint_sends_nothing_and_does_not_stop_the_service() {
-    let (_base, seen) = collector().await;
     let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dead_url = format!("http://{}/v1/traces", dead.local_addr().unwrap());
     drop(dead);
@@ -168,7 +167,7 @@ async fn an_empty_or_unusable_traces_endpoint_sends_nothing_and_does_not_stop_th
         String::new(),
         "file:///etc/passwd".to_owned(),
         "collector:4318".to_owned(),
-        dead_url,
+        dead_url.clone(),
     ] {
         let dir = TempDir::new();
         let data = dir.path().join("data");
@@ -182,12 +181,29 @@ async fn an_empty_or_unusable_traces_endpoint_sends_nothing_and_does_not_stop_th
             200,
             "{value}"
         );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(
-            seen.lock().unwrap().is_empty(),
-            "{value}: {:?}",
-            seen.lock().unwrap()
-        );
+        // Only the dead http endpoint is usable, so only it may record a traces attempt.
+        // The unusable values get a short look; the dead endpoint is polled until it shows.
+        let wait = if value == dead_url { 10_000 } else { 600 };
+        let deadline = Instant::now() + Duration::from_millis(wait);
+        let mut attempt = Value::Null;
+        while Instant::now() < deadline {
+            let history = second.json("/api/diagnostics/telemetry").await;
+            attempt = history["attempts"]
+                .as_array()
+                .and_then(|all| all.iter().find(|a| a["signal"] == "traces"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            if value == dead_url && !attempt.is_null() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if value == dead_url {
+            assert_eq!(attempt["accepted"], false, "{value}: {attempt}");
+        } else {
+            assert!(attempt.is_null(), "{value}: {attempt}");
+        }
+        assert_eq!(second.get("/api/info").send().await.unwrap().status(), 200);
         second.stop().await;
     }
 }

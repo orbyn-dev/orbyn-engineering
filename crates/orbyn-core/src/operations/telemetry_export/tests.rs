@@ -107,6 +107,20 @@ fn only_absolute_http_urls_are_endpoints() {
         );
         assert!(read(json!({ "traces_url": bad })).is_empty(), "{bad}");
     }
+    // User information is refused over http, where it would travel in clear text.
+    for key in ["logs_url", "metrics_url", "traces_url"] {
+        for url in [
+            "http://user:pass@c.example/v1/x",
+            "http://user@c.example/v1/x",
+            "http://:pass@c.example/v1/x",
+        ] {
+            assert!(read(json!({ key: url })).is_empty(), "{key} {url}");
+        }
+        let secure = "https://user:pass@c.example/v1/x";
+        assert!(!read(json!({ key: secure })).is_empty(), "{key} {secure}");
+        let plain = "http://c.example:4318/v1/x";
+        assert!(!read(json!({ key: plain })).is_empty(), "{key} {plain}");
+    }
     assert!(read(json!({ "logs_url": 7, "metrics_url": null, "traces_url": false })).is_empty());
     assert!(read(json!([])).is_empty());
     assert!(!read(json!({ "traces_url": "http://c.example/v1/traces" })).is_empty());
@@ -218,18 +232,24 @@ fn span_bodies_are_root_otlp_traces_with_ids_times_and_status() {
     let end = "1700000000000000000";
     let queued = vec![
         QueuedSpan {
+            trace_id: "a".repeat(32),
+            span_id: "b".repeat(16),
             name: "GET /api/info".into(),
             duration_ms: 12.5,
             end_time_unix_nano: end.into(),
             outcome: Outcome::Succeeded,
         },
         QueuedSpan {
+            trace_id: "a".repeat(32),
+            span_id: "b".repeat(16),
             name: "POST /api/projects".into(),
             duration_ms: 12.5,
             end_time_unix_nano: end.into(),
             outcome: Outcome::Failed,
         },
         QueuedSpan {
+            trace_id: "a".repeat(32),
+            span_id: "b".repeat(16),
             name: "GET /api/workspace".into(),
             duration_ms: 12.5,
             end_time_unix_nano: end.into(),
@@ -257,6 +277,27 @@ fn span_bodies_are_root_otlp_traces_with_ids_times_and_status() {
     assert_eq!(spans[0]["status"]["code"], 1);
     assert_eq!(spans[1]["status"]["code"], 2);
     assert!(spans[2].get("status").is_none());
+}
+
+#[test]
+fn a_queued_span_keeps_its_ids_across_bodies() {
+    let exporter = Exporter::new(endpoints(None, None, Some("http://127.0.0.1:1/"))).unwrap();
+    exporter.offer_span(
+        "GET /api/info",
+        1.0,
+        "1700000000000000000",
+        Outcome::Succeeded,
+    );
+    let queued: Vec<QueuedSpan> = lock(&exporter.spans).drain(..).collect();
+    let ids = |body: &Value| {
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        (span["traceId"].clone(), span["spanId"].clone())
+    };
+    let first = ids(&Exporter::spans_body(&queued).unwrap());
+    let second = ids(&Exporter::spans_body(&queued).unwrap());
+    assert_eq!(first, second);
+    assert!(lower_hex(first.0.as_str().unwrap(), 32));
+    assert!(lower_hex(first.1.as_str().unwrap(), 16));
 }
 
 #[test]

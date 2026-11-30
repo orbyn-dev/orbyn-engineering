@@ -56,7 +56,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The endpoints that are usable. Anything that is not an absolute http or https URL
-/// is ignored rather than guessed at.
+/// is ignored rather than guessed at. An `http` URL that carries a user name or password
+/// is ignored too: the HTTP client would send it as a Basic Authorization header in clear
+/// text. `https` URLs may keep their user information.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Endpoints {
     pub logs: Option<String>,
@@ -69,9 +71,12 @@ impl Endpoints {
         let read = |key: &str| {
             let text = value.get(key)?.as_str()?.trim();
             let url = reqwest::Url::parse(text).ok()?;
-            matches!(url.scheme(), "http" | "https")
-                .then(|| url.host_str().is_some().then(|| text.to_owned()))
-                .flatten()
+            let cleartext_login =
+                url.scheme() == "http" && (!url.username().is_empty() || url.password().is_some());
+            (matches!(url.scheme(), "http" | "https")
+                && !cleartext_login
+                && url.host_str().is_some())
+            .then(|| text.to_owned())
         };
         Self {
             logs: read("logs_url"),
@@ -94,6 +99,9 @@ struct LogRecord {
 
 /// One finished local operation timing, still only its route label and numbers.
 struct QueuedSpan {
+    /// Made once when the span is queued, so a resend after a lost response repeats them.
+    trace_id: String,
+    span_id: String,
     name: String,
     duration_ms: f64,
     end_time_unix_nano: String,
@@ -181,11 +189,16 @@ impl Exporter {
         {
             return;
         }
+        let (Ok(trace_id), Ok(span_id)) = (random_bytes::<16>(), random_bytes::<8>()) else {
+            return;
+        };
         let mut queue = lock(&self.spans);
         if queue.len() == QUEUE_LIMIT {
             queue.pop_front();
         }
         queue.push_back(QueuedSpan {
+            trace_id: hex(&trace_id),
+            span_id: hex(&span_id),
             name: name.to_owned(),
             duration_ms,
             end_time_unix_nano: end_time_unix_nano.to_owned(),
@@ -225,18 +238,16 @@ impl Exporter {
         }] })
     }
 
-    /// One root trace per span, with fresh ids and no attributes beyond the resource's.
+    /// One root trace per span, with the ids made at queue time and no attributes beyond the resource's.
     fn spans_body(spans: &[QueuedSpan]) -> Option<Value> {
         let mut rows = Vec::with_capacity(spans.len());
         for span in spans {
-            let trace_id = hex(&random_bytes::<16>().ok()?);
-            let span_id = hex(&random_bytes::<8>().ok()?);
             let end: i128 = span.end_time_unix_nano.parse().ok()?;
             let duration_nanos = (span.duration_ms * 1_000_000.0).round() as i128;
             let start = end.saturating_sub(duration_nanos).max(0);
             let mut row = json!({
-                "traceId": trace_id,
-                "spanId": span_id,
+                "traceId": span.trace_id,
+                "spanId": span.span_id,
                 "name": span.name,
                 "kind": 2,
                 "startTimeUnixNano": start.to_string(),
