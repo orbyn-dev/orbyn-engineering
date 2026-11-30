@@ -94,6 +94,10 @@ pub struct CoreConfig {
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
     pub dev_seed_proposals: bool,
+    /// Debug builds only: a local listener that the optional agent-device install downloads from,
+    /// so a route test can hold one install open. A release build has no field and no flag.
+    #[cfg(debug_assertions)]
+    pub dev_agent_device_install_url: Option<String>,
     /// Whether the Code Mode tools (`orbyn_code_search`, `orbyn_code_describe`, `orbyn_code_run`) exist. Ships `false`.
     pub code_mode: bool,
     /// Whether the issue routes exist (docs/issues.md). Ships `false`: every issue route answers 404.
@@ -140,6 +144,8 @@ impl CoreConfig {
             crew_preview: false,
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
+            #[cfg(debug_assertions)]
+            dev_agent_device_install_url: None,
             code_mode: false,
             issues: false,
             multi_repo: false,
@@ -348,6 +354,13 @@ impl Core {
             !config.engines.lookup_latest,
         ));
         let keybinding_writer = Arc::new(Mutex::new(()));
+        #[cfg(debug_assertions)]
+        let devices = Arc::new(
+            crate::devices::Devices::new(config.data_dir.clone())
+                .with_install_base_url(config.dev_agent_device_install_url.clone()),
+        );
+        #[cfg(not(debug_assertions))]
+        let devices = Arc::new(crate::devices::Devices::new(config.data_dir.clone()));
         let account = Arc::new(crate::account::AccountCenter::new(
             config.account_gate,
             config.account_backend.clone(),
@@ -376,7 +389,7 @@ impl Core {
             usage,
             clones: ClonePool::default(),
             previews: PreviewManager::default(),
-            devices: Arc::new(crate::devices::Devices::new()),
+            devices,
             http,
             recovery,
             keybinding_writer,

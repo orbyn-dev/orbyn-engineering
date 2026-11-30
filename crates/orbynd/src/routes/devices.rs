@@ -1,15 +1,21 @@
-//! Devices: the local AVD and simulator list, one device and its actions, and the
-//! typed action write (docs/devices.md). Reads are local; every write is Person-class.
+//! Devices: the local AVD and simulator list, tool inspection, the read-only agent
+//! access state, one device and its actions, and the one agent-device install
+//! (docs/devices.md). Reads are local; every write is Person-class.
 
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use orbyn_contracts::{DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceList};
-use orbyn_core::devices::INVALID_ACTION_MESSAGE;
+use orbyn_contracts::{
+    AgentAccessState, DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceList,
+    DeviceToolInstallResult, DeviceToolInstallState, DeviceToolList,
+};
+use orbyn_core::devices::{INVALID_ACTION_MESSAGE, VERSION};
+use serde::Deserialize;
+use serde_json::json;
 
-use crate::http::{ApiFailure, ApiResult, AppState};
+use crate::http::{ApiFailure, ApiResult, AppState, LOCAL_USER};
 
 /// The typed action body is at most 4 KiB, before any process can start.
 const MAX_ACTION_BODY: usize = 4 * 1024;
@@ -17,12 +23,64 @@ const MAX_ACTION_BODY: usize = 4 * 1024;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/devices", get(list))
+        .route("/api/devices/tools", get(tools))
+        .route("/api/devices/tools/agent-device/install", post(install))
+        // The literal route is registered before `{id}`, so a device id can never
+        // take its place in a client or in a future router change.
+        .route("/api/devices/agent-access", get(agent_access))
         .route("/api/devices/{id}", get(detail))
         .route("/api/devices/{id}/actions", post(act))
 }
 
+#[derive(Deserialize)]
+struct AgentAccessQuery {
+    project: Option<String>,
+}
+
+async fn agent_access(
+    State(state): State<AppState>,
+    Query(query): Query<AgentAccessQuery>,
+) -> ApiResult<Json<AgentAccessState>> {
+    Ok(Json(
+        state
+            .core
+            .agent_access_state(query.project.as_deref())
+            .await?,
+    ))
+}
+
 async fn list(State(state): State<AppState>) -> Json<DeviceList> {
     Json(state.core.devices.list().await)
+}
+
+async fn tools(State(state): State<AppState>) -> Json<DeviceToolList> {
+    Json(state.core.devices.tools().await)
+}
+
+/// The one install Orbyn runs. The person key is checked by the route class
+/// before this handler; a second click while one runs is refused by core with 409.
+async fn install(State(state): State<AppState>) -> ApiResult<Json<DeviceToolInstallResult>> {
+    let (result_state, error, outcome) = match state.core.devices.install(None).await {
+        Ok(_) => (DeviceToolInstallState::Done, None, "done"),
+        Err(error) if error.status() == 409 => return Err(error.into()),
+        Err(error) => (
+            DeviceToolInstallState::Failed,
+            Some(error.public_message()),
+            "failed",
+        ),
+    };
+    state.core.record_user_audit(
+        LOCAL_USER,
+        "devices.agent_device.install",
+        "agent-device",
+        "",
+        json!({ "version": VERSION, "outcome": outcome }),
+    )?;
+    Ok(Json(DeviceToolInstallResult {
+        state: result_state,
+        version: Some(VERSION.to_owned()),
+        error,
+    }))
 }
 
 async fn detail(

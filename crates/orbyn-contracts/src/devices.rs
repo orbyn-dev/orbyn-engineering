@@ -250,6 +250,135 @@ impl DeviceActionType {
     }
 }
 
+wire_enum! {
+/// What one tool row's inspection found. `update` is the version check's answer,
+/// which this contract does not run yet.
+pub enum DeviceToolState {
+    Ready,
+    Missing,
+    Update,
+    Failed,
+}
+}
+
+wire! {
+/// One row of `GET /api/devices/tools`: a platform tool the device service already
+/// inspects, or the optional `agent-device`. No field is a path or a command.
+#[serde(deny_unknown_fields)]
+pub struct DeviceToolRow {
+    /// A fixed id from the service, never used as a command or a selector.
+    pub id: String,
+    pub name: String,
+    /// Required tools are the platform's own; `agent-device` is optional.
+    pub required: bool,
+    pub state: DeviceToolState,
+    /// The pinned version, only when that tool is installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    /// A plain sentence for a failed row, never raw tool output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
+}
+}
+
+wire! {
+/// `GET /api/devices/tools`.
+#[serde(deny_unknown_fields)]
+pub struct DeviceToolList {
+    pub tools: Vec<DeviceToolRow>,
+}
+}
+
+wire_enum! {
+/// `POST /api/devices/tools/agent-device/install`'s outcome. A failed install is a
+/// normal answer: the files were refused or the download failed and nothing is installed.
+pub enum DeviceToolInstallState {
+    Done,
+    Failed,
+}
+}
+
+wire! {
+/// The answer to the one install Orbyn runs. `error` is fixed copy, never raw
+/// download or archive output; `version` is the pin that was attempted.
+#[serde(deny_unknown_fields)]
+pub struct DeviceToolInstallResult {
+    pub state: DeviceToolInstallState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+}
+
+wire_enum! {
+/// How long an agent's answer lasts. `once` covers one command; `thread` lasts
+/// until the thread closes or the person revokes it.
+pub enum AgentGrantScope {
+    Once,
+    Thread,
+}
+}
+
+wire_enum! {
+/// Who answered an agent's request: the person at the desktop, or the lead path.
+pub enum AgentGrantBy {
+    Person,
+    Lead,
+}
+}
+
+wire! {
+/// One waiting request for an agent to use a device. H27 PR 1 has no producer,
+/// so `GET /api/devices/agent-access` always leaves `request` null.
+#[serde(deny_unknown_fields)]
+pub struct AgentDeviceRequest {
+    pub id: String,
+    pub agent: String,
+    pub device: String,
+    pub thread: Option<String>,
+}
+}
+
+wire! {
+/// One answer that lets an agent use a device. H27 PR 1 has no producer, so
+/// `GET /api/devices/agent-access` always leaves `grant` null.
+#[serde(deny_unknown_fields)]
+pub struct AgentDeviceGrant {
+    pub agent: String,
+    pub device: String,
+    pub scope: AgentGrantScope,
+    pub thread: Option<String>,
+    /// `lead` when the lead path answered; absent for a person's answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<AgentGrantBy>,
+    /// The mode the answer was made under, when the service records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<String>,
+}
+}
+
+wire! {
+/// `GET /api/devices/agent-access`: H27's one state. `enabled` is true only when
+/// the setting is on and the optional agent-device CLI is installed.
+#[serde(deny_unknown_fields)]
+pub struct AgentAccessState {
+    pub enabled: bool,
+    pub request: Option<AgentDeviceRequest>,
+    pub grant: Option<AgentDeviceGrant>,
+    /// A plain sentence the service gives when access could be on but is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+}
+}
+
 wire! {
 /// `GET /api/devices/{id}`: the device's own fields, flat, plus the actions it
 /// supports right now. The web reads `detail.id` and `detail.actions`.
@@ -525,5 +654,50 @@ mod tests {
             serde_json::to_value(fold).unwrap(),
             json!({ "posture": null, "hinge_angle": null })
         );
+    }
+
+    #[test]
+    fn the_default_agent_access_state_keeps_its_request_and_grant_null() {
+        let state = AgentAccessState {
+            enabled: false,
+            request: None,
+            grant: None,
+            reason: None,
+        };
+        assert_eq!(
+            serde_json::to_value(state).unwrap(),
+            json!({ "enabled": false, "request": null, "grant": null })
+        );
+    }
+
+    #[test]
+    fn an_agent_grant_omits_an_unset_answer_and_keeps_its_thread_null() {
+        let grant = AgentDeviceGrant {
+            agent: "claude".into(),
+            device: "android:Pixel_8".into(),
+            scope: AgentGrantScope::Once,
+            thread: None,
+            by: None,
+            mode: None,
+        };
+        let value = serde_json::to_value(grant).unwrap();
+        assert_eq!(value["scope"], "once");
+        assert!(value["thread"].is_null(), "{value}");
+        assert!(value.get("by").is_none(), "{value}");
+        assert!(value.get("mode").is_none(), "{value}");
+
+        let grant = AgentDeviceGrant {
+            agent: "claude".into(),
+            device: "android:Pixel_8".into(),
+            scope: AgentGrantScope::Thread,
+            thread: Some("thread-1".into()),
+            by: Some(AgentGrantBy::Lead),
+            mode: Some("full_access".into()),
+        };
+        let value = serde_json::to_value(grant).unwrap();
+        assert_eq!(value["scope"], "thread");
+        assert_eq!(value["thread"], "thread-1");
+        assert_eq!(value["by"], "lead");
+        assert_eq!(value["mode"], "full_access");
     }
 }
