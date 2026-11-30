@@ -492,13 +492,23 @@ export async function startProject(options: ServiceOptions = {}) {
   return { service, projectId: project.id, engines };
 }
 
+/** A write that starts a turn on a thread: the routes the composer's Send reaches. The id is captured, not skipped. */
+const THREAD_WRITE = /^\/api\/threads\/([^/]+)\/(?:runs|queue|steer)$/;
+
 /**
  * Sends from the composer and waits for the service to take the prompt. Until then
  * the thread still reads as idle, so `settled` would pass before the run began.
  * A slash command stays in the client.
+ *
+ * With `thread`, both halves of the send belong to that thread. The composer's field is named for the thread it is
+ * bound to (`Message <title>`), so the field this types into is that thread's own composer: a window still showing the
+ * thread it was on, or still saying "Loading thread", has no such field and the send waits. The response it waits for
+ * is a write to that thread's own route, so a response that belongs to another thread cannot satisfy it.
  */
-export async function send(page: Page, text: string) {
-  const box = page.getByRole("textbox", { name: /^Message/ });
+export async function send(page: Page, text: string, thread?: { id: string; title: string }) {
+  const box = thread
+    ? page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true })
+    : page.getByRole("textbox", { name: /^Message/ });
   await box.fill(text);
   // The composer ignores Enter until it can send: the draft's Send control stays disabled while
   // the model defaults, the engine list and the checkout load, and a press made in that window is
@@ -507,10 +517,12 @@ export async function send(page: Page, text: string) {
   await expect(composer.locator('button.send-btn[type="submit"]')).toBeEnabled();
   const taken = text.startsWith("/")
     ? null
-    : page.waitForResponse(
-        (response) =>
-          response.request().method() === "POST" && /\/api\/threads\/[^/]+\/(runs|queue|steer)$/.test(new URL(response.url()).pathname),
-      );
+    : page.waitForResponse((response) => {
+        if (response.request().method() !== "POST") return false;
+        const wrote = THREAD_WRITE.exec(new URL(response.url()).pathname);
+        if (wrote === null) return false;
+        return thread === undefined || decodeURIComponent(wrote[1] ?? "") === thread.id;
+      });
   await box.press("Enter");
   await taken;
 }
