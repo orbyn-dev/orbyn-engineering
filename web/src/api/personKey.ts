@@ -105,8 +105,11 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Engines, updates, workspace and the shell.
   ["POST", "/api/acp/registry/{id}"],
   ["DELETE", "/api/acp/registry/{id}"],
+  ["DELETE", "/api/devices/agent-access/grant"],
+  ["POST", "/api/devices/agent-access/requests/{id}/answer"],
   ["POST", "/api/devices/tools/agent-device/install"],
   ["POST", "/api/devices/{id}/actions"],
+  ["PUT", "/api/devices/agent-access"],
   ["POST", "/api/engine-host/{family}/restart"],
   ["POST", "/api/engine-host/{family}/stop"],
   ["POST", "/api/engines/custom"],

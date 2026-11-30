@@ -9,12 +9,27 @@ use super::{AuditRecord, Store, insert_audit};
 use crate::error::Result;
 use crate::util::now;
 
+/// The live device a grant was made for, and who answered. A request compares
+/// the platform and name so a removed device's id reused by a new device never
+/// inherits the old grant.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceGrantFacts {
+    pub platform: Option<String>,
+    pub name: Option<String>,
+    pub by: Option<String>,
+    pub mode: Option<String>,
+}
+
 /// One stored thread grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceGrant {
     pub thread_id: String,
     pub device_id: String,
     pub agent: String,
+    pub platform: Option<String>,
+    pub name: Option<String>,
+    pub by: Option<String>,
+    pub mode: Option<String>,
     pub granted_at: String,
 }
 
@@ -23,6 +38,10 @@ fn grant_row(row: &Row<'_>) -> rusqlite::Result<DeviceGrant> {
         thread_id: row.get("thread_id")?,
         device_id: row.get("device_id")?,
         agent: row.get("agent")?,
+        platform: row.get("platform")?,
+        name: row.get("name")?,
+        by: row.get("granted_by")?,
+        mode: row.get("mode")?,
         granted_at: row.get("granted_at")?,
     })
 }
@@ -34,14 +53,26 @@ pub(super) fn grant_in(
     thread_id: &str,
     device_id: &str,
     agent: &str,
+    facts: &DeviceGrantFacts,
     granted_at: &str,
 ) -> Result<()> {
     tx.execute(
-        "INSERT INTO agent_device_grants (thread_id, device_id, agent, granted_at)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO agent_device_grants
+             (thread_id, device_id, agent, platform, name, granted_by, mode, granted_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(thread_id, device_id) DO UPDATE SET
-             agent = excluded.agent, granted_at = excluded.granted_at",
-        params![thread_id, device_id, agent, granted_at],
+             agent = excluded.agent, platform = excluded.platform, name = excluded.name,
+             granted_by = excluded.granted_by, mode = excluded.mode, granted_at = excluded.granted_at",
+        params![
+            thread_id,
+            device_id,
+            agent,
+            facts.platform,
+            facts.name,
+            facts.by,
+            facts.mode,
+            granted_at
+        ],
     )?;
     Ok(())
 }
@@ -63,8 +94,8 @@ fn read_grant(
 ) -> Result<Option<DeviceGrant>> {
     Ok(conn
         .query_row(
-            "SELECT thread_id, device_id, agent, granted_at FROM agent_device_grants
-             WHERE thread_id = ?1 AND device_id = ?2",
+            "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at
+             FROM agent_device_grants WHERE thread_id = ?1 AND device_id = ?2",
             params![thread_id, device_id],
             grant_row,
         )
@@ -75,8 +106,25 @@ impl Store {
     /// Stores a thread grant. The gate's decision path writes its own audit row
     /// in the same transaction; this entry point is for tests and repair.
     pub fn insert_device_grant(&self, thread_id: &str, device_id: &str, agent: &str) -> Result<()> {
+        self.insert_device_grant_with(
+            thread_id,
+            device_id,
+            agent,
+            &DeviceGrantFacts::default(),
+        )
+    }
+
+    /// As [`Self::insert_device_grant`], with the live device facts a request
+    /// compares before it lets the grant answer.
+    pub fn insert_device_grant_with(
+        &self,
+        thread_id: &str,
+        device_id: &str,
+        agent: &str,
+        facts: &DeviceGrantFacts,
+    ) -> Result<()> {
         self.commit(|tx, _| {
-            grant_in(tx, thread_id, device_id, agent, &now())?;
+            grant_in(tx, thread_id, device_id, agent, facts, &now())?;
             Ok(())
         })
     }
@@ -126,6 +174,44 @@ impl Store {
             Ok(grants.len())
         })
     }
+
+    /// Revokes grants whose device is no longer in the live list, so a removed
+    /// device leaves no permission behind and a reused id starts from asking.
+    pub fn revoke_absent_device_grants(
+        &self,
+        live: &[String],
+        actor: &str,
+    ) -> Result<usize> {
+        self.commit(|tx, _| {
+            let grants = all_grants(tx)?;
+            let absent: Vec<&DeviceGrant> = grants
+                .iter()
+                .filter(|grant| !live.contains(&grant.device_id))
+                .collect();
+            for grant in &absent {
+                delete_one(tx, &grant.thread_id, &grant.device_id)?;
+                audit_revoke(tx, actor, grant)?;
+            }
+            Ok(absent.len())
+        })
+    }
+
+    /// The newest thread grant in one project, or on this computer. The state
+    /// read shows one; a thread may hold one per device.
+    pub fn latest_device_grant(&self, project_id: Option<&str>) -> Result<Option<DeviceGrant>> {
+        let conn = self.reader();
+        Ok(conn
+            .query_row(
+                "SELECT g.thread_id, g.device_id, g.agent, g.platform, g.name, g.granted_by,
+                        g.mode, g.granted_at
+                 FROM agent_device_grants g JOIN threads t ON t.id = g.thread_id
+                 WHERE ?1 IS NULL OR t.project_id = ?1
+                 ORDER BY g.granted_at DESC, g.rowid DESC LIMIT 1",
+                [project_id],
+                grant_row,
+            )
+            .optional()?)
+    }
 }
 
 fn delete_one(tx: &Transaction<'_>, thread_id: &str, device_id: &str) -> Result<()> {
@@ -138,8 +224,8 @@ fn delete_one(tx: &Transaction<'_>, thread_id: &str, device_id: &str) -> Result<
 
 fn grants_for_thread(tx: &Transaction<'_>, thread_id: &str) -> Result<Vec<DeviceGrant>> {
     let mut statement = tx.prepare(
-        "SELECT thread_id, device_id, agent, granted_at FROM agent_device_grants
-         WHERE thread_id = ?1 ORDER BY device_id",
+        "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at
+         FROM agent_device_grants WHERE thread_id = ?1 ORDER BY device_id",
     )?;
     let rows = statement.query_map([thread_id], grant_row)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -147,8 +233,8 @@ fn grants_for_thread(tx: &Transaction<'_>, thread_id: &str) -> Result<Vec<Device
 
 fn all_grants(tx: &Transaction<'_>) -> Result<Vec<DeviceGrant>> {
     let mut statement = tx.prepare(
-        "SELECT thread_id, device_id, agent, granted_at FROM agent_device_grants
-         ORDER BY thread_id, device_id",
+        "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at
+         FROM agent_device_grants ORDER BY thread_id, device_id",
     )?;
     let rows = statement.query_map([], grant_row)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)

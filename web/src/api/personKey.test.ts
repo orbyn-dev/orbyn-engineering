@@ -338,6 +338,11 @@ describe("the device actions of docs/devices.md", () => {
     expect(sendsPersonKey("POST", "/api/devices/android%3APixel_Fold/actions")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/ios%3AUDID/actions")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/tools/agent-device/install")).toBe(true);
+    expect(sendsPersonKey("PUT", "/api/devices/agent-access")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/agent-access/requests/req-1/answer")).toBe(true);
+    expect(sendsPersonKey("DELETE", "/api/devices/agent-access/grant")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/devices/agent-access/requests/req-1")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/devices/agent-access/requests")).toBe(false);
     expect(sendsPersonKey("GET", "/api/devices/tools")).toBe(false);
     expect(sendsPersonKey("GET", "/api/devices/agent-access")).toBe(false);
     expect(sendsPersonKey("GET", "/api/devices")).toBe(false);

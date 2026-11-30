@@ -129,9 +129,12 @@ pub const ENFORCED: &[(&str, &str)] = &[
     // Code Mode: stopping a live script run is the person's own stop button (docs/code-mode.md).
     ("POST", "/api/code-runs/{id}/cancel"),
     // Devices: every action is a Person write, and only the person's click installs agent-device
-    // (docs/devices.md).
+    // or answers an agent's device request (docs/devices.md).
+    ("DELETE", "/api/devices/agent-access/grant"),
+    ("POST", "/api/devices/agent-access/requests/{id}/answer"),
     ("POST", "/api/devices/tools/agent-device/install"),
     ("POST", "/api/devices/{id}/actions"),
+    ("PUT", "/api/devices/agent-access"),
     // Engines, updates, workspace and the shell.
     ("POST", "/api/acp/registry/{id}"),
     ("DELETE", "/api/acp/registry/{id}"),
@@ -477,6 +480,21 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/acp/registry/{id}",
         "removes an agent the person installed from the registry",
+    ),
+    (
+        "DELETE",
+        "/api/devices/agent-access/grant",
+        "revokes a thread's permission for an agent to drive a device",
+    ),
+    (
+        "POST",
+        "/api/devices/agent-access/requests/{id}/answer",
+        "the person's once, thread or deny answer to an agent's device request",
+    ),
+    (
+        "PUT",
+        "/api/devices/agent-access",
+        "turns the person's agent-device access switch on or off",
     ),
     (
         "POST",

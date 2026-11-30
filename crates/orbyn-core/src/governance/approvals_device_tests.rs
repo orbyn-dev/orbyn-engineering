@@ -11,7 +11,10 @@ use orbyn_contracts::{
 use serde_json::json;
 
 use super::tests::{fixture, next_pending};
-use super::{ApprovalGate, DeviceAsk, DeviceDecision, MAX_WAITING_APPROVALS, Verdict};
+use super::{
+    ActionAsk, ActionReview, ApprovalGate, DeviceAsk, DeviceDecision, DeviceFacts, Review, RunScope,
+    MAX_WAITING_APPROVALS, Verdict,
+};
 
 fn device_ask(device: &str) -> DeviceAsk {
     DeviceAsk {
@@ -257,4 +260,46 @@ async fn a_dropped_device_waiter_expires_its_approval() {
         f.store.run(&f.scope.run_id).unwrap().state,
         RunState::Running
     );
+}
+
+
+/// A review that answers as the lead does under Autopilot Full.
+struct LeadReview;
+
+#[async_trait::async_trait]
+impl ActionReview for LeadReview {
+    async fn review(&self, _scope: &RunScope, _ask: &ActionAsk) -> Review {
+        Review::Approved
+    }
+}
+
+#[tokio::test]
+async fn the_lead_path_is_the_only_non_person_answerer_and_says_by_lead() {
+    let f = fixture();
+    let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+    gate.bind_review(Arc::new(LeadReview));
+    let facts = DeviceFacts {
+        platform: "android".into(),
+        name: "Pixel_8".into(),
+    };
+    assert_eq!(
+        gate.request_device_with(&f.scope, device_ask("sim-1"), Some(&facts))
+            .await,
+        Verdict::Allow
+    );
+    let grant = f
+        .store
+        .device_grant(&f.scope.thread_id, "sim-1")
+        .unwrap()
+        .expect("the lead answer stores its thread grant");
+    assert_eq!(grant.platform.as_deref(), Some("android"));
+    assert_eq!(grant.name.as_deref(), Some("Pixel_8"));
+    assert_eq!(grant.by.as_deref(), Some("lead"));
+    let audit = f.store.list_audit(Some(&f.scope.thread_id), 20).unwrap();
+    let grant_row = audit
+        .iter()
+        .find(|row| row.action == "device.agent.grant")
+        .expect("the lead's grant audit row");
+    assert_eq!(grant_row.detail["by"], "lead");
+    assert_eq!(grant_row.actor, "lead");
 }
