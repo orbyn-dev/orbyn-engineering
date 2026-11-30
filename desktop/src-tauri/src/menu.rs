@@ -9,9 +9,11 @@ use std::sync::Mutex;
 /// The line under the version in the native About panel. The holder matches LICENSE; the text lives here only.
 #[cfg(target_os = "macos")]
 const ABOUT_COPYRIGHT: &str = "© 2026 Anh Dang";
+// The native About panel is built only in the macOS app submenu, so the import is gated with it.
+#[cfg(target_os = "macos")]
+use tauri::menu::AboutMetadata;
 use tauri::menu::{
-    AboutMetadata, Menu, MenuBuilder, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
-    SubmenuBuilder,
+    Menu, MenuBuilder, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, SubmenuBuilder,
 };
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 

@@ -27,6 +27,8 @@ pub fn summary(activity: Activity) -> String {
 }
 
 /// What the Dock badge counts: unread threads and runs waiting on a person.
+// Windows has no badge count, so only macOS wires this to a window; the test checks it on every OS.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn badge(activity: Activity) -> Option<i64> {
     let count = i64::from(activity.waiting) + i64::from(activity.unread);
     (count > 0).then_some(count)
@@ -91,7 +93,11 @@ impl Drop for Hold {
 
 /// The request belongs to the thread that made it, so one thread holds it.
 #[cfg(windows)]
-struct Hold(std::sync::mpsc::Sender<()>);
+struct Hold {
+    /// Never read: held so it outlives the thread, whose `recv` returns once this sender is dropped
+    /// with the hold, and that is what clears the execution state.
+    _sender: std::sync::mpsc::Sender<()>,
+}
 
 #[cfg(windows)]
 impl Hold {
@@ -107,7 +113,7 @@ impl Hold {
             // SAFETY: as above.
             unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
         });
-        Some(Self(sender))
+        Some(Self { _sender: sender })
     }
 }
 
