@@ -27,6 +27,7 @@ use crate::crew::background::parse_wire;
 use crate::crew::needs_you::Scope;
 use crate::crew::{key_needles, redact, withhold};
 use crate::error::{CoreError, Result};
+use crate::redaction::cut_safely;
 use crate::store::{AutopilotEvent, EVENT_KINDS, MergeEntry, MergeRecord};
 
 /// The most a page holds, and what it holds when the caller says nothing.
@@ -41,6 +42,9 @@ pub const DIGEST_HOURS_MAX: u32 = 720;
 const MODES_MAX: u32 = 500;
 const ROWS_MAX: usize = 100;
 const RECENT: u32 = 20;
+/// The most a failed check's command and output keep on the read.
+const FAILING_COMMAND_MAX: usize = 300;
+const FAILING_OUTPUT_MAX: usize = 600;
 /// How many queued candidates one queue read dry-runs. Each is one `git merge-tree`, so the bound keeps a page cheap and a
 /// very long queue from turning a read into a many-second call.
 const FORECAST_MAX: u32 = 8;
@@ -275,6 +279,25 @@ fn answer_of(value: &Value) -> Option<wire::AutopilotAnswer> {
     })
 }
 
+/// The failing check a `main_broken` row observed, cut to what a row shows. The body is already masked.
+fn failing_check_of(body: &Value) -> Option<wire::AutopilotFailingCheck> {
+    let check = body.get("failing_check")?;
+    Some(wire::AutopilotFailingCheck {
+        command: cut_safely(check.get("command")?.as_str()?, FAILING_COMMAND_MAX),
+        exit_code: check
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .and_then(|code| i32::try_from(code).ok()),
+        output: cut_safely(
+            check
+                .get("output")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            FAILING_OUTPUT_MAX,
+        ),
+    })
+}
+
 fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
     // The row reads its fields from the values-masked body; only what is shown gets its keys masked.
     let body = scrub.fields(&event.body);
@@ -314,6 +337,7 @@ fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
         lead: body.get("lead").and_then(answer_of),
         second,
         needs_second_engine: body["needs_second_engine"].as_bool() == Some(true),
+        failing_check: failing_check_of(&body),
         body: scrub.mask_keys(body),
     }
 }

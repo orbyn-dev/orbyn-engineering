@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orbyn_contracts::{AutopilotBisect, AutopilotBisectCheck, CheckOutcome};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::gitops::{self, Refused, Scratch};
 use super::queue::MergeTarget;
@@ -174,21 +174,41 @@ pub enum WatchOutcome {
 }
 
 const CHECK_TIME: Duration = Duration::from_secs(15 * 60);
+/// The most characters of a failing run's output a row keeps: the end of a log is what says why it failed.
+const FAILED_OUTPUT_MAX: usize = 600;
 
-/// Whether every command passes at the scratch checkout's current commit.
-async fn passes(scratch: &Scratch, commands: &[String]) -> bool {
+/// The first repository check that failed at a commit, as the watch observed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FailedRun {
+    command: String,
+    exit_code: Option<i32>,
+    output: String,
+}
+
+/// The last `max` characters of `text`, cut on a character boundary.
+fn tail_chars(text: &str, max: usize) -> String {
+    let len = text.chars().count();
+    text.chars().skip(len.saturating_sub(max)).collect()
+}
+
+/// The first failing command at the scratch checkout's current commit, or none when every command passed.
+async fn passes(scratch: &Scratch, commands: &[String]) -> Option<FailedRun> {
     let deadline = Instant::now() + CHECK_TIME * 2;
     for command in commands {
         // run_line holds a whole command run; boxed to keep it off this watch chain's stack.
         let ran = Box::pin(run_line(command, &scratch.dir, deadline)).await;
         if ran.outcome != CheckOutcome::Pass {
-            return false;
+            return Some(FailedRun {
+                command: command.clone(),
+                exit_code: ran.exit_code.and_then(|code| i32::try_from(code).ok()),
+                output: tail_chars(&ran.log, FAILED_OUTPUT_MAX),
+            });
         }
     }
-    true
+    None
 }
 
-async fn passes_at(scratch: &Scratch, rev: &str, commands: &[String]) -> Result<bool> {
+async fn passes_at(scratch: &Scratch, rev: &str, commands: &[String]) -> Result<Option<FailedRun>> {
     scratch.checkout(rev).await?;
     Ok(passes(scratch, commands).await)
 }
@@ -221,7 +241,7 @@ pub(super) async fn revert_merge(
         match gitops::revert(&scratch, &record.merge_commit).await {
             Ok(commit) => {
                 // Later merges that depended on this one fail without it, or the revert would not apply.
-                if !commands.is_empty() && !passes(&scratch, &commands).await {
+                if !commands.is_empty() && passes(&scratch, &commands).await.is_some() {
                     return Ok(Err(
                         "the checks fail without it, so a later merge depends on it".to_owned(),
                     ));
@@ -262,6 +282,18 @@ pub(super) async fn revert_merge(
         &json!({ "revert": commit, "merge": record.merge_commit, "by": "request", "verified": !commands.is_empty() }),
     );
     Ok(Ok(commit))
+}
+
+/// `body` with the check that failed, when the watch observed one.
+fn with_failing_check(mut body: Value, failed: Option<&FailedRun>) -> Value {
+    if let Some(failed) = failed {
+        body["failing_check"] = json!({
+            "command": failed.command,
+            "exit_code": failed.exit_code,
+            "output": failed.output,
+        });
+    }
+    body
 }
 
 impl Core {
@@ -321,15 +353,16 @@ impl Core {
                 why,
                 culprit,
                 dependents,
+                failing_check,
             } => {
                 if let Some(task) = &culprit {
                     self.store.set_merge_watch(task, "broken")?;
                     self.store.set_merge_needs_person(task, Some(&why))?;
-                    self.merge_event(
-                        task,
-                        "main_broken",
-                        &json!({ "why": why, "dependents": dependents, "asks": true }),
+                    let body = with_failing_check(
+                        json!({ "why": why, "dependents": dependents, "asks": true }),
+                        failing_check.as_ref(),
                     );
+                    self.merge_event(task, "main_broken", &body);
                     self.merge_event(
                         task,
                         "person_told",
@@ -342,18 +375,21 @@ impl Core {
                     dependents,
                 })
             }
-            Found::Certain(record) => {
+            Found::Certain {
+                record,
+                failing_check,
+            } => {
                 let mode = self.merge_mode(&record.task_id)?;
                 if mode == Mode::Off {
                     let why = "Autopilot is off, so a person decides the revert.".to_owned();
                     self.store.set_merge_watch(&record.task_id, "broken")?;
                     self.store
                         .set_merge_needs_person(&record.task_id, Some(&why))?;
-                    self.merge_event(
-                        &record.task_id,
-                        "main_broken",
-                        &json!({ "why": why, "asks": true, "certain": true }),
+                    let body = with_failing_check(
+                        json!({ "why": why, "asks": true, "certain": true }),
+                        failing_check.as_ref(),
                     );
+                    self.merge_event(&record.task_id, "main_broken", &body);
                     self.merge_event(
                         &record.task_id,
                         "person_told",
@@ -365,7 +401,8 @@ impl Core {
                         dependents: Vec::new(),
                     });
                 }
-                self.revert_found(&record, target, &merges, now).await
+                self.revert_found(&record, target, &merges, now, failing_check.as_ref())
+                    .await
             }
         }
     }
@@ -376,6 +413,7 @@ impl Core {
         target: &MergeTarget,
         merges: &[MergeRecord],
         now: i64,
+        failing_check: Option<&FailedRun>,
     ) -> Result<WatchOutcome> {
         let dependents: Vec<String> = merges
             .iter()
@@ -400,11 +438,11 @@ impl Core {
                 self.store.set_merge_watch(&record.task_id, "broken")?;
                 self.store
                     .set_merge_needs_person(&record.task_id, Some(&why))?;
-                self.merge_event(
-                    &record.task_id,
-                    "main_broken",
-                    &json!({ "why": why, "dependents": dependents, "asks": true }),
+                let body = with_failing_check(
+                    json!({ "why": why, "dependents": dependents, "asks": true }),
+                    failing_check,
                 );
+                self.merge_event(&record.task_id, "main_broken", &body);
                 self.merge_event(
                     &record.task_id,
                     "person_told",
@@ -433,23 +471,30 @@ impl Core {
         let _cleared = BisectGuard(self);
         let mut bisect = Bisect::new(self);
         bisect.begin("checking_tip");
-        if self.bisect_at(scratch, tip, commands, &mut bisect).await? {
+        let tip_failed = self.bisect_at(scratch, tip, commands, &mut bisect).await?;
+        if tip_failed.is_none() {
             return Ok(Found::Healthy);
         }
-        let unsure = |why: &str, culprit: Option<String>, dependents: Vec<String>| Found::Unsure {
+        let unsure = |why: &str,
+                      culprit: Option<String>,
+                      dependents: Vec<String>,
+                      failing_check: Option<FailedRun>| Found::Unsure {
             why: why.to_owned(),
             culprit,
             dependents,
+            failing_check,
         };
         bisect.begin("checking_boundary");
-        if !self
+        if self
             .bisect_at(scratch, boundary, commands, &mut bisect)
             .await?
+            .is_some()
         {
             return Ok(unsure(
                 "The checks already failed before the first merge the crew watches.",
                 None,
                 Vec::new(),
+                tip_failed,
             ));
         }
         let commits = gitops::first_parents(repo, boundary, tip).await?;
@@ -458,6 +503,7 @@ impl Core {
                 "The checks fail on a commit already known to be good.",
                 None,
                 Vec::new(),
+                tip_failed,
             ));
         }
         bisect.steps_from(commits.len());
@@ -470,6 +516,7 @@ impl Core {
             if self
                 .bisect_at(scratch, &commits[mid], commands, &mut bisect)
                 .await?
+                .is_none()
             {
                 low = mid + 1;
             } else {
@@ -486,6 +533,7 @@ impl Core {
                 "The commit that broke the checks is not a merge the crew made.",
                 None,
                 Vec::new(),
+                tip_failed,
             ));
         };
         let later: Vec<String> = merges
@@ -493,27 +541,39 @@ impl Core {
             .filter(|m| m.id > record.id && m.review_state != "reverted")
             .map(|m| m.task_id.clone())
             .collect();
-        // Fails with the merge, twice; passes without it.
+        // Fails with the merge, twice; passes without it. The last run that fails is the one a row names.
         bisect.begin("confirming");
-        let again = !self
+        let mut culprit_failed = self
             .bisect_at(scratch, culprit, commands, &mut bisect)
-            .await?
-            && !self
+            .await?;
+        let mut again = culprit_failed.is_some();
+        if again {
+            let second = self
                 .bisect_at(scratch, culprit, commands, &mut bisect)
                 .await?;
+            again = second.is_some();
+            if let Some(failed) = second {
+                culprit_failed = Some(failed);
+            }
+        }
         bisect.begin("checking_parent");
         let parent = gitops::parent(repo, culprit).await?;
         let clean = self
             .bisect_at(scratch, &parent, commands, &mut bisect)
-            .await?;
+            .await?
+            .is_none();
         if !again || !clean {
             return Ok(unsure(
                 "The failure does not reproduce the same way with and without that merge, so it may be flaky.",
                 Some(record.task_id.clone()),
                 later,
+                culprit_failed.or(tip_failed),
             ));
         }
-        Ok(Found::Certain(Box::new(record.clone())))
+        Ok(Found::Certain {
+            record: Box::new(record.clone()),
+            failing_check: culprit_failed,
+        })
     }
 
     /// Runs the checks at `rev` through the tracker: it publishes the commit while the run is in flight and records the answer.
@@ -523,11 +583,11 @@ impl Core {
         rev: &str,
         commands: &[String],
         bisect: &mut Bisect<'_>,
-    ) -> Result<bool> {
+    ) -> Result<Option<FailedRun>> {
         bisect.testing(rev);
-        let passes = passes_at(scratch, rev, commands).await?;
-        bisect.checked(rev, passes);
-        Ok(passes)
+        let failed = passes_at(scratch, rev, commands).await?;
+        bisect.checked(rev, failed.is_none());
+        Ok(failed)
     }
 }
 
@@ -537,6 +597,10 @@ pub(super) enum Found {
         why: String,
         culprit: Option<String>,
         dependents: Vec<String>,
+        failing_check: Option<FailedRun>,
     },
-    Certain(Box<MergeRecord>),
+    Certain {
+        record: Box<MergeRecord>,
+        failing_check: Option<FailedRun>,
+    },
 }

@@ -3,13 +3,14 @@
 
 use std::path::Path;
 
+use orbyn_contracts::AutopilotLogRow;
 use serde_json::json;
 
 use super::autopilot_merge::{gitq, main_branch};
 use super::autopilot_support::kinds;
 use super::harness::{Turn, World, brief, key, world};
 use super::review_support::commit_all;
-use crate::crew::{MergeTarget, WatchOutcome};
+use crate::crew::{MergeTarget, Mode, ModeScope, Page, WatchOutcome};
 use crate::store::MergeRecord;
 use crate::testing::run_git;
 
@@ -135,6 +136,60 @@ pub(super) async fn history(edits: [&[(&'static str, &'static str)]; 4]) -> Watc
     history_with(RULES, edits).await
 }
 
+/// The repository rules that run one check command.
+fn rules_with(run: &str) -> String {
+    serde_json::to_string(&json!({ "checks": [{ "run": run }] })).unwrap()
+}
+
+/// Prints a marker, then exits 1 while `src/state.txt` no longer says GOOD.
+#[cfg(not(windows))]
+const MARKED_CHECK: &str = "echo check-marker; git grep --no-index -q GOOD -- src/state.txt";
+#[cfg(windows)]
+const MARKED_CHECK: &str = "echo check-marker && git grep --no-index -q GOOD -- src/state.txt";
+
+const BROKEN_EDITS: [&[(&'static str, &'static str)]; 4] = [
+    &[("src/a.txt", "a\n")],
+    &[("src/b.txt", "b\n")],
+    &[("src/state.txt", "BAD\n")],
+    &[("src/c.txt", "c\n")],
+];
+
+/// A history that breaks at the third merge, watched with Autopilot off so the certain culprit is recorded rather than
+/// reverted.
+async fn broken_watch(run: &str) -> (Watched, String) {
+    let h = history_with(&rules_with(run), BROKEN_EDITS).await;
+    h.w.core
+        .set_crew_autopilot_mode(&ModeScope::Default, Mode::Off)
+        .unwrap();
+    let culprit = h.task_saying("Task 3.");
+    let outcome =
+        h.w.core
+            .crew_watch_main(&h.target, NOW + 100)
+            .await
+            .unwrap();
+    assert!(
+        matches!(&outcome, WatchOutcome::NeedsPerson { culprit: Some(task), .. } if task == &culprit),
+        "{outcome:?}"
+    );
+    (h, culprit)
+}
+
+/// The one `main_broken` row a task's ledger read holds.
+fn main_broken_row(h: &Watched, task: &str) -> AutopilotLogRow {
+    let log =
+        h.w.core
+            .autopilot_log(
+                Some(task),
+                Some("main_broken"),
+                Page::new(None, None).unwrap(),
+            )
+            .unwrap();
+    let [row] = log.rows.as_slice() else {
+        panic!("one main_broken row, got {:?}", log.rows)
+    };
+    row.clone()
+}
+
 impl Watched {
     async fn tip(&self) -> String {
         gitq(&self.w.repo, &["rev-parse", &self.main]).await
@@ -181,6 +236,31 @@ impl Watched {
     fn rows(&self) -> Vec<MergeRecord> {
         self.tasks.iter().map(|task| self.row(task)).collect()
     }
+}
+
+#[tokio::test]
+async fn a_main_broken_row_names_the_check_that_failed() {
+    let (h, culprit) = broken_watch(MARKED_CHECK).await;
+    let row = main_broken_row(&h, &culprit);
+    let check = row.failing_check.expect("the row names the failing check");
+    assert_eq!(check.command, MARKED_CHECK);
+    assert_eq!(check.exit_code, Some(1));
+    assert!(check.output.contains("check-marker"), "{check:?}");
+}
+
+#[tokio::test]
+async fn a_secret_in_the_failing_check_output_is_masked_in_the_read() {
+    let secret = format!("ghp_{}", "a1".repeat(19));
+    #[cfg(not(windows))]
+    let run = format!("echo check-marker {secret}; git grep --no-index -q GOOD -- src/state.txt");
+    #[cfg(windows)]
+    let run = format!("echo check-marker {secret} && git grep --no-index -q GOOD -- src/state.txt");
+    let (h, culprit) = broken_watch(&run).await;
+    let row = main_broken_row(&h, &culprit);
+    let check = row.failing_check.expect("the row names the failing check");
+    assert!(check.output.contains("check-marker"), "{check:?}");
+    assert!(!check.output.contains(&secret), "{check:?}");
+    assert!(!check.output.contains("ghp_"), "{check:?}");
 }
 
 /// Slice 4f's last "done when": main breaks at the third merge, and the watch bisects to that merge and reverts it.
@@ -362,6 +442,15 @@ async fn a_healthy_main_clears_the_merges_and_a_repository_with_no_checks_is_not
     let rows = h.rows();
     assert_eq!(rows.len(), 4, "a row for every merge the fixture made");
     assert!(rows.iter().all(|row| row.watch == "green"), "{rows:?}");
+    let broken =
+        h.w.core
+            .autopilot_log(None, Some("main_broken"), Page::new(None, None).unwrap())
+            .unwrap();
+    assert_eq!(
+        broken.total, 0,
+        "a healthy main writes no break: {broken:?}"
+    );
+    assert!(broken.rows.is_empty());
     assert_eq!(
         h.w.core
             .crew_watch_main(&h.target, NOW + 200)
