@@ -177,8 +177,9 @@ row dots, the system notification and the Settings rows are not in this run.
    so an item's lifetime depended on whether its pane was laid out ([#2040](https://github.com/orbyn-dev/orbyn-engineering/issues/2040)).
    The repaint carries no byte that tells it from the program's own output, but the service asked for the resize, so it knows when one
    happened: output within 250 ms of a resize the service made is that repaint, and it neither clears the item nor restarts its quiet
-   time. The window is opened before the native resize call and cleared if that call fails: the pty can redraw while the call is still
-   running, and a call that failed asked it for nothing. The reader reads the window when it takes the bytes and sends the answer with
+   time. The window is opened under the terminal's control, before the native resize call, so a repaint the call starts is inside
+   it; a call that fails puts back the window it found, which may be an older resize's still-live one, because clearing it would
+   read that resize's repaint as the program printing. The reader reads the window when it takes the bytes and sends the answer with
    them, so the attribution is the one that held when the output was read, not when the detector got to it.
    Measured on Windows 11: a ConPTY repaint arrives about 2 ms after the resize, in one read. The window is an attribution and
    not an identity, so a program that prints within it also reads as a repaint; that errs towards keeping an item rather than

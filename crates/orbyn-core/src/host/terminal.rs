@@ -183,16 +183,19 @@ impl PtySession {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
-        // Recorded before the native call, not after it: the pty starts redrawing as soon as it
-        // is told to, and the repaint can be read while this call is still running. A window
-        // opened after the call would leave that output outside it, reading the repaint as the
-        // program printing.
-        *lock(&self.resized) = Some(Instant::now());
-        let resized = lock(&self.master)
+        // The window, the native call and the rollback all sit under the control lock. The pty
+        // must find its window already open when it starts redrawing, which this call makes it
+        // do; no other resize may publish between this window and its rollback, which is what
+        // makes the rollback exact; and the rollback puts back what was there, because an older
+        // resize's window can still be live and its repaint still unread. The reader takes only
+        // the short `resized` lock, so a call in flight never holds up the output it causes.
+        let control = lock(&self.master);
+        let previous = lock(&self.resized).replace(Instant::now());
+        let resized = control
             .as_ref()
             .ok_or_else(|| CoreError::NotFound("terminal".into()))
-            .and_then(|master| {
-                master
+            .and_then(|control| {
+                control
                     .resize(PtySize {
                         rows,
                         cols,
@@ -202,17 +205,17 @@ impl PtySession {
                     .map_err(|error| CoreError::Internal(format!("resize failed: {error}")))
             });
         if resized.is_err() {
-            // A resize that failed asked the pty for nothing, so nothing is redrawing: a window
-            // left open here would hide the program's next real print and keep its item open.
-            *lock(&self.resized) = None;
+            // A call that failed asked the pty for nothing, so its window closes and whatever was
+            // open before it comes back: clearing unconditionally would drop another resize's
+            // live window and read its repaint as the program printing.
+            *lock(&self.resized) = previous;
         }
         resized
     }
 
     /// Whether the pty may still be redrawing the screen after a resize the service asked for.
-    /// A chunk carries its own answer ([`PtyChunk::repaint`]), taken when the reader read it; a
-    /// watcher asks here only when the chunk it would have read was dropped by a lagging
-    /// broadcast, so no recorded attribution survived.
+    /// Output carries its own answer ([`PtyChunk::repaint`]), taken when the reader read it, so a
+    /// watcher does not ask here: this is the session's state now, not the chunk's then.
     pub fn repainting(&self) -> bool {
         lock(&self.resized).is_some_and(|at| at.elapsed() < REPAINT_WINDOW)
     }
@@ -1014,11 +1017,11 @@ mod tests {
         }
     }
 
-    /// The repaint window is opened before the native resize rather than after it, because the
-    /// pty can redraw while the call is still running: output read then is that repaint too, and
-    /// a window opened on return would leave it outside, reading it as the program printing.
+    /// The repaint window is published under the terminal's control, not before taking it: a call
+    /// that is still queued for the control must not have a window open, or another resize's
+    /// rollback could find and close a window that call had not opened yet.
     #[tokio::test]
-    async fn a_resize_opens_its_repaint_window_before_the_native_call() {
+    async fn a_resize_publishes_its_window_under_the_control() {
         let dir = crate::testing::TempDir::new();
         let (program, args) = shell_command(keep_alive_command());
         let session = spawn(
@@ -1035,27 +1038,23 @@ mod tests {
         )
         .unwrap();
         assert!(!session.repainting(), "nothing has been resized yet");
-        // Held from the test, so the resize cannot reach the native call until this lets go.
-        let master = lock(&session.master);
+        // Held from the test, so the spawned resize cannot reach its native call.
+        let control = lock(&session.master);
         let resizing = {
             let session = session.clone();
             std::thread::spawn(move || session.resize(80, 6))
         };
-        // The record is in place while the native call is still blocked: on the other order this
-        // read stays empty and the resize would only record once the call had already returned.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while session.resized_at().is_none() {
+        // The resize is queued for the control, so its window stays unpublished: on the other
+        // order it publishes before taking the control, and this sees it open.
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < deadline {
             assert!(
-                Instant::now() < deadline,
-                "the repaint window must be opened before the native resize, not after it"
+                session.resized_at().is_none(),
+                "the window is published under the control, not before taking it"
             );
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(
-            !resizing.is_finished(),
-            "the record was made while the native call had not run yet"
-        );
-        drop(master);
+        drop(control);
         resizing.join().unwrap().unwrap();
         assert!(
             session.repainting(),
@@ -1064,10 +1063,11 @@ mod tests {
         assert!(session.resized_at().is_some());
     }
 
-    /// A resize that failed asked the pty for nothing, so nothing is redrawing: the window is
-    /// cleared, or the program's next real print would fall inside it and its item stay open.
+    /// A failed resize restores the record it found instead of clearing it. An older resize's
+    /// window can still be live with its repaint unread: clearing it would read that repaint as
+    /// the program printing and clear the item it was keeping.
     #[tokio::test]
-    async fn a_failed_resize_leaves_no_repaint_window_open() {
+    async fn a_failed_resize_puts_back_the_window_that_was_open() {
         let dir = crate::testing::TempDir::new();
         let (program, args) = shell_command(keep_alive_command());
         let session = spawn(
@@ -1084,17 +1084,46 @@ mod tests {
         )
         .unwrap();
         session.resize(80, 6).unwrap();
-        assert!(
-            session.resized_at().is_some(),
-            "a resize that worked opens its window"
-        );
+        let first = session
+            .resized_at()
+            .expect("a resize that worked opens its window");
         // Teardown nulls the control, so the next call has nothing to resize and fails.
+        retire_control(&session.master);
+        let failed = session.resize(80, 8);
+        assert!(failed.is_err(), "a resize with no control cannot run");
+        assert_eq!(
+            session.resized_at(),
+            Some(first),
+            "a failed call puts back the window it found, it does not clear it"
+        );
+        assert!(session.repainting(), "the older window is still live");
+    }
+
+    /// With no earlier window, the rollback leaves none: a failed resize must not leave a window
+    /// of its own either.
+    #[tokio::test]
+    async fn a_failed_resize_leaves_no_window_when_none_was_open() {
+        let dir = crate::testing::TempDir::new();
+        let (program, args) = shell_command(keep_alive_command());
+        let session = spawn(
+            PtySpec {
+                program,
+                args,
+                cwd: dir.path().to_owned(),
+                cols: 80,
+                rows: 24,
+                engine: false,
+            },
+            None,
+            None,
+        )
+        .unwrap();
         retire_control(&session.master);
         let failed = session.resize(80, 8);
         assert!(failed.is_err(), "a resize with no control cannot run");
         assert!(
             session.resized_at().is_none(),
-            "a failed resize must leave no window behind, even after one that worked"
+            "a failed resize opens no window and has none to restore"
         );
         assert!(!session.repainting());
     }

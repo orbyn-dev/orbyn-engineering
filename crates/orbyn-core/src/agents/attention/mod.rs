@@ -730,9 +730,11 @@ async fn run(watch: Watch) {
                 // clear the item, and the program's own print would keep it.
                 let repaint = match received {
                     Ok(chunk) => chunk.repaint(),
-                    // Chunks were dropped on the way, so no recorded attribution survived; the
-                    // session's own record is the only evidence left.
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => session.repainting(),
+                    // Chunks were dropped on the way, so this one carries no attribution at all.
+                    // It reads as output, the rule the detector had before a repaint could be
+                    // told apart; asking the session now would classify reads that never arrived
+                    // by a later moment, which is the mistake this change removes.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => false,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         emit_all(
                             &store,
