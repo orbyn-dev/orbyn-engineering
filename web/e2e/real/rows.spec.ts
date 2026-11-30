@@ -14,6 +14,41 @@ const started = async (page: Page, prompt: string) => {
   return threadIdOf(page);
 };
 
+/** A 1×1 lossless WebP, embedded so the spec generates its fixture without a binary or an encoder. */
+const WEBP = Buffer.from("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64");
+
+/**
+ * The same WebP plus an ignored RIFF chunk, so the file is over the row's 10 MiB image limit while
+ * a decoder still sees a valid 1×1 image. The service's shrink branch is chosen from the file size.
+ */
+function overLimitWebP(webp: Buffer): Buffer {
+  const payload = 10 * 1024 * 1024;
+  const chunk = Buffer.alloc(8 + payload);
+  chunk.write("JUNK", 0, "ascii");
+  chunk.writeUInt32LE(payload, 4);
+  const file = Buffer.concat([webp, chunk]);
+  file.writeUInt32LE(file.length - 8, 4);
+  return file;
+}
+
+/** The bytes the service stored for an attachment, read back with the page's token. */
+async function storedPhoto(id: string): Promise<Buffer> {
+  const token = new URL(service.page).searchParams.get("token");
+  const response = await fetch(`${service.url}/api/attachments/${id}/content`, { headers: { Authorization: `Bearer ${token}` } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("image/webp");
+  return Buffer.from(await response.arrayBuffer());
+}
+
+interface ConvertedPhoto {
+  id: string;
+  name: string;
+  size: number;
+  original_name: string;
+  original_size: number;
+  action: string;
+}
+
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ scenes: true }));
 });
@@ -55,6 +90,68 @@ test("an upload starts on add, a refused one can be removed, and a good one goes
   await box(page).press("Enter");
   await expect(page.getByRole("list", { name: "Attachments" })).toBeHidden();
   await settled(service, id);
+});
+
+test("a WebP is decoded and written again, and an oversized WebP is shrunk, through the real convert route", async ({ page }) => {
+  const id = await started(page, "[scene:usage] hello");
+  await settled(service, id);
+  const input = page.getByLabel("Attach files").first();
+  const strip = page.getByRole("list", { name: "Attachments" });
+  const convert = () =>
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${id}/attachments/convert`,
+    );
+
+  // A small WebP goes to convert even under the limit, so the service writes it again from pixels.
+  let converted = convert();
+  await input.setInputFiles({ name: "picked.webp", mimeType: "image/webp", buffer: WEBP });
+  let response = await converted;
+  expect(response.status()).toBe(200);
+  const rewritten = (await response.json()) as ConvertedPhoto;
+  expect(rewritten).toMatchObject({ name: "picked.webp", original_name: "picked.webp", original_size: WEBP.length, action: "none" });
+  expect(typeof rewritten.size).toBe("number");
+  await expect(strip).toContainText("Ready · ");
+  const stored = await storedPhoto(rewritten.id);
+  expect(stored.length).toBe(rewritten.size);
+  expect(stored.subarray(0, 4).toString("ascii")).toBe("RIFF");
+  expect(stored.subarray(8, 12).toString("ascii")).toBe("WEBP");
+
+  // A WebP over 10 MiB is shrunk until it fits, and the stored answer is the smaller WebP.
+  const oversized = overLimitWebP(WEBP);
+  converted = convert();
+  await input.setInputFiles({ name: "huge.webp", mimeType: "image/webp", buffer: oversized });
+  response = await converted;
+  expect(response.status()).toBe(200);
+  const shrunk = (await response.json()) as ConvertedPhoto;
+  expect(shrunk).toMatchObject({ name: "huge.webp", original_name: "huge.webp", original_size: oversized.length, action: "shrunk" });
+  expect(shrunk.size).toBeLessThan(shrunk.original_size);
+  expect(shrunk.size).toBeLessThanOrEqual(10 * 1024 * 1024);
+  await expect(strip.getByText(/^Shrunk from /)).toBeVisible();
+  const storedShrunk = await storedPhoto(shrunk.id);
+  expect(storedShrunk.length).toBe(shrunk.size);
+  expect(storedShrunk.subarray(0, 4).toString("ascii")).toBe("RIFF");
+  expect(storedShrunk.subarray(8, 12).toString("ascii")).toBe("WEBP");
+});
+
+test("a damaged WebP is refused through the real convert route with the damaged-photo sentence", async ({ page }) => {
+  const id = await started(page, "[scene:usage] hello");
+  await settled(service, id);
+  const converted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${id}/attachments/convert`,
+  );
+  await page.getByLabel("Attach files").first().setInputFiles({
+    name: "broken.webp",
+    mimeType: "image/webp",
+    buffer: WEBP.subarray(0, WEBP.length / 2),
+  });
+  const response = await converted;
+  expect(response.status()).toBe(422);
+  expect(await response.json()).toMatchObject({ code: "unreadable_image" });
+  const refusal = "Couldn’t convert this photo. It may be damaged.";
+  await expect(page.getByRole("alert").filter({ hasText: refusal })).toBeVisible();
+  expect(await service.api<unknown[]>("GET", `/api/threads/${id}/attachments`)).toEqual([]);
 });
 
 test("a queued message goes back to the composer, is removed, or waits held after a stop", async ({ page }) => {
