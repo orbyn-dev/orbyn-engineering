@@ -60,6 +60,7 @@ async fn measure(
             allowed,
             settle: Duration::ZERO,
             metrics: true,
+            probe: None,
         };
         let report = match tokio::time::timeout(allowed, page.host.page(request)).await {
             Ok(Ok(report)) => report,

@@ -2,6 +2,7 @@
 //! This group holds the router, the task lifecycle, the verifier, the bus and the tools; the protocol's objects are in
 //! `orbyn-contracts` and their tables in `store`.
 
+mod accessibility;
 mod autopilot;
 mod background;
 mod background_daily;
