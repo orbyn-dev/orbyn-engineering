@@ -18,19 +18,20 @@ export type SnapShotSound = "soft-pop" | "camera-shutter";
 export type LayoutChoice = "console" | "ledger" | "reading";
 export const LAYOUT_CHOICES: readonly LayoutChoice[] = ["console", "ledger", "reading"];
 /** The panel's own surfaces. A file opened from the left bar is a tab too (`FileTabId`). */
-export type BuiltinTab = "diff" | "activity" | "browser" | "side" | "linked" | "tools" | "review" | "devices" | "library";
+export type BuiltinTab = "diff" | "activity" | "browser" | "side" | "crew" | "linked" | "tools" | "review" | "devices" | "library";
 /** A file tab's id: `file:` and an encoded target (see `features/panels/files/fileTab.ts`). */
 export type FileTabId = `file:${string}`;
 export type RightTab = BuiltinTab | FileTabId;
 /** The panel's surfaces in their default order, the launcher's order. Terminal is the header button and the drawer, never a tab. */
-export const RIGHT_TAB_IDS: readonly BuiltinTab[] = ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices", "library"];
+export const RIGHT_TAB_IDS: readonly BuiltinTab[] = ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library"];
 
 export const isFileTab = (id: unknown): id is FileTabId => typeof id === "string" && id.length > 5 && id.startsWith("file:");
 export const isPanelTab = (id: unknown): id is RightTab => isFileTab(id) || RIGHT_TAB_IDS.includes(id as BuiltinTab);
 
 /**
  * A saved order or closed set may be stale: unknown and repeated ids go (a Files tab saved before the left-bar
- * explorer goes with them), and missing surfaces return at the end, closed. A file tab in the order is open:
+ * explorer goes with them), and missing surfaces return at the end, closed, except Crew, which a row saved before
+ * it existed gets after Side chat where the designs put it. A file tab in the order is open:
  * only a surface of the panel's own is ever "closed", a closed file tab is simply gone.
  */
 export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[]; closed: BuiltinTab[] } {
@@ -40,7 +41,11 @@ export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[];
   const shut = valid(closed).filter((id): id is BuiltinTab => !isFileTab(id));
   // Every tab starts closed, so a thread's side panel starts with none; a saved row from before a tab existed has not seen it, so it starts closed too.
   for (const id of RIGHT_TAB_IDS) if (!saved.includes(id) && !shut.includes(id)) shut.push(id);
-  return { order: [...saved, ...RIGHT_TAB_IDS.filter((id) => !saved.includes(id))], closed: shut };
+  // A saved row from before Crew existed keeps it after Side chat, where the designs put it; the rest join at the end.
+  const merged = [...saved];
+  if (!merged.includes("crew") && merged.includes("side")) merged.splice(merged.indexOf("side") + 1, 0, "crew");
+  for (const id of RIGHT_TAB_IDS) if (!merged.includes(id)) merged.push(id);
+  return { order: merged, closed: shut };
 }
 export type LeftBarView = "threads" | "files";
 /** The order with `tab` in it: a file tab not yet open joins the end. */

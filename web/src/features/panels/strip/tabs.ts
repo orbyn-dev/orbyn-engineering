@@ -1,4 +1,4 @@
-import { Activity, CircleDot, FileDiff, File as FileIcon, GitBranch, Globe, MessageSquareText, MessagesSquare, Library, Network, Plug, Smartphone } from "lucide-react";
+import { Activity, CircleDot, FileDiff, File as FileIcon, GitBranch, Globe, MessageSquareText, MessagesSquare, Library, Network, Plug, Smartphone, Workflow } from "lucide-react";
 import { defaultOrder, fileName, issueTabLabel, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
 
 /** The panel's six surfaces, in the launcher's order. `label` is the tab's name and what it reads. A file tab is named by its file. */
@@ -7,6 +7,8 @@ export const RIGHT_TABS: { id: BuiltinTab; label: string; icon: typeof FileDiff 
   { id: "browser", label: "Browser", icon: Globe },
   { id: "activity", label: "Activity", icon: Activity },
   { id: "side", label: "Side chat", icon: MessagesSquare },
+  // Drawn only while Crew Preview is on (docs/crew.md); the strip, the "+" and the row leave it out otherwise.
+  { id: "crew", label: "Crew", icon: Workflow },
   { id: "tools", label: "Tools", icon: Plug },
   { id: "linked", label: "Linked threads", icon: Network },
   { id: "review", label: "Review and comments", icon: MessageSquareText },
