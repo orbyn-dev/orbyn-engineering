@@ -53,8 +53,8 @@ describe("the escape constants on the real thresholds read", () => {
   it("sends no write to draw: only the read ran", async () => {
     render(<LiveEscapeSettings />);
     await screen.findByText("Crew › Escapes");
+    await waitFor(() => expect(calls.filter(({ url }) => url === "/api/crew/escapes/thresholds")).toHaveLength(1));
     expect(posts(calls)).toHaveLength(0);
-    expect(calls.filter(({ url }) => url === "/api/crew/escapes/thresholds")).toHaveLength(1);
   });
 
   it("fails closed on an unreadable document: no constants, and a retry reads again", async () => {

@@ -1,7 +1,7 @@
 /**
- * PROVISIONAL: the pieces the Devices frames need that `docs/devices.md` does not define (tool install, version
- * check, an agent-access toggle and restarting a device). There is NO production implementation: the default
- * client below answers `null` and calls nothing, so the UI draws the frame's Planned or unavailable state. The
+ * PROVISIONAL: the pieces the Devices frames need that this web client has no production method for (tool install,
+ * version check, an agent-access toggle and restarting a device). There is NO production web implementation: the
+ * default client below answers `null` and calls nothing, so the UI draws the frame's Planned or unavailable state. The
  * dev-only mock (`web/mock/devices.ts`) installs a typed client for tests and `#/preview/devices`.
  */
 
@@ -10,8 +10,9 @@ import type { Device, Platform } from "./contract";
 import { pointerDevice, typeDevice, type DevicePoint, type DevicePointerInput } from "./liveInput";
 import { streamDeviceFrames, type LiveStreamOptions } from "./liveStream";
 
-/** A row's state in the setup hub. `not_checked` is an installed version whose update was not checked. */
-export type ToolState = "ready" | "missing" | "update" | "not_checked" | "checking" | "failed";
+/** A row's state in the setup hub. `not_checked` is an installed version whose update was not checked; `installing` is the
+ * agent-device row between the click and the service's one answer, not a service state. */
+export type ToolState = "ready" | "missing" | "update" | "not_checked" | "checking" | "installing" | "failed";
 
 /** The vendor's own instructions. Text is untrusted as everywhere: it is drawn capped, never as markup. */
 export interface ToolStep {
@@ -143,10 +144,10 @@ export function usePlannedSupport(): boolean | null {
 export const restartLabel = (state: Device["state"]): string => (state === "crashed" ? "Start it again" : "Restart device");
 
 /* ------------------------------------------------------------------------------------------------------------------ */
-/* H26 device tools and H27 agent permission.                                                                          */
-/* No service route defines any of this yet: production answers `null` and sends nothing, and every screen draws its    */
-/* Planned state. The dev-only mock fills these in for tests and `#/preview/devices`. This block is appended so another  */
-/* run's live-screen members can merge beside it without touching these types or methods.                              */
+/* H26 device tools and H27 agent permission. The H27 state read route exists, but this client is not wired to it;    */
+/* the writes have no route: production answers `null` and sends nothing, and every screen draws its Planned state.   */
+/* The dev-only mock fills these in for tests and `#/preview/devices`. This block is appended so another run's        */
+/* live-screen members can merge beside it without touching these types or methods.                                   */
 /* ------------------------------------------------------------------------------------------------------------------ */
 
 export type AppearanceMode = "light" | "dark";
@@ -264,7 +265,10 @@ export interface DeviceToolsPlannedApi {
   sendDevicePush(id: string, payload: string): Promise<PushOutcome | null>;
 }
 
-/** The H27 methods. `null` is Planned: the agent-device CLI and its permission flow are not integrated. */
+/**
+ * The H27 methods. `null` is Planned: the service answers the read route, but this client is not wired to it, and the
+ * request, answer and revoke routes are not built.
+ */
 export interface AgentDevicePlannedApi {
   agentAccess(signal?: AbortSignal): Promise<AgentAccessState | null>;
   /** A person's choice only. The UI never calls this to turn access on by itself. */

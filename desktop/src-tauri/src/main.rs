@@ -12,6 +12,7 @@ mod image_picker;
 mod links;
 mod menu;
 mod person_key;
+mod power;
 mod presence;
 mod restart_policy;
 mod shell_state;
@@ -576,6 +577,9 @@ fn main() {
                     open_link(&handle, url.to_string());
                 }
             }
+            // The shell reports lock, battery and low-power state so the service can
+            // pause background refreshes; it starts before the service it tells.
+            power::start(&handle);
             // Core schedules the app update check (startup, every six hours) and asks the
             // shell for it, so the setting and ORBYN_OFFLINE are honoured in one place.
             std::thread::spawn(move || launch_core(&handle));

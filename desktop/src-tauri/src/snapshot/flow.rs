@@ -22,7 +22,9 @@ pub enum Failure {
     Permission,
     NoWindow,
     CaptureError,
-    Excluded { app_name: String },
+    Excluded {
+        app_name: String,
+    },
 }
 
 pub struct Captured {

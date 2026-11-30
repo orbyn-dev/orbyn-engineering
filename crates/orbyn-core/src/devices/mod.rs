@@ -7,6 +7,7 @@
 //! message: errors are fixed copy, and logs carry only the action, device id,
 //! exit status and duration.
 
+mod agent_access;
 mod agent_device;
 mod parse;
 #[cfg(test)]

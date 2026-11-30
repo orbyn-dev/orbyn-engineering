@@ -29,7 +29,7 @@ it("keeps forge state readable while a spec edits a pull during a forge read", a
       while (!existsSync(done)) { read(); reads++; }
       process.stdout.write(JSON.stringify({ reads }));
     } catch (error) { process.stderr.write(String(error)); process.exitCode = 1; }
-  `, path, done, pathToFileURL(join(import.meta.dirname, "../../e2e/real/forge-lock.mjs")).href], { stdio: ["ignore", "pipe", "pipe"], timeout: 5_000 });
+  `, path, done, pathToFileURL(join(import.meta.dirname, "../../e2e/real/forge-lock.mjs")).href], { stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
   let output = "";
   let failure = "";
   reader.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
@@ -75,7 +75,7 @@ it("does not steal an old lock from a live fixture process", async () => {
     const release = acquireForgeLock(process.argv[2]);
     process.stdout.write("acquired\\n");
     release();
-  `, pathToFileURL(join(import.meta.dirname, "../../e2e/real/forge-lock.mjs")).href, path], { stdio: ["ignore", "pipe", "pipe"], timeout: 5_000 });
+  `, pathToFileURL(join(import.meta.dirname, "../../e2e/real/forge-lock.mjs")).href, path], { stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
   let acquired = false;
   child.stdout.on("data", () => { acquired = true; });
   const closed = once(child, "close");

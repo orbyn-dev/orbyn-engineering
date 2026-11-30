@@ -18,3 +18,22 @@
     grid-column: 1 / -1;
   }
 }
+
+/* The escape table, drawn on the log and Possible pages, when the shared 460 px rule stacks it (.cx-t14pg .cx-aptb>div.cx-h
+   is hidden there, in shared/design.css, as it is for every table): each stacked cell keeps the label its column header
+   carried. Its columns are its own words, not the backtest report's: Gap and Counts against are the two cells that need a
+   word. A cell that says itself in the stacked layout keeps none, as the backtest table's lane cell does: the time, the
+   escape's own name and the state chip need no label. */
+.cx-t14pg .cx-aptb .cx-esc-narrow {
+  display: none;
+}
+
+@container (max-width: 460px) {
+  .cx-t14pg .cx-esc-table .cx-esc-wide {
+    display: none;
+  }
+
+  .cx-t14pg .cx-esc-table .cx-esc-narrow {
+    display: block;
+  }
+}

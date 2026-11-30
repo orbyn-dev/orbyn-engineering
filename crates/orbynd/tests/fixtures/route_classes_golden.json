@@ -103,6 +103,7 @@
     ["GET","/api/crew/tasks/{id}/samples","local"],
     ["GET","/api/crew/trust","local"],
     ["GET","/api/devices","local"],
+    ["GET","/api/devices/agent-access","local"],
     ["GET","/api/devices/tools","local"],
     ["GET","/api/devices/{id}","local"],
     ["GET","/api/diagnostics","local"],

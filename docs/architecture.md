@@ -2854,6 +2854,15 @@ memory changed ([Instant reads](#instant-reads)). `ShellBridge` owns this Core c
 most, for the first window; `GET /api/shell` counts attached windows. Lines belonging
 to app updates continue to `UpdateCenter`.
 
+**Background refresh.** With a desktop shell attached, the activity profile paces provider
+health and a fetch of only trusted projects' `origin`: saver 3x, balanced 1x, performance
+0.5x, at least a minute on the stored interval, and a stored 0 turns that job off. On
+macOS the shell polls lock, battery and low-power state every 30 s and tells the service;
+every profile pauses while the screen is locked, Saver also pauses on battery power or
+Low Power Mode; Windows does not report power state yet, so nothing pauses there; an
+unknown reading never pauses. Fetches run one at a time with `-c protocol.ext.allow=never -c
+core.fsmonitor=false -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules --quiet origin`; failures log only the exit code.
+
 **Page checks.** Crew's page checks reach the shell only for a status and an image
 (`docs/crew.md`, "Page checks with a desktop browser"). The service sends `page_check`
 over that same stdin/stdout channel. A check that asks for the status only opens nothing:
@@ -3931,7 +3940,9 @@ Windows sidecars or in the macOS bundle's Resources folder, just as the shell do
 Explicit `serve` flags override those bundled paths. A bare name counts only if the
 folder exists, and nothing is started otherwise. The token is never printed. `orbyn app`
 goes through the `orbyn://` link, so it starts the desktop app by the system's own route and
-adds no way in. `ORBYN_OPENER` names another program, or `-` to print what would open.
+adds no way in. With no folder, it uses the current folder only when it is inside a Git
+repository and a service is running, and otherwise opens the bare link. `ORBYN_OPENER` names
+another program, or `-` to print what would open.
 
 `orbyn browser setup` needs no service: on macOS and Windows it reports that
 nothing needs setting up, without creating a data directory or changing the host.

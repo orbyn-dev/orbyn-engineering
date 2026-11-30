@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SAMPLE_PROJECTS, createCrewDashboardMock, sampleHistory } from "../../../../mock/crewDashboard";
@@ -198,9 +198,17 @@ describe("choosing the project and the period", () => {
     await screen.findByText("71%");
     await user.click(screen.getByRole("button", { name: "Project: orbyn-engineering" }));
     const menu = screen.getByRole("menu", { name: "Project" });
-    expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["orbyn-engineering", "orbyn-planner", "orbyn-engine", "orbyn-docs", "All projects"]);
-    expect(within(menu).getByRole("menuitemradio", { name: "orbyn-engineering" })).toHaveAttribute("aria-checked", "true");
-    await user.click(within(menu).getByRole("menuitemradio", { name: "orbyn-docs" }));
+    await waitFor(() =>
+      expect(within(menu).getAllByRole("menuitemradio").map((item) => item.getAttribute("aria-label") ?? item.textContent)).toEqual([
+        "orbyn-engineering, 38 merges",
+        "orbyn-planner, 5 merges",
+        "orbyn-engine, 0 merges",
+        "orbyn-docs, 14 merges",
+        "All projects",
+      ]),
+    );
+    expect(within(menu).getByRole("menuitemradio", { name: "orbyn-engineering, 38 merges" })).toHaveAttribute("aria-checked", "true");
+    await user.click(within(menu).getByRole("menuitemradio", { name: "orbyn-docs, 14 merges" }));
     expect(screen.queryByRole("menu")).toBeNull();
     await screen.findByText("86%");
     expect(client.reads).toContain("history:orbyn-docs:60");
@@ -220,7 +228,7 @@ describe("choosing the project and the period", () => {
     await screen.findByText("71%");
     await user.click(screen.getByRole("radio", { name: "90 days" }));
     await user.click(screen.getByRole("button", { name: /Project:/ }));
-    await user.click(screen.getByRole("menuitemradio", { name: "orbyn-docs" }));
+    await user.click(screen.getByRole("menuitemradio", { name: /^orbyn-docs/ }));
     view.unmount();
     const client = createCrewDashboardMock();
     render(<Dashboard projects={SAMPLE_PROJECTS} client={client} />);
@@ -245,6 +253,120 @@ describe("choosing the project and the period", () => {
     await user.click(screen.getByRole("radio", { name: "30 days" }));
     expect((await screen.findAllByText(/last 30 days/)).length).toBeGreaterThan(0);
     vi.restoreAllMocks();
+  });
+});
+
+describe("the project menu's counts", () => {
+  const menu = () => screen.getByRole("menu", { name: "Project" });
+  const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: /Project:/ }));
+    return menu();
+  };
+
+  it("reads once when the menu opens, draws each count right of its name, and reuses it on a second open", async () => {
+    const user = userEvent.setup();
+    const client = createCrewDashboardMock();
+    show({}, client);
+    await screen.findByText("71%");
+    expect(client.reads).not.toContain("projects:60");
+
+    await openMenu(user);
+    await waitFor(() => expect(client.reads).toContain("projects:60"));
+    const row = await within(menu()).findByRole("menuitemradio", { name: "orbyn-engineering, 38 merges" });
+    const count = row.querySelector(".cx-t10nc");
+    expect(count).toHaveTextContent("38 merges");
+    expect(row.lastElementChild).toBe(count);
+    expect(within(menu()).getByRole("menuitemradio", { name: "orbyn-engine, 0 merges" })).toHaveTextContent("orbyn-engine0 merges");
+    expect(within(menu()).getByRole("menuitemradio", { name: "All projects" }).querySelector(".cx-t10nc")).toBeNull();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    await openMenu(user);
+    expect(await within(menu()).findByRole("menuitemradio", { name: "orbyn-engineering, 38 merges" })).toBeInTheDocument();
+    expect(client.reads.filter((read) => read === "projects:60")).toHaveLength(1);
+  });
+
+  it("draws 0 merges and a singular merge, and no count for a project the answer leaves out", async () => {
+    const user = userEvent.setup();
+    const client: DashboardClient = {
+      ...createCrewDashboardMock(),
+      projectCounts: async (days) => ({
+        days,
+        as_of: 1_762_500_000,
+        projects: [
+          { project: "orbyn-engineering", merges: 1 },
+          { project: "orbyn-engine", merges: 0 },
+        ],
+        truncated: false,
+      }),
+    };
+    show({}, client);
+    await screen.findByText("71%");
+    await openMenu(user);
+    expect(await within(menu()).findByRole("menuitemradio", { name: "orbyn-engineering, 1 merge" })).toBeInTheDocument();
+    expect(within(menu()).getByRole("menuitemradio", { name: "orbyn-engine, 0 merges" })).toBeInTheDocument();
+    const missing = within(menu()).getByRole("menuitemradio", { name: "orbyn-planner" });
+    expect(missing.querySelector(".cx-t10nc")).toBeNull();
+  });
+
+  it.each([404, 500])("draws no count and no error when the counts read fails with %i, and does not ask again", async (status) => {
+    const user = userEvent.setup();
+    let calls = 0;
+    const client: DashboardClient = {
+      ...createCrewDashboardMock(),
+      projectCounts: async () => {
+        calls += 1;
+        throw new ApiFailure(status === 404 ? "not_found" : "history_unreadable", status === 404 ? "Not found" : "Unreadable", status);
+      },
+    };
+    show({}, client);
+    await screen.findByText("71%");
+    await openMenu(user);
+    await waitFor(() => expect(calls).toBe(1));
+    expect(within(menu()).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["orbyn-engineering", "orbyn-planner", "orbyn-engine", "orbyn-docs", "All projects"]);
+    expect(within(menu()).queryByText(/merge/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.keyboard("{Escape}");
+    await openMenu(user);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toBe(1);
+  });
+
+  it("says the counts are partial under the list, and draws no count for a row it leaves out", async () => {
+    const user = userEvent.setup();
+    const client: DashboardClient = {
+      ...createCrewDashboardMock(),
+      projectCounts: async (days) => ({ days, as_of: 1_762_500_000, projects: [{ project: "orbyn-docs", merges: 1 }], truncated: true }),
+    };
+    show({}, client);
+    await screen.findByText("71%");
+    await openMenu(user);
+    expect(await within(menu()).findByText("Counts are shown for some projects only.")).toHaveClass("cx-t10nt");
+    expect(menu().lastElementChild).toHaveClass("cx-t10nt");
+    expect(within(menu()).getByRole("menuitemradio", { name: "orbyn-docs, 1 merge" })).toBeInTheDocument();
+    expect(within(menu()).getByRole("menuitemradio", { name: "orbyn-engineering" }).querySelector(".cx-t10nc")).toBeNull();
+  });
+
+  it("reads again for the period chosen and draws that window's counts", async () => {
+    const user = userEvent.setup();
+    const asked: number[] = [];
+    const client: DashboardClient = {
+      ...createCrewDashboardMock(),
+      projectCounts: async (days) => {
+        asked.push(days);
+        return { days, as_of: 1_762_500_000, projects: [{ project: "orbyn-engineering", merges: days }], truncated: false };
+      },
+    };
+    show({}, client);
+    await screen.findByText("71%");
+    await openMenu(user);
+    expect(await within(menu()).findByRole("menuitemradio", { name: "orbyn-engineering, 60 merges" })).toBeInTheDocument();
+    // A click on the period's radio leaves the menu open here, so the counts change while it is open.
+    fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+    expect(await within(menu()).findByRole("menuitemradio", { name: "orbyn-engineering, 30 merges" })).toBeInTheDocument();
+    expect(within(menu()).queryByRole("menuitemradio", { name: "orbyn-engineering, 60 merges" })).toBeNull();
+    expect(asked).toEqual([60, 30]);
   });
 });
 
@@ -292,7 +414,7 @@ describe("waiting and failing", () => {
     };
     show({}, client);
     await user.click(screen.getByRole("button", { name: /Project:/ }));
-    await user.click(screen.getByRole("menuitemradio", { name: "orbyn-docs" }));
+    await user.click(screen.getByRole("menuitemradio", { name: /^orbyn-docs/ }));
     await screen.findByText("86%");
     await act(async () => { release(sampleHistory("orbyn-engineering", 60)); await Promise.resolve(); });
     expect(screen.getByText("86%")).toBeInTheDocument();

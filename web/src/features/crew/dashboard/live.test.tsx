@@ -23,7 +23,13 @@ const trust = (over: Partial<AutopilotTrust> = {}): AutopilotTrust => ({
 const areas: AutopilotAreas = { project: "p-app", ceiling: "full", as_of: 1_762_500_000, enforced: true, total: 0, rows: [] };
 
 type Answer = { status: number; body?: unknown } | "never";
-let answers: { preview: Answer; trust: Answer; trustBy: Record<string, Answer>; dashboard?: Answer };
+let answers: {
+  preview: Answer;
+  trust: Answer;
+  trustBy: Record<string, Answer>;
+  dashboard?: Answer | ((days: number) => Answer);
+  projects?: Answer | ((days: number) => Answer);
+};
 const sent = () => vi.mocked(fetch).mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${String(url)}`);
 const tile = (label: string) => document.querySelector<HTMLElement>(`[data-tile="${label}"]`)!;
 
@@ -37,10 +43,13 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (input: string) => {
       const url = String(input);
-      const project = new URL(url, "http://x").searchParams.get("project") ?? "";
+      const query = new URL(url, "http://x").searchParams;
+      const project = query.get("project") ?? "";
+      const days = Number(query.get("days") ?? 60);
       const answer: Answer = url.startsWith("/api/projects") ? { status: 200, body: [app, planner, notes] }
         : url.includes("/api/crew/preview") ? answers.preview
-        : url.includes("/api/crew/dashboard") ? (answers.dashboard ?? { status: 404 })
+        : url.includes("/api/crew/dashboard/projects") ? (typeof answers.projects === "function" ? answers.projects(days) : answers.projects ?? { status: 404 })
+        : url.includes("/api/crew/dashboard") ? (typeof answers.dashboard === "function" ? answers.dashboard(days) : answers.dashboard ?? { status: 404 })
         : url.includes("/api/crew/trust") ? (answers.trustBy[project] ?? answers.trust)
         : url.includes("/api/crew/autopilot/areas/history") ? { status: 200, body: { project, area: "", events: [], truncated: false } }
         : url.includes("/api/crew/autopilot/areas") ? { status: 200, body: areas }
@@ -55,11 +64,64 @@ beforeEach(() => {
 describe("the production client", () => {
   it("asks for the history read with the period and the person's offset, and falls back to the trust record on a 404", async () => {
     expect(dashboardClient().history).not.toBeNull();
+    expect(dashboardClient().projectCounts).not.toBeNull();
     render(<LiveDashboard />);
     await screen.findByText("5%");
     const asked = sent().filter((call) => call.includes("/api/crew/dashboard"));
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatch(/^GET \/api\/crew\/dashboard\?project=p-app&days=60&utc_offset_minutes=-?\d+$/);
+  });
+});
+
+describe("the project menu's counts", () => {
+  const servedHistory = (days: number) => ({
+    project: "p-app", days, as_of: 1_762_500_000, min_rate_sample: 10, min_median_sample: 5,
+    merges: 38, unaided: 30, reverted: 2, reverted_auto: 1, reverted_by_person: 1,
+    cycle: null, weeks: [], engines: [], areas: [], reverts: [], recent: [], truncated: false,
+  });
+
+  it("asks for the counts only when the menu opens, with the page's period, and draws them", async () => {
+    const user = userEvent.setup();
+    answers.projects = { status: 200, body: { days: 60, as_of: 1_762_500_000, projects: [{ project: "p-app", merges: 38 }, { project: "p-planner", merges: 0 }], truncated: false } };
+    render(<LiveDashboard />);
+    await screen.findByText("5%");
+    expect(sent().filter((call) => call.includes("/api/crew/dashboard/projects"))).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: /Project:/ }));
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/dashboard/projects?days=60"));
+    const menu = screen.getByRole("menu", { name: "Project" });
+    expect(await within(menu).findByRole("menuitemradio", { name: "orbyn-engineering, 38 merges" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitemradio", { name: "orbyn-planner, 0 merges" })).toBeInTheDocument();
+  });
+
+  it.each([404, 500])("draws no count and no error when the counts read answers %i", async (status) => {
+    const user = userEvent.setup();
+    answers.projects = { status };
+    render(<LiveDashboard />);
+    await screen.findByText("5%");
+    await user.click(screen.getByRole("button", { name: /Project:/ }));
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/dashboard/projects?days=60"));
+    const menu = screen.getByRole("menu", { name: "Project" });
+    // Real wait: the failed read settles after the request is recorded, and nothing may appear later.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["orbyn-engineering", "orbyn-planner", "All projects"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reads the counts again for the period picked, and asks once for each period", async () => {
+    const user = userEvent.setup();
+    answers.dashboard = (days) => ({ status: 200, body: servedHistory(days) });
+    answers.projects = (days) => ({ status: 200, body: { days, as_of: 1_762_500_000, projects: [{ project: "p-app", merges: days === 30 ? 20 : 38 }], truncated: false } });
+    render(<LiveDashboard />);
+    await waitFor(() => expect(tile("Autonomy")).toHaveTextContent("79%"));
+    await user.click(screen.getByRole("button", { name: /Project:/ }));
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/dashboard/projects?days=60"));
+    expect(await within(screen.getByRole("menu")).findByRole("menuitemradio", { name: "orbyn-engineering, 38 merges" })).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "30 days" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: /Project:/ }));
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/dashboard/projects?days=30"));
+    expect(await within(screen.getByRole("menu")).findByRole("menuitemradio", { name: "orbyn-engineering, 20 merges" })).toBeInTheDocument();
+    expect(sent().filter((call) => call === "GET /api/crew/dashboard/projects?days=60")).toHaveLength(1);
   });
 });
 

@@ -4,6 +4,12 @@
  * holds every other field to the generated types in web/src/generated/Device*.ts.
  */
 
+import type { DeviceToolInstallResult } from "../../generated/DeviceToolInstallResult";
+import type { DeviceToolList } from "../../generated/DeviceToolList";
+export type { DeviceToolInstallResult } from "../../generated/DeviceToolInstallResult";
+export type { DeviceToolList } from "../../generated/DeviceToolList";
+export type { DeviceToolRow } from "../../generated/DeviceToolRow";
+
 export type Platform = "android" | "ios";
 /**
  * The service answers `booted` or `shutdown` only; `booting` is never sent and is not mapped. `frozen` and `crashed`
@@ -90,4 +96,8 @@ export interface DevicesApi {
   detail(id: string, signal?: AbortSignal): Promise<DeviceDetail>;
   /** A write. Person-class (`PERSON_ROUTES`): a key-less client is answered 403 `person_required`, a shell-less service 403 `desktop_required`. */
   act(id: string, action: DeviceAction): Promise<ActionResult>;
+  /** `GET /api/devices/tools`: the platform tools and the optional agent-device row. A local read. */
+  tools(signal?: AbortSignal): Promise<DeviceToolList>;
+  /** `POST /api/devices/tools/agent-device/install`, the one install Orbyn runs. Person-class, empty body, one answer, no progress. */
+  installAgentDevice(): Promise<DeviceToolInstallResult>;
 }
