@@ -428,7 +428,11 @@ impl CodexDriver {
         }
         let agent = crate::agents::agent_access::env(&spec);
         let mut env = with_identity(&base, &identity);
-        env.extend(agent.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+        env.extend(
+            agent
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         // A worker's process never starts unrestricted: the spawn path fails if it cannot
         // put the profile in front of it.
         let process =

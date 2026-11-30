@@ -436,7 +436,11 @@ impl EngineDriver for AcpDriver {
         });
         let agent = crate::agents::agent_access::env(&spec);
         let mut env = with_identity(self.env, &identity);
-        env.extend(agent.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+        env.extend(
+            agent
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         let process =
             spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())
                 .map_err(|error| {

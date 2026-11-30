@@ -18,11 +18,11 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
-pub use agent_requests::LONG_POLL;
 pub use agent_device::{
     AGENT_DEVICE_NEEDS_NODE_MESSAGE, INSTALL_BUSY_MESSAGE, INSTALL_FAILED_MESSAGE, INTEGRITY,
     InstallOutcome, PACKAGE, TARBALL_URL, VERSION,
 };
+pub use agent_requests::LONG_POLL;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;

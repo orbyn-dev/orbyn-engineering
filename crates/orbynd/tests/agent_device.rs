@@ -99,9 +99,10 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
     let token_path = path.to_string_lossy().into_owned();
     let mut launched = Value::Null;
     for _ in 0..1500 {
-        if let Some(found) = launches(&launch_file).into_iter().find(|entry| {
-            entry["agent_token_file"].as_str() == Some(token_path.as_str())
-        }) {
+        if let Some(found) = launches(&launch_file)
+            .into_iter()
+            .find(|entry| entry["agent_token_file"].as_str() == Some(token_path.as_str()))
+        {
             launched = found;
             break;
         }
@@ -112,10 +113,7 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
         "the engine launch never named the token file"
     );
     assert_eq!(launched["thread_id"], json!(&_thread));
-    assert_eq!(
-        launched["service_url"],
-        json!(service.url.clone())
-    );
+    assert_eq!(launched["service_url"], json!(service.url.clone()));
     assert!(
         !launched.to_string().contains(&token),
         "the token reached the launch record: {launched}"
@@ -139,7 +137,10 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
         .unwrap();
     let status = accepted.status().as_u16();
     let reply: Value = accepted.json().await.unwrap();
-    assert_eq!((status, reply["code"].as_str()), (403, Some("agent_access_off")));
+    assert_eq!(
+        (status, reply["code"].as_str()),
+        (403, Some("agent_access_off"))
+    );
 
     // The same route takes neither the service token nor the shell's person key.
     for request in [
@@ -164,7 +165,11 @@ async fn the_shim_routes_take_only_the_agent_header_and_other_routes_refuse_it()
     .unwrap();
     for row in routes["protected"].as_array().unwrap() {
         let method = row[0].as_str().unwrap();
-        let route = row[1].as_str().unwrap().replace(['{', '}'], "").replace("pid", "1");
+        let route = row[1]
+            .as_str()
+            .unwrap()
+            .replace(['{', '}'], "")
+            .replace("pid", "1");
         let response = service
             .client
             .request(method.parse().unwrap(), format!("{}{route}", service.url))
@@ -225,10 +230,7 @@ async fn a_person_session_cookie_is_not_an_agent_token() {
         .to_owned();
     let response = service
         .client
-        .post(format!(
-            "{}/api/devices/agent-access/requests",
-            service.url
-        ))
+        .post(format!("{}/api/devices/agent-access/requests", service.url))
         .header("Cookie", cookie)
         .json(&json!({ "device": "android:Pixel_8", "agent": "claude" }))
         .send()
@@ -262,7 +264,10 @@ async fn the_switch_still_refuses_to_turn_on() {
         .unwrap();
     let status = refused.status().as_u16();
     let reply: Value = refused.json().await.unwrap();
-    assert_eq!((status, reply["code"].as_str()), (400, Some("invalid_input")));
+    assert_eq!(
+        (status, reply["code"].as_str()),
+        (400, Some("invalid_input"))
+    );
     assert!(
         reply["message"]
             .as_str()

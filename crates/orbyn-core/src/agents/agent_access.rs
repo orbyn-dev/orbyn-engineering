@@ -60,4 +60,3 @@ pub fn env(spec: &RunSpec) -> Vec<(String, String)> {
         (THREAD_ID_ENV.to_owned(), spec.thread_id.clone()),
     ]
 }
-
