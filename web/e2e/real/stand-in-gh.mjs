@@ -475,6 +475,22 @@ switch (route) {
   case "pr revert":
   case "pr update-branch":
     break;
+  // The failed jobs' log of one run, as `gh run view --log-failed` prints it: the spec seeds
+  // `runLogs` by run id through the service's `ghEdit(0, …)` helper, then reads it through ci_logs.
+  case "run view": {
+    if (!args.includes("--log-failed")) fail(`stand-in gh has no answer for: ${args.join(" ")}`);
+    const log = state.runLogs?.[args[2]];
+    if (typeof log !== "string") fail(`stand-in gh has no log for run ${args[2]}`);
+    process.stdout.write(log);
+    break;
+  }
+  // A re-run of only the failed jobs: the tool always sends `--failed`, and the fixture records
+  // which run it was asked about so the state shows the write happened.
+  case "run rerun":
+    if (!args.includes("--failed")) fail(`stand-in gh has no answer for: ${args.join(" ")}`);
+    state.reruns = [...(state.reruns ?? []), { run: Number(args[2]) }];
+    save();
+    break;
   default:
     fail(`stand-in gh has no answer for: ${args.join(" ")}`);
 }
