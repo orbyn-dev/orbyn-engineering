@@ -194,6 +194,34 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
     }));
 }
 
+/** The sentence of the design when the service's question item carries no line of its own. */
+export const QUESTION_WAITING = "The worker is waiting for your answer.";
+
+/**
+ * A task whose worker asked the person a question (`task_needs_person`). The row shows the service's own redacted question line and
+ * opens the lead thread it was asked in, when the task has one. Nothing in the app answers from the Inbox, so there is no Answer;
+ * the service clears the item when the question is answered, so there is no Dismiss either. A task with no lead thread has nowhere
+ * to open and keeps no actions.
+ */
+export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "task_needs_person")
+    .map((item) => ({
+      id: `question:${item.id}`,
+      kind: "questions" as const,
+      title: "Asked you a question",
+      risk: null,
+      undo: null,
+      from: `Task ${item.id}`,
+      cost: item.reason?.trim() || QUESTION_WAITING,
+      since: time(item.since),
+      actions: item.thread_id ? [{ key: "open-thread" as const, label: "Open thread", primary: true }] : [],
+      ref: item.thread_id || item.id,
+      ...(item.thread_id ? { thread: item.thread_id } : {}),
+      ...(item.project_id ? { project: item.project_id } : {}),
+    }));
+}
+
 /** Tasks Crew stopped on a trip wire, from `GET /api/crew/stops`. The service lists the latest wires; none says it was answered. */
 export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; inARun: number }): NeedsItem[] {
   return recent
