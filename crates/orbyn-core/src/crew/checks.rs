@@ -3,11 +3,11 @@
 //! model, and it never decides pass or fail for the whole key: `verify` does that.
 //!
 //! This version runs the command kinds (`command`, `test`, `lint`, `typecheck`,
-//! `custom_script`), `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required` and
-//! `http_probe`; `manual` is a person's decision, taken in the verifier itself. Any other kind
-//! reports `skipped` with the accepted limit it records (#793): what it needs and the decision
-//! that has to come first, so the result lists it as not verified and says why rather than passing
-//! or failing on a guess.
+//! `custom_script`), `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required`,
+//! `http_probe`, and `accessibility_audit` where a desktop host can run our page probe; `manual` is
+//! a person's decision, taken in the verifier itself. Any other kind reports `skipped` with the
+//! accepted limit it records (#793): what it needs and the decision that has to come first, so the
+//! result lists it as not verified and says why rather than passing or failing on a guess.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -227,6 +227,10 @@ pub(super) async fn run_check_with(
                 )
                 .await
             }
+            (CheckKind::AccessibilityAudit, Some(page)) => {
+                super::accessibility::audit(&params, page, site.deadline, description, started)
+                    .await
+            }
             _ => skipped(check, started),
         },
         Err(why) => error(description, &why.message, started),
@@ -248,11 +252,12 @@ fn skipped(check: &CrewCheck, started: Instant) -> Ran {
     result
 }
 
-/// The kinds this version does not run, each with the accepted limit it records (#793): what the
-/// kind needs and the decision that has to come before it can run. The sentence is also the
-/// result's not-verified line, which the run page cuts at 200 characters, so each one stays well
-/// under that. The same sentences are recorded in docs/crew.md, "Check kinds this version does not
-/// run", and a test compares the two.
+/// The kinds that still have an accepted limit where their host or decision is absent, each with
+/// what the kind needs and the decision that has to come before it can run (#793). A page kind runs
+/// where the desktop host can make it and falls back to this sentence without one. The sentence is
+/// also the result's not-verified line, which the run page cuts at 200 characters, so each one stays
+/// well under that. The same sentences are recorded in docs/crew.md, "Check kinds this version does
+/// not run", and a test compares the two.
 const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
     (
         CheckKind::Preview,
@@ -268,7 +273,7 @@ const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
     ),
     (
         CheckKind::AccessibilityAudit,
-        "An accessibility audit needs a rendered page and a decision on which accessibility bar counts as passing.",
+        "An accessibility audit needs the desktop app's browser engine and a rendered page. The decision is made: our own probe set, no axe, no third-party script. Colour contrast is not checked.",
     ),
     (
         CheckKind::PerformanceBudget,
@@ -289,7 +294,7 @@ const NO_LIMIT_RECORDED: &str =
 const HAS_A_RUNNER: &str =
     "This kind has a runner in this version, so a skip is a bug and not a limit.";
 
-/// Why one kind this version does not run stays skipped, in one sentence: its accepted limit, or
+/// Why one kind without its host or decision stays skipped, in one sentence: its accepted limit, or
 /// `manual`'s own answer (a person decides it in the verifier). Every kind is listed, so a kind
 /// added later has to be classified here rather than skipping without a word.
 fn skip_reason(kind: &CheckKind) -> &'static str {

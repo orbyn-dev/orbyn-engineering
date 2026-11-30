@@ -178,6 +178,7 @@ async fn observe(
         allowed: allowed + SETTLE,
         settle: SETTLE,
         metrics: false,
+        probe: None,
     };
     let report = match tokio::time::timeout(allowed + SETTLE, page.host.page(request)).await {
         Ok(Ok(report)) => report,
