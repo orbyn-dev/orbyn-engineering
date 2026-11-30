@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use orbyn_contracts::{
-    AgentDeviceDecision, AgentDeviceStatus, Approval, Device, DevicePlatform,
+    AgentDeviceDecision, AgentDeviceState, AgentDeviceStatus, Approval, Device, DevicePlatform,
 };
 use serde_json::Value;
 
@@ -123,6 +123,23 @@ impl Core {
         }
     }
 
+    /// As [`Self::wait_agent_device_request`], with a denial's words attached.
+    /// The words go out on the first read of a denied request and are gone after.
+    pub async fn poll_agent_device_request(
+        &self,
+        id: &str,
+        thread_id: &str,
+        cap: Duration,
+    ) -> Result<AgentDeviceState> {
+        let status = self.wait_agent_device_request(id, thread_id, cap).await?;
+        let reply = if status == AgentDeviceStatus::Denied {
+            self.gate.take_device_reply(id)
+        } else {
+            None
+        };
+        Ok(AgentDeviceState { status, reply })
+    }
+
     /// Records a person's answer. The setting and the live device are checked
     /// again here, so a request opened before either changed cannot be granted.
     pub async fn decide_agent_device_request(
@@ -149,7 +166,6 @@ impl Core {
             AgentDeviceDecision::Deny => (DeviceDecision::Deny, reply),
         };
         self.gate.decide_device(id, decision, reply, actor)?;
-        self.gate.discard_feedback(id);
         self.agent_access_state(Some(&thread.project_id)).await
     }
 
@@ -163,7 +179,11 @@ impl Core {
     ) -> Result<usize> {
         match (thread, device) {
             (Some(thread), Some(device)) => {
-                Ok(if self.store.revoke_device_grant(thread, device, actor)? { 1 } else { 0 })
+                Ok(if self.store.revoke_device_grant(thread, device, actor)? {
+                    1
+                } else {
+                    0
+                })
             }
             (Some(thread), None) => self.store.revoke_thread_device_grants(thread, actor),
             _ => self.store.revoke_all_device_grants(actor),
@@ -197,12 +217,22 @@ impl Core {
 
     async fn live_device(&self, id: &str) -> Result<Device> {
         let list = self.devices.list().await;
-        // A failed platform read is not proof that every device on it is gone;
-        // only a list this call could build drops the grants for absent ones.
-        if list.platforms.iter().any(|platform| platform.available) {
-            let live: Vec<String> = list.devices.iter().map(|device| device.id.clone()).collect();
+        // A failed platform read is not proof that its devices are gone: only
+        // grants on a platform this call could read are dropped for absent ones.
+        let read: Vec<&str> = list
+            .platforms
+            .iter()
+            .filter(|platform| platform.available)
+            .map(|platform| platform_name(platform.platform))
+            .collect();
+        if !read.is_empty() {
+            let live: Vec<String> = list
+                .devices
+                .iter()
+                .map(|device| device.id.clone())
+                .collect();
             self.store
-                .revoke_absent_device_grants(&live, "system:device_removed")?;
+                .revoke_absent_device_grants(&live, &read, "system:device_removed")?;
         }
         list.devices
             .into_iter()
@@ -299,7 +329,6 @@ fn device_changed() -> CoreError {
         detail: Value::Null,
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -490,6 +519,97 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_denials_words_reach_the_agent_on_the_first_poll_only() {
+        let f = fixture();
+        let device = DeviceAsk {
+            device_id: "android:Pixel_8".into(),
+            agent: "claude".into(),
+        };
+        let facts = DeviceFacts {
+            platform: "android".into(),
+            name: "Pixel_8".into(),
+        };
+        let opened = f
+            .core
+            .gate
+            .open_device_request(&f.scope, &device, Some(&facts), false)
+            .await
+            .unwrap();
+        f.core
+            .gate
+            .decide_device(
+                &opened.id,
+                DeviceDecision::Deny,
+                Some("Use the emulator, not my phone.".into()),
+                "user",
+            )
+            .unwrap();
+        let wait = Duration::from_millis(50);
+        let first = f
+            .core
+            .poll_agent_device_request(&opened.id, &f.scope.thread_id, wait)
+            .await
+            .unwrap();
+        assert_eq!(first.status, AgentDeviceStatus::Denied);
+        assert_eq!(
+            first.reply.as_deref(),
+            Some("Use the emulator, not my phone.")
+        );
+        let second = f
+            .core
+            .poll_agent_device_request(&opened.id, &f.scope.thread_id, wait)
+            .await
+            .unwrap();
+        assert_eq!(second.status, AgentDeviceStatus::Denied);
+        assert_eq!(second.reply, None);
+        let other = f
+            .core
+            .poll_agent_device_request(&opened.id, "other-thread", wait)
+            .await
+            .unwrap_err();
+        assert_eq!(other.code(), "not_found");
+    }
+
+    #[tokio::test]
+    async fn a_failed_platform_read_keeps_its_grants_while_another_platform_is_judged() {
+        let f = fixture();
+        f.fake.set("android_mode", "fail");
+        for device in ["android:Pixel_8", "ios:Gone", "ios:UDID-1"] {
+            let platform = device.split_once(':').map(|(head, _)| head.to_owned());
+            f.core
+                .store
+                .insert_device_grant_with(
+                    &f.scope.thread_id,
+                    device,
+                    "claude",
+                    &DeviceGrantFacts {
+                        platform,
+                        ..DeviceGrantFacts::default()
+                    },
+                )
+                .unwrap();
+        }
+        let device = f.core.live_device("ios:UDID-1").await.unwrap();
+        assert_eq!(device.platform, DevicePlatform::Ios);
+        let held = |id: &str| {
+            f.core
+                .store
+                .device_grant(&f.scope.thread_id, id)
+                .unwrap()
+                .is_some()
+        };
+        assert!(
+            held("android:Pixel_8"),
+            "an unreadable platform lost a grant"
+        );
+        assert!(
+            !held("ios:Gone"),
+            "an absent device on a read platform kept its grant"
+        );
+        assert!(held("ios:UDID-1"));
+    }
+
+    #[tokio::test]
     async fn the_status_follows_once_thread_and_deny() {
         let f = fixture();
         let device = DeviceAsk {
@@ -574,9 +694,15 @@ mod tests {
             platform: "android".into(),
             name: "Pixel_8".into(),
         };
-        assert!(grant_matches(&grant(Some("android"), Some("Pixel_8")), &facts));
+        assert!(grant_matches(
+            &grant(Some("android"), Some("Pixel_8")),
+            &facts
+        ));
         assert!(!grant_matches(&grant(Some("ios"), Some("Pixel_8")), &facts));
-        assert!(!grant_matches(&grant(Some("android"), Some("Pixel_9")), &facts));
+        assert!(!grant_matches(
+            &grant(Some("android"), Some("Pixel_9")),
+            &facts
+        ));
         assert!(
             !grant_matches(&grant(None, None), &facts),
             "a grant stored before the facts were kept never matches"

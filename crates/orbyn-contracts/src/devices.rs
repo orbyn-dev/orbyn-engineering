@@ -374,9 +374,13 @@ pub struct AgentDeviceOpened {
 
 wire! {
 /// `GET /api/devices/agent-access/requests/{id}`: the answer, after a long poll.
+/// A denial may carry the words the person gave; they are read once.
 #[serde(deny_unknown_fields)]
 pub struct AgentDeviceState {
     pub status: AgentDeviceStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reply: Option<String>,
 }
 }
 

@@ -186,6 +186,9 @@ pub enum DeviceDecision {
     Once,
     /// Also store a grant for this thread and this device.
     Thread,
+    /// Answer from the grant this thread already holds for the device, leaving
+    /// that grant as it is.
+    Reuse,
     /// Deny, keeping the words for the agent.
     Deny,
 }
@@ -556,17 +559,61 @@ impl ApprovalGate {
         reply: Option<String>,
         actor: &str,
     ) -> Result<Approval> {
-        let (allow, thread) = match decision {
-            DeviceDecision::Once => (true, false),
-            DeviceDecision::Thread => (true, true),
-            DeviceDecision::Deny => (false, false),
+        let (allow, thread, reuse) = match decision {
+            DeviceDecision::Once => (true, false, false),
+            DeviceDecision::Thread => (true, true, false),
+            DeviceDecision::Reuse => (true, true, true),
+            DeviceDecision::Deny => (false, false, false),
         };
-        let approval = self
+        // The words go in before the denial commits, so a poll that sees the denied
+        // row can already read them. A refused decision puts back what was there.
+        let previous = self.swap_feedback(id, allow, reply);
+        let approval = match self
             .store
-            .decide_device_approval(id, allow, thread, actor)?;
-        self.keep_feedback(id, allow, reply);
+            .decide_device_approval(id, allow, thread, reuse, actor)
+        {
+            Ok(approval) => approval,
+            Err(error) => {
+                if let Some(previous) = previous {
+                    self.restore_feedback(id, previous);
+                }
+                return Err(error);
+            }
+        };
         self.wake(&approval.id, approval.state);
         Ok(approval)
+    }
+
+    /// Stores a denial's words and returns what was stored before, or `None` when
+    /// there were no words to store.
+    fn swap_feedback(
+        &self,
+        id: &str,
+        allow: bool,
+        feedback: Option<String>,
+    ) -> Option<Option<String>> {
+        let words = feedback.filter(|words| !allow && !words.trim().is_empty())?;
+        Some(
+            self.feedback
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.to_owned(), words),
+        )
+    }
+
+    fn restore_feedback(&self, id: &str, previous: Option<String>) {
+        let mut kept = self
+            .feedback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match previous {
+            Some(words) => {
+                kept.insert(id.to_owned(), words);
+            }
+            None => {
+                kept.remove(id);
+            }
+        }
     }
 
     fn keep_feedback(&self, id: &str, allow: bool, feedback: Option<String>) {

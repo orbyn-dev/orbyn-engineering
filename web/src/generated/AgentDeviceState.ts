@@ -3,5 +3,6 @@ import type { AgentDeviceStatus } from "./AgentDeviceStatus";
 
 /**
  * `GET /api/devices/agent-access/requests/{id}`: the answer, after a long poll.
+ * A denial may carry the words the person gave; they are read once.
  */
-export type AgentDeviceState = { status: AgentDeviceStatus, };
+export type AgentDeviceState = { status: AgentDeviceStatus, reply?: string, };
