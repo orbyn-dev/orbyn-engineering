@@ -159,7 +159,7 @@ function CrewBoard({ crew }: { crew: string }) {
                   <>
                     <ul className="bd-cards">
                       {cards.map((card) => (
-                        <Card key={card.id} card={card} onChanged={() => void first.reload()} />
+                        <Card key={card.id} card={card} engines={board.engines.map((one) => one.name)} onChanged={() => void first.reload()} />
                       ))}
                     </ul>
                     {spec.id === "needs_you" && count === 0 ? (
@@ -182,7 +182,7 @@ function CrewBoard({ crew }: { crew: string }) {
   );
 }
 
-function Card({ card, onChanged }: { card: FlowCard; onChanged(): void }) {
+function Card({ card, engines, onChanged }: { card: FlowCard; engines: string[]; onChanged(): void }) {
   const write = useTaskWrite({ id: card.id, name: card.name, allowCancel: card.can_cancel, allowRerun: card.can_rerun, onDone: onChanged });
   const remote = useConnection((state) => state.remote);
   // A task refused at its start waits for no decision: it says so, and is not drawn as one that does.
@@ -202,7 +202,7 @@ function Card({ card, onChanged }: { card: FlowCard; onChanged(): void }) {
       <div className="bd-k">
         <b>{card.kind || "task"}</b>
         <span>updated {ago(card.updated_at)}</span>
-        <CardMenu card={card} actions={write} />
+        <CardMenu card={card} actions={write} engines={engines} />
       </div>
       <div className="bd-t">{card.name || "Untitled task"}</div>
       <div className="bd-e">
