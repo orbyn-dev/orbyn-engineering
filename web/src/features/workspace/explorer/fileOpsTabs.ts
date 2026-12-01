@@ -1,4 +1,5 @@
 import { fileTabId, useUi, type FileTarget } from "../../../product/state/ui";
+import { noteFileTabMove } from "../../../product/state/fileTabMoves";
 
 /**
  * A file renamed on disk takes its open tabs with it: each tab that named the old path now names the new one, in the
@@ -13,7 +14,13 @@ export function retargetFileTabs(pairs: readonly { from: FileTarget; to: FileTar
     const oldId = fileTabId(from);
     const newId = fileTabId(to);
     if (oldId === newId || !order.includes(oldId)) continue;
-    order = order.includes(newId) ? order.filter((id) => id !== oldId) : order.map((id) => (id === oldId ? newId : id));
+    if (order.includes(newId)) {
+      order = order.filter((id) => id !== oldId);
+    } else {
+      order = order.map((id) => (id === oldId ? newId : id));
+      // The new tab opens with the old one's editor session and scroll, not a fresh read.
+      noteFileTabMove(oldId, newId);
+    }
     if (selected === oldId) selected = newId;
     changed = true;
   }

@@ -1,7 +1,8 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { highlight, type Token } from "../../content";
 import { CommentPeek, type PeekComment } from "./CommentPeek";
 import { lineCount, piecesOf, positionOf } from "./editorModel";
+import { rememberTabScroll, tabScrollOf } from "../../../product/state/fileTabMoves";
 
 /** Past this many lines the colour is off, so typing stays quick. */
 const COLOUR_LINES = 20_000;
@@ -26,6 +27,8 @@ export interface Mark {
 export const CodeEditor = forwardRef<
   CodeEditorHandle,
   {
+    /** The tab that shows this text: a moved tab restores the scroll its old tab had. */
+    viewKey?: string;
     text: string;
     label: string;
     grammar: string | null;
@@ -46,10 +49,28 @@ export const CodeEditor = forwardRef<
     onChange(text: string): void;
     onCursor(position: { line: number; col: number }, offset: number): void;
   }
->(function CodeEditor({ text, label, grammar, readOnly, matches = [], current = -1, onComment, commentBlocked, selected = null, commented = [], comments, onRemoveComment, onChange, onCursor }, ref) {
+>(function CodeEditor({ viewKey, text, label, grammar, readOnly, matches = [], current = -1, onComment, commentBlocked, selected = null, commented = [], comments, onRemoveComment, onChange, onCursor }, ref) {
   const area = useRef<HTMLTextAreaElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const latestScroll = useRef(scroll);
+  latestScroll.current = scroll;
+  // A moved or renamed file's new tab opens where the old tab was scrolled.
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (!viewKey || restored.current) return;
+    restored.current = true;
+    const kept = tabScrollOf(viewKey);
+    const element = area.current;
+    if (!kept || !element) return;
+    element.scrollTop = kept.top;
+    element.scrollLeft = kept.left;
+    setScroll(kept);
+  }, [viewKey]);
+  useEffect(() => {
+    if (!viewKey) return;
+    return () => rememberTabScroll(viewKey, latestScroll.current);
+  }, [viewKey]);
   const [cursor, setCursor] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
@@ -121,10 +142,11 @@ export const CodeEditor = forwardRef<
         const top = row * LINE;
         if (top < element.scrollTop || top + LINE * 2 > element.scrollTop + element.clientHeight) element.scrollTop = Math.max(0, top - element.clientHeight / 2);
         setScroll({ top: element.scrollTop, left: element.scrollLeft });
+        if (viewKey) rememberTabScroll(viewKey, { top: element.scrollTop, left: element.scrollLeft });
         report(element);
       },
     }),
-    [report],
+    [report, viewKey],
   );
 
   const offsets = useMemo(() => {
@@ -255,7 +277,11 @@ export const CodeEditor = forwardRef<
             onChange(event.target.value);
             report(event.target);
           }}
-          onScroll={(event) => setScroll({ top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft })}
+          onScroll={(event) => {
+            const next = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
+            setScroll(next);
+            if (viewKey) rememberTabScroll(viewKey, next);
+          }}
           onSelect={(event) => report(event.currentTarget)}
           onKeyUp={(event) => report(event.currentTarget)}
           onClick={(event) => report(event.currentTarget)}

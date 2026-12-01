@@ -7,6 +7,7 @@ import { TrustOffer } from "../../repos";
 import { readThreadFile } from "../api";
 import { EditorSurface } from "./EditorSurface";
 import { fileKey, isDirty, saveSession, useEditorSessions } from "./editorSessions";
+import { movedFromTab } from "../../../product/state/fileTabMoves";
 import { endingLabel, endingsOf, toLF } from "./editorModel";
 
 /**
@@ -22,6 +23,14 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
   // A session of this file from an earlier visit carries unsaved text; a clean one is replaced by what the file holds now.
   useLayoutEffect(() => {
     if (locked) return;
+    // A moved or renamed file's new tab takes the old tab's session: its unsaved text, revision and line stay put.
+    const from = movedFromTab(tabId);
+    const previous = from === undefined ? undefined : Object.values(useEditorSessions.getState().sessions).find((session) => session.tabs.includes(from) && session.threadId === threadId && session.cwd === cwd && session.repoId === repoId);
+    if (previous && previous.key !== key) {
+      useEditorSessions.getState().put({ ...previous, key, path, tabs: [...new Set([...previous.tabs.filter((tab) => tab !== from), tabId])] });
+      useEditorSessions.getState().drop(previous.key);
+      return;
+    }
     const kept = useEditorSessions.getState().sessions[key];
     const tabs = [...new Set([...(kept?.tabs ?? []), tabId])];
     if (kept && isDirty(kept)) {
@@ -69,6 +78,7 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
     return (
       <EditorSurface
         path={path}
+        viewKey={tabId}
         text={file.content}
         reveal={line}
         standing="read-only"
@@ -84,6 +94,7 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
   return (
     <EditorSurface
       path={path}
+      viewKey={tabId}
       text={text}
       eolLabel={endingLabel(ends.eol, ends.mixed)}
       reveal={line}
