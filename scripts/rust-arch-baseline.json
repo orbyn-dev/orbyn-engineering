@@ -5,7 +5,6 @@
     "crates/orbyn-core/src/agents/driver/claude/tests.rs": 1603,
     "crates/orbyn-core/src/crew/tests/background_watch.rs": 1510,
     "crates/orbyn-core/src/crew/tests/code_mode.rs": 1907,
-    "crates/orbyn-core/src/crew/tests/dashboard.rs": 1590,
     "crates/orbyn-core/src/crew/tests/issues.rs": 3069,
     "crates/orbyn-core/src/devices/tests.rs": 1917,
     "crates/orbyn-core/src/issues/azure_tests.rs": 1990,
