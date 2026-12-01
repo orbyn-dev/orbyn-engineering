@@ -306,7 +306,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           <div className="dev-access">
             <div>
               <b>You can take over</b>
-              <p className="dev-note">Touching the device pauses the agent until you hand it back.</p>
+              <p className="dev-note">Take over pauses the agent until you choose Hand back.</p>
             </div>
           </div>
           <div className="dev-setup-actions">
