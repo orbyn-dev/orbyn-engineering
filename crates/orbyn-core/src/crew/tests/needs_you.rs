@@ -329,7 +329,10 @@ async fn a_stopped_task_with_a_tripwire_event_is_tripwire_stop() {
     let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
     assert!(item.dismissible);
     assert_eq!(item.since, w.task(&id).updated_at);
-    assert!(item.reason.is_some());
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("Too many of the worker’s actions were turned down, so it stopped.")
+    );
 
     // Another stop with no trip wire is not an item.
     let (answer, error) = w
@@ -908,4 +911,21 @@ async fn the_review_queue_counts_a_held_command_and_a_merge_gate_wait_as_elsewhe
     // The queue's own review waits are still its own, never elsewhere.
     assert_eq!(count(NeedsYouKind::MergeWaiting), None);
     assert_eq!(count(NeedsYouKind::BackgroundReview), None);
+}
+
+#[tokio::test]
+async fn a_trip_wire_stop_says_why_in_the_words_the_board_uses() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let id = started_hanging(&w, "Over budget.").await;
+    let crew_id = w.task(&id).crew_id;
+    stop_task(&w, &id, "budget");
+    w.core
+        .store
+        .add_crew_autopilot_event(&id, &crew_id, "tripwire", &json!({ "in_a_row": 3 }))
+        .unwrap();
+    let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("The task used up its budget, so the worker stopped.")
+    );
 }

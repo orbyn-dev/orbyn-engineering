@@ -114,6 +114,25 @@ fn fixed_reason(kind: wire::NeedsYouKind) -> Option<&'static str> {
     }
 }
 
+/// The fixed sentence for why a trip wire stopped a task, by its stop reason: the words the Taskboard card draws, so the
+/// Inbox, a notification and the card say one thing, and a "budget" stop says so. A reason this version has no words for
+/// falls back to the kind's own fixed sentence.
+fn stop_words(reason: Option<&str>) -> Option<&'static str> {
+    Some(match reason {
+        Some("repeated_failure") => "The same check kept failing, so the worker stopped.",
+        Some("budget") => "The task used up its budget, so the worker stopped.",
+        Some("too_many_denials") => {
+            "Too many of the worker’s actions were turned down, so it stopped."
+        }
+        Some("injection_suspected") => {
+            "The worker stopped because something it read looked like instructions it should not follow."
+        }
+        Some("lead_stopped") => "The lead stopped this task.",
+        Some("engine_error") => "The worker’s engine stopped with an error.",
+        _ => return fixed_reason(wire::NeedsYouKind::TripwireStop),
+    })
+}
+
 /// Whether the person may dismiss this kind. A wait that is answered rather than hidden is not dismissible.
 fn dismissible(kind: wire::NeedsYouKind) -> bool {
     matches!(
@@ -490,7 +509,7 @@ impl Core {
                 crew_id: Some(place.task.crew_id.clone()),
                 since: place.task.updated_at.clone(),
                 dismissible: true,
-                reason: fixed_reason(wire::NeedsYouKind::TripwireStop).map(str::to_owned),
+                reason: stop_words(place.task.stop_reason.as_deref()).map(str::to_owned),
                 name: None,
                 engine: None,
                 model: None,
