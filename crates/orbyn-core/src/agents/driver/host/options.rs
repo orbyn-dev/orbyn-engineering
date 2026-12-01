@@ -88,6 +88,19 @@ pub fn cursor(spec: &RunSpec) -> Value {
     Value::Object(options)
 }
 
+/// Muse Code: the model id and effort its session and turn start accept. The approval
+/// mode is the family's own ask setting, so no mode is sent from here.
+pub fn muse(spec: &RunSpec) -> Value {
+    let mut options = Map::new();
+    if let Some(model) = &spec.model {
+        options.insert("model".into(), json!(model));
+    }
+    if let Some(effort) = &spec.effort {
+        options.insert("effort".into(), json!(effort));
+    }
+    Value::Object(options)
+}
+
 /// ACP: the agent the core resolved, the turn's model, effort and mode, and the run's MCP
 /// servers. Policy stays in Rust: no autopilot value is ever sent, and the host's own
 /// session rules decide the rest.

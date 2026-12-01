@@ -12,12 +12,13 @@
 use super::frame::cut;
 use super::host::validate_host;
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
-use super::{IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
+use super::{IssueEdit, IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction,
-    IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, TrackerKind,
+    IssueActor, IssueAssigneeCandidate, IssueCandidateLabel, IssueCandidates, IssueCloseReason,
+    IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction, IssueReactionCount,
+    IssueState, IssueStateCategory, IssueSummary, TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -47,6 +48,17 @@ const MAX_COMMENTS: usize = 50;
 const LABEL_PAGE: usize = 50;
 const MAX_LABEL_PAGES: u32 = 5;
 const MAX_REACTION_PAGES: u32 = 2;
+/// The most labels and the most people one candidates read answers (docs/issues.md, "Issue writes and list
+/// controls"); the route caps the answer again, so a reader cannot exceed it.
+const MAX_CANDIDATES: usize = 200;
+/// Forgejo's own maximum page size, and the pages one candidates read takes (four cover the 200).
+const CANDIDATE_PAGE: usize = PAGE_LIMIT;
+const CANDIDATE_PAGES: u32 = 4;
+/// A label colour is a short hex word; anything longer is the tracker's text and is cut like the rest.
+const MAX_COLOR: usize = 32;
+/// The one sentence a write built from a partly read Forgejo issue is refused with, whatever set lies past the cut
+/// (docs/issues.md, "Forgejo as built"): a body, a label set and an assignee set are refused the same way.
+const CLIPPED_READ_REFUSAL: &str = "This Forgejo issue is longer than one read, so Orbyn only has part of it: writing it back would drop the rest. Change it in Forgejo.";
 
 pub(crate) struct Forgejo {
     /// `https://host[/prefix]`, validated, no trailing slash.
@@ -195,6 +207,35 @@ impl Forgejo {
         Ok(Fetched { headers, body })
     }
 
+    /// One `PATCH` of the issue's own fields, the person's text in the body's field values and never in the address.
+    /// The answer is not read here: the caller reads the issue back for the shape a detail read has.
+    async fn patch_issue(&self, owner: &str, repo: &str, key: &str, payload: &Value) -> Result<()> {
+        let path = format!("/api/v1/repos/{owner}/{repo}/issues/{key}");
+        self.send(Method::PATCH, &path, &[], Some(payload), "issue")
+            .await?;
+        Ok(())
+    }
+
+    /// One `PUT` of the issue's whole label set. Forgejo writes labels by id, so the names are resolved first.
+    async fn replace_labels(
+        &self,
+        owner: &str,
+        repo: &str,
+        key: &str,
+        labels: &[u64],
+    ) -> Result<()> {
+        let path = format!("/api/v1/repos/{owner}/{repo}/issues/{key}/labels");
+        self.send(
+            Method::PUT,
+            &path,
+            &[],
+            Some(&json!({ "labels": labels })),
+            "issue",
+        )
+        .await?;
+        Ok(())
+    }
+
     /// The tracker's totals, before any filter, from `X-Total-Count` on one open and one closed read.
     /// Best effort: no answer means no totals, never a failed list.
     async fn counts(&self, path: &str) -> Option<IssueCounts> {
@@ -248,6 +289,26 @@ impl Forgejo {
                 "Forgejo cannot filter for unassigned issues.".into(),
             )),
         }
+    }
+
+    /// The sets of the issue Forgejo holds that are longer than one read returns, which is what makes every copy of it
+    /// the app can hold the cut form (docs/issues.md, "Forgejo as built"). A detail read carries the body but not these
+    /// answers, so a write that would replace the body, the labels or the assignees reads the stored issue first.
+    async fn stored_clipped(&self, owner: &str, repo: &str, key: &str) -> Result<StoredClipped> {
+        let path = format!("/api/v1/repos/{owner}/{repo}/issues/{key}");
+        let got = self.fetch(&path, &[], "issue").await?;
+        let value = parse(&got.body)?;
+        let count = |name: &str| {
+            value
+                .get(name)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        };
+        Ok(StoredClipped {
+            body: text(&value, "body").len() > MAX_BODY_BYTES,
+            labels: count("labels") > MAX_LABELS,
+            assignees: count("assignees") > MAX_ASSIGNEES,
+        })
     }
 
     /// The ids of these label names in the repository: Forgejo writes labels by id, so a name the repository does
@@ -636,6 +697,73 @@ fn actor(value: &Value) -> Option<IssueActor> {
         })
 }
 
+/// The state a Forgejo issue is in, in Forgejo's own words. Forgejo has one closed state and keeps no reason for it,
+/// so a closed issue and the closed state its detail offers are the same name.
+fn named_state(closed: bool) -> IssueState {
+    IssueState {
+        category: if closed {
+            IssueStateCategory::Closed
+        } else {
+            IssueStateCategory::Open
+        },
+        name: if closed { "Closed" } else { "Open" }.to_owned(),
+        close_reason: None,
+    }
+}
+
+/// The states a Forgejo issue can move to (docs/issues.md, "Issue writes and list controls"): the two names a read
+/// reports, so the state a closed issue shows is the one the detail offered.
+fn forgejo_states() -> Vec<IssueState> {
+    vec![named_state(false), named_state(true)]
+}
+
+/// Whether this state name closes the issue. A name Forgejo does not offer is refused rather than guessed at.
+fn closing(state: &str) -> Result<bool> {
+    match state {
+        "Open" => Ok(false),
+        "Closed" => Ok(true),
+        _ => Err(CoreError::Invalid(
+            "That state is not one Forgejo offers.".into(),
+        )),
+    }
+}
+
+/// One page of a candidates read, at Forgejo's own page size.
+fn candidate_page(page: u32) -> [(&'static str, String); 2] {
+    [
+        ("page", page.to_string()),
+        ("limit", CANDIDATE_PAGE.to_string()),
+    ]
+}
+
+/// The assignee logins an edit sends: Forgejo addresses a person by login, so a candidate id is its login and a
+/// value that is not a plain login is refused rather than sent.
+fn assignee_logins(assignees: &[String]) -> Result<Vec<String>> {
+    assignees
+        .iter()
+        .map(|login| {
+            if login.len() > MAX_LOGIN || !segment_ok(login) {
+                return Err(CoreError::Invalid(
+                    "A Forgejo assignee is a candidate login.".into(),
+                ));
+            }
+            Ok(login.clone())
+        })
+        .collect()
+}
+
+/// The sets of a stored issue that one read returns only in part, so a write that replaces one of them would drop what
+/// lies past the cut.
+#[derive(Default)]
+struct StoredClipped {
+    /// The body is longer than [`MAX_BODY_BYTES`].
+    body: bool,
+    /// The issue carries more than [`MAX_LABELS`] labels.
+    labels: bool,
+    /// The issue carries more than [`MAX_ASSIGNEES`] assignees.
+    assignees: bool,
+}
+
 fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
     // `type=issues` asks Forgejo to leave pull requests out, and a row that carries one anyway is not an issue.
     if value
@@ -662,15 +790,7 @@ fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
         title: clip(&text(value, "title"), MAX_TITLE),
         url,
         author: value.get("user").and_then(actor),
-        state: IssueState {
-            category: if closed {
-                IssueStateCategory::Closed
-            } else {
-                IssueStateCategory::Open
-            },
-            name: if closed { "Closed" } else { "Open" }.to_owned(),
-            close_reason: None,
-        },
+        state: named_state(closed),
         created_at: text(value, "created_at"),
         updated_at: text(value, "updated_at"),
         closed_at: Some(text(value, "closed_at")).filter(|t| !t.is_empty()),
@@ -779,6 +899,10 @@ impl IssueSource for Forgejo {
         true
     }
 
+    fn can_edit(&self) -> bool {
+        true
+    }
+
     async fn create(&self, scope: &str, new: &NewIssue<'_>) -> Result<IssueDetail> {
         let (owner, repo) = repository(scope)?;
         let labels = self.label_ids(&owner, &repo, new.labels).await?;
@@ -811,7 +935,7 @@ impl IssueSource for Forgejo {
             linked_threads: Vec::new(),
             activity: Vec::new(),
             reactions: None,
-            states: None,
+            states: Some(forgejo_states()),
         })
     }
 
@@ -985,7 +1109,188 @@ impl IssueSource for Forgejo {
             linked_threads: Vec::new(),
             activity: Vec::new(),
             reactions: None,
-            states: None,
+            states: Some(forgejo_states()),
+        })
+    }
+
+    /// Writes the present fields and answers the issue as a detail read has it, so the reply carries the comments and
+    /// the states a read does (docs/issues.md, "Issue writes and list controls"). Forgejo takes the title, the body and
+    /// the assignees by login on the issue itself, and the labels as the whole set of ids on their own endpoint.
+    async fn update(&self, scope: &str, key: &str, edit: &IssueEdit<'_>) -> Result<IssueDetail> {
+        let (owner, repo) = repository(scope)?;
+        key_ok(key)?;
+        // A write replaces a whole set, and every one of those sets is cut by the read: the body at 64 KiB, the labels
+        // at 100 and the assignees at 50. The checks that need no request run first, so a write refused on the text
+        // alone is refused before anything is read.
+        if let Some(body) = edit.body
+            && body.len() + 4 > MAX_BODY_BYTES
+        {
+            // A body this close to the cap may be the cut form: writing it back would drop what Forgejo holds past the
+            // cut, which cannot be recovered from here. Refused loudly; the body can be edited in Forgejo.
+            return Err(CoreError::Invalid(
+                "A Forgejo body of about 64 KiB cannot be written: the read may have cut it. Edit it in Forgejo."
+                    .into(),
+            ));
+        }
+        if let Some(labels) = edit.labels {
+            // The read cuts a longer stored name to 200 characters and the picker seeds its selection from those
+            // names, so writing a name at that length could replace the real label with the cut form.
+            if labels
+                .iter()
+                .any(|label| label.chars().count() == MAX_LABEL)
+            {
+                return Err(CoreError::Invalid(
+                    "A Forgejo label of 200 characters cannot be written: the read may have cut it. Rename it in Forgejo."
+                        .into(),
+                ));
+            }
+        }
+        // The person's id is Forgejo's login, so an assignee is checked before anything is read.
+        let assignees = edit.assignees.map(assignee_logins).transpose()?;
+        // A value shorter than the cap is no proof the read did not cut it: the person only ever saw what the read
+        // returned, so whatever they send was derived from it, and replacing the field would drop what lies past the
+        // cut. What Forgejo holds is read before anything is written, and a stored body or set past the cut refuses
+        // the write whatever the values say or however much of them was edited.
+        if edit.body.is_some() || edit.labels.is_some() || edit.assignees.is_some() {
+            let stored = self.stored_clipped(&owner, &repo, key).await?;
+            if (stored.body && edit.body.is_some())
+                || (stored.labels && edit.labels.is_some())
+                || (stored.assignees && edit.assignees.is_some())
+            {
+                return Err(CoreError::Invalid(CLIPPED_READ_REFUSAL.into()));
+            }
+        }
+        // Labels are resolved by name against the repository's own: Forgejo writes them by id, so a name the
+        // repository does not carry refuses the write rather than being dropped.
+        let mut label_ids: Option<Vec<u64>> = None;
+        if let Some(names) = edit.labels {
+            label_ids = Some(self.label_ids(&owner, &repo, names).await?);
+        }
+        let mut payload = serde_json::Map::new();
+        if let Some(title) = edit.title {
+            payload.insert("title".into(), json!(title));
+        }
+        if let Some(body) = edit.body {
+            payload.insert("body".into(), json!(body));
+        }
+        if let Some(assignees) = assignees {
+            payload.insert("assignees".into(), json!(assignees));
+        }
+        // The edit may carry only a label set; then there is nothing for the issue's own PATCH to write.
+        if !payload.is_empty() {
+            self.patch_issue(&owner, &repo, key, &Value::Object(payload))
+                .await?;
+        }
+        if let Some(labels) = label_ids {
+            self.replace_labels(&owner, &repo, key, &labels).await?;
+        }
+        self.get(scope, key).await
+    }
+
+    /// Closes or reopens the issue and answers it as it is now stored. Forgejo keeps no close reason, so the reason a
+    /// person chose is not stored and the answer's `IssueState.close_reason` says what it stored with `null`.
+    async fn set_state(
+        &self,
+        scope: &str,
+        key: &str,
+        state: &str,
+        _close_reason: Option<IssueCloseReason>,
+    ) -> Result<IssueDetail> {
+        let (owner, repo) = repository(scope)?;
+        key_ok(key)?;
+        let state = if closing(state)? { "closed" } else { "open" };
+        self.patch_issue(&owner, &repo, key, &json!({ "state": state }))
+            .await?;
+        self.get(scope, key).await
+    }
+
+    /// The repository's labels and its assignable people, at most 200 of each (docs/issues.md, "Issue writes and list
+    /// controls"). Forgejo addresses a person by login, so an assignee candidate's `id` is that login, which is what a
+    /// write sends.
+    async fn candidates(&self, scope: &str) -> Result<IssueCandidates> {
+        let (owner, repo) = repository(scope)?;
+        let mut truncated = false;
+        let mut labels: Vec<IssueCandidateLabel> = Vec::new();
+        let labels_path = format!("/api/v1/repos/{owner}/{repo}/labels");
+        for page in 1..=CANDIDATE_PAGES {
+            let got = self
+                .fetch(&labels_path, &candidate_page(page), "repository")
+                .await?;
+            let value = parse(&got.body)?;
+            let rows = value.as_array().ok_or_else(unreadable)?;
+            for row in rows {
+                let Some(name) = row
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                else {
+                    continue;
+                };
+                if labels.len() >= MAX_CANDIDATES {
+                    truncated = true;
+                    break;
+                }
+                labels.push(IssueCandidateLabel {
+                    name: clip(name, MAX_LABEL),
+                    color: row
+                        .get("color")
+                        .and_then(Value::as_str)
+                        .filter(|color| !color.is_empty())
+                        .map(|color| clip(color, MAX_COLOR)),
+                });
+            }
+            if rows.len() < CANDIDATE_PAGE {
+                break;
+            }
+            if page == CANDIDATE_PAGES {
+                truncated = true;
+            }
+        }
+        let mut assignees: Vec<IssueAssigneeCandidate> = Vec::new();
+        let assignees_path = format!("/api/v1/repos/{owner}/{repo}/assignees");
+        for page in 1..=CANDIDATE_PAGES {
+            let got = self
+                .fetch(&assignees_path, &candidate_page(page), "repository")
+                .await?;
+            let value = parse(&got.body)?;
+            let rows = value.as_array().ok_or_else(unreadable)?;
+            for row in rows {
+                let Some(login) = row
+                    .get("login")
+                    .and_then(Value::as_str)
+                    .filter(|login| !login.is_empty())
+                else {
+                    continue;
+                };
+                // A login the write would refuse is not offered as a person: the same check runs on the way out.
+                if login.len() > MAX_LOGIN || !segment_ok(login) {
+                    continue;
+                }
+                if assignees.len() >= MAX_CANDIDATES {
+                    truncated = true;
+                    break;
+                }
+                assignees.push(IssueAssigneeCandidate {
+                    login: login.to_owned(),
+                    name: row
+                        .get("full_name")
+                        .and_then(Value::as_str)
+                        .filter(|name| !name.is_empty())
+                        .map(|name| clip(name, MAX_LOGIN)),
+                    id: login.to_owned(),
+                });
+            }
+            if rows.len() < CANDIDATE_PAGE {
+                break;
+            }
+            if page == CANDIDATE_PAGES {
+                truncated = true;
+            }
+        }
+        Ok(IssueCandidates {
+            labels,
+            assignees,
+            truncated,
         })
     }
 }
@@ -993,3 +1298,7 @@ impl IssueSource for Forgejo {
 #[cfg(test)]
 #[path = "forgejo_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "forgejo_edit_tests.rs"]
+mod edit_tests;

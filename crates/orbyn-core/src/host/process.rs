@@ -35,7 +35,12 @@ pub struct ResolvedCommand {
 /// Resolves a bare name through PATH, or an explicit path, before a child changes cwd.
 pub fn resolve(name: &str) -> Option<ResolvedCommand> {
     let search = crate::host::child_env::widened(std::env::var_os("PATH").as_deref());
-    let path = find_on_path(name, Some(&search))?;
+    resolve_in(name, &search)
+}
+
+/// Resolves against one PATH, so a test can pin discovery without changing the process's.
+pub(crate) fn resolve_in(name: &str, search: &std::ffi::OsStr) -> Option<ResolvedCommand> {
+    let path = find_on_path(name, Some(search))?;
     shim_target(&path)
 }
 

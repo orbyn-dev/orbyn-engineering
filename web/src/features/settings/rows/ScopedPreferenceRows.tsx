@@ -107,11 +107,18 @@ function ValueControl({ row, value, save, control }: { row: PreferenceRow; value
   </div>;
   if (row.options && row.segmented && !value.mixed) return <Segmented label={row.title} value={row.shown ? row.shown(value.value) : String(value.value ?? "")} options={row.options}
     onChange={(next) => save(row.parse ? row.parse(next) : next)} />;
-  if (row.options) return <select aria-label={row.title} value={value.mixed ? "__mixed__" : String(value.value ?? "")}
-    onChange={(event) => save(row.parse ? row.parse(event.target.value) : event.target.value)}>
-    {value.mixed ? <option value="__mixed__" disabled>Mixed</option> : null}
-    {row.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-  </select>;
+  if (row.options) {
+    const selected = value.mixed ? "__mixed__" : row.shown ? row.shown(value.value) : String(value.value ?? "");
+    // A stored value the options do not offer (a custom model, or one from a list that is loading) still shows, and changes nothing until picked.
+    const options = value.mixed || row.options.some((option) => option.value === selected)
+      ? row.options
+      : [...row.options, { value: selected, label: selected }];
+    return <select aria-label={row.title} value={selected}
+      onChange={(event) => save(row.parse ? row.parse(event.target.value) : event.target.value)}>
+      {value.mixed ? <option value="__mixed__" disabled>Mixed</option> : null}
+      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>;
+  }
   if (typeof value.default === "boolean") return <input type="checkbox" role="switch" aria-label={row.title}
     aria-checked={value.mixed ? "mixed" : value.value === true}
     ref={(element) => { if (element) element.indeterminate = value.mixed; }}
