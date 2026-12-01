@@ -464,7 +464,8 @@ pub(crate) fn claude(args: &[String]) {
         );
     }
 
-    if has(&prompt, "hang") {
+    // `ORBYN_FAKE_HANG_ALL` makes every turn hang, so a restarted service finds a worker that is still running.
+    if has(&prompt, "hang") || std::env::var_os("ORBYN_FAKE_HANG_ALL").is_some() {
         // Stays alive until stdin closes, like the real CLI between turns.
 
         match lines.next() {
