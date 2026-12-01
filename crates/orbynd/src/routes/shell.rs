@@ -18,7 +18,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn shell_status(State(state): State<AppState>) -> Json<orbyn_contracts::ShellStatus> {
-    Json(state.core.shell.status())
+    Json(state.core.shell_status())
 }
 
 async fn link_ack(

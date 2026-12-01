@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use orbyn_contracts::Project;
+use orbyn_contracts::{BackgroundPause, BackgroundPauseRule, Project, ShellStatus};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -51,6 +51,15 @@ impl Profile {
             _ => Profile::Balanced,
         }
     }
+
+    /// The name the stored setting uses for this profile.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Profile::Balanced => "balanced",
+            Profile::Saver => "saver",
+            Profile::Performance => "performance",
+        }
+    }
 }
 
 /// The time between two background passes for `minutes` at `profile`. Zero or a
@@ -73,11 +82,26 @@ pub fn period(profile: Profile, minutes: f64) -> Option<Duration> {
     Some(Duration::from_secs(seconds as u64))
 }
 
+/// The rule that pauses background work now, or none when it may run. The screen lock
+/// comes first because it pauses every profile; only Saver also pauses on battery or
+/// in low power, because those are the conditions its slower cadence exists for.
+pub fn pause_rule(profile: Profile, power: PowerState) -> Option<BackgroundPauseRule> {
+    if power.locked {
+        Some(BackgroundPauseRule::ScreenLocked)
+    } else if profile == Profile::Saver && power.on_battery {
+        Some(BackgroundPauseRule::OnBattery)
+    } else if profile == Profile::Saver && power.low_power {
+        Some(BackgroundPauseRule::LowPower)
+    } else {
+        None
+    }
+}
+
 /// Whether background work steps aside for the machine's power state. Every profile
 /// pauses while the screen is locked; only Saver also pauses on battery or in low
 /// power, because those are the conditions its slower cadence exists for.
 pub fn paused(profile: Profile, power: PowerState) -> bool {
-    power.locked || (profile == Profile::Saver && (power.on_battery || power.low_power))
+    pause_rule(profile, power).is_some()
 }
 
 /// Why a background loop is about to do another pass.
@@ -165,6 +189,20 @@ impl Core {
             Profile::from_value(&self.background_setting(PROFILE_SETTING)),
             self.shell.power(),
         )
+    }
+
+    /// What a window shows about background work right now: the stored profile and
+    /// whether it pauses, and by which rule.
+    pub fn shell_status(&self) -> ShellStatus {
+        let profile = Profile::from_value(&self.background_setting(PROFILE_SETTING));
+        let rule = pause_rule(profile, self.shell.power());
+        let mut status = self.shell.status();
+        status.background = BackgroundPause {
+            paused: rule.is_some(),
+            rule,
+            profile: profile.as_str().to_owned(),
+        };
+        status
     }
 
     async fn provider_health_loop(&self, stop: CancellationToken) {
@@ -323,9 +361,12 @@ async fn fetch_origin(path: &Path) -> FetchOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::testing::TempDir;
+    use std::collections::BTreeMap;
+
     use serde_json::json;
+
+    use super::*;
+    use crate::{CoreConfig, testing::TempDir};
 
     fn seconds(profile: Profile, minutes: f64) -> Option<u64> {
         period(profile, minutes).map(|duration| duration.as_secs())
@@ -446,6 +487,136 @@ mod tests {
                 assert_eq!(paused(profile, power), want, "{profile:?} {power:?}");
             }
         }
+    }
+
+    #[test]
+    fn each_pause_rule_is_named_and_lock_comes_first() {
+        let unlocked = PowerState::default();
+        assert_eq!(pause_rule(Profile::Saver, unlocked), None);
+        assert_eq!(
+            pause_rule(
+                Profile::Balanced,
+                PowerState {
+                    locked: true,
+                    ..unlocked
+                }
+            ),
+            Some(BackgroundPauseRule::ScreenLocked)
+        );
+        assert_eq!(
+            pause_rule(
+                Profile::Saver,
+                PowerState {
+                    on_battery: true,
+                    ..unlocked
+                }
+            ),
+            Some(BackgroundPauseRule::OnBattery)
+        );
+        assert_eq!(
+            pause_rule(
+                Profile::Saver,
+                PowerState {
+                    low_power: true,
+                    ..unlocked
+                }
+            ),
+            Some(BackgroundPauseRule::LowPower)
+        );
+        // Battery comes before low power, and the screen lock wins over both.
+        assert_eq!(
+            pause_rule(
+                Profile::Saver,
+                PowerState {
+                    on_battery: true,
+                    low_power: true,
+                    ..unlocked
+                }
+            ),
+            Some(BackgroundPauseRule::OnBattery)
+        );
+        assert_eq!(
+            pause_rule(
+                Profile::Saver,
+                PowerState {
+                    locked: true,
+                    on_battery: true,
+                    low_power: true,
+                }
+            ),
+            Some(BackgroundPauseRule::ScreenLocked)
+        );
+    }
+
+    #[test]
+    fn balanced_and_performance_never_pause_on_battery_or_low_power() {
+        for profile in [Profile::Balanced, Profile::Performance] {
+            for power in [
+                PowerState {
+                    on_battery: true,
+                    ..PowerState::default()
+                },
+                PowerState {
+                    low_power: true,
+                    ..PowerState::default()
+                },
+                PowerState {
+                    on_battery: true,
+                    low_power: true,
+                    ..PowerState::default()
+                },
+            ] {
+                assert_eq!(pause_rule(profile, power), None, "{profile:?} {power:?}");
+                assert!(!paused(profile, power), "{profile:?} {power:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_profile_names_itself_as_it_is_stored() {
+        assert_eq!(Profile::Balanced.as_str(), "balanced");
+        assert_eq!(Profile::Saver.as_str(), "saver");
+        assert_eq!(Profile::Performance.as_str(), "performance");
+    }
+
+    #[test]
+    fn shell_status_reports_the_stored_profile_and_the_power_rule() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+
+        assert_eq!(core.shell_status().background, BackgroundPause::default());
+
+        core.set_preferences(
+            None,
+            &BTreeMap::from([("background_activity_profile".into(), json!("saver"))]),
+        )
+        .unwrap();
+        assert!(core.shell.on_line(r#"{"type":"power","on_battery":true}"#));
+        assert_eq!(
+            core.shell_status().background,
+            BackgroundPause {
+                paused: true,
+                rule: Some(BackgroundPauseRule::OnBattery),
+                profile: "saver".into(),
+            }
+        );
+
+        assert!(
+            core.shell
+                .on_line(r#"{"type":"power","locked":true,"on_battery":true}"#)
+        );
+        assert_eq!(
+            core.shell_status().background.rule,
+            Some(BackgroundPauseRule::ScreenLocked)
+        );
+
+        assert!(core.shell.on_line(r#"{"type":"power"}"#));
+        let background = core.shell_status().background;
+        assert!(!background.paused);
+        assert_eq!(background.rule, None);
+        assert_eq!(background.profile, "saver");
     }
 
     #[test]
