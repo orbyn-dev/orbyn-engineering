@@ -80,6 +80,15 @@ pub enum ServiceMessage {
         viewport: (u32, u32),
         screenshot: bool,
         allowed_ms: u64,
+        /// How long to listen for console errors after load; absent from a service that does not read it.
+        #[serde(default)]
+        console_ms: Option<u64>,
+        /// Whether to measure the page.
+        #[serde(default)]
+        metrics: bool,
+        /// The check's own script, evaluated in the loaded page.
+        #[serde(default)]
+        probe: Option<String>,
     },
 }
 
@@ -585,11 +594,29 @@ mod tests {
                 viewport,
                 screenshot,
                 allowed_ms,
+                console_ms: None,
+                metrics: false,
+                probe: None,
             } if request_id == "r1"
                 && url == "http://127.0.0.1:5173/"
                 && viewport == (1280, 800)
                 && screenshot
                 && allowed_ms == 120_000
+        ));
+    }
+
+    #[test]
+    fn a_page_check_carries_the_console_measure_and_probe_fields_when_asked() {
+        let line = r#"{"type":"page_check","request_id":"r2","url":"http://127.0.0.1:5173/","viewport":[1280,800],"screenshot":false,"allowed_ms":9000,"console_ms":5000,"metrics":true,"probe":"1+1"}"#;
+        let message: ServiceMessage = serde_json::from_str(line).expect("a page check");
+        assert!(matches!(
+            message,
+            ServiceMessage::PageCheck {
+                console_ms: Some(5000),
+                metrics: true,
+                ref probe,
+                ..
+            } if probe.as_deref() == Some("1+1")
         ));
     }
 
