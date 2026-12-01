@@ -1,6 +1,7 @@
 import { ArrowUp, Check, ChevronDown, ChevronRight, MoreHorizontal, RotateCw, Copy, Search, SlidersHorizontal, Square, SquareArrowOutUpRight, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useUi } from "../../../../product/state/ui";
+import { hiddenValues } from "../../../../product/composer/hiddenValues";
 import { StartCrewDialog, lineCountOf, useCrewFlag, type CrewBrief } from "../../../crew";
 import { addTerminalChip } from "../terminalChip";
 import { Button, IconButton } from "../../../../ui/controls";
@@ -8,6 +9,7 @@ import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
 import type { BlockTerminal, CommandBlock, CommandBlocksApi } from "./blocksContract";
 import { cleanCommand, durationWords, filterBlockLines, findTextMatches, lastLines, rerunText, runningClock, type TextMatch } from "./blockText";
+import { HiddenMark, HiddenMeta } from "./HiddenMark";
 import { readBlockOutput, type BlockOutput } from "./readOutput";
 
 /** Lines a block shows before "Show all". */
@@ -57,6 +59,10 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
   const [crewOpen, setCrewOpen] = useState(false);
   const running = isRunning(block);
   const failed = isFailed(block);
+  /** A running or collapsed block has no output line to sit under, so its count goes in the header. */
+  const metaHidden = collapsed || running ? block.hidden_count : undefined;
+  /** A finished expanded block draws its count under the output; a running one keeps it in the header. */
+  const underHidden = running ? undefined : block.hidden_count;
   const command = cleanCommand(block.command);
   const rerun = rerunText(block.command);
   const [reading, setReading] = useState<Reading>({ status: "loading" });
@@ -150,7 +156,8 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
       const output = await readAll();
       if (output === null) return say("Couldn't read the output");
       const lines = output.replace(/\n$/, "").split("\n").length;
-      if (addTerminalChip(terminal.threadId, { title: command, output, lineStart: 1, lineEnd: lines, command, exitCode: block.exit_code }, "This output is too long for one message. Filter it first.")) {
+      const hidden = hiddenValues(block.hidden_count);
+      if (addTerminalChip(terminal.threadId, { title: command, output, lineStart: 1, lineEnd: lines, command, exitCode: block.exit_code, ...(hidden === null ? {} : { hidden }) }, "This output is too long for one message. Filter it first.")) {
         say("Output added to your message");
       }
     } finally {
@@ -255,6 +262,7 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
         </span>
         <span className="cb-meta" data-tone={failed ? "failed" : undefined}>
           {metaOf(block, now)}
+          <HiddenMeta count={metaHidden} />
         </span>
         <span className="cb-acts" role="toolbar" aria-label="Block actions">
           {block.fullscreen ? null : (
@@ -295,7 +303,10 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
         </span>
       </div>
       {collapsed ? null : block.fullscreen ? (
-        <div className="cb-note">Full-screen program, output not kept</div>
+        <>
+          <div className="cb-note">Full-screen program, output not kept</div>
+          <HiddenMark count={underHidden} />
+        </>
       ) : (
         <>
           {filterOpen ? (
@@ -315,6 +326,7 @@ export function BlockCard({ api, terminal, block, tick, now, selected, collapsed
             matches={matches}
             current={current}
           />
+          <HiddenMark count={underHidden} />
         </>
       )}
       {!collapsed && running && interrupt ? (

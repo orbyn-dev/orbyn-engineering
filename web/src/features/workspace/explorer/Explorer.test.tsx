@@ -317,7 +317,7 @@ it("offers Open and the path copies on a file, and no worktree removal", async (
   await user.keyboard("{Escape}");
   await user.pointer({ keys: "[MouseRight]", target: row("main") });
   const worktree = await screen.findByRole("menu", { name: "Worktree actions" });
-  expect(within(worktree).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["New thread here", "Copy path"]);
+  expect(within(worktree).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["New file", "New folder", "New thread here", "Copy path"]);
 });
 
 const OUTSIDE_EDITOR = [{ id: "code", name: "VS Code", launch_style: "goto", file_manager: false }];
