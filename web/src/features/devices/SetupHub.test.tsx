@@ -1,9 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createDevicesMock, createDevicesPlannedMock } from "../../../mock/devices";
+import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock } from "../../../mock/devices";
 import { installMockFetch } from "../../test-support";
 import type { PlatformStatus } from "./contract";
+import { setAgentApi } from "./agentApi";
 import { setDevicesApi } from "./api";
 import { setDevicesPlannedApi } from "./planned";
 import { SetupHub } from "./setup/SetupHub";
@@ -17,7 +18,7 @@ beforeEach(() => {
   setDevicesApi(devices);
 });
 
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { setAgentApi(null); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const available: PlatformStatus[] = [{ platform: "android", available: true }, { platform: "ios", available: true }];
 const INSTALL_NOTE = "Install downloads agent-device 0.21.44 from the npm registry, checks it against a pinned hash, and unpacks it into Orbyn’s own folder. Nothing is run and nothing is added to your PATH.";
@@ -249,19 +250,33 @@ it("keeps Continue on the required platform tools alone while agent-device is mi
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 });
 
-it("turns agent access on through the Planned toggle and finishes with the device summary", async () => {
-  const planned = createDevicesPlannedMock();
-  setDevicesPlannedApi(planned);
+it("turns agent access on through the service and finishes with the device summary", async () => {
+  const agentApi = createAgentDeviceApiMock();
+  setAgentApi(agentApi);
+  setDevicesPlannedApi(createDevicesPlannedMock());
   const user = userEvent.setup();
   render(page(3, "android"));
   const toggle = await screen.findByRole("switch", { name: "Let agents use devices" });
+  await waitFor(() => expect(toggle).toBeEnabled());
   expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(agentApi.writes).toEqual([]);
   await user.click(toggle);
-  await waitFor(() => expect(planned.accessWrites).toEqual([true]));
-  expect(toggle).toHaveAttribute("aria-checked", "true");
+  await waitFor(() => expect(agentApi.writes).toEqual([{ type: "access", enabled: true }]));
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
   await user.click(screen.getByRole("button", { name: "Finish" }));
   expect(await screen.findByRole("heading", { name: "Devices are ready" })).toBeVisible();
+  expect(await screen.findByText("On. Agents can use devices when a run asks.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Open iPhone 17 Pro" })).toBeVisible();
+});
+
+it("draws the Planned note on step 3 when the service has no agent-access route", async () => {
+  const agentApi = createAgentDeviceApiMock();
+  agentApi.failNextRead("not_found");
+  setAgentApi(agentApi);
+  render(page(3, "android"));
+  expect(await screen.findByText("Agent access is not available on this service yet; it always stays off.")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Let agents use devices" })).toBeDisabled();
+  expect(agentApi.writes).toEqual([]);
 });
 
 it("says the setup is Planned and keeps Continue shut when the production client answers nothing", async () => {

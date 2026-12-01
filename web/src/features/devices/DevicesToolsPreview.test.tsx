@@ -73,14 +73,14 @@ it("draws the lead's answer, the granted chip and the revoked chip state", async
 it("draws the revoked state without the chip and with the agent's plain message", async () => {
   render(<DevicesToolsPreview frame="device-agent-permission-revoked" />);
   expect(await screen.findByText("Access to devices was turned off")).toBeVisible();
-  expect(screen.getByText("I lost access to the device, so I cannot take a screenshot. Turn access on in the Device tab if you want me to continue.")).toBeVisible();
+  expect(screen.getByText("I lost access to the device, so I cannot take a screenshot. Turn on Agent access in the Devices tab ⋯ › Agent access if you want me to continue.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Device" })).toBeNull();
 });
 
 it("draws agent access off with the failed call and no ask", async () => {
   render(<DevicesToolsPreview frame="device-agent-off" />);
   expect(await screen.findByText("Agent access is off")).toBeVisible();
-  expect(screen.getByText("Devices are off for agents, so I cannot open the simulator. Turn on Agent access in the Device tab, or open the device yourself and I will read screenshots you attach.")).toBeVisible();
+  expect(screen.getByText("Devices are off for agents, so I cannot open the simulator. Turn on Agent access in the Devices tab ⋯ › Agent access, or open the device yourself and I will read screenshots you attach.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
   expect(screen.queryByText("Waiting for you")).toBeNull();
 });

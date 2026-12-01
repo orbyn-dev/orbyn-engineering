@@ -32,6 +32,9 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   const stored = useUi((state) => state.devices);
   const setPrefs = useUi((state) => state.setPrefs);
   const [view, setView] = useState<View | null>(null);
+  // "Setup and tools…" opens the hub on step 1, "Agent access…" opens it on step 3.
+  const [hubStep, setHubStep] = useState<1 | 3>(1);
+  const openHub = (step: 1 | 3) => { setHubStep(step); setView("setup"); };
   const [overrides, setOverrides] = useState<ReadonlyMap<string, Device>>(new Map());
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState("");
@@ -116,9 +119,9 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
 
   const planned = view === "setup" || view === "versions";
   const menuItems: MenuItem[] = [
-    { label: "Setup and tools…", onSelect: () => setView("setup") },
+    { label: "Setup and tools…", onSelect: () => openHub(1) },
     { label: "Tool versions…", onSelect: () => setView("versions") },
-    { label: "Agent access…", disabled: true, title: "The agent-access toggle is Planned.", content: <span className="dev-menu-note">Agent access… <Pill>Planned</Pill></span> },
+    { label: "Agent access…", onSelect: () => openHub(3) },
     { label: "All devices", separatorBefore: true, onSelect: () => { setShowList(true); setFailure(""); } },
   ];
 
@@ -151,7 +154,8 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
 
       {view === "setup" ? (
         <SetupHub
-          key={`setup:${seen}:${platforms.map((one) => `${one.platform}:${one.available}`).join(",")}`}
+          initialStep={hubStep}
+          key={`setup:${seen}:${hubStep}:${platforms.map((one) => `${one.platform}:${one.available}`).join(",")}`}
           platforms={platforms}
           deviceToOpen={device ?? devices[0] ?? null}
           onOpen={(id) => { setView("devices"); if (id) openDevice(id); }}
@@ -182,7 +186,8 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
                   save({ active: id, float: { id, ...floatPlace } });
                   useUi.getState().closePanel();
                 }}
-                onSetup={() => setView("setup")}
+                onSetup={() => openHub(1)}
+                onAgentAccess={() => openHub(3)}
                 onShutdown={(one) => void shutdown(one)}
               />
               {device ? (
