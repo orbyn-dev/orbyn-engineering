@@ -329,6 +329,15 @@ export async function startLinearStandIn(options: LinearStandInOptions = {}): Pr
         }
         return;
       }
+      // Linear refuses an assignee id it does not know with HTTP 200 and an `invalid input` error (documented error type), and stores nothing.
+      const assignee = stringValue(record(record(parsed.variables).input).assigneeId);
+      if (operation === "OrbynIssueCreate" && assignee && !state.members.some((member) => member.id === assignee)) {
+        sendJson(response, 200, {
+          errors: [{ message: "Entity not found: User - Could not find referenced User.", extensions: { type: "invalid input", userError: true } }],
+          data: { issueCreate: null },
+        });
+        return;
+      }
       const answer = await linearAnswer(operation, query, record(parsed.variables), state);
       if (answer === "unsupported") {
         sendJson(response, 501, { errors: [{ message: `The tracker stand-in does not model ${operation}.`, extensions: { code: "UNSUPPORTED" } }] });
