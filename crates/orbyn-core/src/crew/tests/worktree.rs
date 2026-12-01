@@ -751,23 +751,26 @@ async fn a_branch_another_checkout_holds_is_reused_and_kept() {
 }
 
 /// Issue #436, box 3: a change in the lead's checkout does not fail a writer's `file_scope`. The lead
-/// leaves an uncommitted file outside the brief's lease, one start is made with the crew writer
-/// worktrees flag on through `crew_start` as production does, and the writer works and reports in the
-/// checkout that start made. The verifier's `file_scope` passes because the diff it reads is the
-/// writer's own checkout, which never held the lead's file — and the same check over the lead's
-/// checkout fails, so the pass is the writer's checkout's, not a check that could never see the file.
+/// leaves an uncommitted file outside the brief's lease and under the key's protected paths, one start
+/// is made with the crew writer worktrees flag on through `crew_start` as production does, and the
+/// writer works and reports in the checkout that start made. The verifier's `file_scope` passes
+/// because the diff it reads is the writer's own checkout, which never held the lead's file — and the
+/// same check over the lead's checkout fails, so the pass is the writer's checkout's, not a check that
+/// could never see the file. The file is protected so both of the start's baselines are read from the
+/// writer's checkout: the protected-file snapshot would name it missing in that checkout, and the index
+/// flags would name another directory than the one checked, so moving only one of the two still fails.
 /// Every other test here asks for a checkout directly and never enables the flag, so this is the only
 /// one that exercises a real start making a writer's checkout.
 ///
 /// It does not pass today, and that is box 3's answer: the start still records the key's protected
-/// files and the checkout's index flags from the lead's checkout, so the verifier refuses the writer's
-/// own checkout and runs no check at all. #436's rest moves both baselines to the worker's checkout;
-/// the ignore comes off with them.
+/// files and the checkout's index flags from the lead's checkout, so the verifier fails the writer's
+/// own checkout on the protected file that checkout never held and runs no check at all. #436's rest
+/// moves both baselines to the worker's checkout; the ignore comes off with them.
 #[ignore = "box 3 of #436: with the crew writer worktrees flag on, a start still records the key's \
             protected files and the checkout's index flags from the lead's checkout, so the verifier \
-            refuses the writer's own checkout (the index flags were recorded for another directory \
-            than the one checked) and runs no check; un-ignore when both baselines move to the \
-            worker's checkout"]
+            fails the writer's own checkout on the protected file the lead left uncommitted there and \
+            would refuse its index flags, recorded for another directory than the one checked; \
+            un-ignore when both baselines move to the worker's checkout"]
 #[tokio::test]
 async fn a_lead_checkout_change_does_not_fail_the_writers_file_scope() {
     let world = harness::world_writer_worktrees(std::sync::Arc::new(|_, checkout: &Path| {
@@ -777,15 +780,18 @@ async fn a_lead_checkout_change_does_not_fail_the_writers_file_scope() {
     }))
     .await;
     let repo = Path::new(&world.repo);
-    // The lead's own work, uncommitted and outside every path the brief may write.
+    // The lead's own work, uncommitted and outside every path the brief may write, under the key's
+    // protected paths (`tests/**`) so the protected-file baseline is this file's too: recorded from
+    // the lead's checkout it names a file the writer's checkout never held.
+    std::fs::create_dir_all(repo.join("tests")).unwrap();
     std::fs::write(
-        repo.join("lead-note.txt"),
+        repo.join("tests/lead-note.txt"),
         "the lead's uncommitted change\n",
     )
     .unwrap();
     assert_eq!(
         git_out(repo, &["status", "--porcelain"]),
-        "?? lead-note.txt",
+        "?? tests/",
         "the lead's change is uncommitted in the lead's checkout"
     );
 
@@ -810,7 +816,7 @@ async fn a_lead_checkout_change_does_not_fail_the_writers_file_scope() {
     );
     assert!(checkout.is_dir(), "{} is a checkout", checkout.display());
     assert!(
-        !checkout.join("lead-note.txt").exists(),
+        !checkout.join("tests").exists(),
         "the lead's uncommitted change is not in the writer's checkout"
     );
 
