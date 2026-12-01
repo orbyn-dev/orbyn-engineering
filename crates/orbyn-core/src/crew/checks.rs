@@ -54,6 +54,8 @@ pub struct Ran {
     /// What failed, by name: the failing tests, or the files outside the lease. The loop guard
     /// compares these, not the output, which changes between runs.
     pub names: Vec<String>,
+    /// What a page check observed, before the core caps it for storage. None for every other check.
+    pub page: Option<orbyn_contracts::PageDetail>,
 }
 
 /// Where the checks run.
@@ -74,6 +76,7 @@ pub(super) fn ran(outcome: CheckOutcome, command: String, log: String, started: 
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         reason: None,
         names: Vec::new(),
+        page: None,
     }
 }
 

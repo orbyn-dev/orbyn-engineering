@@ -83,6 +83,7 @@ fn live_evidence(core: &Core, id: &str) -> Vec<String> {
         artifacts: Vec::new(),
         proves: CrewShortText::new("It runs.").unwrap(),
         does_not_prove: CrewShortText::new("Anything else.").unwrap(),
+        page: None,
     };
     evidence.id = CrewObject::Evidence(evidence.clone())
         .computed_id()

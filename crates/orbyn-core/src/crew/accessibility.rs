@@ -400,6 +400,33 @@ fn short_selector(text: &str) -> String {
     }
 }
 
+/// The counts the probe observed: one per violation entry, by the impact of its fixed rule, and the distinct rule ids from
+/// the runner's own table (never a string the page supplied).
+fn page_detail<'a>(found: impl Iterator<Item = &'a Violation>) -> orbyn_contracts::PageDetail {
+    let (mut violations, mut moderate, mut serious) = (0_u32, 0_u32, 0_u32);
+    let mut rules: Vec<String> = Vec::new();
+    for violation in found {
+        violations = violations.saturating_add(1);
+        match violation.rule.impact() {
+            Impact::Moderate => moderate = moderate.saturating_add(1),
+            Impact::Serious => serious = serious.saturating_add(1),
+        }
+        let id = violation.rule.id();
+        if !rules.iter().any(|seen| seen == id) {
+            rules.push(id.to_owned());
+        }
+    }
+    orbyn_contracts::PageDetail::Accessibility {
+        violations,
+        minor: 0,
+        moderate,
+        serious,
+        critical: 0,
+        rules,
+        truncated: false,
+    }
+}
+
 /// Turns the parsed violations into one result: serious violations fail; moderate ones are notes
 /// unless the key asked for the moderate bar.
 fn judge(violations: Vec<Violation>, bar: Impact, description: String, started: Instant) -> Ran {
@@ -434,10 +461,14 @@ fn judge(violations: Vec<Violation>, bar: Impact, description: String, started: 
         log.push('\n');
     }
     log.push_str(LIMIT);
+    let detail = page_detail(failing.iter().chain(notes.iter()));
     if failing.is_empty() {
-        return ran(CheckOutcome::Pass, description, log, started);
+        let mut result = ran(CheckOutcome::Pass, description, log, started);
+        result.page = Some(detail);
+        return result;
     }
     let mut result = ran(CheckOutcome::Fail, description, log, started);
+    result.page = Some(detail);
     result.names = failing.iter().map(Violation::name).collect();
     result.reason = Some(format!(
         "{} accessibility violation(s) at or above the {} bar.",

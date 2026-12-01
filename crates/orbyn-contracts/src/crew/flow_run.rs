@@ -48,6 +48,11 @@ pub struct FlowRunCheck {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub limit: Option<String>,
+    /// What the page check observed, as it was stored (already capped and scrubbed). Absent for every other check, for a row
+    /// stored before this existed, and until the task is final.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub page: Option<super::PageDetail>,
 }
 }
 
