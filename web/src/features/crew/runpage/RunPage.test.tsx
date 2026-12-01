@@ -121,6 +121,21 @@ describe("the Run page", () => {
     expect(screen.getByRole("button", { name: /Verify/ })).toBeDisabled();
   });
 
+  it("draws a skipped page check as the service wrote it, in the row and under Not verified", async () => {
+    const limit = "A preview needs the app's browser engine, which lives in app/transport, and a decision on who serves the page and what counts as a console error.";
+    const label = `preview: not run by this version. ${limit}`;
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage({
+      checks: [{ label, outcome: "skipped", duration_ms: 0, proves: "The login page loads with no console errors.", commit: "a41c9e2", kind: "preview", limit }],
+      not_verified: [label],
+    })))));
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    expect(await screen.findByText("skipped")).toBeInTheDocument();
+    // The label carries the kind and the limit, so the row and the Not verified line read the same sentence.
+    expect(screen.getAllByText(label)).toHaveLength(2);
+    expect(screen.getByText("no exit code")).toBeInTheDocument();
+    expect(screen.getByText("The login page loads with no console errors.")).toBeInTheDocument();
+  });
+
   it("says a value was hidden and the brief was cut beside the prompt", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage({ prompt: { text: "A short brief.", hidden: true, truncated: true } })))));
     render(<RunPage detail={taskDetail()} pull={null} />);
