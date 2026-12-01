@@ -115,9 +115,21 @@ describe("the Crew run marker on a row", () => {
     // First on the row's metadata line, as the frame draws it, with the frame's own tooltip.
     const line = marked.querySelector("small")!;
     expect(line.firstElementChild).toBe(marks[0]);
-    expect(marks[0]).toHaveAttribute("title", "Made by a crew. Opens its run page.");
+    expect(marks[0]).toHaveAttribute("title", "Made by a crew.");
     expect(marks[0]!.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByText("Pull 143").closest("li")).not.toHaveTextContent("Crew run");
+  });
+
+  it("takes the marker away when Crew Preview turns off", async () => {
+    vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142)], failed: [] });
+    vi.stubGlobal("fetch", linkRead(142));
+    useConnection.setState({ crewPreview: true });
+    render(<PullsPage />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.getAllByText("Crew run")).toHaveLength(1);
+    await act(async () => useConnection.setState({ crewPreview: false }));
+    expect(screen.queryByText("Crew run")).toBeNull();
   });
 
   it("asks no Crew route and marks no row while Crew Preview is off", async () => {

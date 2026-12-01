@@ -735,7 +735,7 @@ describe("the Run tab", () => {
     useConnection.setState({ crewPreview: true });
     await show(detail());
     const mark = screen.getByText("Crew run");
-    expect(mark).toHaveAttribute("title", "Made by a crew. Opens its run page.");
+    expect(mark).toHaveAttribute("title", "Made by a crew.");
     expect(document.querySelector(".page-bar")).toContainElement(mark);
     expect(mark.previousElementSibling?.tagName).toBe("H1");
     expect(mark.nextElementSibling).toHaveClass("pull-sub");

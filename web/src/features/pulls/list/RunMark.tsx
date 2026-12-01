@@ -8,7 +8,7 @@ import { Workflow } from "lucide-react";
  */
 export function RunMark({ first }: { first?: boolean }) {
   return (
-    <span className="pull-crewrun" data-first={first || undefined} title="Made by a crew. Opens its run page.">
+    <span className="pull-crewrun" data-first={first || undefined} title="Made by a crew.">
       <Workflow size={12} aria-hidden /> Crew run
     </span>
   );

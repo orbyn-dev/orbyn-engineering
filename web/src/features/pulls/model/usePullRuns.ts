@@ -25,19 +25,33 @@ export function usePullRuns(entries: readonly PullListEntry[]): ReadonlySet<stri
       const kept = new Set([...known].filter((key) => keys.has(key)));
       return kept.size === known.size ? known : kept;
     });
+    // Crew Preview off: the client asks nothing, so no marker survives it.
+    if (!crewPreview) {
+      setRuns(NONE);
+      return;
+    }
     if (entries.length === 0) return;
-    const found = new Set<string>();
+    // Each answered read settles its own row: a hit adds the marker, a miss or a failure takes it away, so a row keeps its
+    // marker until its own read says otherwise and nothing flickers while the pass runs.
+    const settle = (key: string, made: boolean) =>
+      setRuns((known) => {
+        if (known.has(key) === made) return known;
+        const next = new Set(known);
+        if (made) next.add(key);
+        else next.delete(key);
+        return next;
+      });
     let next = 0;
     const worker = async () => {
       while (next < entries.length && !abort.signal.aborted) {
         const entry = entries[next++]!;
         try {
           const link = await runLinkClient().forPull(entry.project_id, entry.pull.number, abort.signal);
-          if (abort.signal.aborted || !link) continue;
-          found.add(detailsKey(entry.project_id, entry.pull.number));
-          setRuns(new Set(found));
+          if (abort.signal.aborted) continue;
+          settle(detailsKey(entry.project_id, entry.pull.number), link !== null);
         } catch {
           // A read that failed says no crew run made it, which is the same row: no marker at all.
+          if (!abort.signal.aborted) settle(detailsKey(entry.project_id, entry.pull.number), false);
         }
       }
     };
