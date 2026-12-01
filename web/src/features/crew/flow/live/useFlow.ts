@@ -17,6 +17,9 @@ export const useRunPage = (id: string) => useAsync(`flow-run:${id}`, (signal) =>
 /** One task's checks, the artifacts they named and the change they read. A 404 means this service has no artifacts read. */
 export const useTaskArtifacts = (id: string) => useAsync(`flow-artifacts:${id}`, (signal) => flowApi.artifacts(id, signal));
 
+/** One task's restart history. A failed read (an older service has no route) draws nothing, so the zoom never shows its error. */
+export const useTaskLedger = (id: string) => useAsync(`flow-ledger:${id}`, (signal) => flowApi.ledger(id, signal));
+
 /** Reads again on a timer while the window is shown. Nothing is written. */
 export function useRefresh(reload: () => Promise<void>, paused: boolean) {
   useEffect(() => {
