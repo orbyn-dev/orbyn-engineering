@@ -155,6 +155,36 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Crew”.");
   });
 
+  it("holds the Account note until the account read answers", async () => {
+    installMockFetch();
+    const account = holdFetch("GET", "/api/account");
+    render(<SettingsPage section="account" onClose={() => undefined} />);
+    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
+    // Nothing says the page is off while the account read is in flight: its gate may be on.
+    expect(screen.queryByText(/off on this device/)).toBeNull();
+    expect(screen.queryByText(/There is no setting called/)).toBeNull();
+    // The read was only held for that check; letting it answer leaves no read in flight for the next test.
+    await act(async () => {
+      account.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  });
+
+  it("shows the Account note once the account read answers the gate is off", async () => {
+    installMockFetch();
+    // The default mock has the sign-in gate off: the read answers `available: false` and only then may the note draw.
+    const account = holdFetch("GET", "/api/account");
+    render(<SettingsPage section="account" onClose={() => undefined} />);
+    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
+    expect(screen.queryByText(/off on this device/)).toBeNull();
+    await act(async () => {
+      account.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Account”.");
+  });
+
   it("never calls a Crew page off when the connection info says Crew is on, even before the flag catches up", async () => {
     const mock = installMockFetch();
     mock.reset("crew");

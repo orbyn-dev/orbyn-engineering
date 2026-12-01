@@ -31,6 +31,16 @@ export function useAccountAvailable(): boolean {
   return useAccount().data?.available === true;
 }
 
+/**
+ * The Settings list's Account category, with its third answer kept apart: `on` is false until the account read answers, and
+ * `known` says whether that false is the service's own "off" or only the read's start value. A page-local note waits on
+ * `known`, so a gate that is on elsewhere is never called off while the read is in flight; a failed read stays unknown.
+ */
+export function useAccountGate(): { on: boolean; known: boolean } {
+  const view = useAccount();
+  return { on: view.data?.available === true, known: view.status === "ready" };
+}
+
 const changes = (count: number) => `${count} ${count === 1 ? "change" : "changes"}`;
 
 function Status({ view }: { view: AccountView }) {
