@@ -336,7 +336,9 @@ test("a preset location sends geo fix with longitude before latitude", async ({ 
   const place = drawer.getByRole("combobox", { name: "Place", exact: true });
   await expect(place).toHaveValue("None");
 
-  const write = await changeOnce(page, writes, () => place.selectOption("London"), {
+  const write = await changeOnce(page, writes, async () => {
+    await place.selectOption("London");
+  }, {
     type: "location",
     place: "London",
   });
