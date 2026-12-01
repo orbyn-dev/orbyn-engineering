@@ -59,10 +59,10 @@ function agentSeed(frame: string, device: Device): Seed {
     return { access: true, request: { id: "req-1", agent: "Claude Code", device: device.name, thread: "preview-thread" }, grant: null };
   }
   if (frame === "device-agent-permission-lead") {
-    return { access: true, request: null, grant: { agent: "Claude Code", device: device.name, scope: "thread", thread: "preview-thread", by: "lead", mode: "Autopilot Full" } };
+    return { access: true, request: null, grant: { agent: "Claude Code", device: device.name, scope: "thread", thread: "preview-thread", by: "lead", mode: "Autopilot Full", paused: false } };
   }
   if (frame === "device-agent-permission-granted") {
-    return { access: true, request: null, grant: { agent: "Claude Code", device: device.name, scope: "thread", thread: "preview-thread" } };
+    return { access: true, request: null, grant: { agent: "Claude Code", device: device.name, scope: "thread", thread: "preview-thread", paused: false } };
   }
   return { access: false, request: null, grant: null };
 }

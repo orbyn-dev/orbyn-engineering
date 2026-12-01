@@ -31,6 +31,8 @@ pub struct DeviceGrant {
     pub by: Option<String>,
     pub mode: Option<String>,
     pub granted_at: String,
+    /// The person has taken the device over: the agent's requests are refused until they hand it back.
+    pub paused: bool,
 }
 
 fn grant_row(row: &Row<'_>) -> rusqlite::Result<DeviceGrant> {
@@ -43,6 +45,7 @@ fn grant_row(row: &Row<'_>) -> rusqlite::Result<DeviceGrant> {
         by: row.get("granted_by")?,
         mode: row.get("mode")?,
         granted_at: row.get("granted_at")?,
+        paused: row.get::<_, i64>("paused")? != 0,
     })
 }
 
@@ -64,7 +67,8 @@ pub(super) fn grant_in(
     } else {
         "DO UPDATE SET
              agent = excluded.agent, platform = excluded.platform, name = excluded.name,
-             granted_by = excluded.granted_by, mode = excluded.mode, granted_at = excluded.granted_at"
+             granted_by = excluded.granted_by, mode = excluded.mode, granted_at = excluded.granted_at,
+             paused = 0"
     };
     tx.execute(
         &format!(
@@ -104,7 +108,7 @@ fn read_grant(
 ) -> Result<Option<DeviceGrant>> {
     Ok(conn
         .query_row(
-            "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at
+            "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at, paused
              FROM agent_device_grants WHERE thread_id = ?1 AND device_id = ?2",
             params![thread_id, device_id],
             grant_row,
@@ -137,6 +141,47 @@ impl Store {
     /// The grant for this thread and this device, if any.
     pub fn device_grant(&self, thread_id: &str, device_id: &str) -> Result<Option<DeviceGrant>> {
         read_grant(&self.reader(), thread_id, device_id)
+    }
+
+    /// Pauses or resumes one grant: the person taking a device over, or handing it back. False when there is no
+    /// such grant. Writes one audit row; a repeat of the state it is already in writes none.
+    pub fn set_device_grant_paused(
+        &self,
+        thread_id: &str,
+        device_id: &str,
+        paused: bool,
+        actor: &str,
+    ) -> Result<bool> {
+        self.commit(|tx, _| {
+            let Some(grant) = read_grant(tx, thread_id, device_id)? else {
+                return Ok(false);
+            };
+            if grant.paused != paused {
+                tx.execute(
+                    "UPDATE agent_device_grants SET paused = ?3 WHERE thread_id = ?1 AND device_id = ?2",
+                    params![thread_id, device_id, i64::from(paused)],
+                )?;
+                insert_audit(
+                    tx,
+                    &AuditRecord {
+                        actor: actor.to_owned(),
+                        action: if paused {
+                            "device.agent.pause"
+                        } else {
+                            "device.agent.resume"
+                        }
+                        .into(),
+                        target: grant.device_id.clone(),
+                        decision: None,
+                        source: "user".into(),
+                        thread_id: Some(grant.thread_id.clone()),
+                        run_id: None,
+                        detail: serde_json::json!({ "agent": grant.agent }),
+                    },
+                )?;
+            }
+            Ok(true)
+        })
     }
 
     /// Revokes one thread's grant for one device. False when there was none.
@@ -219,7 +264,7 @@ impl Store {
         Ok(conn
             .query_row(
                 "SELECT g.thread_id, g.device_id, g.agent, g.platform, g.name, g.granted_by,
-                        g.mode, g.granted_at
+                        g.mode, g.granted_at, g.paused
                  FROM agent_device_grants g JOIN threads t ON t.id = g.thread_id
                  WHERE ?1 IS NULL OR t.project_id = ?1
                  ORDER BY g.granted_at DESC, g.rowid DESC LIMIT 1",
@@ -240,7 +285,7 @@ fn delete_one(tx: &Transaction<'_>, thread_id: &str, device_id: &str) -> Result<
 
 fn grants_for_thread(tx: &Transaction<'_>, thread_id: &str) -> Result<Vec<DeviceGrant>> {
     let mut statement = tx.prepare(
-        "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at
+        "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at, paused
          FROM agent_device_grants WHERE thread_id = ?1 ORDER BY device_id",
     )?;
     let rows = statement.query_map([thread_id], grant_row)?;
@@ -249,7 +294,7 @@ fn grants_for_thread(tx: &Transaction<'_>, thread_id: &str) -> Result<Vec<Device
 
 fn all_grants(tx: &Transaction<'_>) -> Result<Vec<DeviceGrant>> {
     let mut statement = tx.prepare(
-        "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at
+        "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at, paused
          FROM agent_device_grants ORDER BY thread_id, device_id",
     )?;
     let rows = statement.query_map([], grant_row)?;

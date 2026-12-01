@@ -5,6 +5,7 @@ import { useAsync } from "../../lib/useAsync";
 import { Button, IconButton, Pill } from "../../ui/controls";
 import { devicesApi, useApiVersion } from "./api";
 import { HINGE_MAX, HINGE_MIN, type ButtonName, type Device, type DeviceAction, type HingePreset } from "./contract";
+import { useDeviceAgent } from "./agent/useDeviceAgent";
 import { clampAngle, controlsFor, crashedNumbers, frozenSentence, hingeLabel, nextOrientation, orientationLabel, plain, postureLabel, screenshotSrc, stateLabel } from "./model";
 import { whenLiveIdle } from "./liveStream";
 import { devicesLivePlannedApi, devicesPlannedApi, liveScreenIsReal, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
@@ -59,7 +60,9 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const [streaming, setStreaming] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [liveAttempt, setLiveAttempt] = useState(0);
-  const [agent, setAgent] = useState<DeviceAgentState | null>(null);
+  const [plannedAgent, setAgent] = useState<DeviceAgentState | null>(null);
+  const held = useDeviceAgent(device.id);
+  const agent = held.state ?? plannedAgent;
   const [agentWorking, setAgentWorking] = useState(false);
   const [typing, setTyping] = useState(initialTyping);
   const [typed, setTyped] = useState(initialText);
@@ -234,6 +237,11 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     setAgentWorking(true);
     setTypingFailure("");
     try {
+      if (held.state) {
+        const refused = await held.setPaused(change === "take_over");
+        if (refused !== null) setTypingFailure(refused);
+        return;
+      }
       const state = await devicesLivePlannedApi().agentState(device.id, change);
       if (state) setAgent(state);
       else setTypingFailure("Handing the device to an agent is Planned. The service has no such action yet.");
@@ -293,6 +301,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   ) : null;
   const agentDriving = agent?.status === "driving";
   const agentPaused = agent?.status === "paused";
+  const agentGranted = agent?.status === "granted";
 
   return (
     <div className="dev-view">
@@ -347,11 +356,11 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         ) : (
           <p className="dev-note">{waitingForFrame ? "Starting the live screen…" : device.state === "booted" ? "No screenshot yet. The live screen is Planned." : "The live screen is Planned."}</p>
         )}
-        {agentDriving || agentPaused ? (
+        {agentDriving || agentGranted || agentPaused ? (
           <div className="dev-agent" data-status={agent?.status} role="status">
-            <span>{agentDriving ? `${plain(agent?.name ?? "An agent", 40)} is using this device` : "Paused. You are in control."}</span>
-            <Button small tone="quiet" busy={agentWorking} disabled={busy} onClick={() => void setAgentHold(agentDriving ? "take_over" : "hand_back")}>
-              {agentDriving ? "Take over" : "Hand back"}
+            <span>{agentPaused ? "Paused. You are in control." : `${plain(agent?.name ?? "An agent", 40)} ${agentDriving ? "is using" : "can use"} this device`}</span>
+            <Button small tone="quiet" busy={agentWorking} disabled={busy} onClick={() => void setAgentHold(agentPaused ? "hand_back" : "take_over")}>
+              {agentPaused ? "Hand back" : "Take over"}
             </Button>
           </div>
         ) : null}

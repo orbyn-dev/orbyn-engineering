@@ -36,7 +36,8 @@ const clone = <T,>(value: T): T => structuredClone(value);
 export type AgentWrite =
   | { type: "access"; enabled: boolean }
   | { type: "answer"; id: string; decision: AgentDeviceDecision; reply?: string }
-  | { type: "revoke"; filter: AgentGrantFilter };
+  | { type: "revoke"; filter: AgentGrantFilter }
+  | { type: "paused"; thread: string; device: string; paused: boolean };
 
 export interface AgentDeviceApiMock extends AgentApi {
   /** How many state reads answered or failed. */
@@ -156,9 +157,18 @@ export function createAgentDeviceApiMock(init: {
           device: waiting.device,
           scope: "thread",
           thread: waiting.thread,
+          paused: false,
         };
       }
       // `once` covers this turn only, so it stores no thread grant; `deny` leaves an earlier grant alone.
+      return snapshot();
+    },
+    async setPaused(thread, device, paused) {
+      writes.push({ type: "paused", thread, device, paused });
+      await enter();
+      if (!(setting && installed)) refuse("agent_access_off");
+      if (grant === null || grant.thread !== thread || grant.device !== device) return refuse("not_found");
+      grant = { ...grant, paused };
       return snapshot();
     },
     async revoke(filter = {}) {

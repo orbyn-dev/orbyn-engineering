@@ -136,6 +136,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/devices/{id}/actions"),
     ("POST", "/api/devices/{id}/push"),
     ("PUT", "/api/devices/agent-access"),
+    ("PUT", "/api/devices/agent-access/grant/paused"),
     ("PUT", "/api/devices/{id}/tools"),
     // Engines, updates, workspace and the shell.
     ("POST", "/api/acp/registry/{id}"),
@@ -497,6 +498,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "PUT",
         "/api/devices/agent-access",
         "turns the person's agent-device access switch on or off",
+    ),
+    (
+        "PUT",
+        "/api/devices/agent-access/grant/paused",
+        "the person takes a device over from the agent that holds a grant for it, or hands it back",
     ),
     (
         "POST",
