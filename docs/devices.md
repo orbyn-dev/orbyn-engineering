@@ -427,6 +427,18 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   keeps the Planned label and draws the unavailable note with no control. Without the person key every write control is absent. Nothing
   here changes Orbyn's own appearance. Show elements stays Planned: the contract has no accessibility tree, so the tab draws its row and
   reason with no control.
+- **Start and restart (slice 1, built, not run against a real simulator).** `POST /api/devices/{id}/start` and `POST /api/devices/{id}/restart` take
+  an empty body and answer the `Device` row read back after the call. Person-only (the person key, like every device write), local only,
+  gated by the same flag as the other device routes, and never reachable through the agent shim: an agent gets no start or stop. The id is
+  matched to the list this call builds (unknown or gone is `device_not_found`, 404), and only the listed UDID reaches argv. iOS: start is
+  `xcrun simctl boot <udid>`; restart is `xcrun simctl shutdown <udid>` then the boot. Simctl's exit 149 ("already in that state") counts as
+  success. Orbyn never opens Simulator.app. Android answers `409 device_start_unsupported` ("Starting an Android emulator is not built
+  yet.") and runs nothing; the emulator child, crash observation and `crashed` come in slice 2. One call runs per device at a time
+  (`device_busy`, shared with actions), and one start or restart per device is accepted every 10 seconds, kept in memory; a call inside
+  the window answers `429 device_start_rate_limited` ("That device was just started. Wait a few seconds."). Each call that reached a
+  listed device writes one audit row, `devices.start` or `devices.restart`, with the device id, platform and outcome only (no path or tool
+  text). **Unverified:** `simctl boot` and its exit 149 were run only against the fake tool in `crates/orbynd/tests/fixtures/devices-fake-tool.js`
+  (its `boot_fail` file picks the exit code), never a real simulator; the list may still read `Booting` right after the call.
 - **Device tools routes (H26, built, wired in the web, not run against real tools).** `web/src/features/devices/toolsApi.ts` calls the three routes with the generated bodies (`DeviceToolsState`, `DeviceToolChange`, `PushOutcome`); `GET /api/devices/{id}/tools` (Local read) answers
   `DeviceToolsState` for a booted device: `controls` lists what the platform offers (a control it lacks is hidden, never disabled) and a field
   it cannot read is `null`. `PUT /api/devices/{id}/tools` takes one `DeviceToolChange` (JSON, max 4 KiB), writes it, and answers the state

@@ -378,6 +378,8 @@
     ["POST","/api/devices/tools/agent-device/install","person"],
     ["POST","/api/devices/{id}/actions","person"],
     ["POST","/api/devices/{id}/push","person"],
+    ["POST","/api/devices/{id}/restart","person"],
+    ["POST","/api/devices/{id}/start","person"],
     ["POST","/api/diagnostics/otlp","local"],
     ["POST","/api/diagnostics/processes/{pid}/pause","local"],
     ["POST","/api/diagnostics/processes/{pid}/resume","local"],

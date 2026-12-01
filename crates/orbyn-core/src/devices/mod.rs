@@ -11,6 +11,7 @@ mod agent_access;
 mod agent_device;
 mod agent_requests;
 mod parse;
+mod start;
 mod state;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -21,6 +22,8 @@ mod tools;
 mod versions;
 
 #[cfg(test)]
+mod start_tests;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod tests;
@@ -30,6 +33,7 @@ pub use agent_device::{
     InstallOutcome, PACKAGE, TARBALL_URL, VERSION,
 };
 pub use agent_requests::LONG_POLL;
+pub use start::{START_RATE_LIMITED_MESSAGE, START_UNSUPPORTED_MESSAGE};
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -86,6 +90,8 @@ pub struct Devices {
     /// Where the optional `agent-device` tarball is unpacked: `<data_dir>/devices/agent-device`.
     data_dir: PathBuf,
     busy: Mutex<HashSet<String>>,
+    /// The start and restart rate cap per device (`start`).
+    starts: start::Starts,
     /// When each listed emulator serial first stopped answering, until it answers again (`state`).
     silent: Mutex<HashMap<String, std::time::Instant>>,
     /// How long a serial stays silent before it reads as frozen.
@@ -140,6 +146,7 @@ impl Devices {
             avd_home: default_avd_home(),
             data_dir,
             busy: Mutex::new(HashSet::new()),
+            starts: start::Starts::new(start::START_CAP),
             silent: Mutex::new(HashMap::new()),
             unresponsive_after: state::UNRESPONSIVE_AFTER,
             locations: Mutex::new(HashMap::new()),
@@ -169,6 +176,7 @@ impl Devices {
             avd_home,
             data_dir,
             busy: Mutex::new(HashSet::new()),
+            starts: start::Starts::new(Duration::ZERO),
             silent: Mutex::new(HashMap::new()),
             unresponsive_after: Duration::ZERO,
             locations: Mutex::new(HashMap::new()),
