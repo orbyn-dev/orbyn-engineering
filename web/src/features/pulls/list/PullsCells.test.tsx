@@ -339,6 +339,23 @@ describe("one details chunk failing", () => {
     expect(screen.getAllByRole("button", { name: /^Merge #/ }).map((one) => one.getAttribute("aria-label"))).toEqual(["Merge #2"]);
   });
 
+  it("claims no merge while the details are on their way, so a row never turns from Ready to merge into Conflicts", async () => {
+    vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" })], failed: [] });
+    let land: (value: { details: ReturnType<typeof details>[]; paused: [] }) => void = () => undefined;
+    vi.mocked(pullsApi.details).mockImplementation(() => new Promise((resolve) => { land = resolve as typeof land; }));
+    render(<PullsPage />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.getByText("Pull 1")).toBeInTheDocument();
+    expect(document.querySelector(".pull-state-word")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Merge #1" })).toBeNull();
+    await act(async () => {
+      land({ details: [details(1, { mergeable: "conflicting" })], paused: [] });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(document.querySelector(".pull-state-word")).toHaveTextContent("Conflicts");
+    expect(screen.queryByRole("button", { name: "Merge #1" })).toBeNull();
+  });
+
   it("leaves the state word alone when the details do not say whether it merges", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" })], failed: [] });
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [details(1, {})], paused: [] });
