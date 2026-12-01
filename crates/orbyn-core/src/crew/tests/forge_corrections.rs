@@ -833,6 +833,19 @@ async fn a_certain_forge_watch_prepares_but_only_a_persons_revert_publishes() {
                 .as_deref(),
             Some(READY)
         );
+        // The forge watch writes the same `main_broken` row the local watch does, with the run that made the
+        // cause certain, so the review read can show it on a real service.
+        let (events, total) =
+            s.w.core
+                .store
+                .crew_autopilot_events_page(Some(&s.task), &["main_broken"], 10, 0)
+                .unwrap();
+        assert_eq!(total, 1, "{events:?}");
+        assert_eq!(events[0].body["certain"], json!(true), "{events:?}");
+        assert!(
+            events[0].body["certain_run"]["run"].is_number(),
+            "{events:?}"
+        );
         let (answer, error) =
             s.w.call(
                 &s.w.lead_token,
