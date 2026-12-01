@@ -136,6 +136,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/devices/tools/agent-device/install"),
     ("POST", "/api/devices/{id}/actions"),
     ("POST", "/api/devices/{id}/push"),
+    ("POST", "/api/devices/{id}/restart"),
+    ("POST", "/api/devices/{id}/start"),
     ("PUT", "/api/devices/agent-access"),
     ("PUT", "/api/devices/agent-access/grant/paused"),
     ("PUT", "/api/devices/{id}/tools"),
@@ -1439,6 +1441,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/devices/{id}/push",
         "sends a notification payload to an iOS simulator; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/start",
+        "boots a local simulator from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/restart",
+        "shuts a local simulator down and boots it again from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
     ),
     (
         "POST",

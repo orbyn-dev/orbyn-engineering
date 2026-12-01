@@ -37,6 +37,16 @@ pub(super) fn action_commands(
     }
 }
 
+/// `xcrun simctl boot <udid>`; `udid` is the one the live list just reported.
+pub(super) fn simulator_boot_command(udid: &str) -> Vec<String> {
+    vec!["simctl".to_owned(), "boot".to_owned(), udid.to_owned()]
+}
+
+/// `xcrun simctl shutdown <udid>`, the first half of a restart.
+pub(super) fn simulator_shutdown_command(udid: &str) -> Vec<String> {
+    vec!["simctl".to_owned(), "shutdown".to_owned(), udid.to_owned()]
+}
+
 /// `adb -s <serial> shell wm size`, read once before a pointer action.
 pub(super) fn screen_size_command(serial: &str) -> Vec<String> {
     adb(serial, &["shell", "wm", "size"])
@@ -189,6 +199,9 @@ fn typing_commands(text: &str, serial: &str) -> Vec<Vec<String>> {
 // UNVERIFIED: `xcrun simctl io <udid> screenshot --type=png <file>`.
 // UNVERIFIED: `xcrun simctl ui <udid> home`.
 // UNVERIFIED: `xcrun simctl shutdown <udid>`.
+// UNVERIFIED: `xcrun simctl boot <udid>`, and its exit 149 when the simulator is
+// already booted. Start and restart (`start.rs`) have only run against the fake
+// tool, never a real simulator.
 fn ios_commands(
     action: &DeviceActionInput,
     udid: &str,

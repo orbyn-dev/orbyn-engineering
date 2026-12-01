@@ -18,6 +18,7 @@
 //   android_mode          "flat", "foldable", "timeout" or "fail"
 //   ios_mode              "normal", "timeout" or "fail"
 //   booted, ios_booted    "0" lists the device as missing or shutdown
+//   boot_fail             exit code for `simctl boot` (149 answers "already booted"); boot and shutdown update the list
 //   fold, hinge           the emulator's posture and hinge angle
 //   wm_size               the Physical size line for `wm size` (1080x2400)
 //   wm_size_override      the Override size line for `wm size` (none by default)
@@ -323,7 +324,20 @@ if (tool === 'xcrun') {
     process.exit(0);
   }
   if (args.includes('ui') && args.includes('home')) process.exit(0);
-  if (args.includes('shutdown')) { write('ios_booted', '0'); process.exit(0); }
+  // `simctl boot|shutdown <udid>` move the simulator the list reads (UDID-1: ios_booted, UDID-2: ios_fold_state).
+  // `boot_fail` holds the exit code a boot answers with (149 is simctl's "already booted").
+  const bootState = (udid, state) => {
+    if (udid === 'UDID-1') write('ios_booted', state === 'Booted' ? '1' : '0');
+    else if (udid === 'UDID-2') write('ios_fold_state', state);
+  };
+  if (args.includes('boot')) {
+    const code = Number(read('boot_fail', '0'));
+    if (code === 149) exit(149, 'Unable to boot device in current state: Booted');
+    if (code !== 0) exit(code, 'boot failed');
+    bootState(args[args.length - 1], 'Booted');
+    process.exit(0);
+  }
+  if (args.includes('shutdown')) { bootState(args[args.length - 1], 'Shutdown'); process.exit(0); }
   if (args.includes('ui') && args.includes('appearance')) {
     if (args.includes('light') || args.includes('dark')) {
       write('ui_appearance', args[args.length - 1]);
