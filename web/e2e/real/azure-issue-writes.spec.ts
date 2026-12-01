@@ -306,7 +306,8 @@ test("a reaction on a comment is a PUT, taking it back is a DELETE, and both rep
   expect(added.comments.map((row) => row.id)).toEqual([written.id]);
   // Azure DevOps reports reactions on comments, not on the work item, so the issue carries none.
   expect(added.reactions ?? null).toBeNull();
-  expect(azure.bodies).toHaveLength(bodiesBefore);
+  // A reaction carries no body: the stand-in read exactly one, and it was empty.
+  expect(bodiesSince(bodiesBefore).map((sent) => sent.body)).toEqual([{}]);
 
   // The same call twice leaves one reaction and answers the same issue.
   const again = await react(key, written.id, "thumbs_up", true);

@@ -407,6 +407,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
         const issue = azureIssueById(state, issueId);
         const comment = issue?.comments.find((row) => String(row.id) === rest[3]);
         const kind = rest[5] ?? "";
+        await read();
         if (!issue || !comment) {
           azureNotFound(response, request, url, "work item comment");
           return;
