@@ -909,6 +909,23 @@ mod tests {
     }
 
     #[test]
+    fn the_command_folder_and_path_hint_parse_and_an_older_line_without_them_still_does() {
+        let shell = ShellBridge::default();
+        let line = r#"{"type":"shell_facts","cli":{"path":"/x/orbyn","installed":true,
+            "folder":"/x","on_path":false},"permissions":[]}"#;
+        assert!(shell.on_line(&line.replace('\n', "")));
+        let cli = shell.status().facts.cli.unwrap();
+        assert_eq!(cli.folder.as_deref(), Some("/x"));
+        assert_eq!(cli.on_path, Some(false));
+        let old =
+            r#"{"type":"shell_facts","cli":{"path":"/x/orbyn","installed":true},"permissions":[]}"#;
+        assert!(shell.on_line(old));
+        let cli = shell.status().facts.cli.unwrap();
+        assert!(cli.folder.is_none());
+        assert!(cli.on_path.is_none());
+    }
+
+    #[test]
     fn a_power_line_updates_the_whole_state() {
         let shell = ShellBridge::default();
         assert_eq!(shell.power(), PowerState::default());
