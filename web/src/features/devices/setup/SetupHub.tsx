@@ -7,6 +7,8 @@ import { devicesApi, useApiVersion } from "../api";
 import type { Device, DeviceToolRow, Platform, PlatformStatus } from "../contract";
 import { plain } from "../model";
 import { devicesPlannedApi, usePlannedApiVersion, type DeviceTool } from "../planned";
+import { AgentAccessSetting } from "../agent/AgentDevice";
+import { useAgentAccess } from "../agent/useAgentAccess";
 import { ToolRow, ToolStepsView } from "./ToolRow";
 
 type Step = 1 | 2 | 3 | "done";
@@ -68,9 +70,6 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   const mac = host ? host === "mac" : macHost();
   const [step, setStep] = useState<Step>(initialStep);
   const [platform, setPlatform] = useState<Platform | null>(initialPlatform ?? (mac ? "ios" : "android"));
-  const [access, setAccess] = useState(false);
-  const [accessBusy, setAccessBusy] = useState(false);
-  const [accessPlanned, setAccessPlanned] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState("");
   const [installing, setInstalling] = useState(initialInstall?.state === "installing");
@@ -91,13 +90,6 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   const status = platform ? platforms.find((one) => one.platform === platform) : undefined;
   const platformMessage = status?.available === false ? plain(status.message, 200) : "";
   const ios = mac;
-  const keep = useRef(access);
-  keep.current = access;
-
-  useEffect(() => {
-    if (tools) setAccess(tools.access);
-  }, [tools]);
-
   const firstPlatform = useRef(platform);
   useEffect(() => {
     if (firstPlatform.current === platform) return;
@@ -175,26 +167,6 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     }
   };
 
-  const toggleAccess = async (on: boolean) => {
-    if (accessBusy) return;
-    setAccessBusy(true);
-    setAccessPlanned(false);
-    try {
-      const answer = await devicesPlannedApi().setAccess(on);
-      if (answer === null) {
-        setAccess(false);
-        setAccessPlanned(true);
-      } else {
-        setAccess(answer);
-        if (tools) read.setData({ ...tools, access: answer });
-      }
-    } catch {
-      setAccess(keep.current);
-    } finally {
-      setAccessBusy(false);
-    }
-  };
-
   const chooseStep = (next: 1 | 2 | 3) => {
     if (step === "done" || next > step) return;
     setStep(next);
@@ -211,11 +183,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           <ul className="dev-tool-list">
             {listed.filter((tool) => tool.required).map((tool) => <ToolRow key={tool.id} tool={tool} />)}
           </ul>
-          <div className="dev-access-summary">
-            <b>Agent access</b>
-            <span className="dev-note">{access ? "On. Agents can use devices when a run asks." : "Off. Agents cannot use devices."}</span>
-            <Button small tone="quiet" onClick={() => setStep(3)}>Change</Button>
-          </div>
+          <AccessSummary onChange={() => setStep(3)} />
           <div className="dev-setup-actions">
             <Button onClick={() => onOpen(deviceToOpen?.id ?? null)}>{deviceToOpen ? `Open ${plain(deviceToOpen.name, 40)}` : "Open Devices"}</Button>
           </div>
@@ -312,40 +280,37 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
       {step === 3 ? (
         <section className="dev-setup-body" aria-label="Agent access">
           <h3 className="dev-setup-title">Agent access</h3>
-          <p className="dev-note">Decide whether agents can use devices. This is off until you turn it on. Off means agents cannot use devices at all. You can change it any time in this tab’s menu.</p>
-          <div className="dev-access">
-            <div>
-              <b>Let agents use devices</b>
-              <p className="dev-note">Agents can open a device, tap, type and take screenshots. They cannot install apps or change device settings without asking.</p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={access}
-              aria-label="Let agents use devices"
-              className="dev-switch"
-              disabled={accessBusy || planned}
-              onClick={() => void toggleAccess(!access)}
-            >
-              <span className="dev-switch-knob" aria-hidden />
-            </button>
-          </div>
+          <p className="dev-note">Decide whether agents can use devices. This is off until you turn it on. Off means agents cannot use devices at all. You can change it any time in this tab’s menu, under Agent access.</p>
+          <AgentAccessSetting />
           <div className="dev-access">
             <div>
               <b>You can take over</b>
               <p className="dev-note">Touching the device pauses the agent until you hand it back.</p>
             </div>
           </div>
-          {planned || accessPlanned ? <p className="dev-planned-line" role="status"><Pill>Planned</Pill> <span>Agent access is not available on this service yet; it always stays off.</span></p> : null}
           <div className="dev-setup-actions">
             <Button tone="quiet" icon={<ArrowLeft size={14} aria-hidden />} onClick={() => setStep(2)}>Back</Button>
-            <Button onClick={() => setStep("done")} disabled={planned} icon={<Check size={14} aria-hidden />}>Finish</Button>
+            <Button onClick={() => setStep("done")} icon={<Check size={14} aria-hidden />}>Finish</Button>
           </div>
         </section>
       ) : null}
       <div className="dev-setup-foot">
         <Button small tone="quiet" onClick={onClose}>Back to devices</Button>
       </div>
+    </div>
+  );
+}
+
+/** The done page's one line, read fresh from the service when the page opens. */
+function AccessSummary({ onChange }: { onChange(): void }) {
+  const read = useAgentAccess("summary");
+  const data = read.status === "ready" ? read.data : null;
+  const line = data === null ? "Reading…" : data.planned ? "Not available on this service yet; it stays off." : data.state.enabled ? "On. Agents can use devices when a run asks." : "Off. Agents cannot use devices.";
+  return (
+    <div className="dev-access-summary">
+      <b>Agent access</b>
+      <span className="dev-note">{line}</span>
+      <Button small tone="quiet" onClick={onChange}>Change</Button>
     </div>
   );
 }

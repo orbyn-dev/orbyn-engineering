@@ -698,6 +698,24 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
         }
     }
 
+    // `[say:<text>]` answers exactly that text, newlines included.
+    if let Some((text, _)) = prompt
+        .split("[say:")
+        .nth(1)
+        .and_then(|rest| rest.split_once(']'))
+    {
+        answer = text.to_owned();
+        // `[pad:<n>]` fills each `{PAD}` in that text with n `x`, for an answer longer than a prompt may be.
+        if let Some(count) = prompt
+            .split("[pad:")
+            .nth(1)
+            .and_then(|rest| rest.split_once(']'))
+            .and_then(|(count, _)| count.parse::<usize>().ok())
+        {
+            answer = answer.replace("{PAD}", &"x".repeat(count));
+        }
+    }
+
     if !has(prompt, "silent") {
         codex_note(
             state,

@@ -225,14 +225,14 @@ function AgentThread({ frame, device }: { frame: string; device: Device }) {
               <p className="dtp-step"><Smartphone size={13} aria-hidden /><span>Opened</span><span className="dtp-t2">{device.name}</span></p>
               <p className="dtp-step dtp-failed"><X size={13} aria-hidden /><span className="dtp-t2">device_screenshot</span><span className="dtp-t3">Access to devices was turned off</span></p>
             </div>
-            <p className="dtp-say">I lost access to the device, so I cannot take a screenshot. Turn access on in the Device tab if you want me to continue.</p>
+            <p className="dtp-say">I lost access to the device, so I cannot take a screenshot. Turn on Agent access in the Devices tab ⋯ › Agent access if you want me to continue.</p>
           </>
         ) : frame === "device-agent-off" ? (
           <>
             <div className="dtp-steps">
               <p className="dtp-step dtp-failed"><X size={13} aria-hidden /><span className="dtp-t2">device_open</span><span className="dtp-t3">Agent access is off</span></p>
             </div>
-            <p className="dtp-say">Devices are off for agents, so I cannot open the simulator. Turn on Agent access in the Device tab, or open the device yourself and I will read screenshots you attach.</p>
+            <p className="dtp-say">Devices are off for agents, so I cannot open the simulator. Turn on Agent access in the Devices tab ⋯ › Agent access, or open the device yourself and I will read screenshots you attach.</p>
           </>
         ) : null}
         {alert ? <p className="dtp-error" role="alert">{alert}</p> : null}
