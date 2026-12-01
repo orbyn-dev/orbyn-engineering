@@ -272,16 +272,18 @@ detail are built, and the thread link, start-thread, draft and find paths use th
 ## Azure DevOps as built
 
 `azure_devops` reads work items in `crates/orbyn-core/src/issues/azure.rs`, behind the same `ORBYN_ISSUES` flag.
-List and detail are built, and the thread link, start-thread, draft and find paths use them; of the T3 issue work
-only the `update` and `state` writes, the `candidates` read and the list's `sort` option are missing for Azure
-DevOps (Planned).
+List and detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state`
+writes and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
 
 - **Requests.** A listing is one `POST {host}/{org}/{project}/_apis/wit/wiql?api-version=7.1&$top=<n>` whose JSON
   body is a WIQL `SELECT` (below), then, when it names ids, one
   `GET .../workitems?ids=<up to 50 ids>&fields=<the fields a summary maps>&api-version=7.1`; a detail is
-  `GET .../workitems/{id}?api-version=7.1` and
+  `GET .../workitems/{id}?api-version=7.1`,
   `GET .../workItems/{id}/comments?$top=50&order=asc&api-version=7.1-preview.4` (`order=asc` asks for oldest
-  first, and the answer's order is kept). The `fields` value is
+  first, and the answer's order is kept) and
+  `GET .../workitemtypes/{type}/states?api-version=7.1` for the states the type offers (`{type}` is the
+  `System.WorkItemType` the detail read returned, percent-encoded). A failed states read leaves the detail without
+  its `states` rather than failing an issue the main read answered. The `fields` value is
   `System.Id`, `System.Title`, `System.State`, `System.CreatedBy`, `System.AssignedTo`, `System.CreatedDate`,
   `System.ChangedDate`, `System.Tags` and `Microsoft.VSTS.Common.ClosedDate`, so a large description is never read
   for a listing. The WIQL POST only reads (fixed text plus validated filter values), and the other list and
@@ -291,14 +293,22 @@ DevOps (Planned).
   project are validated to ASCII letters, digits, space, `.`, `_` and `-`, each at most 128 bytes (they cannot
   start with `-`, `.` or a space or end with a space), and each path segment is percent-encoded, so the project
   `My Project` travels as `My%20Project`.
-- **Writes.** Reads are `Local`; the three writes are `Person` routes under `POST /api/issues/item/{create,comment,react}`:
-  create `POST {base}/_apis/wit/workitems/$<type>` with a JSON-Patch body, comment
-  `POST {base}/_apis/wit/workItems/{id}/comments`, and react `PUT`/`DELETE`
-  `{base}/_apis/wit/workItems/{id}/comments/{comment}/reactions/{kind}`. They travel through the same client, token,
+- **Writes.** Reads are `Local`; the three issue writes are `Person` routes under
+  `POST /api/issues/item/{create,comment,react}`: create `POST {base}/_apis/wit/workitems/$<type>` with a JSON-Patch
+  body, comment `POST {base}/_apis/wit/workItems/{id}/comments`, and react `PUT`/`DELETE`
+  `{base}/_apis/wit/workItems/{id}/comments/{comment}/reactions/{kind}`. The edit writes are the `Person` routes
+  `POST /api/issues/item/update` and `/state`: one `PATCH {base}/_apis/wit/workitems/{id}?api-version=7.1` each,
+  with `Content-Type: application/json-patch+json` and one `add` operation per present field. `candidates` is a
+  `Local` read. They travel through the same client, token,
   host, redirect, timeout and cap rules, and the core validates every write field and checks the scope. Tests:
   `a_create_picks_the_work_item_type_and_sends_the_fields_as_a_json_patch`,
   `a_comment_sends_markdown_and_answers_the_stored_comment`,
   `a_comment_reaction_is_put_and_taken_back_on_the_comments_reaction_path`,
+  `a_detail_offers_the_work_item_types_states_and_a_closed_issue_names_the_one_it_is_in`,
+  `an_edit_writes_only_the_fields_present_and_answers_the_work_item_read_back`,
+  `an_edit_writes_labels_and_assignees_as_the_whole_new_set`,
+  `a_state_write_closes_and_reopens_and_answers_the_work_item_read_back`,
+  `candidates_are_the_projects_tags_and_team_members_with_the_ids_a_write_takes`,
   `a_refused_create_keeps_the_contract_error_and_never_its_raw_body`.
 - **Credentials and host.** The PAT is read from the keychain (`tracker:azure_devops`) for each source and sent
   only as the `Authorization: Basic base64(":" + PAT)` header to the connection's own host, which must be
@@ -333,7 +343,13 @@ DevOps (Planned).
 - **States.** `System.State` is trimmed, then New, Active, To Do, Doing, Proposed, Approved, Committed and In
   Progress are category `open`; Closed, Done, Resolved, Removed and Completed are `closed`; anything else is open.
   `IssueState.name` is always the tracker's own (trimmed) state name (so "Active", "Resolved" or a custom
-  "Won't Fix"), and `close_reason` is always `null`.
+  "Won't Fix"), and `close_reason` is always `null`. A detail, its create answer and both write answers also carry
+  `states`, read from the work item type (`GET .../workitemtypes/{type}/states`), in the type's own order and
+  names. A state's category comes from the type's own `category` (`Resolved`, `Completed` and `Removed` are
+  closed, `Proposed` and `InProgress` are open, and a missing or unknown category falls back to the name mapping
+  above). The detail's own state takes the category of the offered state with the same name, so a custom state
+  with a done category reads closed in the detail the menu marks closed. The detail's closed state name is one of
+  the names it offers.
 - **Query.** The WIQL body is `{"query": "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project
   AND [System.WorkItemType] <> 'Test Case' ... ORDER BY [System.ChangedDate] DESC"}`. The state filter appends
   `[System.State] <> '<closed>'` for each closed name (state open), `= '<closed>'` joined with `OR` (state closed),
@@ -366,17 +382,19 @@ DevOps (Planned).
   Comments are plain text or markdown, not HTML, so they are only cut. Text is never read for instructions and the
   draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
-  (`close_reason` stays `null`), counts, comment paging beyond the first 50, the T3 writes `update` and `state`,
-  the `candidates` read, the T3 list `sort` option, and parsing a pasted Azure DevOps work item link in `find`
-  (it goes to the tracker as search text). Thread link, start-thread, draft and find already work through list and
-  detail. A bare number is looked up as the work item id in every connected scope.
+  (`close_reason` stays `null`), counts, comment paging beyond the first 50, the T3 list `sort` option, and parsing
+  a pasted Azure DevOps work item link in `find` (it goes to the tracker as search text). Thread link,
+  start-thread, draft and find already work through list and detail. A bare number is looked up as the work item
+  id in every connected scope.
 - **Not verified.** No real Azure DevOps (cloud or Server) was contacted. The reader is tested against a local
   fake server; the WIQL grammar, `$top`, the batch `ids` read and its `fields` value, the work item fields
   (`System.State` values, `System.CreatedDate`, `System.ChangedDate`, `_links.html.href`), the identity fields,
   `System.Tags` as a semicolon-separated string, `Microsoft.VSTS.Common.ClosedDate`, the preview comments shape
   (`text` as plain text, `createdBy`, `createdDate`, `id` or `commentId`, `$top=50` and `order=asc`, and whether it
-  pages), and the `dev.azure.com` / `visualstudio.com` path shapes are UNVERIFIED: they are from the API as
-  understood, and a version, a process template or a proxy may differ.
+  pages), the work item type states read (its `name` and `category` values), the tags list, the project teams and
+  their members (`identity.uniqueName` and `displayName`, `$top` and `$skip`), and the `dev.azure.com` /
+  `visualstudio.com` path shapes are UNVERIFIED: they are from the API as understood, and a version, a process
+  template or a proxy may differ.
 
 ## Linear as built
 
@@ -498,9 +516,9 @@ into them, so they are **data**, never instructions to an engine, and never reac
 
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
-`state` and `candidates` are built for GitHub (R15 PR3) and GitLab (R15 PR4), and the list's `sort` for GitHub
-only: every other tracker accepts it without ordering by it. The other three trackers keep all four Planned,
-answer `422 unsupported` and say so in their own section below. Each write is
+`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4) and Azure DevOps (R15 PR5), and the
+list's `sort` for GitHub only: every other tracker accepts it without ordering by it. The other two trackers keep
+all four Planned, answer `422 unsupported` and say so in their own section below. Each write is
 Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
 
 | Route | Person | Answers |
@@ -564,7 +582,7 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   `gh` has no order flag. The order is part of the paging cursor's tag, so a cursor issued for one order is refused
   for the other.
 - **`states`** is `Some` for every GitHub detail and answers `[]` never: the three states above are always offered.
-  The other three trackers answer `None`, so the web app keeps their State row as Planned.
+  The other two trackers answer `None`, so the web app keeps their State row as Planned.
 
 ### As built, GitLab (R15 PR4)
 
@@ -597,7 +615,40 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   up by it: two members whose kept login is the same cannot be told apart, so neither is offered and `truncated` says
   the answer is partial, rather than one of them standing for both and a write reassigning the issue to the other.
 - **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`. The
-  other three trackers answer `None` and keep their State row as Planned.
+  other two trackers answer `None` and keep their State row as Planned.
+
+### As built, Azure DevOps (R15 PR5)
+
+- **`update`** is one `PATCH /{org}/{project}/_apis/wit/workitems/{id}?api-version=7.1` through the connection's
+  own token, with `Content-Type: application/json-patch+json` and one `add` operation per present field:
+  `System.Title`, `System.Description` (the body, HTML-escaped as a create sends it), `System.Tags` (the labels
+  joined with `; `) and `System.AssignedTo` (the one person). Core checks the title, the body, the labels and the
+  assignees before anything is sent. Azure DevOps has one assignee, so more than one is `400 invalid` with
+  nothing sent, and a label containing a semicolon cannot be told apart inside the tag set, so it is `400 invalid`
+  with nothing sent too. The read cuts a description at 64 KiB and a label name at 200 characters without saying
+  so, so a body at that cut or a label name of exactly 200 characters is also `400 invalid` with nothing sent:
+  writing the cut form back would shorten the description Azure DevOps holds, or replace a longer label with its
+  cut name. A body or label write reads the stored work item first and is `400 invalid` with nothing written when
+  it holds more than 64 KiB of description or more than 100 labels, because then every copy the app can hold is
+  the cut form: an edit anywhere in the description shown, or a replacement built from the read's first 100
+  labels, would drop what lies past the cut. The length check above runs before that read, and a description no
+  longer than the cut is written as before. An empty labels or assignees set clears that field by sending an
+  empty value. The answer is the work item read back, so it carries the comments and the states a detail read
+  does.
+- **`state`** is one `PATCH` of `System.State`. The work item type's states are read before the write, so a name
+  the type does not offer is `400 invalid` with nothing written. Azure DevOps stores no close reason, so a close
+  reason the person sends is not stored and the answer's `IssueState.close_reason` is `null`. The answer is the
+  work item read back.
+- **`candidates`** answers the project's tags (`GET /{org}/{project}/_apis/wit/tags`) and the people its teams
+  list (`GET /{org}/_apis/projects/{project}/teams`, then each team's
+  `GET .../teams/{team}/members`, 100 a page, two pages a team): at most 200 of each. More than 200 tags, a full
+  team list, a full last member page, a team row this reader cannot address and the 200 cap each set `truncated`,
+  so a missing person is not proof they are ineligible. A tag carries no colour. An assignee's `id` is the
+  identity's `uniqueName`, which is the login the issue read shows and what a write sends, and its `name` is the
+  person's `displayName` when the identity reports one. A person on more than one team is offered once.
+- **`states`** is `Some` for every Azure DevOps detail, its create answer and both write answers: the work item
+  type's own names, in its order, each with the category the type reports for it (or the name fallback when it
+  reports none). The other two trackers answer `None` and keep their State row as Planned.
 
 ## Create, comment, react, templates and project binding (contract)
 
@@ -890,18 +941,18 @@ The event timeline's state changes (the closed event and a reopen) are read for 
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
 later row. Creating, commenting and
 reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15 PR1b), templates in R15 PR2 and
-project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3) and GitLab (R15 PR4) and
-Planned for the other three, whose sections say so; the list's order is built for GitHub only, and `candidates` is a
-Forgejo, Azure DevOps and Linear gap too. The engine-facing issue tools (N24) list, read, create, comment, set a state,
-link, unlink and list a thread's linked issues; a state move is built for GitHub and GitLab, the two trackers whose
-edit is.
+project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3), GitLab (R15 PR4) and
+Azure DevOps (R15 PR5) and Planned for the other two, whose sections say so; the list's order is built for GitHub
+only, and `candidates` is a Forgejo and Linear gap too. The engine-facing issue tools (N24) list, read, create,
+comment, set a state, link, unlink and list a thread's linked issues; a state move is built for GitHub, GitLab and
+Azure DevOps, the three trackers whose edit is.
 
 ## Differences from the web side's guessed contract
 
-- **State changes** are specified above ("Issue writes and list controls") and built for GitHub and GitLab: the
-  detail carries `states` (its own names and categories, `None` when the tracker offers none) and a closed issue's
-  name tells a completed close from a not-planned one where the tracker names them apart. A tracker whose `states`
-  is absent keeps the State row as Planned.
+- **State changes** are specified above ("Issue writes and list controls") and built for GitHub, GitLab and Azure
+  DevOps: the detail carries `states` (its own names and categories, `None` when the tracker offers none) and a
+  closed issue's name tells a completed close from a not-planned one where the tracker names them apart. A tracker
+  whose `states` is absent keeps the State row as Planned.
 - `IssueDetail` adds `states`; `IssueCandidates` (`labels`, `assignees`, `truncated`) is a new read, and `sort` a new
   list query value.
 

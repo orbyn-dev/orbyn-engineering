@@ -8,11 +8,11 @@ use std::time::Duration;
 
 const TOKEN: &str = "az-SECRET-token-123";
 
-fn reader(server: &Server) -> Azure {
+pub(crate) fn reader(server: &Server) -> Azure {
     Azure::for_test(&server.base, TOKEN, Duration::from_secs(5))
 }
 
-fn base_of(req: &Seen) -> String {
+pub(crate) fn base_of(req: &Seen) -> String {
     format!("http://{}", req.header("host").unwrap_or_default())
 }
 
@@ -24,7 +24,7 @@ fn basic(token: &str) -> String {
     )
 }
 
-fn item(base: &str, id: u64, state: &str) -> Value {
+pub(crate) fn item(base: &str, id: u64, state: &str) -> Value {
     json!({
         "id": id,
         "rev": 1,
