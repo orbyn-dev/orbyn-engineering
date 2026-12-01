@@ -5,6 +5,7 @@ import { useAsync } from "../../lib/useAsync";
 import { Button, IconButton, Pill } from "../../ui/controls";
 import { devicesApi, useApiVersion } from "./api";
 import { HINGE_MAX, HINGE_MIN, type ButtonName, type Device, type DeviceAction, type HingePreset } from "./contract";
+import { useDeviceAgent } from "./agent/useDeviceAgent";
 import { clampAngle, controlsFor, crashedNumbers, frozenSentence, hingeLabel, nextOrientation, orientationLabel, plain, postureLabel, screenshotSrc, stateLabel } from "./model";
 import { whenLiveIdle } from "./liveStream";
 import { devicesLivePlannedApi, devicesPlannedApi, liveScreenIsReal, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
@@ -59,7 +60,9 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const [streaming, setStreaming] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [liveAttempt, setLiveAttempt] = useState(0);
-  const [agent, setAgent] = useState<DeviceAgentState | null>(null);
+  const [plannedAgent, setAgent] = useState<DeviceAgentState | null>(null);
+  const held = useDeviceAgent(device.id);
+  const agent = held.state ?? plannedAgent;
   const [agentWorking, setAgentWorking] = useState(false);
   const [typing, setTyping] = useState(initialTyping);
   const [typed, setTyped] = useState(initialText);
@@ -234,6 +237,11 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     setAgentWorking(true);
     setTypingFailure("");
     try {
+      if (held.state) {
+        const refused = await held.setPaused(change === "take_over");
+        if (refused !== null) setTypingFailure(refused);
+        return;
+      }
       const state = await devicesLivePlannedApi().agentState(device.id, change);
       if (state) setAgent(state);
       else setTypingFailure("Handing the device to an agent is Planned. The service has no such action yet.");
