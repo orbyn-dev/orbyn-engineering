@@ -99,6 +99,8 @@ export const projectKey = (projectId: string) => `p:${projectId}`;
 export const groupKey = (projectId: string, group: "threads" | "worktrees") => `g:${projectId}:${group}`;
 export const worktreeKey = (projectId: string, worktreeId: string) => `w:${projectId}:${worktreeId}`;
 export const folderKey = (projectId: string, worktreeId: string, path: string) => `d:${projectId}:${worktreeId}:${path}`;
+/** A file row's key: the same folder path a file action renames or deletes. */
+export const fileKey = (projectId: string, worktreeId: string, path: string) => `f:${projectId}:${worktreeId}:${path}`;
 /** The checkout row's key, and a folder or file below it; the repository is part of it, so switching starts a fresh row. */
 export const checkoutKey = (checkout: ThreadCheckout) => JSON.stringify(["repo", checkout.threadId, checkout.readRepoId ?? ""]);
 export const checkoutFolderKey = (checkout: ThreadCheckout, path: string) => JSON.stringify(["repo-dir", checkout.threadId, checkout.readRepoId ?? "", path]);
@@ -174,9 +176,9 @@ export function buildRows(input: ExplorerInput): Row[] {
         rows.push({ key: dirKey, kind: "dir", depth, projectId: owner.projectId, label: entry.name, path: entry.path, open, ...below });
         if (open) levelRows(owner, entry.path, depth + 1);
       } else {
-        const fileKey = owner.kind === "worktree" ? `f:${owner.projectId}:${owner.worktree.id}:${entry.path}` : checkoutFileKey(owner.checkout, entry.path);
+        const childKey = owner.kind === "worktree" ? fileKey(owner.projectId, owner.worktree.id, entry.path) : checkoutFileKey(owner.checkout, entry.path);
         rows.push({
-          key: fileKey,
+          key: childKey,
           kind: "file",
           depth,
           projectId: owner.projectId,

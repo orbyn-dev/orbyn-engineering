@@ -8,6 +8,8 @@ import { CHANGE, MAX_DEPTH, crumb, type FileMention, type Row } from "./model";
 import { ChangeLetter, MiddleName } from "./ChangeLetter";
 import { FILE_MENTION_REPO_TYPE, FILE_MENTION_TYPE } from "../../../product/composer/skillMention";
 import { Button } from "../../../ui/controls";
+import { FileOpField } from "./FileOpField";
+import type { RenameView } from "./useFileOps";
 
 export function ThreadStatus({ thread }: { thread: NonNullable<Row["thread"]> }) {
   const waiting = useThreadWaiting(thread.id);
@@ -46,6 +48,7 @@ export const ExplorerRow = memo(function ExplorerRow({
   menuOpen,
   drag,
   place,
+  rename,
   handlers,
 }: {
   row: Row;
@@ -56,6 +59,8 @@ export const ExplorerRow = memo(function ExplorerRow({
   drag: FileMention | null;
   /** Its place among its siblings, for a list that draws only some of its rows. */
   place?: { pos: number; size: number };
+  /** This row's label is being renamed: draw the field in its place. */
+  rename?: RenameView;
   handlers: RowHandlers;
 }) {
   const style = { "--d": Math.min(row.depth, MAX_DEPTH) } as CSSProperties;
@@ -88,7 +93,7 @@ export const ExplorerRow = memo(function ExplorerRow({
   }
 
   const expandable = row.kind === "project" || row.kind === "group" || row.kind === "dir" || row.kind === "repo" || (row.kind === "worktree" && !row.missing);
-  const cls = ["x2r", row.kind === "thread" ? "x2t" : "", row.kind === "group" ? "x2g" : "", selected ? "on" : "", row.current ? "cur" : "", menuOpen ? "mopen" : "", row.missing ? "xg-miss" : "", row.change === "conflicted" ? "xg-c" : "", row.change === "deleted" ? "xg-d" : ""]
+  const cls = ["x2r", row.kind === "thread" ? "x2t" : "", row.kind === "group" ? "x2g" : "", selected ? "on" : "", row.current ? "cur" : "", menuOpen ? "mopen" : "", row.missing ? "xg-miss" : "", row.change === "conflicted" ? "xg-c" : "", row.change === "deleted" ? "xg-d" : "", rename ? "x2r-edit" : ""]
     .filter(Boolean)
     .join(" ");
   const deep = row.depth > MAX_DEPTH;
@@ -116,7 +121,7 @@ export const ExplorerRow = memo(function ExplorerRow({
       } : undefined}
       onClick={(event) => handlers.onActivate(row, event)}
       onContextMenu={(event) => {
-        if (row.kind !== "file" && row.kind !== "worktree") return;
+        if (row.kind !== "file" && row.kind !== "worktree" && row.kind !== "dir") return;
         event.preventDefault();
         handlers.onMenu(row, event.clientX, event.clientY);
       }}
@@ -127,7 +132,20 @@ export const ExplorerRow = memo(function ExplorerRow({
       {row.kind === "worktree" || row.kind === "repo" ? <GitBranch size={13} className="ic" aria-hidden /> : null}
       {row.kind === "dir" ? <Folder size={13} className="ic" aria-hidden /> : null}
       {row.kind === "file" ? <File size={13} className="ic" aria-hidden /> : null}
-      <MiddleName text={row.label} middle={row.kind === "file"} />
+      {rename ? (
+        <FileOpField
+          className="x2field-in"
+          label={`Rename ${row.label}`}
+          initial={rename.initial}
+          beforeExtension={rename.beforeExtension}
+          busy={rename.busy}
+          error={rename.error}
+          onSubmit={rename.onSubmit}
+          onCancel={rename.onCancel}
+        />
+      ) : (
+        <MiddleName text={row.label} middle={row.kind === "file"} />
+      )}
       {row.kind === "project" && (row.needs ?? 0) > 0 ? <span className="n amber">{row.needs}</span> : null}
       {row.current && (row.kind === "worktree" || row.kind === "repo") ? (
         <span className="xdot" role="img" aria-label={row.kind === "repo" ? "This thread\u2019s repository" : "Current worktree"} title={row.kind === "repo" ? "This thread\u2019s repository" : "Current worktree"} />
