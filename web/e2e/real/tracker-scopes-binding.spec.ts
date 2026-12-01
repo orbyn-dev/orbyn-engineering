@@ -61,10 +61,6 @@ interface TrackerRow {
   host?: string | null;
   scope?: string | null;
 }
-interface ApiErrorBody {
-  code: string;
-  message: string;
-}
 /** What a stand-in must show: where it is, its token and everything it was asked. */
 interface StandIn {
   origin: string;
