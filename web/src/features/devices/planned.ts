@@ -1,6 +1,6 @@
 /**
  * PROVISIONAL: the pieces the Devices frames need that this web client has no production method for (tool checks and
- * versions, the setup hub's access sample and restarting a device). There is NO production web implementation: the
+ * versions, the setup hub's access sample). There is NO production web implementation: the
  * default client below answers `null` and calls nothing, so the UI draws the frame's Planned or unavailable state. The
  * dev-only mock (`web/mock/devices.ts`) installs a typed client for tests and `#/preview/devices`. H26's tools and H27's
  * agent permission have their own real clients (`toolsApi.ts` and `agentApi.ts`).
@@ -79,8 +79,6 @@ export interface DevicesPlannedApi extends DeviceToolsPlannedApi {
     signal?: AbortSignal,
   ): Promise<ToolSnapshot | null>;
   setAccess(on: boolean): Promise<boolean | null>;
-  /** Ask the platform tool to start a device the person did not shut down. `null` is Planned. */
-  restart(id: string): Promise<boolean | null>;
   versions(signal?: AbortSignal): Promise<ToolVersions | null>;
 }
 
@@ -91,7 +89,6 @@ const absent: DevicesPlannedApi = {
   check: async () => null,
   install: async () => null,
   setAccess: async () => null,
-  restart: async () => null,
   versions: async () => null,
   deviceTools: async () => null,
 };
