@@ -6,6 +6,7 @@ import { ChecksCell, ChecksResult, CommentsCell, ReviewersCell, YourReviewCell, 
 import { changesNeedYou, checksView, yourReview, type PullDetails } from "../model/pullModel";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { detailsKey, type DetailsByKey } from "../model/pullModel";
+import { RunMark } from "./RunMark";
 
 /**
  * The one word after the title. A known conflict is the state label, so it wins over Ready to merge.
@@ -95,6 +96,8 @@ function PhoneLine({ entry, details, env }: { entry: PullListEntry; details: Pul
 export interface PullRowsProps {
   rows: readonly PullListEntry[];
   details: DetailsByKey;
+  /** The pull requests a crew run made, by `detailsKey`: the rows the marker leads. */
+  runs: ReadonlySet<string>;
   env: CellEnv;
   picked: readonly PullListEntry[];
   revealed: boolean;
@@ -110,7 +113,7 @@ export interface PullRowsProps {
 }
 
 export function PullRows(props: PullRowsProps) {
-  const { rows, details, env, picked } = props;
+  const { rows, details, runs, env, picked } = props;
   // The phone row's third line duplicates what the hidden columns say, so it is rendered only in the phone layout.
   const phone = useLayoutWidth() === "phone";
   return (
@@ -148,7 +151,10 @@ export function PullRows(props: PullRowsProps) {
                 </span>
                 {word ? <span className="pull-state-word">{word}</span> : null}
               </span>
-              <small>{[`#${pull.number}`, pull.head, props.projectName(project), pull.author].filter(Boolean).join(" · ")}</small>
+              <small>
+                {runs.has(detailsKey(project, pull.number)) ? <RunMark first /> : null}
+                {[`#${pull.number}`, pull.head, props.projectName(project), pull.author].filter(Boolean).join(" · ")}
+              </small>
             </button>
             {phone ? <PhoneLine entry={entry} details={row} env={env} /> : null}
             <ChecksCell entry={entry} env={env} />
