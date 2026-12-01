@@ -62,3 +62,10 @@ strip = true
 inherits = "release"
 codegen-units = 16
 lto = "off"
+
+# Used only by scripts/updater-e2e-macos.mjs through ORBYN_CARGO_PROFILE: the packaged
+# service must accept ORBYN_DEV_DISABLE_PERSON_KEY because update download/apply are person
+# routes whose key only the shell UI holds. Never a release profile.
+[profile.updater-e2e]
+inherits = "ci-release"
+debug-assertions = true
