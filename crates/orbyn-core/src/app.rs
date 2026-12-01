@@ -442,7 +442,7 @@ impl Core {
             browser_host: std::sync::Mutex::new(None),
             crew_bus: crate::crew::Bus::default(),
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
-            issues: crate::issues::IssueDesk::new(Self::system_credentials()),
+            issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
             crew_autopilot: crate::crew::Autopilot::default(),
             crew_merges: tokio::sync::Mutex::new(()),
