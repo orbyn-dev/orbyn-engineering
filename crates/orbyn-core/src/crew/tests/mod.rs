@@ -112,6 +112,7 @@ mod review_rules;
 mod review_support;
 mod run_link;
 mod run_page;
+mod run_page_kinds;
 mod runs;
 mod scoring;
 mod stamp;
