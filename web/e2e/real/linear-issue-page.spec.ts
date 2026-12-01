@@ -189,13 +189,19 @@ test("the assignee picker moves the one assignee, and one issueUpdate carries th
   const people = page.getByRole("button", { name: "Change assignees" });
   await expect(people).toBeEnabled();
   await people.click();
-  const who = page.getByRole("group", { name: "Change assignees" });
+  // Linear holds one person: the picker says so and offers radios, not checkboxes.
+  const who = page.getByRole("group", { name: "Assign one person" });
   // The current assignee is listed first by display name; a candidate carries the account name after it.
-  await expect(who.getByRole("checkbox", { name: "Bo", exact: true })).toBeChecked();
-  const ann = who.getByRole("checkbox", { name: "Ann · ann", exact: true });
+  const bo = who.getByRole("radio", { name: "Bo", exact: true });
+  await expect(bo).toBeChecked();
+  const ann = who.getByRole("radio", { name: "Ann · ann", exact: true });
   await expect(ann).not.toBeChecked();
-  await who.getByRole("checkbox", { name: "Bo", exact: true }).uncheck();
+  // One pick replaces the person: Bo is no longer chosen, and the picker says who replaces whom.
   await ann.check();
+  await expect(ann).toBeChecked();
+  await expect(bo).not.toBeChecked();
+  await expect(who.getByRole("radio", { checked: true })).toHaveCount(1);
+  await expect(who).toContainText("Choosing Ann replaces Bo.");
   const from = linear.requests.length;
   const posts = countPosts(page, "/api/issues/item/update");
   const written = page.waitForResponse(isPost("/api/issues/item/update"));
@@ -204,9 +210,10 @@ test("the assignee picker moves the one assignee, and one issueUpdate carries th
   expect(update.status()).toBe(200);
   expect(update.request().postDataJSON()).toEqual({ tracker: "linear", scope: SCOPE, key: issue.key, assignees: [ANN] });
   expect(posts()).toBe(1);
-  await expect(page.getByRole("group", { name: "Change assignees" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Assign one person" })).toHaveCount(0);
   await expect(facts.locator(".iss-person")).toHaveCount(1);
   await expect(facts.locator(".iss-person")).toContainText("Ann");
+  await expect(facts.locator(".iss-person")).not.toContainText("Bo");
 
   const mutations = withOperation(from, "OrbynIssueUpdate");
   expect(mutations).toHaveLength(1);
@@ -214,21 +221,43 @@ test("the assignee picker moves the one assignee, and one issueUpdate carries th
   expect(stored(issue.key)?.assignee).toBe(ANN);
 });
 
-test("two people checked in the assignee picker are refused by the service, Linear is sent no mutation and the picker stays open", async ({ page }) => {
-  // The picker has no one-person rule of its own (a checkbox list); Linear holds one assignee, and the service says so.
+test("the assignee picker offers one person at a time with an Unassign row, and Unassign clears the assignee in one issueUpdate", async ({ page }) => {
+  // The service's two-assignee refusal is covered in linear-issue-writes; the picker no longer lets a second person be chosen.
   const issue = seed({ assignee: BO });
   await openIssue(page, issue);
+  const facts = page.getByRole("group", { name: "Facts" });
   await page.getByRole("button", { name: "Change assignees" }).click();
-  const who = page.getByRole("group", { name: "Change assignees" });
-  await who.getByRole("checkbox", { name: "Ann · ann", exact: true }).check();
+  const who = page.getByRole("group", { name: "Assign one person" });
+  await expect(who.getByRole("checkbox")).toHaveCount(0);
+  await expect(who.getByRole("radio", { name: "Bo", exact: true })).toBeChecked();
+  await expect(who.getByRole("radio", { name: "Ann · ann", exact: true })).not.toBeChecked();
+  // The issue has an assignee, so the list starts with an Unassign row, which is not the chosen one yet.
+  const unassign = who.getByRole("radio", { name: "Unassign", exact: true });
+  await expect(unassign).toBeVisible();
+  await expect(unassign).not.toBeChecked();
+  await expect(who.getByRole("radio", { checked: true })).toHaveCount(1);
+  // Picking Unassign leaves nobody chosen.
+  await unassign.check();
+  await expect(unassign).toBeChecked();
+  await expect(who.getByRole("radio", { name: "Bo", exact: true })).not.toBeChecked();
+  await expect(who.getByRole("radio", { checked: true })).toHaveCount(1);
+
   const from = linear.requests.length;
+  const posts = countPosts(page, "/api/issues/item/update");
   const written = page.waitForResponse(isPost("/api/issues/item/update"));
   await who.getByRole("button", { name: "Apply" }).click();
-  expect((await written).status()).toBe(400);
-  await expect(who.getByRole("alert")).toContainText("A Linear issue has one assignee at most.");
-  await expect(page.getByRole("group", { name: "Change assignees" })).toBeVisible();
-  expect(withOperation(from, "OrbynIssueUpdate")).toHaveLength(0);
-  expect(stored(issue.key)?.assignee).toBe(BO);
+  const update = await written;
+  expect(update.status()).toBe(200);
+  expect(update.request().postDataJSON()).toEqual({ tracker: "linear", scope: SCOPE, key: issue.key, assignees: [] });
+  expect(posts()).toBe(1);
+  await expect(page.getByRole("group", { name: "Assign one person" })).toHaveCount(0);
+  await expect(facts.locator(".iss-person")).toHaveCount(0);
+
+  // One mutation set the assignee id to null, which is how Linear clears it, and the issue holds nobody.
+  const mutations = withOperation(from, "OrbynIssueUpdate");
+  expect(mutations).toHaveLength(1);
+  expect(mutations[0]?.variables).toEqual({ id: issue.id, input: { assigneeId: null } });
+  expect(stored(issue.key)?.assignee).toBeNull();
 });
 
 test("the State menu moves the issue through the team's workflow states, one write each way", async ({ page }) => {
@@ -342,10 +371,11 @@ test("New issue creates one issue with a label and an assignee, and opens it", a
   await expect(dialog.locator(".iss-new-chosen .iss-label")).toHaveText(["ui"]);
 
   await dialog.getByRole("button", { name: "Choose assignees" }).click();
-  const people = dialog.getByRole("group", { name: "Choose assignees" });
-  await people.getByRole("checkbox", { name: "Ann · ann", exact: true }).check();
+  const people = dialog.getByRole("group", { name: "Assign one person" });
+  await expect(people.getByRole("checkbox")).toHaveCount(0);
+  await people.getByRole("radio", { name: "Ann · ann", exact: true }).check();
   await people.getByRole("button", { name: "Apply" }).click();
-  await expect(dialog.getByRole("group", { name: "Choose assignees" })).toHaveCount(0);
+  await expect(dialog.getByRole("group", { name: "Assign one person" })).toHaveCount(0);
 
   const from = linear.requests.length;
   const count = linear.state.issues.length;

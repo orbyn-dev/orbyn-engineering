@@ -188,13 +188,19 @@ test("the assignee picker moves the one assignee, and one write carries the pers
   const from = azure.requests.length;
   const bodiesFrom = azure.bodies.length;
   await people.click();
-  const who = page.getByRole("group", { name: "Change assignees" });
+  // Azure DevOps holds one person: the picker says so and offers radios, not checkboxes.
+  const who = page.getByRole("group", { name: "Assign one person" });
   // The current assignee is listed first by her address; a candidate carries the display name after it.
-  await expect(who.getByRole("checkbox", { name: BO, exact: true })).toBeChecked();
-  const ann = who.getByRole("checkbox", { name: `${ANN} · Ann`, exact: true });
+  const bo = who.getByRole("radio", { name: BO, exact: true });
+  await expect(bo).toBeChecked();
+  const ann = who.getByRole("radio", { name: `${ANN} · Ann`, exact: true });
   await expect(ann).not.toBeChecked();
-  await who.getByRole("checkbox", { name: BO, exact: true }).uncheck();
+  // One pick replaces the person: Bo is no longer chosen, and the picker says who replaces whom.
   await ann.check();
+  await expect(ann).toBeChecked();
+  await expect(bo).not.toBeChecked();
+  await expect(who.getByRole("radio", { checked: true })).toHaveCount(1);
+  await expect(who).toContainText(`Choosing ${ANN} replaces ${BO}.`);
   const posts = countPosts(page, "/api/issues/item/update");
   const written = page.waitForResponse(isPost("/api/issues/item/update"));
   await who.getByRole("button", { name: "Apply" }).click();
@@ -202,9 +208,10 @@ test("the assignee picker moves the one assignee, and one write carries the pers
   expect(update.status()).toBe(200);
   expect(update.request().postDataJSON()).toEqual({ tracker: "azure_devops", scope: SCOPE, key: String(issue.id), assignees: [ANN] });
   expect(posts()).toBe(1);
-  await expect(page.getByRole("group", { name: "Change assignees" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Assign one person" })).toHaveCount(0);
   await expect(facts.locator(".iss-person")).toHaveCount(1);
   await expect(facts.locator(".iss-person")).toContainText(ANN);
+  await expect(facts.locator(".iss-person")).not.toContainText(BO);
 
   const writes = writesSince(from);
   expect(writes).toHaveLength(1);
@@ -213,21 +220,45 @@ test("the assignee picker moves the one assignee, and one write carries the pers
   expect(held(issue.id)?.assignee).toBe(ANN);
 });
 
-test("two people checked in the assignee picker are refused by the service, nothing reaches the tracker and the picker stays open", async ({ page }) => {
-  // The picker has no one-person rule of its own (a checkbox list); Azure DevOps takes one assignee, and the service says so.
+test("the assignee picker offers one person at a time with an Unassign row, and Unassign clears the assignee in one write", async ({ page }) => {
+  // The service's two-assignee refusal is covered in azure-issue-writes; the picker no longer lets a second person be chosen.
   const issue = seed({ assignee: BO });
   await openItem(page, issue);
+  const facts = page.getByRole("group", { name: "Facts" });
   await page.getByRole("button", { name: "Change assignees" }).click();
-  const who = page.getByRole("group", { name: "Change assignees" });
-  await who.getByRole("checkbox", { name: `${ANN} · Ann`, exact: true }).check();
+  const who = page.getByRole("group", { name: "Assign one person" });
+  await expect(who.getByRole("checkbox")).toHaveCount(0);
+  await expect(who.getByRole("radio", { name: BO, exact: true })).toBeChecked();
+  await expect(who.getByRole("radio", { name: `${ANN} · Ann`, exact: true })).not.toBeChecked();
+  // The issue has an assignee, so the list starts with an Unassign row, which is not the chosen one yet.
+  const unassign = who.getByRole("radio", { name: "Unassign", exact: true });
+  await expect(unassign).toBeVisible();
+  await expect(unassign).not.toBeChecked();
+  await expect(who.getByRole("radio", { checked: true })).toHaveCount(1);
+  // Picking Unassign leaves nobody chosen.
+  await unassign.check();
+  await expect(unassign).toBeChecked();
+  await expect(who.getByRole("radio", { name: BO, exact: true })).not.toBeChecked();
+  await expect(who.getByRole("radio", { checked: true })).toHaveCount(1);
+
   const from = azure.requests.length;
+  const bodiesFrom = azure.bodies.length;
+  const posts = countPosts(page, "/api/issues/item/update");
   const written = page.waitForResponse(isPost("/api/issues/item/update"));
   await who.getByRole("button", { name: "Apply" }).click();
-  expect((await written).status()).toBe(400);
-  await expect(who.getByRole("alert")).toContainText("Azure DevOps assigns one person to a work item.");
-  await expect(page.getByRole("group", { name: "Change assignees" })).toBeVisible();
-  expect(writesSince(from)).toHaveLength(0);
-  expect(held(issue.id)?.assignee).toBe(BO);
+  const update = await written;
+  expect(update.status()).toBe(200);
+  expect(update.request().postDataJSON()).toEqual({ tracker: "azure_devops", scope: SCOPE, key: String(issue.id), assignees: [] });
+  expect(posts()).toBe(1);
+  await expect(page.getByRole("group", { name: "Assign one person" })).toHaveCount(0);
+  await expect(facts.locator(".iss-person")).toHaveCount(0);
+
+  // One PATCH wrote an empty AssignedTo, which is how Azure DevOps clears the field, and the work item holds nobody.
+  const writes = writesSince(from);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ method: "PATCH", path: `${WORK_ITEMS}/${issue.id}`, authorized: true });
+  expect(patchBodiesSince(bodiesFrom).map((sent) => sent.body)).toEqual([[{ op: "add", path: "/fields/System.AssignedTo", value: "" }]]);
+  expect(held(issue.id)?.assignee).toBeNull();
 });
 
 test("the State menu moves the work item through the tracker's own states, one write each way", async ({ page }) => {
@@ -349,10 +380,11 @@ test("New issue creates one work item with a label and an assignee, and opens it
   await expect(dialog.locator(".iss-new-chosen .iss-label")).toHaveText(["ui"]);
 
   await dialog.getByRole("button", { name: "Choose assignees" }).click();
-  const people = dialog.getByRole("group", { name: "Choose assignees" });
-  await people.getByRole("checkbox", { name: `${ANN} · Ann`, exact: true }).check();
+  const people = dialog.getByRole("group", { name: "Assign one person" });
+  await expect(people.getByRole("checkbox")).toHaveCount(0);
+  await people.getByRole("radio", { name: `${ANN} · Ann`, exact: true }).check();
   await people.getByRole("button", { name: "Apply" }).click();
-  await expect(dialog.getByRole("group", { name: "Choose assignees" })).toHaveCount(0);
+  await expect(dialog.getByRole("group", { name: "Assign one person" })).toHaveCount(0);
 
   const from = azure.requests.length;
   const bodiesFrom = azure.bodies.length;
