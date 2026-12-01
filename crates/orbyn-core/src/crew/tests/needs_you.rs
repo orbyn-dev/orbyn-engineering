@@ -11,11 +11,11 @@ use crate::crew::WORKER_STOPPED_TWICE;
 use crate::crew::needs_you::Scope;
 use crate::error::CoreError;
 
-fn items(w: &World) -> Vec<NeedsYouItem> {
+pub(super) fn items(w: &World) -> Vec<NeedsYouItem> {
     w.core.crew_needs_you().unwrap().items
 }
 
-fn item_of(w: &World, kind: NeedsYouKind, id: &str) -> NeedsYouItem {
+pub(super) fn item_of(w: &World, kind: NeedsYouKind, id: &str) -> NeedsYouItem {
     items(w)
         .into_iter()
         .find(|item| item.kind == kind && item.id == id)
@@ -31,7 +31,7 @@ fn one_item(w: &World, id: &str) -> NeedsYouItem {
 }
 
 /// A task whose worker is running and stays running.
-async fn started_hanging(w: &World, outcome: &str) -> String {
+pub(super) async fn started_hanging(w: &World, outcome: &str) -> String {
     let (answer, error) = w.start(brief(json!({ "outcome": outcome })), key()).await;
     assert!(!error, "{answer}");
     let id = answer["task"].as_str().unwrap().to_owned();
@@ -51,7 +51,7 @@ pub(super) async fn needs_person_task(w: &World, why: &str) -> String {
     id
 }
 
-fn stop_task(w: &World, id: &str, reason: &str) {
+pub(super) fn stop_task(w: &World, id: &str, reason: &str) {
     w.core
         .store
         .move_crew_task(id, "stopped", Some(reason))
@@ -334,7 +334,7 @@ async fn a_stopped_task_with_a_tripwire_event_is_tripwire_stop() {
         Some("Too many of the worker’s actions were turned down, so it stopped.")
     );
 
-    // Another stop with no trip wire is not an item.
+    // A stop the lead asked for, with no trip wire, is not an item.
     let (answer, error) = w
         .start(
             brief(json!({
@@ -346,7 +346,7 @@ async fn a_stopped_task_with_a_tripwire_event_is_tripwire_stop() {
         .await;
     assert!(!error, "{answer}");
     let other = answer["task"].as_str().unwrap().to_owned();
-    stop_task(&w, &other, "repeated_failure");
+    stop_task(&w, &other, "lead_stopped");
     assert!(items(&w).iter().all(|item| item.id != other));
 }
 
