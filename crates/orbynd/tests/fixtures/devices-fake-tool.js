@@ -37,6 +37,14 @@
 //   read_exit             exit code for a new read (2 leaves its field Unknown)
 //   The new writes (`simctl privacy|location|push|ui ...`, `settings put`,
 //   `cmd uimode night yes|no`, `pm grant|revoke`, `emu geo fix`) are actions too.
+//   avd_list              the text `emulator -list-avds` answers (default Pixel_8 and Tablet)
+//   emulator_exit         `emulator -avd <name>`: exit at once with this code (a number), or hang when absent
+//   emulator_signal       `emulator -avd <name>`: kill itself at once with this signal (SIGKILL, SIGTERM)
+//   emulator_boots        "1": a started emulator writes booted=1, so `adb devices` lists it (booted=0 on exit)
+//   emulator_ignore_term  "1": the started emulator ignores SIGTERM (only SIGKILL ends it)
+//   emulator_lifetime_ms  how long a started emulator lives when nothing stops it (default 120000)
+//   emu_kill_ignored      "1": `adb emu kill` is a no-op, so the emulator keeps running
+//   emulator_pid          the pid of the last `emulator -avd` child; emulator_stop ends it (`adb emu kill` writes it)
 //   developer_dir_required  the DEVELOPER_DIR a simctl call needs (else it fails like the command-line tools)
 //   adb_version, emulator_version, xcrun_version   stdout for that tool's version argv
 //   adb_version_exit, emulator_version_exit, xcrun_version_exit   its exit code
@@ -49,6 +57,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const [tool, dir, ...args] = process.argv.slice(2);
+// A started emulator stays alive on its timers, so the final "unknown tool" exit must not run for it.
+let keepAlive = false;
 fs.mkdirSync(dir, { recursive: true });
 fs.appendFileSync(path.join(dir, 'calls.ndjson'), JSON.stringify({ tool, args }) + '\n');
 
@@ -245,7 +255,10 @@ if (tool === 'adb') {
   }
   if (args.includes('emu') && args.includes('fold')) { write('fold', 'closed'); write('hinge', '0'); if (maybeAction()) process.exit(0); }
   if (args.includes('emu') && args.includes('unfold')) { write('fold', 'opened'); write('hinge', '180'); if (maybeAction()) process.exit(0); }
-  if (args.includes('emu') && args.includes('kill')) { write('booted', '0'); if (maybeAction()) process.exit(0); }
+  if (args.includes('emu') && args.includes('kill')) {
+    if (read('emu_kill_ignored', '0') !== '1') { write('booted', '0'); write('emulator_stop', '1'); }
+    if (maybeAction()) process.exit(0);
+  }
   if (args.includes('sensor') && args.includes('set') && args.includes('hinge-angle0')) {
     const angle = args[args.length - 1];
     write('hinge', angle);
@@ -266,10 +279,34 @@ if (tool === 'emulator') {
   }
   if (read('android_mode', 'flat') === 'fail') exit(2, 'emulator broke');
   if (args.includes('-list-avds')) {
-    fs.writeSync(1, read('android_mode', 'flat') === 'foldable' ? 'Pixel_Fold\nTablet\n' : 'Pixel_8\nTablet\n');
+    const listed = read('avd_list', '');
+    fs.writeSync(1, listed ? listed + '\n' : read('android_mode', 'flat') === 'foldable' ? 'Pixel_Fold\nTablet\n' : 'Pixel_8\nTablet\n');
     process.exit(0);
   }
-  process.exit(0);
+  if (args.includes('-avd')) {
+    // A long-running child like the real emulator: it ends on `adb emu kill`, a signal, its lifetime or when the fake dir goes.
+    const stop = path.join(dir, 'emulator_stop');
+    try { fs.unlinkSync(stop); } catch { }
+    write('emulator_pid', process.pid);
+    const code = read('emulator_exit', '');
+    if (code !== '') { write('booted', '0'); process.exit(Number(code)); }
+    const signal = read('emulator_signal', '');
+    if (signal) { write('booted', '0'); process.kill(process.pid, signal); sleep(5000); process.exit(0); }
+    if (read('emulator_boots', '0') === '1') write('booted', '1');
+    if (read('emulator_ignore_term', '0') === '1') process.on('SIGTERM', () => { });
+    keepAlive = true;
+    const started = Date.now();
+    const lifetime = Number(read('emulator_lifetime_ms', '120000'));
+    setInterval(() => {
+      const gone = !fs.existsSync(dir);
+      if (gone || fs.existsSync(stop) || Date.now() - started > lifetime) {
+        if (!gone) { try { fs.unlinkSync(stop); } catch { } write('booted', '0'); }
+        process.exit(0);
+      }
+    }, 25);
+  } else {
+    process.exit(0);
+  }
 }
 
 if (tool === 'xcrun') {
@@ -380,4 +417,4 @@ if (tool === 'xcrun') {
   process.exit(0);
 }
 
-exit(3, 'unknown tool');
+if (!keepAlive) exit(3, 'unknown tool');

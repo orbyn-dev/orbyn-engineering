@@ -1,13 +1,13 @@
 //! Starting and restarting a device from the person's click (docs/devices.md). Only an iOS simulator is built:
 //! `xcrun simctl boot <udid>`, and for a restart `xcrun simctl shutdown <udid>` first. The id must be in the list this
 //! call builds, one call runs per device at a time, and one start or restart per device is allowed in each cap window.
-//! Android answers a typed refusal until the emulator child is owned (slice 2).
+//! Android spawns and owns the emulator child (`android_start.rs`, `emulator.rs`).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{Device, DevicePlatform};
+use orbyn_contracts::{Device, DevicePlatform, DeviceState};
 
 use super::{
     DeviceRef, Devices, ListedDevice, STDOUT_CAP, action_error, device_not_found, log_action,
@@ -20,7 +20,6 @@ pub(super) const START_CAP: Duration = Duration::from_secs(10);
 /// `simctl` answers 149 when the device is already in the state asked for.
 const ALREADY_IN_STATE: i32 = 149;
 
-pub const START_UNSUPPORTED_MESSAGE: &str = "Starting an Android emulator is not built yet.";
 pub const START_RATE_LIMITED_MESSAGE: &str = "That device was just started. Wait a few seconds.";
 
 /// When each device last had a start or restart accepted, kept in memory only.
@@ -73,7 +72,7 @@ impl Starts {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Start,
     Restart,
 }
@@ -106,22 +105,27 @@ impl Devices {
         if let Some(error) = unavailable_error(&listed.platforms, reference.platform) {
             return Err(error);
         }
+        // What every Android row said when this call read the list, for the one-emulator-booting guard.
+        let android_states: Vec<(String, DeviceState)> = listed
+            .devices
+            .iter()
+            .filter(|listed| listed.device.platform == DevicePlatform::Android)
+            .map(|listed| (listed.device.name.clone(), listed.device.state))
+            .collect();
         let ListedDevice { device, tool_id } = listed
             .devices
             .into_iter()
             .find(|listed| listed.device.id == reference.id)
             .ok_or_else(device_not_found)?;
-        if device.platform == DevicePlatform::Android {
-            return Err(refusal(
-                409,
-                "device_start_unsupported",
-                START_UNSUPPORTED_MESSAGE,
-            ));
-        }
         let busy = self.try_busy(&tool_id)?;
         self.starts.accept(&reference.id)?;
         let mut exit = None;
-        let result = self.boot_ios(kind, &tool_id, &mut exit).await;
+        let result = if device.platform == DevicePlatform::Android {
+            self.boot_android(kind, &device, &tool_id, &android_states, &mut exit)
+                .await
+        } else {
+            self.boot_ios(kind, &tool_id, &mut exit).await
+        };
         log_action(name, &reference.id, exit, started.elapsed());
         drop(busy);
         result?;

@@ -58,24 +58,6 @@ async fn an_unknown_or_malformed_id_is_not_found_and_runs_nothing() {
 }
 
 #[tokio::test]
-async fn android_is_refused_with_a_typed_error_and_nothing_runs() {
-    let fake = Fake::new();
-    let devices = fake.devices();
-    for result in [
-        devices.start("android:Pixel_8").await,
-        devices.restart("android:Pixel_8").await,
-    ] {
-        let error = result.unwrap_err();
-        assert_eq!(error.code(), "device_start_unsupported");
-        assert_eq!(error.status(), 409);
-        assert_eq!(error.public_message(), super::START_UNSUPPORTED_MESSAGE);
-    }
-    assert!(power_calls(&fake).is_empty());
-    assert!(!fake.called("adb", "kill"));
-    assert!(!fake.called("emulator", "-avd"));
-}
-
-#[tokio::test]
 async fn restart_shuts_down_then_boots_in_that_order() {
     let fake = Fake::new();
     let row = fake.devices().restart("ios:UDID-1").await.unwrap();

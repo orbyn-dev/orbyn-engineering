@@ -10,6 +10,8 @@
 mod agent_access;
 mod agent_device;
 mod agent_requests;
+mod android_start;
+mod emulator;
 mod parse;
 mod start;
 mod state;
@@ -22,6 +24,8 @@ mod tools;
 mod versions;
 
 #[cfg(test)]
+mod android_start_tests;
+#[cfg(test)]
 mod start_tests;
 #[cfg(test)]
 mod state_tests;
@@ -33,7 +37,8 @@ pub use agent_device::{
     InstallOutcome, PACKAGE, TARBALL_URL, VERSION,
 };
 pub use agent_requests::LONG_POLL;
-pub use start::{START_RATE_LIMITED_MESSAGE, START_UNSUPPORTED_MESSAGE};
+pub use android_start::{EMULATOR_BOOTING_MESSAGE, EMULATOR_RUNNING_MESSAGE};
+pub use start::START_RATE_LIMITED_MESSAGE;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -92,6 +97,8 @@ pub struct Devices {
     busy: Mutex<HashSet<String>>,
     /// The start and restart rate cap per device (`start`).
     starts: start::Starts,
+    /// The Android emulators this service started, their sidecars and crashes (`emulator`).
+    emulators: emulator::Emulators,
     /// When each listed emulator serial first stopped answering, until it answers again (`state`).
     silent: Mutex<HashMap<String, std::time::Instant>>,
     /// How long a serial stays silent before it reads as frozen.
@@ -139,6 +146,7 @@ impl Default for Devices {
 
 impl Devices {
     pub fn new(data_dir: PathBuf) -> Self {
+        let emulators = emulator::Emulators::new(&data_dir);
         Self {
             tools: Tools::default(),
             node: ToolSource::Named("node"),
@@ -147,6 +155,7 @@ impl Devices {
             data_dir,
             busy: Mutex::new(HashSet::new()),
             starts: start::Starts::new(start::START_CAP),
+            emulators,
             silent: Mutex::new(HashMap::new()),
             unresponsive_after: state::UNRESPONSIVE_AFTER,
             locations: Mutex::new(HashMap::new()),
@@ -169,6 +178,7 @@ impl Devices {
         data_dir: PathBuf,
         node: Option<Tool>,
     ) -> Self {
+        let emulators = emulator::Emulators::new(&data_dir);
         Self {
             tools,
             node: node.map_or(ToolSource::Named("node"), ToolSource::Fixed),
@@ -177,6 +187,7 @@ impl Devices {
             data_dir,
             busy: Mutex::new(HashSet::new()),
             starts: start::Starts::new(Duration::ZERO),
+            emulators,
             silent: Mutex::new(HashMap::new()),
             unresponsive_after: Duration::ZERO,
             locations: Mutex::new(HashMap::new()),
@@ -840,6 +851,9 @@ impl Devices {
                 devices.push(device);
             }
         }
+        // Rows `adb` does not list: an emulator we started that is coming up, or one that ended on its own.
+        self.emulators.adopt();
+        self.emulators.overlay(&mut devices);
         Ok(devices)
     }
 
