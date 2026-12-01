@@ -165,7 +165,7 @@ it("takes no choice while the Planned state keeps the answers disabled", async (
 it("shows who holds the device and the scope in the chip's tooltip", async () => {
   const onOpen = vi.fn();
   const user = userEvent.setup();
-  render(<AgentDeviceChip grant={{ agent: "Claude Code", device: "iPhone 16", scope: "thread", thread: "preview-thread" }} onOpen={onOpen} />);
+  render(<AgentDeviceChip grant={{ agent: "Claude Code", device: "iPhone 16", scope: "thread", thread: "preview-thread", paused: false }} onOpen={onOpen} />);
   const chip = screen.getByRole("button", { name: "Device" });
   expect(chip).toHaveAttribute("title", "Claude Code · this thread");
   await user.click(chip);
@@ -173,7 +173,7 @@ it("shows who holds the device and the scope in the chip's tooltip", async () =>
 });
 
 it("reads the grant state without changing it", async () => {
-  const grant = { agent: "Claude Code", device: "iPhone 16", scope: "thread" as const, thread: "preview-thread" };
+  const grant = { agent: "Claude Code", device: "iPhone 16", scope: "thread" as const, thread: "preview-thread", paused: false };
   const api = createAgentDeviceApiMock({ access: true, grant });
   setAgentApi(api);
   render(<AgentAccessSetting />);

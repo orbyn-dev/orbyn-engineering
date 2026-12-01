@@ -44,6 +44,7 @@ impl Core {
         };
         let facts = facts_of(&device);
         let granted = match self.store.device_grant(&scope.thread_id, &device.id)? {
+            Some(grant) if grant.paused => return Err(taken_over()),
             Some(grant) if grant_matches(&grant, &facts) => true,
             Some(grant) => {
                 self.store.revoke_device_grant(
@@ -173,6 +174,24 @@ impl Core {
         };
         self.gate.decide_device(id, decision, reply, actor)?;
         self.agent_access_state(Some(&thread.project_id)).await
+    }
+
+    /// The person takes a device over from the agent that holds a grant for it, or hands it back. The grant stays;
+    /// while it is paused the agent's requests for that device are refused. Not found when there is no such grant.
+    pub async fn set_agent_device_paused(
+        &self,
+        thread_id: &str,
+        device_id: &str,
+        paused: bool,
+        actor: &str,
+    ) -> Result<orbyn_contracts::AgentAccessState> {
+        if !self
+            .store
+            .set_device_grant_paused(thread_id, device_id, paused, actor)?
+        {
+            return Err(CoreError::NotFound("device grant".into()));
+        }
+        self.agent_access_state_for_thread(thread_id).await
     }
 
     /// Revokes one thread's grant for one device, a thread's whole set, or every
@@ -337,6 +356,16 @@ fn platform_name(platform: DevicePlatform) -> &'static str {
     match platform {
         DevicePlatform::Android => "android",
         DevicePlatform::Ios => "ios",
+    }
+}
+
+/// The agent's request while the person has the device: fixed words, never the person's activity.
+fn taken_over() -> CoreError {
+    CoreError::Refused {
+        status: 409,
+        code: "device_taken_over",
+        message: "The person is using this device. Wait for them to hand it back.".to_owned(),
+        detail: Value::Null,
     }
 }
 
@@ -806,6 +835,7 @@ mod tests {
             by: None,
             mode: None,
             granted_at: String::new(),
+            paused: false,
         }
     }
 

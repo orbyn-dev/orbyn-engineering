@@ -13,7 +13,7 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use orbyn_contracts::{
     AgentAccessSetting, AgentAccessState, AgentDeviceAnswer, AgentDeviceOpened,
-    AgentDeviceRequestInput, AgentDeviceState,
+    AgentDeviceRequestInput, AgentDeviceState, AgentGrantPause,
 };
 use orbyn_core::governance::approvals::{DeviceAsk, RunScope};
 use serde::Deserialize;
@@ -50,6 +50,7 @@ pub fn person_routes() -> Router<AppState> {
             post(answer_request),
         )
         .route("/api/devices/agent-access/grant", delete(revoke_grant))
+        .route("/api/devices/agent-access/grant/paused", put(pause_grant))
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
@@ -165,6 +166,19 @@ async fn revoke_grant(
         state
             .core
             .agent_access_state(query.project.as_deref())
+            .await?,
+    ))
+}
+
+/// The person takes a device over from the agent that holds a grant for it, or hands it back. The grant stays.
+async fn pause_grant(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<AgentGrantPause>,
+) -> ApiResult<Json<AgentAccessState>> {
+    Ok(Json(
+        state
+            .core
+            .set_agent_device_paused(&body.thread, &body.device, body.paused, LOCAL_USER)
             .await?,
     ))
 }

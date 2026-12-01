@@ -111,6 +111,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/devices/{id}/actions"],
   ["POST", "/api/devices/{id}/push"],
   ["PUT", "/api/devices/agent-access"],
+  ["PUT", "/api/devices/agent-access/grant/paused"],
   ["PUT", "/api/devices/{id}/tools"],
   ["POST", "/api/engine-host/{family}/restart"],
   ["POST", "/api/engine-host/{family}/stop"],

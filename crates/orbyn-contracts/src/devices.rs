@@ -439,6 +439,21 @@ pub struct AgentDeviceGrant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<String>,
+    /// The person has taken the device over (frame device-agent-paused): the agent's requests are refused until they
+    /// hand it back.
+    #[serde(default)]
+    pub paused: bool,
+}
+}
+
+wire! {
+/// `PUT /api/devices/agent-access/grant/paused`: take a device over from the agent that holds a grant for it, or hand
+/// it back. The grant itself stays.
+#[serde(deny_unknown_fields)]
+pub struct AgentGrantPause {
+    pub thread: String,
+    pub device: String,
+    pub paused: bool,
 }
 }
 
@@ -969,6 +984,7 @@ mod tests {
             thread: None,
             by: None,
             mode: None,
+            paused: false,
         };
         let value = serde_json::to_value(grant).unwrap();
         assert_eq!(value["scope"], "once");
@@ -983,6 +999,7 @@ mod tests {
             thread: Some("thread-1".into()),
             by: Some(AgentGrantBy::Lead),
             mode: Some("full_access".into()),
+            paused: false,
         };
         let value = serde_json::to_value(grant).unwrap();
         assert_eq!(value["scope"], "thread");
