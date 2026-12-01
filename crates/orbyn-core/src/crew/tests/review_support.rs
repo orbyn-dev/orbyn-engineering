@@ -17,11 +17,16 @@ pub fn lead_binding(world: &World) -> McpBinding {
         scope: RunScope {
             run_id: "run-lead".into(),
             thread_id: world.lead.clone(),
+            project_id: world
+                .core
+                .store
+                .thread(&world.lead)
+                .expect("the lead thread exists")
+                .project_id,
             engine: "alpha".into(),
             family: "alpha".into(),
             write_scope: None,
             mode: PermissionMode::Supervised,
-            plan: false,
         },
         permission_prompt: false,
         skills: Vec::new(),

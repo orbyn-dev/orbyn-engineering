@@ -126,7 +126,7 @@ export interface LiveWork {
 export interface DashLive {
   needsYou: LiveWait[];
   working: LiveWork[];
-  /** The whole crew is idle (crew-level, from the service). Carried, not drawn: the page has no Idle tile. */
+  /** The whole crew is idle (crew-level, from the service). Drawn as the Idle word in the Right now heading. */
   idle: boolean;
   truncated: boolean;
 }

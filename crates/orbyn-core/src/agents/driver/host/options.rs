@@ -14,10 +14,7 @@ use crate::error::Result;
 /// reaches the core as a `permission` frame.
 pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
     let mut sdk = Map::new();
-    sdk.insert(
-        "permissionMode".into(),
-        json!(if spec.plan { "plan" } else { "default" }),
-    );
+    sdk.insert("permissionMode".into(), json!("default"));
     // The CLI driver loads every settings source, so the checkout's CLAUDE.md and skills work.
     sdk.insert("settingSources".into(), json!(["user", "project", "local"]));
     if let Some(model) = &spec.model {
@@ -53,6 +50,17 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
     if !extra_dirs.is_empty() {
         sdk.insert("additionalDirectories".into(), json!(extra_dirs));
     }
+    let agent = crate::agents::agent_access::env(spec);
+    if !agent.is_empty() {
+        sdk.insert(
+            "env".into(),
+            json!(
+                agent
+                    .into_iter()
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            ),
+        );
+    }
     let mut options = Map::new();
     options.insert("sdk".into(), Value::Object(sdk));
     if let Some(path) = claude_path {
@@ -62,7 +70,7 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
 }
 
 /// Cursor: the SDK's `AgentOptions`/`SendOptions` fields this host reads. The model is the
-/// SDK's `{id}` selection, mode is `agent` or `plan`, and the run's MCP endpoint is an HTTP
+/// SDK's `{id}` selection, mode is `agent`, and the run's MCP endpoint is an HTTP
 /// server the host hands to the SDK. There is no context field in the recorded calls, so
 /// none is invented here.
 pub fn cursor(spec: &RunSpec) -> Value {
@@ -70,10 +78,7 @@ pub fn cursor(spec: &RunSpec) -> Value {
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!({ "id": model }));
     }
-    options.insert(
-        "mode".into(),
-        json!(if spec.plan { "plan" } else { "agent" }),
-    );
+    options.insert("mode".into(), json!("agent"));
     if let Some(url) = &spec.mcp_url {
         options.insert(
             "mcpServers".into(),
@@ -83,10 +88,25 @@ pub fn cursor(spec: &RunSpec) -> Value {
     Value::Object(options)
 }
 
+/// Muse Code: the model id and effort its session and turn start accept. The approval
+/// mode is the family's own ask setting, so no mode is sent from here.
+pub fn muse(spec: &RunSpec) -> Value {
+    let mut options = Map::new();
+    if let Some(model) = &spec.model {
+        options.insert("model".into(), json!(model));
+    }
+    if let Some(effort) = &spec.effort {
+        options.insert("effort".into(), json!(effort));
+    }
+    Value::Object(options)
+}
+
 /// ACP: the agent the core resolved, the turn's model, effort and mode, and the run's MCP
 /// servers. Policy stays in Rust: no autopilot value is ever sent, and the host's own
 /// session rules decide the rest.
 pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
+    let mut agent = agent.clone();
+    crate::agents::agent_access::merge_env(&mut agent.env, crate::agents::agent_access::env(spec));
     let mut options = Map::new();
     options.insert("agent".into(), agent.json()?);
     if let Some(model) = &spec.model {

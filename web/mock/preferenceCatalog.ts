@@ -67,6 +67,7 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   model_order: [],
   custom_models: [],
   disabled_engines: [],
+  disabled_source_control_hosts: [],
   provider_instances: [],
   crew_digest: { time: "17:00" },
   crew_turn_budget: 0,

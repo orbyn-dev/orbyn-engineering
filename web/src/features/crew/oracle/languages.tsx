@@ -10,7 +10,7 @@ export function OracleLanguages() {
           Crew › Independent oracle › Mutation tools
           <span className="cx-cwpv">Preview</span>
         </h3>
-        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>
+        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           The mutation gate uses the tool of the project’s language. Crew runs a tool that is installed in the project and doesn’t install one for you. A language with no tool, or a tool that isn’t installed, shows Not measured.
         </p>
         <div className="cx-t15plan" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1.3fr) minmax(0,1.2fr)" }}>

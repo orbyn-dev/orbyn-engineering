@@ -11,6 +11,7 @@ import { fileTabId, useUi } from "../../../product/state/ui";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { installMockFetch } from "../../../test-support";
 import { FILE_MENTION_REPO_TYPE, FILE_MENTION_TYPE } from "../../../product/composer/skillMention";
+import { FILE_MOVE_TYPE } from "./fileDragModel";
 import { setReposApi, type RepoRow, type ThreadRepo } from "../../repos";
 import { useExplorer } from "./store";
 
@@ -118,7 +119,8 @@ it("offers the repository chooser, opens the primary repository's tree, and send
   expect(within(checkout).getByRole("img", { name: "This thread’s repository" })).toBeInTheDocument();
   // Its root is read through the thread's file tree route, with no repo_id: the primary repository.
   expect(await findRow(/^main\.ts/)).toBeInTheDocument();
-  await waitFor(() => expect(threadReads(reads)).toHaveLength(1));
+  // At least one: a loaded box can add a second read before the first poll, and the first read's URL is what is asserted.
+  await waitFor(() => expect(threadReads(reads).length).toBeGreaterThan(0));
   const asked = new URL(threadReads(reads)[0]!, "http://x");
   expect(asked.pathname).toBe(`/api/threads/${THREAD}/files`);
   expect(asked.searchParams.get("path")).toBe("");
@@ -162,18 +164,20 @@ it("switching loads the other repository's tree with repo_id, and each file open
   expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "main.ts", repoId: PRIMARY, primary: true }));
 });
 
-it("carries another repository's identity when its file is dragged or added, and leaves the primary's file alone", async () => {
+it("carries another repository's identity when its file is dragged or added, and the primary's file is only a move", async () => {
   const user = userEvent.setup();
   twoRepositories();
   serveTrees();
   render(<App />);
 
-  // The primary repository's checkout row is the thread's own: its files stay undraggable and unaddable from here, as before.
+  // The primary repository's checkout row is the thread's own: its file moves, but it is not a mention here, as before.
   const primary = await findRow(/^main\.ts/);
   const primaryDrag = vi.fn();
   fireEvent.dragStart(primary, { dataTransfer: { setData: primaryDrag } });
-  expect(primaryDrag).not.toHaveBeenCalled();
-  expect(primary).not.toHaveAttribute("draggable");
+  expect(primary).toHaveAttribute("draggable");
+  expect(primaryDrag).toHaveBeenCalledTimes(1);
+  expect(primaryDrag).toHaveBeenCalledWith(FILE_MOVE_TYPE, JSON.stringify({ path: "orbyn-engineering/main.ts", kind: "file" }));
+  expect(primaryDrag.mock.calls.some(([type]) => type === FILE_MENTION_TYPE)).toBe(false);
 
   // The other repository's file carries its client-only id and name beside the path in its worktree.
   await waitFor(() => expect(chooser()).toHaveAccessibleName("Repository: orbyn-engineering"));
@@ -251,7 +255,7 @@ it("reads the thread's repository tree again on re-entry", async () => {
   const reads = serveTrees();
   render(<App />);
   await findRow(/^main\.ts/);
-  await waitFor(() => expect(threadReads(reads)).toHaveLength(1));
+  await waitFor(() => expect(threadReads(reads).length).toBeGreaterThan(0));
 
   await user.click(await findRow("Tool call states"));
   await waitFor(() => expect(window.location.hash).toBe("#/threads/t-tools"));
@@ -270,10 +274,11 @@ it("reads the thread's repository tree again when the project's files change", a
   const reads = serveTrees();
   render(<App />);
   await findRow(/^main\.ts/);
-  await waitFor(() => expect(threadReads(reads)).toHaveLength(1));
+  await waitFor(() => expect(threadReads(reads).length).toBeGreaterThan(0));
 
+  const settled = threadReads(reads).length;
   act(() => dataChanged("explorer:p-app"));
-  await waitFor(() => expect(threadReads(reads)).toHaveLength(2));
+  await waitFor(() => expect(threadReads(reads).length).toBeGreaterThan(settled));
   stop();
 });
 

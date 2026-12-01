@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-const TOKEN: &str = "lin-SECRET-token-123";
-const UUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
+pub(crate) const TOKEN: &str = "lin-SECRET-token-123";
+pub(crate) const UUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
 
-fn reader(server: &Server) -> Linear {
+pub(crate) fn reader(server: &Server) -> Linear {
     Linear::for_test(&server.base, TOKEN, Duration::from_secs(5))
 }
 
@@ -18,7 +18,7 @@ fn body_of(req: &Seen) -> Value {
         .unwrap_or_else(|| panic!("a JSON request body, got {:?}", req.body))
 }
 
-fn query_of(req: &Seen) -> String {
+pub(crate) fn query_of(req: &Seen) -> String {
     body_of(req)
         .get("query")
         .and_then(Value::as_str)
@@ -26,7 +26,7 @@ fn query_of(req: &Seen) -> String {
         .to_owned()
 }
 
-fn variables_of(req: &Seen) -> Value {
+pub(crate) fn variables_of(req: &Seen) -> Value {
     body_of(req)
         .get("variables")
         .cloned()
@@ -61,7 +61,7 @@ fn teams_request(server: &Server) -> Seen {
 }
 
 /// One issue as Linear sends it in a listing.
-fn row(identifier: &str) -> Value {
+pub(crate) fn row(identifier: &str) -> Value {
     json!({
         "identifier": identifier,
         "title": format!("Issue {identifier}"),
@@ -102,12 +102,12 @@ fn list_reply(nodes: Vec<Value>, has_next: bool, end: Option<&str>) -> Reply {
     }))
 }
 
-fn detail_reply(mut node: Value, comments: Vec<Value>) -> Reply {
+pub(crate) fn detail_reply(mut node: Value, comments: Vec<Value>) -> Reply {
     node["comments"] = json!({ "nodes": comments });
     Reply::json(&json!({ "data": { "issue": node } }))
 }
 
-fn graphql_error(code: &str) -> Reply {
+pub(crate) fn graphql_error(code: &str) -> Reply {
     Reply::json(&json!({
         "errors": [{
             "message": "raw-tracker-text secret-detail",

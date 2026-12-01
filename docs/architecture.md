@@ -222,7 +222,15 @@ Claude stays on `--permission-mode default` and the gate accepts for it, because
 `acceptEdits` trusts its cwd, which is the checkout, and `bypassPermissions` skips
 `mcp__orbyn_engineering__approve`, so either would defeat the write scope. A rule
 still wins, computer and browser actions still ask, and the write scope is checked
-first. Plan mode refuses file changes, runs Claude in `plan` and Codex with both
+first. An agent device request is never answered by policy or the thread's permission
+mode, even under Auto or Full Access. The `agent-device` shim routes take only the
+per-run MCP token (a distinct header outside the service credential) and read the
+switch and the install at use time; a stored grant never answers while either is
+off. A grant names one thread and one device and keeps the live platform and name,
+so a removed id reused by another device asks again. The Crew lead path is the only
+non-person answerer and records `by: lead`; a person's thread answer stores one grant
+for that one device; archiving, settling or deleting the thread drops it. Plan mode
+refuses file changes, runs Claude in `plan` and Codex with both
 the read-only sandbox and native `collaborationMode: plan`. Ordinary Codex turns
 explicitly select native `default` mode, including when resuming a plan session.
 Mode settings retain the selected model/effort or the effective settings returned
@@ -240,7 +248,7 @@ logged message and always echoed in the answer; a queued steer also names its
 `CUSTOM steer.state` with the message id and `delivered`, `queued` or `failed`, and a
 refusal's `steer.failed` names the message it moved to the queue. A typed decline carries
 its words only on engines with `decline_feedback`, which today is Claude; elsewhere the
-message queues.
+message queues. The web's Delivered, Queued and Not delivered marks live in the window's memory only (a design limit, decided 29 Nov 2026): after a reload or on another device the message shows plain Sent, and the log and queue still carry the events.
 
 Attachments stay in app data, never in a target, and are removed with their thread.
 The limits are 100 per thread, 10 MiB per image, 80 MiB of images and 50 MiB per other
@@ -804,6 +812,17 @@ request's detail, checks, comments, timeline, files, revisions and stack, and th
 label candidates) answer from the last known value and take `?refresh=1`; any write to a pull
 request drops what was kept for it ([Instant reads](#instant-reads)), except a viewed mark: the
 files read already kept takes GitHub's new state, so no second forge read is needed to show it.
+
+A source-control host is turned off for this computer with the global
+`disabled_source_control_hosts` preference, a list of forge ids (`github`, `gitlab`,
+`azure`, `forgejo` and `bitbucket`). `GET /api/forges` still lists every host, with the
+installed, signed-in and account state its CLI reports, and each row carries `enabled`.
+A disabled host is refused for publishing and for opening, commenting on, merging,
+closing or checking a pull request, and for a pull request read that asks its CLI,
+with the host's own name in
+`GitHub is turned off in Settings > Source control.`. The list is machine-local and
+never syncs, and it is applied when the list is read, so a change takes effect without
+a rescan.
 
 The detail page keys its extras read by the selected project, number and loaded pull
 revision. Local mutations and manual retries force a fresh extras read; an older
@@ -1477,13 +1496,15 @@ bindings qualify local settings behavior, not native parity.
 
 `orbynd` reads the saved `observability` endpoints once at startup, so an edit applies
 on the next start. With a logs URL the service sends warnings and errors as OTLP/HTTP
-JSON logs; with a metrics URL it sends each new memory and process sample as gauges.
+JSON logs; with a metrics URL it sends each new memory and process sample as gauges;
+and with a traces URL it sends each finished request timing as one OTLP/HTTP JSON span
+in a root trace of its own, named by its registered route label and with no attributes
+beyond the resource's. For traces, nothing leaves the machine unless a traces URL is set.
 A URL that is not absolute http or https is ignored. Nothing is queued for an unset
-signal, the log queue holds 256 records and drops the oldest, a refused or unreachable
-batch is kept for the next pass within that limit, redirects are not followed, and a
-final bounded flush runs at shutdown. The exporter's own events never re-enter it.
-Traces have no producer because the service records no spans; that URL is only
-checked. `ORBYN_TELEMETRY_INTERVAL_MS` overrides the 15 second cadence for tests.
+signal, the log and span queues hold 256 records each and drop the oldest, a refused or
+unreachable batch is kept for the next pass within that limit, redirects are not
+followed, and a final bounded flush runs at shutdown. The exporter's own events never
+re-enter it. `ORBYN_TELEMETRY_INTERVAL_MS` overrides the 15 second cadence for tests.
 The exporter is listed with the other automatic requests.
 
 Automatic known-provider discovery defaults to all installed known CLIs. The
@@ -1573,7 +1594,7 @@ the settled-age rule accepts zero and uses an independent on/off switch. Environ
 project overrides. Numeric conflicts refresh saved policy while preserving the
 person's draft for explicit retry, and late responses stay with their original
 scope. Unsupported cleanup rules are not exposed; inactive, merged, deleted and
-unchanged-worktree cleanup and automatic scheduling remain unimplemented.
+unchanged-worktree cleanup remain unimplemented.
 
 The Maintenance artifacts/log retention controls and Delete now action are visible
 only for the local environment. Their scoped snapshot supplies the membership and
@@ -1590,6 +1611,8 @@ distinct worktree policy: explicit environment Off suppresses legacy defaults,
 empty environment policy retains a valid global age including zero, and project
 Custom ages can independently enable cleanup. Legacy project storage cleanup
 objects never enable it. The project policy and its runtime retain their own owner.
+The Run automatically row writes `storage_cleanup.auto_every_days` through the same
+scoped object update: Off, or every 1, 3, 7, 14 or 30 days, and off by default.
 
 Worktree retention uses the separate project-scoped `worktree_cleanup` preference.
 Its default `{}` inherits: an empty project object first uses the new environment
@@ -1614,8 +1637,11 @@ cleanup returns the existing settings conflict instead of accepting a policy edi
 against that pass. Manual passes serialize. Membership and row revisions still
 fence scoped edits; they do not themselves fence filesystem effects. Before each
 worktree removal, the live-owner check scans all projects, including selected
-subfolders inside that worktree. Concurrent thread creation after this check remains
-an existing unfenced boundary; no concurrent thread-creation guarantee is claimed.
+subfolders inside that worktree. Thread admission that makes a worktree takes shared
+admission before `git worktree add` and holds it through thread registration, so a
+pass waits for the creation and then sees the thread's worktree. A creation never
+takes exclusive admission, and a pass never creates a thread, so neither waits on the
+other. A pass already running makes automatic cleanup skip its turn rather than wait.
 
 Schema 20 is a semantic writer fence with no row conversion or deletion. The app's
 data-directory owner lock excludes another running service. Its owning guard is
@@ -1630,7 +1656,13 @@ lower the schema marker or reopen this database with an older cleanup writer.
 Storage cleanup removes logs, browser artifacts and worktrees settled past their
 retention. A worktree goes only through `git worktree remove` with no force, so Git
 keeps uncommitted work. Candidates observed as owned by another live thread are
-kept. `?dry_run=true` only reports. Database repair is a `VACUUM`, refused during a run, and suggested at
+kept. Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
+is a whole number of days from 1 through 90, or null/absent for Off. The hourly
+lifecycle tick then runs a real pass when no report is stored or its `ran_at` is at
+least that many days old, and records the report like a manual run. A pass already
+running makes it skip, a failure is logged at debug and retried on the next tick, and
+a stored preference that is not valid never starts one. `?dry_run=true` only reports.
+Database repair is a `VACUUM`, refused during a run, and suggested at
 1 GiB reclaimable. The OTLP check posts an empty export to the entered absolute
 HTTP(S) URL and reports its status without following redirects. Localhost and LAN
 collectors are supported. Credentials in the URL, fragments and control characters
@@ -1724,13 +1756,15 @@ instructions to follow. The branch-name call is listed with the
 `branch_name_instructions` is not empty; it waits at most 20 seconds and has no cancel
 or progress, so a slow reply can outlive the client's slow-service notice; its attempt is
 audited before the engine is asked, as the title call's is, so a refusing engine still
-leaves the row. All three go through one resolver: the model `text_generation_models` names for the thread's
+leaves the row. An engine with no one-shot path is skipped before the model lookup or
+that row: it cannot answer, so nothing is asked or audited. All three go through one resolver: the model `text_generation_models` names for the thread's
 engine when that engine lists it, then the legacy `text_generation_model` when that
 engine lists it, then the engine's small model (a `haiku`, `luna`, `mini`, `flash` or
-`small` family name), then the thread's model. The reason travels with the choice
-(`chosen`, `legacy`, `small` or `thread`), and a name an engine does not list is passed
-over, never sent. A failed model-list read is an empty list, so the next fallback applies
-instead of failing the call.
+`small` family name, never a provider-qualified id: a catalog such as OpenCode's spans
+providers the person may not have signed in to), then the thread's model. The reason
+travels with the choice (`chosen`, `legacy`, `small` or `thread`), and a name an engine
+does not list is passed over, never sent. A failed model-list read is an empty list, so
+the next fallback applies instead of failing the call.
 
 `text_generation_models` is a JSON object of engine id to model id, global or per
 project, at most 64 entries. An engine id is at most 64 letters, digits, `-` and `_`,
@@ -1764,8 +1798,9 @@ generation still runs. Custom mode asks the thread's engine, through the
 [Text generators](#text-generators) resolver, to write the complete branch name from the
 stored `branch_name_instructions` and the same seed, title or purpose; the reply's
 first line must be one valid branch name that no project branch has, and when no
-instruction is stored, the engine refuses or fails, the reply is not a ref, its name is
-already a branch, or the 20-second wait runs out, the purpose is the complete name. A
+instruction is stored, the engine has no one-shot path, refuses or fails, the reply is
+not a ref, its name is already a branch, or the 20-second wait runs out, the purpose is
+the complete name. A
 model-written name Git would refuse is therefore never sent; a name Git still refuses is
 `invalid_input`, never replaced. Cleanup has no generator, so no cleanup call reaches
 the resolver.
@@ -2167,6 +2202,33 @@ dimensions and known background and shape colours, with no console or page error
 The PNG is attached to the test result. This adds no browser download or runtime
 verification API; automatic page measurement remains unimplemented.
 
+## Assets
+
+An asset URL is the existing URL of the owner that already holds the bytes; there is no
+asset store, no `/api/assets/{id}` identity, no new upload or delete route, and no signed
+or expiring URL (owner ruling for R2, 30 Nov 2026). `POST /api/assets/url` is the one
+route: a Local read behind the service credential (no person key) that takes an
+`AssetResource` and answers `AssetUrl { url }`, always a service-relative path and never
+an absolute or caller-supplied URL.
+
+- An attachment resource is `{kind: "attachment", id}` and answers
+  `/api/attachments/{id}/content`, the route the composer already serves. Core's
+  `attachment_url` asks the store for the record and its stored file, so a removed,
+  unknown or missing id is `404`. The content route names no thread or project, so an
+  id from another project answers exactly as it does there.
+- A render resource is `{kind: "render", thread_id, id}` and answers
+  `/api/threads/{thread_id}/renders/{id}`, exactly the route `POST
+  /api/threads/{id}/renders` already answers. Core's `render_url` asks a page read's own
+  checks without reading the page: the thread must exist, the id must be one this
+  service could write, and that thread's folder must hold the page. Another thread's
+  render id is `404`, as it is on the page route. The URL carries no service token and
+  no frame token, so opening it still needs the render's own `?render=` capability,
+  `?token=` with the service token, or a session cookie.
+
+`attachments.createUploadUrl` and `assets.persistChatAttachments` remain direct-upload
+equivalents: the raw-body `POST /api/threads/{id}/attachments` persists under
+`<data>/attachments` and is not a separate asset store.
+
 ## MCP Apps
 
 An MCP App is a page an MCP server names on a tool's descriptor with a `ui://` resource.
@@ -2441,10 +2503,10 @@ OpenCode 2.2.5, which ran real turns through `orbynd` on macOS.
 instance can still be edited or removed), an installed app such as Antigravity that holds no ACP server, a
 program refused for being another CLI (Grok), and the engines not built. Each row has a group (In use, Found,
 More engines, Can't start, Not found, Planned; the page puts a startable engine under In use when its per-project
-switch is on) and labels: Not verified (a known ACP engine that has not run on a real install; today
+switch is on) and labels: Not verified (a known engine that has not run on a real install; today
 OpenCode 2.2.5 is the only one that has), Unmanaged (the engine cannot be gated or cannot ask), Limited support (the signed manifest's
 `Unsupported` or `Graceful` version), Can't start (a `Broken` version, or an app with no ACP server), Not found
-and Planned (Pi, Muse Code, ZCode, and Cline's effort flag). Not found, Unmanaged and a `Broken` Can't start come
+and Planned (Pi, ZCode, and Cline's effort flag). Not found, Unmanaged and a `Broken` Can't start come
 from the same `ProviderFacts` the crew router's hard filters read. The Windows and Linux places an app is looked
 for are not verified on a real install.
 
@@ -2847,6 +2909,43 @@ the service, which asks the shell over stdin/stdout; results return through
 memory changed ([Instant reads](#instant-reads)). `ShellBridge` owns this Core channel. Events wait, eight at
 most, for the first window; `GET /api/shell` counts attached windows. Lines belonging
 to app updates continue to `UpdateCenter`.
+
+**Background refresh.** With a desktop shell attached, the activity profile paces provider
+health and a fetch of only trusted projects' `origin`: saver 3x, balanced 1x, performance
+0.5x, at least a minute on the stored interval, and a stored 0 turns that job off. On
+macOS the shell polls lock, battery and low-power state every 30 s and tells the service;
+every profile pauses while the screen is locked, Saver also pauses on battery power or
+Low Power Mode; Windows does not report power state yet, so nothing pauses there; an
+unknown reading never pauses. Fetches run one at a time with `-c protocol.ext.allow=never -c
+core.fsmonitor=false -c core.hooksPath=/dev/null fetch --no-tags --no-recurse-submodules --quiet origin`; failures log only the exit code.
+
+**Page checks.** Crew's page checks reach the shell only for a status and an image
+(`docs/crew.md`, "Page checks with a desktop browser"). The service sends `page_check`
+over that same stdin/stdout channel. A check that asks for the status only opens nothing:
+the shell makes one plain GET to the loopback address, follows no redirect, and reads the
+status of the final response inside the job's limit. A check that asks for an image loads
+the page in a hidden window with a profile folder of its own, refuses every navigation
+that leaves loopback (on macOS a WebKit content rule list, compiled per job and fail-closed,
+also blocks every network subresource request that is not plain `http(s)` to loopback, so a
+job whose list cannot be prepared answers with an error and loads nothing), accepts the page's
+script dialogs as they open rather than showing
+them - so `alert`, `confirm`, `prompt` and a `beforeunload` prompt cannot spend the
+limit - and answers with the status of that same navigation and a PNG at the requested
+viewport. The answer is within the job's hard limit even while the runtime
+is still creating the window, and work the job no longer waits for is not started: a job
+abandoned while earlier jobs' folders are swept creates no window, and the queued load and
+capture ask again whether a page is still wanted. The folder belongs to
+the image path and is removed once the runtime holding it lets go: cleanup starts when
+the window creation returns and runs after the answer has gone, so a removal can stay
+pending past the answer, and a call that never returns holds the folder until the
+process exits. A folder left behind is tried again by every later image job and by a
+browser-process exit whose callback is still registered; an exit whose callback has
+been removed is not observed and starts no sweep, and no attempt is guaranteed to
+succeed. A status-only check never enters that path, so it sweeps nothing. The window
+state the app keeps covers its own windows only, never a check window.
+Nothing else crosses back: no handle, no cookie, no page text. A device with no
+capture path (Linux, CI, a service started by hand) registers no browser host, so
+those checks stay `skipped`.
 
 Approving a held Crew command needs the person's click in the desktop app's own dialog
 (docs/crew.md, "Approving once: local presence"). Over this channel the shell sends
@@ -3764,8 +3863,9 @@ Hard rule 7 applies: where the restriction cannot be applied, the worker is refu
 with a plain line in the task's "refused by the app" item. That item is "Could not start", not an approval: a task in
 `needs_person` whose worker never reported (`crew_runs.last_report_run` empty, no evidence) derives as could-not-start from stored
 data, so tasks stored before this derive the same way. It offers Retry on another engine (`POST /api/crew/tasks/{id}/retry-elsewhere`:
-person only; another engine must be allowed, then the person's cancel and a message to the lead to start it again) and Dismiss (the
-person's cancel). That covers Windows and Linux ("Crew runs on
+person only; another engine must be allowed, then the person's cancel and a message to the lead to start it again), Reassign
+(`POST /api/crew/tasks/{id}/reassign` with `{"engine"}`: the same, for the engine a card is dropped on; an engine that is not allowed is
+refused and nothing changes) and Dismiss (the person's cancel). That covers Windows and Linux ("Crew runs on
 macOS in the beta; Windows later."), a missing `sandbox-exec`, a core that itself runs under a macOS
 restriction (`sandbox-exec` cannot nest), Codex while the beta gate is off (one constant,
 `CODEX_WORKERS_ALLOWED`; it stays false until the real-Mac probe passes, so flipping it is one
@@ -3897,7 +3997,9 @@ Windows sidecars or in the macOS bundle's Resources folder, just as the shell do
 Explicit `serve` flags override those bundled paths. A bare name counts only if the
 folder exists, and nothing is started otherwise. The token is never printed. `orbyn app`
 goes through the `orbyn://` link, so it starts the desktop app by the system's own route and
-adds no way in. `ORBYN_OPENER` names another program, or `-` to print what would open.
+adds no way in. With no folder, it uses the current folder only when it is inside a Git
+repository and a service is running, and otherwise opens the bare link. `ORBYN_OPENER` names
+another program, or `-` to print what would open.
 
 `orbyn browser setup` needs no service: on macOS and Windows it reports that
 nothing needs setting up, without creating a data directory or changing the host.
@@ -3935,8 +4037,9 @@ length, distinct names and retained samples. Malformed lines are counted, not
 interpreted as spans. Summaries sort busiest names first and report count, rate,
 nearest-rank p50/p90, maximum, interruptions and failures. `--since` filters by end
 time and `--limit` controls displayed names. Missing files produce an empty report
-without creating the data folder. This is local timing evidence for the CLI report and is
-separate from the OTLP exporter above.
+without creating the data folder. This is local timing evidence for the CLI report; the
+file and report stay separate from the OTLP exporter above, which may also send the same
+timings as spans when a traces URL is set.
 
 The GitHub-star notice counts acknowledged composer submissions in two separate
 viewer-storage entries: sent threshold and dismissal. It checks this app's fixed
@@ -4003,7 +4106,7 @@ every method, path and which routes need a credential.
 | `POST /api/workspace/update` | `{apply}`: fetch and report, or fast-forward |
 | `POST /api/workspace/rollback` | Back to the revision before the last update |
 | `GET /api/projects/:id/pulls/:number/revisions`, `GET /api/projects/:id/commits/:sha/files` | A pull request's commits, oldest first, and what one commit changed |
-| `GET /api/diagnostics`, `POST /api/diagnostics/processes/:pid/stop` | `Diagnostics`, in memory only; a stop reaches only this service's own descendants |
+| `GET /api/diagnostics`, `GET /api/diagnostics/trace?limit=`, `POST /api/diagnostics/processes/:pid/{stop,pause,resume}` | `Diagnostics`, in memory only; the process actions reach only this service's own descendants. The trace read returns `RecentRequests` newest first unless `since_minutes` asks for the summary |
 | `GET /api/projects`, `POST /api/projects/:id/trust` | Projects and folder trust |
 | `POST /api/projects/:id/git/init` | `Project`: start Git in a trusted project folder added without one; `403 folder_untrusted`, `400 invalid_input` when it is already a repository or the folder is gone; only `.git` is written and no commit is made |
 | `POST /api/projects/add` | `AddProject`: register a folder in place; `403 workspace_refused`, `409 project_exists` |
@@ -4078,6 +4181,7 @@ every method, path and which routes need a credential.
 | `POST /api/threads/:id/attachments/convert?name=` | Raw photo body; `ConvertedPhoto`: the stored attachment, its size and what was done (`converted`, `shrunk` or `none`); `415 unsupported_type`, `422 unreadable_image` or `still_too_large`, `413 file_too_large` |
 | `DELETE /api/attachments/:id` | Remove an attachment |
 | `GET /api/attachments/:id/content` | The stored bytes with their recorded `Content-Type`; `404` once gone |
+| `POST /api/assets/url` | `AssetResource` to `AssetUrl`: the existing attachment content route or render page route; `404` unknown or gone, and a render named with another thread is not found; Local read |
 | `PUT /api/attachments/:id/source` | `AttachmentSource`: keeps a Snap Shot's app name, title, app id and accessible text beside an image attachment; `404` unknown or already sent, `422 unsupported_type` when it is not an image, `413 source_too_large` over a character limit |
 | `GET /api/threads/:id/mentions?q=` | `Mentions`: profile skills, ranked unignored files, this project's threads |
 | `GET /api/search/messages?q=&project_id=&thread_id=&archived=&limit=` | `MessageSearch`: `MessageHit[]`, newest first, each with `seq` and `message_id` to open at |
@@ -4203,6 +4307,16 @@ every method, path and which routes need a credential.
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
+
+The diagnostics process routes act only on this service's own tree. `/pause` and `/resume` take
+`{ "started": <u64> }`, the start time the caller saw, and answer `204`; a missing or invalid body
+is `422`, a stranger is `404 not_found`, a pid whose start time changed is `409` with "That isn’t
+the same process any more.", and the service itself is refused. Pause lives in memory only, and
+`ServiceProcess` carries both `started` and `paused_seconds`. `GET /api/diagnostics/trace` without
+`since_minutes` reads `logs/server.trace.ndjson`, then its newest backups only while the read has
+fewer than `limit` valid lines, skipping malformed lines like the summary reader and never creating
+the data folder when the file is absent: the newest requests first, at most 100, with a missing,
+zero or unusable limit defaulting to 100. `?since_minutes=` keeps the `TraceDiagnostics` summary.
 
 ## Typed turn result
 

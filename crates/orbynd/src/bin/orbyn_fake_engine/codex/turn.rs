@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{CodexState, SPENT_PRIMARY_RESET, SPENT_SECONDARY_RESET, USAGE_LIMIT_MESSAGE};
+use crate::crew_worker;
 use crate::shared::{has, mcp_call, record_launch, send, sibling_exists, write_sibling};
 
 fn codex_note(state: &CodexState, method: &str, mut params: Value) {
@@ -539,6 +540,12 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
         );
     }
 
+    // `[crew-worker:<file>:<summary>]` is a whole Crew worker turn: write, commit, report,
+    // and answer with the report's reply. It runs only in the core's worker prompt.
+    if let Some(reply) = crew_worker::run(prompt, state.mcp_url.as_deref()) {
+        answer = reply;
+    }
+
     if has(prompt, "mcp-tools") {
         let url = state.mcp_url.as_deref().expect("mcp url");
 
@@ -695,6 +702,24 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
 
         if !answer.starts_with("steered") {
             return;
+        }
+    }
+
+    // `[say:<text>]` answers exactly that text, newlines included.
+    if let Some((text, _)) = prompt
+        .split("[say:")
+        .nth(1)
+        .and_then(|rest| rest.split_once(']'))
+    {
+        answer = text.to_owned();
+        // `[pad:<n>]` fills each `{PAD}` in that text with n `x`, for an answer longer than a prompt may be.
+        if let Some(count) = prompt
+            .split("[pad:")
+            .nth(1)
+            .and_then(|rest| rest.split_once(']'))
+            .and_then(|(count, _)| count.parse::<usize>().ok())
+        {
+            answer = answer.replace("{PAD}", &"x".repeat(count));
         }
     }
 

@@ -96,6 +96,10 @@ export default defineConfig(({ mode }) => ({
     setupFiles: ["./src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}", "mock/**/*.test.ts", "scripts/**/*.test.mjs", "tools/**/*.test.ts"],
     css: false,
+    // 30 s: a whole-App test can exceed the 5 s default on a loaded box while passing alone; a real hang still fails.
+    testTimeout: 30_000,
+    // 30 s: setup and teardown wait on the same loaded workers; a stuck hook still fails instead of flaking.
+    hookTimeout: 30_000,
     // A 592-file suite on a 32-core box defaulted to enough jsdom workers that heavy files timed out
     // (12 failures at 5 s in a full run while the same files pass alone; 7029/7029 with 8 workers).
     // Cap the pool so `npm test` is deterministic on big machines; CI's runner already has fewer cores.

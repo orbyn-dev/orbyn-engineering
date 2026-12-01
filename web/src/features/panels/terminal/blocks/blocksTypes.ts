@@ -21,6 +21,11 @@ export interface CommandBlock {
   dropped_lines: number;
   /** A program that used the alternate screen: its output is not kept. */
   fullscreen: boolean;
+  /**
+   * How many values the service's secret rules hid in the command, the working directory and the output kept so far; absent when
+   * none. The web draws this count and never recomputes it or counts dots.
+   */
+  hidden_count?: number;
 }
 
 export interface BlockLimits {

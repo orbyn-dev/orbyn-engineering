@@ -21,6 +21,9 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::host::confine::engine_refusal;
 
+/// What the board says when a card is dropped on an engine that cannot take it.
+pub const CHOSEN_ENGINE_REFUSED: &str = "That engine is not set up to run crew workers, or it is the one that refused. Pick another, or dismiss this task.";
+
 /// What the card says when no other engine can take the task.
 pub const NO_OTHER_ENGINE: &str =
     "No other engine is set up to run crew workers. Turn one on in Settings, or dismiss this task.";
@@ -35,10 +38,33 @@ impl Core {
         self.crew_retry_with(task_id, actor, || {}).await
     }
 
+    /// Cancels a task that could not start and asks its lead to start it again on the engine the person named (a card dropped
+    /// on an engine chip). The same checks and order as the retry; the named engine must itself be installed, on, signed in
+    /// and allowed to run crew workers, and not the one that refused.
+    pub async fn crew_reassign(
+        self: &Arc<Self>,
+        task_id: &str,
+        engine: &str,
+        actor: &str,
+    ) -> Result<CrewTaskRetried> {
+        self.crew_retry_inner(task_id, Some(engine), actor, || {})
+            .await
+    }
+
     /// `crew_retry_elsewhere`, with a hook between the checks and the cancel, so a test can make another window act there.
     pub(super) async fn crew_retry_with(
         self: &Arc<Self>,
         task_id: &str,
+        actor: &str,
+        between: impl FnOnce(),
+    ) -> Result<CrewTaskRetried> {
+        self.crew_retry_inner(task_id, None, actor, between).await
+    }
+
+    async fn crew_retry_inner(
+        self: &Arc<Self>,
+        task_id: &str,
+        chosen: Option<&str>,
         actor: &str,
         between: impl FnOnce(),
     ) -> Result<CrewTaskRetried> {
@@ -69,9 +95,17 @@ impl Core {
             view.worth_reading()
                 && engine_refusal(view.tier, &view.family).is_none()
                 && refused.as_deref() != Some(view.id.as_str())
+                && chosen.is_none_or(|id| id == view.id.as_str())
         });
         if !another {
-            return Err(CoreError::CrewTaskBusy(NO_OTHER_ENGINE.into()));
+            return Err(CoreError::CrewTaskBusy(
+                if chosen.is_some() {
+                    CHOSEN_ENGINE_REFUSED
+                } else {
+                    NO_OTHER_ENGINE
+                }
+                .into(),
+            ));
         }
         let why = self
             .store
@@ -94,6 +128,7 @@ impl Core {
             task_id,
             &run.lead_thread_id,
             refused,
+            chosen,
             &why,
         )
     }
@@ -106,6 +141,7 @@ impl Core {
         task_id: &str,
         lead_thread_id: &str,
         refused: Option<String>,
+        chosen: Option<&str>,
         why: &str,
     ) -> Result<CrewTaskRetried> {
         if already {
@@ -114,9 +150,14 @@ impl Core {
             ));
         }
         let on = refused.map_or_else(String::new, |engine| format!(" on {engine}"));
+        let ask = match chosen {
+            Some(engine) => format!(
+                "start it again with crew_start on the engine {engine} (give the brief that engine, assigned by the person)"
+            ),
+            None => "start it again with crew_start; the router now picks an engine that can run a crew worker".to_owned(),
+        };
         let note = format!(
-            "Task {task_id} could not start{on}: {why} The person cancelled it and asks you to start it again with crew_start; \
-             the router now picks an engine that can run a crew worker."
+            "Task {task_id} could not start{on}: {why} The person cancelled it and asks you to {ask}."
         );
         let lead_told = match self.enqueue_for_lead(lead_thread_id, &note) {
             Ok(()) => true,

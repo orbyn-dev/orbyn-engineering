@@ -928,12 +928,12 @@ mod tests {
     }
 
     struct NativeFixture {
-        _dir: TempDir,
         core: Arc<Core>,
         pool: Arc<Pool>,
         repo: PathBuf,
         thread: String,
         second: String,
+        _dir: TempDir,
     }
 
     /// A Claude thread whose second run can be rewound natively through a session file.
@@ -1152,13 +1152,13 @@ mod tests {
 
     /// A thread over two repositories, each restored in its own worktree, with a task folder of its own.
     struct TwoRepositories {
-        _dir: TempDir,
         core: Arc<Core>,
         thread: Thread,
         primary: String,
         other: String,
         primary_worktree: PathBuf,
         other_worktree: PathBuf,
+        _dir: TempDir,
     }
 
     async fn two_repositories() -> TwoRepositories {

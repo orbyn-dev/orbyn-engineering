@@ -23,11 +23,12 @@ by `store::crew` ([Crew Protocol](../../../../docs/crew/protocol/SPEC.md)).
 | `persist` | Storing a decision with its task, after both checks |
 | `tool` | The tool list and `crew_route`, the dry-run tool |
 | `start` | `crew_start`: validates the brief and key, refuses a crew that spent its turn budget, routes, grants the leases and runs the worker through `delegate` |
+| `person_start` | Start a task from a brief (`POST /api/crew/tasks`, docs/crew.md, "Start a task from a brief"): a person's goal, brief and optional terminal-block evidence become a Medium, person-started task through `launch_crew_task`. The service reads the evidence from the terminal block store (another project's thread, an unknown thread, terminal or block, and a still-running block are one `not_found`), redacts and cuts it to 16 KiB; every text is secret-scanned and redacted before storage. The lead thread, the `Links` (no Crew trigger, so capacity never pauses it) and the key are background start's: a `file_scope` over the project's writable entries and a `diff_size` cap, never a path from the goal or evidence. One start per project per 5 s (`409 too_soon`); the audit row `crew.task.start_from_brief` is ids and counts only |
 | `worktree` | A writing worker's own checkout (issue #436): `<repo>-wt/crew-<member>` beside the clone on branch `crew-<member>`, made before its thread and removed when that start fails — a checkout that already existed is left alone, and one this start made is kept when its worker cannot be confirmed stopped. One folder per member, reused across that member's tasks; a folder a crash left and git no longer lists is cleared by the next start only when Orbyn's own record at `<repo>-wt/.orbyn/crew-<member>` says Orbyn made it and the folder is still this clone's checkout, and any other folder is kept with the start refused until a person moves or removes it. Off by default (`CoreConfig::crew_writer_worktrees`), because a start still reads the protected-file and index-flag baselines from the lead's checkout |
 | `report` | `crew_report`: the worker's result, stamped by the core, then the verifier |
 | `lifecycle` | The task states and transitions of SPEC.md section 6, and the loop guard. Pure |
 | `leases` | Grants the brief's files to its worker; refuses protected paths, files outside the brief and a reviewer's write; reads expiry on use; refuses a worker's file change outside its lease at the gate, before the write. Its member tools (`crew_lease_request`, `crew_lease_release`, behind the flag) let a member ask for a lease inside its brief and release one it holds; a conflict tells the lead, and the grant is the core's own object with the caller as holder |
-| `checks` | The check runners: command kinds, `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required`. Any other kind is `skipped` with the accepted limit it records (#793): what it needs and the decision it waits on |
+| `checks` | The check runners: command kinds, `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required`, and `accessibility_audit` where a desktop host can run our page probe. Any other kind, and a page kind with no host, is `skipped` with the accepted limit it records (#793): what it needs and the decision it waits on |
 | `http_probe` | The `http_probe` runner: one GET to the key's loopback URL, compared with its `expect_status`. No redirect followed and no retry; no answer is an error, never a pass |
 | `verify` | The verifier: runs the key in the task's checkout, writes Evidence and the Gate, builds the reason a worker may read |
 | `workers` | The allow list of Orbyn tools a Crew worker may call; every other `orbyn_*` tool, including any added later, is refused |
@@ -149,11 +150,13 @@ measures each and guards a budget with 25% headroom. Re-measure with
   no Windows test shows it yet).
 - The worker runs in the lead's checkout, as `delegate` does. A writing worker's own worktree
   (docs/crew.md, "Isolation") is not created yet, so the diff checks see the lead's changes too.
-- The check kinds `preview`, `visual_compare`, `screenshot_only`, `accessibility_audit`,
-  `performance_budget` and `licence_scan` are accepted limits (#793): each reports `skipped` and is listed as
-  not verified, with the sentence that names what it needs and the decision it waits on, recorded in
-  docs/crew.md, "Check kinds this version does not run". `schema`, `secret_scan`, `repo_required`,
-  `http_probe` and `manual` run (docs/crew.md, "Verification without limits").
+- The check kinds `preview`, `visual_compare`, `screenshot_only`, `performance_budget` and `licence_scan`
+  are accepted limits (#793) without their host or decision: each reports `skipped` and is listed as not
+  verified, with the sentence that names what it needs and the decision it waits on, recorded in
+  docs/crew.md, "Check kinds this version does not run". `accessibility_audit` runs our own probe set where
+  the desktop host can evaluate it and is `skipped` with the same recorded sentence where there is no host.
+  `schema`, `secret_scan`, `repo_required`, `http_probe` and `manual` run (docs/crew.md, "Verification
+  without limits").
 - Tier words match whole words in a model's id or label; they are defaults to check against real ids.
 
 ## How it is tested
@@ -165,7 +168,7 @@ with a fake worker that writes files in a git checkout and calls `crew_report` o
 takes a task from its first turn to the end (fail, retry with the reason, the same failure twice,
 one change of approach, stop; pass; no report; engine error), `starts.rs` covers what a start
 refuses and the lease rules, `lease_tools.rs` the member lease tools and the Preview flag, `lead_stop.rs` the lead's stop and the tokens it refuses, `resume_held.rs` the lead's resume of a held task and the callers it
-refuses, `lifecycle.rs` checks the table against the spec's own, and `verify.rs` the reason a worker may read and the check runners. `unrun_kinds.rs` holds a skipped kind to its accepted limit and to docs/crew.md, `http_probe.rs` runs probes against a loopback server it starts. `review.rs` runs the review stages (see the [review README](review/README.md)). `bus.rs` and `bus_guards.rs` run two fake engines (one
+refuses, `lifecycle.rs` checks the table against the spec's own, and `verify.rs` the reason a worker may read and the check runners. `unrun_kinds.rs` holds a skipped kind to its accepted limit and to docs/crew.md, `http_probe.rs` runs probes against a loopback server it starts, and `accessibility.rs` judges the probe answers a fake desktop host returns and holds the caps, the impact bar and the fail-closed shape. `review.rs` runs the review stages (see the [review README](review/README.md)). `bus.rs` and `bus_guards.rs` run two fake engines (one
 takes input mid-turn, one does not) through the [bus](bus/README.md).
 
 The crate's [group table](../../README.md#groups) lists every group.

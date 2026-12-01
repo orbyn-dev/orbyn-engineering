@@ -165,6 +165,15 @@ impl RunManager {
         } else {
             warm
         };
+        // Only a process Orbyn starts for an engine path is gated: a confined
+        // worker keeps no token file or shim and gets none of these names. Both
+        // are removed with the run folder at the end.
+        if confine.is_none()
+            && let Some(token) = token.as_deref()
+        {
+            crate::agents::agent_access::write_token(run_dir, token)?;
+            crate::agents::agent_access::write_shim(run_dir)?;
+        }
         // The engine reads an attached text file itself, so it is given a masked copy in the run's
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
@@ -180,7 +189,6 @@ impl RunManager {
             library_thread,
             route: &route,
             skill_tools: descriptor.capabilities.mcp,
-            plan: scope.plan,
             files: &files,
             handoff: handoff.as_deref(),
         });
@@ -258,7 +266,6 @@ impl RunManager {
             context,
             kind: sent_kind,
             mode: scope.mode,
-            plan: scope.plan,
             user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),

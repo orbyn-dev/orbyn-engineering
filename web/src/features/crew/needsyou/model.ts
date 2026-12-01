@@ -1,6 +1,7 @@
 // The Needs you inbox's row. Every source (held commands, stops, the Review queue, background runs) maps to one
 // `NeedsItem`; the screens draw nothing else. A field a source does not state is null, never a guess.
 import type { Risk } from "../autopilot/approvals/model";
+import type { NeedsYouKind } from "../../../generated/NeedsYouKind";
 
 /** The kinds the designs name, in the order their filters are drawn. The kinds with a route behind them are in LIVE_KINDS. */
 export const NEEDS_KINDS = ["autonomy", "approval", "denied", "questions", "merge", "review", "main", "conflict", "stopped", "could_not_start", "could_not_stop", "background"] as const;
@@ -72,6 +73,14 @@ export interface NeedsItem {
   engine?: string;
   /** The source's own id the screen's handlers act on (a held command's id, a task id, a crew id). */
   ref: string;
+  /** The service's own kind for an item built from the shared needs-you read; the dismissal route addresses it by this. */
+  serviceKind?: NeedsYouKind;
+  /** The service's own id for an item built from the shared needs-you read. */
+  serviceId?: string;
+  /** Whether the shared read marks the item dismissible: only such a row sends `POST /api/crew/needs-you/dismiss`. */
+  dismissible?: boolean;
+  /** The lead thread a question was asked in, when the source names one: Open thread goes there. */
+  thread?: string;
   /** The project the item belongs to, when the source names one (a watch row opens its page on that project). */
   project?: string;
 }

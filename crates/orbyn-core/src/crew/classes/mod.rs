@@ -31,7 +31,7 @@ pub(in crate::crew) use api::engine_words;
 pub(in crate::crew) use record::Routed;
 
 pub use classify::{PathClasses, classify, classify_paths};
-pub use file::{BUILT_IN, ClassFile, FILE_MAX, base_commit, read_class_file};
+pub use file::{BUILT_IN, ClassFile, FILE_MAX, base_commit, is_linked_worktree, read_class_file};
 pub use glob::{Glob, path_problem};
 
 #[cfg(test)]

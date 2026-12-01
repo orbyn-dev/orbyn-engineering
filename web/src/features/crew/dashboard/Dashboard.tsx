@@ -68,7 +68,7 @@ function RightNow({ live }: { live: DashLive }) {
   return (
     <div className="cx-t10g" role="group" aria-label="Right now" data-testid="dashboard-right-now">
       <div style={{ gridColumn: "1 / -1", display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 }}>
-        <small style={{ color: "var(--color-text)", fontSize: "12px", fontWeight: 500 }}>Right now</small>
+        <small style={{ color: "var(--color-text)", fontSize: "12px", fontWeight: 500 }}>Right now{live.idle ? <span style={{ color: "var(--color-muted)", fontSize: "12px", fontWeight: 400 }}> · Idle</span> : null}</small>
         <span style={{ color: "var(--color-muted)", fontSize: "11.5px" }}>Live count. Ignores the 30, 60 and 90 day range.</span>
       </div>
       <div className="cx-t10g cx-t10two" style={{ gridColumn: "1 / -1" }}>
@@ -115,7 +115,7 @@ function RecentMerges({ model }: { model: DashModel }) {
   if (!model.recent || model.recent.length === 0) return null;
   return (
     <>
-      <h5 className="cx-t10h5">The {model.recent.length} {model.recent.length === 1 ? "merge" : "merges"}</h5>
+      <h5 className="cx-t10h5" aria-level={3}>The {model.recent.length} {model.recent.length === 1 ? "merge" : "merges"}</h5>
       <div className="cx-t10list" data-testid="recent-merges">
         {model.recent.map((merge, at) => (
           <div key={`${merge.title}-${at}`}>
@@ -132,7 +132,7 @@ function RecentMerges({ model }: { model: DashModel }) {
 function HowToRead({ model }: { model: DashModel }) {
   return (
     <div className="cx-fbx">
-      <h6>How to read this</h6>
+      <h6 aria-level={4}>How to read this</h6>
       <p>
         A rate shows from {model.minRate} merges, over the period you pick, per repo, on this device: runs made on other devices are not included. Autonomy counts merges that needed nothing from you after the brief; tasks that were stopped or cancelled are not part of it. Cycle time runs from the brief to the merge, and a median needs {model.minMedian} merges. Cost is shown per engine in its own unit and is never added into one figure.
         {model.source === "trust" ? " Autonomy, cycle time, cost and the bars by week are Planned: they wait for a read the service does not have yet." : ""}
@@ -215,10 +215,10 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
         <>
           {few ? <RecentMerges model={model} /> : null}
           {model.weeks === null ? (
-            <h5 className="cx-t10h5">Over time <Planned why={WHY.weeks} /></h5>
+            <h5 className="cx-t10h5" aria-level={3}>Over time <Planned why={WHY.weeks} /></h5>
           ) : model.weeks.length > 0 ? (
             <>
-              <h5 className="cx-t10h5">Over time<span className="cx-t10r" style={{ textDecoration: "none" }}>Autonomy, by week</span></h5>
+              <h5 className="cx-t10h5" aria-level={3}>Over time<span className="cx-t10r" style={{ textDecoration: "none" }}>Autonomy, by week</span></h5>
               <div className="cx-t10c">
                 <Bars weeks={model.weeks} mode="unaided" big />
                 <span className="cx-t10f">Each bar is a week. Its height and the figure under it are the merges that week; the filled part is the merges that needed nothing from you.</span>
@@ -249,6 +249,8 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, in
   const [window_, setWindow] = useState<number | null>(null);
   const fixed = client.history === null || window_ !== null;
   const shown = fixed ? (window_ ?? 60) : days;
+  // The counts read only serves the three periods: a window the service reports itself (a trust record's 45 days, say) gets no counts.
+  const menuDays = PERIODS.find((period) => period === shown) ?? null;
   const choose = (next: string, period: Period) => {
     setProject(next);
     setDays(period);
@@ -263,7 +265,7 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, in
         {sample ? <span className="cx-rtag cx-lo">Sample data</span> : null}
         <span className="cx-rtag cx-lo">This device only</span>
         <span className="cx-t10sp">
-          <ProjectMenu projects={projects} current={project} onPick={(id) => choose(id, days)} open={initial?.menu} />
+          <ProjectMenu projects={projects} current={project} days={menuDays} client={client} onPick={(id) => choose(id, days)} open={initial?.menu} />
           <PeriodChoice days={shown} fixed={fixed} onPick={(period) => choose(project, period)} />
         </span>
       </div>

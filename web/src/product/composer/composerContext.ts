@@ -45,6 +45,8 @@ export interface TerminalChip extends ChipBase {
   command?: string;
   /** Its exit code: null while it still ran; absent when the shell marked none. */
   exitCode?: number | null;
+  /** How many values the service hid in the block this chip came from; display only, absent when none. */
+  hidden?: number;
 }
 
 export interface ReviewChip extends ChipBase {
@@ -318,6 +320,7 @@ export function asChip(value: unknown, id: string = chipId()): ComposerChip | nu
       if (!output) return null;
       const lineStart = number(chip.lineStart);
       const lineEnd = number(chip.lineEnd);
+      const hidden = number(chip.hidden);
       return {
         id,
         kind: "terminal",
@@ -329,6 +332,7 @@ export function asChip(value: unknown, id: string = chipId()): ComposerChip | nu
         ...(chip.exitCode === null || (typeof chip.exitCode === "number" && Number.isInteger(chip.exitCode))
           ? { exitCode: chip.exitCode }
           : {}),
+        ...(hidden === null ? {} : { hidden }),
       };
     }
     case "review": {

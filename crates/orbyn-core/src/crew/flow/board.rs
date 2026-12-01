@@ -184,6 +184,27 @@ impl Core {
         ))
     }
 
+    /// One task's card, exactly as the Taskboard draws it, for the answer a start returns. Read-only, like the board.
+    pub(in crate::crew) fn crew_flow_card(&self, task_id: &str) -> Result<wire::FlowCard> {
+        self.crew_preview_only()?;
+        valid_id(task_id)?;
+        let Some(task) = self.store.crew_task(task_id)? else {
+            return Err(CoreError::NotFound("task".into()));
+        };
+        if !self.store.crew_task_is_work(task_id)? {
+            return Err(CoreError::NotFound("task".into()));
+        }
+        let person = self.display_redactor()?;
+        let scrub = Scrub::of_crew(self, &person, &task.crew_id)?;
+        let facts = self.flow_facts(task)?;
+        let wait = self
+            .needs_you_all(Scope::Crew(&facts.task.crew_id))?
+            .into_iter()
+            .find(|item| item.id == facts.task.id);
+        let (_, card) = self.board_card(&facts, &scrub, wait.as_ref())?;
+        Ok(card)
+    }
+
     /// One crew's work tasks as the seven columns. `per_column` (1 to 50, default 8) caps the cards of each; with `column` set only
     /// that column is returned, paged by `page`. `engine`, `kind` and `q` narrow the cards; the header counts are not narrowed.
     #[allow(clippy::too_many_arguments)]

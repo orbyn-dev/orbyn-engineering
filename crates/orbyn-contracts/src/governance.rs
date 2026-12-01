@@ -12,6 +12,8 @@ pub enum ActionKind {
     Computer,
     Browser,
     Network,
+    /// An agent asking to drive a connected device. No permission mode allows it.
+    Device,
 }
 }
 

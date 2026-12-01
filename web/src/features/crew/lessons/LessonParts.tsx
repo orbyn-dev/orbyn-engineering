@@ -45,7 +45,7 @@ export function PermissionsNote() {
 
 /** The intro a form carries above its field. */
 export function Intro({ children }: { children: ReactNode }) {
-  return <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>{children}</p>;
+  return <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>{children}</p>;
 }
 
 /** The one form field a lesson's text is written in: the label, the box, and the 300-character count under it. */
@@ -228,7 +228,7 @@ export function FactsBox({
   return (
     <div className="cx-fbx">
       {title ? (
-        <h6>
+        <h6 aria-level={4}>
           {title}
           {chip ? <span style={{ verticalAlign: "middle", marginLeft: "6px" }}>{chip}</span> : null}
         </h6>

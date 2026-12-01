@@ -5,6 +5,8 @@ import { createIssuesMock, draftOf, issueFixtures } from "../../../mock/issues";
 import type { Project, Thread } from "../../api/types";
 import * as personKey from "../../api/personKey";
 import type { IssueRef, LinkedPullRequest } from "./contract";
+import type { IssueActivity } from "../../generated/IssueActivity";
+import { relativeTime } from "../../lib/format";
 import { MOTION } from "../../lib/motion";
 import { useWorkspace } from "../../product/state/workspace";
 import { IssuesPage } from "./IssuesPage";
@@ -573,6 +575,82 @@ it("draws no Closed row for an open issue even when the tracker sends a date", a
   at(ISSUE);
   const facts = await screen.findByRole("group", { name: "Facts" });
   expect(within(facts).queryByText("Closed", { selector: "dt" })).toBeNull();
+});
+
+// ---- the issue's activity events ----
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const activityEvent = (kind: IssueActivity["kind"], minutes: number, actor: string | null, close_reason: IssueActivity["close_reason"] = null): IssueActivity =>
+  ({ kind, actor: actor === null ? null : { login: actor }, at: minutesAgo(minutes), ...(kind === "closed" ? { close_reason } : {}) });
+const age = (iso: string) => relativeTime(iso).toLowerCase();
+const activityRows = async (): Promise<HTMLElement[]> => within(await screen.findByRole("list", { name: "Activity" })).getAllByRole("listitem");
+
+it("draws a not planned close as a row, with its time on the right", async () => {
+  const event = activityEvent("closed", 180, "sam", "not_planned");
+  setIssuesApi(createIssuesMock({ activity: { "377": [event] } }));
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/377");
+  const rows = await activityRows();
+  expect(rows).toHaveLength(1);
+  const row = rows[0]!;
+  expect(row).toHaveClass("iss-activity-row");
+  expect(within(row).getByText("sam closed this as not planned")).toBeVisible();
+  expect(within(row).getByText(age(event.at))).toBeVisible();
+});
+
+it("draws a completed close without a reason word", async () => {
+  const event = activityEvent("closed", 7200, "sam", "completed");
+  setIssuesApi(createIssuesMock({ activity: { "391": [event] } }));
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/391");
+  const row = (await activityRows())[0]!;
+  expect(within(row).getByText("sam closed this")).toBeVisible();
+  expect(row).not.toHaveTextContent(/not planned|completed/);
+});
+
+it("names someone when a close carries no actor", async () => {
+  const completed = activityEvent("closed", 7200, null, "completed");
+  const notPlanned = activityEvent("closed", 180, null, "not_planned");
+  setIssuesApi(createIssuesMock({ activity: { "377": [completed, notPlanned] } }));
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/377");
+  const rows = await activityRows();
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]!).getByText("Someone closed this")).toBeVisible();
+  expect(within(rows[1]!).getByText("Someone closed this as not planned")).toBeVisible();
+});
+
+it("draws a reopen as its own row with its actor", async () => {
+  const event = activityEvent("reopened", 180, "sam");
+  setIssuesApi(createIssuesMock({ activity: { "412": [event] } }));
+  at(ISSUE);
+  const row = (await activityRows())[0]!;
+  expect(within(row).getByText("sam reopened this")).toBeVisible();
+  expect(within(row).getByText(age(event.at))).toBeVisible();
+});
+
+it("names someone when a reopen carries no actor", async () => {
+  setIssuesApi(createIssuesMock({ activity: { "412": [activityEvent("reopened", 180, null)] } }));
+  at(ISSUE);
+  expect(within((await activityRows())[0]!).getByText("Someone reopened this")).toBeVisible();
+});
+
+it("draws every state change in order: closed, then reopened", async () => {
+  const closed = activityEvent("closed", 3000, "sam", "completed");
+  const reopened = activityEvent("reopened", 180, "sam");
+  setIssuesApi(createIssuesMock({ activity: { "412": [closed, reopened] } }));
+  at(ISSUE);
+  const rows = await activityRows();
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]!).getByText("sam closed this")).toBeVisible();
+  expect(within(rows[0]!).getByText(age(closed.at))).toBeVisible();
+  expect(within(rows[1]!).getByText("sam reopened this")).toBeVisible();
+  expect(within(rows[1]!).getByText(age(reopened.at))).toBeVisible();
+});
+
+it("draws no activity rows when the read carries no activity, and keeps today's Closed row", async () => {
+  setIssuesApi(createIssuesMock());
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/391");
+  const facts = await screen.findByRole("group", { name: "Facts" });
+  expect(within(facts).getByText("Closed", { selector: "dt" }).nextElementSibling).toHaveTextContent("2 days ago");
+  expect(screen.queryByRole("list", { name: "Activity" })).toBeNull();
 });
 
 // ---- the tracker host ----

@@ -43,7 +43,7 @@ export function EngineTable({ model }: { model: DashModel }) {
   if (model.engines.length === 0) return null;
   return (
     <>
-      <h5 className="cx-t10h5">By engine<OpenTrust /></h5>
+      <h5 className="cx-t10h5" aria-level={3}>By engine<OpenTrust /></h5>
       <div className="cx-aptb" style={{ gridTemplateColumns: GRID_ENGINE }}>
         {["Engine", "Autonomy", "Reverts", "Cost"].map((name) => <div key={name} className="cx-h">{name}</div>)}
         {model.engines.map((row, at) => <EngineLine key={`${row.name}-${at}`} row={row} minRate={model.minRate} source={model.source} />)}
@@ -67,7 +67,7 @@ export function AreaTable({ model }: { model: DashModel }) {
   if (model.areas.length === 0) return null;
   return (
     <>
-      <h5 className="cx-t10h5">By area<OpenTrust /></h5>
+      <h5 className="cx-t10h5" aria-level={3}>By area<OpenTrust /></h5>
       <div className="cx-aptb" style={{ gridTemplateColumns: GRID_AREA }}>
         {["Area", "Autonomy", "Reverts"].map((name) => <div key={name} className="cx-h">{name}</div>)}
         {model.areas.map((row, at) => <AreaLine key={`${row.name}-${at}`} row={row} minRate={model.minRate} />)}

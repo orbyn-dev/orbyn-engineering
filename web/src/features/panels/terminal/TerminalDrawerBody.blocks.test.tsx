@@ -1,9 +1,9 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { installMockFetch } from "../../../test-support";
-import { wire } from "../../../wire.test-support";
+import { holdFetch, wire } from "../../../wire.test-support";
 import type { TerminalInfo } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useConnection } from "../../../product/state/connection";
@@ -12,10 +12,11 @@ import { setBlocksApi, type CommandBlock } from "./blocks/blocksContract";
 import { TerminalDrawerBody } from "./TerminalDrawerBody";
 import { registerTerminal, terminalKey } from "./terminalControls";
 
-vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId }: { terminalId?: string }) => <div>Output of {terminalId ?? "main"}</div> }));
+vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId, autoFocus }: { terminalId?: string; autoFocus?: boolean }) => <div data-autofocus={autoFocus ? "yes" : "no"}>Output of {terminalId ?? "main"}</div> }));
 
 let mock: MockApi;
-const blockReads = () => wire().filter((call) => /\/blocks$/.test(call.path));
+const blockReads = () => wire().filter((call) => /\/terminals\/t2\/blocks$/.test(call.path));
+const opened = () => wire().filter((call) => call.method === "POST" && call.path === "/api/threads/th/terminals").map((call) => call.body);
 const terminal: TerminalInfo = { id: "t2", thread_id: "th", title: "npm test", group: "g2", direction: null, alive: false, exit_code: 0, clients: 1, script: null, created_at: new Date().toISOString() };
 const block: CommandBlock = {
   id: "b1", command: "npm test", started_at: new Date(Date.now() - 5000).toISOString(), ended_at: new Date().toISOString(), exit_code: 0, cwd: null,
@@ -74,6 +75,15 @@ describe("command blocks in the drawer", () => {
     expect(await screen.findByRole("group", { name: "Command blocks" })).toBeInTheDocument();
   }, 12000);
 
+  it("reads the first terminal's blocks too when the service does not list it as a tab", async () => {
+    mock.terminals.seed("th", []);
+    mock.terminals.setBlocks("th", "main", [block], { b1: "ok\n" });
+    setBlocksApi(null);
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    expect(await screen.findByRole("group", { name: "Command npm test" })).toBeInTheDocument();
+    expect(wire().filter((call) => /\/terminals\/main\/blocks$/.test(call.path)).length).toBeGreaterThan(0);
+  });
+
   it("draws the blocks of the shown terminal, and Run again types the line into that terminal's input without a newline", async () => {
     mock.terminals.setBlocks("th", "t2", [block], { b1: "ok\n" });
     setBlocksApi(null);
@@ -99,6 +109,101 @@ describe("command blocks in the drawer", () => {
     render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
     await user.click(await screen.findByRole("tab", { name: /npm test/ }));
     await user.click(screen.getByRole("button", { name: "Watch only" }));
-    expect(await screen.findByRole("button", { name: "Run again" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByRole("menuitem", { name: "Run again in a new tab" })).toBeDisabled();
+    expect(opened()).toEqual([]);
+  });
+
+  it("opens exactly one new terminal, selects and focuses it, and leaves the command in its input with no newline", async () => {
+    mock.terminals.setBlocks("th", "t2", [block], { b1: "ok\n" });
+    setBlocksApi(null);
+    const old = controls();
+    const made = controls();
+    const stop = [registerTerminal(terminalKey("th", "t2"), old), registerTerminal(terminalKey("th", "t-new1"), made)];
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("tab", { name: /npm test/ }));
+    await user.click(await screen.findByRole("button", { name: "Run again in a new tab" }));
+    await waitFor(() => expect(opened()).toEqual([{}]));
+    expect(await screen.findByRole("tab", { name: "zsh 1" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Output of t-new1")).toHaveAttribute("data-autofocus", "yes");
+    expect(made.write).toHaveBeenCalledExactlyOnceWith("npm test");
+    expect(old.write).not.toHaveBeenCalled();
+    stop.forEach((off) => off());
+  });
+
+  it("leaves no wait behind when the drawer goes while the new tab is still opening", async () => {
+    mock.terminals.setBlocks("th", "t2", [block], { b1: "ok\n" });
+    setBlocksApi(null);
+    const made = { ...controls(), writeWhenReady: vi.fn() };
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    const { unmount } = render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("tab", { name: /npm test/ }));
+    const slow = holdFetch("POST", "/api/threads/th/terminals");
+    await user.click(await screen.findByRole("button", { name: "Run again in a new tab" }));
+    expect(opened()).toHaveLength(1);
+    unmount();
+    await act(async () => {
+      slow.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // A wait left by the tab that opened after the drawer went would type as soon as its controls register.
+    const stop = registerTerminal(terminalKey("th", "t-new1"), made);
+    expect(made.writeWhenReady).not.toHaveBeenCalled();
+    expect(made.write).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("opens no tab and writes nothing for a running block or a command the line refuses", async () => {
+    const running: CommandBlock = { ...block, id: "b-run", command: "npm run dev", ended_at: null, exit_code: null };
+    const refused: CommandBlock = { ...block, id: "b-refused", command: "ls\nrm -rf x" };
+    mock.terminals.setBlocks("th", "t2", [running, refused], {});
+    setBlocksApi(null);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("tab", { name: /npm test/ }));
+    for (const command of ["npm run dev", "ls rm -rf x"]) {
+      const card = screen.getByRole("group", { name: `Command ${command}` });
+      await user.click(within(card).getByRole("button", { name: "More" }));
+      expect(screen.getByRole("menuitem", { name: "Run again in a new tab" })).toBeDisabled();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Run again in a new tab" })).not.toBeInTheDocument());
+    }
+    expect(opened()).toEqual([]);
+  });
+
+  it("says why the tab could not open once, writes nothing and leaves the shown tab selected", async () => {
+    mock.terminals.setBlocks("th", "t2", [block], { b1: "ok\n" });
+    mock.fail("/api/threads/th/terminals", 1, 409, "too_many_terminals", "A thread can hold 32 terminals.", "POST");
+    setBlocksApi(null);
+    const mine = controls();
+    const stop = registerTerminal(terminalKey("th", "t2"), mine);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("tab", { name: /npm test/ }));
+    await user.click(await screen.findByRole("button", { name: "Run again in a new tab" }));
+    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't do that. A thread can hold 32 terminals."]));
+    expect(screen.getByRole("tab", { name: /npm test/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "zsh 1" })).not.toBeInTheDocument();
+    expect(mine.write).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("opens one tab for a double click", async () => {
+    mock.terminals.setBlocks("th", "t2", [block], { b1: "ok\n" });
+    setBlocksApi(null);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("tab", { name: /npm test/ }));
+    const slow = holdFetch("POST", "/api/threads/th/terminals");
+    await user.dblClick(screen.getByRole("button", { name: "Run again in a new tab" }));
+    expect(opened()).toHaveLength(1);
+    await act(async () => slow.release());
+    await screen.findByRole("tab", { name: "zsh 1" });
+    expect(opened()).toHaveLength(1);
   });
 });

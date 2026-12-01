@@ -4,13 +4,25 @@
  * holds every other field to the generated types in web/src/generated/Device*.ts.
  */
 
+import type { DeviceToolInstallResult } from "../../generated/DeviceToolInstallResult";
+import type { DeviceToolList } from "../../generated/DeviceToolList";
+export type { DeviceToolInstallResult } from "../../generated/DeviceToolInstallResult";
+export type { DeviceToolList } from "../../generated/DeviceToolList";
+export type { DeviceToolRow } from "../../generated/DeviceToolRow";
+/** H26: the three tools routes' generated bodies (`toolsApi.ts`). */
+export type { DeviceToolChange } from "../../generated/DeviceToolChange";
+export type { DeviceToolsState } from "../../generated/DeviceToolsState";
+export type { PushOutcome } from "../../generated/PushOutcome";
+export type { PushRequest } from "../../generated/PushRequest";
+export type { ToolControl } from "../../generated/ToolControl";
+
 export type Platform = "android" | "ios";
 /**
- * The service answers `booted` or `shutdown` only; `booting` is never sent and is not mapped. `frozen` and `crashed`
- * are the target states the frames draw (device-frozen, device-crashed) and the mock sends them for those frames;
- * a word the service adds later is shown as Unknown.
+ * The service answers `booted`, `shutdown`, `booting` and `frozen` (with `unresponsive_secs`); `crashed` is in its
+ * contract (with `exit_code` and `ended_secs_ago`) but not sent yet. `booting` has no label here until its frame is
+ * built, so it reads as Unknown; a word the service adds later is shown as Unknown.
  */
-export type DeviceState = "shutdown" | "booted" | "frozen" | "crashed";
+export type DeviceState = "shutdown" | "booted" | "booting" | "frozen" | "crashed";
 /** The device's current orientation in the contract's order. Only when the device is booted and the tool reports it. */
 export type Orientation = "portrait" | "landscape_left" | "portrait_upside_down" | "landscape_right";
 /** `flipped` and `tent` are read only. The web renders whatever posture the service returns and never assumes one. */
@@ -35,6 +47,12 @@ export interface Device {
   orientation?: Orientation;
   /** Only when `foldable` and the device is booted. */
   fold?: Fold;
+  /** `frozen` only: whole seconds the device has not answered. */
+  unresponsive_secs?: number;
+  /** `crashed` only, when the tool reported it: the process's exit code. */
+  exit_code?: number;
+  /** `crashed` only, when known: whole seconds since it ended. */
+  ended_secs_ago?: number;
 }
 
 export interface PlatformStatus {
@@ -49,13 +67,17 @@ export interface DeviceList {
   platforms: PlatformStatus[];
 }
 
-export type ActionType = "screenshot" | "rotate" | "button" | "power_off" | "fold" | "unfold" | "hinge" | "hinge_preset";
+export type ActionType = "screenshot" | "frame" | "tap" | "swipe" | "type_text" | "rotate" | "button" | "power_off" | "fold" | "unfold" | "hinge" | "hinge_preset";
 export type ButtonName = "home" | "back" | "recents";
 export type HingePreset = "closed" | "half_open" | "open";
 
 /** The typed body of `POST /api/devices/{id}/actions`. The body never carries a device id. */
 export type DeviceAction =
   | { type: "screenshot" }
+  | { type: "frame" }
+  | { type: "tap"; x: number; y: number }
+  | { type: "swipe"; x1: number; y1: number; x2: number; y2: number; duration_ms: number }
+  | { type: "type_text"; text: string }
   | { type: "rotate"; value: Orientation }
   | { type: "button"; value: ButtonName }
   | { type: "power_off" }
@@ -86,4 +108,8 @@ export interface DevicesApi {
   detail(id: string, signal?: AbortSignal): Promise<DeviceDetail>;
   /** A write. Person-class (`PERSON_ROUTES`): a key-less client is answered 403 `person_required`, a shell-less service 403 `desktop_required`. */
   act(id: string, action: DeviceAction): Promise<ActionResult>;
+  /** `GET /api/devices/tools`: the platform tools and the optional agent-device row. A local read. */
+  tools(signal?: AbortSignal): Promise<DeviceToolList>;
+  /** `POST /api/devices/tools/agent-device/install`, the one install Orbyn runs. Person-class, empty body, one answer, no progress. */
+  installAgentDevice(): Promise<DeviceToolInstallResult>;
 }

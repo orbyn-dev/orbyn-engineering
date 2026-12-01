@@ -114,6 +114,40 @@ fn fixed_reason(kind: wire::NeedsYouKind) -> Option<&'static str> {
     }
 }
 
+/// The fixed sentence for why a trip wire stopped a task, by its stop reason: the words the Taskboard card draws, so the
+/// Inbox, a notification and the card say one thing, and a "budget" stop says so. A reason this version has no words for
+/// falls back to the kind's own fixed sentence.
+fn stop_words(reason: Option<&str>) -> Option<&'static str> {
+    Some(match reason {
+        Some("repeated_failure") => "The same check kept failing, so the worker stopped.",
+        Some("budget") => "The task used up its budget, so the worker stopped.",
+        Some("too_many_denials") => {
+            "Too many of the worker’s actions were turned down, so it stopped."
+        }
+        Some("injection_suspected") => {
+            "The worker stopped because something it read looked like instructions it should not follow."
+        }
+        Some("lead_stopped") => "The lead stopped this task.",
+        Some("engine_error") => "The worker’s engine stopped with an error.",
+        _ => return fixed_reason(wire::NeedsYouKind::TripwireStop),
+    })
+}
+
+/// How long after a stop the worker's own budget or repeated-failure stop is still listed. A task that stopped before this
+/// version, or long ago, is not a new wait: it would otherwise raise a burst of old items (and notifications) on upgrade.
+const SELF_STOP_DAYS: i64 = 7;
+
+/// A stop the service itself made, that no trip wire event records: the task used up its budget, or the same check kept
+/// failing. The stop reason is the stored record (`crew/settle.rs` writes it with the move to `stopped`), so no second event
+/// is written. A stop the person or the lead asked for (`lead_stopped`) is not a wait.
+fn self_stop(task: &crate::store::CrewTask, now: i64) -> bool {
+    matches!(
+        task.stop_reason.as_deref(),
+        Some("budget" | "repeated_failure")
+    ) && crate::util::parse_time(&task.updated_at)
+        .is_some_and(|at| now.saturating_sub(at) <= SELF_STOP_DAYS * 86_400)
+}
+
 /// Whether the person may dismiss this kind. A wait that is answered rather than hidden is not dismissible.
 fn dismissible(kind: wire::NeedsYouKind) -> bool {
     matches!(
@@ -219,6 +253,7 @@ impl Core {
                 task_kind,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 
@@ -282,6 +317,9 @@ impl Core {
                     task_kind: None,
                     question,
                     question_hidden,
+                    thread_id: place
+                        .lead_thread_id
+                        .filter(|_| kind == wire::NeedsYouKind::TaskNeedsPerson),
                 });
             }
         }
@@ -313,6 +351,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 
@@ -343,6 +382,7 @@ impl Core {
                     task_kind: None,
                     question: None,
                     question_hidden: false,
+                    thread_id: None,
                 });
             }
         }
@@ -376,6 +416,7 @@ impl Core {
                     task_kind: None,
                     question: None,
                     question_hidden: false,
+                    thread_id: None,
                 });
             }
         }
@@ -409,6 +450,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 
@@ -462,6 +504,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 
@@ -470,8 +513,11 @@ impl Core {
             scope.crew(),
             scope.project(),
         )?;
+        let now = crate::util::unix_now();
         for place in &stopped {
-            if !tripwire.contains(&place.task.id) || !seen.insert(place.task.id.clone()) {
+            if !(tripwire.contains(&place.task.id) || self_stop(&place.task, now))
+                || !seen.insert(place.task.id.clone())
+            {
                 continue;
             }
             items.push(wire::NeedsYouItem {
@@ -481,13 +527,14 @@ impl Core {
                 crew_id: Some(place.task.crew_id.clone()),
                 since: place.task.updated_at.clone(),
                 dismissible: true,
-                reason: fixed_reason(wire::NeedsYouKind::TripwireStop).map(str::to_owned),
+                reason: stop_words(place.task.stop_reason.as_deref()).map(str::to_owned),
                 name: None,
                 engine: None,
                 model: None,
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
         for place in &stopped {
@@ -511,6 +558,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                thread_id: None,
             });
         }
 

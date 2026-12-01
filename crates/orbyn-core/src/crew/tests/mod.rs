@@ -3,6 +3,7 @@
 //! rules and the verifier. `core`, `starts` and `runs` use a real `Core` with a scripted engine:
 //! `starts` for what a start refuses, `runs` for a task from its first turn to its end.
 
+mod accessibility;
 mod audit_edges;
 mod autopilot;
 mod autopilot_areas;
@@ -53,6 +54,7 @@ mod crew_refusal;
 mod dashboard;
 #[cfg(debug_assertions)]
 mod dev_seed;
+mod digest_claim;
 mod disk;
 mod draft;
 mod escape_check;
@@ -83,15 +85,19 @@ mod merging_recovery;
 mod model_ids;
 mod needs_you;
 mod overrides;
+mod page_evidence;
 mod page_host;
+mod page_runner_detail;
 mod person_check;
 mod preview;
 mod proposals;
 mod protect;
 mod provider_facts;
+mod reassign;
 mod resume;
 mod resume_held;
 mod reviewer_only;
+mod self_stops;
 mod unmanaged;
 mod unrun_kinds;
 mod visual;
@@ -109,9 +115,11 @@ mod review_rules;
 mod review_support;
 mod run_link;
 mod run_page;
+mod run_page_kinds;
 mod runs;
 mod scoring;
 mod stamp;
+mod start_from_brief;
 mod starts;
 mod tier_settings;
 mod triggers;

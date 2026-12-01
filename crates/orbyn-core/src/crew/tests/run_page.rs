@@ -17,7 +17,7 @@ use crate::crew::Stamper;
 use crate::error::CoreError;
 
 /// The builder writes a file under `src/` and reports, naming what no check covered.
-fn built_noting(root: &Path) -> Turn {
+pub(super) fn built_noting(root: &Path) -> Turn {
     std::fs::write(root.join("src/lib.txt"), "fn parse_duration() {}\n").unwrap();
     Turn::Report(json!({ "summary": "Added it.", "not_verified": ["Windows paths."] }))
 }
@@ -50,7 +50,7 @@ fn add_evidence(
 }
 
 /// A later checks gate citing exactly `evidence`, built from a real one.
-fn add_gate(
+pub(super) fn add_gate(
     store: &crate::store::Store,
     task: &str,
     base: &Value,
@@ -69,7 +69,7 @@ fn add_gate(
 }
 
 /// The result that round wrote, built from a real one.
-fn add_result(
+pub(super) fn add_result(
     store: &crate::store::Store,
     task: &str,
     base: &Value,
@@ -124,7 +124,7 @@ fn only_fix(w: &World, subject: &str) -> crate::store::CrewFix {
 
 /// The evidence one check of the build round wrote, found by the check it records rather than by its place in the
 /// task's evidence list.
-fn evidence_for(w: &World, task: &str, check: &str) -> Evidence {
+pub(super) fn evidence_for(w: &World, task: &str, check: &str) -> Evidence {
     w.core
         .store
         .crew_evidence(task)
@@ -136,7 +136,7 @@ fn evidence_for(w: &World, task: &str, check: &str) -> Evidence {
 
 /// The build round's result that ran this check, found by the check its own list names rather than by its place in the
 /// task's results.
-fn result_that_ran(w: &World, task: &str, check: &str) -> CrewResult {
+pub(super) fn result_that_ran(w: &World, task: &str, check: &str) -> CrewResult {
     w.core
         .store
         .crew_results(task)
@@ -146,7 +146,7 @@ fn result_that_ran(w: &World, task: &str, check: &str) -> CrewResult {
         .unwrap_or_else(|| panic!("the result that ran the {check} check"))
 }
 
-fn failing_key() -> Value {
+pub(super) fn failing_key() -> Value {
     json!({
         "checks": [{ "id": "chk-fail", "kind": "command",
             "params": { "run": "git grep --no-index -q NEVERHERE -- src/lib.txt" },
@@ -174,7 +174,23 @@ async fn a_finished_task_shows_its_prompt_its_checks_and_what_was_not_verified()
         (id.as_str(), "passed")
     );
     assert!(page.finished);
-    assert!(!page.truncated);
+    // The answer key's preview check cannot run on this device and says why at some length, so the page cuts that one text
+    // and says it did (`truncated`). Nothing else on this page is cut: only the preview texts are long.
+    assert!(
+        page.truncated,
+        "the long preview reason should be flagged as cut"
+    );
+    let long: Vec<&str> = page
+        .checks
+        .iter()
+        .map(|c| c.label.as_str())
+        .chain(page.not_verified.iter().map(String::as_str))
+        .filter(|text| text.chars().count() >= 100)
+        .collect();
+    assert!(
+        !long.is_empty() && long.iter().all(|text| text.starts_with("preview:")),
+        "{long:?}"
+    );
 
     // The prompt is the person's own brief.
     let prompt = page.prompt.as_ref().expect("the task has a brief");

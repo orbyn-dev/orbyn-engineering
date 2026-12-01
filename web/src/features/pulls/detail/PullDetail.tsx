@@ -15,7 +15,6 @@ import { Button, IconButton, Pill } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { PageBar } from "../../../product/ui/PageBar";
 import { RunTab, runLinkClient, useCrewFlag } from "../../crew";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
@@ -25,6 +24,7 @@ import { checkConnectionNow, useConnectionKind } from "../../../product/state/co
 import { forgeName, numberLabel } from "../../../product/pulls/labels";
 import { useVisibleProjects } from "../../../product/state/workspace";
 import { PullsBanner } from "../list/PullStates";
+import { RunMark } from "../list/RunMark";
 import { RequestChangesCard, RequestedChangesEntry } from "./RequestChanges";
 import { MergeDialog } from "./MergeDialog";
 import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
@@ -35,7 +35,7 @@ import { approvalWords, baseChangeAllowed, bodyOpensWith, changesNeedYou, confli
 import { Checks, Description, People } from "./PullSummaryCards";
 import { Timeline, TimelineList, type TimelineRead, useTimelineEvents } from "./PullTimeline";
 import { Stack } from "./PullStack";
-import { PAGE_LABELS, pullDetailError, pullDetailLoading, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
+import { PAGE_LABELS, pullDetailError, pullDetailLoading, PullPageHead, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
 
 
 /** One pull request: Summary, Guide, Timeline and Code, with merge and review. */
@@ -83,6 +83,8 @@ export function PullDetail({
   // The Run tab is drawn only when the client says a Crew run made this pull request; the flag is in the key, so turning it on reads again.
   const crewPreview = useCrewFlag();
   const runTask = useAsync(`pull-run:${projectId}:${number}:${page}:${crewPreview}`, (signal) => (page ? runLinkClient().forPull(projectId, number, signal) : Promise.resolve(null))).data?.task ?? null;
+  // The header's marker and the Run tab read the same answer, so a page that draws no tab draws no marker.
+  const runMark = runTask !== null ? <RunMark /> : null;
   useEffect(() => {
     if (tab === "run" && runTask === null) setTab("summary");
   }, [tab, runTask]);
@@ -123,13 +125,7 @@ export function PullDetail({
   const signedOut = forges.status === "ready" && forges.data.some((one) => one.installed) && !forges.data.some((one) => one.signed_in);
   const forgeLabel = forge === "The host" ? (forges.data?.find((one) => one.signed_in || one.installed)?.name ?? "GitHub") : forge;
   const pageHead = (title: ReactNode, pill?: ReactNode) => (
-    <PageBar back={{ name: "pulls" }}>
-      {title}
-      <span className="pull-sub">
-        #{number} {"\u00b7"} {projectName}
-        {pill}
-      </span>
-    </PageBar>
+    <PullPageHead title={title} mark={runMark} sub={<>{`#${number}`} {"\u00b7"} {projectName}{pill}</>} />
   );
   if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead });
   if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
@@ -434,28 +430,31 @@ export function PullDetail({
 
   return (
     <article className="pull-page" aria-label={pull.title} data-state={state}>
-      <PageBar
-        back={{ name: "pulls" }}
+      <PullPageHead
         actions={
           <>
             {forgeLink}
             {moreActions}
           </>
         }
-      >
-        {editing !== null ? (
-          titleForm
-        ) : (
-          <h1 tabIndex={-1} data-page-title>
-            {pull.title}
-          </h1>
-        )}
-        <span className="pull-sub">
-          {numberLabel(pull)} {"\u00b7"} {projectName}
-          <Pill tone={pillTone}>{statusWord}</Pill>
-          {requested !== null ? <span className="pull-changes-label">Changes requested</span> : null}
-        </span>
-      </PageBar>
+        title={
+          editing !== null ? (
+            titleForm
+          ) : (
+            <h1 tabIndex={-1} data-page-title>
+              {pull.title}
+            </h1>
+          )
+        }
+        mark={runMark}
+        sub={
+          <>
+            {numberLabel(pull)} {"\u00b7"} {projectName}
+            <Pill tone={pillTone}>{statusWord}</Pill>
+            {requested !== null ? <span className="pull-changes-label">Changes requested</span> : null}
+          </>
+        }
+      />
       {offline ? (
         <OfflineLine
           ago={agoWords(loadedAt ?? Date.now(), Date.now())}

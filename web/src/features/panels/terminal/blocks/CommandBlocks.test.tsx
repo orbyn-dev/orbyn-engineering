@@ -383,6 +383,58 @@ describe("run again", () => {
   });
 });
 
+describe("run again in a new tab", () => {
+  it("is the row after Run again and hands the line to the drawer, writing nothing to this terminal", async () => {
+    install([block({ command: "npm test -- --run" })]);
+    const write = vi.fn();
+    const onRunAgainInNewTab = vi.fn();
+    const user = userEvent.setup();
+    mount({ write, onRunAgainInNewTab });
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    const row = screen.getByRole("menuitem", { name: "Run again in a new tab" });
+    expect(row).toBeEnabled();
+    await user.click(row);
+    expect(onRunAgainInNewTab).toHaveBeenCalledExactlyOnceWith("npm test -- --run");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("opens from its own header icon, once for a double click", async () => {
+    install([block({ command: "npm test" })]);
+    const onRunAgainInNewTab = vi.fn();
+    const user = userEvent.setup();
+    mount({ onRunAgainInNewTab });
+    await user.dblClick(await screen.findByRole("button", { name: "Run again in a new tab" }));
+    expect(onRunAgainInNewTab).toHaveBeenCalledExactlyOnceWith("npm test");
+  });
+
+  it("is off exactly where Run again is: a running block and a command the line refuses", async () => {
+    install([
+      block({ id: "r", command: "npm run dev", ended_at: null, exit_code: null }),
+      block({ id: "b2", command: "ls\nrm -rf x" }),
+    ]);
+    const onRunAgainInNewTab = vi.fn();
+    const user = userEvent.setup();
+    mount({ write: vi.fn(), onRunAgainInNewTab });
+    await screen.findByRole("group", { name: "Command npm run dev" });
+    for (const command of ["npm run dev", "ls rm -rf x"]) {
+      await user.click(within(group(command)).getByRole("button", { name: "More" }));
+      expect(screen.getByRole("menuitem", { name: "Run again in a new tab" })).toBeDisabled();
+      expect(within(group(command)).getByRole("button", { name: "Run again in a new tab" })).toBeDisabled();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Run again in a new tab" })).not.toBeInTheDocument());
+    }
+    expect(onRunAgainInNewTab).not.toHaveBeenCalled();
+  });
+
+  it("is off when the drawer cannot open one", async () => {
+    install([block()]);
+    const user = userEvent.setup();
+    mount({ write: vi.fn() });
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    expect(screen.getByRole("menuitem", { name: "Run again in a new tab" })).toBeDisabled();
+  });
+});
+
 describe("long output", () => {
   const long = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join("\n");
 

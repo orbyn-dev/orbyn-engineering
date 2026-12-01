@@ -236,11 +236,11 @@ function Loaded({ read, repo, name }: { read: LessonReader & { status: "ready" }
 function TheLesson({ lesson }: { lesson: Lesson }) {
   return (
     <div className="cx-fbx">
-      <h6>
+      <h6 aria-level={4}>
         The lesson
         {lesson.state === "disabled" ? <span className="cx-apchip cx-dim" style={{ verticalAlign: "middle", marginLeft: "6px" }}>Off</span> : null}
       </h6>
-      <p style={{ fontSize: "13.5px", lineHeight: 1.5, color: "var(--color-text)" }}>{lesson.text}</p>
+      <p style={{ fontSize: "13px", lineHeight: 1.5, color: "var(--color-text)" }}>{lesson.text}</p>
     </div>
   );
 }

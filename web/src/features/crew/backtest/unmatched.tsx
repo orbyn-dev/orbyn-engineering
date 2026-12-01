@@ -17,7 +17,7 @@ export function BacktestUnmatched() {
         </div>
         <div className="cx-t14pg">
           <div className="cx-t10hd">
-            <span style={{ color: "var(--color-muted)", fontSize: "12.5px" }}>Dashboard ›</span>
+            <span style={{ color: "var(--color-muted)", fontSize: "13px" }}>Dashboard ›</span>
             <b>Reviewer backtest</b>
             <span className="cx-rtag cx-lo">Sample data</span>
             <span className="cx-rtag cx-lo">This device only</span>

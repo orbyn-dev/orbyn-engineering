@@ -13,6 +13,7 @@ use clap::{Args, Parser, Subcommand};
 use http::AppState;
 use http::access::Access;
 use orbyn_core::agents::engines::EngineConfig;
+use orbyn_core::crew::ShellBrowserHost;
 use orbyn_core::util::{random_token, sha256_hex};
 use orbyn_core::{Core, CoreConfig, CoreError};
 use serde_json::json;
@@ -77,6 +78,10 @@ struct ServeArgs {
     /// Exit when stdin closes, so a parent shell cannot orphan this service.
     #[arg(long)]
     parent_stdin: bool,
+    /// Debug builds only: point the optional agent-device install at a local listener.
+    #[cfg(debug_assertions)]
+    #[arg(long, hide = true)]
+    dev_agent_device_install_url: Option<String>,
 }
 
 fn env_flag(name: &str) -> bool {
@@ -213,6 +218,9 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     #[cfg(debug_assertions)]
     {
         config.dev_seed_proposals = env_flag("ORBYN_DEV_SEED_PROPOSALS");
+        config
+            .dev_agent_device_install_url
+            .clone_from(&args.dev_agent_device_install_url);
     }
     config.code_mode = env_flag("ORBYN_CODE_MODE");
     config.issues = env_flag("ORBYN_ISSUES");
@@ -460,6 +468,12 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         }
         lines
     });
+    // The desktop app's webview is the only browser a page check may use, and only this
+    // target has one. Everywhere else no host is registered, so those checks stay
+    // `skipped` with their recorded reason instead of erroring.
+    if page_host_browser(args.parent_stdin) {
+        core.set_browser_host(Some(Arc::new(ShellBrowserHost::new(core.shell.clone()))));
+    }
     let mut start = json!({ "url": base_url, "token": token });
     if let Some(key) = new_key {
         start["access_key"] = json!(key);
@@ -524,6 +538,8 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     if args.parent_stdin {
         let (activity, quit) = (core.clone(), stop.clone());
         tokio::spawn(async move { activity.run_shell_activity(quit).await });
+        let (background, quit) = (core.clone(), stop.clone());
+        tokio::spawn(async move { background.run_background_refresh(quit).await });
         let (links, quit) = (core.clone(), stop.clone());
         tokio::spawn(async move { links.run_web_links(quit).await });
         // The first usage read would otherwise scan all history while a person waits.
@@ -620,6 +636,29 @@ async fn main() -> std::process::ExitCode {
             eprintln!("{message}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+/// Whether this device offers Crew's page checks a browser: the desktop shell is attached to
+/// this service and this target carries a capture path. A headless service, CI and the Linux
+/// build offer none, so those checks stay `skipped` rather than erroring.
+fn page_host_browser(shell_attached: bool) -> bool {
+    shell_attached && cfg!(any(windows, target_os = "macos"))
+}
+
+#[cfg(test)]
+mod page_host_browser_tests {
+    use super::page_host_browser;
+
+    #[test]
+    fn a_page_check_gets_a_browser_only_from_an_attached_shell_on_a_target_that_has_one() {
+        // Started by hand there is no shell to ask, so no host is registered.
+        assert!(!page_host_browser(false));
+        // Linux registers none even under the shell, so its checks stay `skipped`.
+        assert_eq!(
+            page_host_browser(true),
+            cfg!(any(windows, target_os = "macos"))
+        );
     }
 }
 

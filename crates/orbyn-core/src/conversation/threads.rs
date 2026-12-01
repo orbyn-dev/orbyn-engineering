@@ -10,11 +10,16 @@ use crate::store::{LifecycleRules, TickReport};
 use crate::util::unix_now;
 
 const TITLE_CONTEXT_CHARS: usize = 8_000;
+/// The lifecycle tick's period.
+const TICK_SECONDS: u32 = 60;
 /// Linked pull requests are polled every second lifecycle tick.
 const PULL_WATCH_TICKS: u32 = 2;
 
 /// Automatic pull runs every 30 minutes.
 const AUTO_PULL_TICKS: u32 = 30;
+
+/// Automatic cleanup is opt-in, so asking is cheap and hourly is enough.
+const AUTO_CLEANUP_TICKS: u32 = 60 * 60 / TICK_SECONDS;
 
 const LIMIT_CONTINUATION: &str = "Continue where you left off.";
 /// Automatic continuations after a restart or a limit reset before a thread waits for you.
@@ -154,7 +159,8 @@ impl Core {
     /// Runs the periodic rules until `stop` fires.
     pub async fn run_lifecycle(&self, stop: tokio_util::sync::CancellationToken) {
         self.continue_interrupted();
-        let mut ticks = tokio::time::interval(std::time::Duration::from_secs(60));
+        let mut ticks =
+            tokio::time::interval(std::time::Duration::from_secs(u64::from(TICK_SECONDS)));
         let mut watched: u32 = 0;
         loop {
             tokio::select! {
@@ -177,6 +183,9 @@ impl Core {
                     }
                     if watched.is_multiple_of(AUTO_PULL_TICKS) {
                         self.auto_pull().await;
+                    }
+                    if watched.is_multiple_of(AUTO_CLEANUP_TICKS) {
+                        self.auto_cleanup().await;
                     }
                 }
             }
@@ -278,9 +287,9 @@ mod tests {
     }
 
     struct Fixture {
-        _dir: TempDir,
         core: Core,
         thread: String,
+        _dir: TempDir,
     }
 
     async fn fixture(script: Script) -> Fixture {

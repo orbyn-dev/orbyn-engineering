@@ -5,10 +5,10 @@
  */
 export type TelemetryExportAttempt = { at: string, 
 /**
- * `logs` or `metrics`.
+ * `logs`, `metrics` or `traces`.
  */
 signal: string, accepted: boolean, 
 /**
- * Log records in the batch; one for a metrics sample.
+ * Records in the batch; one for a metrics sample.
  */
 records: number, };

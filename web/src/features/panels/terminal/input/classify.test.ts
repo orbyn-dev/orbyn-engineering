@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { classifyLine, looksSecret } from "./classify";
 
-const shell = ["ls", "ls -la", "git status", "git commit -m \"fix the bug\"", "npm run build", "cd ../web", "cat src/main.tsx | grep foo", "make test && make lint", "echo hi > out.txt", "./scripts/run.sh", "~/bin/tool --flag", "FOO=1 node app.js", "export PATH=$PATH:/x", "rm -rf node_modules", "docker ps -a", "$(pwd)", "!!", "/usr/bin/env python3", "cargo test -p core", "grep -rn \"how to\" src"];
-const prompt = ["How do I undo my last commit?", "why is the build failing?", "what does this error mean", "Can you explain what the migration does", "please fix the failing test in the terminal", "show me which files changed since yesterday", "Is there a way to run only one test?", "explain the difference between rebase and merge"];
-const ambiguous = ["make sure the tests pass", "find the file that holds the routes", "test", "hello", "build it now", "git", "what", "open the file", "a b"];
+const shell = ["ls", "ls -la", "git status", "git commit -m \"fix the bug\"", "npm run build", "cd ../web", "cat src/main.tsx | grep foo", "make test && make lint", "echo hi > out.txt", "./scripts/run.sh", "~/bin/tool --flag", "FOO=1 node app.js", "export PATH=$PATH:/x", "rm -rf node_modules", "docker ps -a", "$(pwd)", "!!", "/usr/bin/env python3", "cargo test -p core", "grep -rn \"how to\" src", "cat README.md"];
+const prompt = ["How do I undo my last commit?", "why is the build failing?", "what does this error mean", "Can you explain what the migration does", "please fix the failing test in the terminal", "show me which files changed since yesterday", "Is there a way to run only one test?", "explain the difference between rebase and merge", "what is the shell command to count the lines in README.md?", "what is in README.md?", "does package.json list react?"];
+const ambiguous = ["make sure the tests pass", "find the file that holds the routes", "test", "hello", "build it now", "git", "what", "open the file", "a b", "foo README.md"];
 
 describe("classifyLine", () => {
   it.each(shell)("reads %j as a command", (line) => expect(classifyLine(line).verdict).toBe("shell"));
@@ -17,6 +17,9 @@ describe("classifyLine", () => {
   it("never reads a sentence-looking line with an operator as a prompt", () => {
     expect(classifyLine("how are you | cat").verdict).toBe("shell");
     expect(classifyLine("what is this > file").verdict).toBe("shell");
+  });
+  it("keeps a line with a path a command, even when it asks about a file", () => {
+    expect(classifyLine("what is in src/README.md?").verdict).toBe("shell");
   });
   it("a multi-line line is judged as a whole", () => {
     expect(classifyLine("ls\npwd").verdict).toBe("shell");

@@ -151,6 +151,43 @@ export function when(iso: string): string {
   return at.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** The time of a restart-history line: the short local time, as the rest of the zoom writes it. */
+export function ledgerTime(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+const STOPPED_AFTER_RESTART: Record<string, string> = {
+  already_resumed: "Stopped after a second restart. A task resumes once.",
+  reviewer: "Stopped after a restart. A review does not resume.",
+  not_resumable: "Stopped after a restart. This task cannot be resumed.",
+  send_failed: "Stopped after a restart. The resume could not be sent.",
+};
+
+/** The words of one restart-history line, or null for a kind or reason this build does not know (nothing is drawn). */
+export function ledgerWords(line: { kind: string; round?: number | null; secs?: number | null; why?: string | null }): string | null {
+  switch (line.kind) {
+    case "resumed":
+      return typeof line.round === "number" ? `Resumed after a restart from round ${line.round}.` : "Resumed after a restart.";
+    case "restart_stopped":
+      return (line.why ? STOPPED_AFTER_RESTART[line.why] : undefined) ?? "Stopped after a restart.";
+    case "downtime_excused": {
+      if (typeof line.secs !== "number") return null;
+      const minutes = Math.round(line.secs / 60);
+      return minutes < 1 ? "Under a minute of downtime not counted." : `${minutes} min of downtime not counted.`;
+    }
+    case "cancelled":
+      return "Cancelled.";
+    case "rerun_checks_done":
+      return "Checks re-run.";
+    case "stop_retried":
+      return "Stop retried.";
+    default:
+      return null;
+  }
+}
+
 /** "8 of 31 shown": how many rows are drawn of those that match. */
 export const shown = (rows: number, total: number): string => `${rows} of ${total} shown`;
 

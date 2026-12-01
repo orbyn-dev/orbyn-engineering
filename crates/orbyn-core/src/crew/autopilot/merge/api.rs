@@ -27,6 +27,7 @@ use crate::crew::background::parse_wire;
 use crate::crew::needs_you::Scope;
 use crate::crew::{key_needles, redact, withhold};
 use crate::error::{CoreError, Result};
+use crate::redaction::cut_safely;
 use crate::store::{AutopilotEvent, EVENT_KINDS, MergeEntry, MergeRecord};
 
 /// The most a page holds, and what it holds when the caller says nothing.
@@ -41,6 +42,9 @@ pub const DIGEST_HOURS_MAX: u32 = 720;
 const MODES_MAX: u32 = 500;
 const ROWS_MAX: usize = 100;
 const RECENT: u32 = 20;
+/// The most a failed check's command and output keep on the read.
+const FAILING_COMMAND_MAX: usize = 300;
+const FAILING_OUTPUT_MAX: usize = 600;
 /// How many queued candidates one queue read dry-runs. Each is one `git merge-tree`, so the bound keeps a page cheap and a
 /// very long queue from turning a read into a many-second call.
 const FORECAST_MAX: u32 = 8;
@@ -69,7 +73,7 @@ impl Page {
         Ok(Self { limit, offset })
     }
 
-    fn next(self, total: usize) -> Option<u32> {
+    pub(crate) fn next(self, total: usize) -> Option<u32> {
         let next = u64::from(self.offset) + u64::from(self.limit);
         u32::try_from(next)
             .ok()
@@ -275,6 +279,34 @@ fn answer_of(value: &Value) -> Option<wire::AutopilotAnswer> {
     })
 }
 
+/// The failing check a `main_broken` row observed, cut to what a row shows. The body is already masked.
+fn failing_check_of(body: &Value) -> Option<wire::AutopilotFailingCheck> {
+    let check = body.get("failing_check")?;
+    Some(wire::AutopilotFailingCheck {
+        command: cut_safely(check.get("command")?.as_str()?, FAILING_COMMAND_MAX),
+        exit_code: check
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .and_then(|code| i32::try_from(code).ok()),
+        output: cut_safely(
+            check
+                .get("output")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            FAILING_OUTPUT_MAX,
+        ),
+    })
+}
+
+/// The run that made a `main_broken` row certain, when the watch recorded one. The body is core-owned text.
+fn certain_run_of(body: &Value) -> Option<wire::AutopilotCertainRun> {
+    let certain = body.get("certain_run")?;
+    Some(wire::AutopilotCertainRun {
+        run: certain.get("run")?.as_u64()?,
+        reason: certain.get("reason")?.as_str()?.to_owned(),
+    })
+}
+
 fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
     // The row reads its fields from the values-masked body; only what is shown gets its keys masked.
     let body = scrub.fields(&event.body);
@@ -314,6 +346,7 @@ fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
         lead: body.get("lead").and_then(answer_of),
         second,
         needs_second_engine: body["needs_second_engine"].as_bool() == Some(true),
+        failing_check: failing_check_of(&body),
         body: scrub.mask_keys(body),
     }
 }
@@ -624,7 +657,13 @@ impl Core {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let items = slice(&all.merges, page)
+        let merges = slice(&all.merges, page);
+        let task_ids: Vec<String> = merges.iter().map(|item| item.task_id.clone()).collect();
+        // Every break of the page's merges in one read; the last one is the newest outcome.
+        let breaks = self
+            .store
+            .crew_autopilot_events_of_tasks(&task_ids, &["main_broken"])?;
+        let items = merges
             .into_iter()
             .map(|item| {
                 let scrub = scrubs.of(&item.task_id);
@@ -632,6 +671,16 @@ impl Core {
                 let watch = record
                     .as_ref()
                     .map_or_else(|| "unknown".to_owned(), |m| m.watch.clone());
+                // A certain break names the run that made it certain. Any other outcome, or a merge whose break is
+                // no longer the latest word, carries none.
+                let certain_run = if watch == "broken" {
+                    breaks
+                        .get(&item.task_id)
+                        .and_then(|events| events.last())
+                        .and_then(|event| certain_run_of(&event.body))
+                } else {
+                    None
+                };
                 // The areas of this merge the breaker has lowered (or a person set to Off) now, each with its record.
                 let area_modes = record
                     .as_ref()
@@ -648,6 +697,17 @@ impl Core {
                             .collect()
                     })
                     .unwrap_or_default();
+                // The route that built the task, read before its id moves. A store error is no route: the rest of the row
+                // still reads.
+                let route = self
+                    .store
+                    .crew_route_decisions(&item.task_id)
+                    .ok()
+                    .and_then(|mut decisions| decisions.pop());
+                let engine = route.as_ref().map(|route| route.engine.as_str().to_owned());
+                let model = route
+                    .as_ref()
+                    .map(|route| cut_safely(&scrub.text(route.model.as_str()), 80));
                 wire::AutopilotReviewItem {
                     risk: risk_wire(item.risk.name()),
                     reasons: scrub.texts(&item.reasons),
@@ -665,6 +725,9 @@ impl Core {
                     watch,
                     needs_person: item.needs_person.as_deref().map(|n| scrub.text(n)),
                     area_modes,
+                    engine,
+                    model,
+                    certain_run,
                     task_id: item.task_id,
                 }
             })
@@ -1146,9 +1209,13 @@ impl Core {
                     at: e.at,
                 })
                 .collect(),
+            waited: 0,
+            still_open: 0,
             quiet: false,
         };
-        digest.quiet = digest.merged_count == 0
+        (digest.waited, digest.still_open) = self.digest_waited(since)?;
+        digest.quiet = digest.waited == 0
+            && digest.merged_count == 0
             && digest.reverted_count == 0
             && digest.waiting_review == 0
             && digest.needs_person == 0

@@ -70,7 +70,7 @@ beforeEach(() => {
     { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false },
   ]);
   vi.spyOn(pullsApi, "details").mockResolvedValue({ details: [{ project_id: "p", number: 142, comment_count: 3 }], paused: [] } as never);
-  vi.spyOn(pullsApi, "forges").mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, accounts: ["me"], viewer: "me", problem: null }]);
+  vi.spyOn(pullsApi, "forges").mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, enabled: true, accounts: ["me"], viewer: "me", problem: null }]);
   vi.spyOn(pullsApi, "stack").mockResolvedValue({ layers: [], position: 0 } as never);
   vi.spyOn(pullsApi, "reviewerCandidates").mockResolvedValue([]);
   vi.spyOn(pullsApi, "labelCandidates").mockResolvedValue([]);
@@ -727,5 +727,25 @@ describe("the Run tab", () => {
     await show(detail());
     expect(forPull).toHaveBeenCalledWith("p", 142, expect.anything());
     expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
+  });
+
+  it("marks the header between the title and the sub line when a crew run made the pull request", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    const mark = screen.getByText("Crew run");
+    expect(mark).toHaveAttribute("title", "Made by a crew.");
+    expect(document.querySelector(".page-bar")).toContainElement(mark);
+    expect(mark.previousElementSibling?.tagName).toBe("H1");
+    expect(mark.nextElementSibling).toHaveClass("pull-sub");
+  });
+
+  it("draws no header mark when no crew task made the pull request", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    expect(screen.queryByText("Crew run")).toBeNull();
   });
 });

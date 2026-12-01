@@ -1,6 +1,7 @@
 //! Reading and linking pull requests for a thread or a project: lists, details, checks, conversation and files.
 
 use super::check_state;
+use super::forges::ensure_host_enabled_for;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::redaction::Redactor;
@@ -44,6 +45,7 @@ impl Core {
         let repo = self.pull_repo(id)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         // The forge's own "no such pull request" answer is a 404; every other failure stays as it is.
         let pull = fetch_pull(forge, cwd, number)
             .await
@@ -54,7 +56,18 @@ impl Core {
                 other => other,
             })?;
         self.store.link_pull(id, &repo, &pull)?;
+        self.scm_reads.pull_changed(&thread.project_id, number);
         Ok(pull)
+    }
+
+    /// Deletes a thread's link to a pull request, and tells the windows so every list and
+    /// screen that shows it reads again.
+    pub fn unlink_pull(&self, id: &str, number: u64) -> Result<()> {
+        let thread = self.scoped_thread(id)?;
+        let repo = self.pull_repo(id)?;
+        self.store.unlink_pull(id, &repo, number)?;
+        self.scm_reads.pull_changed(&thread.project_id, number);
+        Ok(())
     }
 
     /// Reads each linked pull request again. A merge settles the thread when the
@@ -64,6 +77,7 @@ impl Core {
         let repo = self.pull_repo(id)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         self.link_branch_pull(id, &repo, forge, cwd).await;
         let mut merged = false;
         for pull in self.store.linked_pulls(id, &repo)? {
@@ -185,6 +199,7 @@ impl Core {
             false => None,
             true => {
                 let forge = forge_of(cwd).await?;
+                self.ensure_host_enabled(forge)?;
                 let filter = PullFilter {
                     state: "all".into(),
                     head: Some(branch.to_owned()),
@@ -215,7 +230,9 @@ impl Core {
     pub async fn pull_detail(&self, id: &str, number: u64) -> Result<PullRequestDetail> {
         let thread = self.scm_thread(id)?;
         let cwd = Path::new(&thread.cwd);
-        forge::pull_detail(forge_of(cwd).await?, cwd, number).await
+        let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
+        forge::pull_detail(forge, cwd, number).await
     }
 
     pub async fn review_pull(
@@ -228,6 +245,7 @@ impl Core {
         let thread = self.scm_thread(id)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         self.scm_audit(actor, "git.review", &number.to_string(), Some(id))?;
         let outcome = forge::submit_review(forge, cwd, number, review).await;
         self.scm_reads.pull_changed(&thread.project_id, number);
@@ -244,6 +262,7 @@ impl Core {
         let thread = self.scm_thread(id)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         self.scm_audit(actor, "git.merge", &number.to_string(), Some(id))?;
         let outcome = forge::merge(forge, cwd, number, options).await;
         self.scm_reads.pull_changed(&thread.project_id, number);
@@ -258,6 +277,7 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         let forge = forge_of(Path::new(&project.path)).await?;
+        self.ensure_host_enabled(forge)?;
         Ok((project, forge))
     }
 
@@ -271,12 +291,18 @@ impl Core {
     ) -> Result<Vec<PullRequest>> {
         check_state(&filter.state)?;
         let project = self.trusted_project(project_id)?;
-        let key = crate::util::swr::key(&[&project.id, &format!("{filter:?}"), &project.path]);
+        let disabled = self.disabled_source_control_hosts()?;
+        let key = crate::util::swr::key(&[
+            &project.id,
+            &format!("{filter:?}"),
+            &project.path,
+            &disabled.join(","),
+        ]);
         let filter = filter.clone();
         self.scm_reads
             .project_list
             .get(&key, "pulls", refresh, move || async move {
-                list_one(Path::new(&project.path), &filter).await
+                list_one(Path::new(&project.path), &filter, &disabled).await
             })
             .await
     }
@@ -297,11 +323,19 @@ impl Core {
             .iter()
             .map(|project| format!("{}={}", project.id, project.path))
             .collect();
-        let key = crate::util::swr::key(&["all", &format!("{filter:?}"), &covered.join(",")]);
+        let disabled = self.disabled_source_control_hosts()?;
+        let key = crate::util::swr::key(&[
+            "all",
+            &format!("{filter:?}"),
+            &covered.join(","),
+            &disabled.join(","),
+        ]);
         let filter = filter.clone();
         self.scm_reads
             .list
-            .get(&key, "pulls", refresh, move || read_all(projects, filter))
+            .get(&key, "pulls", refresh, move || {
+                read_all(projects, filter, disabled)
+            })
             .await
     }
 
@@ -593,11 +627,21 @@ pub(super) fn change_breakdown(files: &[PullFile]) -> PullChangeBreakdown {
 }
 
 /// One project's list, read from its forge.
-async fn list_one(cwd: &Path, filter: &PullFilter) -> Result<Vec<PullRequest>> {
-    forge::list_pulls(forge_of(cwd).await?, cwd, filter).await
+async fn list_one(
+    cwd: &Path,
+    filter: &PullFilter,
+    disabled: &[String],
+) -> Result<Vec<PullRequest>> {
+    let forge = forge_of(cwd).await?;
+    ensure_host_enabled_for(disabled, forge)?;
+    forge::list_pulls(forge, cwd, filter).await
 }
 
-async fn read_all(projects: Vec<Project>, filter: PullFilter) -> Result<PullList> {
+async fn read_all(
+    projects: Vec<Project>,
+    filter: PullFilter,
+    disabled: Vec<String>,
+) -> Result<PullList> {
     let mut list = PullList {
         pulls: Vec::new(),
         failed: Vec::new(),
@@ -607,7 +651,7 @@ async fn read_all(projects: Vec<Project>, filter: PullFilter) -> Result<PullList
         if git(&cwd, &["remote", "get-url", "origin"]).await.is_err() {
             continue;
         }
-        match list_one(&cwd, &filter).await {
+        match list_one(&cwd, &filter, &disabled).await {
             Ok(pulls) => list
                 .pulls
                 .extend(pulls.into_iter().map(|pull| PullListEntry {

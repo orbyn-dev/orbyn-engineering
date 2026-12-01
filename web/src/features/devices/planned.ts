@@ -1,15 +1,20 @@
 /**
- * PROVISIONAL: the pieces the Devices frames need that `docs/devices.md` does not define (tool install, version
- * check, an agent-access toggle and restarting a device). There is NO production implementation: the default
- * client below answers `null` and calls nothing, so the UI draws the frame's Planned or unavailable state. The
- * dev-only mock (`web/mock/devices.ts`) installs a typed client for tests and `#/preview/devices`.
+ * PROVISIONAL: the pieces the Devices frames need that this web client has no production method for (tool checks and
+ * versions, the setup hub's access sample and restarting a device). There is NO production web implementation: the
+ * default client below answers `null` and calls nothing, so the UI draws the frame's Planned or unavailable state. The
+ * dev-only mock (`web/mock/devices.ts`) installs a typed client for tests and `#/preview/devices`. H26's tools and H27's
+ * agent permission have their own real clients (`toolsApi.ts` and `agentApi.ts`).
  */
 
 import { useEffect, useState } from "react";
+import type { DeviceToolsState } from "../../generated/DeviceToolsState";
 import type { Device, Platform } from "./contract";
+import { pointerDevice, typeDevice, type DevicePoint, type DevicePointerInput } from "./liveInput";
+import { streamDeviceFrames, type LiveStreamOptions } from "./liveStream";
 
-/** A row's state in the setup hub. `not_checked` is an installed version whose update was not checked. */
-export type ToolState = "ready" | "missing" | "update" | "not_checked" | "checking" | "failed";
+/** A row's state in the setup hub. `not_checked` is an installed version whose update was not checked; `installing` is the
+ * agent-device row between the click and the service's one answer, not a service state. */
+export type ToolState = "ready" | "missing" | "update" | "not_checked" | "checking" | "installing" | "failed";
 
 /** The vendor's own instructions. Text is untrusted as everywhere: it is drawn capped, never as markup. */
 export interface ToolStep {
@@ -49,7 +54,7 @@ export interface InstallProgress {
 export interface ToolSnapshot {
   platform: Platform;
   tools: DeviceTool[];
-  /** The agent-access setting (H27, Planned): off until the person turns it on. */
+  /** The setup hub's agent-access sample (H21); the H27 permission surface reads and writes the real routes. */
   access: boolean;
   /** A display string, when a check has run. */
   checkedAt: string | null;
@@ -63,7 +68,7 @@ export interface ToolVersions {
   offline: boolean;
 }
 
-export interface DevicesPlannedApi extends DeviceToolsPlannedApi, AgentDevicePlannedApi {
+export interface DevicesPlannedApi extends DeviceToolsPlannedApi {
   /** Whether the setup and tool checks exist at all. `null` is "Planned": no route answers. */
   status(signal?: AbortSignal): Promise<{ supported: boolean } | null>;
   tools(platform: Platform, signal?: AbortSignal): Promise<ToolSnapshot | null>;
@@ -89,12 +94,6 @@ const absent: DevicesPlannedApi = {
   restart: async () => null,
   versions: async () => null,
   deviceTools: async () => null,
-  setDeviceTool: async () => null,
-  sendDevicePush: async () => null,
-  agentAccess: async () => null,
-  setAgentAccess: async () => null,
-  answerAgentRequest: async () => null,
-  revokeAgentAccess: async () => null,
 };
 
 let current: DevicesPlannedApi = absent;
@@ -141,135 +140,20 @@ export function usePlannedSupport(): boolean | null {
 export const restartLabel = (state: Device["state"]): string => (state === "crashed" ? "Start it again" : "Restart device");
 
 /* ------------------------------------------------------------------------------------------------------------------ */
-/* H26 device tools and H27 agent permission.                                                                          */
-/* No service route defines any of this yet: production answers `null` and sends nothing, and every screen draws its    */
-/* Planned state. The dev-only mock fills these in for tests and `#/preview/devices`. This block is appended so another  */
-/* run's live-screen members can merge beside it without touching these types or methods.                              */
+/* H26 device tools and H27 agent permission. Both have their own real clients (`toolsApi.ts` and `agentApi.ts`), so    */
+/* this block keeps only H26's fallback read: a `404` from `GET /api/devices/{id}/tools` means an older service, and     */
+/* production answers `null` here, so the drawer draws its Planned unavailable note with no control. H27's 404 is the    */
+/* same signal but is answered directly by `agentApi.ts`'s caller. The dev-only mocks fill the preview states in.         */
 /* ------------------------------------------------------------------------------------------------------------------ */
 
-export type AppearanceMode = "light" | "dark";
-export type PermissionDecision = "ask" | "allow" | "deny";
-export type AgentRequestDecision = "once" | "thread" | "deny";
+export type { DeviceToolsState } from "../../generated/DeviceToolsState";
 
-export interface ToolsAppearance {
-  mode: AppearanceMode;
-  increaseContrast: boolean;
-  reduceMotion: boolean;
-}
-
-export interface ToolsText {
-  /** The step the device is on, 1 based, and how many steps the platform has. */
-  step: number;
-  total: number;
-  /** The platform's own name for the step, such as `Large`. */
-  name: string;
-  bold: boolean;
-}
-
-export interface ToolsAccessibilityElement {
-  id: string;
-  label: string;
-  role: string;
-  /** The element's text, as the platform's tree reports it. Untrusted: drawn as text, capped. */
-  detail: string;
-}
-
-export interface ToolsAccessibility {
-  showElements: boolean;
-  elements: ToolsAccessibilityElement[];
-}
-
-export interface ToolsLocation {
-  /** `null` is the frame's None: the device gets no simulated place. */
-  place: string | null;
-  coordinates: string;
-  places: string[];
-}
-
-export interface ToolsPermission {
-  id: string;
-  name: string;
-  app: string;
-  askedOnce: boolean;
-  decision: PermissionDecision;
-}
-
-export interface ToolsPush {
-  app: string;
-  apps: string[];
-  /** The payload kept per device. */
-  payload: string;
-}
-
-/** The drawers' one read. Every field is the device's own setting, not Orbyn's. */
-export interface DeviceToolsState {
-  appearance: ToolsAppearance;
-  text: ToolsText;
-  accessibility: ToolsAccessibility;
-  location: ToolsLocation;
-  permissions: ToolsPermission[];
-  push: ToolsPush;
-}
-
-/** One typed change. The service route, when it exists, reads back the state after the write. */
-export type DeviceToolChange =
-  | { type: "appearance"; mode: AppearanceMode }
-  | { type: "increase_contrast"; on: boolean }
-  | { type: "reduce_motion"; on: boolean }
-  | { type: "text_size"; step: number }
-  | { type: "bold"; on: boolean }
-  | { type: "show_elements"; on: boolean }
-  | { type: "location"; place: string | null; coordinates?: string }
-  | { type: "permission"; id: string; decision: PermissionDecision }
-  | { type: "push_app"; app: string };
-
-export interface PushOutcome {
-  ok: boolean;
-  /** The platform's own failure line, shown under the editor. */
-  error?: string;
-}
-
-export interface AgentDeviceRequest {
-  id: string;
-  agent: string;
-  device: string;
-  thread: string | null;
-}
-
-export interface AgentDeviceGrant {
-  agent: string;
-  device: string;
-  scope: "once" | "thread";
-  thread: string | null;
-  /** `lead` is the Autopilot Full answer (H27); a person's answer leaves this out. */
-  by?: "person" | "lead";
-  mode?: string;
-}
-
-/** H27's one state. Off is the default, and nothing here ever turns it on but a person's choice. */
-export interface AgentAccessState {
-  enabled: boolean;
-  request: AgentDeviceRequest | null;
-  grant: AgentDeviceGrant | null;
-  /** A plain sentence the service gives when it refuses to turn access on (H42). */
-  reason?: string;
-}
-
-/** The H26 methods. `null` is Planned: no route answers. */
+/**
+ * The one H26 Planned member kept: the fallback read for a `404` from the real route. Production answers `null`, which
+ * is the "older service has no tools route" case the drawer draws as its Planned unavailable note.
+ */
 export interface DeviceToolsPlannedApi {
   deviceTools(id: string, signal?: AbortSignal): Promise<DeviceToolsState | null>;
-  setDeviceTool(id: string, change: DeviceToolChange): Promise<DeviceToolsState | null>;
-  sendDevicePush(id: string, payload: string): Promise<PushOutcome | null>;
-}
-
-/** The H27 methods. `null` is Planned: the agent-device CLI and its permission flow are not integrated. */
-export interface AgentDevicePlannedApi {
-  agentAccess(signal?: AbortSignal): Promise<AgentAccessState | null>;
-  /** A person's choice only. The UI never calls this to turn access on by itself. */
-  setAgentAccess(on: boolean): Promise<AgentAccessState | null>;
-  answerAgentRequest(id: string, decision: AgentRequestDecision, reply?: string): Promise<AgentAccessState | null>;
-  /** Drops the current grant; the device itself keeps running for the person. */
-  revokeAgentAccess(): Promise<AgentAccessState | null>;
 }
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* Phase 2 (H22, H23, H27): the live screen stream, its pointer and text input, and the agent that may be driving.  */
@@ -277,17 +161,7 @@ export interface AgentDevicePlannedApi {
 /* additive: the production default answers `null` and sends nothing, and the dev-only mock supplies the frames.     */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
-/** A point as fractions of the device screen (0 to 1), never a device pixel or a device-chosen selector. */
-export interface DevicePoint {
-  x: number;
-  y: number;
-}
-
-/** Touch, swipe and scroll as normalized screen coordinates. */
-export type DevicePointerInput =
-  | { type: "tap"; x: number; y: number }
-  | { type: "swipe"; from: DevicePoint; to: DevicePoint; durationMs: number }
-  | { type: "scroll"; x: number; y: number; deltaY: number };
+export type { DevicePoint, DevicePointerInput } from "./liveInput";
 
 /** One live screen frame: a PNG as base64, plus the agent's cursor when it is driving. */
 export interface DeviceLiveFrame {
@@ -295,17 +169,28 @@ export interface DeviceLiveFrame {
   cursor?: DevicePoint;
 }
 
-/** Who holds the device: the person (off), the agent, or the agent paused by the person. */
+/**
+ * Who holds the device: the person (off), the agent acting now (driving), the agent paused by the person, or an agent
+ * that holds a grant and may use it (granted: the service does not say it is acting, so nothing claims it is).
+ */
 export interface DeviceAgentState {
-  status: "off" | "driving" | "paused";
+  status: "off" | "driving" | "paused" | "granted";
   /** The agent's own name, untrusted text: it is drawn capped and escaped, never as markup. */
   name: string | null;
 }
 
-/** The Planned live members. No production implementation: every call answers `null` and sends nothing. */
+/**
+ * The live members. `stream` has a production implementation now (the polled `frame` action); pointer, typing and
+ * agent state stay Planned: their service routes are not built, so they answer `null` and send nothing.
+ */
 export interface DevicesLivePlannedApi {
-  /** Start the stream. `null` is Planned; `true` means frames may arrive until `signal` aborts. */
-  stream(id: string, onFrame: (frame: DeviceLiveFrame) => void, signal?: AbortSignal): Promise<boolean | null>;
+  /** Start the stream. `null` is Planned (the detail does not list `frame`); `true` means frames may arrive until `signal` aborts. */
+  stream(
+    id: string,
+    onFrame: (frame: DeviceLiveFrame) => void,
+    signal?: AbortSignal,
+    options?: LiveStreamOptions,
+  ): Promise<boolean | null>;
   /** Send one touch, swipe or scroll. `null` is Planned. */
   pointer(id: string, input: DevicePointerInput): Promise<boolean | null>;
   /** Type text into the focused device field; `\n` is Return. `null` is Planned. */
@@ -314,10 +199,11 @@ export interface DevicesLivePlannedApi {
   agentState(id: string, change?: "take_over" | "hand_back", signal?: AbortSignal): Promise<DeviceAgentState | null>;
 }
 
-const absentLive: DevicesLivePlannedApi = {
-  stream: async () => null,
-  pointer: async () => null,
-  typeText: async () => null,
+/** Production: the live screen polls `frame`; the pointer, typing and agent calls stay Planned and send nothing. */
+const productionLive: DevicesLivePlannedApi = {
+  stream: streamDeviceFrames,
+  pointer: pointerDevice,
+  typeText: typeDevice,
   agentState: async () => null,
 };
 
@@ -331,5 +217,8 @@ const liveMembers = (api: DevicesPlannedApi): DevicesLivePlannedApi | null => {
     : null;
 };
 
-/** The live surface of the installed Planned client, or the production default that sends nothing. */
-export const devicesLivePlannedApi = (): DevicesLivePlannedApi => liveMembers(current) ?? absentLive;
+/** The live surface of the installed Planned client, or production: a real frame stream but Planned input and agent reads. */
+export const devicesLivePlannedApi = (): DevicesLivePlannedApi => liveMembers(current) ?? productionLive;
+
+/** True when the live surface is the production one, not an installed Planned client such as the dev mock: only then does the live screen stop being Planned. */
+export const liveScreenIsReal = (): boolean => liveMembers(current) === null;

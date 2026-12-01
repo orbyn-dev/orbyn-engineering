@@ -71,9 +71,7 @@ fn version_binding(version: &str, signature: &str) -> Result<(), String> {
         return Err("The update is unsigned, so it cannot be installed.".into());
     }
     let Some(signed) = signed_version(signature) else {
-        return Err(
-            "The update signature does not carry the version it was signed for.".into(),
-        );
+        return Err("The update signature does not carry the version it was signed for.".into());
     };
     let normalise = |value: &str| value.trim().trim_start_matches('v').to_owned();
     if normalise(&signed) == normalise(version) {
@@ -545,7 +543,9 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
                         json!({"type":"app_update_ready","release_id":release_id,"operation":operation})
                     }
                     // Nothing is staged, so there is no consent to install the rejected release.
-                    Err(message) => json!({"type":"app_update_failed","release_id":release_id,"operation":operation,"message":message,"retained":false}),
+                    Err(message) => {
+                        json!({"type":"app_update_failed","release_id":release_id,"operation":operation,"message":message,"retained":false})
+                    }
                 },
                 Err(error) => {
                     json!({"type":"app_update_failed","release_id":release_id,"operation":operation,"message":error.to_string(),"retained":false})

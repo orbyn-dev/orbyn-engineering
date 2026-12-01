@@ -3,15 +3,16 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { api, readPreferences } from "../api";
 import type { Project } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { navigate, routeHref } from "../../../product/state/route";
+import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { FolderBrowser } from "../../../product/ui/FolderBrowser";
 import { dropTrailingSlash, expandHome, homePrefix, pathName, replaceHomePrefix, shortenHome, splitPath, withSlash } from "./pathInput";
 import { trackClone } from "../app-chrome/CloneJobs";
-import { canPickFolder, pickFolder } from "../../repos";
+import { canPickFolder, pickFolder, PublishDialog, type RepoRow } from "../../repos";
 import { checkCloneSource, cloneAddress } from "../../../product/git/cloneSource";
+import { NewProjectDialog } from "./NewProjectDialog";
 import "../addProject.css";
 
 export type AddProjectView = "folders" | "new" | "clone";
@@ -46,14 +47,17 @@ function useBaseDirectory(): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
+/** Adding a project's state, and the two ways a flow ends: now, or after a dialog that must stay up for a moment. */
 function useFinish(onClose: () => void, onAdded?: (project: Project) => void) {
   const putProject = useWorkspace((state) => state.putProject);
   const refreshThreads = useWorkspace((state) => state.refreshThreads);
   const refreshManaged = useWorkspace((state) => state.refreshManaged);
-  return (project: Project) => {
+  const add = (project: Project) => {
     putProject(project);
     void refreshThreads(project.id);
     void refreshManaged();
+  };
+  const done = (project: Project) => {
     // Where the add is one step of a longer flow, the caller keeps the person where they are.
     if (onAdded) {
       onAdded(project);
@@ -66,6 +70,11 @@ function useFinish(onClose: () => void, onAdded?: (project: Project) => void) {
         : { name: "trust", projectId: project.id, threadId: null },
     );
   };
+  const finish = (project: Project) => {
+    add(project);
+    done(project);
+  };
+  return { add, done, finish };
 }
 
 function Folders({
@@ -84,7 +93,7 @@ function Folders({
   added: readonly Project[];
   onAdded?(project: Project): void;
 }) {
-  const finish = useFinish(onClose, onAdded);
+  const { finish } = useFinish(onClose, onAdded);
   const [home, setHome] = useState<string | null>(null);
   const [value, setValue] = useState("~/");
   const [active, setActive] = useState(-1);
@@ -411,16 +420,34 @@ export function AddProjectPalette({
   const [browsing, setBrowsing] = useState(false);
   const [browseFrom, setBrowseFrom] = useState<string | null>(null);
   const [browseError, setBrowseError] = useState<string | null>(null);
-  const finishAdd = useFinish(onClose, onAdded);
+  const [publishFor, setPublishFor] = useState<{ project: Project; repo: RepoRow } | null>(null);
+  const { add, done, finish: finishAdd } = useFinish(onClose, onAdded);
   // A dialog that added something is done; where the flow goes on, the palette is what is left.
   const finish = (project: Project) => {
     setView("folders");
     setBrowsing(false);
     finishAdd(project);
   };
+  // A failure after the create keeps the dialog up: the project is added, and Done ends the flow later.
+  const doneWith = (project: Project) => {
+    setView("folders");
+    setBrowsing(false);
+    done(project);
+  };
+  const startPublish = (project: Project, repo: RepoRow) => {
+    add(project);
+    setView("folders");
+    setBrowsing(false);
+    setPublishFor({ project, repo });
+  };
+  const closePublish = () => {
+    const current = publishFor;
+    setPublishFor(null);
+    if (current) doneWith(current.project);
+  };
   const base = useBaseDirectory();
   const home = useAsync("add-project-home", (signal) => api.browse(null, signal)).data?.path ?? null;
-  const sub = view !== "folders" || browsing;
+  const sub = view !== "folders" || browsing || publishFor !== null;
   useEffect(() => {
     onSubdialog(sub);
     return () => onSubdialog(false);
@@ -431,29 +458,14 @@ export function AddProjectPalette({
     <>
       <Folders onNew={() => setView("new")} onClone={() => setView("clone")} onBrowse={(from) => { setBrowseFrom(from); setBrowsing(true); }} onClose={onClose} added={added} onAdded={onAdded} />
       {view === "new" ? (
-        <AddDialog
-          title="New project"
-          label="Name"
-          confirm="Create project"
-          hint={
-            <>
-              {base ? (
-                <>
-                  Created in <span className="mono">{base}</span>, your base directory.{" "}
-                  <a className="add-project-link" href={routeHref({ name: "settings", section: "general" })} onClick={onClose}>
-                    Change
-                  </a>
-                  <br />
-                </>
-              ) : null}
-              Creates a folder with a README and a first commit, so worktrees work.
-            </>
-          }
-          submit={async (name) =>
-            // With a base directory chosen the folder is made there; without one the service picks.
-            finish(await api.createProject(name, base && home ? `${dropTrailingSlash(expandHome(base, home))}/${name}` : undefined))
-          }
+        <NewProjectDialog
+          base={base}
+          home={home}
           onCancel={cancel}
+          onAdd={add}
+          onFinish={finish}
+          onDone={doneWith}
+          onPublish={startPublish}
         />
       ) : null}
       {view === "clone" ? (
@@ -483,6 +495,15 @@ export function AddProjectPalette({
             trackClone(job, finish);
           }}
           onCancel={cancel}
+        />
+      ) : null}
+      {publishFor ? (
+        <PublishDialog
+          projectId={publishFor.project.id}
+          repo={publishFor.repo}
+          startAtRepository
+          onClose={closePublish}
+          onDone={() => undefined}
         />
       ) : null}
       {browsing ? (

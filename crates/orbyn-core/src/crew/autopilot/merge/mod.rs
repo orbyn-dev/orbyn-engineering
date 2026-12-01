@@ -5,6 +5,7 @@ mod api;
 mod comment;
 mod correction;
 mod digest;
+mod digest_claim;
 mod evidence;
 mod forge;
 mod forge_resolve;

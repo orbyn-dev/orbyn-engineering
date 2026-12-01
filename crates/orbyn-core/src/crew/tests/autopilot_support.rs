@@ -94,15 +94,37 @@ pub async fn running() -> (World, String) {
     (w, id)
 }
 
+/// Another task in `w` whose worker never ends its turn: `running`'s task without a new world.
+/// `case` makes the brief its own, and `writes` gives it paths no earlier task holds, since a
+/// running task keeps its lease and a task's id names its brief.
+pub async fn second_task(w: &World, case: &str, writes: &str) -> String {
+    let (answer, error) = w
+        .start(
+            brief(json!({
+                "outcome": format!("Task {case}."),
+                "files": [{ "path": writes, "mode": "write" }],
+            })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    answer["task"].as_str().unwrap().to_owned()
+}
+
 pub fn scope(w: &World, task: &str) -> RunScope {
     RunScope {
         run_id: "run-worker".into(),
         thread_id: w.worker(task),
+        project_id: w
+            .core
+            .store
+            .thread(&w.worker(task))
+            .expect("the worker thread exists")
+            .project_id,
         engine: "alpha".into(),
         family: "alpha".into(),
         write_scope: None,
         mode: PermissionMode::Supervised,
-        plan: false,
     }
 }
 

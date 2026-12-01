@@ -1,10 +1,12 @@
+import { useEffect, useRef, useState } from "react";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import type { ApiFailure } from "../../../api/client";
 import type { AutopilotAreaEvent } from "../../../generated/AutopilotAreaEvent";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
 import type { AutopilotThresholds } from "../../../generated/AutopilotThresholds";
+import type { CrewDashboardProjects } from "../../../generated/CrewDashboardProjects";
 import type { DashboardClient, Period } from "./contract";
-import { fromHistory, fromTrust, type DashModel } from "./model";
+import { fromHistory, fromTrust, whole, type DashModel } from "./model";
 
 /** At most this many repositories are read for All projects. */
 export const MAX_REPOS = 24;
@@ -29,6 +31,68 @@ export async function readModel(client: DashboardClient, project: string, days: 
 /** One repository. A newer request replaces an older one (the key names the repository and the period), so a slow answer never lands on the wrong page. */
 export const useModel = (client: DashboardClient, project: string, days: Period) =>
   useAsync(`crew-dashboard:${project}:${days}`, (signal) => readModel(client, project, days, signal));
+
+/** The menu's counts for one period: merges by project id, and whether the service cut the project list. */
+export interface MenuCounts {
+  byProject: ReadonlyMap<string, number>;
+  truncated: boolean;
+}
+
+/** What the menu can draw from an answer: an id whose count is not a whole number is left without one, and a count is never made up. */
+export function menuCounts(answer: CrewDashboardProjects): MenuCounts {
+  const byProject = new Map<string, number>();
+  for (const row of Array.isArray(answer.projects) ? answer.projects : []) {
+    if (typeof row?.project !== "string") continue;
+    const merges = whole(row.merges);
+    if (merges !== null) byProject.set(row.project, merges);
+  }
+  return { byProject, truncated: answer.truncated === true };
+}
+
+/**
+ * The project menu's counts, read on demand: the first open starts the read for the period the page is on, and a later open of the same
+ * period reuses the answer for the life of the page. A failure (a `404` from an older service, or Crew Preview off, as well as any other)
+ * is kept as no counts too: the menu draws no count and no error, and does not ask again for that period.
+ */
+export function useMenuCounts(client: DashboardClient, days: Period | null, open: boolean): MenuCounts | null {
+  const [shown, setShown] = useState<{ days: Period; counts: MenuCounts } | null>(null);
+  const kept = useRef(new Map<Period, MenuCounts | null>());
+  const waiting = useRef(new Map<Period, Promise<MenuCounts | null>>());
+  useEffect(() => {
+    if (!open || days === null) return;
+    const period = days;
+    if (kept.current.has(period)) {
+      const counts = kept.current.get(period) ?? null;
+      setShown(counts ? { days: period, counts } : null);
+      return;
+    }
+    // A period just picked hides the one left behind while its own read runs.
+    setShown(null);
+    let read = waiting.current.get(period);
+    if (!read) {
+      read = (async () => {
+        try {
+          return menuCounts(await client.projectCounts(period, new AbortController().signal));
+        } catch {
+          return null;
+        }
+      })();
+      waiting.current.set(period, read);
+      void read.then((counts) => {
+        waiting.current.delete(period);
+        kept.current.set(period, counts);
+      });
+    }
+    let live = true;
+    void read.then((counts) => {
+      if (live && counts) setShown({ days: period, counts });
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, days, client]);
+  return days !== null && shown !== null && shown.days === days ? shown.counts : null;
+}
 
 export type RepoRead = { project: string; model: DashModel } | { project: string; failure: ApiFailure };
 

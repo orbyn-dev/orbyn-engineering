@@ -4,7 +4,7 @@ What the terminal drawer needs from the service to show one block per command. *
 redacts and serves blocks through the two reads below, and `blocksClient.ts` reads them in production. A shell that emits no marks
 answers an empty list, and the drawer then draws the terminal exactly as it does without blocks. A dev-only preview
 (`#/preview/command-blocks`) installs the mock in `web/mock/commandBlocks.ts`. Names here change only if the service pull request says
-so. Row: G17 in [parity](parity.md). Frames: `block-*` in Engineer Designs.
+so. Row: G17 in [parity](parity.md). Frames: `block-*`, `redact-block` and `redact-chip` in Engineer Designs.
 
 ## What the service keeps
 
@@ -25,6 +25,7 @@ with the same fields only when a single marked-terminal write path already exist
 | `output_bytes` | integer | Bytes of output kept for the block (after redaction and the caps below). |
 | `truncated` | boolean | True when bytes were dropped from the top of this block's output because of a cap. |
 | `dropped_lines` | integer | Lines dropped from the top; 0 unless `truncated`. |
+| `hidden_count` | integer, optional | How many values the secret rules hid in the command, the working directory and the output kept so far (each shows as a run of dots). Absent when none. Not lowered when the top of the output is dropped; reset to the command's own count when a full-screen program clears the output. The web draws this count; it never recomputes it or counts dots. |
 | `fullscreen` | boolean | True when the program used the alternate screen. Its output is not kept: `output_bytes` is 0 and the output route answers an empty page. The block shows "Full-screen program, output not kept". |
 
 The service keeps the output as text, not as the raw byte stream: the bytes are decoded as UTF-8 (invalid sequences replaced), and the
@@ -92,14 +93,33 @@ scrollback or another terminal's blocks.
 | Copy output | The web | Reads every page of the block's output (up to the web's cap), strips ANSI again, puts text on the clipboard. Never sends it anywhere. |
 | Copy command | The web | The block's `command`, as text. Disabled when it is null. |
 | Run again | The web, over the terminal socket | **A click writes the command text into the terminal's input and nothing more.** No newline is added, so the shell shows the line and waits; the person presses Enter in the terminal. It is the same write path the terminal already has (`/ws/terminal/{thread}/{terminal}`, the Person-class connection that carries typing). It never calls a service route, and the service never runs a block's command on its own. A command that is empty, longer than 4096 characters or holds a newline or control character is not written. |
+| Run again in a new tab | The web; one service write and the terminal socket | Opens one more terminal the way New terminal does (`POST /api/threads/{id}/terminals` with an empty body), selects it and puts focus in it, then writes the same command text into that tab's input with no newline. It uses the same refusals as Run again and is off in the same cases: the block runs, the command fails `rerunText`, or the terminal is Watch only. The new tab opens in the thread's folder, not the block's `cwd`, and the block's own tab is unchanged. When the open fails, no tab appears, nothing is written, the person stays on the tab they were on and one toast says `Couldn't do that.` followed by the service's words (`folder_untrusted`, a full thread, a folder that is gone). One click opens one tab. |
+| Send to agent | The web | Adds the block's command, exit code and output to the person's message as one chip and sends nothing until the person sends. A block over the message limit is refused with `This output is too long for one message. Filter it first.` |
 | Stop | The web, over the terminal socket | Writes Ctrl-C, as the drawer's Stop does today. |
 | Filter output | The web, per block | A bar under the block's header keeps the lines of the text the block already holds that contain the typed text (plain text, case-insensitive, never a pattern) and says how many of the block's lines remain, such as `1 of 7 lines`; the block's own line numbers are not shown. Show all and Esc clear it, and collapsing the block drops it. It calls no route; a running block filters only the text its live view holds. |
 | Find in output | The web, per block | A bar under the block's header marks every match in the held output, with the current one filled, and shows a count, Previous and Next. Enter goes to the next match and Shift+Enter to the previous; with no match the bar says `No matches` and keeps the field's text. It binds no global shortcut. It calls no route; a running block sees only the text its live view holds. |
+| Ask Crew to fix / Start a crew with this brief | The web, with `POST /api/crew/tasks` | One quiet text button in the foot of a finished block with a non-zero exit, beside Send to agent. It is absent while the block runs, for exit 0 and for a full-screen program, and hidden while Crew Preview is off. The label is `Ask Crew to fix` once a crew in the crews read (`GET /api/crew/flow/crews`) belongs to the block's project, and `Start a crew with this brief` while it has no crew; while that read is loading or has failed the label is `Ask Crew to fix`. The drawer reads the crews once on mount, not per block. The button opens a Start a crew dialog prefilled from the command and exit code (a failing test name the block carries replaces the command in the goal), with an evidence chip that names the block and can be removed; the dialog also sends the goal, the brief and an optional profile. **The web sends only `{ kind: "terminal_block", thread, terminal, block }`, never output:** the service reads the kept block, redacts it again and cuts it. A success toast links to the new task on the Taskboard. |
 
 The service cannot tell a rerun from typing, which is the point: the line is the person's to run.
 
-Not in this version (listed in the [parity row](parity.md)): Send to agent, Ask Crew to fix, Run again in a new tab, and the
-full-screen frame while the program runs. Clear all blocks is a Person write the tab menu calls
+Built: Send to agent (`block-send-chip`): the button under a finished block adds its command, exit code and output to the person's
+message as a chip and sends nothing. The full-screen strip while a program runs (`block-fullscreen`, `FullscreenStrip.tsx`): the
+running full-screen block is drawn as one line and the blocks resume when the program exits. Run again in a new tab
+(`block-run-new-tab`, `block-run-new-tab-off`, `block-run-new-tab-failed`): it opens one terminal through the plus's own
+`POST /api/threads/{id}/terminals` with an empty body, selects and focuses the new tab, and writes the same `rerunText` line into
+that tab's input with no newline; the block's own tab is untouched. A refused open says `Couldn't do that.` and the service's own
+words once, opens and writes nothing and leaves the person on the tab they were on.
+
+Ask Crew to fix and Start a crew with this brief (`block-ask-crew`, `block-start-crew`) are built (see the table above).
+
+Built: the hidden-values mark (`redact-block`, `redact-chip`): when `hidden_count` is 1 or more, a finished expanded block draws a
+muted EyeOff line under its output with `2 values hidden` (`1 value hidden` singular); a collapsed or running block puts
+` · 2 hidden` after the time in its header meta, with the full words as its accessible name and no live region; a Send to agent
+chip carries the count as `2 hidden`/`1 hidden` with a hover sentence saying the agent reads the same dots. An absent or `0` count
+draws nothing, so the Settings › Secrets "Terminal blocks" switch needs no web code. The mark is display only: the chip's label
+(`chipLabel`) and the prompt text are unchanged. Tested in jsdom (`CommandBlocks.hidden.test.tsx`); not run against a real service.
+
+Not in this version (listed in the [parity row](parity.md)): Clear all blocks is a Person write the tab menu calls
 (`DELETE /api/threads/{id}/terminals/{terminal}/blocks`, above): it drops that terminal's finished blocks and their kept output,
 never the terminal, its scrollback or another terminal's blocks, and a running block stays. The web entry, its confirmation and its
 after state are `block-clear-menu`, `block-clear-confirm` and `block-clear-empty` (built; see [Web side](#web-side)).
@@ -122,6 +142,10 @@ after state are `block-clear-menu`, `block-clear-confirm` and `block-clear-empty
   `output_bytes` counts it, so a command that prints "Compiling..." and then waits shows that line before it ends. A last line with no
   newline yet (a prompt, a progress line) stays pending until its newline arrives or the command ends.
 - The working directory (`cwd`) is redacted like the command.
+- **The hidden count is the service's, never a scan for dots.** `hidden_count` counts the values the service's secret rules replaced
+  before it stored them; the web only words that count, under a finished block's output or in a collapsed or running block's header
+  and on a Send to agent chip. It never recomputes the count, never counts dots and never reveals a value. The count is display
+  only: it never enters the prompt text, so the chip's label and the message stay what they were.
 - **A terminal that carries a workflow run's env values keeps no blocks.** Those values are masked on the output stream after the block
   parser reads it, so the parser never records such a terminal (tested: `a_terminal_with_run_secrets_keeps_no_command_blocks`).
 - Redaction applies to what the web copies too: the web copies what the service sent. A copy therefore never holds more than the drawer
@@ -139,7 +163,12 @@ production client for the two reads: every path segment and cursor encoded, the 
 `cursor_expired`, and a `404` list as an empty list; and `clearTerminalBlocks`, the Person clear through the app's `request`),
 `readOutput.ts` (every output page, started again from the top once after `410`), `blockText.ts` (cleaning, caps, durations, the
 case-insensitive plain-text line filter and match finder), `CommandBlocks.tsx` and `BlockCard.tsx` (the drawer's blocks, the filter and
-find bars of `block-filter` and `block-find`, and their header controls), `CommandBlocksPreview.tsx` (the dev-only screen). Filter and
+find bars of `block-filter` and `block-find`, and their header controls), `HiddenMark.tsx` (the hidden-values line under a finished
+block's output and the compact piece in a collapsed or running header), `CommandBlocksPreview.tsx` (the dev-only screen). The hidden
+count's words are `web/src/product/composer/hiddenValues.ts`; the terminal chip's mark is
+`web/src/features/thread/composer/ChipHidden.tsx` (display only: `chipLabel` and the prompt are unchanged). The crew brief action is
+`web/src/features/crew/brief/` (`StartCrewDialog.tsx`, its words and failure mapping in `model.ts`, and `useCrewBrief.ts`, the
+one crews read the drawer makes), wired through `CommandBlocks.tsx` and `BlockCard.tsx`. Filter and
 Find run in the web over the text `readBlockOutput` already returned: they call no route, draw matches as text nodes and `<mark>`
 elements, and the preview mock exercises both. The drawer's tab menu offers Clear all blocks… only where `canSendPersonKey()` is
 true, and asks in `ClearBlocksDialog.tsx` before it sends one `clearTerminalBlocks` for each terminal of the tab (a split tab holds

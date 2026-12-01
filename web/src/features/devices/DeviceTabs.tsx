@@ -14,7 +14,7 @@ interface Editing { id: string; value: string }
  * down. "+" lists the devices the service gave; there is no create. Renaming is inline: Return saves, Escape cancels,
  * and an empty name goes back to the device name.
  */
-export function DeviceTabs({ devices, open, active, names, busy, initialMenu = false, onSelect, onClose, onRename, onFloat, onSetup, onShutdown }: {
+export function DeviceTabs({ devices, open, active, names, busy, initialMenu = false, onSelect, onClose, onRename, onFloat, onSetup, onAgentAccess, onShutdown }: {
   devices: Device[];
   open: string[];
   active: string | null;
@@ -27,6 +27,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   onRename(id: string, name: string): void;
   onFloat(id: string): void;
   onSetup(): void;
+  onAgentAccess(): void;
   onShutdown(device: Device): void;
 }) {
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
@@ -70,7 +71,7 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
     { label: "Rename", onSelect: () => { cancelled.current = false; setEditing({ id: chosen.id, value: labelOf(chosen) }); } },
     { label: "Device tools", disabled: true, title: "The device tools drawer is Planned.", content: <span className="dev-menu-note">Device tools <Pill>Planned</Pill></span> },
     { label: "Setup and tools…", separatorBefore: true, onSelect: onSetup },
-    { label: "Agent access…", disabled: true, title: "The agent-access toggle is Planned.", content: <span className="dev-menu-note">Agent access… <Pill>Planned</Pill></span> },
+    { label: "Agent access…", onSelect: onAgentAccess },
     ...(chosen.state === "booted" ? [{ label: "Shut down", destructive: true, onSelect: () => onShutdown(chosen) }] : []),
   ] : [];
 

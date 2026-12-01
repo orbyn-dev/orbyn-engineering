@@ -137,7 +137,13 @@
 .dt-input { width: 128px; }
 .dt-textarea { width: 100%; resize: vertical; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.6; }
 .dt-push-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.dt-counter { margin: 3px 0 0; color: var(--color-muted); font-size: var(--text-label); text-align: right; }
+.dt-counter-over { color: var(--color-danger); }
+.dt-coords { flex-wrap: wrap; justify-content: flex-end; }
+.dt-input-coord { width: 72px; }
+.dt-value { color: var(--color-muted); font-size: var(--text-label); font-weight: 400; line-height: 1.4; overflow-wrap: anywhere; }
 .dt-error { margin: 0; color: var(--color-danger); font-size: var(--text-meta); overflow-wrap: anywhere; }
+.dt-ok { margin: 0; color: var(--color-green); font-size: var(--text-meta); overflow-wrap: anywhere; }
 .dt-status { flex: none; color: var(--color-muted); font-size: var(--text-meta); white-space: nowrap; }
 .dt-status-verified { color: var(--color-textSoft); }
 .dt-note { margin: 0; color: var(--color-muted); font-size: var(--text-meta); }

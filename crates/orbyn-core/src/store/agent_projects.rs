@@ -35,9 +35,6 @@ fn project_threads(conn: &Connection, project_id: &str) -> Result<Vec<String>> {
 
 /// Recheck the engine run at the effect, including accepted cancellation.
 fn active_caller(tx: &Transaction<'_>, store: &Store, scope: &RunScope) -> Result<String> {
-    if scope.plan {
-        return Err(CoreError::Invalid("Plan mode changes nothing.".into()));
-    }
     let guard = super::runs::guard_active(tx, store.epoch(), &scope.run_id)?;
     if guard.thread_id != scope.thread_id {
         return Err(CoreError::StaleOwner);
@@ -263,11 +260,11 @@ mod tests {
             scope: RunScope {
                 run_id: run.id,
                 thread_id: caller,
+                project_id: own.id.clone(),
                 engine: "fake".into(),
                 family: "fake".into(),
                 write_scope: None,
                 mode: PermissionMode::Supervised,
-                plan: false,
             },
             own_project: own.id,
         }
@@ -419,31 +416,6 @@ mod tests {
             remove(&f, &target, &preview, "/library"),
             Err(CoreError::RunClosed)
         ));
-    }
-
-    #[test]
-    fn plan_mode_refuses_agent_project_mutations_at_the_store_boundary() {
-        let f = fixture();
-        let target = project(&f.store, "/target", false);
-        let mut plan = f.scope.clone();
-        plan.plan = true;
-        assert!(matches!(
-            f.store.insert_agent_project("/new", "new", false, &plan),
-            Err(CoreError::Invalid(_))
-        ));
-        assert!(matches!(
-            f.store
-                .remove_agent_project(&target.id, &target.path, &[], "/library", &plan),
-            Err(CoreError::Invalid(_))
-        ));
-        assert!(f.store.project(&target.id).is_ok());
-        assert!(
-            !f.store
-                .list_projects()
-                .unwrap()
-                .iter()
-                .any(|p| p.path == "/new")
-        );
     }
 
     #[test]

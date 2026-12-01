@@ -14,7 +14,7 @@ import type { IssueList, IssueQuery, IssueSummary, TrackerKind, TrackerRow } fro
 import { NewIssue } from "./IssueCreate";
 import { IssueDetail } from "./IssueDetail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
-import { NoIssues, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
+import { FailedStrips, FailedTrackers, NoIssues, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
 import { IssuesToolbar } from "./IssuesToolbar";
 import { isTracker, labelCounts, noQuery, reasonOf, trackerName } from "./model";
 
@@ -103,6 +103,11 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
   const who = query.tracker !== null ? trackerName(query.tracker) : connected.length === 1 ? trackerName(connected[0]!.tracker) : "the tracker";
   const where = picked?.connected && picked.scope ? `${picked.scope} on ${trackerName(picked.tracker)}` : connected.length === 1 ? `${connected[0]!.scope ?? ""} on ${trackerName(connected[0]!.tracker)}` : "your trackers";
   const failure = read.status === "error" && !read.data;
+  const failed = read.data?.failed ?? [];
+  // The trackers the query asks: the picked one, or every connected tracker. The whole list failed only when all of them
+  // are in `failed` and no issue came back at all.
+  const selected = query.tracker === null ? connected.map((row) => row.tracker) : [query.tracker];
+  const allFailed = issues.length === 0 && selected.length > 0 && selected.every((tracker) => failed.some((one) => one.tracker === tracker));
 
   // The "/" key goes to the search box, unless a field already has the keys.
   useEffect(() => {
@@ -157,7 +162,9 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
   // The no-issues block says issues are created in the tracker itself, and no pass-186 frame draws a create control there, so the
   // page bar's is not drawn until the list has a row. (A no-match result keeps it: the list is not empty, the filter is.)
   const noIssues = read.status === "ready" && !filtered && issues.length === 0;
-  const status = loading ? "Loading" : read.refreshing ? "Refreshing" : loadedAt ? `Updated ${relativeTime(new Date(loadedAt).toISOString(), now).toLowerCase()}` : "";
+  // While every selected tracker failed there is no update to report: the failed block already says what is wrong.
+  const updated = allFailed ? "" : loadedAt ? `Updated ${relativeTime(new Date(loadedAt).toISOString(), now).toLowerCase()}` : "";
+  const status = loading ? "Loading" : read.refreshing ? "Refreshing" : updated;
 
   return (
     <>
@@ -190,15 +197,28 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
               void navigator.clipboard?.writeText(read.error?.message ?? "").then(() => pushToast("Copied"), () => pushToast("Couldn't copy"));
             }}
           />
-        ) : issues.length === 0 && filtered ? (
-          <NoMatch words={noMatchWords(query)} onClear={() => change({ ...noQuery, tracker: query.tracker, state: query.state, sort: query.sort })} />
-        ) : issues.length === 0 ? (
-          <NoIssues where={where} state={query.state} />
+        ) : allFailed ? (
+          <FailedTrackers
+            failed={failed}
+            onRetry={() => void read.reload()}
+            onCopy={() => {
+              void navigator.clipboard?.writeText(failed.map((one) => `${trackerName(one.tracker)}: ${one.message}`).join("\n")).then(() => pushToast("Copied"), () => pushToast("Couldn't copy"));
+            }}
+          />
         ) : (
           <>
-            <IssuesHead />
-            <IssueRows issues={issues} onOpen={(issue: IssueSummary) => navigate({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key })} />
-            {Object.keys(nextCursors).length > 0 ? <LoadMoreRow busy={paging} failure={pageFailure} onLoad={() => void loadMore()} /> : null}
+            {failed.length > 0 ? <FailedStrips failed={failed} onRetry={() => void read.reload()} /> : null}
+            {issues.length === 0 && filtered ? (
+              <NoMatch words={noMatchWords(query)} onClear={() => change({ ...noQuery, tracker: query.tracker, state: query.state, sort: query.sort })} />
+            ) : issues.length === 0 ? (
+              <NoIssues where={where} state={query.state} />
+            ) : (
+              <>
+                <IssuesHead />
+                <IssueRows issues={issues} onOpen={(issue: IssueSummary) => navigate({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key })} />
+                {Object.keys(nextCursors).length > 0 ? <LoadMoreRow busy={paging} failure={pageFailure} onLoad={() => void loadMore()} /> : null}
+              </>
+            )}
           </>
         )}
       </div>

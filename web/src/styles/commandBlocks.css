@@ -193,6 +193,32 @@
 .cb-note {
   border-top: 0;
 }
+/* The service's hidden count under a finished expanded block's output: a plain muted label, never a button. */
+.cb-hidden {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.cb-hidden > svg {
+  flex: none;
+}
+/* The header's compact "2 hidden", after the time and outside any live region. */
+.cb-hidden-meta {
+  white-space: nowrap;
+}
+/* The terminal chip's display-only hidden count. */
+.context-chips li > .context-chip-hidden {
+  flex: none;
+  overflow: visible;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
 /* A running full-screen program's one-line strip, in place of its block. No actions. */
 .cb-strip {
   display: flex;

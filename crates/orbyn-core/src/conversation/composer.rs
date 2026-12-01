@@ -198,6 +198,18 @@ impl Core {
         Ok(())
     }
 
+    /// The route that serves an attachment's bytes, for `POST /api/assets/url`. The store's
+    /// own record and stored file are the existence rule, so a removed, unknown or missing
+    /// id is not found; the route is the content route the owner already serves and keeps
+    /// its rule, including that an attachment answers by id with no project in the path.
+    pub fn attachment_url(&self, id: &str) -> Result<String> {
+        let (_, path) = self.store.attachment(id)?;
+        if !std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            return Err(CoreError::NotFound("attachment".into()));
+        }
+        Ok(format!("/api/attachments/{id}/content"))
+    }
+
     /// Keeps what the page knows about an image's origin, before it is sent. An attachment a
     /// queued message or a run already names is no longer a draft, so it answers like an
     /// unknown one.
@@ -590,9 +602,9 @@ mod tests {
     }
 
     struct SourceFixture {
-        _dir: TempDir,
         core: Core,
         thread: String,
+        _dir: TempDir,
     }
 
     fn source_fixture() -> SourceFixture {

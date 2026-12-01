@@ -194,6 +194,18 @@ pub struct AutopilotReviewItem {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaMode>>")]
     pub area_modes: Vec<AutopilotAreaMode>,
+    /// The engine routed to build the task, when the task has a route decision.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub engine: Option<String>,
+    /// The routed model, set with `engine`; redacted, at most 80 characters.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+    /// The check run that made the crew certain this merge broke main; absent when the break was not certain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub certain_run: Option<AutopilotCertainRun>,
 }
 }
 
@@ -509,6 +521,29 @@ pub struct AutopilotBisectCheck {
 }
 
 wire! {
+/// The repository check that failed at the commit that broke main: its command line, its exit code when it ended with one,
+/// and the last lines of its output, redacted, at most 600 characters.
+pub struct AutopilotFailingCheck {
+    pub command: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub exit_code: Option<i32>,
+    pub output: String,
+}
+}
+
+wire! {
+/// The check run that made the crew certain which merge broke main, and why it was certain.
+pub struct AutopilotCertainRun {
+    /// The run of the repository's checks that made the cause certain: the first run of a watch is 1.
+    #[ts(type = "number")]
+    pub run: u64,
+    /// Why the crew was certain, in one plain sentence.
+    pub reason: String,
+}
+}
+
+wire! {
 pub struct AutopilotWatch {
     pub rows: Vec<AutopilotWatchRow>,
     pub total: u32,
@@ -603,6 +638,10 @@ pub struct AutopilotLogRow {
     pub second: Option<AutopilotSecondKey>,
     /// The second key was missing, so the person is told to sign in to a second engine.
     pub needs_second_engine: bool,
+    /// Set on a `main_broken` row when the watch observed the failing run; absent otherwise.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub failing_check: Option<AutopilotFailingCheck>,
     /// The row as stored, cleaned.
     pub body: Value,
 }
@@ -731,8 +770,27 @@ pub struct AutopilotDigest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaChanged>>")]
     pub areas_changed: Vec<AutopilotAreaChanged>,
+    /// Things that needed the person and were announced since the digest was last claimed (or, before the first claim, in
+    /// the window): the "3 things waited" of the device notification (KC10).
+    #[serde(default)]
+    pub waited: u32,
+    /// Of those, the ones that still wait right now: the "2 are still open".
+    #[serde(default)]
+    pub still_open: u32,
     /// Nothing happened, so no notification is due.
     pub quiet: bool,
+}
+}
+
+wire! {
+/// A window's claim of today's digest for a device notification (KC10). `claimed` is true for the first window to ask on a
+/// local day once the stored send time has passed and there is something to say; the digest comes with it. Otherwise
+/// `claimed` is false and there is no digest.
+pub struct AutopilotDigestClaim {
+    pub claimed: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub digest: Option<AutopilotDigest>,
 }
 }
 

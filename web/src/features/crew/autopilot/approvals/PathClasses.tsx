@@ -21,6 +21,7 @@ import { Button } from "../../../../ui/controls";
 import { ErrorState, Loading } from "../../../../product/ui/states";
 import { crewApi } from "./api";
 import { GUARD_WORKERS } from "./copy";
+import { ClassesReadOnly } from "./ClassesReadOnly";
 import { Chip } from "./parts";
 
 const INTRO =
@@ -363,6 +364,7 @@ function Loaded({ project }: { project: { id: string; name: string } }) {
       </header>
       <p className="ap-muted">Read for the project {project.name}.</p>
       <p className="ap-muted">{INTRO}</p>
+      <ClassesReadOnly project={project.id} view={view} />
       {view.working_copy_note ? <div className="ap-banner ap-banner-plain" role="note"><p>{view.working_copy_note}</p></div> : null}
       {receipt || write?.receipt ? <p role="status">{receipt ?? write?.receipt}</p> : null}
       {note ? (

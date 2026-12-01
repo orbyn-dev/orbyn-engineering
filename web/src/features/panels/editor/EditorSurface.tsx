@@ -17,6 +17,7 @@ export type Standing = "saved" | "unsaved" | "read-only";
  */
 export function EditorSurface({
   path,
+  viewKey,
   text: raw,
   eolLabel,
   standing,
@@ -27,6 +28,8 @@ export function EditorSurface({
   onSave,
 }: {
   path: string;
+  /** The tab that shows the text, so a moved tab keeps its place in the code; absent for a reading only surface. */
+  viewKey?: string;
   text: string;
   /** The file's line ending, when `text` has already had its breaks made line feeds. */
   eolLabel?: string;
@@ -55,6 +58,19 @@ export function EditorSurface({
     if (standing === "unsaved") setSelection(null);
   }, [standing]);
   const chips = useComposerChips((state) => (comments ? state.chips[comments.threadId] : undefined));
+  // The same chips CommentList shows for this file, as the line cards need them.
+  const commentRevision = comments?.revision;
+  const commentCwd = comments?.cwd;
+  const commentRepoId = comments?.repoId;
+  const lineComments = useMemo(
+    () =>
+      (chips ?? []).flatMap((chip) => {
+        if (chip.kind !== "review" || chip.path !== path || chip.sourceRevision !== commentRevision
+          || chip.sourceCwd !== commentCwd || chip.repoId !== commentRepoId || chip.line === null) return [];
+        return [{ id: chip.id, line: chip.line, text: chip.comment, stale: chip.stale === true, was: chip.excerpt?.split("\n")[0] ?? "" }];
+      }),
+    [chips, path, commentRevision, commentCwd, commentRepoId],
+  );
   const field = useRef<HTMLInputElement>(null);
   const folders = path.split("/").slice(0, -1);
   const name = path.split("/").at(-1) ?? path;
@@ -213,6 +229,7 @@ export function EditorSurface({
       {banner}
       <CodeEditor
         ref={editor}
+        viewKey={viewKey}
         text={text}
         label={`${standing === "read-only" ? "Read" : "Edit"} ${path}`}
         grammar={language.grammar}
@@ -225,7 +242,10 @@ export function EditorSurface({
               ...(standing === "unsaved" ? { commentBlocked: "Save to comment" } : {}),
               onComment: (line: number, extend: boolean) => setSelection((now) => ({ anchor: extend && now ? now.anchor : line, end: line })),
               selected: selection ? { from: Math.min(selection.anchor, selection.end), to: Math.max(selection.anchor, selection.end) } : null,
-              commented: standing === "unsaved" ? [] : (chips ?? []).flatMap((chip) => (chip.kind === "review" && chip.path === path && chip.repoId === comments.repoId && chip.sourceRevision === comments.revision && chip.sourceCwd === comments.cwd && !chip.stale && chip.line ? [chip.line] : [])),
+              comments: standing === "unsaved" ? [] : lineComments,
+              onRemoveComment: (id: string) => {
+                if (comments) useComposerChips.getState().remove(comments.threadId, id);
+              },
             }
           : {})}
         onChange={(next) => onChange?.(next)}

@@ -46,9 +46,11 @@ export function NeedsRow({ item, rank, handlers }: { item: NeedsItem; rank: numb
         {item.cost ? <div className="ny-cost">{item.cost}</div> : null}
         {item.hint ? <div className="ny-m">{item.hint}</div> : null}
       </div>
-      <div className="ny-ac">
-        {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
-      </div>
+      {item.actions.length > 0 ? (
+        <div className="ny-ac">
+          {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -66,9 +68,11 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
       {item.kind === "could_not_start" ? null : <span className="ny-e">{item.engine ?? item.from}</span>}
       {item.cost ? <span className="ny-ln">{item.cost}</span> : null}
       {item.hint ? <span className="ny-k">{item.hint}</span> : null}
-      <div className="ny-ca">
-        {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
-      </div>
+      {item.actions.length > 0 ? (
+        <div className="ny-ca">
+          {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
+        </div>
+      ) : null}
     </li>
   );
 }

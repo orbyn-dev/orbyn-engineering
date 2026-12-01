@@ -54,6 +54,9 @@ pub async fn generate_title(
         actor,
         source,
     } = call;
+    if !driver.supports_one_shot() {
+        return Ok(false);
+    }
     let own = crate::settings::preferences::stored_preference(
         store,
         "project_title_instructions",

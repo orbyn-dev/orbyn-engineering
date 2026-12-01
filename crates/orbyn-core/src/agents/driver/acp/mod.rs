@@ -434,7 +434,15 @@ impl EngineDriver for AcpDriver {
         let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
             worker_env(task, &self.engine.id, spec.model.as_deref())
         });
-        let env = with_identity(self.env, &identity);
+        let mut owned: Vec<(String, String)> = with_identity(self.env, &identity)
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        crate::agents::agent_access::merge_env(&mut owned, crate::agents::agent_access::env(&spec));
+        let env: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
         let process =
             spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())
                 .map_err(|error| {

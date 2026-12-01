@@ -252,6 +252,11 @@ export interface ServiceOptions {
   discoverKnownEngines?: boolean;
   starred?: boolean;
   fakeEngines?: boolean;
+  /**
+   * The protocol double's one-shot prompt file (`ORBYN_FAKE_ONE_SHOT_FILE`). A directory makes the
+   * double fail its one-shot before it can answer, which exercises the service's fallback.
+   */
+  fakeOneShotFile?: string;
   /** Enables desktop shell stdio semantics; closing stdin requests graceful shutdown. */
   parentStdin?: boolean;
   /** Fake engines, with this usage report added to each Claude turn's result. */
@@ -285,6 +290,8 @@ export interface ServiceOptions {
   issues?: boolean;
   /** Runs the service with multi-repository projects on (`ORBYN_MULTI_REPO=1`): repository lists, task folders and repo threads. */
   multiRepo?: boolean;
+  /** Extra environment entries for the service process, such as a debug-only override. */
+  env?: Record<string, string>;
 }
 
 /** A port nothing holds, so two checkouts or specs can never answer for each other. */
@@ -343,6 +350,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
         { ORBYN_CLAUDE_BIN: join(dir, "no-claude"), ORBYN_CODEX_BIN: join(dir, "no-codex") };
   if (options.engineLaunchLog) Object.assign(engines, { ORBYN_FAKE_LAUNCH_FILE: options.engineLaunchLog });
   if (options.nativeSessions) Object.assign(engines, { ORBYN_FAKE_ACP_NATIVE: options.nativeSessions });
+  if (options.fakeOneShotFile) Object.assign(engines, { ORBYN_FAKE_ONE_SHOT_FILE: options.fakeOneShotFile });
   const forge = options.forge
     ? standInGh(dir, options.forge === true ? [{ number: 42, title: "Fix the login" }, { number: 77, title: "Tidy the docs" }] : options.forge, options.starred)
     : null;
@@ -361,7 +369,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
   if (ui && !existsSync(join(ui, "index.html"))) throw new Error("Build this checkout's production UI first: npm run build");
   const service = spawn(BIN, ["serve", "--data-dir", join(dir, "data"), "--workspace-url", makeLibrary(dir), ...(options.parentStdin ? ["--parent-stdin"] : []), ...(ui ? ["--ui-dir", ui] : [])], {
     // A home of its own, so no real engine history or login is read.
-    env: { ...inherited, ...profile, ...engines, ...(options.crewPreview ? { ORBYN_CREW_PREVIEW: "1" } : {}), ...(options.backgroundWatchIntervalSecs ? { ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS: String(options.backgroundWatchIntervalSecs) } : {}), ...(options.seedProposals ? { ORBYN_DEV_SEED_PROPOSALS: "1" } : {}), ...(options.issues ? { ORBYN_ISSUES: "1" } : {}), ...(options.multiRepo ? { ORBYN_MULTI_REPO: "1" } : {}), ...(options.engineHost ? { ORBYN_ENGINE_HOST: options.engineHost.program, ...(options.engineHost.claude === false ? { ORBYN_ENGINE_HOST_CLAUDE: "0" } : {}), ...(options.engineHost.acp ? { ORBYN_ENGINE_HOST_ACP: "1" } : {}) } : {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ...(options.enforcePersonKey ? {} : { ORBYN_DEV_DISABLE_PERSON_KEY: "1" }), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
+    env: { ...inherited, ...profile, ...engines, ...(options.crewPreview ? { ORBYN_CREW_PREVIEW: "1" } : {}), ...(options.backgroundWatchIntervalSecs ? { ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS: String(options.backgroundWatchIntervalSecs) } : {}), ...(options.seedProposals ? { ORBYN_DEV_SEED_PROPOSALS: "1" } : {}), ...(options.issues ? { ORBYN_ISSUES: "1" } : {}), ...(options.multiRepo ? { ORBYN_MULTI_REPO: "1" } : {}), ...(options.engineHost ? { ORBYN_ENGINE_HOST: options.engineHost.program, ...(options.engineHost.claude === false ? { ORBYN_ENGINE_HOST_CLAUDE: "0" } : {}), ...(options.engineHost.acp ? { ORBYN_ENGINE_HOST_ACP: "1" } : {}) } : {}), ...(options.env ?? {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ...(options.enforcePersonKey ? {} : { ORBYN_DEV_DISABLE_PERSON_KEY: "1" }), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const ready = await new Promise<{ url: string; token: string; person_key?: string }>((done, fail) => {
@@ -492,13 +500,23 @@ export async function startProject(options: ServiceOptions = {}) {
   return { service, projectId: project.id, engines };
 }
 
+/** A write that starts a turn on a thread: the routes the composer's Send reaches. The id is captured, not skipped. */
+const THREAD_WRITE = /^\/api\/threads\/([^/]+)\/(?:runs|queue|steer)$/;
+
 /**
  * Sends from the composer and waits for the service to take the prompt. Until then
  * the thread still reads as idle, so `settled` would pass before the run began.
  * A slash command stays in the client.
+ *
+ * With `thread`, both halves of the send belong to that thread. The composer's field is named for the thread it is
+ * bound to (`Message <title>`), so the field this types into is that thread's own composer: a window still showing the
+ * thread it was on, or still saying "Loading thread", has no such field and the send waits. The response it waits for
+ * is a write to that thread's own route, so a response that belongs to another thread cannot satisfy it.
  */
-export async function send(page: Page, text: string) {
-  const box = page.getByRole("textbox", { name: /^Message/ });
+export async function send(page: Page, text: string, thread?: { id: string; title: string }) {
+  const box = thread
+    ? page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true })
+    : page.getByRole("textbox", { name: /^Message/ });
   await box.fill(text);
   // The composer ignores Enter until it can send: the draft's Send control stays disabled while
   // the model defaults, the engine list and the checkout load, and a press made in that window is
@@ -507,10 +525,12 @@ export async function send(page: Page, text: string) {
   await expect(composer.locator('button.send-btn[type="submit"]')).toBeEnabled();
   const taken = text.startsWith("/")
     ? null
-    : page.waitForResponse(
-        (response) =>
-          response.request().method() === "POST" && /\/api\/threads\/[^/]+\/(runs|queue|steer)$/.test(new URL(response.url()).pathname),
-      );
+    : page.waitForResponse((response) => {
+        if (response.request().method() !== "POST") return false;
+        const wrote = THREAD_WRITE.exec(new URL(response.url()).pathname);
+        if (wrote === null) return false;
+        return thread === undefined || decodeURIComponent(wrote[1] ?? "") === thread.id;
+      });
   await box.press("Enter");
   await taken;
 }

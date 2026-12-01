@@ -1,14 +1,18 @@
 /**
- * The mock's Needs you reads and the KC10 notify write: the after-merge Review queue, the background crews with their runs,
- * the watch rows of the shared Needs you read (KC6) and its could-not-stop row (KC2), which `mock/crew.ts` does not serve.
+ * The mock's Needs you reads and its two writes: the after-merge Review queue, the background crews with their runs, the
+ * watch rows of the shared Needs you read (KC6) and its could-not-stop row (KC2), which `mock/crew.ts` does not serve.
  * They answer in the Crew scenarios (`crew`, `crew-<state>`) and nowhere else, so the default scenario keeps every Crew
- * route at 404 as the service does with Crew Preview off. `crew-empty` has nothing waiting. Reads only, except the notify
- * route, which marks what it answers as told for this mock's lifetime so a later window is given nothing.
+ * route at 404 as the service does with Crew Preview off. `crew-empty` has nothing waiting. Reads, plus the notify route
+ * (which marks what it answers as told for this mock's lifetime so a later window is given nothing) and the dismiss route
+ * (which removes its item from every later shared read, as the service does).
  *
  * The KC10 scenarios carry the items a notification test needs: `crew-notify-one` (one question), `crew-notify-two`
  * (two different kinds), `crew-notify-five` (five mixed kinds, one of them a watch), `crew-notify-claimed` (two questions
  * but the service says another window already has the second) and `crew-notify-missing` (Crew is on, the notify routes
  * answer 404).
+ *
+ * `crew-inbox-question` is the Inbox's two question rows: one task with its lead thread and one without; every other
+ * inbox source is empty.
  */
 import type { AutopilotReviewItem } from "../src/generated/AutopilotReviewItem.ts";
 import type { AutopilotWatch } from "../src/generated/AutopilotWatch.ts";
@@ -17,6 +21,7 @@ import type { BackgroundCrew } from "../src/generated/BackgroundCrew.ts";
 import type { BackgroundCrewList } from "../src/generated/BackgroundCrewList.ts";
 import type { BackgroundRun } from "../src/generated/BackgroundRun.ts";
 import type { BackgroundRunList } from "../src/generated/BackgroundRunList.ts";
+import type { NeedsYouDismissBody } from "../src/generated/NeedsYouDismissBody.ts";
 import type { NeedsYouItem } from "../src/generated/NeedsYouItem.ts";
 import type { NeedsYouRef } from "../src/generated/NeedsYouRef.ts";
 import type { MockResponse } from "./api.ts";
@@ -212,8 +217,17 @@ const notifyItem = (over: Partial<NeedsYouItem> & Pick<NeedsYouItem, "id" | "kin
   ...over,
 });
 
-const question = (id: string, text: string, since: string): NeedsYouItem =>
-  notifyItem({ id, kind: "task_needs_person", since, reason: text, question: text });
+const question = (id: string, text: string, since: string, thread?: string): NeedsYouItem =>
+  notifyItem({ id, kind: "task_needs_person", since, reason: text, question: text, ...(thread ? { thread_id: thread } : {}) });
+
+/**
+ * The two items of `crew-inbox-question`: a question with its lead thread, and one whose task has none, so its Open thread
+ * is off. The second line carries markup as text, so the Inbox must draw it as words, never as an element.
+ */
+const inboxQuestionRows = (): NeedsYouItem[] => [
+  question("task-q-thread", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z", "t-question-thread"),
+  question("task-q-no-thread", "Is <b>x</b> shown as text?", "2026-11-07T14:03:00Z"),
+];
 
 /** The items of each KC10 scenario, before the notify write marks any of them told. */
 function notifyRows(scenario: string): NeedsYouItem[] {
@@ -253,7 +267,15 @@ function notifyRows(scenario: string): NeedsYouItem[] {
 /** The Needs you mock of one API instance: the tellings it has already answered live no longer than the instance. */
 export function createNeedsYouMock() {
   const announced = new Set<string>();
+  const dismissed = new Set<string>();
   const keyOf = (ref: NeedsYouRef): string => `${ref.kind}:${ref.id}`;
+
+  /** The shared read's items for a scenario, before this instance's dismissals are taken out. */
+  function itemsOf(scenario: string): NeedsYouItem[] {
+    if (scenario.startsWith("crew-notify-")) return notifyRows(scenario);
+    if (scenario === "crew-inbox-question") return inboxQuestionRows();
+    return scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : [];
+  }
 
   /** The answer for a Needs you read, or null when the route is not one of these (or Crew is off) and the Crew mock answers. */
   function handle(scenario: string, method: string, path: string, body?: unknown): MockResponse | null {
@@ -274,17 +296,25 @@ export function createNeedsYouMock() {
       return { status: 200, body: { claimed: answer } };
     }
 
+    if (path === "/api/crew/needs-you/dismiss") {
+      if (method !== "POST") return null;
+      if (scenario === "crew-notify-missing") return { status: 404, body: { code: "not_found", message: "route" } };
+      const { kind, id } = (body ?? {}) as Partial<NeedsYouDismissBody>;
+      if (typeof kind !== "string" || typeof id !== "string") return { status: 400, body: { code: "invalid_input", message: "A dismissal needs a kind and an id." } };
+      const item = itemsOf(scenario).find((one) => one.kind === kind && one.id === id && !dismissed.has(keyOf(one)));
+      if (!item) return { status: 404, body: { code: "not_found", message: `needs you item ${id}` } };
+      if (!item.dismissible) return { status: 400, body: { code: "invalid_input", message: "this kind of item cannot be dismissed" } };
+      dismissed.add(keyOf({ kind, id }));
+      return { status: 200, body: { dismissed: true } };
+    }
+
     if (method !== "GET") return null;
     if (path === "/api/crew/needs-you") {
       if (scenario === "crew-notify-missing") return { status: 404, body: { code: "not_found", message: "route" } };
-      if (scenario.startsWith("crew-notify-")) {
-        const items = notifyRows(scenario);
-        return { status: 200, body: { items, count: items.length } };
-      }
-      const items = scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : [];
+      const items = itemsOf(scenario).filter((one) => !dismissed.has(keyOf(one)));
       return { status: 200, body: { items, count: items.length } };
     }
-    const empty = scenario === "crew-empty" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting";
+    const empty = scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting";
     if (path === "/api/crew/autopilot/watch") return { status: 200, body: watchBody(scenario) };
     if (path === "/api/crew/autopilot/review") {
       const many = scenario === "crew-review-queue";
@@ -304,5 +334,5 @@ export function createNeedsYouMock() {
     return null;
   }
 
-  return { handle, reset: () => announced.clear() };
+  return { handle, reset: () => { announced.clear(); dismissed.clear(); } };
 }

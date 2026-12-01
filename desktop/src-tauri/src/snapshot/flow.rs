@@ -17,10 +17,14 @@ const CAPTURE_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
+    // Only the macOS capturer refuses for permission; the test covers this reason on every OS.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Permission,
     NoWindow,
     CaptureError,
-    Excluded { app_name: String },
+    Excluded {
+        app_name: String,
+    },
 }
 
 pub struct Captured {
@@ -250,6 +254,8 @@ mod tests {
 
     const OWN: &str = "com.example.own";
     type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+    /// A capture outcome a case runs, and the failure reason it must report.
+    type Case = (fn() -> Result<Captured, Failure>, &'static str);
 
     struct FakeEvents(Seen);
 
@@ -392,7 +398,7 @@ mod tests {
 
     #[test]
     fn every_failure_reports_its_reason() {
-        let cases: [(fn() -> Result<Captured, Failure>, &str); 4] = [
+        let cases: [Case; 4] = [
             (|| failure(0), "permission"),
             (|| failure(1), "no_window"),
             (oversized, "too_large"),

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { useCommand } from "../../product/shell/shortcuts";
 import { ApiFailure } from "./api";
 import { pullsApi } from "./api";
-import type { PullRequest, Thread } from "../../api/types";
+import type { Thread } from "../../api/types";
 import { useWaited } from "../../lib/motion";
 import { toFailure } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -15,23 +15,31 @@ import { useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
 import { DRow } from "../../product/ui/DetailRows";
 import { captureFocusReturn } from "../../ui/focusReturn";
-import { ToolbarPopover, useThreadPullEntry, useThreadPulls } from "../pulls";
+import { ToolbarPopover, mergeableKey, repoKey, rowKey, useThreadPullEntry, useThreadPulls, type PullRow } from "../pulls";
+import { useThreadRepos } from "../repos";
 import { GitActionDialog, useGitAvailable } from "../panels";
 import { createPullRequestPlan } from "../../product/git/plans";
 import { checksSummary, chipDot, chipLabel, forgeName, numberLabel, readyToMerge, stateWord, WATCH_TIP } from "../../product/pulls/labels";
+import { PullRepoFailures } from "./PullRepoFailures";
 import "./pullChip.css";
 import { agoWords } from "../../lib/format";
 
 /** Reads the thread's linked pull requests once it shows, and again whenever it changes. */
 function useLinked(thread: Thread) {
   const load = useThreadPulls((state) => state.load);
+  const syncRepos = useThreadPulls((state) => state.syncRepos);
   const retain = useThreadPulls((state) => state.retain);
   const { id, project_id: projectId } = thread;
   // The entry stays while any consumer (the chip, the details row) shows it, and goes with the last.
   useEffect(() => retain(id), [retain, id]);
+  // A list still on its way reads the primary alone, exactly as a thread in one repository always has.
+  const { repos, settled } = useThreadRepos(id);
   useEffect(() => {
     void load({ id, project_id: projectId });
   }, [load, id, projectId]);
+  useEffect(() => {
+    if (settled) void syncRepos({ id, project_id: projectId }, repos);
+  }, [syncRepos, settled, repos, id, projectId]);
   return useThreadPullEntry(thread.id);
 }
 
@@ -110,17 +118,20 @@ export function LinkForm({ thread, host = "The host", onDone, onCancel }: { thre
   );
 }
 
-function Row({ thread, pull, onOpen }: { thread: Thread; pull: PullRequest; onOpen(): void }) {
+function Row({ thread, row, onOpen }: { thread: Thread; row: PullRow; onOpen(): void }) {
+  const { pull, repo } = row;
   const entry = useThreadPullEntry(thread.id);
   const setWatch = useThreadPulls((state) => state.setWatch);
   const pushToast = useUi((state) => state.pushToast);
   const offline = useConnectionKind() === "offline";
   const load = useThreadPulls((state) => state.load);
   const word = stateWord(pull);
-  const ready = readyToMerge(pull, entry.mergeable[pull.number]);
+  const ready = readyToMerge(pull, entry.mergeable[mergeableKey(repo, pull.number)]);
   const summary = checksSummary(pull);
   const project = useWorkspace((state) => state.projects.data?.find((one) => one.id === thread.project_id)?.name);
-  const watching = entry.watched.includes(pull.number);
+  const watching = (entry.watchedByRepo[repoKey(repo)] ?? []).includes(pull.number);
+  const repoId = repo.primary ? undefined : repo.id;
+  const name = repo.name ? `${repo.name} ` : "";
   const unlink = async (from: HTMLElement) => {
     // Focus goes to the next row's first control, else the previous row's, else "Link a pull request…";
     // the last row takes the chip with it, so then it goes to a stable element, the Details button.
@@ -135,7 +146,7 @@ function Row({ thread, pull, onOpen }: { thread: Thread; pull: PullRequest; onOp
     const inside = target !== null && !!target.closest(".pr-pop");
     const back = inside ? null : captureFocusReturn(target);
     try {
-      await pullsApi.unlink(thread.id, pull.number);
+      await (repoId === undefined ? pullsApi.unlink(thread.id, pull.number) : pullsApi.unlink(thread.id, pull.number, repoId));
       await load(thread);
       if (back) back.restore();
       else target?.focus();
@@ -148,14 +159,14 @@ function Row({ thread, pull, onOpen }: { thread: Thread; pull: PullRequest; onOp
       <button
         type="button"
         className="pr-open"
-        aria-label={`${numberLabel(pull)} ${pull.title}`}
+        aria-label={`${name}${numberLabel(pull)} ${pull.title}`}
         onClick={() => {
           onOpen();
           navigate({ name: "pulls", project: thread.project_id, number: pull.number });
         }}
       >
         <span className="pr-title">
-          <span className="pr-num">{numberLabel(pull)}</span>
+          <span className="pr-num">{name}{numberLabel(pull)}</span>
           <b>{pull.title}</b>
         </span>
         <span className="pr-meta">
@@ -181,7 +192,7 @@ function Row({ thread, pull, onOpen }: { thread: Thread; pull: PullRequest; onOp
           checked={watching}
           disabled={offline}
           onChange={(event) => {
-            setWatch(thread.id, pull.number, event.target.checked).catch((failure: unknown) =>
+            setWatch(thread.id, pull.number, event.target.checked, repoId).catch((failure: unknown) =>
               pushToast(`Couldn't do that. ${toFailure(failure).message}`),
             );
           }}
@@ -203,6 +214,7 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
   const entry = useThreadPullEntry(thread.id);
   const refresh = useThreadPulls((state) => state.refresh);
   const load = useThreadPulls((state) => state.load);
+  const retryFailed = useThreadPulls((state) => state.retryFailed);
   const offline = useConnectionKind() === "offline";
   const now = useNow(true, 30_000);
   const [linking, setLinking] = useState(false);
@@ -210,7 +222,9 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
   const waited = useWaited(entry.busy && entry.pulls === null);
   const updating = useWaited(entry.busy);
   const pulls = entry.pulls ?? [];
+  const rows = entry.rows ?? [];
   const loaded = entry.pulls !== null;
+  const multi = entry.repos !== null;
   // Leaving the form (Cancel, or a pull request linked) puts focus back on "Link a pull request…".
   const wasLinking = useRef(false);
   useEffect(() => {
@@ -241,8 +255,9 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
   };
   const ago = entry.loadedAt === null ? "" : agoWords(entry.loadedAt, now);
   const title = pulls.length === 1 ? null : pulls.length > 1 ? `${pulls.length} linked pull requests` : "Linked pull requests";
-  const host = forgeName(pulls[0]?.url);
-  const firstFailed = entry.pulls === null && entry.failed;
+  const primary = entry.rows?.find((row) => row.repo.primary);
+  const host = forgeName(primary?.pull.url ?? pulls[0]?.url);
+  const firstFailed = !multi && entry.pulls === null && entry.failed;
   if (linking) return <div className="pr-pop" ref={root} data-sheet={sheet || undefined}><LinkForm thread={thread} host={host} onDone={() => setLinking(false)} onCancel={() => setLinking(false)} /></div>;
   return (
     <div className="pr-pop" ref={root} data-sheet={sheet || undefined} onKeyDown={move}>
@@ -260,7 +275,7 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
             Retry
           </Button>
         </div>
-      ) : entry.failed && entry.loadedAt !== null ? (
+      ) : !multi && entry.failed && entry.loadedAt !== null ? (
         <div className="pr-note" role="status">
           <TriangleAlert size={13} aria-hidden />
           <span>
@@ -280,8 +295,9 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
           </>
         ) : null
       ) : (
-        pulls.map((pull) => <Row key={pull.number} thread={thread} pull={pull} onOpen={onOpen} />)
+        rows.map((row) => <Row key={rowKey(row)} thread={thread} row={row} onOpen={onOpen} />)
       )}
+      {multi ? <PullRepoFailures repos={entry.failedRepos} busy={entry.busy} onRetry={() => void retryFailed(thread.id)} /> : null}
       <button type="button" className="pr-link" aria-expanded={linking} onClick={() => setLinking(true)}>
         <Plus size={14} aria-hidden />
         Link a pull request…
@@ -304,7 +320,8 @@ export function PullChip({ thread }: { thread: Thread }) {
   const layout = useLayoutWidth();
   const sheet = layout === "phone";
   const pulls = entry.pulls ?? [];
-  const failed = entry.pulls === null && entry.failed;
+  const multi = entry.repos !== null;
+  const failed = (entry.pulls?.length ?? 0) === 0 && (multi ? entry.failedRepos.length > 0 : entry.pulls === null && entry.failed);
   const pushToast = useUi((state) => state.pushToast);
   useCommand("pullRequest.copyNumber", () => {
     const first = pulls[0];
@@ -365,7 +382,8 @@ export function PullsRow({ thread }: { thread: Thread }) {
   const [linking, setLinking] = useState<HTMLElement | null>(null);
   const gitAvailable = useGitAvailable(thread.id);
   const offline = useConnectionKind() === "offline";
-  const failed = entry.pulls === null && entry.failed;
+  const multi = entry.repos !== null;
+  const failed = (entry.pulls?.length ?? 0) === 0 && (multi ? entry.failedRepos.length > 0 : entry.pulls === null && entry.failed);
   const loading = entry.pulls === null && !failed;
   const waited = useWaited(loading);
   const pulls = entry.pulls ?? [];

@@ -3,7 +3,9 @@
 //! origin layers.
 
 pub mod account;
+mod agent_device;
 mod agent_mcp;
+mod assets;
 mod auth;
 mod automations;
 mod blocks;
@@ -108,6 +110,8 @@ mod crew_retry_tests;
 #[cfg(test)]
 mod crew_skill_proposals_tests;
 #[cfg(test)]
+mod crew_start_from_brief_tests;
+#[cfg(test)]
 mod crew_tasks_tests;
 #[cfg(test)]
 mod crew_tests;
@@ -155,6 +159,7 @@ pub fn router(state: AppState) -> Router {
         .merge(account::routes(state.clone()))
         .merge(crew::routes(state.clone()))
         .merge(devices::routes())
+        .merge(agent_device::person_routes())
         .merge(media::routes())
         .merge(settings::routes())
         .merge(secrets::routes(state.clone()))
@@ -165,6 +170,7 @@ pub fn router(state: AppState) -> Router {
         .merge(shell::routes())
         .merge(updates::routes())
         .merge(composer::routes())
+        .merge(assets::routes())
         .merge(checkpoints::routes())
         .merge(code_mode::routes())
         .merge(issues::routes())
@@ -198,6 +204,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth::routes())
         .merge(automations::public_routes())
         .merge(agent_mcp::routes())
+        .merge(agent_device::agent_routes())
         .fallback(ui::serve)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn_with_state(access, access::guard_origin))

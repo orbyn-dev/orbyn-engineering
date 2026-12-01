@@ -19,7 +19,7 @@ import { StateChip } from "./parts";
 import { ProposeAction, type Proposal } from "./propose";
 import { useEscapeDetail, useEscapeLog } from "./useEscapes";
 
-const mono = { fontFamily: "var(--font-mono)", fontSize: "11px", wordBreak: "break-all", lineHeight: 1.5 } as const;
+const mono = { fontFamily: "var(--font-mono)", fontSize: "11.5px", wordBreak: "break-all", lineHeight: 1.5 } as const;
 
 /** The trail of one escape, oldest first. An event's time is the time alone on the day the escape was found. */
 function Timeline({ detail: one }: { detail: EscapeDetail }) {

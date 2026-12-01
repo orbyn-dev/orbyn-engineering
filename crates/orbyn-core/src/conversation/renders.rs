@@ -65,6 +65,12 @@ pub fn is_render_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
+/// The route a render's page is served at. No query: a frame adds its own
+/// `?render=<frame token>` (`publish_render` answers the same route).
+fn page_url(thread_id: &str, render_id: &str) -> String {
+    format!("/api/threads/{thread_id}/renders/{render_id}")
+}
+
 /// The content type for an image extension, from the same list the raw-file route
 /// uses, narrowed to images. Anything else is not embeddable.
 fn image_type(extension: &str) -> Option<&'static str> {
@@ -398,7 +404,7 @@ pub fn publish_app_page(
     std::fs::write(dir.join(APP_FILE), app.to_string())?;
     std::fs::write(dir.join(PAGE_FILE), html.as_bytes())?;
     Ok(PublishedRender {
-        url: format!("/api/threads/{thread_id}/renders/{id}"),
+        url: page_url(thread_id, &id),
         id,
         frame_token,
         images: 0,
@@ -495,7 +501,7 @@ impl Core {
         std::fs::write(dir.join(PAGE_FILE), page.as_bytes())?;
         Ok(PublishedRender {
             id: id.clone(),
-            url: format!("/api/threads/{thread_id}/renders/{id}"),
+            url: page_url(thread_id, &id),
             frame_token,
             images,
             bytes: page.len(),
@@ -547,6 +553,15 @@ impl Core {
         })
     }
 
+    /// The route that serves a render's page, for `POST /api/assets/url`. It asks the
+    /// owner's own questions without reading the page: the thread exists, the id is one
+    /// this service could write, and that thread's folder holds the page. Another
+    /// thread's render id is not found, exactly as on the page route.
+    pub fn render_url(&self, thread_id: &str, render_id: &str) -> Result<String> {
+        self.render_path(thread_id, render_id, PAGE_FILE, "render")?;
+        Ok(page_url(thread_id, render_id))
+    }
+
     /// One image a render folder holds. New publishes inline their pictures and write
     /// none, so this only serves renders stored before that. Only the names this
     /// service wrote are served, so no path separator or stray file can be reached.
@@ -574,6 +589,17 @@ impl Core {
         file: &str,
         what: &str,
     ) -> Result<Vec<u8>> {
+        let path = self.render_path(thread_id, render_id, file, what)?;
+        std::fs::read(&path).map_err(|_| CoreError::NotFound(what.to_owned()))
+    }
+
+    fn render_path(
+        &self,
+        thread_id: &str,
+        render_id: &str,
+        file: &str,
+        what: &str,
+    ) -> Result<PathBuf> {
         let missing = || CoreError::NotFound(what.to_owned());
         // A thread must exist for its id to name anything, and an id this service
         // could not have written never reaches the filesystem.
@@ -589,7 +615,7 @@ impl Core {
         if !std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
             return Err(missing());
         }
-        std::fs::read(&path).map_err(|_| missing())
+        Ok(path)
     }
 }
 

@@ -1,7 +1,8 @@
 //! The Crew "needs you" inbox over HTTP (Crew Preview): one list of everything, across every crew, that waits for the person.
-//! An item names only ids, a kind, a time and at most one redacted line: it carries no task content, no answer key, no check,
-//! no path and no thread id. The read is built from what Crew already keeps (its records and the open holds), so it holds no
-//! state of its own; a dismissal is the person's local choice and changes nothing behind it. Times are RFC 3339.
+//! An item names only ids, a kind, a time and at most one redacted line: it carries no task content, no answer key, no check
+//! and no path; only a `task_needs_person` item carries its lead thread's id. The read is built from what Crew already keeps
+//! (its records and the open holds), so it holds no state of its own; a dismissal is the person's local choice and changes
+//! nothing behind it. Times are RFC 3339.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -83,6 +84,11 @@ pub struct NeedsYouItem {
     /// so no part of the text is shown.
     #[serde(default)]
     pub question_hidden: bool,
+    /// The lead thread that leads the item's task (crew_runs.lead_thread_id), set only for a `task_needs_person` item so a
+    /// window can open the thread the question was asked in; absent for every other kind and when the task has no lead thread.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub thread_id: Option<String>,
 }
 }
 

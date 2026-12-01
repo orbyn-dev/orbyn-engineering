@@ -422,12 +422,12 @@ mod tests {
     }
 
     struct Fixture {
-        _dir: TempDir,
         store: Arc<Store>,
         backend: Arc<RecordingBackend>,
         gateway: ComputerGateway,
         gate: Arc<ApprovalGate>,
         scope: RunScope,
+        _dir: TempDir,
     }
 
     fn fixture() -> Fixture {
@@ -482,11 +482,11 @@ mod tests {
             scope: RunScope {
                 run_id: run.id,
                 thread_id: thread.id,
+                project_id: thread.project_id,
                 engine: "fake".into(),
                 family: "fake".into(),
                 write_scope: None,
                 mode: orbyn_contracts::PermissionMode::Supervised,
-                plan: false,
             },
         }
     }

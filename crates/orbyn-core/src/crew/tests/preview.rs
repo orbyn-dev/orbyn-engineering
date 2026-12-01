@@ -79,6 +79,7 @@ fn seen(status: u16, errors: &[&str]) -> Result<PageReport, HostFailure> {
         png: None,
         console_errors: errors.iter().map(|line| (*line).to_owned()).collect(),
         metrics: None,
+        probe: None,
     })
 }
 
@@ -140,6 +141,27 @@ async fn a_host_that_cannot_answer_is_an_error_not_a_pass() {
     )
     .await;
     assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
+}
+
+#[tokio::test]
+async fn a_host_failure_reads_the_same_and_keeps_the_detail_in_the_log() {
+    let url = serve_once().await;
+    let ran = run(
+        "sleep 30",
+        &url,
+        Some(Err(HostFailure("the webview process exited".into()))),
+    )
+    .await;
+    assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
+    assert_eq!(
+        ran.reason.as_deref(),
+        Some("The browser could not load the page.")
+    );
+    assert!(
+        ran.log.contains("the webview process exited"),
+        "{}",
+        ran.log
+    );
 }
 
 #[tokio::test]
