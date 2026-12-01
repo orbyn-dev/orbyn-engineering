@@ -8,6 +8,7 @@ import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import { cellOf, decidedBy, plain } from "../flow/live/model";
 import { checkWord, findingStatusWord } from "../map/model";
+import { pageEvidence } from "./pageEvidence";
 
 /** What a check whose command or proves line the service withheld says until the task is final. */
 export const WITHHELD = "Withheld until the run finishes.";
@@ -103,6 +104,8 @@ export interface RunPageCheck {
   commit: string | null;
   /** The service withheld this check's key words until the task is final. */
   withheld: boolean;
+  /** What a page check observed, as plain lines; empty for every other check and for a run stored before the detail existed. */
+  evidence: string[];
 }
 
 export interface RunPagePull {
@@ -187,6 +190,7 @@ function checkOf(check: FlowRunCheck, finished: boolean): RunPageCheck {
     duration: durationText(check.duration_ms),
     commit: textOrNull(check.commit, CAP.commit),
     withheld: !finished,
+    evidence: finished ? pageEvidence(check.page, cleanText) : [],
   };
 }
 
@@ -275,7 +279,7 @@ export function runPageHtml(model: RunPageModel): string {
   const summary = model.checks ? `<span class="${model.checksFailed ? "bad" : "ok"}">${e(model.checks)}</span>` : "No check result yet.";
   const checkItem = (one: RunPageCheck): string => {
     const facts = [one.exitCode != null ? `exit ${one.exitCode}` : null, one.duration].filter((part): part is string => part != null).map(e).join(" · ");
-    return li(`<strong>${e(one.outcome)}</strong> <code>${e(one.command)}</code>${facts === "" ? "" : `<br><span class="mute">${facts}</span>`}<br><span class="mute">Proves: ${e(one.proves)}</span>${one.commit ? `<br><span class="mute">commit ${e(one.commit)}</span>` : ""}`);
+    return li(`<strong>${e(one.outcome)}</strong> <code>${e(one.command)}</code>${facts === "" ? "" : `<br><span class="mute">${facts}</span>`}<br><span class="mute">Proves: ${e(one.proves)}</span>${one.evidence.map((line) => `<br><span class="mute">${e(line)}</span>`).join("")}${one.commit ? `<br><span class="mute">commit ${e(one.commit)}</span>` : ""}`);
   };
   const checks = model.checkList
     ? `<h2>Checks</h2><p>${summary}</p>${model.checkList.length === 0 ? `<p class="mute">No checks were recorded for this run.</p>` : `<ul>${model.checkList.map(checkItem).join("")}</ul>`}${model.runTruncated ? `<p class="mute">A list of this run was cut at its cap.</p>` : ""}`

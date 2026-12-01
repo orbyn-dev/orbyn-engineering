@@ -136,6 +136,28 @@ describe("the Run page", () => {
     expect(screen.getByText("The login page loads with no console errors.")).toBeInTheDocument();
   });
 
+  it("draws a page check's evidence on its row, an error row as the service wrote it, and nothing for older evidence", async () => {
+    const error = "preview: The browser could not load the page.";
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage({
+      checks: [
+        { label: "preview: login page", outcome: "fail", duration_ms: 3000, proves: "The login page loads cleanly.", commit: "a41c9e2", kind: "preview", page: { kind: "preview", status: 200, console_errors: 1, first_errors: ["Uncaught TypeError: x is undefined"], truncated: false } },
+        { label: "accessibility_audit: login page", outcome: "fail", duration_ms: 2000, proves: "No serious violations.", commit: "a41c9e2", kind: "accessibility_audit", page: { kind: "accessibility", violations: 2, minor: 0, moderate: 0, serious: 2, critical: 0, rules: ["color-contrast"], truncated: false } },
+        { label: error, outcome: "error", duration_ms: 1000, proves: "The page loads.", commit: "a41c9e2", kind: "preview" },
+        { label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 4000, proves: "Style.", commit: "a41c9e2" },
+      ],
+      not_verified: [error],
+    })))));
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    expect(await screen.findByText("Console: Uncaught TypeError: x is undefined")).toBeInTheDocument();
+    expect(screen.getByText("The page answered 200.")).toBeInTheDocument();
+    expect(screen.getByText("Serious 2")).toBeInTheDocument();
+    expect(screen.getByText("Rules: color-contrast")).toBeInTheDocument();
+    // The error row says what the service wrote, in the row and under Not verified, with no evidence lines of its own.
+    expect(screen.getAllByText(error)).toHaveLength(2);
+    expect(screen.getAllByLabelText("What the page check saw")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /Open image/ })).toBeNull();
+  });
+
   it("says a value was hidden and the brief was cut beside the prompt", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage({ prompt: { text: "A short brief.", hidden: true, truncated: true } })))));
     render(<RunPage detail={taskDetail()} pull={null} />);
