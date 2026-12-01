@@ -21,6 +21,8 @@ export interface RecordedRequest {
   query: Record<string, string>;
   /** GraphQL operation name (or first field) for Linear; absent for Azure's REST calls. */
   operation?: string;
+  /** Linear only: the GraphQL variables exactly as the service sent them (never the token, which is a header). */
+  variables?: Record<string, unknown>;
   authorized: boolean;
 }
 
