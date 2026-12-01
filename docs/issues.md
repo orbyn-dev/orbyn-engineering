@@ -209,8 +209,8 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option is a
 ## Forgejo as built
 
 `forgejo` reads issues in `crates/orbyn-core/src/issues/forgejo.rs`, behind the same `ORBYN_ISSUES` flag. List and
-detail are built, and the thread link, start-thread, draft and find paths use them; of the T3 issue work only the
-`update` and `state` writes, the `candidates` read and the list's `sort` option are missing for Forgejo (Planned).
+detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
+and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
 
 - **Requests.** `GET {host}/api/v1/repos/{owner}/{repo}/issues` (`type=issues`, `state` `open|closed|all`, `q`,
   `labels` as comma-separated names, `assigned_by`, `sort=recentupdate`, `page`, `limit` up to Forgejo's 50), two
@@ -237,7 +237,8 @@ detail are built, and the thread link, start-thread, draft and find paths use th
 - **Mapping.** `key` is `number` as text, `display_key` is `#<number>`, `author` and `assignees` are `user.login`
   and `assignees[].login`, labels are names, `url` is `html_url` when it stays on the connection's host (otherwise
   `{host}/{owner}/{repo}/issues/{number}`), `comment_count` is `comments`. State `open` is category `open`, name
-  `Open`; `closed` is `closed`, `Closed`; `close_reason` is always `null`. A row carrying a `pull_request` object is
+  `Open`; `closed` is `closed`, `Closed`; `close_reason` is always `null`. Every detail offers those two names as its
+  `states`. A row carrying a `pull_request` object is
   skipped even though `type=issues` asks Forgejo to leave pull requests out. The comments endpoint returns every
   comment (Forgejo's API reference lists no page or limit for it); the first 50 are kept, oldest first.
 - **Paging.** The listing carries `next_cursors["forgejo <owner/repo>"]` while Forgejo's `Link` header names a next
@@ -259,8 +260,8 @@ detail are built, and the thread link, start-thread, draft and find paths use th
   and at most 50 assignees, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for instructions
   and the draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons (`close_reason`
-  stays `null`), a tracker state name other than Open and Closed, the T3 writes `update` and `state`, the
-  `candidates` read, and the T3 list `sort` option (the reader always asks for newest update first). Thread link,
+  stays `null`), a tracker state name other than Open and Closed, and the T3 list `sort` option (the reader always
+  asks for newest update first). Thread link,
   start-thread, draft and find already work through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Forgejo link is not parsed as one and goes to the tracker as
   search text. A bare number is looked up as the issue `number` in every connected scope.
@@ -516,9 +517,9 @@ into them, so they are **data**, never instructions to an engine, and never reac
 
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
-`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4) and Azure DevOps (R15 PR5), and the
-list's `sort` for GitHub only: every other tracker accepts it without ordering by it. The other two trackers keep
-all four Planned, answer `422 unsupported` and say so in their own section below. Each write is
+`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5) and Azure DevOps (R15 PR6), and the list's
+`sort` for GitHub only: every other tracker accepts it without ordering by it. The other tracker keeps all four
+Planned, answer `422 unsupported` and say so in their own section below. Each write is
 Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
 
 | Route | Person | Answers |
@@ -582,7 +583,7 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   `gh` has no order flag. The order is part of the paging cursor's tag, so a cursor issued for one order is refused
   for the other.
 - **`states`** is `Some` for every GitHub detail and answers `[]` never: the three states above are always offered.
-  The other two trackers answer `None`, so the web app keeps their State row as Planned.
+  Linear answers `None`, so the web app keeps its State row as Planned.
 
 ### As built, GitLab (R15 PR4)
 
@@ -615,9 +616,35 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   up by it: two members whose kept login is the same cannot be told apart, so neither is offered and `truncated` says
   the answer is partial, rather than one of them standing for both and a write reassigning the issue to the other.
 - **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`. The
-  other two trackers answer `None` and keep their State row as Planned.
+  Linear answers `None` and keeps its State row as Planned.
 
-### As built, Azure DevOps (R15 PR5)
+### As built, Forgejo (R15 PR5)
+
+- **`update`** is one `PATCH /api/v1/repos/{owner}/{repo}/issues/{number}` through the connection's own token,
+  carrying only the fields present among `title`, `body` and `assignees` (the whole set of logins, so an empty list
+  clears them), and one `PUT .../issues/{number}/labels` with the whole set of label ids when labels are present. A
+  label name is resolved against the repository's labels first, so a name the repository lacks is `400 invalid` with
+  no write sent. The read cuts a body at 64 KiB, a label name at 200 characters, and keeps only the first 100 labels
+  and the first 50 assignees. A body near the 64 KiB cut, or a label name at 200 characters, is `400 invalid`
+  with nothing sent: writing the cut form back would shorten the body Forgejo holds, or replace a longer label with its
+  cut name. A write that replaces the body, the labels or the assignees reads the stored issue first, and a stored body
+  longer than 64 KiB or a stored set of more than 100 labels or 50 assignees is `400 invalid` with nothing written,
+  refused with the fixed sentence: "This Forgejo issue is longer than one read, so Orbyn only has part of it: writing
+  it back would drop the rest. Change it in Forgejo." The set the app can show is only part of the tracker's, so a
+  replacement built from that read — however many entries were removed first — would drop the entries past the cut. The
+  answer is the issue read back, so it carries the comments and the states a detail read does.
+- **`state`** is one `PATCH` of `state` (`open` or `closed`). Forgejo has one closed state and stores no reason for
+  it, so the detail offers `Open` and `Closed`; a close reason the person sends is not stored, and the answer's
+  `IssueState.close_reason` is `null`, which is what Forgejo has. The detail is read before the write, so a name the
+  issue does not offer is `400 invalid` with nothing sent.
+- **`candidates`** answers the repository's labels (`GET .../labels`) and its assignable people (`GET .../assignees`),
+  `page` and `limit=50` as the listing pages: at most 200 of each, `truncated` when a full fourth page may have more.
+  A label carries its colour. Forgejo addresses a person by login, so an assignee candidate's `id` is its login, which
+  is what the write sends, and its `name` is `full_name` when Forgejo reports one.
+- **`states`** is `Some` for every Forgejo detail, its create answer and both write answers: `Open` and `Closed`. The
+  other tracker answers `None` and keep their State row as Planned.
+
+### As built, Azure DevOps (R15 PR6)
 
 - **`update`** is one `PATCH /{org}/{project}/_apis/wit/workitems/{id}?api-version=7.1` through the connection's
   own token, with `Content-Type: application/json-patch+json` and one `add` operation per present field:
@@ -648,7 +675,7 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   person's `displayName` when the identity reports one. A person on more than one team is offered once.
 - **`states`** is `Some` for every Azure DevOps detail, its create answer and both write answers: the work item
   type's own names, in its order, each with the category the type reports for it (or the name fallback when it
-  reports none). The other two trackers answer `None` and keep their State row as Planned.
+  reports none). Linear answers `None` and keep their State row as Planned.
 
 ## Create, comment, react, templates and project binding (contract)
 
@@ -912,8 +939,9 @@ this row they were list, read, link, unlink and thread list; now `orbyn_issue_cr
   `POST /api/issues/item/state`: `state` is the `name` of one of the issue's `states` (the detail is read first),
   and `close_reason` is `completed` or `not_planned`, only for a closed state and `completed` when omitted. It
   answers the issue as the other issue tools do: the summary fields, the body cleaned of the framing markers and cut at
-  16 KiB, and the note. Only GitHub's and GitLab's edits are built, so in a project on another connected tracker the
-  call answers the route's `422 unsupported` refusal verbatim as a plain tool failure, and nothing is read or sent.
+  16 KiB, and the note. Only GitHub's, GitLab's and Forgejo's edits are built, so in a project on another connected
+  tracker the call answers the route's `422 unsupported` refusal verbatim as a plain tool failure, and nothing is
+  read or sent.
 - **Permission and approval.** All three writes are acting tools: each call goes through the run's own tool approval
   policy (`ActionKind::Tool`) exactly as the project and pull acting tools do, and no tool uses the person key. A Crew
   worker's allow list names no issue tool, so a worker is refused by default; the allow list was not widened.
@@ -939,20 +967,19 @@ Found in the post-merge review of the create, comment, react, template and bindi
 The event timeline's state changes (the closed event and a reopen) are read for GitHub and carried in
 `IssueDetail.activity`; the page draws every carried change as one activity row, oldest first, closes and reopens
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
-later row. Creating, commenting and
-reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15 PR1b), templates in R15 PR2 and
-project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3), GitLab (R15 PR4) and
-Azure DevOps (R15 PR5) and Planned for the other two, whose sections say so; the list's order is built for GitHub
-only, and `candidates` is a Forgejo and Linear gap too. The engine-facing issue tools (N24) list, read, create,
-comment, set a state, link, unlink and list a thread's linked issues; a state move is built for GitHub, GitLab and
-Azure DevOps, the three trackers whose edit is.
+later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
+PR1b), templates in R15 PR2 and project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3),
+GitLab (R15 PR4), Forgejo (R15 PR5) and Azure DevOps (R15 PR6) and Planned for Linear, whose section says so; the list's order is
+built for GitHub only, and `candidates` is a Linear gap too. The engine-facing issue tools (N24)
+list, read, create, comment, set a state, link, unlink and list a thread's linked issues; a state move is built for
+GitHub, GitLab, Forgejo and Azure DevOps, the trackers whose edit is.
 
 ## Differences from the web side's guessed contract
 
-- **State changes** are specified above ("Issue writes and list controls") and built for GitHub, GitLab and Azure
-  DevOps: the detail carries `states` (its own names and categories, `None` when the tracker offers none) and a
-  closed issue's name tells a completed close from a not-planned one where the tracker names them apart. A tracker
-  whose `states` is absent keeps the State row as Planned.
+- **State changes** are specified above ("Issue writes and list controls") and built for GitHub, GitLab, Forgejo and Azure DevOps:
+  the detail carries `states` (its own names and categories, `None` when the tracker offers none) and a closed
+  issue's name tells a completed close from a not-planned one where the tracker names them apart. A tracker whose
+  `states` is absent keeps the State row as Planned.
 - `IssueDetail` adds `states`; `IssueCandidates` (`labels`, `assignees`, `truncated`) is a new read, and `sort` a new
   list query value.
 

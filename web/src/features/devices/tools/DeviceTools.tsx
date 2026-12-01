@@ -1,12 +1,22 @@
 import { Bell, Eye, Info, MapPin, Shield, Sun, Type, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ApiFailure } from "../../../api/client";
+import { canSendPersonKey } from "../../../api/personKey";
 import { useAsync } from "../../../lib/useAsync";
 import { IconButton, Pill } from "../../../ui/controls";
 import { useEscapeClose } from "../../../ui/useEscapeClose";
 import type { Device } from "../contract";
 import { plain } from "../model";
-import { devicesPlannedApi, usePlannedApiVersion, type DeviceToolChange, type PushOutcome } from "../planned";
+import { devicesPlannedApi, usePlannedApiVersion } from "../planned";
+import {
+  deviceToolsApi,
+  toolsRouteMissing,
+  useDeviceToolsApiVersion,
+  type DeviceToolChange,
+  type DeviceToolsState,
+  type PushOutcome,
+} from "../toolsApi";
 import { DeviceToolsPlatforms } from "./DeviceToolsPlatforms";
 import { AccessibilityPane, AppearancePane, LocationPane, PermissionsPane, PushPaneFor, TextPane } from "./ToolsContent";
 import "./tools.css";
@@ -24,25 +34,51 @@ const TABS: readonly { id: ToolTab; label: string; icon: ReactNode }[] = [
 
 const labelOf = (tab: ToolTab): string => TABS.find((one) => one.id === tab)?.label ?? "Device tools";
 
+/** The read's two answers: the real state, or an older service whose read is `404` and whose Planned note is the answer. */
+type ToolsRead = { state: DeviceToolsState; planned: false } | { state: null; planned: true };
+
+async function readTools(id: string, signal: AbortSignal): Promise<ToolsRead> {
+  try {
+    return { state: await deviceToolsApi().read(id, signal), planned: false };
+  } catch (error) {
+    if (!toolsRouteMissing(error)) throw error;
+    // Older service: the Planned client is the only fallback. Production answers null, so this draws the unavailable
+    // note (frame device-tools-unavailable) with no control. Its own failure cannot turn the note into an error.
+    try { await devicesPlannedApi().deviceTools(id, signal); } catch { /* the note is the answer */ }
+    return { state: null, planned: true };
+  }
+}
+
+const writeMessage = (error: unknown): string => {
+  if (error instanceof ApiFailure) return plain(error.message, 200);
+  if (error instanceof Error) return plain(error.message, 200);
+  return "Couldn’t change that setting.";
+};
+
 /**
- * The Device tools pill (H26). It is a Planned pill like Live screen and Record, and it opens the drawer over the
- * device panel. The drawer reads the Planned client; in production that answers `null`, so it draws the Planned note
- * and no control. Nothing here touches Orbyn's own appearance.
+ * The Device tools pill (H26). It reads the real `GET /api/devices/{id}/tools` when the drawer opens: once that answers,
+ * the pill stops saying Planned. A `404` from the read keeps the Planned label and draws the unavailable note; any other
+ * read failure says so and offers Try again. Nothing here touches Orbyn's own appearance.
  */
 export function DeviceToolsButton({ device, live }: { device: Device; live: boolean }) {
   const [open, setOpen] = useState(false);
+  const [planned, setPlanned] = useState(true);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => setOpen(false);
   useEscapeClose(open, close, () => trigger.current);
 
+  useEffect(() => { setPlanned(true); }, [device.id]);
   useEffect(() => {
     if (!open) { setHost(null); return; }
     const panel = trigger.current?.closest(".dev");
     setHost(panel instanceof HTMLElement ? panel : document.body);
   }, [open]);
 
-  const drawer = open && host ? <DeviceToolsDrawer device={device} live={live} onClose={close} floating={host === document.body} /> : null;
+  const report = useCallback((next: boolean) => setPlanned(next), []);
+  const drawer = open && host
+    ? <DeviceToolsDrawer device={device} live={live} onClose={close} floating={host === document.body} onAvailability={report} />
+    : null;
 
   return (
     <>
@@ -54,7 +90,7 @@ export function DeviceToolsButton({ device, live }: { device: Device; live: bool
         aria-label="Device tools"
         onClick={() => setOpen((held) => !held)}
       >
-        Device tools · Planned
+        {planned ? "Device tools · Planned" : "Device tools"}
       </button>
       {drawer && host ? createPortal(drawer, host) : null}
     </>
@@ -62,75 +98,70 @@ export function DeviceToolsButton({ device, live }: { device: Device; live: bool
 }
 
 /**
- * The drawer: the six tabs of the design plus the platform table. Every control is marked Not verified until
- * Engineering checks it against simctl and adb; a control a platform cannot do says so. With no Planned client the
- * body is one Planned note. The drawer never sends anything in production.
+ * The drawer: the six tabs of the design plus the platform table. It reads the device's real tools state on open and
+ * sends one typed change per control press behind one busy guard. Every control is marked Not verified until
+ * Engineering checks it against simctl and adb; a control the service did not list is hidden. With a `404` read the body
+ * is the one Planned unavailable note and no control. Writes are Person-only: without the desktop key every write
+ * control is absent, while the read still draws its values.
  */
-export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, floating = false, live = false }: {
+export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, floating = false, onAvailability }: {
   device: Device;
   initialTab?: ToolTab;
   onClose(): void;
   /** The preview and a standalone DeviceView have no `.dev` panel to sit in; the drawer then floats. */
   floating?: boolean;
-  /** The device's live stream is running. Without it, the accessibility outlines stay disabled. */
+  /** The live screen's presence; kept for the frames that pass it, no longer a write gate. */
   live?: boolean;
+  /** Told whether the pill still says Planned: a 404 read, or a read that has not answered yet. */
+  onAvailability?(planned: boolean): void;
 }) {
-  const seen = usePlannedApiVersion();
+  const toolsSeen = useDeviceToolsApiVersion();
+  const plannedSeen = usePlannedApiVersion();
   const [tab, setTab] = useState<ToolTab>(initialTab);
   const [view, setView] = useState<"tools" | "platforms">("tools");
   const [busy, setBusy] = useState(false);
   const [writeError, setWriteError] = useState("");
   const writing = useRef(false);
-  const wasLive = useRef(live);
-  const read = useAsync(`device-tools:${seen}:${device.id}`, (signal) => devicesPlannedApi().deviceTools(device.id, signal));
-  const state = read.status === "ready" ? read.data : null;
-  const planned = read.status === "ready" && state === null;
+  const read = useAsync(`device-tools:${toolsSeen}:${plannedSeen}:${device.id}`, (signal) => readTools(device.id, signal));
+  const data = read.status === "ready" ? read.data : null;
+  const state = data?.state ?? null;
+  const unavailable = data?.planned === true;
   const reading = read.status === "loading";
+  const canWrite = canSendPersonKey();
   const setData = read.setData;
 
   useEffect(() => { setTab(initialTab); }, [initialTab, device.id]);
+  useEffect(() => { setWriteError(""); }, [tab, device.id]);
+  useEffect(() => { onAvailability?.(reading || unavailable); }, [onAvailability, reading, unavailable]);
 
   const apply = useCallback(async (change: DeviceToolChange) => {
-    if (writing.current || !state) return;
+    if (writing.current || !state || !canWrite) return;
     writing.current = true;
     setBusy(true);
     setWriteError("");
     try {
-      const next = await devicesPlannedApi().setDeviceTool(device.id, change);
-      if (next === null) setWriteError("Changing the device’s tools is Planned. The service has no such route yet.");
-      else setData(next);
+      const next = await deviceToolsApi().change(device.id, change);
+      // The answer is the state read back after the write, so the drawer draws what the device actually did.
+      if (next) setData({ state: next, planned: false });
     } catch (error) {
-      setWriteError(error instanceof Error ? plain(error.message, 200) : "Couldn’t change that setting.");
+      setWriteError(writeMessage(error));
     } finally {
       writing.current = false;
       setBusy(false);
     }
-  }, [device.id, setData, state]);
+  }, [canWrite, device.id, setData, state]);
 
-  // Outlines belong to the live screen: when the stream goes away, the reader's switch goes off once.
-  useEffect(() => {
-    if (live) { wasLive.current = true; return; }
-    if (!wasLive.current || !state) return;
-    wasLive.current = false;
-    if (state.accessibility.showElements) void apply({ type: "show_elements", on: false });
-  }, [live, state, apply]);
-
-  const sendPush = async (payload: string): Promise<PushOutcome | null> => {
-    try {
-      return await devicesPlannedApi().sendDevicePush(device.id, payload);
-    } catch (error) {
-      if (error instanceof Error) return { ok: false, error: plain(error.message, 200) };
-      throw error;
-    }
-  };
+  const sendPush = useCallback(async (app: string, payload: string): Promise<PushOutcome> => {
+    return deviceToolsApi().push(device.id, { app, payload });
+  }, [device.id]);
 
   const panes = state ? (
-    tab === "appearance" ? <AppearancePane state={state} busy={busy} onChange={(change) => void apply(change)} onSendPush={sendPush} />
-    : tab === "text" ? <TextPane state={state} busy={busy} onChange={(change) => void apply(change)} onSendPush={sendPush} />
-    : tab === "accessibility" ? <AccessibilityPane state={state} busy={busy} live={live} onChange={(change) => void apply(change)} onSendPush={sendPush} />
-    : tab === "location" ? <LocationPane state={state} busy={busy} onChange={(change) => void apply(change)} onSendPush={sendPush} />
-    : tab === "permissions" ? <PermissionsPane state={state} busy={busy} onChange={(change) => void apply(change)} onSendPush={sendPush} />
-    : <PushPaneFor platform={device.platform} state={state} busy={busy} onChange={(change) => void apply(change)} onSendPush={sendPush} />
+    tab === "appearance" ? <AppearancePane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
+    : tab === "text" ? <TextPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
+    : tab === "accessibility" ? <AccessibilityPane />
+    : tab === "location" ? <LocationPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
+    : tab === "permissions" ? <PermissionsPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
+    : <PushPaneFor platform={device.platform} state={state} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} onSendPush={sendPush} />
   ) : null;
 
   return (
@@ -167,7 +198,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
             <span>Could not read the device’s tools. {plain(read.error.message, 200)}</span>
             <button type="button" className="dt-link" onClick={read.reload}>Try again</button>
           </div>
-        ) : planned ? (
+        ) : unavailable ? (
           <div className="dt-planned" role="status">
             <Pill>Planned</Pill>
             <p>Device tools are Planned. The service has no tools route yet, so Orbyn cannot change this device’s appearance, text, accessibility, location, permissions or push. The Not verified labels stay until that contract exists.</p>
@@ -185,4 +216,3 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
 
 /** Re-exported so the preview can draw the table without the drawer chrome. */
 export { DeviceToolsPlatforms };
-

@@ -1,55 +1,58 @@
 import { Smartphone } from "lucide-react";
-import { useState } from "react";
-import { useAsync } from "../../../lib/useAsync";
+import { useRef, useState } from "react";
+import { canSendPersonKey } from "../../../api/personKey";
 import { Pill } from "../../../ui/controls";
 import { plain } from "../model";
-import {
-  devicesPlannedApi,
-  usePlannedApiVersion,
-  type AgentAccessState,
-  type AgentDeviceGrant,
-  type AgentDeviceRequest,
-  type AgentRequestDecision,
-} from "../planned";
+import { agentApi, type AgentDeviceDecision, type AgentDeviceGrant, type AgentDeviceRequest } from "../agentApi";
+import { useAgentAccess } from "./useAgentAccess";
 import "./agent.css";
 
 const OFF = "Off. Agents cannot use devices.";
 const ON = "On. An agent can use a device when a run asks.";
 const PLANNED = "Agent access is not available on this service yet; it always stays off.";
 
+/** The service's own sentence, never replaced by generic copy; an empty or non-Error failure gets the caller's fallback. */
+const serviceMessage = (error: unknown, fallback: string): string => {
+  const said = error instanceof Error ? plain(error.message, 200) : "";
+  return said || fallback;
+};
+
 /**
- * The person's own switch (H27). Off is the default and the only resting state without a service: reading the Planned
- * client never turns it on, and only this switch's click asks the service to. A refusal is shown as the service's
- * plain sentence and the switch resolves back off.
+ * The person's own switch (H27). It reads the real `GET /api/devices/agent-access` when it opens and on focus or a visible
+ * tab. Off is the default; reading the state never turns it on, and only this switch's click asks the service to. The switch
+ * shows the service's `enabled`, so it stays off until the service says the pinned install exists. A 404 read is an older
+ * service and draws the Planned note. A refusal, or an off state that carries a reason, is shown as the service's sentence.
  */
 export function AgentAccessSetting() {
-  const seen = usePlannedApiVersion();
-  const read = useAsync(`agent-access:${seen}`, (signal) => devicesPlannedApi().agentAccess(signal));
+  const read = useAgentAccess();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const [refused, setRefused] = useState("");
-  const state: AgentAccessState | null = read.status === "ready" ? read.data : null;
-  const planned = read.status === "ready" && state === null;
+  // One click, one write: the state disables the button, and this ref also stops a second click in the same tick.
+  const writing = useRef(false);
+  const data = read.status === "ready" ? read.data : null;
+  const state = data?.state ?? null;
+  const planned = data?.planned === true;
   const enabled = state?.enabled === true;
-  const status = planned || refused ? PLANNED : enabled ? ON : OFF;
+  const canWrite = canSendPersonKey();
+  const status = planned ? PLANNED : enabled ? ON : OFF;
+  const reason = state && !state.enabled ? state.reason ?? "" : "";
+  const notice = failure
+    || (read.status === "error" ? plain(read.error.message, 200) : "")
+    || reason;
 
   const toggle = async () => {
-    if (busy || planned || read.status !== "ready") return;
-    const next = !enabled;
+    if (writing.current || busy || planned || read.status !== "ready" || !canWrite) return;
+    writing.current = true;
     setBusy(true);
     setFailure("");
-    setRefused("");
     try {
-      const answer = await devicesPlannedApi().setAgentAccess(next);
-      if (answer === null) {
-        setRefused(PLANNED);
-        return;
-      }
-      read.setData(answer);
-      if (next && !answer.enabled) setRefused(answer.reason ?? "Agent access always stays off on this service.");
+      const answer = await agentApi().setAccess(!enabled);
+      // The answer is the state read back, so the switch draws what the service says, not the value that was asked for.
+      read.setData({ state: answer, planned: false });
     } catch (error) {
-      setFailure(error instanceof Error ? plain(error.message, 200) : "Couldn’t change agent access.");
+      setFailure(serviceMessage(error, "Couldn’t change agent access."));
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   };
@@ -61,36 +64,40 @@ export function AgentAccessSetting() {
           <b>Let agents use devices</b>
           <p className="ag-note">Agents can open a device, tap, type and take screenshots. They cannot install apps or change device settings without asking.</p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Let agents use devices"
-          className="dev-switch"
-          disabled={busy || planned || read.status !== "ready"}
-          onClick={() => void toggle()}
-        >
-          <span className="dev-switch-knob" aria-hidden />
-        </button>
+        {canWrite ? (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label="Let agents use devices"
+            className="dev-switch"
+            disabled={busy || planned || read.status !== "ready"}
+            onClick={() => void toggle()}
+          >
+            <span className="dev-switch-knob" aria-hidden />
+          </button>
+        ) : null}
       </div>
       <p className="ag-status" role="status">
-        {planned || refused ? <><Pill>Planned</Pill> <span>{refused || PLANNED}</span></> : <span>{status}</span>}
+        {planned ? <><Pill>Planned</Pill> <span>{PLANNED}</span></> : <span>{status}</span>}
       </p>
-      {failure ? <p className="ag-error" role="alert">{failure}</p> : null}
+      {notice ? <p className="ag-error" role="alert">{notice}</p> : null}
     </section>
   );
 }
 
 /**
  * One agent's request to use one device. It waits for an answer and never grants anything by being drawn: Deny,
- * Allow once and Allow for this thread are the only paths. The Planned state disables all three.
+ * Allow once and Allow for this thread are the only paths, and a page that cannot send the person key draws none of
+ * them. The Planned state keeps the three paths but disables them.
  */
 export function AgentPermissionCard({ request, onAnswer, planned = false, busy = false }: {
   request: AgentDeviceRequest;
-  onAnswer(decision: AgentRequestDecision): void;
+  onAnswer(decision: AgentDeviceDecision): void;
   planned?: boolean;
   busy?: boolean;
 }) {
+  const canWrite = canSendPersonKey();
   return (
     <div className="ag-ask" role="group" aria-label="Device permission request">
       <span className="ag-lab"><span className="ag-dot" aria-hidden />Needs you</span>
@@ -100,9 +107,13 @@ export function AgentPermissionCard({ request, onAnswer, planned = false, busy =
       <p className="ag-why">It can open the device, tap, type and take screenshots. It cannot install apps without asking again.</p>
       <div className="ag-actions">
         {planned ? <Pill>Planned</Pill> : null}
-        <button type="button" className="ag-ghost" disabled={planned || busy} onClick={() => onAnswer("deny")}>Deny</button>
-        <button type="button" className="ag-ghost" disabled={planned || busy} onClick={() => onAnswer("once")}>Allow once</button>
-        <button type="button" className="ag-primary" disabled={planned || busy} onClick={() => onAnswer("thread")}>Allow for this thread</button>
+        {canWrite ? (
+          <>
+            <button type="button" className="ag-ghost" disabled={planned || busy} onClick={() => onAnswer("deny")}>Deny</button>
+            <button type="button" className="ag-ghost" disabled={planned || busy} onClick={() => onAnswer("once")}>Allow once</button>
+            <button type="button" className="ag-primary" disabled={planned || busy} onClick={() => onAnswer("thread")}>Allow for this thread</button>
+          </>
+        ) : null}
       </div>
     </div>
   );
