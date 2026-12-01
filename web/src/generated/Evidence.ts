@@ -7,6 +7,7 @@ import type { CrewId } from "./CrewId";
 import type { CrewShortText } from "./CrewShortText";
 import type { CrewTimestamp } from "./CrewTimestamp";
 import type { EvidenceArtifact } from "./EvidenceArtifact";
+import type { PageDetail } from "./PageDetail";
 
 /**
  * What ran, on which commit, and what it proves and does not prove.
@@ -27,4 +28,9 @@ command: CrewShortText, outcome: CheckOutcome, exit_code?: number, duration_ms: 
 /**
  * Redacted by the core before it is stored; at most 4000 characters.
  */
-excerpt: string, artifacts: Array<EvidenceArtifact>, proves: CrewShortText, does_not_prove: CrewShortText, };
+excerpt: string, artifacts: Array<EvidenceArtifact>, proves: CrewShortText, does_not_prove: CrewShortText, 
+/**
+ * What a page check observed, capped. Absent for every other check, and for a row stored before it existed, so those
+ * rows keep their bytes and their id.
+ */
+page?: PageDetail, };

@@ -146,7 +146,7 @@ pub(super) fn result_that_ran(w: &World, task: &str, check: &str) -> CrewResult 
         .unwrap_or_else(|| panic!("the result that ran the {check} check"))
 }
 
-fn failing_key() -> Value {
+pub(super) fn failing_key() -> Value {
     json!({
         "checks": [{ "id": "chk-fail", "kind": "command",
             "params": { "run": "git grep --no-index -q NEVERHERE -- src/lib.txt" },

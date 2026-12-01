@@ -105,18 +105,33 @@ async fn measure(
     };
     log.push(' ');
     log.push_str(LOOPBACK);
+    // The limit is the one the value was judged against: for a timing metric it includes the noise margin.
+    let detail = orbyn_contracts::PageDetail::Performance {
+        metric: metric.to_owned(),
+        measured: value,
+        limit,
+        unit: unit(metric).to_owned(),
+        truncated: false,
+    };
     if value <= limit {
-        return Ok(ran(
-            CheckOutcome::Pass,
-            description.to_owned(),
-            log,
-            started,
-        ));
+        let mut done = ran(CheckOutcome::Pass, description.to_owned(), log, started);
+        done.page = Some(detail);
+        return Ok(done);
     }
     let mut done = ran(CheckOutcome::Fail, description.to_owned(), log, started);
+    done.page = Some(detail);
     done.names.push(format!("metric: {metric}"));
     done.reason = Some(format!("{metric} was {value}, over the limit of {limit}."));
     Ok(done)
+}
+
+/// The unit of one of the four fixed metrics.
+fn unit(metric: &str) -> &'static str {
+    match metric {
+        "dom_nodes" => "nodes",
+        "lcp_ms" => "ms",
+        _ => "bytes",
+    }
 }
 
 fn pick(metrics: &PageMetrics, metric: &str) -> Option<u64> {

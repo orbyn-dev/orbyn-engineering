@@ -232,15 +232,24 @@ async fn observe(
             _ => return Err("The browser returned no usable image.".into()),
         }
     }
+    let detail = orbyn_contracts::PageDetail::Preview {
+        status: Some(report.status),
+        console_errors: u32::try_from(report.console_errors.len()).unwrap_or(u32::MAX),
+        first_errors: report
+            .console_errors
+            .iter()
+            .take(orbyn_contracts::PAGE_ERRORS_MAX)
+            .map(|line| line.trim().to_owned())
+            .collect(),
+        truncated: false,
+    };
     if problems.is_empty() {
-        return Ok(ran(
-            CheckOutcome::Pass,
-            description.to_owned(),
-            log,
-            started,
-        ));
+        let mut done = ran(CheckOutcome::Pass, description.to_owned(), log, started);
+        done.page = Some(detail);
+        return Ok(done);
     }
     let mut done = ran(CheckOutcome::Fail, description.to_owned(), log, started);
+    done.page = Some(detail);
     done.names = report
         .console_errors
         .iter()

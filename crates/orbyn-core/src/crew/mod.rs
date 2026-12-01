@@ -39,6 +39,7 @@ pub mod lessons_view;
 pub(crate) mod lifecycle;
 mod needs_you;
 pub mod oracle;
+mod page_detail;
 mod persist;
 mod person_check;
 mod person_start;

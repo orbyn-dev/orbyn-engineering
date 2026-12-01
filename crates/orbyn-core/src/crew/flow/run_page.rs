@@ -185,6 +185,12 @@ impl Core {
                 commit: evidence.commit.as_str().to_owned(),
                 kind: kind.map(str::to_owned),
                 limit,
+                // Stored text, scrubbed when written; shown only when the label and proves are.
+                page: if show_text {
+                    evidence.page.clone()
+                } else {
+                    None
+                },
             });
         }
         let mut not_verified = Vec::new();

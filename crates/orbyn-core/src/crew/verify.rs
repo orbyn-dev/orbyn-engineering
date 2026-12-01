@@ -165,6 +165,7 @@ fn refused_check(check: &orbyn_contracts::CrewCheck, rule: &str) -> Ran {
         duration_ms: 0,
         reason: Some(why),
         names: Vec::new(),
+        page: None,
     }
 }
 
@@ -194,6 +195,7 @@ fn manual_check(
         duration_ms: 0,
         reason: None,
         names: Vec::new(),
+        page: None,
     };
     match decided {
         ManualCheckState::Passed => Ok(ran(
@@ -549,6 +551,7 @@ impl Core {
                         short(own)?
                     }
                 },
+                page: ran.page.clone().map(super::page_detail::capped),
             };
             evidence.validate()?;
             evidence.id = CrewObject::Evidence(evidence.clone()).computed_id()?;
