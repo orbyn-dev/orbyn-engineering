@@ -213,6 +213,9 @@ pub struct Core {
     /// instance is a new driver on every lookup.
     pub(crate) tool_probes:
         Mutex<std::collections::HashMap<String, Arc<crate::agents::tools_report::ToolsProbe>>>,
+    /// Fences a cleanup pass (write) from thread creation that makes a worktree (read).
+    /// Lock order: creation takes the read side and never awaits the write side; a pass
+    /// takes the write side for its whole pass and never creates a thread.
     pub(crate) cleanup_policy_gate: tokio::sync::RwLock<()>,
     /// One workspace restore at a time: a second one could snapshot the folders the first has already moved and not
     /// the rest, recording half a restore as the point to come back to.
@@ -572,6 +575,10 @@ impl Core {
         {
             return Err(CoreError::NotFound("skill profile".into()));
         }
+        // Taken at the last moment before `git worktree add`: naming can wait on an
+        // engine, and a cleanup pass need not wait for that. It is held through thread
+        // registration so a pass either misses the new worktree or sees its thread.
+        let mut admission: Option<tokio::sync::RwLockReadGuard<'_, ()>> = None;
         let worktree = match &request.worktree {
             Some(purpose) => {
                 if !project.trusted {
@@ -596,6 +603,9 @@ impl Core {
                         .custom_branch_name(&project.id, purpose, &request, driver.as_ref())
                         .await?;
                 }
+                // Lock order: this read side never awaits the write side, and a cleanup
+                // pass never creates a thread, so neither can wait on the other.
+                admission = Some(self.cleanup_policy_gate.read().await);
                 Some(git::create_worktree(Path::new(&project.path), purpose, &options).await?)
             }
             None => None,
@@ -669,6 +679,8 @@ impl Core {
             },
             setup.as_ref(),
         )?;
+        // The worktree now belongs to a stored thread, which a pass can see and keep.
+        drop(admission);
         let mode = self.preference("default_permission_mode", Some(&project_id))?;
         let mode: PermissionMode = serde_json::from_value(mode)?;
         let patch = UpdateThread {
@@ -1378,6 +1390,63 @@ mod preference_consumer_tests {
         let error = core.create_thread(request).await.unwrap_err();
         assert_eq!(error.code(), "invalid_input");
         assert!(error.to_string().contains("branch name"), "{error}");
+        core.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_worktree_thread_waits_for_a_cleanup_pass_and_the_next_pass_keeps_it() {
+        let dir = TempDir::new();
+        let (core, project) = naming_core(&dir).await;
+        let request: orbyn_contracts::CreateThread = serde_json::from_value(json!({
+            "project_id": project,
+            "engine": "codex",
+            "worktree": "admitted",
+        }))
+        .unwrap();
+
+        let held = core.cleanup_policy_gate.write().await;
+        let waited = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            core.create_thread(request.clone()),
+        )
+        .await;
+        assert!(
+            waited.is_err(),
+            "thread creation must wait while a cleanup pass holds the gate"
+        );
+        drop(held);
+
+        let thread = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            core.create_thread(request),
+        )
+        .await
+        .expect("creation finishes once the pass releases the gate")
+        .unwrap();
+        let worktree = thread.worktree.expect("the thread made a worktree");
+        assert!(Path::new(&worktree.path).exists());
+
+        core.set_preferences(
+            None,
+            &[(
+                "storage_cleanup".into(),
+                json!({"worktree_settled_after_days": 0}),
+            )]
+            .into(),
+        )
+        .unwrap();
+        let report = core.storage_cleanup(false).await.unwrap();
+        assert!(
+            Path::new(&worktree.path).exists(),
+            "a pass keeps an unsettled thread's worktree"
+        );
+        assert!(
+            !report
+                .entries
+                .iter()
+                .any(|entry| entry.path == worktree.path),
+            "the pass sees the new thread, not an orphan"
+        );
         core.shutdown().await;
     }
 }
