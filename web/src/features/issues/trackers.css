@@ -35,3 +35,5 @@
 .trk-repo-list label:hover { background: var(--color-rowHover); }
 .trk-repo-fail { display: flex; align-items: center; gap: 8px; }
 .trk-repo-foot { display: flex; justify-content: flex-end; gap: 6px; }
+.trk-repo-value { overflow-wrap: anywhere; }
+.trk-table .trk-row.trk-repo { padding-top: 0; }
