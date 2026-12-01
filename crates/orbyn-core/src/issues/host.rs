@@ -61,7 +61,7 @@ pub fn validate_host(input: &str) -> Result<String> {
 }
 
 /// The one loopback `http` origin a debug build may send a tracker's requests to, so a real-service run can
-/// stand in for Linear, Azure DevOps or Forgejo: `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO>`. A release
+/// stand in for Linear, Azure DevOps, Forgejo or GitLab: `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO|GITLAB>`. A release
 /// build never reads the variable: this function is compiled to `None` there.
 #[cfg(debug_assertions)]
 pub(crate) fn tracker_origin_override(kind: &str) -> Option<String> {

@@ -26,10 +26,10 @@ the last section. The Rust types live in `orbyn-contracts` and generate the web 
   never returned by any route. No OAuth.
 - The host is not secret. It is stored with the connection and must be `https://` (no `http`, no user info, no
   query or fragment). Redirects are followed only within the same host.
-- A debug build started with `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO>=http://127.0.0.1:<port>` (or
+- A debug build started with `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO|GITLAB>=http://127.0.0.1:<port>` (or
   `localhost` or `[::1]`, a port, no path, user info or query) sends that tracker's requests to the loopback origin
   over plain http, so a real run can use a stand-in server. Any other value is ignored. The code is compiled out of
-  release builds, which keep `https://` only. GitLab and GitHub are not covered.
+  release builds, which keep `https://` only. GitHub is not covered.
 - A debug build started with `ORBYN_E2E_MEMORY_CREDENTIALS=1` keeps tracker tokens in memory only (no keychain),
   for real-service runs; the switch is compiled out of release builds and is never used for provider or account
   credentials.
