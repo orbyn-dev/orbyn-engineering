@@ -14,6 +14,12 @@ test("at 640 px the keybindings table scrolls inside its own box and the row men
   const page_ = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(page_).toBe(true);
 
+  // The table's own box is what scrolls: it overflows sideways, and scrolling it moves its position.
+  const box_ = page.locator(".kb-scroll");
+  expect(await box_.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(true);
+  expect(await box_.evaluate((element) => { element.scrollLeft = 0; element.scrollLeft = 40; return element.scrollLeft; })).toBeGreaterThan(0);
+  await box_.evaluate((element) => { element.scrollLeft = 0; });
+
   const more = table.getByRole("button", { name: /^More for / }).first();
   await more.scrollIntoViewIfNeeded();
   await more.click();
