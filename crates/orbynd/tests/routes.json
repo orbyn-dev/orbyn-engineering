@@ -149,6 +149,7 @@
     ["GET","/api/library/workflows","local"],
     ["GET","/api/library/workflows/{id}","local"],
     ["GET","/api/limits","local"],
+    ["GET","/api/links/ack/{nonce}","local"],
     ["GET","/api/media/image","local"],
     ["GET","/api/network","local"],
     ["GET","/api/policy/rules","local"],

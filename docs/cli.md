@@ -53,6 +53,8 @@ New folder registrations start untrusted. Opening one does not authorize a run.
 `ORBYN_OPENER=-` prints the target that would open; another value names the opener
 program. Printed opener targets can contain the local session token: keep them
 private. A detached service writes `service.log` in its data folder.
+`orbyn app` reports whether the desktop app took the link, waiting up to 5 s by
+default (`ORBYN_APP_ACK_WAIT_MS`, in milliseconds; `0` skips the wait and the report).
 
 `orbynd serve --help` is the service-options reference. Common options include
 `--port`, `--data-dir`, `--ui-dir`, `--library-bundle`, `--update-manifest` and
