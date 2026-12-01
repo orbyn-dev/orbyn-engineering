@@ -1,10 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { createDevicesMock, createDevicesPlannedMock, deviceFixtures, stateFixture } from "../../../mock/devices";
+import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, deviceFixtures, stateFixture } from "../../../mock/devices";
 import { useUi } from "../../product/state/ui";
 import { DevicesFloat } from "./FloatingDevice";
 import { DevicesPanel } from "./DevicesPanel";
+import { setAgentApi } from "./agentApi";
 import { setDevicesApi } from "./api";
 import { setDevicesPlannedApi } from "./planned";
 
@@ -253,6 +254,22 @@ it("opens the tab menu for the dev-only device-float-docked-hint frame", async (
   expect(within(menu).getByRole("menuitem", { name: "Float over chat" })).toBeVisible();
   expect(within(menu).getByRole("menuitem", { name: "Rename" })).toBeVisible();
   expect(within(menu).getByRole("menuitem", { name: "Shut down" })).toBeVisible();
+});
+
+it("opens the setup hub on Agent access from the device tab menu", async () => {
+  const device = stateFixture("booted");
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  setAgentApi(createAgentDeviceApiMock());
+  prefs([device.id]);
+  const user = userEvent.setup();
+  render(<DevicesPanel initialTabMenu />);
+  const menu = await screen.findByRole("menu", { name: "Device tab menu" });
+  const entry = within(menu).getByRole("menuitem", { name: "Agent access…" });
+  expect(entry).toBeEnabled();
+  await user.click(entry);
+  expect(await screen.findByRole("switch", { name: "Let agents use devices" })).toBeVisible();
+  setAgentApi(null);
 });
 
 it("floats the active device over the chat and docks it back in the panel", async () => {
