@@ -134,6 +134,8 @@ async fn links(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
 #[derive(Deserialize)]
 struct FindQuery {
     q: String,
+    /// `1` or `true`: answer `IssueFind` (the issues and the trackers that did not answer) instead of the plain list.
+    detail: Option<String>,
 }
 
 async fn find(
@@ -141,7 +143,10 @@ async fn find(
     Query(q): Query<FindQuery>,
 ) -> ApiResult<impl IntoResponse> {
     on(&state)?;
-    Ok(Json(state.core.find_issues(&q.q).await?))
+    if matches!(q.detail.as_deref(), Some("1" | "true")) {
+        return Ok(Json(state.core.find_issues_detailed(&q.q).await?).into_response());
+    }
+    Ok(Json(state.core.find_issues(&q.q).await?).into_response())
 }
 
 async fn draft(
