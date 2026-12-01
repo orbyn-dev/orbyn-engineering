@@ -25,6 +25,7 @@ with the same fields only when a single marked-terminal write path already exist
 | `output_bytes` | integer | Bytes of output kept for the block (after redaction and the caps below). |
 | `truncated` | boolean | True when bytes were dropped from the top of this block's output because of a cap. |
 | `dropped_lines` | integer | Lines dropped from the top; 0 unless `truncated`. |
+| `hidden_count` | integer, optional | How many values the secret rules hid in the command, the working directory and the output kept so far (each shows as a run of dots). Absent when none. Not lowered when the top of the output is dropped; reset to the command's own count when a full-screen program clears the output. |
 | `fullscreen` | boolean | True when the program used the alternate screen. Its output is not kept: `output_bytes` is 0 and the output route answers an empty page. The block shows "Full-screen program, output not kept". |
 
 The service keeps the output as text, not as the raw byte stream: the bytes are decoded as UTF-8 (invalid sequences replaced), and the
