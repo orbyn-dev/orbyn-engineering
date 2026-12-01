@@ -11,7 +11,7 @@ import { PageBar } from "../../product/ui/PageBar";
 import { IconButton } from "../../ui/controls";
 import { issuesApi, markNotOffered, useApiVersion, useTrackers } from "./api";
 import type { IssueList, IssueQuery, IssueSummary, TrackerKind, TrackerRow } from "./contract";
-import { NewIssue } from "./IssueCreate";
+import { NewIssue, NewIssueNote } from "./IssueCreate";
 import { IssueDetail } from "./IssueDetail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
 import { FailedStrips, FailedTrackers, NoIssues, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
@@ -171,6 +171,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
       <PageBar actions={phone ? refresh : <>{noIssues ? null : newIssue}<span className="iss-upd" role="status">{status}</span>{refresh}</>}>
         <h1 tabIndex={-1} data-page-title>Issues</h1>
       </PageBar>
+      {phone || noIssues ? null : <NewIssueNote trackers={trackers} />}
       <IssuesToolbar
         query={query}
         onQuery={change}
