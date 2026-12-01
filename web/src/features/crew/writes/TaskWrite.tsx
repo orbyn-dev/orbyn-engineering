@@ -13,6 +13,7 @@ const COPY: Record<Ask, { title: string; body: string; confirm: string; tone: "d
   cancel: { title: "Cancel this task?", body: "Its worker is stopped and the task ends as cancelled.", confirm: "Cancel task", tone: "danger" },
   dismiss: { title: "Dismiss this task?", body: "It never started. It ends as cancelled and leaves Needs you.", confirm: "Dismiss task", tone: "primary" },
   retry: { title: "Retry on another engine?", body: "This task is cancelled and its lead is asked to start it again on an engine that can run workers.", confirm: "Retry", tone: "primary" },
+  reassign: { title: "Start this task on another engine?", body: "This task is cancelled and its lead is asked to start it again on the engine you chose.", confirm: "Reassign", tone: "primary" },
   rerun: { title: "Re-run this task’s checks?", body: "This runs the checks again on this computer and can take up to 30 minutes.", confirm: "Re-run checks", tone: "primary" },
 };
 
@@ -31,7 +32,7 @@ export function useTaskWrite({ id, name, allowCancel, allowRerun, onDone }: { id
   const op = useWrites((state) => state.ops[id]);
   const anyRerun = useWrites((state) => rerunBusy(state.ops));
   const remote = useConnection((state) => state.remote);
-  const [asking, setAsking] = useState<WriteKind | null>(null);
+  const [asking, setAsking] = useState<{ kind: WriteKind; engine: string } | null>(null);
 
   const can = (kind: WriteKind): Can => {
     if (remote) return { enabled: false, why: "Not available from another computer" };
@@ -40,8 +41,8 @@ export function useTaskWrite({ id, name, allowCancel, allowRerun, onDone }: { id
     return (kind === "cancel" ? allowCancel : allowRerun) ? { enabled: true, why: null } : { enabled: false, why: null };
   };
 
-  const dialog = asking ? <ConfirmWrite kind={asking} name={name} onClose={() => setAsking(null)} onConfirm={(reason) => { setAsking(null); void runWrite(asking, id, reason, onDone); }} /> : null;
-  return { op, can, ask: setAsking, dialog };
+  const dialog = asking ? <ConfirmWrite kind={asking.kind} name={asking.engine ? `${name} · on ${asking.engine}` : name} onClose={() => setAsking(null)} onConfirm={(reason) => { setAsking(null); void runWrite(asking.kind, id, reason, onDone, asking.engine); }} /> : null;
+  return { op, can, ask: (kind: WriteKind) => setAsking({ kind, engine: "" }), reassign: (engine: string) => setAsking({ kind: "reassign", engine }), dialog };
 }
 
 export function ConfirmWrite({ kind, name, onClose, onConfirm }: { kind: Ask; name: string; onClose(): void; onConfirm(reason: string): void }) {
@@ -73,7 +74,7 @@ export function ConfirmWrite({ kind, name, onClose, onConfirm }: { kind: Ask; na
     >
       {name ? <p className="tw-name">{name}</p> : null}
       <p>{copy.body}</p>
-      {kind === "retry" ? null : (
+      {kind === "retry" || kind === "reassign" ? null : (
         <label className="tw-reason">
           Reason (optional)
           <textarea value={reason} maxLength={REASON_MAX} rows={2} onChange={(event) => setReason(event.target.value)} />
@@ -90,7 +91,7 @@ export function WriteStatus({ id, op, children }: { id: string; op: Op | undefin
   if (op.phase === "busy") {
     return (
       <p className="tw-status" role="status">
-        {op.kind === "cancel" ? "Cancelling…" : op.kind === "retry" ? "Retrying…" : "Re-running the checks. This can take up to 30 minutes."}
+        {op.kind === "cancel" ? "Cancelling…" : op.kind === "retry" || op.kind === "reassign" ? "Retrying…" : "Re-running the checks. This can take up to 30 minutes."}
         {children}
       </p>
     );
@@ -115,7 +116,7 @@ export function WriteStatus({ id, op, children }: { id: string; op: Op | undefin
       </p>
     );
   }
-  if (op.kind === "retry") {
+  if (op.kind === "retry" || op.kind === "reassign") {
     return (
       <p className="tw-status" role="status">
         {op.answer.lead_told ? "Cancelled. Its lead is asked to start it again." : "Cancelled. Its lead could not be asked: start it again yourself."} {close}
