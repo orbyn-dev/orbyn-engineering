@@ -10,8 +10,9 @@ import { LINEAR_STANDIN_TOKEN, startLinearStandIn, type LinearStandIn } from "./
  * `errors` entry of type `invalid input` and stores nothing, the shape Linear documents for an input it rejects (the stand-in
  * is modelled on that documentation, not captured from a real Linear).
  *
- * Asserted: Linear was asked exactly one create, nothing was stored, and the person is NOT told the issue was possibly
- * created, because Linear answered and refused it. The service's own sentence and status are recorded in the failure message.
+ * Asserted: Linear was asked exactly one create, nothing was stored, and the service answers 400 `invalid_input` "Linear did not
+ * accept the issue." (core fix #2271), not the 502 "possibly created" it gave before. The stand-in follows Linear's documentation of an
+ * `invalid input` error, not a capture from a real Linear.
  * Not covered: a real Linear, a label from another team.
  */
 
@@ -33,7 +34,7 @@ test.afterAll(async () => {
   await linear?.stop();
 });
 
-test("an assignee Linear does not know is refused as the assignee, not reported as a possibly created issue", async () => {
+test("an assignee Linear does not know is refused with 400 \"Linear did not accept the issue.\", not reported as a possibly created issue", async () => {
   const stored = linear.state.issues.length;
   const from = linear.requests.length;
   let message = "";
@@ -47,4 +48,7 @@ test("an assignee Linear does not know is refused as the assignee, not reported 
   expect(linear.state.issues).toHaveLength(stored);
   expect(message).not.toContain(LINEAR_STANDIN_TOKEN);
   expect(message, `the service said: ${message}`).not.toContain("possibly created");
+  expect(message).toContain("400");
+  expect(message).toContain("invalid_input");
+  expect(message).toContain("Linear did not accept the issue.");
 });
