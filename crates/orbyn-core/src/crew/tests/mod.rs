@@ -76,6 +76,7 @@ mod future_sizes;
 mod hardening;
 mod harness;
 mod http_probe;
+mod issue_find;
 mod issues;
 mod lead_stop;
 mod lease_tools;

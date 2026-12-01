@@ -7,6 +7,7 @@
 mod azure;
 #[cfg(test)]
 pub(crate) mod fake_http;
+mod find;
 mod forgejo;
 mod frame;
 mod github;
@@ -1568,77 +1569,6 @@ impl Core {
     /// Every thread's linked issues, oldest link first.
     pub fn issue_links(&self) -> Result<BTreeMap<String, Vec<IssueRef>>> {
         self.store.issue_links()
-    }
-
-    /// A number, words or a pasted issue link, searched over the connected trackers.
-    pub async fn find_issues(&self, input: &str) -> Result<Vec<IssueRef>> {
-        let input = input.trim();
-        if input.is_empty() || input.len() > 300 || input.chars().any(char::is_control) {
-            return Ok(Vec::new());
-        }
-        let number = input.trim_start_matches('#');
-        if let Some(repo_and_key) = input.strip_prefix("https://github.com/").and_then(|rest| {
-            let mut parts = rest.split('/');
-            let (owner, repo, kind, key) =
-                (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-            let key = key.split(['?', '#']).next()?.to_owned();
-            (kind == "issues").then(|| (format!("{owner}/{repo}"), key))
-        }) {
-            let key = IssueKey {
-                tracker: TrackerKind::Github,
-                scope: repo_and_key.0,
-                key: repo_and_key.1,
-            };
-            return Ok(self
-                .issue(&key)
-                .await
-                .map(|d| vec![Self::issue_ref(&d.summary)])
-                .unwrap_or_default());
-        }
-        if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) {
-            let mut found = Vec::new();
-            let stored = self.store.tracker_connections()?;
-            for row in self
-                .issue_trackers()
-                .await?
-                .into_iter()
-                .filter(|r| r.connected)
-            {
-                let connection = stored
-                    .iter()
-                    .find(|c| c.tracker == row.tracker)
-                    .cloned()
-                    .unwrap_or(TrackerConnection {
-                        tracker: row.tracker,
-                        host: None,
-                        scopes: Vec::new(),
-                    });
-                for scope in self.issue_scopes(&connection).await.unwrap_or_default() {
-                    let key = IssueKey {
-                        tracker: row.tracker,
-                        scope,
-                        key: number.to_owned(),
-                    };
-                    if let Ok(detail) = self.issue(&key).await {
-                        found.push(Self::issue_ref(&detail.summary));
-                    }
-                }
-            }
-            return Ok(found);
-        }
-        let query = IssueQuery {
-            state: StateFilter::All,
-            text: input.to_owned(),
-            limit: 10,
-            ..IssueQuery::default()
-        };
-        Ok(self
-            .list_issues(&query)
-            .await?
-            .issues
-            .iter()
-            .map(Self::issue_ref)
-            .collect())
     }
 
     /// Adds a link between a thread and an issue the tracker has.
