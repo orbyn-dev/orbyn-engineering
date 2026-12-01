@@ -13,4 +13,13 @@ outcome: string, exit_code?: number | null, duration_ms: number, proves: string,
 /**
  * The commit the check ran on.
  */
-commit: string, };
+commit: string, 
+/**
+ * `preview`, `accessibility_audit`, `performance_budget`, `visual_compare` or `screenshot_only` for a page check,
+ * read from the row's own label once the task is final; absent for every other kind and until then.
+ */
+kind?: string | null, 
+/**
+ * A skipped page check's recorded limit: the sentence that says what it needed, as written when it was skipped.
+ */
+limit?: string | null, };

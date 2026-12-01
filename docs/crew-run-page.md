@@ -49,7 +49,7 @@ running check's text is not drawn as final. A final task's empty string becomes 
 | Field | Shape | Cap | State |
 | --- | --- | --- | --- |
 | Prompt | `{ text, hidden, truncated }`: the brief's outcome as redacted, `hidden` when a value was hidden | 2000 characters | Built |
-| Checks | list of `{ label, outcome, exit_code, duration_ms, proves, commit }`, `label` the command as written in the check and empty until the task is final, not a full environment | 50 checks, 200 characters per text | Built |
+| Checks | list of `{ label, outcome, exit_code, duration_ms, proves, commit, kind?, limit? }`, `label` the command as written in the check and empty until the task is final, not a full environment; `kind` is `preview`, `accessibility_audit`, `performance_budget`, `visual_compare` or `screenshot_only` for a page check (read from its label, so only once the task is final, and never for a row with an exit code) and `limit` is the sentence a skipped page check recorded; what a page check saw (status, console errors, violations, measured value, difference) is not in the read yet | 50 checks, 200 characters per text | Built |
 | Not verified | `CrewResult.not_verified`, empty until the task is final | 20 lines, 200 characters | Built |
 | Commit | the commit the same round's checks ran on | one hash | Built |
 | Pull request | `{ number, branch, commit }`: the forge's number from the task's forge intent, and the branch and commit the run published; the forge intent's source when the run named no branch | one per task | Built |

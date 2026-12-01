@@ -171,13 +171,20 @@ impl Core {
                 (String::new(), false)
             };
             truncated |= label_cut || proves_cut;
+            let outcome = wire_name(&evidence.outcome);
+            let kind = page_kind(&label, evidence.exit_code);
+            let limit = kind
+                .filter(|_| outcome == "skipped")
+                .and_then(|kind| skip_limit(&label, kind));
             checks.push(wire::FlowRunCheck {
                 label,
-                outcome: wire_name(&evidence.outcome),
+                outcome,
                 exit_code: evidence.exit_code,
                 duration_ms: evidence.duration_ms,
                 proves,
                 commit: evidence.commit.as_str().to_owned(),
+                kind: kind.map(str::to_owned),
+                limit,
             });
         }
         let mut not_verified = Vec::new();
@@ -280,6 +287,38 @@ fn pull_of(forge: &ForgeMerge, branch: Option<&str>, commit: Option<&str>) -> wi
     }
 }
 
+/// The page kinds a check's label can start with: its description is `<kind>: <id>`, or `<kind>: not run by this version.
+/// <limit>` once it was skipped. Fixed words, never text a person wrote.
+const PAGE_KINDS: [&str; 5] = [
+    "preview",
+    "accessibility_audit",
+    "performance_budget",
+    "visual_compare",
+    "screenshot_only",
+];
+
+/// The page kind a row's label names. A command check has an exit code, a page check never does, so a command whose own
+/// text starts with a kind word is not taken for one.
+fn page_kind(label: &str, exit_code: Option<u32>) -> Option<&'static str> {
+    if exit_code.is_some() {
+        return None;
+    }
+    PAGE_KINDS.iter().copied().find(|kind| {
+        label
+            .strip_prefix(kind)
+            .is_some_and(|rest| rest.starts_with(": "))
+    })
+}
+
+/// The sentence a skipped page check recorded, cut from its label.
+fn skip_limit(label: &str, kind: &str) -> Option<String> {
+    label
+        .strip_prefix(kind)?
+        .strip_prefix(": not run by this version. ")
+        .filter(|limit| !limit.is_empty())
+        .map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +375,38 @@ mod tests {
         // A result may carry the field and leave it empty.
         let pull = pull_of(&forge(Some(142)), Some(""), Some("aaaa"));
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
+    }
+
+    #[test]
+    fn a_page_kind_is_read_from_the_label_and_a_command_with_an_exit_code_is_not_one() {
+        assert_eq!(page_kind("preview: chk-1", None), Some("preview"));
+        assert_eq!(
+            page_kind("accessibility_audit: not run by this version. x", None),
+            Some("accessibility_audit")
+        );
+        assert_eq!(page_kind("preview: chk-1", Some(1)), None);
+        assert_eq!(page_kind("previewed: chk-1", None), None);
+        assert_eq!(page_kind("npm test", None), None);
+        assert_eq!(page_kind("", None), None);
+    }
+
+    #[test]
+    fn a_skip_limit_is_what_follows_the_recorded_prefix() {
+        assert_eq!(
+            skip_limit(
+                "visual_compare: not run by this version. Needs a browser.",
+                "visual_compare"
+            )
+            .as_deref(),
+            Some("Needs a browser.")
+        );
+        assert_eq!(skip_limit("visual_compare: chk-1", "visual_compare"), None);
+        assert_eq!(
+            skip_limit(
+                "visual_compare: not run by this version. ",
+                "visual_compare"
+            ),
+            None
+        );
     }
 }
