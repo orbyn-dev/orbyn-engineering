@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../api/client";
 import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock } from "../../../mock/devices";
 import { installMockFetch } from "../../test-support";
 import type { PlatformStatus } from "./contract";
@@ -279,10 +280,53 @@ it("draws the Planned note on step 3 when the service has no agent-access route"
   expect(agentApi.writes).toEqual([]);
 });
 
-it("says the setup is Planned and keeps Continue shut when the production client answers nothing", async () => {
+it("says the setup is Planned and keeps Continue shut when the service has no tool route either", async () => {
+  setDevicesApi({ ...devices, tools: async () => { throw new ApiFailure("not_found", "No such route.", 404); } });
   render(page(2, "android"));
   expect(await screen.findByText(/Tool checks and setup are not available on this service yet/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+});
+
+it("takes the platform's tool rows from the service when the Planned client answers nothing, so Continue reaches Agent access", async () => {
+  const agentApi = createAgentDeviceApiMock();
+  setAgentApi(agentApi);
+  const user = userEvent.setup();
+  render(page(2, "android"));
+  const list = await screen.findByRole("list", { name: "Tools" });
+  expect(within(list).getByText("adb")).toBeVisible();
+  expect(within(list).getByText("emulator")).toBeVisible();
+  expect(within(list).queryByText("xcrun")).toBeNull();
+  expect(screen.queryByText(/Tool checks and setup are not available on this service yet/)).toBeNull();
+  const next = screen.getByRole("button", { name: "Continue" });
+  await waitFor(() => expect(next).toBeEnabled());
+  await user.click(next);
+  expect(await screen.findByRole("switch", { name: "Let agents use devices" })).toBeVisible();
+});
+
+it("keeps Continue shut and says how to fix it while a required tool of the service is missing", async () => {
+  setDevicesApi(createDevicesMock({ tools: [
+    { id: "adb", name: "adb", required: true, state: "ready", version: "35.0.2" },
+    { id: "emulator", name: "emulator", required: true, state: "missing" },
+    { id: "xcrun", name: "xcrun", required: true, state: "ready" },
+  ] }));
+  render(page(2, "android"));
+  const list = await screen.findByRole("list", { name: "Tools" });
+  expect(within(list).getByText(/Not found on this computer\. Orbyn installs no toolchain/)).toBeVisible();
+  expect(within(list).getByText(/Version 35\.0\.2/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+});
+
+it("needs only xcrun on iOS", async () => {
+  setDevicesApi(createDevicesMock({ tools: [
+    { id: "adb", name: "adb", required: true, state: "missing" },
+    { id: "emulator", name: "emulator", required: true, state: "missing" },
+    { id: "xcrun", name: "xcrun", required: true, state: "ready" },
+  ] }));
+  render(page(2, "ios"));
+  const list = await screen.findByRole("list", { name: "Tools" });
+  expect(within(list).getByText("xcrun")).toBeVisible();
+  expect(within(list).queryByText("adb")).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
 });
 
 it("checks tool versions, shows Not checked offline, and opens the vendor's steps", async () => {
