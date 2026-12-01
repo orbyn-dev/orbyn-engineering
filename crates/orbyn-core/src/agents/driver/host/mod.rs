@@ -2,6 +2,7 @@
 //! docs/engine-host-protocol.md to it. Used only when the desktop shell sets `ORBYN_ENGINE_HOST`; with it missing the
 //! Rust drivers run exactly as before. Claude is on by default (`ORBYN_ENGINE_HOST_CLAUDE=0` opts out, `1` and
 //! an unset or empty flag mean on); Cursor and ACP stay opt-in (`ORBYN_ENGINE_HOST_CURSOR=1`, `ORBYN_ENGINE_HOST_ACP=1`).
+//! Muse runs whenever the host is there: the same `muse` argument, no flag.
 //!
 //! With the Claude host on, the person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the
 //! start of every run: `sdk` runs through the host, `cli` hands the run to the wrapped Rust driver exactly as if the
@@ -20,6 +21,7 @@ mod cursor_delta;
 mod delta;
 mod driver;
 mod frames;
+mod muse_delta;
 mod options;
 mod outcome;
 mod pool;
@@ -174,6 +176,23 @@ impl HostHub {
                 None,
             ))
         };
+        // Muse needs no flag and no key: its family is always in the host, and the person's own
+        // `muse login` is the only sign-in Orbyn uses.
+        let muse = if !platform_supported() {
+            Slot::NotUsed("muse", NotUsed::UnsupportedPlatform)
+        } else {
+            Slot::Pool(Pool::new(
+                "muse",
+                HostSpec {
+                    program: config.program.clone(),
+                    args: vec!["muse".into()],
+                    env: Vec::new(),
+                    instance: "muse-default".into(),
+                },
+                config.timings.clone(),
+                None,
+            ))
+        };
         let mut slots = vec![claude, acp];
         // Off means no slot at all: nothing about Cursor changes until the flag is on.
         if config.cursor {
@@ -194,6 +213,7 @@ impl HostHub {
                 Slot::NotUsed("cursor", NotUsed::UnsupportedPlatform)
             });
         }
+        slots.push(muse);
         Self { slots, core }
     }
 
@@ -303,6 +323,13 @@ impl HostHub {
     /// Whether `family` is one of the hub's (running on the host or not).
     pub fn knows(&self, family: &str) -> bool {
         !matches!(self.pool_of(family), Err(ControlError::UnknownFamily))
+    }
+
+    /// Whether the hub would wrap `family`'s runs, rather than report a slot that is off.
+    pub fn runs_on_host(&self, family: &str) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| matches!(slot, Slot::Pool(pool) if pool.family == family))
     }
 
     /// The person stopped a family's host (see [`Pool::stop`]).

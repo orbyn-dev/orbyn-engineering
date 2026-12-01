@@ -289,10 +289,28 @@ impl EngineManager {
         let Some(hub) = &self.host else {
             return inner;
         };
+        if known.is_some_and(|known| known.id == "muse") {
+            return hub.wrap("muse", inner, engine.target.clone());
+        }
         hub.wrap_acp(
             inner,
             crate::agents::driver::host::HostAcpAgent::for_engine(engine, known),
         )
+    }
+
+    /// A known engine this manager can launch. Muse Code has no Rust driver, so it
+    /// exists only while the engine host can wrap its family.
+    fn known_engine_for(
+        &self,
+        id: &str,
+    ) -> Option<&'static crate::agents::engines::known::KnownEngine> {
+        known_engine(id).filter(|known| {
+            known.id != "muse"
+                || self
+                    .host
+                    .as_ref()
+                    .is_some_and(|hub| hub.runs_on_host("muse"))
+        })
     }
 
     pub fn driver(&self, id: &str) -> Result<Arc<dyn EngineDriver>> {
@@ -321,7 +339,7 @@ impl EngineManager {
             .list_custom_engines()?
             .into_iter()
             .find(|engine| engine.id == id);
-        match custom.or_else(|| known_engine(id).map(known::KnownEngine::as_custom)) {
+        match custom.or_else(|| self.known_engine_for(id).map(known::KnownEngine::as_custom)) {
             Some(engine) => self.custom_driver(engine).map(Some),
             None => Ok(None),
         }
@@ -431,6 +449,7 @@ impl EngineManager {
                 .known_engine_ids
                 .as_ref()
                 .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
+                && self.known_engine_for(engine.id).is_some()
                 && engine.is_installed()
                 && !custom.iter().any(|own| own.id == engine.id)
             {

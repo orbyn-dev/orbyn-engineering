@@ -86,6 +86,20 @@ fn a_known_acp_engine_is_found_and_not_verified_until_a_real_install_ran() {
 }
 
 #[test]
+fn muse_is_a_found_engine_only_tried_with_a_test_agent() {
+    let found = list(&[status("muse", "Muse Code", "acp", true, None)], &[]);
+    let muse = row(&found, "muse");
+    assert_eq!(muse.group, ProviderGroup::Found);
+    assert_eq!(muse.labels, [ProviderLabel::NotVerified]);
+    assert_eq!(
+        muse.note.as_deref(),
+        Some("Starts through the engine host. Only tried with a test agent.")
+    );
+    assert!(muse.registered);
+    assert!(!muse.openable);
+}
+
+#[test]
 fn fx_is_unmanaged_and_says_which_mode() {
     let found = list(&[status("fx", "fx", "acp", false, None)], &[]);
     let fx = row(&found, "fx");
@@ -305,10 +319,10 @@ fn engines_with_no_driver_are_planned_and_last() {
         .iter()
         .map(|entry| entry.id.as_str())
         .collect();
-    assert_eq!(tail, ["claude", "antigravity", "pi", "muse", "zcode"]);
+    assert_eq!(tail, ["claude", "antigravity", "pi", "zcode"]);
     let pi = row(&found, "pi");
     assert_eq!(pi.group, ProviderGroup::Planned);
     assert_eq!(pi.labels, [ProviderLabel::Planned]);
     assert!(!pi.registered);
-    assert_eq!(row(&found, "muse").name, "Muse Code");
+    assert_eq!(row(&found, "zcode").name, "ZCode");
 }
