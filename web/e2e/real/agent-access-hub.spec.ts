@@ -9,23 +9,26 @@ import { openPanelTab, startProject, type Service } from "./service";
 
 /**
  * H27 (#2129 wiring, #2130 mounting): the agent-access switch in step 3 of the Devices setup hub, against a real
- * orbynd. Step 3 is opened from the Devices ⋯ menu's "Agent access…" entry: the hub's own stepper cannot advance past
- * Tools on this service, because step 2's Continue stays disabled while the planned tool check answers null. Stand-in
- * `adb` and `emulator` programs make Android available, so the Devices tab opens. The service runs the debug-only
- * `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` override (it is compiled out of release builds) and the pinned install folder
- * `<data>/devices/agent-device/0.21.44` is created empty; with the host's Node on PATH that folder is the service's
- * whole install, so no npm tarball or agent-device CLI runs. The missing-CLI state is seeded with this launch's person
- * key through the environment preferences route before the page opens, because the service carries "Install
- * agent-device first." only while the setting is on; the switch's own route then sees exactly the page's two clicks.
+ * orbynd. Step 3 is reached through the hub's own stepper: the Devices ⋯ menu's "Setup and tools" entry, Android on
+ * Platform, Continue, then Continue on Tools. Since #2157 the Tools step follows the service's own platform tool rows,
+ * so its Continue enables once `GET /api/devices/tools` lists `adb` and `emulator` as ready. Stand-in `adb` and
+ * `emulator` programs make both rows ready and Android available, so the Devices tab opens. The service runs the
+ * debug-only `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` override (it is compiled out of release builds) and the pinned install
+ * folder `<data>/devices/agent-device/0.21.44` is created empty; with the host's Node on PATH that folder is the
+ * service's whole install, so no npm tarball or agent-device CLI runs. The missing-CLI state is seeded with this
+ * launch's person key through the environment preferences route before the page opens, because the service carries
+ * "Install agent-device first." only while the setting is on; the switch's own route then sees exactly the page's two
+ * clicks.
  *
- * Covers: the GET on open answering 200, step 3 drawing the switch off with the service's reason, one PUT
+ * Covers: the stepper path Platform -> Tools -> Agent access (Continue enabled on Tools only once the service's rows
+ * are ready), the GET on opening step 3 answering 200, step 3 drawing the switch off with the service's reason, one PUT
  * `{enabled:true}` -> 200 with the whole state and the `x-orbyn-person` header, the row turning on, the following GET
  * saying enabled true, then one PUT `{enabled:false}` -> 200 and the GET saying enabled false.
  *
  * Not covered: a waiting agent request or its answer, any grants list or revoke (both stay null here), a real Android
  * SDK/device or a real agent-device install (the adb/emulator programs and the install folder are stand-ins), a PATH
- * agent-device, and a release build (the override is debug-only). The platform tool rows and the hub's other steps are
- * the existing H21 spec's subject.
+ * agent-device, and a release build (the override is debug-only). The Tools step's rows, install button and Check again
+ * are the existing H21 spec's subject; the Devices menu's own "Agent access…" entry is not exercised here.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -128,14 +131,29 @@ async function preparePage(page: Page): Promise<void> {
 }
 
 /**
- * Opens the Devices tab and its menu's "Agent access…" entry, which mounts the hub on step 3. Returns the switch's
- * section, the switch and the state read the mount made; starts no write.
+ * Opens the Devices tab and walks the hub's stepper to step 3: "Setup and tools", Android, Continue, Continue. Returns
+ * the switch's section, the switch and the state read the mount of step 3 made; starts no write.
  */
 async function openAgentAccess(page: Page) {
   const panel = await openPanelTab(page, "Devices");
   await panel.getByRole("button", { name: "Devices menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Setup and tools/ }).click();
+
+  // Platform: the hub preselects the host's platform; this spec uses Android on every host.
+  await expect(page.getByRole("heading", { name: "Choose a platform" })).toBeVisible();
+  const android = page.getByRole("radio", { name: /Android Emulator/ });
+  await android.click();
+  await expect(android).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+
+  // Tools: Continue stays disabled until the service's adb and emulator rows read ready.
+  await expect(page.getByRole("heading", { name: "Tools for the Android Emulator" })).toBeVisible();
+  const tools = page.getByRole("list", { name: "Tools" });
+  await expect(tools.getByRole("listitem").filter({ hasText: "adb" })).toBeVisible();
+  const next = page.getByRole("button", { name: "Continue", exact: true });
+  await expect(next).toBeEnabled();
   const read = page.waitForResponse(isAccessRead);
-  await page.getByRole("menuitem", { name: /Agent access/ }).click();
+  await next.click();
   const response = await read;
   expect(response.status()).toBe(200);
   await expect(page.getByRole("heading", { name: "Agent access", exact: true, level: 3 })).toBeVisible();
