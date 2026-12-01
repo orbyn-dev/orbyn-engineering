@@ -1,5 +1,5 @@
 import { Check, CloudOff, Settings } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { navigate } from "../../product/state/route";
 import { Button, IconButton } from "../../ui/controls";
@@ -35,10 +35,18 @@ export function useAccountAvailable(): boolean {
  * The Settings list's Account category, with its third answer kept apart: `on` is false until the account read answers, and
  * `known` says whether that false is the service's own "off" or only the read's start value. A page-local note waits on
  * `known`, so a gate that is on elsewhere is never called off while the read is in flight; a failed read stays unknown.
+ *
+ * `known` waits for this mount's own read, not for any `ready` answer: a revisit draws the answer a previous mount kept,
+ * so `ready` alone can be true before this mount has heard anything. The flag is set once the view has left `loading`
+ * with no refresh in flight, and a foreground reload cannot satisfy it on its own.
  */
 export function useAccountGate(): { on: boolean; known: boolean } {
   const view = useAccount();
-  return { on: view.data?.available === true, known: view.status === "ready" };
+  const [settledHere, setSettledHere] = useState(false);
+  useEffect(() => {
+    if (!settledHere && view.status !== "loading" && !view.refreshing) setSettledHere(true);
+  }, [settledHere, view.status, view.refreshing]);
+  return { on: view.data?.available === true, known: settledHere && view.status === "ready" };
 }
 
 const changes = (count: number) => `${count} ${count === 1 ? "change" : "changes"}`;
