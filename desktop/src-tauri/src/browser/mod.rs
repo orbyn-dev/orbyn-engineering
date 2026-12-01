@@ -5,8 +5,8 @@
 //! the viewport. A job that asks for no image reads the document's status on its own. Nothing else
 //! crosses back — no handle, no cookie, no page content — and a failure is one plain sentence.
 //!
-//! The same crate runs on macOS, where this build has no capture path yet, so the platform part
-//! lives in `windows.rs` and `stub.rs`; the rules below are plain Rust and are tested on every OS.
+//! The platform part lives in `macos.rs`, `windows.rs` and `stub.rs`; the rules below are plain Rust
+//! and are tested on every OS.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
@@ -172,8 +172,8 @@ pub(super) struct Captured {
 }
 
 impl Captured {
-    /// A status and an image and nothing else: what the Windows capture gives (and the tests).
-    #[cfg(any(windows, test))]
+    /// A status and an image and nothing else, for the tests.
+    #[cfg(test)]
     pub(super) fn with_png(status: u16, png: Vec<u8>) -> Self {
         Self {
             status,
@@ -185,10 +185,10 @@ impl Captured {
     }
 }
 
-/// What this build can serve beyond status and image, declared in every answer. Only the macOS
-/// capture reads the console, the measures and the probe; elsewhere nothing is promised.
+/// What this build can serve beyond status and image, declared in every answer. The macOS and Windows
+/// captures read the console, the measures and the probe; elsewhere nothing is promised.
 fn served_caps() -> Caps {
-    let served = cfg!(target_os = "macos");
+    let served = cfg!(any(target_os = "macos", windows));
     Caps {
         console: served,
         metrics: served,
@@ -859,7 +859,7 @@ mod tests {
     #[test]
     fn caps_declare_what_this_build_serves() {
         let caps = served_caps();
-        let served = cfg!(target_os = "macos");
+        let served = cfg!(any(target_os = "macos", windows));
         assert_eq!(
             (caps.console, caps.metrics, caps.probe),
             (served, served, served)

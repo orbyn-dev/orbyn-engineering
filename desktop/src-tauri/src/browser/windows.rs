@@ -25,6 +25,25 @@
 //! dialogs are turned off, so the runtime raises the dialog event instead of showing one, and every
 //! dialog it raises is accepted as it opens. `alert`, `confirm`, `prompt` and a `beforeunload`
 //! prompt therefore complete at once and cannot spend the job's limit.
+//!
+//! A job may also ask for the page's console errors, its measures and a probe, and this build
+//! serves all three (`Caps` says so in every answer). Console errors are recorded by one fixed
+//! script registered with `AddScriptToExecuteOnDocumentCreated` before the page's address is
+//! requested; the runtime applies it to the page's documents and to its child frames, each of which
+//! keeps a list of its own, and only the page's own is read. After the load, and after the image
+//! when one was asked for, the job listens for the console window the request named (never past its
+//! own limit), then runs the fixed read, measure and probe scripts with `ExecuteScript` in the
+//! navigation whose status it reports; a page that moved on first answers with the usual
+//! "navigated again" sentence. The runtime hands each script result back as a JSON string literal
+//! around the script's own JSON string: that one layer is decoded here, and the page's own parsers
+//! take over. A script that fails, or returns anything but a string, answers with a fixed sentence
+//! and no page text. No page text crosses back beyond those fixed scripts' results.
+//!
+//! Status: served, built, not observed on Windows. The image, console, measures and probe paths are
+//! all routed here (`served_caps` in `mod.rs` declares them), but the code was written by reading
+//! the `wry` sources' use of the same `webview2-com` calls and has never been compiled or run on
+//! Windows, so its behaviour in a real WebView2 is unproven until it is. Only its pure logic (the
+//! decoding, the replies and the waiting rules) is tested, and on any OS.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -32,7 +51,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tauri::webview::DownloadEvent;
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
@@ -47,9 +66,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2NavigationStartingEventArgs,
 };
 use webview2_com::{
-    BrowserProcessExitedEventHandler, CapturePreviewCompletedHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    ScriptDialogOpeningEventHandler,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, BrowserProcessExitedEventHandler,
+    CapturePreviewCompletedHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, ScriptDialogOpeningEventHandler,
 };
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::{
@@ -58,10 +77,25 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::core::{HSTRING, Interface as _, PWSTR};
 
-use super::{
-    Captured, MAX_PNG_BYTES, Request, TIMEOUT, checked_png, is_loopback, png_size, profile_dir,
-    time_left, window_label,
+use super::page_js::{
+    INSTALL, MAX_PROBE_TEXT_BYTES, MEASURE, READ_CONSOLE, parse_console, parse_measures,
+    parse_probe, wrap_probe,
 };
+use super::{
+    Captured, MAX_PNG_BYTES, PageMeasures, Request, TIMEOUT, checked_png, is_loopback, png_size,
+    profile_dir, time_left, window_label,
+};
+
+/// What a job says when the page's console could not be read.
+const CONSOLE_FAILED: &str = "The page's console could not be read.";
+/// What a job says when the page could not be measured.
+const MEASURES_FAILED: &str = "The page could not be measured.";
+/// What a job says when the probe could not run, or was refused for its size.
+const PROBE_FAILED: &str = "The page probe could not run.";
+
+/// The time the job keeps back from its limit for reading the page after the console window, so a
+/// window as long as the limit cannot leave the read with nothing.
+const READ_MARGIN: Duration = Duration::from_millis(500);
 
 /// The document the job's window opens on: no host, no network, and the only navigation that is not
 /// the page's own.
@@ -108,6 +142,14 @@ pub(super) fn capture(
     ended: Arc<AtomicBool>,
     answers: &mpsc::Sender<Result<Captured, String>>,
 ) {
+    // A probe over the limit is refused before any window exists.
+    let wanted = match Wanted::of(request) {
+        Ok(wanted) => wanted,
+        Err(why) => {
+            let _ = answers.send(Err(why));
+            return;
+        }
+    };
     let profile = profile_dir(&request.request_id);
     // A folder an earlier job could not remove yet may be free by now. The sweep is work for other
     // jobs, and it takes time this one cannot bound: a job whose answer has gone, or whose limit
@@ -183,6 +225,7 @@ pub(super) fn capture(
         let requested = url.clone();
         let guarded = latest.clone();
         let viewport = request.viewport;
+        let recording = wanted.console.is_some();
         // The queued callback runs whenever the window's thread is free, so it decides again
         // whether a load is still wanted.
         let watched_by_start = ended.clone();
@@ -203,6 +246,7 @@ pub(super) fn capture(
                     job,
                     closed,
                     guarded,
+                    recording,
                 ) {
                     let _ = started.send(Event::Failed(why));
                 }
@@ -222,45 +266,67 @@ pub(super) fn capture(
         let Some(left) = time_left(deadline) else {
             return Err(TIMEOUT.to_owned());
         };
-        let (images, taken) = mpsc::channel::<Result<Vec<u8>, String>>();
-        let failed = images.clone();
-        // The same reason as the load's: the capture is queued behind whatever the window's thread
-        // is doing, and decides again when it runs whether an image is still wanted.
-        let watched_by_take = ended.clone();
-        _window
-            .0
-            .with_webview(move |webview| {
-                if let Err(why) = take(
-                    &webview,
-                    viewport,
-                    navigation,
-                    latest,
-                    deadline,
-                    watched_by_take,
-                    images,
-                ) {
-                    let _ = failed.send(Err(why));
-                }
-            })
-            .map_err(|error| format!("The page's image could not be taken: {error}."))?;
-        let png = taken.recv_timeout(left).map_err(|_| TIMEOUT.to_owned())??;
-        let png = checked_png(png, MAX_PNG_BYTES)?;
-        let size = png_size(&png);
-        if size != Some(request.viewport) {
-            return Err(format!(
-                "The page was captured at {}x{} instead of {}x{}.",
-                size.map_or(0, |size| size.0),
-                size.map_or(0, |size| size.1),
-                request.viewport.0,
-                request.viewport.1,
-            ));
-        }
+        // Only a job that asked for the image takes one; the others are read in this same window.
+        let png = if request.screenshot {
+            let (images, taken) = mpsc::channel::<Result<Vec<u8>, String>>();
+            let failed = images.clone();
+            // The same reason as the load's: the capture is queued behind whatever the window's thread
+            // is doing, and decides again when it runs whether an image is still wanted.
+            let watched_by_take = ended.clone();
+            let proving = latest.clone();
+            _window
+                .0
+                .with_webview(move |webview| {
+                    if let Err(why) = take(
+                        &webview,
+                        viewport,
+                        navigation,
+                        proving,
+                        deadline,
+                        watched_by_take,
+                        images,
+                    ) {
+                        let _ = failed.send(Err(why));
+                    }
+                })
+                .map_err(|error| format!("The page's image could not be taken: {error}."))?;
+            let png = taken.recv_timeout(left).map_err(|_| TIMEOUT.to_owned())??;
+            let png = checked_png(png, MAX_PNG_BYTES)?;
+            let size = png_size(&png);
+            if size != Some(request.viewport) {
+                return Err(format!(
+                    "The page was captured at {}x{} instead of {}x{}.",
+                    size.map_or(0, |size| size.0),
+                    size.map_or(0, |size| size.1),
+                    request.viewport.0,
+                    request.viewport.1,
+                ));
+            }
+            Some(png)
+        } else {
+            None
+        };
+        // The console window, the measures and the probe are read from the navigation that gave the
+        // status, after its image when there is one. A page that left this machine while it listened
+        // is refused for it.
+        let (console_errors, metrics, probe) = if wanted.any() {
+            listen(&heard, wanted.console, deadline)?;
+            read_page(&_window.0, &wanted, navigation, &latest, deadline, &ended)?
+        } else {
+            (None, None, None)
+        };
         // A frame, or the page, may have run into its guard while the image was being taken: a page that
         // tried to leave this machine is refused for it, whatever the load and the image say.
         if left_among(heard.try_iter()) {
             return Err(LEFT.to_owned());
         }
-        Ok(Captured::with_png(status, png))
+        Ok(Captured {
+            status,
+            png,
+            console: console_errors,
+            metrics,
+            probe,
+        })
     })();
     let _ = answers.send(outcome);
 }
@@ -278,6 +344,7 @@ fn start(
     job: u64,
     closed: Arc<AtomicBool>,
     latest: Arc<Mutex<Option<u64>>>,
+    record_console: bool,
 ) -> Result<(), String> {
     let core: ICoreWebView2 = unsafe { webview.controller().CoreWebView2() }
         .map_err(|error| format!("The page's browser is not ready: {error}."))?;
@@ -389,13 +456,283 @@ fn start(
     // its limit passed while this callback waited for the window's thread, nothing is loaded: the
     // answer has gone and nobody reads the page.
     set_layout(webview, viewport)?;
-    if stopped(deadline, &ended) {
+    if !record_console {
+        // Only now is the page's own address requested. Every navigation it starts from here on -
+        // its own and every frame's - passes a guard that already exists.
+        return open_page(&core, url, deadline, &ended);
+    }
+    // The console recorder is registered first, and the address is requested from the callback that
+    // says it is registered: a document that began loading before the recorder existed would have
+    // no console to read. A registration that fails ends the job, so the console is never silently
+    // missing.
+    let navigating = core.clone();
+    let address = url.clone();
+    let watched = ended;
+    let failed = events;
+    let registered = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+        move |outcome, _id| {
+            let opened = outcome
+                .map_err(|_| CONSOLE_FAILED.to_owned())
+                .and_then(|()| open_page(&navigating, &address, deadline, &watched));
+            if let Err(why) = opened {
+                let _ = failed.send(Event::Failed(why));
+            }
+            Ok(())
+        },
+    ));
+    unsafe { core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(INSTALL), &registered) }
+        .map_err(|_| CONSOLE_FAILED.to_owned())
+}
+
+/// Requests the page's own address, unless the job has answered or run out in the meantime.
+fn open_page(
+    core: &ICoreWebView2,
+    url: &url::Url,
+    deadline: Instant,
+    ended: &AtomicBool,
+) -> Result<(), String> {
+    if stopped(deadline, ended) {
         return Err(TIMEOUT.to_owned());
     }
-    // Only now is the page's own address requested. Every navigation it starts from here on - its
-    // own and every frame's - passes a guard that already exists.
     unsafe { core.Navigate(&HSTRING::from(url.as_str())) }
         .map_err(|error| format!("The page's address could not be opened: {error}."))
+}
+
+/// What the job reads from the page after its load, decided once from the request.
+struct Wanted {
+    /// How long to listen for console errors, already clamped; none means the console is not read.
+    console: Option<Duration>,
+    metrics: bool,
+    /// The probe wrapped as one guarded expression.
+    probe: Option<String>,
+}
+
+impl Wanted {
+    /// A probe over its limit is refused here, before a window is opened.
+    fn of(request: &Request) -> Result<Self, String> {
+        let probe = match request.probe.as_deref() {
+            Some(text) => Some(wrap_probe(text).map_err(|_| PROBE_FAILED.to_owned())?),
+            None => None,
+        };
+        Ok(Self {
+            console: request.console_window(),
+            metrics: request.metrics,
+            probe,
+        })
+    }
+
+    fn any(&self) -> bool {
+        self.console.is_some() || self.metrics || self.probe.is_some()
+    }
+
+    /// The fixed scripts to run, in the order they are asked.
+    fn scripts(&self) -> Vec<(Slot, String)> {
+        let mut scripts = Vec::new();
+        if self.console.is_some() {
+            scripts.push((Slot::Console, READ_CONSOLE.to_owned()));
+        }
+        if self.metrics {
+            scripts.push((Slot::Measures, MEASURE.to_owned()));
+        }
+        if let Some(probe) = &self.probe {
+            scripts.push((Slot::Probe, probe.clone()));
+        }
+        scripts
+    }
+}
+
+/// Which script a reply belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    Console,
+    Measures,
+    Probe,
+}
+
+/// The replies to the fixed scripts, each already decoded to the script's own JSON text, or none
+/// when the script failed, was never answered or returned anything but a string.
+#[derive(Debug, Default)]
+struct Replies {
+    console: Option<String>,
+    measures: Option<String>,
+    probe: Option<String>,
+}
+
+type Read = (
+    Option<Vec<String>>,
+    Option<PageMeasures>,
+    Option<serde_json::Value>,
+);
+
+/// The longest window the job listens for console errors: the one the request named, never past its
+/// limit, and with the read's margin kept back.
+fn listening_window(window: Duration, left: Duration) -> Duration {
+    window.min(left.saturating_sub(READ_MARGIN))
+}
+
+/// Waits out the console window on the job's own thread, watching what the page's window reports:
+/// a page that leaves this machine while it is listened to is refused, any other event is noise.
+fn listen(
+    heard: &mpsc::Receiver<Event>,
+    window: Option<Duration>,
+    deadline: Instant,
+) -> Result<(), String> {
+    let Some(window) = window else { return Ok(()) };
+    let Some(left) = time_left(deadline) else {
+        return Err(TIMEOUT.to_owned());
+    };
+    let until = Instant::now() + listening_window(window, left);
+    loop {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        match heard.recv_timeout(remaining) {
+            Ok(Event::Left) => return Err(LEFT.to_owned()),
+            Ok(_) => {}
+            Err(_) => return Ok(()),
+        }
+    }
+}
+
+/// One message from the window's thread about the fixed scripts: a script's decoded reply, or the
+/// sentence that stopped them all.
+type Reply = Result<(Slot, Option<String>), String>;
+
+/// Runs the fixed scripts in the page of the navigation whose status the job reports, and turns
+/// their replies into the answer's fields. Fails closed: any script that did not answer with a
+/// string is the job's failure, in that script's fixed sentence.
+fn read_page(
+    window: &tauri::WebviewWindow,
+    wanted: &Wanted,
+    navigation: u64,
+    page: &Arc<Mutex<Option<u64>>>,
+    deadline: Instant,
+    ended: &Arc<AtomicBool>,
+) -> Result<Read, String> {
+    let scripts = wanted.scripts();
+    let count = scripts.len();
+    let (results, replied) = mpsc::channel::<Reply>();
+    let proving = page.clone();
+    let watched = ended.clone();
+    window
+        .with_webview(move |webview| {
+            if let Err(why) = run_scripts(
+                &webview, scripts, navigation, &proving, deadline, &watched, &results,
+            ) {
+                let _ = results.send(Err(why));
+            }
+        })
+        .map_err(|_| CONSOLE_FAILED.to_owned())?;
+    let mut replies = Replies::default();
+    for _ in 0..count {
+        let Some(left) = time_left(deadline) else {
+            return Err(TIMEOUT.to_owned());
+        };
+        match replied.recv_timeout(left) {
+            Ok(Ok((slot, text))) => match slot {
+                Slot::Console => replies.console = text,
+                Slot::Measures => replies.measures = text,
+                Slot::Probe => replies.probe = text,
+            },
+            Ok(Err(why)) => return Err(why),
+            Err(_) => return Err(TIMEOUT.to_owned()),
+        }
+    }
+    // The scripts ran in the page the window showed while they ran: if it moved on, what they read
+    // belongs to another document than the status.
+    if !still_the_same_document(navigation, *lock_page(page)) {
+        return Err(MOVED.to_owned());
+    }
+    answers_from(wanted, replies)
+}
+
+/// Starts the fixed scripts on the window's own thread. The runtime answers on that thread, so this
+/// returns at once and each reply arrives through `results`. The page must still be the navigation
+/// whose status the job reports.
+fn run_scripts(
+    webview: &tauri::webview::PlatformWebview,
+    scripts: Vec<(Slot, String)>,
+    navigation: u64,
+    page: &Mutex<Option<u64>>,
+    deadline: Instant,
+    ended: &AtomicBool,
+    results: &mpsc::Sender<Reply>,
+) -> Result<(), String> {
+    if !still_the_same_document(navigation, *lock_page(page)) {
+        return Err(MOVED.to_owned());
+    }
+    // The job may have answered while this callback waited for the window's thread.
+    if stopped(deadline, ended) {
+        return Err(TIMEOUT.to_owned());
+    }
+    let core: ICoreWebView2 = unsafe { webview.controller().CoreWebView2() }
+        .map_err(|error| format!("The page's browser is not ready: {error}."))?;
+    for (slot, script) in scripts {
+        let sender = results.clone();
+        let handler =
+            ExecuteScriptCompletedHandler::create(Box::new(move |outcome, raw: String| {
+                // A failed script, or one that did not return a string, has no reply.
+                let text = if outcome.is_ok() {
+                    unwrap_script_result(&raw)
+                } else {
+                    None
+                };
+                let _ = sender.send(Ok((slot, text)));
+                Ok(())
+            }));
+        if unsafe { core.ExecuteScript(&HSTRING::from(script.as_str()), &handler) }.is_err() {
+            let _ = results.send(Ok((slot, None)));
+        }
+    }
+    Ok(())
+}
+
+/// The one layer WebView2 adds around a script's result: it hands back the result as JSON, so a
+/// script that returns a string arrives as a JSON string literal holding that string. Anything that
+/// is not a string literal - `null` for `undefined`, a number, an object - is no reply.
+fn unwrap_script_result(raw: &str) -> Option<String> {
+    match serde_json::from_str::<serde_json::Value>(raw).ok()? {
+        serde_json::Value::String(text) => Some(text),
+        _ => None,
+    }
+}
+
+/// The answer's fields from the scripts' replies, each only when asked for. A reply that is missing,
+/// or that the page's own parser refuses, fails the job with that script's fixed sentence.
+fn answers_from(wanted: &Wanted, replies: Replies) -> Result<Read, String> {
+    let console = if wanted.console.is_some() {
+        let text = replies.console.ok_or_else(|| CONSOLE_FAILED.to_owned())?;
+        // The console is a JSON array of lines; anything else is not the recorder's answer.
+        if !serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|value| value.is_array()) {
+            return Err(CONSOLE_FAILED.to_owned());
+        }
+        Some(parse_console(&text))
+    } else {
+        None
+    };
+    let metrics = if wanted.metrics {
+        let text = replies.measures.ok_or_else(|| MEASURES_FAILED.to_owned())?;
+        if !serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|value| value.is_object()) {
+            return Err(MEASURES_FAILED.to_owned());
+        }
+        Some(parse_measures(&text))
+    } else {
+        None
+    };
+    let probe = if wanted.probe.is_some() {
+        let text = replies.probe.ok_or_else(|| PROBE_FAILED.to_owned())?;
+        let value =
+            parse_probe(&text, MAX_PROBE_TEXT_BYTES).ok_or_else(|| PROBE_FAILED.to_owned())?;
+        // The wrapper's own marker: the probe threw, so no result was read.
+        if value.get("__probe_error").is_some() {
+            return Err(PROBE_FAILED.to_owned());
+        }
+        Some(value)
+    } else {
+        None
+    };
+    Ok((console, metrics, probe))
 }
 
 /// The page's own area, in device pixels, and its rasterisation scale, one image pixel per CSS
@@ -1103,5 +1440,195 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&missing);
         assert!(gone(&missing));
+    }
+
+    fn asked(console: bool, metrics: bool, probe: bool) -> Wanted {
+        Wanted::of(&Request {
+            request_id: "r".to_owned(),
+            url: "http://127.0.0.1/".to_owned(),
+            viewport: (1280, 800),
+            screenshot: false,
+            allowed_ms: 1000,
+            console_ms: console.then_some(50),
+            metrics,
+            probe: probe.then(|| "document.title".to_owned()),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_script_result_is_decoded_one_layer_and_only_a_string_is_a_reply() {
+        // The runtime hands back JSON: a string result is a JSON string literal around the script's own JSON.
+        assert_eq!(
+            unwrap_script_result(r#""[\"boom\"]""#),
+            Some(r#"["boom"]"#.to_owned())
+        );
+        assert_eq!(unwrap_script_result(r#""[]""#), Some("[]".to_owned()));
+        // `undefined` arrives as `null`; numbers, objects and garbage are not replies either.
+        assert_eq!(unwrap_script_result("null"), None);
+        assert_eq!(unwrap_script_result("42"), None);
+        assert_eq!(unwrap_script_result(r#"{"a":1}"#), None);
+        assert_eq!(unwrap_script_result("not json"), None);
+        assert_eq!(unwrap_script_result(""), None);
+    }
+
+    #[test]
+    fn replies_become_only_the_fields_that_were_asked_for() {
+        let replies = || Replies {
+            console: Some(r#"["boom"]"#.to_owned()),
+            measures: Some(
+                r#"{"total_bytes":10,"js_bytes":4,"dom_nodes":3,"lcp_ms":null}"#.to_owned(),
+            ),
+            probe: Some(r#"{"a":1}"#.to_owned()),
+        };
+        let (console, metrics, probe) = answers_from(&asked(true, true, true), replies()).unwrap();
+        assert_eq!(console, Some(vec!["boom".to_owned()]));
+        assert_eq!(metrics.unwrap().dom_nodes, Some(3));
+        assert_eq!(probe, Some(serde_json::json!({"a": 1})));
+        let (console, metrics, probe) =
+            answers_from(&asked(false, true, false), replies()).unwrap();
+        assert!(console.is_none() && probe.is_none() && metrics.is_some());
+        assert_eq!(
+            answers_from(&asked(false, false, false), Replies::default()).unwrap(),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn a_missing_or_unreadable_reply_fails_with_the_fixed_sentence() {
+        assert_eq!(
+            answers_from(&asked(true, false, false), Replies::default()),
+            Err(CONSOLE_FAILED.to_owned())
+        );
+        assert_eq!(
+            answers_from(
+                &asked(true, false, false),
+                Replies {
+                    console: Some("{}".to_owned()),
+                    ..Replies::default()
+                }
+            ),
+            Err(CONSOLE_FAILED.to_owned())
+        );
+        assert_eq!(
+            answers_from(&asked(false, true, false), Replies::default()),
+            Err(MEASURES_FAILED.to_owned())
+        );
+        assert_eq!(
+            answers_from(
+                &asked(false, true, false),
+                Replies {
+                    measures: Some("[]".to_owned()),
+                    ..Replies::default()
+                }
+            ),
+            Err(MEASURES_FAILED.to_owned())
+        );
+        assert_eq!(
+            answers_from(&asked(false, false, true), Replies::default()),
+            Err(PROBE_FAILED.to_owned())
+        );
+        assert_eq!(
+            answers_from(
+                &asked(false, false, true),
+                Replies {
+                    probe: Some("not json".to_owned()),
+                    ..Replies::default()
+                }
+            ),
+            Err(PROBE_FAILED.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_probe_that_threw_fails_with_the_fixed_sentence() {
+        let threw = |text: &str| {
+            answers_from(
+                &asked(false, false, true),
+                Replies {
+                    probe: Some(text.to_owned()),
+                    ..Replies::default()
+                },
+            )
+        };
+        assert_eq!(
+            threw(r#"{"__probe_error":"ReferenceError: x is not defined"}"#),
+            Err(PROBE_FAILED.to_owned())
+        );
+        // A probe's own object without the marker is its value, and a non-object is never the marker.
+        assert_eq!(
+            threw(r#"{"a":1}"#).unwrap().2,
+            Some(serde_json::json!({"a": 1}))
+        );
+        assert_eq!(threw("[1]").unwrap().2, Some(serde_json::json!([1])));
+    }
+
+    #[test]
+    fn a_probe_over_its_limit_is_refused_before_a_window_opens() {
+        let mut request = Request {
+            request_id: "r".to_owned(),
+            url: "http://127.0.0.1/".to_owned(),
+            viewport: (1280, 800),
+            screenshot: false,
+            allowed_ms: 1000,
+            console_ms: None,
+            metrics: false,
+            probe: Some("x".repeat(MAX_PROBE_TEXT_BYTES + 1)),
+        };
+        assert!(matches!(Wanted::of(&request), Err(why) if why == PROBE_FAILED));
+        request.probe = None;
+        assert!(!Wanted::of(&request).unwrap().any());
+    }
+
+    #[test]
+    fn the_scripts_run_in_a_fixed_order_and_only_when_asked() {
+        let slots: Vec<Slot> = asked(true, true, true)
+            .scripts()
+            .into_iter()
+            .map(|(slot, _)| slot)
+            .collect();
+        assert_eq!(slots, vec![Slot::Console, Slot::Measures, Slot::Probe]);
+        assert!(asked(false, false, false).scripts().is_empty());
+        assert!(!asked(false, false, false).any());
+    }
+
+    #[test]
+    fn the_console_window_never_passes_the_limit_and_keeps_a_margin_for_the_read() {
+        let second = Duration::from_secs(1);
+        assert_eq!(
+            listening_window(Duration::from_millis(100), second),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            listening_window(Duration::from_secs(10), second),
+            second - READ_MARGIN
+        );
+        assert_eq!(
+            listening_window(second, Duration::from_millis(100)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn listening_refuses_a_page_that_leaves_and_ignores_other_events() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (events, heard) = mpsc::channel();
+        assert!(listen(&heard, None, deadline).is_ok());
+        events.send(Event::Failed("x".to_owned())).unwrap();
+        assert!(listen(&heard, Some(Duration::from_millis(20)), deadline).is_ok());
+        events.send(Event::Left).unwrap();
+        assert_eq!(
+            listen(&heard, Some(Duration::from_millis(20)), deadline),
+            Err(LEFT.to_owned())
+        );
+        // A limit that has passed is the timeout.
+        assert_eq!(
+            listen(
+                &heard,
+                Some(Duration::from_millis(20)),
+                Instant::now() - Duration::from_millis(1)
+            ),
+            Err(TIMEOUT.to_owned())
+        );
     }
 }
