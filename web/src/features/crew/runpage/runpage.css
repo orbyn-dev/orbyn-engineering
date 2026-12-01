@@ -17,3 +17,4 @@
 .rp-sec dt { color: var(--color-muted); font-size: 13px; }
 .rp-muted { color: var(--color-muted); font-size: 12px; }
 @media (max-width: 480px) { .rp { padding: 12px; } .rp-sec dl { grid-template-columns: 1fr; } }
+.rp-evidence { margin: 2px 0 0; padding-left: 16px; }
