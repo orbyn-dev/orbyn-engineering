@@ -61,10 +61,31 @@ fn normalized(key: &str, value: Value) -> Value {
         return json!(submodule_mode(text));
     }
     // Device access is not built (H27), so a grant stored before this guard stays off.
-    if key == "enable_agent_device_access" && value.as_bool() == Some(true) {
+    if key == "enable_agent_device_access"
+        && value.as_bool() == Some(true)
+        && !agent_device_access_override()
+    {
         return json!(false);
     }
     value
+}
+
+/// A debug build started with `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` lets the switch turn on, so the
+/// real end-to-end spec can run the agent-device path. A release build never reads the variable:
+/// the whole function is compiled to `false`, so the shipped setting stays refused.
+#[cfg(debug_assertions)]
+pub(crate) fn agent_device_access_override() -> bool {
+    override_on(std::env::var("ORBYN_E2E_AGENT_DEVICE_ACCESS").ok().as_deref())
+}
+
+#[cfg(debug_assertions)]
+fn override_on(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) fn agent_device_access_override() -> bool {
+    false
 }
 /// Machine kinds the local environment can be shown as; empty is the plain monitor.
 pub(crate) const ENVIRONMENT_ICONS: &[&str] = &["", "laptop", "desktop", "tower", "server"];
@@ -182,7 +203,10 @@ fn writable(key: &str) -> Result<&'static Definition> {
 /// Agent device access (H27) is not built: a stored grant would promise a permission
 /// nothing enforces, so a write that would turn it on is refused instead of kept.
 fn refuse_agent_device_access(key: &str, value: &Value) -> Result<()> {
-    if key == "enable_agent_device_access" && value.as_bool() == Some(true) {
+    if key == "enable_agent_device_access"
+        && value.as_bool() == Some(true)
+        && !agent_device_access_override()
+    {
         return Err(CoreError::Invalid(
             "Agent device access is not built yet, so it can't be turned on.".into(),
         ));
@@ -1022,6 +1046,14 @@ mod scoped_consumer_tests {
                 .settled_at
                 .is_none()
         );
+    }
+
+    #[test]
+    fn only_the_exact_value_one_turns_the_debug_override_on() {
+        assert!(override_on(Some("1")));
+        for value in [None, Some(""), Some("0"), Some("true"), Some("1 "), Some("yes")] {
+            assert!(!override_on(value), "{value:?}");
+        }
     }
 
     #[test]
