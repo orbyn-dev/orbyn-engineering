@@ -556,3 +556,70 @@ async fn a_queue_stranded_after_the_one_resume_stops_the_task_instead_of_waiting
     );
     assert!(w.sent_to(&worker).is_empty(), "nothing ran on the worker");
 }
+
+#[tokio::test]
+async fn the_task_ledger_reads_the_resume_then_the_second_death_oldest_first() {
+    use orbyn_contracts::CrewTaskLedgerKind as Kind;
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let (id, first, _) = dead_task(&w, "worker-ledger", 30).await;
+    w.core.recover_crew_tasks().await;
+    w.until("the first resume starts", |w| !w.sent_to(&first).is_empty())
+        .await;
+    let second = idle_thread(&w, "worker-ledger-again").await;
+    let cwd = w.core.store.thread(&w.lead).unwrap().cwd;
+    w.core
+        .store
+        .set_crew_worker(&id, &second, &cwd, None)
+        .unwrap();
+    w.core.recover_crew_tasks().await;
+
+    // A row the ledger does not show, and one with text in it: neither is read.
+    w.core
+        .store
+        .append_audit(&crate::store::AuditRecord {
+            actor: "core".into(),
+            action: "crew.task.start_from_brief".into(),
+            target: id.clone(),
+            decision: None,
+            source: "core".into(),
+            thread_id: None,
+            run_id: None,
+            detail: json!({ "note": "sk-secret-text" }),
+        })
+        .unwrap();
+
+    let ledger = w.core.crew_task_ledger(&id, page()).unwrap();
+    assert_eq!(ledger.task_id, id);
+    let kinds: Vec<Kind> = ledger.lines.iter().map(|line| line.kind).collect();
+    let resumed = kinds.iter().position(|k| *k == Kind::Resumed).unwrap();
+    let stopped = kinds
+        .iter()
+        .position(|k| *k == Kind::RestartStopped)
+        .unwrap();
+    assert!(resumed < stopped, "oldest first: {kinds:?}");
+    assert_eq!(ledger.lines[resumed].round, Some(1));
+    assert_eq!(
+        ledger.lines[stopped].why.as_deref(),
+        Some("already_resumed")
+    );
+    assert_eq!(ledger.total as usize, ledger.lines.len());
+    assert_eq!(ledger.next_offset, None);
+    let ids: Vec<i64> = ledger.lines.iter().map(|line| line.id).collect();
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(
+        !serde_json::to_string(&ledger)
+            .unwrap()
+            .contains("sk-secret-text")
+    );
+
+    // A page of one says where the next starts, and a task nothing stored is not found.
+    let one = w
+        .core
+        .crew_task_ledger(&id, Page::new(Some(1), None).unwrap())
+        .unwrap();
+    assert_eq!((one.lines.len(), one.next_offset), (1, Some(1)));
+    assert!(matches!(
+        w.core.crew_task_ledger("sha256:none", page()),
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+}

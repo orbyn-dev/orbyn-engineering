@@ -9,7 +9,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use orbyn_contracts::{
     DeviceActionInput, DeviceActionType, DeviceButton, DeviceOrientation, DevicePlatform,
-    DeviceState, FoldPosture, HingePreset,
+    DeviceState, DeviceToolList, DeviceToolRow, DeviceToolState, FoldPosture, HingePreset,
 };
 use serde_json::Value;
 
@@ -28,6 +28,14 @@ fn find<'a>(list: &'a DeviceList, id: &str) -> &'a Device {
         .iter()
         .find(|device| device.id == id)
         .unwrap_or_else(|| panic!("{id} is in {:?}", names(list)))
+}
+
+fn platform_row<'a>(tools: &'a DeviceToolList, id: &str) -> &'a DeviceToolRow {
+    tools
+        .tools
+        .iter()
+        .find(|tool| tool.id == id)
+        .unwrap_or_else(|| panic!("{id} is in {tools:?}"))
 }
 
 fn call_args(call: &Value) -> Vec<&str> {
@@ -1906,21 +1914,4 @@ async fn a_symlink_at_the_ios_screenshot_path_is_tool_failed() {
     );
 }
 
-#[test]
-fn an_action_log_holds_only_the_action_device_exit_and_duration() {
-    let entry = ActionLog::new(
-        "screenshot",
-        "android:Pixel_8",
-        Some(0),
-        Duration::from_millis(7),
-    );
-    let (action, device, exit, duration_ms) = entry.fields();
-    assert_eq!(action, "screenshot");
-    assert_eq!(device, "android:Pixel_8");
-    assert_eq!(exit, Some(0));
-    assert_eq!(duration_ms, 7);
-    // The builder has no field for a request body, a screenshot, a path or tool output.
-    let shown = format!("{entry:?}");
-    assert!(!shown.contains("image"), "{shown}");
-    assert!(!shown.contains("body"), "{shown}");
-}
+mod versions;

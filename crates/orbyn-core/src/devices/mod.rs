@@ -1,24 +1,41 @@
 //! Local devices: the list of Android AVDs and iOS simulators, what each can do
 //! now, and the one action route (docs/devices.md, H20-H25).
 //!
-//! Every command is an argv array from the fixed table in `tools`; a device id is
-//! matched whole against the list this service just built, and only the service's
-//! own stored id reaches a process. The tool's output never reaches a client
-//! message: errors are fixed copy, and logs carry only the action, device id,
-//! exit status and duration.
+//! Every command is an argv array from a fixed table in `tools` or
+//! `tool_settings_table`; a device id is matched whole against the list this
+//! service just built, and only the service's own stored id reaches a process. The
+//! tool's output never reaches a client message: errors are fixed copy, and logs
+//! carry only the action, device id, exit status and duration.
 
+mod agent_access;
+mod agent_device;
+mod agent_requests;
 mod parse;
+mod state;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod tool_settings;
+#[cfg(test)]
+mod tool_settings_tests;
 mod tools;
+mod versions;
 
+#[cfg(test)]
+mod state_tests;
 #[cfg(test)]
 mod tests;
 
+pub use agent_device::{
+    AGENT_DEVICE_NEEDS_NODE_MESSAGE, INSTALL_BUSY_MESSAGE, INSTALL_FAILED_MESSAGE, INTEGRITY,
+    InstallOutcome, PACKAGE, TARBALL_URL, VERSION,
+};
+pub use agent_requests::LONG_POLL;
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -60,15 +77,39 @@ pub fn tool_missing_message(platform: DevicePlatform) -> &'static str {
 }
 
 /// The device list and controls. Cheap to keep for the process: it stores no
-/// device list, only the busy writer set.
+/// device list, only the busy writer set and the last location it set.
 pub struct Devices {
     tools: Tools,
+    node: ToolSource,
     timeouts: Timeouts,
     avd_home: Option<PathBuf>,
+    /// Where the optional `agent-device` tarball is unpacked: `<data_dir>/devices/agent-device`.
+    data_dir: PathBuf,
     busy: Mutex<HashSet<String>>,
+    /// When each listed emulator serial first stopped answering, until it answers again (`state`).
+    silent: Mutex<HashMap<String, std::time::Instant>>,
+    /// How long a serial stays silent before it reads as frozen.
+    unresponsive_after: Duration,
+    /// The last location this service set per device id. Neither platform reads a
+    /// simulated location back, so the drawer's state comes from here.
+    locations: Mutex<HashMap<String, tool_settings::RememberedLocation>>,
+    /// The Xcode developer folder a `simctl` call retries with when the active developer folder is only the
+    /// command-line tools. Fixed by the service, never taken from a client; `None` where there is no Xcode.
+    xcode_dir: Option<PathBuf>,
+    /// Set once that retry worked, so later calls pass the folder at once instead of failing first.
+    xcode_dir_needed: AtomicBool,
+    /// One `agent-device` install at a time; a second arrives before the first writes.
+    installing: AtomicBool,
     /// Whether this machine has a platform's tools, read once: the tool list asks on every
     /// handshake and on every Code Mode search, and resolving a program walks PATH.
     tools_available: OnceLock<bool>,
+    /// Tests serve a tarball they built, whose digest cannot be the registry's. Every other
+    /// build compares with [`INTEGRITY`] only.
+    #[cfg(test)]
+    integrity: Option<String>,
+    /// Debug builds only: a local listener a route test points the install at.
+    #[cfg(debug_assertions)]
+    install_base_url: Option<String>,
 }
 
 /// One row of the list with the id the platform tool itself uses. Android's wire
@@ -86,29 +127,58 @@ struct Listed {
 
 impl Default for Devices {
     fn default() -> Self {
-        Self::new()
+        Self::new(crate::app::default_data_dir().unwrap_or(std::env::temp_dir().join("orbyn")))
     }
 }
 
 impl Devices {
-    pub fn new() -> Self {
+    pub fn new(data_dir: PathBuf) -> Self {
         Self {
             tools: Tools::default(),
+            node: ToolSource::Named("node"),
             timeouts: Timeouts::default(),
             avd_home: default_avd_home(),
+            data_dir,
             busy: Mutex::new(HashSet::new()),
+            silent: Mutex::new(HashMap::new()),
+            unresponsive_after: state::UNRESPONSIVE_AFTER,
+            locations: Mutex::new(HashMap::new()),
+            xcode_dir: default_xcode_dir(),
+            xcode_dir_needed: AtomicBool::new(false),
+            installing: AtomicBool::new(false),
             tools_available: OnceLock::new(),
+            #[cfg(test)]
+            integrity: None,
+            #[cfg(debug_assertions)]
+            install_base_url: None,
         }
     }
 
     #[cfg(test)]
-    fn for_tests(tools: Tools, timeouts: Timeouts, avd_home: Option<PathBuf>) -> Self {
+    fn for_tests(
+        tools: Tools,
+        timeouts: Timeouts,
+        avd_home: Option<PathBuf>,
+        data_dir: PathBuf,
+        node: Option<Tool>,
+    ) -> Self {
         Self {
             tools,
+            node: node.map_or(ToolSource::Named("node"), ToolSource::Fixed),
             timeouts,
             avd_home,
+            data_dir,
             busy: Mutex::new(HashSet::new()),
+            silent: Mutex::new(HashMap::new()),
+            unresponsive_after: Duration::ZERO,
+            locations: Mutex::new(HashMap::new()),
+            xcode_dir: None,
+            xcode_dir_needed: AtomicBool::new(false),
+            installing: AtomicBool::new(false),
             tools_available: OnceLock::new(),
+            integrity: None,
+            #[cfg(debug_assertions)]
+            install_base_url: None,
         }
     }
 
@@ -530,6 +600,56 @@ impl Devices {
         timeout: Duration,
         stdout_cap: usize,
     ) -> std::result::Result<RunOutput, RunError> {
+        // Only a `simctl` call (and the version probe) can need the Xcode folder, and only when the folder
+        // the service itself named exists. The folder is never a client value.
+        let folder = self
+            .xcode_dir
+            .as_deref()
+            .filter(|dir| dir.is_dir())
+            .filter(|_| {
+                matches!(
+                    argv.first().map(String::as_str),
+                    Some("simctl" | "--version")
+                ) && std::env::var_os("DEVELOPER_DIR").is_none()
+            });
+        if let Some(folder) = folder
+            && self
+                .xcode_dir_needed
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return self
+                .run_tool_once(tool, argv, timeout, stdout_cap, Some(folder))
+                .await
+                .map(|(output, _)| output);
+        }
+        let (output, stderr) = self
+            .run_tool_once(tool, argv, timeout, stdout_cap, None)
+            .await?;
+        if let Some(folder) = folder
+            && !output.status.success()
+            && command_line_tools_only(&stderr)
+        {
+            let retried = self
+                .run_tool_once(tool, argv, timeout, stdout_cap, Some(folder))
+                .await
+                .map(|(output, _)| output)?;
+            if retried.status.success() {
+                self.xcode_dir_needed
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            return Ok(retried);
+        }
+        Ok(output)
+    }
+
+    async fn run_tool_once(
+        &self,
+        tool: &Tool,
+        argv: &[String],
+        timeout: Duration,
+        stdout_cap: usize,
+        developer_dir: Option<&Path>,
+    ) -> std::result::Result<(RunOutput, Vec<u8>), RunError> {
         let mut command = Command::new(&tool.program);
         command
             .args(&tool.prefix)
@@ -539,6 +659,9 @@ impl Devices {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         crate::host::child_env::for_tool(command.as_std_mut());
+        if let Some(dir) = developer_dir {
+            command.env("DEVELOPER_DIR", dir);
+        }
         let child = match ManagedChild::spawn(command) {
             Ok(child) => child,
             Err(CoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -547,10 +670,13 @@ impl Devices {
             Err(_) => return Err(RunError::Io),
         };
         match tokio::time::timeout(timeout, child.output_capped(stdout_cap, STDERR_CAP)).await {
-            Ok(Ok(output)) => Ok(RunOutput {
-                status: output.status,
-                stdout: output.stdout,
-            }),
+            Ok(Ok(output)) => Ok((
+                RunOutput {
+                    status: output.status,
+                    stdout: output.stdout,
+                },
+                output.stderr,
+            )),
             Ok(Err(CappedOutputError::TooLarge)) => Err(RunError::TooLarge),
             Ok(Err(CappedOutputError::Io(_))) => Err(RunError::Io),
             Err(_) => Err(RunError::Timeout),
@@ -616,6 +742,9 @@ impl Devices {
                         foldable: self.avd_foldable(&name),
                         fold: None,
                         orientation: None,
+                        unresponsive_secs: None,
+                        exit_code: None,
+                        ended_secs_ago: None,
                     },
                     // Unused while shutdown; the booted row replaces it with the serial.
                     tool_id: name.clone(),
@@ -627,6 +756,38 @@ impl Devices {
             let name = name.unwrap_or_else(|| serial.clone());
             let id = format!("android:{name}");
             if !parse::valid_id(&id) {
+                continue;
+            }
+            let probe = self.boot_probe(adb, &serial).await;
+            if probe != state::Probe::Ready {
+                // A device that is starting or silent answers none of the reads below, so the row says only that.
+                let (state, unresponsive_secs) = match probe {
+                    state::Probe::Frozen { secs } => (DeviceState::Frozen, Some(secs)),
+                    _ => (DeviceState::Booting, None),
+                };
+                let row = ListedDevice {
+                    device: Device {
+                        id,
+                        name: name.clone(),
+                        platform: DevicePlatform::Android,
+                        state,
+                        version: String::new(),
+                        foldable: self.avd_foldable(&name),
+                        fold: None,
+                        orientation: None,
+                        unresponsive_secs,
+                        exit_code: None,
+                        ended_secs_ago: None,
+                    },
+                    tool_id: serial.clone(),
+                };
+                match positions.get(&name).copied() {
+                    Some(index) => devices[index] = row,
+                    None => {
+                        positions.insert(name, devices.len());
+                        devices.push(row);
+                    }
+                }
                 continue;
             }
             let version = self
@@ -658,6 +819,9 @@ impl Devices {
                     foldable,
                     fold,
                     orientation,
+                    unresponsive_secs: None,
+                    exit_code: None,
+                    ended_secs_ago: None,
                 },
                 tool_id: serial.clone(),
             };
@@ -1108,6 +1272,21 @@ fn tool_timeout() -> CoreError {
 
 fn tool_output_too_large() -> CoreError {
     refusal(413, "tool_output_too_large", TOOL_OUTPUT_TOO_LARGE_MESSAGE)
+}
+
+/// Where Xcode keeps its developer folder on a Mac. `xcrun simctl` fails when `xcode-select` points at the
+/// command-line tools instead; the service then retries with this folder, if it exists.
+fn default_xcode_dir() -> Option<PathBuf> {
+    cfg!(target_os = "macos").then(|| PathBuf::from("/Applications/Xcode.app/Contents/Developer"))
+}
+
+/// Whether a failed `xcrun` says the active developer folder is not Xcode (the command-line tools, or none), the
+/// one failure the Xcode folder fixes. The text is read here and never shown.
+fn command_line_tools_only(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr);
+    text.contains("requires Xcode")
+        || text.contains("active developer directory")
+        || text.contains("unable to find utility")
 }
 
 fn default_avd_home() -> Option<PathBuf> {

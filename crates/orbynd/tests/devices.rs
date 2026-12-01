@@ -6,11 +6,15 @@ mod support;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 const PNG_CANARY: &str = "ORBYN_SCREEN_CANARY";
 
@@ -23,10 +27,14 @@ const PNG_CANARY: &str = "ORBYN_SCREEN_CANARY";
 const FAKE: &str = include_str!("fixtures/devices-fake-tool.js");
 
 fn fake(dir: &Path) -> PathBuf {
+    fake_tools(dir, &["adb", "emulator", "xcrun"])
+}
+
+fn fake_tools(dir: &Path, tools: &[&str]) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("devices-fake-tool.cjs"), FAKE).unwrap();
-    for tool in ["adb", "emulator", "xcrun"] {
+    for tool in tools.iter().copied() {
         // This script sits in the fake dir's `bin`, so it finds the fake dir as its parent,
         // and the service's argv follows the two arguments the shared program always takes.
         std::fs::write(
@@ -58,6 +66,57 @@ fn fake(dir: &Path) -> PathBuf {
     bin
 }
 
+/// A service whose PATH can find only the fake tools and node, so a tool left out is
+/// genuinely missing rather than found on this machine. The few programs the service
+/// and the fake launchers still call by name come along on Unix.
+fn service_without_tool(dir: &TempDir, missing: &str) -> Service {
+    let tools: Vec<&str> = ["adb", "emulator", "xcrun"]
+        .into_iter()
+        .filter(|tool| *tool != missing)
+        .collect();
+    let bin = fake_tools(dir.path(), &tools);
+    link_into(&bin, "git");
+    link_into(&bin, "dirname");
+    let path = std::env::join_paths([bin, node_folder()]).unwrap();
+    Service::start(
+        &dir.path().join("data"),
+        Options {
+            args: vec!["--parent-stdin".into()],
+            env: vec![
+                ("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()),
+                ("ORBYN_LOG".into(), "info".into()),
+                ("PATH".into(), path.to_string_lossy().into_owned()),
+            ],
+        },
+    )
+}
+
+/// The folder the test process found `node` in, so the fake launchers can run with
+/// only the fake bin and this folder on PATH.
+fn node_folder() -> PathBuf {
+    let name = format!("node{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|folder| folder.join(&name))
+        .find(|candidate| candidate.is_file())
+        .and_then(|node| node.parent().map(Path::to_path_buf))
+        .expect("node is installed for the device tests")
+}
+
+/// Links the machine's own `program` into `folder`, the way the restricted PATH keeps
+/// `git` (the service opens its library folder) and `dirname` (the fake launchers use
+/// it) reachable. Windows finds node by folder and needs neither link.
+fn link_into(folder: &Path, program: &str) {
+    #[cfg(unix)]
+    if let Some(found) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(program))
+        .find(|candidate| candidate.is_file())
+    {
+        let _ = std::os::unix::fs::symlink(found, folder.join(program));
+    }
+    #[cfg(not(unix))]
+    let _ = (folder, program);
+}
+
 fn options(bin: &Path, with_person_key: bool) -> Options {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(
@@ -85,6 +144,17 @@ fn service(dir: &TempDir) -> Service {
 fn service_with(dir: &TempDir, with_person_key: bool) -> Service {
     let bin = fake(dir.path());
     Service::start(&dir.path().join("data"), options(&bin, with_person_key))
+}
+
+#[cfg(debug_assertions)]
+fn service_with_install_url(dir: &TempDir, install_url: &str) -> Service {
+    let bin = fake(dir.path());
+    let mut service_options = options(&bin, true);
+    service_options
+        .args
+        .push("--dev-agent-device-install-url".into());
+    service_options.args.push(install_url.into());
+    Service::start(&dir.path().join("data"), service_options)
 }
 
 fn calls(dir: &TempDir) -> String {
@@ -188,6 +258,32 @@ async fn device_reads_are_local_and_every_action_is_person_class() {
             .contains(&json!("type_text"))
     );
     assert!(detail.get("device").is_none(), "{detail}");
+}
+
+#[tokio::test]
+async fn agent_access_state_is_off_by_default_and_does_not_shadow_a_device() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    let access = service.json("/api/devices/agent-access").await;
+    assert_eq!(
+        access,
+        json!({ "enabled": false, "request": null, "grant": null })
+    );
+    assert!(access.get("reason").is_none(), "{access}");
+
+    // The optional project is resolved like every other scoped setting.
+    let response = service
+        .get("/api/devices/agent-access?project=missing")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 404);
+
+    // The literal route does not take the place of a real device's detail route.
+    let detail = service.json("/api/devices/android:Pixel_8").await;
+    assert_eq!(detail["id"], "android:Pixel_8");
+    assert_eq!(detail["name"], "Pixel_8");
 }
 
 #[tokio::test]
@@ -494,4 +590,334 @@ async fn a_second_action_while_one_runs_is_device_busy_and_starts_no_tool() {
         2,
         "the refused attempt left no action log line: {log}"
     );
+}
+
+const TOOLS: &str = "/api/devices/tools";
+const INSTALL_AGENT_DEVICE: &str = "/api/devices/tools/agent-device/install";
+
+fn tool<'a>(list: &'a Value, id: &str) -> &'a Value {
+    list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["id"] == id)
+        .unwrap_or_else(|| panic!("{id} is in {list}"))
+}
+
+#[tokio::test]
+async fn tool_inspection_is_local_and_the_install_needs_the_person() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    let tools = service.json(TOOLS).await;
+    let ids: Vec<&str> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["adb", "emulator", "xcrun", "agent-device"]);
+    for (id, version, state) in [
+        ("adb", "35.0.2-12147458", "ready"),
+        ("emulator", "35.1.4.0", "ready"),
+        ("xcrun", "66", "ready"),
+    ] {
+        let row = tool(&tools, id);
+        assert_eq!(row["name"], id);
+        assert_eq!(row["required"], true);
+        assert_eq!(row["state"], state);
+        assert_eq!(row["version"], version, "{row}");
+    }
+    let agent = tool(&tools, "agent-device");
+    assert_eq!(agent["name"], "agent-device");
+    assert_eq!(agent["required"], false);
+    assert_eq!(agent["state"], "missing");
+    assert!(agent.get("version").is_none(), "{agent}");
+    assert!(agent.get("note").is_none(), "{agent}");
+
+    // The service token is what an agent holds. It is refused before the handler,
+    // and no download starts and no directory is written.
+    let response = service.post(INSTALL_AGENT_DEVICE).send().await.unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "person_required", "{body}");
+    assert_eq!(
+        body["message"],
+        "This action needs the person at the desktop app."
+    );
+
+    // A wrong key is the same refusal.
+    let response = service
+        .post(INSTALL_AGENT_DEVICE)
+        .header("x-orbyn-person", "not-the-key")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "person_required", "{body}");
+    assert!(
+        !dir.path()
+            .join("data/devices/agent-device/0.21.44")
+            .exists(),
+        "a refused install wrote the version directory"
+    );
+}
+
+#[tokio::test]
+async fn tool_versions_are_local_and_a_missing_tool_is_missing() {
+    let dir = TempDir::new();
+    let service = service_without_tool(&dir, "xcrun");
+
+    let tools = service.json(TOOLS).await;
+    assert_eq!(tool(&tools, "adb")["version"], "35.0.2-12147458");
+    assert_eq!(tool(&tools, "emulator")["version"], "35.1.4.0");
+    let xcrun = tool(&tools, "xcrun");
+    assert_eq!(xcrun["state"], "missing", "{xcrun}");
+    assert!(xcrun.get("version").is_none(), "{xcrun}");
+}
+
+#[tokio::test]
+async fn tool_inspection_reports_when_it_checked() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    let tools = service.json(TOOLS).await;
+    let checked_at = tools["checked_at"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{tools} has no checked_at"));
+    assert!(
+        checked_at.contains('T') && checked_at.ends_with('Z'),
+        "{checked_at}"
+    );
+}
+
+#[tokio::test]
+async fn a_present_version_is_an_idempotent_install_and_writes_one_audit_row() {
+    let dir = TempDir::new();
+    let version = dir.path().join("data/devices/agent-device").join("0.21.44");
+    std::fs::create_dir_all(&version).unwrap();
+    let service = service(&dir);
+
+    let response = service
+        .post(INSTALL_AGENT_DEVICE)
+        .header("x-orbyn-person", service.person_key.as_deref().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        body,
+        json!({ "state": "done", "version": "0.21.44" }),
+        "{body}"
+    );
+
+    let audit = service.json("/api/audit?limit=100").await;
+    let rows: Vec<&Value> = audit
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["action"] == "devices.agent_device.install")
+        .collect();
+    assert_eq!(rows.len(), 1, "{audit}");
+    assert_eq!(rows[0]["target"], "agent-device");
+    assert_eq!(
+        rows[0]["detail"],
+        json!({ "version": "0.21.44", "outcome": "done" })
+    );
+
+    // The pinned directory now exists, so the row carries its version. Node decides
+    // whether the row is ready or failed; both are exact.
+    let node = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    let tools = service.json(TOOLS).await;
+    let agent = tool(&tools, "agent-device");
+    assert_eq!(agent["required"], false);
+    assert_eq!(agent["version"], "0.21.44");
+    if node {
+        assert_eq!(agent["state"], "ready");
+        assert!(agent.get("note").is_none(), "{agent}");
+    } else {
+        assert_eq!(agent["state"], "failed");
+        assert_eq!(agent["note"], "agent-device needs Node.js.");
+    }
+}
+
+#[cfg(debug_assertions)]
+struct HeldInstall {
+    base: String,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// A listener that accepts one install request, says it has started, then waits for
+/// the test to release it before answering with bytes that cannot pass the pin.
+#[cfg(debug_assertions)]
+async fn held_install_listener() -> HeldInstall {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let task = {
+        let started = started.clone();
+        let release = release.clone();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 4096];
+            let _ = socket.read(&mut request).await;
+            started.notify_one();
+            release.notified().await;
+            let body = b"not the pinned tarball".to_vec();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = socket.write_all(header.as_bytes()).await;
+            let _ = socket.write_all(&body).await;
+            let _ = socket.shutdown().await;
+        })
+    };
+    HeldInstall {
+        base,
+        started,
+        release,
+        task,
+    }
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn a_concurrent_install_gets_409_with_the_fixed_sentence() {
+    let held = held_install_listener().await;
+    let dir = TempDir::new();
+    let service = service_with_install_url(&dir, &held.base);
+    let key = service.person_key.clone().unwrap();
+
+    let mut first = Box::pin(
+        service
+            .post(INSTALL_AGENT_DEVICE)
+            .header("x-orbyn-person", key.clone())
+            .send(),
+    );
+    tokio::select! {
+        answer = &mut first => panic!("the first install finished before it was held: {answer:?}"),
+        result = tokio::time::timeout(Duration::from_secs(10), held.started.notified()) => {
+            result.expect("the first install never reached the test listener");
+        }
+    }
+
+    let second = service
+        .post(INSTALL_AGENT_DEVICE)
+        .header("x-orbyn-person", key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(second.status().as_u16(), 409);
+    let second_body: Value = second.json().await.unwrap();
+    assert_eq!(second_body["code"], "install_busy");
+    assert_eq!(
+        second_body["message"],
+        "Another agent-device install is already running."
+    );
+
+    held.release.notify_one();
+    let first = first.await.unwrap();
+    assert_eq!(first.status().as_u16(), 200);
+    let first_body: Value = first.json().await.unwrap();
+    assert_eq!(
+        first_body,
+        json!({
+            "state": "failed",
+            "version": "0.21.44",
+            "error": "agent-device could not be installed. Try again.",
+        })
+    );
+    assert!(
+        !dir.path()
+            .join("data/devices/agent-device/0.21.44")
+            .exists(),
+        "a refused install wrote the version directory"
+    );
+    held.task.abort();
+}
+
+async fn put_tools(service: &Service, keyed: bool, body: Value) -> (u16, Value) {
+    let mut request = service
+        .client
+        .put(format!("{}/api/devices/android:Pixel_8/tools", service.url))
+        .bearer_auth(&service.token)
+        .json(&body);
+    if keyed && let Some(key) = &service.person_key {
+        request = request.header("x-orbyn-person", key);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn the_tools_state_is_a_local_read_and_a_change_or_push_needs_the_person() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    // Without the person key a change and a push are refused before any tool runs.
+    let (status, answer) = put_tools(
+        &service,
+        false,
+        json!({ "type": "appearance", "mode": "dark" }),
+    )
+    .await;
+    assert_eq!(status, 403, "{answer}");
+    assert_eq!(answer["code"], "person_required");
+    let response = service
+        .post("/api/devices/ios:UDID-1/push")
+        .json(&json!({ "app": "com.example.app", "payload": "{\"aps\":{}}" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    assert!(
+        calls(&dir).is_empty(),
+        "a refused write started a device tool: {}",
+        calls(&dir)
+    );
+
+    // The read needs only the service token and lists what an Android emulator offers.
+    let state = service.json("/api/devices/android:Pixel_8/tools").await;
+    let controls = state["controls"].as_array().unwrap();
+    assert!(controls.contains(&json!("appearance")), "{state}");
+    assert!(controls.contains(&json!("reduce_motion")), "{state}");
+    assert!(!controls.contains(&json!("push")), "{state}");
+
+    // With the key a change is written and read back.
+    let (status, answer) = put_tools(
+        &service,
+        true,
+        json!({ "type": "appearance", "mode": "dark" }),
+    )
+    .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["appearance"]["mode"], "dark", "{answer}");
+
+    // A bad value is a fixed 400 and starts no new tool.
+    let before = calls(&dir);
+    let (status, answer) =
+        put_tools(&service, true, json!({ "type": "text_size", "step": 99 })).await;
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["code"], "invalid_action");
+    assert_eq!(calls(&dir), before);
+
+    // Push is iOS only: an Android device answers action_unsupported.
+    let (status, answer) = service
+        .send(
+            "/api/devices/android:Pixel_8/push",
+            json!({ "app": "com.example.app", "payload": "{\"aps\":{}}" }),
+        )
+        .await;
+    assert_ne!(status, 200, "{answer}");
+    assert_eq!(answer["code"], "action_unsupported", "{answer}");
 }

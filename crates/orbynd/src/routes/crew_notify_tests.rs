@@ -64,3 +64,23 @@ async fn a_bad_body_is_refused_and_the_flag_off_hides_the_route() {
         .await;
     assert_eq!(status, 404);
 }
+
+/// `POST /api/crew/autopilot/digest/claim` (KC10): nothing is claimed before the person saved a send time, and the flag off
+/// hides the route like the others.
+#[tokio::test]
+async fn the_digest_claim_gives_nothing_before_a_send_time_is_saved_and_is_hidden_with_the_flag_off()
+ {
+    let app = serve("digest-claim", true, false).await;
+    let (status, body) = app
+        .call("POST", "/api/crew/autopilot/digest/claim", None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["claimed"], false, "{body}");
+    assert!(body["digest"].is_null(), "{body}");
+
+    let off = serve("digest-claim-off", false, false).await;
+    let (status, _) = off
+        .call("POST", "/api/crew/autopilot/digest/claim", None)
+        .await;
+    assert_eq!(status, 404);
+}

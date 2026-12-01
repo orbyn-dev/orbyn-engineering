@@ -4,12 +4,15 @@
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orbyn_contracts::{
     HostResources, ProcessResourceHistory, ProcessResourceSample, ProcessResourceSeries,
-    ResourceSample, ServiceEvent, ServiceProcess, TraceDiagnostics, TraceSpanSummary,
+    RecentRequests, ResourceSample, ServiceEvent, ServiceProcess, TraceDiagnostics,
+    TraceSpanSummary,
 };
+#[cfg(unix)]
+use sysinfo::Signal;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::error::{CoreError, Result};
@@ -22,6 +25,7 @@ const EVENTS_KEPT: usize = 50;
 static HISTORY: Mutex<VecDeque<ResourceSample>> = Mutex::new(VecDeque::new());
 static PROCESS_HISTORY: Mutex<BTreeMap<u32, ProcessResourceSeries>> = Mutex::new(BTreeMap::new());
 static EVENTS: Mutex<VecDeque<ServiceEvent>> = Mutex::new(VecDeque::new());
+static PAUSED: Mutex<BTreeMap<(u32, u64), Instant>> = Mutex::new(BTreeMap::new());
 
 impl crate::app::Core {
     /// Local environment display name; no remote lookup or persistent identity.
@@ -66,7 +70,11 @@ fn snapshot() -> System {
     system
 }
 
-fn tree(system: &System) -> Vec<ServiceProcess> {
+/// Pause records, keyed by process identity. This one lock orders every pause, resume and
+/// process listing: take it first, then the process snapshot.
+type PausedMap = BTreeMap<(u32, u64), Instant>;
+
+fn tree(system: &System, paused: &mut PausedMap) -> Vec<ServiceProcess> {
     let root = std::process::id();
     let rows: Vec<_> = system
         .processes()
@@ -84,15 +92,29 @@ fn tree(system: &System) -> Vec<ServiceProcess> {
             name: process.name().to_string_lossy().into_owned(),
             memory_bytes: process.memory(),
             running_seconds: process.run_time(),
+            started: process.start_time(),
+            paused_seconds: None,
         })
         .collect();
     processes.sort_by_key(|process| process.pid);
+    // A pause is kept only while the same process, with the same start time, is still here.
+    paused.retain(|(pid, started), _| {
+        processes
+            .iter()
+            .any(|process| process.pid == *pid && process.started == *started)
+    });
+    for process in &mut processes {
+        process.paused_seconds = paused
+            .get(&(process.pid, process.started))
+            .map(|at| at.elapsed().as_secs());
+    }
     processes
 }
 
 /// This service and everything it started.
 pub fn service_processes() -> Vec<ServiceProcess> {
-    tree(&snapshot())
+    let mut paused = lock(&PAUSED);
+    tree(&snapshot(), &mut paused)
 }
 
 /// Stops one process this service started. The service itself is not on offer.
@@ -100,8 +122,12 @@ pub fn stop_process(pid: u32) -> Result<()> {
     if pid == std::process::id() {
         return Err(CoreError::Invalid("The service can't stop itself.".into()));
     }
+    let mut paused = lock(&PAUSED);
     let system = snapshot();
-    if !tree(&system).iter().any(|process| process.pid == pid) {
+    if !tree(&system, &mut paused)
+        .iter()
+        .any(|process| process.pid == pid)
+    {
         return Err(CoreError::NotFound("process".into()));
     }
     let process = system
@@ -111,6 +137,83 @@ pub fn stop_process(pid: u32) -> Result<()> {
         Ok(())
     } else {
         Err(CoreError::Internal("The process did not stop.".into()))
+    }
+}
+
+#[cfg(windows)]
+pub fn pause_process(_pid: u32, _started: u64) -> Result<()> {
+    Err(CoreError::Invalid(
+        "Pausing a process isn’t supported on Windows.".into(),
+    ))
+}
+
+#[cfg(unix)]
+pub fn pause_process(pid: u32, started: u64) -> Result<()> {
+    if pid == std::process::id() {
+        return Err(CoreError::Invalid("The service can't pause itself.".into()));
+    }
+    let mut paused = lock(&PAUSED);
+    signal_process(
+        pid,
+        started,
+        Signal::Stop,
+        "The process did not pause.",
+        &mut paused,
+    )?;
+    paused.insert((pid, started), Instant::now());
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn resume_process(_pid: u32, _started: u64) -> Result<()> {
+    Err(CoreError::Invalid(
+        "Resuming a process isn’t supported on Windows.".into(),
+    ))
+}
+
+#[cfg(unix)]
+pub fn resume_process(pid: u32, started: u64) -> Result<()> {
+    if pid == std::process::id() {
+        return Err(CoreError::Invalid(
+            "The service can't resume itself.".into(),
+        ));
+    }
+    let mut paused = lock(&PAUSED);
+    signal_process(
+        pid,
+        started,
+        Signal::Continue,
+        "The process did not resume.",
+        &mut paused,
+    )?;
+    paused.remove(&(pid, started));
+    Ok(())
+}
+
+#[cfg(unix)]
+fn signal_process(
+    pid: u32,
+    started: u64,
+    signal: Signal,
+    refusal: &str,
+    paused: &mut PausedMap,
+) -> Result<()> {
+    let system = snapshot();
+    let process = tree(&system, paused)
+        .into_iter()
+        .find(|process| process.pid == pid)
+        .ok_or_else(|| CoreError::NotFound("process".into()))?;
+    if process.started != started {
+        return Err(CoreError::Stale(
+            "That isn’t the same process any more.".into(),
+        ));
+    }
+    let process = system
+        .process(Pid::from_u32(pid))
+        .ok_or_else(|| CoreError::NotFound("process".into()))?;
+    match process.kill_with(signal) {
+        Some(true) => Ok(()),
+        _ => Err(CoreError::Internal(refusal.to_owned())),
     }
 }
 
@@ -216,6 +319,13 @@ impl crate::app::Core {
                 .collect(),
         })
     }
+
+    /// The newest local operation timings already on disk, newest first.
+    pub fn recent_requests(&self, limit: usize) -> Result<RecentRequests> {
+        let requests = super::local_trace::recent(&self.config.data_dir, limit)
+            .map_err(|error| CoreError::Internal(error.to_string()))?;
+        Ok(RecentRequests { requests })
+    }
 }
 
 /// Takes a sample now and one a minute after that, for the life of the runtime.
@@ -282,6 +392,156 @@ mod tests {
             .map(Pid::as_u32)
             .expect("a parent");
         assert!(matches!(stop_process(parent), Err(CoreError::NotFound(_))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_pausing_and_resuming() {
+        assert_eq!(
+            pause_process(1, 0).unwrap_err().to_string(),
+            "Pausing a process isn’t supported on Windows."
+        );
+        assert_eq!(
+            resume_process(1, 0).unwrap_err().to_string(),
+            "Resuming a process isn’t supported on Windows."
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_service_cannot_pause_or_resume_itself() {
+        let own = std::process::id();
+        assert!(matches!(pause_process(own, 0), Err(CoreError::Invalid(_))));
+        assert!(matches!(resume_process(own, 0), Err(CoreError::Invalid(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stranger_cannot_be_paused_or_resumed() {
+        // The test runner's parent is not below this process.
+        let parent = snapshot()
+            .process(Pid::from_u32(std::process::id()))
+            .and_then(|process| process.parent())
+            .map(Pid::as_u32)
+            .expect("a parent");
+        assert!(matches!(
+            pause_process(parent, 0),
+            Err(CoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            resume_process(parent, 0),
+            Err(CoreError::NotFound(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_pauses_and_resumes_only_with_its_own_start_time() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let started = wait_for_process(pid);
+
+        let wrong = started.saturating_add(1);
+        match pause_process(pid, wrong) {
+            Err(CoreError::Stale(message)) => {
+                assert_eq!(message, "That isn’t the same process any more.");
+            }
+            other => panic!("expected the identity error, got {other:?}"),
+        }
+        assert!(
+            !is_stopped(pid),
+            "a wrong start time must not signal the process"
+        );
+
+        pause_process(pid, started).unwrap();
+        let listed = service_processes()
+            .into_iter()
+            .find(|process| process.pid == pid)
+            .expect("the child is in the service tree");
+        assert!(listed.paused_seconds.is_some());
+        wait_for_status(pid, true);
+
+        resume_process(pid, started).unwrap();
+        let listed = service_processes()
+            .into_iter()
+            .find(|process| process.pid == pid)
+            .expect("the child is still in the service tree");
+        assert_eq!(listed.paused_seconds, None);
+        wait_for_status(pid, false);
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_pause_and_resume_keep_the_record_consistent() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let started = wait_for_process(pid);
+        let paused_for = |pid: u32| {
+            service_processes()
+                .into_iter()
+                .find(|process| process.pid == pid)
+                .expect("the child is in the service tree")
+                .paused_seconds
+        };
+
+        pause_process(pid, started).unwrap();
+        let worker = std::thread::spawn(move || {
+            for _ in 0..10 {
+                pause_process(pid, started).unwrap();
+                resume_process(pid, started).unwrap();
+            }
+        });
+        for _ in 0..20 {
+            let _ = paused_for(pid);
+        }
+        worker.join().expect("pause and resume thread");
+
+        // The last operation was a resume.
+        assert_eq!(paused_for(pid), None);
+        pause_process(pid, started).unwrap();
+        assert!(paused_for(pid).is_some());
+
+        resume_process(pid, started).unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(unix)]
+    fn wait_for_process(pid: u32) -> u64 {
+        for _ in 0..100 {
+            if let Some(process) = snapshot().process(Pid::from_u32(pid)) {
+                return process.start_time();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("process {pid} did not appear");
+    }
+
+    #[cfg(unix)]
+    fn is_stopped(pid: u32) -> bool {
+        snapshot()
+            .process(Pid::from_u32(pid))
+            .is_some_and(|process| process.status() == sysinfo::ProcessStatus::Stop)
+    }
+
+    #[cfg(unix)]
+    fn wait_for_status(pid: u32, stopped: bool) {
+        for _ in 0..100 {
+            if is_stopped(pid) == stopped {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("process {pid} did not reach stopped={stopped}");
     }
 
     #[test]

@@ -123,3 +123,7 @@
 .fv-gate-head h6 { overflow-wrap: anywhere; }
 .fv-gate-reason { color: var(--color-textSoft); overflow-wrap: anywhere; }
 .fv-nav-count { margin-left: 8px; color: var(--color-muted); font-size: var(--text-label); font-variant-numeric: tabular-nums; }
+.fv-history-list { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.fv-history-list li { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+.fv-history-list time { flex: none; min-width: 38px; font-variant-numeric: tabular-nums; }
+.fv-history-list span { min-width: 0; overflow-wrap: anywhere; }

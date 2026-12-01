@@ -11,6 +11,7 @@
  */
 import { ApiFailure } from "../src/api/client.ts";
 import type { Thread } from "../src/api/types.ts";
+import type { IssueActivity } from "../src/generated/IssueActivity.ts";
 import {
   TRACKER_KINDS, TRACKER_NAMES,
   type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
@@ -114,6 +115,8 @@ export function createIssuesMock(init: {
   pageSize?: number;
   /** The pull requests the tracker reports against an issue, by the issue's key. Absent: none. */
   pullRequests?: Record<string, LinkedPullRequest[]>;
+  /** The issue's own state changes the tracker's timeline reports, oldest first, by the issue's key. Absent: no event known. */
+  activity?: Record<string, IssueActivity[]>;
   /** The tracker's own issue templates, by tracker. A tracker absent or empty here answers none: GitHub, Forgejo and Azure DevOps
    * have no issue-template endpoint, so the create dialog draws no Template row for them. */
   templates?: Partial<Record<TrackerKind, IssueTemplate[]>>;
@@ -158,6 +161,7 @@ export function createIssuesMock(init: {
   ];
   const detailOf = (one: IssueSummary): IssueDetail => ({
     ...one, labels: [...one.labels], assignees: [...one.assignees], linked_pull_requests: init.pullRequests?.[one.key] ?? [], linked_threads: Object.keys(links).filter((id) => links[id]!.some((held) => same(held, one))),
+    ...(init.activity?.[one.key] ? { activity: init.activity[one.key]!.map((event) => ({ ...event })) } : {}),
     ...(init.noStates ? {} : { states: init.fixedState?.includes(one.tracker) ? [] : transitionFixtures(one.tracker) }),
     ...(reactions.has(one.key) ? { reactions: reactions.get(one.key)!.map((reaction) => ({ ...reaction })) } : {}),
     body: bodies.get(`${one.tracker}:${one.scope}:${one.key}`) ?? DETAIL_BODY,

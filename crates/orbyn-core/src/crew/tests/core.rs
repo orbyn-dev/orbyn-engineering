@@ -146,6 +146,7 @@ fn fixture(preview: bool, build: impl FnOnce(&Arc<AtomicUsize>) -> Vec<Scripted>
             scope: RunScope {
                 run_id: "run-lead".into(),
                 thread_id: thread.id,
+                project_id: project.id.clone(),
                 engine: "alpha".into(),
                 family: "alpha".into(),
                 write_scope: None,

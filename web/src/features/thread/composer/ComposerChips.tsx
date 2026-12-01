@@ -7,6 +7,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { chipLabel, chipsClipboard, type ComposerChip, type ReviewChip } from "../../../product/composer/composerContext";
+import { ChipHidden } from "./ChipHidden";
 
 const ICONS = {
   file: FileCode,
@@ -77,6 +78,7 @@ export function ComposerChipShelf({
               : chip.kind === "file" && chip.fromDiff && cwd ? <button type="button" className="review-chip-label" title="Show these lines in Changes"
                 onClick={() => useUi.getState().revealDiff(chip.path, { threadId, cwd })}>{chipLabel(chip)}</button>
               : <span title={chipLabel(chip)}>{chipLabel(chip)}</span>}
+            <ChipHidden chip={chip} />
             <button type="button" aria-label={`Copy ${chip.kind} chip`} onClick={() => onCopy([chip])}>
               Copy
             </button>

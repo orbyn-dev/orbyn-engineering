@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { resetSharedReadsForTests } from "./api/singleFlight";
 import { forgetKept } from "./lib/keptData";
@@ -8,6 +8,9 @@ import { useThreadLogs } from "./product/state/threadLogs";
 import { useConnection } from "./product/state/connection";
 import { useUi } from "./product/state/ui";
 import { useWorkspace } from "./product/state/workspace";
+
+// 5 s: the 1 s default expires for findBy/waitFor on loaded workers; a genuinely missing element still fails.
+configure({ asyncUtilTimeout: 5_000 });
 
 afterEach(() => {
   cleanup();

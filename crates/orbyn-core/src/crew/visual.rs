@@ -93,6 +93,7 @@ async fn compare(
         allowed,
         settle: Duration::ZERO,
         metrics: false,
+        probe: None,
     };
     let report = match tokio::time::timeout(allowed, page.host.page(request)).await {
         Ok(Ok(report)) => report,
@@ -147,15 +148,21 @@ async fn compare(
     let log = format!(
         "{name}: {differing} of {total} pixels differ (per-channel distance over {CHANNEL}/255); the tolerance is {tolerance} per thousand. The capture and the difference are kept in the run's evidence for the person."
     );
+    // The runner holds the baseline as a repository file, not as a stored artifact, so it has no artifact hash to name.
+    let detail = orbyn_contracts::PageDetail::Visual {
+        differing_pixels: differing,
+        total_pixels: total,
+        limit_ppm: tolerance.saturating_mul(1000),
+        baseline: None,
+        truncated: false,
+    };
     if within {
-        return Ok(ran(
-            CheckOutcome::Pass,
-            description.to_owned(),
-            log,
-            started,
-        ));
+        let mut done = ran(CheckOutcome::Pass, description.to_owned(), log, started);
+        done.page = Some(detail);
+        return Ok(done);
     }
     let mut done = ran(CheckOutcome::Fail, description.to_owned(), log, started);
+    done.page = Some(detail);
     done.names.push(format!("frame: {name}"));
     done.reason = Some(format!(
         "{differing} of {total} pixels differ from the baseline, more than {tolerance} per thousand."

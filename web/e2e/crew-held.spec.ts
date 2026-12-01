@@ -10,7 +10,7 @@ const ORDERS = /DELETE FROM orders/;
 type Seen = { calls: [string, Record<string, unknown> | undefined][]; clicks: { detail: number; trusted: boolean }[] };
 
 async function open(page: Page, scenario: string, shell: "app" | "browser" | { refuse: string } = "app") {
-  await page.route("**/api/shell", (route) => route.fulfill({ json: { attached: shell !== "browser", windows: 1, facts: {} } }));
+  await page.route("**/api/shell", (route) => route.fulfill({ json: { attached: shell !== "browser", windows: 1, facts: {}, background: { paused: false, rule: null, profile: "balanced" } } }));
   await page.addInitScript((how) => {
     const seen = { calls: [] as unknown[], clicks: [] as unknown[] };
     (window as unknown as { __seen: unknown }).__seen = seen;

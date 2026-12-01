@@ -89,6 +89,7 @@ fn lead_binding(w: &World) -> crate::tools::mcp::McpBinding {
         scope: crate::governance::approvals::RunScope {
             run_id: "run-seam".into(),
             thread_id: w.lead.clone(),
+            project_id: w.core.store.thread(&w.lead).unwrap().project_id,
             engine: "alpha".into(),
             family: "alpha".into(),
             write_scope: None,

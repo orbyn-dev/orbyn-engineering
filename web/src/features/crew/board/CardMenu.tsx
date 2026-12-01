@@ -28,14 +28,26 @@ function write(label: string, can: Can, ask: () => void): MenuItem {
  * What the card's menu draws. Cancel and Re-run checks are drawn only for a task they could apply to (the card's advisory flags: the
  * service decides) and, chosen, open a confirm first. The rest are target design: Planned, and inert.
  */
+/**
+ * Reassign is the keyboard and menu way to the drop on an engine chip: only a task that could not start moves, one item per engine
+ * the board names, and each opens a confirm. The service decides (409 when the engine may not run it).
+ */
+function reassignItems(card: Pick<FlowCard, "could_not_start" | "engine">, actions: { reassign(engine: string): void }, engines: string[]): MenuItem[] {
+  if (!card.could_not_start) return [inert("Reassign engine", "Only a task that could not start")];
+  const others = engines.filter((one) => one !== card.engine);
+  if (others.length === 0) return [inert("Reassign engine", "No other engine is listed")];
+  return others.map((one) => ({ label: `Start on ${one}`, onSelect: () => actions.reassign(one) }));
+}
+
 export function cardItems(
-  card: Pick<FlowCard, "can_cancel" | "can_rerun" | "state">,
-  actions: { can(kind: "cancel" | "rerun"): Can; ask(kind: "cancel" | "rerun"): void },
+  card: Pick<FlowCard, "can_cancel" | "can_rerun" | "state" | "could_not_start" | "engine">,
+  actions: { can(kind: "cancel" | "rerun"): Can; ask(kind: "cancel" | "rerun"): void; reassign(engine: string): void },
+  engines: string[] = [],
 ): MenuItem[] {
   return [
     ...(card.can_cancel ? [write("Cancel", actions.can("cancel"), () => actions.ask("cancel"))] : []),
     ...(card.can_rerun ? [write("Re-run checks", actions.can("rerun"), () => actions.ask("rerun"))] : []),
-    inert("Reassign engine", AFTER),
+    ...reassignItems(card, actions, engines),
     inert("Message into a lane", AFTER),
     inert("Add reviewer lane", AFTER),
     ...(card.state === "needs_person" ? [inert("Answer a worker’s question", AFTER)] : []),
@@ -43,7 +55,7 @@ export function cardItems(
   ];
 }
 
-export function CardMenu({ card, actions }: { card: FlowCard; actions: Parameters<typeof cardItems>[1] }) {
+export function CardMenu({ card, actions, engines }: { card: FlowCard; actions: Parameters<typeof cardItems>[1]; engines: string[] }) {
   const button = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   return (
@@ -62,7 +74,7 @@ export function CardMenu({ card, actions }: { card: FlowCard; actions: Parameter
       >
         <Ellipsis size={14} aria-hidden />
       </button>
-      <Presence>{at ? <Menu x={at.x} y={at.y} label="Task actions" items={cardItems(card, actions)} onClose={() => setAt(null)} /> : null}</Presence>
+      <Presence>{at ? <Menu x={at.x} y={at.y} label="Task actions" items={cardItems(card, actions, engines)} onClose={() => setAt(null)} /> : null}</Presence>
     </>
   );
 }

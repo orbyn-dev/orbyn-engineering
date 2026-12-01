@@ -1,12 +1,11 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { Check, ChevronDown, ChevronUp, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
 import { elapsed } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useNow } from "../../../lib/useNow";
-import { useConnectionKind } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
@@ -25,6 +24,8 @@ import type { ProjectScript } from "../../../generated/ProjectScript";
 import { runProjectAction } from "../../../product/composer/runProjectAction";
 import { ProjectActionIcon } from "../../../product/ui/ProjectActionIcon";
 
+export { TerminalBar, runningCount } from "./TerminalBar";
+
 const MAIN = "main";
 /** Panes one tab holds; each is a shell of its own. */
 export const MAX_PANES = 4;
@@ -42,67 +43,6 @@ function Marker({ terminal }: { terminal: TerminalInfo }) {
   if (terminal.alive) return terminal.script ? <i className="spin" aria-label="Working" /> : null;
   if (terminal.exit_code === 0) return <Check size={12} aria-label="Finished" />;
   return <X size={12} className="term-failed" aria-label="Failed" />;
-}
-
-/** Terminals still going: the shells aren't counted, only what a script or the agent started. */
-export const runningCount = (terminals: readonly TerminalInfo[] | null | undefined) =>
-  (terminals ?? []).filter((terminal) => terminal.id !== MAIN && terminal.alive && terminal.script !== null).length;
-
-/** How often the closed drawer asks what still runs: 10 s, doubling to a minute after empty answers, and then a slow minute that never stops while it is mounted. */
-const BAR_POLL_MS = 10_000;
-const BAR_POLL_MAX_MS = 60_000;
-
-/** The slim bar left under the thread when the drawer is closed and something is still running. */
-export function TerminalBar({ threadId, onOpen }: { threadId: string; onOpen(): void }) {
-  const [count, setCount] = useState(0);
-  // Offline or with the service away there is nothing to ask.
-  const away = useConnectionKind();
-  // A terminal revealed for this thread (a script started, the agent ran something) starts the quick asking again.
-  const revealed = useUi((state) => (state.terminalReveal?.threadId === threadId ? state.terminalReveal.nonce : 0));
-  useEffect(() => {
-    if (away) return;
-    let live = true;
-    let empty = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = async () => {
-      try {
-        const terminals = await listTerminals(threadId);
-        if (!live) return;
-        const running = runningCount(terminals);
-        setCount(running);
-        empty = running === 0 ? empty + 1 : 0;
-      } catch {
-        empty += 1;
-      }
-    };
-    const next = () => {
-      if (!live) return;
-      timer = setTimeout(async () => {
-        if (!document.hidden) await read();
-        next();
-      }, Math.min(BAR_POLL_MS * 2 ** Math.min(empty, 3), BAR_POLL_MAX_MS));
-    };
-    void read().then(next);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [threadId, away, revealed]);
-  if (count === 0) return null;
-  return (
-    <div className="term-bar" role="group" aria-label="Terminal">
-      <SquareTerminal size={14} aria-hidden />
-      Terminal
-      <span className="term-bar-dot" aria-hidden>
-        ·
-      </span>
-      <i className="spin" aria-hidden />
-      {count === 1 ? "1 process running" : `${count} processes running`}
-      <IconButton className="term-bar-open" label="Open terminal" onClick={onOpen}>
-        <ChevronUp size={14} aria-hidden />
-      </IconButton>
-    </div>
-  );
 }
 
 /** Terminal tabs, each a group of splits, and the project's scripts. */
@@ -528,6 +468,23 @@ export function TerminalDrawerBody({
                 />
               </div>
             ))
+          ) : current === MAIN ? (
+            // The thread's own shell when the service does not list it as a tab: it still keeps blocks, so they are drawn here too.
+            // The wrapper is there from the first render, so the shell is not remounted when the list arrives; the blocks wait for
+            // the list, when the shown terminal is known.
+            <div className="term-view">
+              {terminals.status === "ready" ? (
+                <CommandBlocks
+                  threadId={threadId}
+                  terminalId={MAIN}
+                  cleared={clearAll.clears[MAIN] ?? 0}
+                  write={watching ? undefined : (text) => controlsOf(terminalKey(threadId, undefined))?.write(text)}
+                  onRunAgainInNewTab={watching ? undefined : (text) => void openForRerun(text)}
+                  interrupt={watching ? undefined : () => controlsOf(terminalKey(threadId, undefined))?.interrupt()}
+                />
+              ) : null}
+              <TerminalPanel threadId={threadId} observe={watching} />
+            </div>
           ) : (
             <TerminalPanel threadId={threadId} observe={watching} />
           )}

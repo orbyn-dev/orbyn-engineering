@@ -73,7 +73,7 @@ impl Page {
         Ok(Self { limit, offset })
     }
 
-    fn next(self, total: usize) -> Option<u32> {
+    pub(crate) fn next(self, total: usize) -> Option<u32> {
         let next = u64::from(self.offset) + u64::from(self.limit);
         u32::try_from(next)
             .ok()
@@ -295,6 +295,15 @@ fn failing_check_of(body: &Value) -> Option<wire::AutopilotFailingCheck> {
                 .unwrap_or_default(),
             FAILING_OUTPUT_MAX,
         ),
+    })
+}
+
+/// The run that made a `main_broken` row certain, when the watch recorded one. The body is core-owned text.
+fn certain_run_of(body: &Value) -> Option<wire::AutopilotCertainRun> {
+    let certain = body.get("certain_run")?;
+    Some(wire::AutopilotCertainRun {
+        run: certain.get("run")?.as_u64()?,
+        reason: certain.get("reason")?.as_str()?.to_owned(),
     })
 }
 
@@ -648,7 +657,13 @@ impl Core {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let items = slice(&all.merges, page)
+        let merges = slice(&all.merges, page);
+        let task_ids: Vec<String> = merges.iter().map(|item| item.task_id.clone()).collect();
+        // Every break of the page's merges in one read; the last one is the newest outcome.
+        let breaks = self
+            .store
+            .crew_autopilot_events_of_tasks(&task_ids, &["main_broken"])?;
+        let items = merges
             .into_iter()
             .map(|item| {
                 let scrub = scrubs.of(&item.task_id);
@@ -656,6 +671,16 @@ impl Core {
                 let watch = record
                     .as_ref()
                     .map_or_else(|| "unknown".to_owned(), |m| m.watch.clone());
+                // A certain break names the run that made it certain. Any other outcome, or a merge whose break is
+                // no longer the latest word, carries none.
+                let certain_run = if watch == "broken" {
+                    breaks
+                        .get(&item.task_id)
+                        .and_then(|events| events.last())
+                        .and_then(|event| certain_run_of(&event.body))
+                } else {
+                    None
+                };
                 // The areas of this merge the breaker has lowered (or a person set to Off) now, each with its record.
                 let area_modes = record
                     .as_ref()
@@ -702,6 +727,7 @@ impl Core {
                     area_modes,
                     engine,
                     model,
+                    certain_run,
                     task_id: item.task_id,
                 }
             })
@@ -1183,9 +1209,13 @@ impl Core {
                     at: e.at,
                 })
                 .collect(),
+            waited: 0,
+            still_open: 0,
             quiet: false,
         };
-        digest.quiet = digest.merged_count == 0
+        (digest.waited, digest.still_open) = self.digest_waited(since)?;
+        digest.quiet = digest.waited == 0
+            && digest.merged_count == 0
             && digest.reverted_count == 0
             && digest.waiting_review == 0
             && digest.needs_person == 0

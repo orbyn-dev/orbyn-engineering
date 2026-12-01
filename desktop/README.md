@@ -31,7 +31,7 @@ On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the d
   so the image is exactly the viewport in pixels on a Retina display too. Windows and macOS
   today; every other target registers no browser with the service, so those checks stay
   `skipped`.
-  On macOS, only document navigations (main frame, child frames, redirects, downloads, new windows) are checked against loopback; images, scripts and stylesheets a loopback page loads from elsewhere are not blocked (the Windows host has the same limit). The page lays out at the display's device pixel ratio (2 on a Retina display) while the PNG is 1280x800 pixels. A window creation that never returns keeps the window until the app exits.
+  On macOS, a WebKit content rule list compiled for each job blocks every request except plain http(s) to loopback (the whole 127.0.0.0/8, `localhost` or `[::1]`); local `data:` and `blob:` resources still render. A job whose list cannot be prepared answers with an error and loads nothing. Windows still checks document navigations only, so a loopback page's images, scripts, stylesheets, fetches and XHR may still go elsewhere there. Follow-up (not built, owner Luan or Eng 3 with a Windows build check): a WebView2 `WebResourceRequested` filter that blocks every request except loopback, as macOS does. The page lays out at the display's device pixel ratio (2 on a Retina display) while the PNG is 1280x800 pixels. A window creation that never returns keeps the window until the app exits.
 - The product UI comes from `build/ui`, which `npm run prepare-bundle` fills.
   `loader/index.html` is the embedded startup page, the only document allowed to
   call `restart_core`. The product UI restarts the service through the service's
@@ -59,9 +59,9 @@ finds `build/` by itself, from the executable's ancestors or through
 release binary has no such fallback and must be bundled (`npm run build`).
 
 The page-check rules (`src/browser/`) are tested without a webview: loopback refusal, the
-redirect rule, the status read, the image limit and its size, the profile folder, and the
-answer's shape. The capture itself needs a real WebView2 or WKWebView window, so it is
-checked by hand: serve a loopback page that answers 200, run the app with a
+network guard's rule list, the redirect rule, the status read, the image limit and its size,
+the profile folder, and the answer's shape. The capture itself needs a real WebView2 or
+WKWebView window, so it is checked by hand: serve a loopback page that answers 200, run the app with a
 `screenshot_only` page check pointing at it, and read the image the service kept in the
 run's evidence. The 200 matters: a 404 is captured too, but the check is `Fail` before the
 image is kept, so only a page that answers 2xx shows the success path and the image a

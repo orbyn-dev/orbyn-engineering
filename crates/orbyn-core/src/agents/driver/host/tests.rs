@@ -6,6 +6,7 @@ mod acp;
 mod asks;
 mod control;
 mod cursor;
+mod muse;
 mod pool;
 mod real;
 mod runs;

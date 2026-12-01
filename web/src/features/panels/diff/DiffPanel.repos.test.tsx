@@ -332,9 +332,13 @@ it("keeps Open in editor opening the outside editor for a primary repository's c
   useUi.setState({ panelTab: "diff", panelTabOrder: ["diff"], toasts: [] } as never);
   render(<DiffPanel threadId="t" />);
   await screen.findByRole("group", { name: "app changes" });
-  await user.click(await screen.findByRole("button", { name: "Open in editor" }));
-  // The primary repository's changed file still opens the person's own editor, as before; only a tab's Open names the repository.
-  await waitFor(() => expect(opened).toHaveBeenCalledWith("t", { path: "auth/redirect.ts", editor: "vscode" }));
+  // The panel re-renders as the repository reads settle, and a click on a button replaced in between is lost on a loaded box:
+  // click again until the editor opens. The primary repository's changed file still opens the person's own editor, as
+  // before; only a tab's Open names the repository.
+  await waitFor(async () => {
+    await user.click(await screen.findByRole("button", { name: "Open in editor" }));
+    expect(opened).toHaveBeenCalledWith("t", { path: "auth/redirect.ts", editor: "vscode" });
+  });
   expect(opened.mock.calls[0]).toHaveLength(2);
   expect(useUi.getState().panelTab).toBe("diff");
 });

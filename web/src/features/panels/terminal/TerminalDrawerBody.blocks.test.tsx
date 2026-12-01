@@ -15,7 +15,7 @@ import { registerTerminal, terminalKey } from "./terminalControls";
 vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId, autoFocus }: { terminalId?: string; autoFocus?: boolean }) => <div data-autofocus={autoFocus ? "yes" : "no"}>Output of {terminalId ?? "main"}</div> }));
 
 let mock: MockApi;
-const blockReads = () => wire().filter((call) => /\/blocks$/.test(call.path));
+const blockReads = () => wire().filter((call) => /\/terminals\/t2\/blocks$/.test(call.path));
 const opened = () => wire().filter((call) => call.method === "POST" && call.path === "/api/threads/th/terminals").map((call) => call.body);
 const terminal: TerminalInfo = { id: "t2", thread_id: "th", title: "npm test", group: "g2", direction: null, alive: false, exit_code: 0, clients: 1, script: null, created_at: new Date().toISOString() };
 const block: CommandBlock = {
@@ -74,6 +74,15 @@ describe("command blocks in the drawer", () => {
     await waitFor(() => expect(blockReads().length).toBeGreaterThan(1), { timeout: 7000 });
     expect(await screen.findByRole("group", { name: "Command blocks" })).toBeInTheDocument();
   }, 12000);
+
+  it("reads the first terminal's blocks too when the service does not list it as a tab", async () => {
+    mock.terminals.seed("th", []);
+    mock.terminals.setBlocks("th", "main", [block], { b1: "ok\n" });
+    setBlocksApi(null);
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    expect(await screen.findByRole("group", { name: "Command npm test" })).toBeInTheDocument();
+    expect(wire().filter((call) => /\/terminals\/main\/blocks$/.test(call.path)).length).toBeGreaterThan(0);
+  });
 
   it("draws the blocks of the shown terminal, and Run again types the line into that terminal's input without a newline", async () => {
     mock.terminals.setBlocks("th", "t2", [block], { b1: "ok\n" });

@@ -213,7 +213,9 @@ offered, allow is answered as a refusal), subagent approvals, cancel through `tu
 Sessions always start asking (`promptUnmatched`, `:ask-me`); T3 recorded two of the four full-access.
 
 Checked by hand: the bundled binary opened and closed a session against a stand-in `muse serve` script over real stdio
-(no `muse` is installed here). Not done, so Planned: any run against a real `muse` or model turn; `question` frames
+(no `muse` is installed here). The core now discovers a `muse` on PATH as the `muse` engine and starts every turn through
+this family with Supervised and Full access; it adds no key, because the person's own `muse login` is the sign-in.
+Not done, so Planned: any run against a real `muse` or model turn; `question` frames
 (`userInput/*`, from T3's adapter, no transcript); resume against a real server; subagents as `background` frames (their item
 never ends in the recordings); `stopTask`, `readHistory`, `rollback`, fork; attachments; the denial message
 (Muse's reject choice takes feedback, field unverified); session MCP; a person's message during a held run; the Linux `env`

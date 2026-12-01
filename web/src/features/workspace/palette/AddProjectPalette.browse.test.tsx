@@ -73,7 +73,7 @@ it("says No results when the typed name matches no folder", async () => {
 type Win = { __TAURI_INTERNALS__?: { invoke: (command: string) => unknown } };
 /** The page inside the desktop app, whose shell answers `pick_folder` with `answer`. */
 async function inDesktop(answer: unknown) {
-  vi.spyOn(client, "shell").mockResolvedValue({ attached: true, windows: 1, facts: { cli: null, permissions: [] } });
+  vi.spyOn(client, "shell").mockResolvedValue({ attached: true, windows: 1, facts: { cli: null, permissions: [] }, background: { paused: false, rule: null, profile: "balanced" } });
   const invoke = vi.fn(() => answer);
   (window as unknown as Win).__TAURI_INTERNALS__ = { invoke };
   await readShellStatus();
@@ -81,7 +81,7 @@ async function inDesktop(answer: unknown) {
 }
 afterEach(async () => {
   (window as unknown as Win).__TAURI_INTERNALS__ = undefined;
-  vi.spyOn(client, "shell").mockResolvedValue({ attached: false, windows: 0, facts: { cli: null, permissions: [] } });
+  vi.spyOn(client, "shell").mockResolvedValue({ attached: false, windows: 0, facts: { cli: null, permissions: [] }, background: { paused: false, rule: null, profile: "balanced" } });
   await readShellStatus();
   vi.restoreAllMocks();
 });

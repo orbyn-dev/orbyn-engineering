@@ -64,7 +64,7 @@ fn only_notice(page: &AutopilotSecondEngineNotices) -> &AutopilotSecondEngineNot
     }
 }
 
-async fn running(engines: &[(&str, bool)]) -> (World, String) {
+async fn engine_world(engines: &[(&str, bool)]) -> World {
     let w = world_tiered(true, Arc::new(|_, _| Turn::Hang), engines, true).await;
     // The world starts its lead thread on the first engine; read that engine back by thread id so the
     // helper never depends on a place in the argument.
@@ -89,6 +89,11 @@ async fn running(engines: &[(&str, bool)]) -> (World, String) {
             .insert((*engine).into(), ApprovalTurn::Reply(YES.into()));
     }
     w.core.set_crew_engine_approvers();
+    w
+}
+
+async fn running(engines: &[(&str, bool)]) -> (World, String) {
+    let w = engine_world(engines).await;
     let (answer, error) = w.start(brief(json!({})), key()).await;
     assert!(!error, "{answer}");
     let id = answer["task"].as_str().unwrap().to_owned();
@@ -152,7 +157,10 @@ async fn a_missing_second_vendor_denies_and_retains_the_notice_signal() {
 
 #[tokio::test]
 async fn invalid_denied_and_tool_using_engine_responses_fail_closed() {
-    for turn in [
+    // One world for every case; each case starts its own task, because each denial is one more on that
+    // task's run and three in a row stop it.
+    let w = engine_world(&[("alpha", false), ("beta", false)]).await;
+    for (case, turn) in [
         ApprovalTurn::Reply("yes".into()),
         ApprovalTurn::Reply(r#"{"approve":true,"reason":""}"#.into()),
         ApprovalTurn::Reply(r#"{"approve":false,"reason":"Outside the brief."}"#.into()),
@@ -160,8 +168,16 @@ async fn invalid_denied_and_tool_using_engine_responses_fail_closed() {
         ApprovalTurn::Session,
         ApprovalTurn::OverBudget,
         ApprovalTurn::Fail,
-    ] {
-        let (w, id) = running(&[("alpha", false), ("beta", false)]).await;
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = super::autopilot_support::second_task(
+            &w,
+            &format!("engine {case}"),
+            &format!("src/case-{case}/**"),
+        )
+        .await;
         w.approval_turns.lock().unwrap().insert("beta".into(), turn);
         assert!(matches!(
             request(&w, &id, ActionKind::Command, "npm install zod").await,

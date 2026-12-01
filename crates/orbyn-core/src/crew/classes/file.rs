@@ -106,6 +106,30 @@ pub async fn base_commit(root: &Path) -> Option<String> {
     is_commit(&sha).then_some(sha)
 }
 
+/// Whether `root` is a linked worktree of its repository rather than the repository's own checkout: its git directory is not
+/// the common one. A folder git cannot read is not linked.
+pub async fn is_linked_worktree(root: &Path) -> bool {
+    let read = |args: &'static [&'static str]| async move {
+        let out = crate::source_control::git::git_hardened(root, args)
+            .await
+            .ok()?;
+        let path = std::path::PathBuf::from(text(&out));
+        let path = if path.is_absolute() {
+            path
+        } else {
+            root.join(path)
+        };
+        std::fs::canonicalize(path).ok()
+    };
+    match (
+        read(&["rev-parse", "--git-dir"]).await,
+        read(&["rev-parse", "--git-common-dir"]).await,
+    ) {
+        (Some(dir), Some(common)) => dir != common,
+        _ => false,
+    }
+}
+
 /// A ref the rules are also read at: the project's default branch, which a checkout or a commit on the way does not move.
 #[derive(Clone, Debug)]
 pub struct PinnedRef {

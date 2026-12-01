@@ -1,6 +1,6 @@
 // The reads the inbox adds to the Autopilot client: the after-merge Review queue and the background crews with their runs.
-// Held commands and stops come from `approvals/api.ts`. Reads only: no write path is added here, and every answer goes through
-// the guards that already exist. Every Crew route answers 404 while Crew Preview is off.
+// Held commands and stops come from `approvals/api.ts`. One write lives here: dismissing a shared needs-you item on this device.
+// Every answer goes through the guards that already exist. Every Crew route answers 404 while Crew Preview is off.
 import { ApiFailure, request } from "../../../api/client";
 import type { AutopilotReviewItem } from "../../../generated/AutopilotReviewItem";
 import type { AutopilotWatch } from "../../../generated/AutopilotWatch";
@@ -12,7 +12,10 @@ import type { BackgroundRunList } from "../../../generated/BackgroundRunList";
 import type { FlowBoard } from "../../../generated/FlowBoard";
 import type { FlowCard } from "../../../generated/FlowCard";
 import type { FlowCrewList } from "../../../generated/FlowCrewList";
+import type { NeedsYouDismissBody } from "../../../generated/NeedsYouDismissBody";
+import type { NeedsYouDismissed } from "../../../generated/NeedsYouDismissed";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
+import type { NeedsYouKind } from "../../../generated/NeedsYouKind";
 import type { NeedsYouList } from "../../../generated/NeedsYouList";
 
 const PAGE = 200;
@@ -92,6 +95,15 @@ export const needsApi = {
       return {} as Record<string, string>;
     });
     return { watch: { items: watchItems, names }, stopped: { items: stoppedItems }, twice: { items: twiceItems }, gate: { items: gateItems }, questions: { items: questionRows } };
+  },
+  /**
+   * Hides one dismissible shared item on this device. The audit row and the dismissal are the service's; the task, run or
+   * merge behind the item is never touched. A service without the route (or with Preview off) answers 404, which the Inbox
+   * reads as "keep hiding it here".
+   */
+  dismissNeedsYou(kind: NeedsYouKind, id: string): Promise<NeedsYouDismissed> {
+    const body: NeedsYouDismissBody = { kind, id };
+    return request<NeedsYouDismissed>("POST", "/api/crew/needs-you/dismiss", body);
   },
   /** The background crews that have a run waiting for review, each with its runs. */
   async backgroundWaiting(signal?: AbortSignal): Promise<{ crew: BackgroundCrew; runs: BackgroundRun[] }[]> {

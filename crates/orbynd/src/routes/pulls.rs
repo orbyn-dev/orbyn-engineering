@@ -651,12 +651,7 @@ async fn unlink_pull(
     Path((id, number)): Path<(String, u64)>,
     Query(query): Query<RepoQuery>,
 ) -> ApiResult<StatusCode> {
-    orbyn_core::in_repo(query.repo_id, async {
-        state.core.scoped_thread(&id)?;
-        let repo = state.core.pull_repo(&id)?;
-        state.core.store.unlink_pull(&id, &repo, number)
-    })
-    .await?;
+    orbyn_core::in_repo(query.repo_id, async { state.core.unlink_pull(&id, number) }).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

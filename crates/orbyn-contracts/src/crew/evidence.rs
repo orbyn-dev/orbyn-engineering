@@ -35,6 +35,114 @@ pub struct EvidenceArtifact {
 }
 }
 
+/// The most bytes a stored page detail takes once serialized.
+pub const PAGE_DETAIL_MAX_BYTES: usize = 4096;
+/// The most first errors, rule names, and the longest of each, that a page detail keeps.
+pub const PAGE_ERRORS_MAX: usize = 3;
+pub const PAGE_ERROR_CHARS: usize = 200;
+pub const PAGE_RULES_MAX: usize = 10;
+pub const PAGE_RULE_CHARS: usize = 64;
+pub const PAGE_LABEL_CHARS: usize = 64;
+
+wire! {
+/// What one page check observed, capped so the stored row stays small. Numbers are whole: a stored object holds integers
+/// only, so a ratio is parts per million. `truncated` says the core cut a list or a text to fit the cap.
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PageDetail {
+    Preview {
+        /// The page's HTTP status, when the host reported one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        status: Option<u16>,
+        console_errors: u32,
+        first_errors: Vec<String>,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Accessibility {
+        violations: u32,
+        minor: u32,
+        moderate: u32,
+        serious: u32,
+        critical: u32,
+        rules: Vec<String>,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Performance {
+        metric: String,
+        #[ts(type = "number")]
+        measured: u64,
+        #[ts(type = "number")]
+        limit: u64,
+        unit: String,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Visual {
+        #[ts(type = "number")]
+        differing_pixels: u64,
+        #[ts(type = "number")]
+        total_pixels: u64,
+        /// The most the check allowed to differ, in parts per million of the pixels.
+        limit_ppm: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        baseline: Option<CrewHash>,
+        #[serde(default)]
+        truncated: bool,
+    },
+}
+}
+
+impl PageDetail {
+    /// Checks the caps the core applies before it stores a detail.
+    pub fn validate(&self) -> Verdict {
+        let texts = |what: &str, items: &[String], max: usize, chars: usize| -> Verdict {
+            if items.len() > max {
+                return Err(super::common::CrewError::invalid(format!(
+                    "page.{what}: at most {max}"
+                )));
+            }
+            if items.iter().any(|item| item.chars().count() > chars) {
+                return Err(super::common::CrewError::invalid(format!(
+                    "page.{what}: each at most {chars} characters"
+                )));
+            }
+            Ok(())
+        };
+        match self {
+            Self::Preview { first_errors, .. } => {
+                texts(
+                    "first_errors",
+                    first_errors,
+                    PAGE_ERRORS_MAX,
+                    PAGE_ERROR_CHARS,
+                )?;
+            }
+            Self::Accessibility { rules, .. } => {
+                texts("rules", rules, PAGE_RULES_MAX, PAGE_RULE_CHARS)?;
+            }
+            Self::Performance { metric, unit, .. } => {
+                texts(
+                    "metric and unit",
+                    &[metric.clone(), unit.clone()],
+                    2,
+                    PAGE_LABEL_CHARS,
+                )?;
+            }
+            Self::Visual { .. } => {}
+        }
+        let bytes = serde_json::to_string(self).map_or(usize::MAX, |text| text.len());
+        if bytes > PAGE_DETAIL_MAX_BYTES {
+            return Err(super::common::CrewError::invalid(format!(
+                "page: at most {PAGE_DETAIL_MAX_BYTES} bytes"
+            )));
+        }
+        Ok(())
+    }
+}
+
 crew_object! {
 /// What ran, on which commit, and what it proves and does not prove.
 pub struct Evidence {
@@ -58,6 +166,11 @@ pub struct Evidence {
     pub artifacts: Vec<EvidenceArtifact>,
     pub proves: CrewShortText,
     pub does_not_prove: CrewShortText,
+    /// What a page check observed, capped. Absent for every other check, and for a row stored before it existed, so those
+    /// rows keep their bytes and their id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page: Option<PageDetail>,
 }
 }
 
@@ -69,6 +182,9 @@ impl Evidence {
             return Err(super::common::CrewError::invalid(
                 "excerpt: at most 4000 characters",
             ));
+        }
+        if let Some(page) = &self.page {
+            page.validate()?;
         }
         count("artifacts", self.artifacts.len(), 0, 64)
     }

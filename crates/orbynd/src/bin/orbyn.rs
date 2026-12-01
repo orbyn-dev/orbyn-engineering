@@ -3,6 +3,10 @@
 //! through `service.json` in the data folder, which the service writes at start, and
 //! removes at exit.
 
+#[path = "../cli/app.rs"]
+mod cli_app;
+#[path = "../cli/bridge.rs"]
+mod cli_bridge;
 #[path = "../cli/service.rs"]
 mod cli_service;
 #[cfg(windows)]
@@ -68,8 +72,13 @@ enum Command {
         #[arg(long)]
         no_open: bool,
     },
-    /// Open the desktop app, on a folder if named.
-    App { path: Option<PathBuf> },
+    /// Open the desktop app, on a folder if named. With no folder, the current
+    /// folder is used only inside a Git repository with a running service;
+    /// otherwise the bare link opens.
+    App {
+        /// A folder to open, registered first if it is new. It starts untrusted.
+        path: Option<PathBuf>,
+    },
     /// Run the service from this user's login, with no terminal.
     #[command(subcommand)]
     Service(ServiceCommand),
@@ -1024,13 +1033,11 @@ async fn start(cli: &Cli, path: Option<&Path>, no_open: bool) -> Outcome<()> {
     Ok(())
 }
 
-async fn open_app(cli: &Cli, path: Option<&Path>) -> Outcome<()> {
-    let Some(path) = path else {
-        return open("orbyn://");
-    };
-    let service = Service::find(&data_dir(cli)?)?;
-    let project = project_for(&service, path).await?;
-    open(&format!("orbyn://new/{project}"))
+/// Whether `start` or a parent holds `.git`: a filesystem check, so nothing runs.
+fn inside_git_repo(start: &Path) -> bool {
+    start
+        .ancestors()
+        .any(orbyn_core::source_control::git::is_git_repo)
 }
 
 fn home_dir() -> Outcome<PathBuf> {
@@ -1274,7 +1281,7 @@ async fn run(cli: Cli) -> Outcome<()> {
                 .map_err(Failure::new);
         }
         Command::Start { path, no_open } => return start(&cli, path.as_deref(), *no_open).await,
-        Command::App { path } => return open_app(&cli, path.as_deref()).await,
+        Command::App { path } => return cli_app::open_app(&cli, path.as_deref()).await,
         Command::Service(service) => return service_command(&cli, service),
         Command::Browser(BrowserCommand::Setup) => {
             if !cfg!(any(target_os = "macos", windows)) {
@@ -1303,16 +1310,16 @@ async fn run(cli: Cli) -> Outcome<()> {
             return update(&cli, &wanted).await;
         }
         Command::Uninstall { dry_run } => return uninstall(&cli, *dry_run).await,
-        Command::AcpMcpBridge => return acp_mcp_bridge().await,
+        Command::AcpMcpBridge => return cli_bridge::acp_mcp_bridge().await,
         Command::AcpMcpCall {
             tool,
             arguments_json,
-        } => return acp_mcp_call(tool, arguments_json).await,
+        } => return cli_bridge::acp_mcp_call(tool, arguments_json).await,
         Command::ClaudeHistory {
             method,
             session_id,
             options,
-        } => return claude_history(method, session_id, options.as_deref()),
+        } => return cli_bridge::claude_history(method, session_id, options.as_deref()),
         _ => {}
     }
     let service = Service::find(&data_dir(&cli)?)?;
@@ -1362,63 +1369,6 @@ fn usage(message: impl Into<String>) -> Failure {
     }
 }
 
-fn bridge_endpoint(command: &str) -> Outcome<String> {
-    use orbyn_core::agents::acp_mcp_bridge::{ENDPOINT_FILE_ENV, read_endpoint};
-    std::env::var_os(ENDPOINT_FILE_ENV)
-        .filter(|file| !file.is_empty())
-        .and_then(|file| read_endpoint(std::path::Path::new(&file)))
-        .ok_or_else(|| {
-            usage(format!(
-                "{command} needs {ENDPOINT_FILE_ENV} to name the endpoint file an Orbyn run leaves."
-            ))
-        })
-}
-
-async fn acp_mcp_bridge() -> Outcome<()> {
-    let endpoint = bridge_endpoint("acp-mcp-bridge")?;
-    let input = tokio::io::BufReader::new(tokio::io::stdin());
-    orbyn_core::agents::acp_mcp_bridge::run_bridge(&endpoint, input, tokio::io::stdout())
-        .await
-        .map_err(|error| Failure::new(error.to_string()))
-}
-
-async fn acp_mcp_call(tool: &str, arguments_json: &str) -> Outcome<()> {
-    let endpoint = bridge_endpoint("acp-mcp-call")?;
-    let arguments: Value = serde_json::from_str(arguments_json)
-        .map_err(|_| usage("acp-mcp-call arguments must be valid JSON."))?;
-    if !arguments.is_object() {
-        return Err(usage("acp-mcp-call arguments must be a JSON object."));
-    }
-    let result = orbyn_core::agents::acp_mcp_bridge::call_tool(&endpoint, tool, arguments)
-        .await
-        .map_err(|error| Failure::new(error.to_string()))?;
-    println!("{result}");
-    Ok(())
-}
-
-fn claude_history(method: &str, session: &str, options: Option<&str>) -> Outcome<()> {
-    use orbyn_core::agents::claude_history::{HistoryOptions, session_messages};
-    match method {
-        "getSessionMessages" => {}
-        "forkSession" => {
-            return Err(usage(
-                "Forking writes into Claude's own history, which Orbyn only reads. \
-                 Use `claude --resume <session-id> --fork-session` instead.",
-            ));
-        }
-        other => return Err(usage(format!("Unknown Claude history method {other}."))),
-    }
-    let options: HistoryOptions = match options {
-        Some(text) => serde_json::from_str(text)
-            .map_err(|error| usage(format!("Claude history options are not valid: {error}")))?,
-        None => HistoryOptions::default(),
-    };
-    let messages =
-        session_messages(session, &options).map_err(|error| Failure::new(error.to_string()))?;
-    println!("{}", Value::from(messages));
-    Ok(())
-}
-
 #[tokio::main]
 async fn run_command(cli: Cli) -> Outcome<()> {
     run(cli).await
@@ -1461,5 +1411,19 @@ mod tests {
             assert_eq!(selected.release_id, "checked-release");
             assert_eq!(selected.operation, operation);
         }
+    }
+
+    #[test]
+    fn inside_git_repo_walks_up_from_a_nested_folder() {
+        let root = std::env::temp_dir().join(format!(
+            "orbyn-inside-git-repo-{}",
+            orbyn_core::util::new_id()
+        ));
+        let nested = root.join("src").join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(!inside_git_repo(&nested), "no .git yet");
+        std::fs::create_dir(root.join(".git")).unwrap();
+        assert!(inside_git_repo(&nested));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

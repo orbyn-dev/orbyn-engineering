@@ -34,6 +34,8 @@ function install(options: {
       if (id !== DEVICE.id) return Promise.reject(new Error("wrong device"));
       return options.act ? options.act(action) : Promise.resolve(answer());
     },
+    tools: async () => ({ tools: [], checked_at: "2026-11-08T10:00:00Z" }),
+    installAgentDevice: async () => ({ state: "done" as const }),
   };
   setDevicesApi(api);
   return { api, calls };

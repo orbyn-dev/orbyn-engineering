@@ -19,6 +19,15 @@ denied: number, tripwires: number,
  */
 areas_changed?: Array<AutopilotAreaChanged>, 
 /**
+ * Things that needed the person and were announced since the digest was last claimed (or, before the first claim, in
+ * the window): the "3 things waited" of the device notification (KC10).
+ */
+waited: number, 
+/**
+ * Of those, the ones that still wait right now: the "2 are still open".
+ */
+still_open: number, 
+/**
  * Nothing happened, so no notification is due.
  */
 quiet: boolean, };

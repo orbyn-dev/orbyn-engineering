@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { createDevicesMock, deviceFixtures } from "../../../mock/devices";
+import { createAgentDeviceApiMock, createDevicesMock, deviceFixtures } from "../../../mock/devices";
 import { setViewportWidth } from "../../test-support";
 import { DevicesPanel } from "./DevicesPanel";
+import { setAgentApi } from "./agentApi";
 import { setDevicesApi } from "./api";
 
 afterEach(() => { setDevicesApi(null); vi.unstubAllGlobals(); });
@@ -334,4 +335,22 @@ it("guards against two clicks in the same tick: one write, even before the panel
   act(() => { fireEvent.click(home); fireEvent.click(home); });
   await waitFor(() => expect(screen.getByRole("button", { name: "Home" })).toBeEnabled());
   expect(mock.writes).toEqual(["android:Pixel_8_API_35:button:home"]);
+});
+
+it("opens the setup hub on step 1 from Setup and tools, and on Agent access from the menu entry", async () => {
+  setDevicesApi(createDevicesMock());
+  setAgentApi(createAgentDeviceApiMock());
+  const user = userEvent.setup();
+  render(<DevicesPanel />);
+  await user.click(await screen.findByRole("button", { name: "Devices menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Setup and tools…" }));
+  expect(await screen.findByRole("radiogroup", { name: "Platform" })).toBeVisible();
+  await user.click(screen.getAllByRole("button", { name: "Back to devices" })[0]!);
+  await user.click(await screen.findByRole("button", { name: "Devices menu" }));
+  const entry = await screen.findByRole("menuitem", { name: "Agent access…" });
+  expect(entry).toBeEnabled();
+  await user.click(entry);
+  expect(await screen.findByRole("heading", { name: "Agent access" })).toBeVisible();
+  expect(await screen.findByRole("switch", { name: "Let agents use devices" })).toBeVisible();
+  setAgentApi(null);
 });

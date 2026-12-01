@@ -192,6 +192,7 @@ impl Core {
         draft: &PullRequestDraft,
     ) -> Result<String> {
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         let url = create_pull(
             forge,
             cwd,

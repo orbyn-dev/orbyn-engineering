@@ -249,6 +249,46 @@ fn emit_all(
 
 type Key = (String, String);
 
+/// What one pty output chunk is to the item. A pending write and a fresh resize can both be
+/// true at once: the person answered, and the pty is also redrawing after a resize.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Print {
+    /// The person wrote in the terminal: the clear says input.
+    Input,
+    /// The pty redrew the screen after a resize the service asked for. A repaint shows what
+    /// the person already saw, so it is not the program printing.
+    Repaint,
+    /// The program printed again.
+    Program,
+}
+
+impl Print {
+    /// What one chunk is: the person's answer first, then the pty's own repaint of a resize,
+    /// then the program printing. The write wins over a resize, because what follows a
+    /// person's answer is the echo of what they typed. `repaint` is the chunk's own record,
+    /// taken when the reader read it and carried with the bytes; it is never asked again here,
+    /// because the answer would be about this moment and not about the chunk.
+    fn of(wrote: bool, repaint: bool) -> Self {
+        if wrote {
+            Self::Input
+        } else if repaint {
+            Self::Repaint
+        } else {
+            Self::Program
+        }
+    }
+
+    /// The clear this chunk earns. A repaint earns none: the item stays and its quiet time
+    /// keeps counting from the last print the program made.
+    fn notices(self, hub: &AttentionHub, thread_id: &str, terminal_id: &str) -> Vec<Notice> {
+        match self {
+            Self::Input => hub.input(thread_id, terminal_id),
+            Self::Program => hub.output(thread_id, terminal_id),
+            Self::Repaint => Vec::new(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Episode {
     active: Option<Active>,
@@ -684,35 +724,54 @@ async fn run(watch: Watch) {
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            received = output.recv() => match received {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    // A write that has not reached its own branch yet still wins over
-                    // the echo it causes: the person answered, so the clear says input.
-                    let wrote = written.has_changed().unwrap_or(false);
-                    if wrote {
-                        let _ = written.borrow_and_update();
+            received = output.recv() => {
+                // What the chunk was when the reader read it. A resize landing between that read
+                // and this one used to change the answer: the repaint of that later resize would
+                // clear the item, and the program's own print would keep it.
+                let repaint = match received {
+                    Ok(chunk) => chunk.repaint(),
+                    // Chunks were dropped on the way, so this receive has no bytes and no
+                    // attribution at all: nothing is classified here. The retained chunks that
+                    // follow carry their own recorded attribution, so either answer guessed for
+                    // the dropped ones would invent evidence about reads that never arrived.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => {
+                        tracing::warn!(count, terminal = %terminal_id, "attention watcher lagged behind the pty");
+                        continue;
                     }
-                    let notices = if wrote {
-                        hub.input(&thread_id, &terminal_id)
-                    } else {
-                        hub.output(&thread_id, &terminal_id)
-                    };
-                    emit_all(&store, &shell, notices, &terminal_title, &engine);
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        emit_all(
+                            &store,
+                            &shell,
+                            hub.closed(&thread_id, &terminal_id),
+                            &terminal_title,
+                            &engine,
+                        );
+                        return;
+                    }
+                };
+                // A write that has not reached its own branch yet still wins over
+                // the echo it causes: the person answered, so the clear says input.
+                let wrote = written.has_changed().unwrap_or(false);
+                if wrote {
+                    let _ = written.borrow_and_update();
+                }
+                // A pty redraws its screen when the pane is resized, and that repaint is
+                // output like any other: it arrives on this same read, with no byte to
+                // say it is a repaint. It shows what the screen already showed, so it
+                // neither clears the item nor restarts the quiet time. It is still output,
+                // though: a console whose first read is a repaint has been heard from, and
+                // without this the quiet watch never starts and its question is never seen.
+                let cause = Print::of(wrote, repaint);
+                if cause == Print::Repaint {
                     printed = true;
-                    last_output = Instant::now();
-                    since = crate::util::now();
+                    continue;
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    emit_all(
-                        &store,
-                        &shell,
-                        hub.closed(&thread_id, &terminal_id),
-                        &terminal_title,
-                        &engine,
-                    );
-                    return;
-                }
-            },
+                let notices = cause.notices(&hub, &thread_id, &terminal_id);
+                emit_all(&store, &shell, notices, &terminal_title, &engine);
+                printed = true;
+                last_output = Instant::now();
+                since = crate::util::now();
+            }
             changed = writes.changed() => {
                 if changed.is_err() {
                     emit_all(

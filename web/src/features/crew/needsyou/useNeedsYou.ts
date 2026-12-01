@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ApiFailure } from "../../../api/client";
+import { ApiFailure } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
-import { useAsync } from "../../../lib/useAsync";
+import { useAsync, toFailure } from "../../../lib/useAsync";
 import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
@@ -18,9 +18,9 @@ export const NEEDS_REFRESH_MS = 30_000;
 const NO_AREAS: AutopilotAreas = { project: "", ceiling: "full", as_of: 0, enforced: true, total: 0, rows: [] };
 
 /**
- * "Stop answered" and "Autonomy row dismissed", for the beta, are client-side only: no route says a trip-wire stop was dealt with or
- * that a person has seen a demotion, so a dismissal is remembered in this browser's local storage and hidden here. It changes nothing
- * on the service and is not shared with other windows or devices. New routes would replace this.
+ * "Stop answered" and "Autonomy row dismissed", for the beta, are client-side only for the rows no route carries: the stops read and
+ * autonomy demotions. A shared needs-you row dismisses through `needsApi.dismissNeedsYou` and falls back to the local hide only when
+ * the service has no such route. A local dismissal changes nothing on the service and is not shared with other windows or devices.
  */
 const DISMISSED_KEY = "orbyn.needsyou.dismissedStops";
 const DISMISSED_AUTONOMY_KEY = "orbyn.needsyou.dismissedAutonomy";
@@ -57,7 +57,7 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 export type NeedsState =
   | { status: "loading" }
   | { status: "error"; failure: ApiFailure; retry(): void }
-  | { status: "ready"; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
+  | { status: "ready"; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
 
 /**
  * The inbox from the routes that exist. Mount it only while Crew Preview is on (`NeedsYouInbox` does): it reads at once. One source failing does not hide the others: the ones that read are listed, and the ones
@@ -69,6 +69,8 @@ export function useNeedsYou(project: string | null): NeedsState {
   // Approving a held command is the Approvals tab's own flow; the inbox only denies (and opens).
   const [dismissed, setDismissed] = useState(() => readDismissed(DISMISSED_KEY));
   const [dismissedAutonomy, setDismissedAutonomy] = useState(() => readDismissed(DISMISSED_AUTONOMY_KEY));
+  /** The service's answer to a shared-row dismissal that was neither a success nor a service without the route. */
+  const [dismissFailure, setDismissFailure] = useState<ApiFailure | null>(null);
   const held = useHeldCommands(() => undefined);
   const stops = useAsync("needs-stops", (signal) => crewApi.stops(signal));
   const review = useAsync("needs-review", (signal) => needsApi.reviewQueue(signal));
@@ -109,6 +111,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   }, [quietStops, quietReview, quietBackground, quietShared, quietNotices, quietRefused, quietAreas]);
 
   const retry = useCallback(() => {
+    setDismissFailure(null);
     void reloadHeld();
     void reloadStops();
     void reloadReview();
@@ -171,7 +174,16 @@ export function useNeedsYou(project: string | null): NeedsState {
     });
   }, [project, areaRows]);
   const dismissNotice = notices.dismiss;
+  /** The old, browser-only hide: autonomy demotions, stops from the stops read, and a shared row when its route is absent. */
+  const hideLocally = useCallback((id: string) => {
+    setDismissed((now) => {
+      const next = new Set(now).add(dismissKey(id));
+      writeDismissed(DISMISSED_KEY, next);
+      return next;
+    });
+  }, []);
   const dismiss = useCallback((id: string) => {
+    setDismissFailure(null);
     if (id.startsWith("second-engine:")) { dismissNotice(Number(id.slice("second-engine:".length))); return; }
     if (id.startsWith("autonomy:")) {
       setDismissedAutonomy((now) => {
@@ -181,12 +193,23 @@ export function useNeedsYou(project: string | null): NeedsState {
       });
       return;
     }
-    setDismissed((now) => {
-      const next = new Set(now).add(dismissKey(id));
-      writeDismissed(DISMISSED_KEY, next);
-      return next;
-    });
-  }, [dismissNotice]);
+    // A shared-read row hides on the service itself, then one reload drops it from the Inbox and the sidebar count together.
+    // The row stays on screen while the call runs. A service without the route keeps the old browser-only hide.
+    const item = items.find((one) => one.id === id);
+    if (item?.serviceKind && item.serviceId && item.dismissible) {
+      void needsApi.dismissNeedsYou(item.serviceKind, item.serviceId)
+        .then(() => reloadShared())
+        .catch((error: unknown) => {
+          if (error instanceof ApiFailure && error.status === 404) {
+            hideLocally(id);
+            return;
+          }
+          setDismissFailure(toFailure(error));
+        });
+      return;
+    }
+    hideLocally(id);
+  }, [dismissNotice, hideLocally, items, reloadShared]);
 
   const hold = useCallback((id: string) => {
     const row = heldRows.find((one) => one.id === id);
@@ -211,5 +234,5 @@ export function useNeedsYou(project: string | null): NeedsState {
   const pending = [stops, review, background, shared, refused, notices].some((read) => read.status === "loading") || (project !== null && areas.status === "loading");
   if (failed.length === reads.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
   if (pending && items.length === 0) return { status: "loading" };
-  return { status: "ready", items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
+  return { status: "ready", items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
 }

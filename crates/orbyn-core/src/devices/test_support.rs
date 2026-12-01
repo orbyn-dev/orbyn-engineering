@@ -122,7 +122,17 @@ impl Fake {
     }
 
     pub(crate) fn devices(&self) -> Devices {
-        Devices::for_tests(self.all_tools(), Timeouts::default(), Some(self.avd_home()))
+        self.devices_in(self.dir.path().join("data"))
+    }
+
+    pub(super) fn devices_in(&self, data_dir: PathBuf) -> Devices {
+        Devices::for_tests(
+            self.all_tools(),
+            Timeouts::default(),
+            Some(self.avd_home()),
+            data_dir,
+            None,
+        )
     }
 
     /// A service whose platform tools are all missing, so the list reports both platforms
@@ -138,7 +148,13 @@ impl Fake {
     }
 
     pub(super) fn devices_with(&self, tools: Tools, timeouts: Timeouts) -> Devices {
-        Devices::for_tests(tools, timeouts, Some(self.avd_home()))
+        Devices::for_tests(
+            tools,
+            timeouts,
+            Some(self.avd_home()),
+            self.dir.path().join("data"),
+            None,
+        )
     }
 
     pub(super) fn fast_timeouts() -> Timeouts {

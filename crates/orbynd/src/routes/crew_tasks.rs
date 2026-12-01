@@ -28,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/crew/flow/tasks/{id}/artifacts", get(task_artifacts))
         .route("/api/crew/flow/tasks/{id}/lanes", get(lanes))
         .route("/api/crew/flow/tasks/{id}/run", get(run))
+        .route("/api/crew/tasks/{id}/ledger", get(task_ledger))
         .route("/api/crew/tasks/{id}/samples", get(task_samples))
 }
 
@@ -121,4 +122,15 @@ async fn task_samples(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_task_samples(&id)?))
+}
+
+/// One task's ledger lines (KC8): the resume, the stop after a second death, the excused off time, a cancel, a re-run of
+/// the checks and a restart of a stopped task, oldest first. `limit` and `offset`. A kind, a time and at most one number
+/// or fixed word per line; an unknown task is `404 not_found`.
+async fn task_ledger(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    query: QueryMap,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_task_ledger(&id, page(&query)?)?))
 }

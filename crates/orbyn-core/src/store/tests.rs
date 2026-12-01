@@ -10,14 +10,14 @@ use super::*;
 use crate::error::CoreError;
 use crate::testing::TempDir;
 
-struct Fixture {
+pub(super) struct Fixture {
     path: PathBuf,
-    store: Store,
-    thread: String,
+    pub(super) store: Store,
+    pub(super) thread: String,
     _dir: TempDir,
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let dir = TempDir::new();
     let path = dir.path().join("orbyn.sqlite3");
     let store = Store::open(&path, "epoch-a").unwrap();
@@ -40,7 +40,7 @@ fn fixture() -> Fixture {
     }
 }
 
-fn thread_in(store: &Store, project: &str) -> String {
+pub(super) fn thread_in(store: &Store, project: &str) -> String {
     store
         .create_thread(NewThread {
             project_id: project.to_owned(),

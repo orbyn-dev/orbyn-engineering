@@ -6,13 +6,15 @@ import { ChecksCell, ChecksResult, CommentsCell, ReviewersCell, YourReviewCell, 
 import { changesNeedYou, checksView, yourReview, type PullDetails } from "../model/pullModel";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { detailsKey, type DetailsByKey } from "../model/pullModel";
+import { RunMark } from "./RunMark";
 
 /**
  * The one word after the title. A known conflict is the state label, so it wins over Ready to merge.
  * The list carries mergeability from its details read; a forge that does not say, or details that have
- * not arrived, leave the word as it was rather than hiding a row's merge.
+ * not arrived, leave the word as it was rather than hiding a row's merge. While the details are still on their way
+ * (`waiting`) no "Ready to merge" is drawn at all, so a row never says it can merge and then turns into Conflicts.
  */
-export const stateWord = (pull: PullListEntry["pull"], mergeable?: string | null) =>
+export const stateWord = (pull: PullListEntry["pull"], mergeable?: string | null, waiting = false) =>
   pull.state === "merged"
     ? "Merged"
     : pull.state === "closed"
@@ -22,7 +24,7 @@ export const stateWord = (pull: PullListEntry["pull"], mergeable?: string | null
         : mergeable === "conflicting"
           ? "Conflicts"
           : pull.review_state === "approved" && pull.checks_state === "pass"
-            ? "Ready to merge"
+            ? waiting ? null : "Ready to merge"
             : null;
 const STATE_ICON = { merged: GitMerge, closed: GitPullRequestClosed, draft: GitPullRequestDraft, open: GitPullRequest } as const;
 
@@ -95,6 +97,8 @@ function PhoneLine({ entry, details, env }: { entry: PullListEntry; details: Pul
 export interface PullRowsProps {
   rows: readonly PullListEntry[];
   details: DetailsByKey;
+  /** The pull requests a crew run made, by `detailsKey`: the rows the marker leads. */
+  runs: ReadonlySet<string>;
   env: CellEnv;
   picked: readonly PullListEntry[];
   revealed: boolean;
@@ -110,7 +114,7 @@ export interface PullRowsProps {
 }
 
 export function PullRows(props: PullRowsProps) {
-  const { rows, details, env, picked } = props;
+  const { rows, details, runs, env, picked } = props;
   // The phone row's third line duplicates what the hidden columns say, so it is rendered only in the phone layout.
   const phone = useLayoutWidth() === "phone";
   return (
@@ -120,7 +124,8 @@ export function PullRows(props: PullRowsProps) {
         const isPicked = picked.some((one) => one.project_id === project && one.pull.number === pull.number);
         const row = details.get(detailsKey(project, pull.number));
         // Whether it merges cleanly comes with the row's details, so the word waits for them.
-        const word = stateWord(pull, row?.mergeable);
+        // Details still on their way: mergeability is unknown, so the row claims no merge yet. A failed read keeps the old word.
+        const word = stateWord(pull, row?.mergeable, row === undefined && env.status !== "failed" && env.status !== "ready");
         return (
           <li
             key={`${project}:${pull.number}`}
@@ -148,7 +153,10 @@ export function PullRows(props: PullRowsProps) {
                 </span>
                 {word ? <span className="pull-state-word">{word}</span> : null}
               </span>
-              <small>{[`#${pull.number}`, pull.head, props.projectName(project), pull.author].filter(Boolean).join(" · ")}</small>
+              <small>
+                {runs.has(detailsKey(project, pull.number)) ? <RunMark first /> : null}
+                {[`#${pull.number}`, pull.head, props.projectName(project), pull.author].filter(Boolean).join(" · ")}
+              </small>
             </button>
             {phone ? <PhoneLine entry={entry} details={row} env={env} /> : null}
             <ChecksCell entry={entry} env={env} />

@@ -1,5 +1,6 @@
-//! Where the keys are kept: the OS keychain only. The trait exists so tests use memory; there is no
-//! file or database implementation, on purpose.
+//! Where the keys are kept: the OS keychain only. The trait exists so tests use memory, and a debug
+//! build can keep tracker tokens in memory for a real-service run; there is no file or database
+//! implementation, on purpose.
 
 use std::sync::Arc;
 #[cfg(any(test, feature = "test-support"))]
@@ -179,6 +180,46 @@ impl SecretBackend for MemoryBackend {
     }
     fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
         self.check()?;
+        self.items
+            .lock()
+            .unwrap()
+            .remove(&(service.into(), account.into()));
+        Ok(())
+    }
+}
+
+/// A debug build's in-process tracker-token store, for a real-service run that cannot reach the
+/// keychain: debug builds only, never a product backend, in-process only. It is never written to
+/// disk, is gone when the process exits, and prints no value.
+#[cfg(debug_assertions)]
+#[derive(Default)]
+pub(crate) struct DebugMemory {
+    items: std::sync::Mutex<DebugItems>,
+}
+
+#[cfg(debug_assertions)]
+type DebugItems = std::collections::HashMap<(String, String), Zeroizing<Vec<u8>>>;
+
+#[cfg(debug_assertions)]
+impl SecretBackend for DebugMemory {
+    fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
+        Ok(self
+            .items
+            .lock()
+            .unwrap()
+            .get(&(service.into(), account.into()))
+            .cloned())
+    }
+
+    fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
+        self.items.lock().unwrap().insert(
+            (service.into(), account.into()),
+            Zeroizing::new(bytes.to_vec()),
+        );
+        Ok(())
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
         self.items
             .lock()
             .unwrap()

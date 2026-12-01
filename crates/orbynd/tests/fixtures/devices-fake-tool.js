@@ -23,6 +23,23 @@
 //   wm_size_override      the Override size line for `wm size` (none by default)
 //   wm_size_fail          "1" exits non-zero for `wm size`
 //   wm_size_timeout       "1" hangs `wm size` past the service's timeout
+//   ui_appearance         the iOS appearance read and write (`light`/`dark`)
+//   ui_increase_contrast  the iOS contrast read and write (`enabled`/`disabled`)
+//   ui_content_size       the iOS content-size read and write (a category)
+//   uimode_night          the Android night-mode read and write (`yes`/`no`/`auto`)
+//   high_contrast         the Android high-text-contrast read and write (`1`/`0`/`null`)
+//   animator_scale        the Android animator scale read and write (`0` or a number)
+//   font_scale            the Android font-scale read and write (a number)
+//   ios_apps              the `simctl listapps` text
+//   android_apps          the `pm list packages -3` text
+//   push_payload          the content of the file `simctl push` was handed
+//   read_exit             exit code for a new read (2 leaves its field Unknown)
+//   The new writes (`simctl privacy|location|push|ui ...`, `settings put`,
+//   `cmd uimode night yes|no`, `pm grant|revoke`, `emu geo fix`) are actions too.
+//   developer_dir_required  the DEVELOPER_DIR a simctl call needs (else it fails like the command-line tools)
+//   adb_version, emulator_version, xcrun_version   stdout for that tool's version argv
+//   adb_version_exit, emulator_version_exit, xcrun_version_exit   its exit code
+//   adb_version_stderr, emulator_version_stderr, xcrun_version_stderr   its stderr
 //
 // The unit tests came first and own the defaults below; the edge tests set the files
 // they need, so one program is the source of truth for both.
@@ -58,10 +75,27 @@ const writeAll = (data) => {
   let offset = 0;
   while (offset < bytes.length) offset += fs.writeSync(1, bytes, offset);
 };
+const version = (name, fallback) => {
+  const text = read(`${name}_version`, fallback);
+  if (text) fs.writeSync(1, text);
+  const code = Number(read(`${name}_version_exit`, '0'));
+  if (code !== 0) exit(code, read(`${name}_version_stderr`, 'tool version failed'));
+  process.exit(0);
+};
 const action = (args) =>
-  (args.includes('emu') && (args.includes('fold') || args.includes('unfold') || args.includes('kill') || args.includes('set')))
+  (args.includes('emu') && (args.includes('fold') || args.includes('unfold') || args.includes('kill') || args.includes('set') || (args.includes('geo') && args.includes('fix'))))
   || (args.includes('settings') && args.includes('put'))
-  || (args.includes('input') && (args.includes('keyevent') || args.includes('tap') || args.includes('swipe') || args.includes('text')));
+  || (args.includes('input') && (args.includes('keyevent') || args.includes('tap') || args.includes('swipe') || args.includes('text')))
+  || (args.includes('cmd') && args.includes('uimode') && (args.includes('yes') || args.includes('no')))
+  || (args.includes('pm') && (args.includes('grant') || args.includes('revoke')))
+  || args.includes('privacy')
+  || args.includes('location')
+  || args.includes('push')
+  || (args.includes('ui') && (
+    (args.includes('appearance') && (args.includes('light') || args.includes('dark')))
+    || (args.includes('increase_contrast') && (args.includes('enabled') || args.includes('disabled')))
+    || (args.includes('content_size') && args.length >= 5)
+  ));
 const maybeAction = () => {
   if (!action(args)) return false;
   write('action_started', process.pid);
@@ -78,8 +112,15 @@ const maybeAction = () => {
   if (bytes > 0) writeAll(Buffer.alloc(bytes, 0x78));
   return true;
 };
+const maybeReadFail = () => {
+  const code = Number(read('read_exit', '0'));
+  if (code !== 0) exit(code, 'read failed');
+};
 
 if (tool === 'adb') {
+  if (args.length === 1 && args[0] === 'version') {
+    version('adb', 'Android Debug Bridge version 1.0.41\nVersion 35.0.2-12147458\nInstalled as /fake/adb\nRunning on Linux 6.0\n');
+  }
   if (read('android_mode', 'flat') === 'fail') exit(2, 'adb broke');
   if (args[0] === 'devices' && read('android_mode', 'flat') === 'timeout') {
     write('pid', process.pid);
@@ -97,6 +138,11 @@ if (tool === 'adb') {
     if (read('avd_name_fail', '0') === '1') exit(2, 'no avd name');
     const name = read('android_mode', 'flat') === 'foldable' ? 'Pixel_Fold' : 'Pixel_8';
     fs.writeSync(1, name + '\nOK\n');
+    process.exit(0);
+  }
+  if (args.includes('getprop') && args.includes('sys.boot_completed')) {
+    if (read('boot_probe_fail', '0') === '1') exit(2, 'no answer');
+    fs.writeSync(1, read('boot_completed', '1') + '\n');
     process.exit(0);
   }
   if (args.includes('getprop') && args.includes('ro.build.version.release')) {
@@ -142,6 +188,53 @@ if (tool === 'adb') {
     if (override) fs.writeSync(1, 'Override size: ' + override + '\n');
     process.exit(0);
   }
+  if (args.includes('cmd') && args.includes('uimode') && args.includes('night')) {
+    if (args.includes('yes') || args.includes('no')) {
+      write('uimode_night', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, 'Night mode: ' + read('uimode_night', 'no') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('settings') && args.includes('high_text_contrast_enabled')) {
+    if (args.includes('put')) {
+      write('high_contrast', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('high_contrast', 'null') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('settings') && args.includes('animator_duration_scale')) {
+    if (args.includes('put')) {
+      write('animator_scale', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('animator_scale', '1.0') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('settings') && args.includes('font_scale')) {
+    if (args.includes('put')) {
+      write('font_scale', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('font_scale', '1.0') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('pm') && args.includes('list') && args.includes('packages')) {
+    maybeReadFail();
+    fs.writeSync(1, read('android_apps', 'package:com.example.app\npackage:com.orbyn.preview') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('pm') && (args.includes('grant') || args.includes('revoke'))) {
+    if (maybeAction()) process.exit(0);
+  }
+  if (args.includes('emu') && args.includes('geo') && args.includes('fix')) {
+    if (maybeAction()) process.exit(0);
+  }
   if (args.includes('exec-out') && args.includes('screencap')) {
     const delay = Number(read('screenshot_delay_ms', '0'));
     if (delay > 0) sleep(delay);
@@ -167,6 +260,9 @@ if (tool === 'adb') {
 }
 
 if (tool === 'emulator') {
+  if (args.length === 1 && args[0] === '-version') {
+    version('emulator', 'Android emulator version 35.1.4.0 (build_id 11672324) (CL:N/A)\nCopyright (C) 2006-2023 The Android Open Source Project and more contributors\n');
+  }
   if (read('android_mode', 'flat') === 'fail') exit(2, 'emulator broke');
   if (args.includes('-list-avds')) {
     fs.writeSync(1, read('android_mode', 'flat') === 'foldable' ? 'Pixel_Fold\nTablet\n' : 'Pixel_8\nTablet\n');
@@ -176,6 +272,13 @@ if (tool === 'emulator') {
 }
 
 if (tool === 'xcrun') {
+  // `developer_dir_required` holds the folder a simctl call must carry in DEVELOPER_DIR; without it the fake
+  // fails the way xcrun does when the command-line tools are the active developer folder.
+  const requiredDir = read('developer_dir_required', '');
+  if (requiredDir && args[0] === 'simctl' && process.env.DEVELOPER_DIR !== requiredDir) {
+    exit(72, "xcode-select: error: tool 'simctl' requires Xcode, but active developer directory '/Library/Developer/CommandLineTools' is a command line tools instance");
+  }
+  if (args.length === 1 && args[0] === '--version') version('xcrun', 'xcrun version 66.\n');
   if (read('ios_mode', 'normal') === 'fail') exit(2, 'simctl broke');
   if (read('ios_mode', 'normal') === 'timeout') {
     write('pid', process.pid);
@@ -188,7 +291,7 @@ if (tool === 'xcrun') {
     const payload = { devices: {
       'com.apple.CoreSimulator.SimRuntime.iOS-26-1': [
         { udid: 'UDID-1', name: 'iPhone 17 Pro', state: booted ? 'Booted' : 'Shutdown', isAvailable: true },
-        { udid: 'UDID-2', name: 'iPhone Fold', state: 'Shutdown', isAvailable: available },
+        { udid: 'UDID-2', name: 'iPhone Fold', state: read('ios_fold_state', 'Shutdown'), isAvailable: available },
       ],
       'com.apple.CoreSimulator.SimRuntime.watchOS-11-0': [
         { udid: 'WATCH-1', name: 'Watch', state: 'Shutdown', isAvailable: true },
@@ -197,7 +300,11 @@ if (tool === 'xcrun') {
     fs.writeSync(1, JSON.stringify(payload));
     process.exit(0);
   }
-  if (maybeAction()) process.exit(0);
+  if (args.includes('listapps')) {
+    maybeReadFail();
+    fs.writeSync(1, read('ios_apps', '{\n    "com.apple.Preferences" = {\n        ApplicationType = System;\n        Bundle = "com.apple.Preferences";\n    };\n    "com.example.app" = {\n        ApplicationType = User;\n        Bundle = "com.example.app";\n    };\n}') + '\n');
+    process.exit(0);
+  }
   if (args.includes('io') && args.includes('screenshot')) {
     const file = args[args.length - 1];
     const fail = Number(read('screenshot_exit', '0'));
@@ -217,6 +324,45 @@ if (tool === 'xcrun') {
   }
   if (args.includes('ui') && args.includes('home')) process.exit(0);
   if (args.includes('shutdown')) { write('ios_booted', '0'); process.exit(0); }
+  if (args.includes('ui') && args.includes('appearance')) {
+    if (args.includes('light') || args.includes('dark')) {
+      write('ui_appearance', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('ui_appearance', 'light') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('ui') && args.includes('increase_contrast')) {
+    if (args.includes('enabled') || args.includes('disabled')) {
+      write('ui_increase_contrast', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('ui_increase_contrast', 'disabled') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('ui') && args.includes('content_size')) {
+    if (args.length >= 5) {
+      write('ui_content_size', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('ui_content_size', 'large') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('privacy')) {
+    if (maybeAction()) process.exit(0);
+  }
+  if (args.includes('push')) {
+    const file = args[args.length - 1];
+    try { write('push_payload', fs.readFileSync(file)); } catch { }
+    if (maybeAction()) process.exit(0);
+  }
+  if (args.includes('location')) {
+    if (maybeAction()) process.exit(0);
+  }
+  if (maybeAction()) process.exit(0);
   process.exit(0);
 }
 

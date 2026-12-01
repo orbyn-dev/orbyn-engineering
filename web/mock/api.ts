@@ -3,12 +3,15 @@ import type { ProjectScopeCatalog } from "../src/generated/ProjectScopeCatalog.t
 import type { ScopedPreferencesResult } from "../src/generated/ScopedPreferencesResult.ts";
 import type { ScopedPreferencesChange } from "../src/generated/ScopedPreferencesChange.ts";
 import type { JsonValue } from "../src/api/types.ts";
+import { ApiFailure } from "../src/api/client.ts";
+import { createDeviceToolsMock } from "./deviceTools.ts";
 import type { InstallOutcome } from "../src/generated/InstallOutcome.ts";
 import type { KeybindingReset } from "../src/generated/KeybindingReset.ts";
 import type { KeybindingRule } from "../src/generated/KeybindingRule.ts";
 import type { KeybindingsView } from "../src/generated/KeybindingsView.ts";
 import type { ModelInfo } from "../src/generated/ModelInfo.ts";
 import type { ProviderEntry } from "../src/generated/ProviderEntry.ts";
+import type { RecentRequests } from "../src/generated/RecentRequests.ts";
 import type { TextGeneratorEngine } from "../src/generated/TextGeneratorEngine.ts";
 import type { TextGenerators } from "../src/generated/TextGenerators.ts";
 /**
@@ -237,6 +240,8 @@ export function createMockApi(options: MockOptions = {}) {
   const nativeDeleted = new Set<string>();
   /** What a test changed of the diagnostics the service reports (events, processes, database). */
   let diagnosticsPatch: Partial<Diagnostics> = {};
+  /** What the service reports as its newest request timings. */
+  let recentRequests: RecentRequests = { requests: [] };
   /** Projects settings treats as checkouts of one repository, so a group selection has several members. */
   /** Programs the service found on the computer besides the engines it lists, as the provider list reports them. */
   let foundPrograms: ProviderEntry[] = [];
@@ -291,6 +296,8 @@ export function createMockApi(options: MockOptions = {}) {
   const keybindingsMock = createKeybindingsMock();
   const needsYouMock = createNeedsYouMock();
   const secretsMock = createSecretsMock(() => projects.map((project) => ({ id: project.id, name: project.name })));
+  /** The tool rows and the one agent-device install the setup hub reads and writes. */
+  const deviceToolsMock = createDeviceToolsMock();
 
   /** Kiro, an ACP engine the service says Orbyn cannot gate, for the engine picker and unmanaged-thread screens. */
   const addKiro = (permission_modes: EngineStatus["capabilities"]["permission_modes"]) => {
@@ -340,6 +347,7 @@ export function createMockApi(options: MockOptions = {}) {
     keybindingsMock.resetView(
       next === "keybindings-reset-moved" ? "moved" : next === "keybindings-reset-clash" ? "clash" : "default",
     );
+    deviceToolsMock.reset();
     cleanupPreviewOverride = null;
     signedIn = false;
     infoPatch = {};
@@ -353,6 +361,7 @@ export function createMockApi(options: MockOptions = {}) {
     importedNative.clear();
     nativeDeleted.clear();
     diagnosticsPatch = {};
+    recentRequests = { requests: [] };
     groupedProjects = [];
     nativeCounts.clear();
     foundPrograms = [];
@@ -771,6 +780,18 @@ export function createMockApi(options: MockOptions = {}) {
       return err(401, "unauthorized", "Sign in with the access key.");
     }
 
+    if (method === "GET" && path === "/api/devices/tools") {
+      return { status: 200, body: deviceToolsMock.list() };
+    }
+    if (method === "POST" && path === "/api/devices/tools/agent-device/install") {
+      try {
+        return { status: 200, body: deviceToolsMock.installResult() };
+      } catch (error) {
+        if (error instanceof ApiFailure) return err(error.status, error.code, error.message);
+        throw error;
+      }
+    }
+
     const explored = explorerRoute(method, seg, query);
     if (explored) return explored;
     const terminal = terminalsMock.handle(method, seg, body);
@@ -1075,12 +1096,12 @@ export function createMockApi(options: MockOptions = {}) {
       case "POST /api/acp":
         return acpRegistry.some((entry) => entry.id === seg[3]) ? { status: 204 } : err(404, "not_found", "That agent is not in the registry.");
       case "GET /api/diagnostics":
-        return { status: 200, body: { ...diagnostics(Date.now()), ...diagnosticsPatch } };
+        return { status: 200, body: seg[2] === "trace" ? recentRequests : { ...diagnostics(Date.now()), ...diagnosticsPatch } };
       case "POST /api/diagnostics":
         return seg[2] === "otlp" ? { status: 200, body: { ok: true, status: 200, message: null } } : { status: 204 };
       // No desktop app is attached to this service.
       case "GET /api/shell":
-        return { status: 200, body: { attached: false, windows: 0, facts: { cli: null, permissions: [] } } satisfies ShellStatus };
+        return { status: 200, body: { attached: false, windows: 0, facts: { cli: null, permissions: [] }, background: { paused: false, rule: null, profile: "balanced" } } satisfies ShellStatus };
       case "GET /api/storage":
         if (seg[2] === "cleanup" && seg[3] === "preview") return { status: 200, body: cleanupPreviewOverride ?? cleanupSummary() };
         return { status: 200, body: null };
@@ -1294,15 +1315,18 @@ export function createMockApi(options: MockOptions = {}) {
           },
         };
       }
-      case "GET /api/forges":
+      case "GET /api/forges": {
+        const off = (preferenceValues.disabled_source_control_hosts ?? []) as string[];
+        const enabled = !off.includes("github");
         return {
           status: 200,
           body: [
             scenario === "pulls-signed-out"
-              ? { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: false, accounts: [], problem: null }
-              : { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: true, accounts: ["you"], viewer: "you", problem: null },
+              ? { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: false, enabled, accounts: [], problem: null }
+              : { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: true, enabled, accounts: ["you"], viewer: "you", problem: null },
           ],
         };
+      }
       case "GET /api/clones":
         return { status: 200, body: clones };
       case "POST /api/clones": {
@@ -1758,6 +1782,8 @@ export function createMockApi(options: MockOptions = {}) {
     questions: questionsMock,
     /** The folders the browser lists, in place of the sample tree: `folders.set(home, { "/Users/me": ["Documents"] })`. */
     folders: foldersMock,
+    /** The setup hub's tool rows and the one agent-device install: replace the rows, or queue the next answer. */
+    deviceTools: deviceToolsMock,
     /** The Code Mode stand-in (mock/codemode.ts): seed a run record, read the writes, switch the routes off (404). */
     codeMode: codeModeMock,
     /** Sets what the next dry run of Delete now finds. */
@@ -1817,6 +1843,10 @@ export function createMockApi(options: MockOptions = {}) {
     /** Changes what Settings › Maintenance reads as the service's diagnostics, until the next reset. */
     patchDiagnostics(patch: Partial<Diagnostics>) {
       diagnosticsPatch = { ...diagnosticsPatch, ...patch };
+    },
+    /** Sets what Settings › Maintenance lists as recent requests, until the next reset. */
+    setRecentRequests(requests: RecentRequests) {
+      recentRequests = requests;
     },
     /** Replaces the extra programs the provider list reports (rows for what is on the computer but is not an engine). */
     setFoundPrograms(entries: ProviderEntry[]) {

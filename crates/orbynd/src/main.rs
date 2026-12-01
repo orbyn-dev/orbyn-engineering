@@ -78,6 +78,10 @@ struct ServeArgs {
     /// Exit when stdin closes, so a parent shell cannot orphan this service.
     #[arg(long)]
     parent_stdin: bool,
+    /// Debug builds only: point the optional agent-device install at a local listener.
+    #[cfg(debug_assertions)]
+    #[arg(long, hide = true)]
+    dev_agent_device_install_url: Option<String>,
 }
 
 fn env_flag(name: &str) -> bool {
@@ -214,6 +218,9 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     #[cfg(debug_assertions)]
     {
         config.dev_seed_proposals = env_flag("ORBYN_DEV_SEED_PROPOSALS");
+        config
+            .dev_agent_device_install_url
+            .clone_from(&args.dev_agent_device_install_url);
     }
     config.code_mode = env_flag("ORBYN_CODE_MODE");
     config.issues = env_flag("ORBYN_ISSUES");
@@ -531,6 +538,8 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     if args.parent_stdin {
         let (activity, quit) = (core.clone(), stop.clone());
         tokio::spawn(async move { activity.run_shell_activity(quit).await });
+        let (background, quit) = (core.clone(), stop.clone());
+        tokio::spawn(async move { background.run_background_refresh(quit).await });
         let (links, quit) = (core.clone(), stop.clone());
         tokio::spawn(async move { links.run_web_links(quit).await });
         // The first usage read would otherwise scan all history while a person waits.

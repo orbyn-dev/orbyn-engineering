@@ -17,6 +17,8 @@ function install(options: { actions?: ActionType[]; act?: (action: DeviceAction,
       calls.push(action);
       return options.act ? options.act(action, calls.length) : Promise.resolve({ ok: true, device: DEVICE });
     },
+    tools: async () => ({ tools: [], checked_at: "2026-11-08T10:00:00Z" }),
+    installAgentDevice: async () => ({ state: "done" as const }),
   };
   setDevicesApi(api);
   return calls;

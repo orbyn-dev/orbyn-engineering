@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { AppUpdateStatus } from "../../../generated/AppUpdateStatus";
+import type { ServiceProcess } from "../../../generated/ServiceProcess";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
@@ -10,8 +11,16 @@ import { holdFetch, wire, wireWrites } from "../../../wire.test-support";
 import { MaintenanceSection } from "./Maintenance";
 
 const hour = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+/** A local wall-clock time today (`day` 0) or that many days ago. */
+const localTime = (day: number, hours: number, minutes: number, seconds: number) => {
+  const at = new Date();
+  at.setDate(at.getDate() + day);
+  at.setHours(hours, minutes, seconds, 0);
+  return at.toISOString();
+};
 const internal = "Orbyn hit an internal error. Check the service log.";
-const proc = (pid: number, name: string, running_seconds: number) => ({ pid, parent: 1, name, memory_bytes: 1, running_seconds });
+const proc = (pid: number, name: string, running_seconds: number, extra: Partial<ServiceProcess> = {}): ServiceProcess =>
+  ({ pid, parent: 1, name, memory_bytes: 1, running_seconds, started: 1_700_000_000 + pid, paused_seconds: null, ...extra });
 
 let mock: MockApi;
 
@@ -133,6 +142,130 @@ it("lists only processes that have run over 2 s, and says nothing is running lon
   expect(screen.queryByRole("button", { name: "Stop git" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Stop sh" })).toBeNull();
   expect(screen.queryByText("Nothing is running long.")).toBeNull();
+});
+
+it("pauses then resumes a process, before Stop and with its own start time", async () => {
+  const started = 1_700_000_007;
+  mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700, { started })] });
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  const pause = await screen.findByRole("button", { name: "Pause claude" });
+  expect(screen.getByText("Running 1h")).toBeVisible();
+  expect(within(pause.closest(".setting-line") as HTMLElement).getAllByRole("button").map((button) => button.textContent)).toEqual(["Pause", "Stop"]);
+  // The service lists the process paused on the read that follows the call.
+  mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700, { started, paused_seconds: 360 })] });
+  await user.click(pause);
+  await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/processes/7/pause", body: { started } }]));
+  expect(await screen.findByText("Paused 6m")).toBeVisible();
+  expect(screen.getByText("Paused claude.")).toBeVisible();
+  const resume = screen.getByRole("button", { name: "Resume claude" });
+  expect(within(resume.closest(".setting-line") as HTMLElement).getAllByRole("button").map((button) => button.textContent)).toEqual(["Resume", "Stop"]);
+  mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700, { started })] });
+  await user.click(resume);
+  await waitFor(() => expect(wireWrites()).toEqual([
+    { method: "POST", path: "/api/diagnostics/processes/7/pause", body: { started } },
+    { method: "POST", path: "/api/diagnostics/processes/7/resume", body: { started } },
+  ]));
+  expect(await screen.findByText("Running 1h")).toBeVisible();
+  expect(screen.getByText("Resumed claude.")).toBeVisible();
+});
+
+it.each([404, 409])("says the process has ended when pause answers %i, and reads the list again", async (status) => {
+  const started = 1_700_000_007;
+  mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700, { started })] });
+  mock.fail("/api/diagnostics/processes/7/pause", 1, status, status === 404 ? "not_found" : "stale", "The process is gone.");
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  const pause = await screen.findByRole("button", { name: "Pause claude" });
+  mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000)] });
+  await user.click(pause);
+  expect(await screen.findByText("Couldn’t pause it. That process has ended.")).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Pause claude" })).toBeNull());
+});
+
+it("shows the service's own reason when a pause is refused", async () => {
+  mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700)] });
+  mock.fail("/api/diagnostics/processes/7/pause", 1, 500, "internal", "The process did not pause.");
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await user.click(await screen.findByRole("button", { name: "Pause claude" }));
+  expect(await screen.findByText("Couldn’t pause it. The process did not pause.")).toBeVisible();
+});
+
+it("says a resume has ended too", async () => {
+  mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700, { paused_seconds: 60 })] });
+  mock.fail("/api/diagnostics/processes/7/resume", 1, 404, "not_found", "The process is gone.");
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await user.click(await screen.findByRole("button", { name: "Resume claude" }));
+  expect(await screen.findByText("Couldn’t resume it. That process has ended.")).toBeVisible();
+});
+
+it("draws no Pause or Resume button on Windows", async () => {
+  mock.patchInfo({ platform: "windows" });
+  mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700), proc(8, "node", 100, { paused_seconds: 30 })] });
+  render(<MaintenanceSection />);
+  await screen.findByRole("group", { name: "Service" });
+  expect(await screen.findByRole("button", { name: "Stop claude" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Pause claude" })).toBeNull();
+  expect(await screen.findByText("Paused 30s")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Resume node" })).toBeNull();
+});
+
+it("keeps recent requests closed by default, then lists their duration, time and outcome", async () => {
+  mock.setRecentRequests({ requests: [
+    { name: "POST /api/threads/:id/messages", duration_ms: 182, ended_at: localTime(0, 9, 41, 12), outcome: "succeeded" },
+    { name: "GET /api/projects/:id/files", duration_ms: 2340, ended_at: localTime(-1, 22, 3, 40), outcome: "succeeded" },
+    { name: "POST /api/threads/:id/messages", duration_ms: 240, ended_at: localTime(0, 9, 39, 7), outcome: "failed" },
+    { name: "POST /api/threads", duration_ms: 1204, ended_at: localTime(0, 9, 36, 2), outcome: "interrupted" },
+  ] });
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await screen.findByRole("group", { name: "Service" });
+  expect(screen.queryByRole("table", { name: "Recent requests" })).toBeNull();
+  expect(screen.queryByText("No requests yet.")).toBeNull();
+  expect(screen.queryByText("100 most recent")).toBeNull();
+  expect(wire().filter((call) => call.path === "/api/diagnostics/trace")).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Show recent requests" }));
+  const table = await screen.findByRole("table", { name: "Recent requests" });
+  expect(screen.getByText("100 most recent")).toBeVisible();
+  expect(within(table).getAllByRole("row")).toHaveLength(4);
+  expect(within(table).getAllByText("POST /api/threads/:id/messages")).toHaveLength(2);
+  expect(within(table).getByText("182 ms")).toBeVisible();
+  expect(within(table).getByText("2,340 ms")).toBeVisible();
+  expect(within(table).getByText("09:41:12")).toBeVisible();
+  expect(within(table).getByText("Yesterday 22:03:40")).toBeVisible();
+  expect(within(table).getByText("Failed")).toHaveClass("fail");
+  expect(within(table).getByText("Interrupted")).toBeVisible();
+});
+
+it("says there are no recent requests and leaves out the count", async () => {
+  mock.setRecentRequests({ requests: [] });
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await screen.findByRole("group", { name: "Service" });
+  await user.click(screen.getByRole("button", { name: "Show recent requests" }));
+  expect(await screen.findByText("No requests yet.")).toBeVisible();
+  expect(screen.queryByText("100 most recent")).toBeNull();
+  expect(screen.queryByRole("table", { name: "Recent requests" })).toBeNull();
+});
+
+it("says recent requests couldn’t be read, and Try again reads them", async () => {
+  mock.setRecentRequests({ requests: [
+    { name: "GET /api/threads", duration_ms: 64, ended_at: localTime(0, 9, 40, 58), outcome: "succeeded" },
+  ] });
+  mock.fail("/api/diagnostics/trace", 1, 500, "internal", internal);
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await screen.findByRole("group", { name: "Service" });
+  await user.click(screen.getByRole("button", { name: "Show recent requests" }));
+  const banner = await screen.findByRole("alert");
+  expect(banner).toHaveTextContent("Couldn’t read recent requests.");
+  await user.click(within(banner).getByRole("button", { name: "Try again" }));
+  const table = await screen.findByRole("table", { name: "Recent requests" });
+  expect(within(table).getByText("GET /api/threads")).toBeVisible();
+  expect(screen.queryByText("Couldn’t read recent requests.")).toBeNull();
+  expect(wire().filter((call) => call.path === "/api/diagnostics/trace")).toHaveLength(2);
 });
 
 it("shows Stable as the only live update track, with Nightly dimmed and Planned", async () => {

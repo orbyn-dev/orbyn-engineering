@@ -238,6 +238,12 @@ async fn every_orbyn_tool_off_the_allow_list_is_refused_to_a_worker() {
         scope: crate::governance::approvals::RunScope {
             run_id: "run-w".into(),
             thread_id: w.worker(&id),
+            project_id: w
+                .core
+                .store
+                .thread(&w.worker(&id))
+                .expect("the worker thread exists")
+                .project_id,
             engine: "alpha".into(),
             family: "alpha".into(),
             write_scope: None,

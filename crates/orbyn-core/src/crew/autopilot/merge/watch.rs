@@ -101,6 +101,11 @@ impl<'a> Bisect<'a> {
         self.progress.testing = None;
         self.publish();
     }
+
+    /// The number of the run about to start: the first run of a watch is 1.
+    fn next_run(&self) -> u64 {
+        u64::from(self.progress.tested).saturating_add(1)
+    }
 }
 
 /// Clears the published progress on every way out of the watch, including an error.
@@ -176,10 +181,14 @@ pub enum WatchOutcome {
 const CHECK_TIME: Duration = Duration::from_secs(15 * 60);
 /// The most characters of a failing run's output a row keeps: the end of a log is what says why it failed.
 const FAILED_OUTPUT_MAX: usize = 600;
+/// Why a certain break is certain, in the words a Review row shows.
+const CERTAIN_REASON: &str = "Bisect found this change as the first failing commit.";
 
 /// The first repository check that failed at a commit, as the watch observed it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FailedRun {
+    /// The run of the repository's checks this failure was observed in: the first run of a watch is 1.
+    run: u64,
     command: String,
     exit_code: Option<i32>,
     output: String,
@@ -197,14 +206,16 @@ fn failed_output(log: &str) -> String {
     tail_chars(&crate::crew::redact(log), FAILED_OUTPUT_MAX)
 }
 
-/// The first failing command at the scratch checkout's current commit, or none when every command passed.
-async fn passes(scratch: &Scratch, commands: &[String]) -> Option<FailedRun> {
+/// The first failing command at the scratch checkout's current commit, or none when every command passed. `run` numbers
+/// the run of the repository's checks this is, so a row can name the one that made the cause certain.
+async fn passes(scratch: &Scratch, commands: &[String], run: u64) -> Option<FailedRun> {
     let deadline = Instant::now() + CHECK_TIME * 2;
     for command in commands {
         // run_line holds a whole command run; boxed to keep it off this watch chain's stack.
         let ran = Box::pin(run_line(command, &scratch.dir, deadline)).await;
         if ran.outcome != CheckOutcome::Pass {
             return Some(FailedRun {
+                run,
                 command: crate::crew::redact(command),
                 exit_code: ran.exit_code.and_then(|code| i32::try_from(code).ok()),
                 output: failed_output(&ran.log),
@@ -214,9 +225,14 @@ async fn passes(scratch: &Scratch, commands: &[String]) -> Option<FailedRun> {
     None
 }
 
-async fn passes_at(scratch: &Scratch, rev: &str, commands: &[String]) -> Result<Option<FailedRun>> {
+async fn passes_at(
+    scratch: &Scratch,
+    rev: &str,
+    commands: &[String],
+    run: u64,
+) -> Result<Option<FailedRun>> {
     scratch.checkout(rev).await?;
-    Ok(passes(scratch, commands).await)
+    Ok(passes(scratch, commands, run).await)
 }
 
 /// Reverts `record` on the branch, checking the result first with the repository's checks. A repository that defines none has nothing
@@ -246,8 +262,9 @@ pub(super) async fn revert_merge(
     let made = async {
         match gitops::revert(&scratch, &record.merge_commit).await {
             Ok(commit) => {
-                // Later merges that depended on this one fail without it, or the revert would not apply.
-                if !commands.is_empty() && passes(&scratch, &commands).await.is_some() {
+                // Later merges that depended on this one fail without it, or the revert would not apply. This check's
+                // failure is not written on a row, so it carries no run number.
+                if !commands.is_empty() && passes(&scratch, &commands, 0).await.is_some() {
                     return Ok(Err(
                         "the checks fail without it, so a later merge depends on it".to_owned(),
                     ));
@@ -291,12 +308,24 @@ pub(super) async fn revert_merge(
 }
 
 /// `body` with the check that failed, when the watch observed one.
-fn with_failing_check(mut body: Value, failed: Option<&FailedRun>) -> Value {
+pub(super) fn with_failing_check(mut body: Value, failed: Option<&FailedRun>) -> Value {
     if let Some(failed) = failed {
         body["failing_check"] = json!({
             "command": failed.command,
             "exit_code": failed.exit_code,
             "output": failed.output,
+        });
+    }
+    body
+}
+
+/// `body` with the run that made the cause certain. Only a `Found::Certain` break calls this, so an unsure break never
+/// carries it.
+pub(super) fn with_certain_run(mut body: Value, failed: Option<&FailedRun>) -> Value {
+    if let Some(failed) = failed {
+        body["certain_run"] = json!({
+            "run": failed.run,
+            "reason": CERTAIN_REASON,
         });
     }
     body
@@ -391,8 +420,11 @@ impl Core {
                     self.store.set_merge_watch(&record.task_id, "broken")?;
                     self.store
                         .set_merge_needs_person(&record.task_id, Some(&why))?;
-                    let body = with_failing_check(
-                        json!({ "why": why, "asks": true, "certain": true }),
+                    let body = with_certain_run(
+                        with_failing_check(
+                            json!({ "why": why, "asks": true, "certain": true }),
+                            failing_check.as_ref(),
+                        ),
                         failing_check.as_ref(),
                     );
                     self.merge_event(&record.task_id, "main_broken", &body);
@@ -444,8 +476,11 @@ impl Core {
                 self.store.set_merge_watch(&record.task_id, "broken")?;
                 self.store
                     .set_merge_needs_person(&record.task_id, Some(&why))?;
-                let body = with_failing_check(
-                    json!({ "why": why, "dependents": dependents, "asks": true }),
+                let body = with_certain_run(
+                    with_failing_check(
+                        json!({ "why": why, "dependents": dependents, "asks": true }),
+                        failing_check,
+                    ),
                     failing_check,
                 );
                 self.merge_event(&record.task_id, "main_broken", &body);
@@ -591,7 +626,7 @@ impl Core {
         bisect: &mut Bisect<'_>,
     ) -> Result<Option<FailedRun>> {
         bisect.testing(rev);
-        let failed = passes_at(scratch, rev, commands).await?;
+        let failed = passes_at(scratch, rev, commands, bisect.next_run()).await?;
         bisect.checked(rev, failed.is_none());
         Ok(failed)
     }
@@ -630,5 +665,26 @@ mod tests {
         let kept = failed_output(&log);
         assert!(!kept.contains("ZqZqZqZq"), "{kept}");
         assert!(kept.chars().count() <= FAILED_OUTPUT_MAX, "{kept}");
+    }
+
+    #[test]
+    fn a_certain_break_stores_the_run_and_why() {
+        let failed = FailedRun {
+            run: 6,
+            command: "cargo test".to_owned(),
+            exit_code: Some(1),
+            output: "failed".to_owned(),
+        };
+        let body = with_certain_run(
+            with_failing_check(serde_json::json!({ "why": "main broke" }), Some(&failed)),
+            Some(&failed),
+        );
+        assert_eq!(body["failing_check"]["command"], "cargo test");
+        assert_eq!(body["certain_run"]["run"], 6);
+        assert_eq!(body["certain_run"]["reason"], CERTAIN_REASON);
+
+        // A break the watch was not sure of carries no certain run.
+        let unsure = with_certain_run(with_failing_check(serde_json::json!({}), None), None);
+        assert!(unsure.get("certain_run").is_none(), "{unsure}");
     }
 }

@@ -40,6 +40,12 @@ pub(crate) fn record_launch(mode: &str, args: &[String]) {
             // task tools. Every other name is recorded without its value.
             "task_tools": std::env::var("CLAUDE_CODE_ENABLE_TODO_TOOLS").ok(),
 
+            "agent_token_file": std::env::var("ORBYN_AGENT_TOKEN_FILE").ok(),
+
+            "service_url": std::env::var("ORBYN_SERVICE_URL").ok(),
+
+            "thread_id": std::env::var("ORBYN_THREAD_ID").ok(),
+
             "env": std::env::vars_os()
 
                 .map(|(name, _)| name.to_string_lossy().into_owned())
@@ -358,6 +364,13 @@ fn probe_report(args: &[String]) -> Value {
         .map(|(name, value)| format!("{}={}", name.to_string_lossy(), value.to_string_lossy()))
         .collect();
     json!({ "calls": calls, "argv": args, "env": env, "complete": true, "aborted": aborted })
+}
+
+/// One child process for a fixture that has to run something (Git in a Crew worker's
+/// checkout, or the real Git behind the stand-in). Its caller names the arguments, folder
+/// and environment; this keeps the fake engine's process start in one place.
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    std::process::Command::new(program)
 }
 
 pub(crate) fn mcp_call(url: &str, id: u64, method: &str, params: Value) -> (u16, Value) {

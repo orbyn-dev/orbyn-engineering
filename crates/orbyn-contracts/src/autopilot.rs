@@ -202,6 +202,10 @@ pub struct AutopilotReviewItem {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub model: Option<String>,
+    /// The check run that made the crew certain this merge broke main; absent when the break was not certain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub certain_run: Option<AutopilotCertainRun>,
 }
 }
 
@@ -529,6 +533,17 @@ pub struct AutopilotFailingCheck {
 }
 
 wire! {
+/// The check run that made the crew certain which merge broke main, and why it was certain.
+pub struct AutopilotCertainRun {
+    /// The run of the repository's checks that made the cause certain: the first run of a watch is 1.
+    #[ts(type = "number")]
+    pub run: u64,
+    /// Why the crew was certain, in one plain sentence.
+    pub reason: String,
+}
+}
+
+wire! {
 pub struct AutopilotWatch {
     pub rows: Vec<AutopilotWatchRow>,
     pub total: u32,
@@ -755,8 +770,27 @@ pub struct AutopilotDigest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaChanged>>")]
     pub areas_changed: Vec<AutopilotAreaChanged>,
+    /// Things that needed the person and were announced since the digest was last claimed (or, before the first claim, in
+    /// the window): the "3 things waited" of the device notification (KC10).
+    #[serde(default)]
+    pub waited: u32,
+    /// Of those, the ones that still wait right now: the "2 are still open".
+    #[serde(default)]
+    pub still_open: u32,
     /// Nothing happened, so no notification is due.
     pub quiet: bool,
+}
+}
+
+wire! {
+/// A window's claim of today's digest for a device notification (KC10). `claimed` is true for the first window to ask on a
+/// local day once the stored send time has passed and there is something to say; the digest comes with it. Otherwise
+/// `claimed` is false and there is no digest.
+pub struct AutopilotDigestClaim {
+    pub claimed: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub digest: Option<AutopilotDigest>,
 }
 }
 

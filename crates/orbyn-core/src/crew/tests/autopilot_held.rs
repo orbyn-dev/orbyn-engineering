@@ -2,12 +2,16 @@
 //! presence messages of `autopilot::presence`). The lead says no, so a command is denied and held; the person then approves it
 //! once, denies it or dismisses it. Values that stand for a secret are built at run time and named by label.
 
+use std::sync::Arc;
+
 use orbyn_contracts::{ActionKind, AutopilotHeldState as State, StopReason};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::autopilot_support::{Scripted, approvers, ask, events, kinds, request, running, scope};
-use super::harness::{KEY_MARKER, World, world};
+use super::autopilot_support::{
+    Scripted, approvers, ask, events, kinds, request, running, scope, second_task,
+};
+use super::harness::{KEY_MARKER, Turn, World, world};
 use crate::crew::{APPROVAL_LIFETIME_SECS, HELD_LIFETIME_SECS, Mode, ModeScope};
 use crate::error::CoreError;
 use crate::governance::approvals::Verdict;
@@ -83,16 +87,26 @@ pub(super) fn grant_for(w: &World, hold: &str) -> String {
     grant_at(w, hold, &fresh_nonce(), unix_now())
 }
 
-/// A running task whose lead says no to everything, with a desktop shell attached.
-pub(super) async fn held_world() -> (World, String) {
-    let (w, id) = running().await;
+/// The world `held_world` sets up: the lead says no to everything, and a desktop shell is attached.
+fn held_shell(w: World) -> World {
     let lead = Scripted::no("alpha", "alpha");
     w.core.set_crew_approvers(approvers(&lead, &[]));
     // The channel stays open for the whole test, so the service has a shell to answer to.
     let (lines, answers) = mpsc::unbounded_channel();
     w.core.shell.attach(lines);
     std::mem::forget(answers);
-    (w, id)
+    w
+}
+
+/// A world with the deny-all lead and an attached shell, before any task.
+pub(super) async fn held_ready() -> World {
+    held_shell(world(true, Arc::new(|_, _| Turn::Hang)).await)
+}
+
+/// A running task whose lead says no to everything, with a desktop shell attached.
+pub(super) async fn held_world() -> (World, String) {
+    let (w, id) = running().await;
+    (held_shell(w), id)
 }
 
 pub(super) async fn hold_of(w: &World, id: &str, command: &str) -> String {
@@ -104,6 +118,22 @@ pub(super) async fn hold_of(w: &World, id: &str, command: &str) -> String {
         .find(|item| item.task_id == id && item.command == command && item.state == State::Held)
         .map(|item| item.id.clone())
         .expect("the denied command is held")
+}
+
+/// The second this hold was made, read back from its own age so a slow machine cannot move it: a test that
+/// sets times from the real clock after the hold exists drifts past the hold's lifetime when the run is loaded.
+fn created_at(w: &World, hold: &str) -> i64 {
+    let now = unix_now();
+    let age = w
+        .core
+        .autopilot_held_at(now)
+        .unwrap()
+        .items
+        .iter()
+        .find(|item| item.id == hold)
+        .expect("the hold is listed")
+        .age_secs;
+    now - i64::from(age)
 }
 
 pub(super) fn state_of(w: &World, hold: &str) -> State {
@@ -167,8 +197,14 @@ async fn approving_once_lets_exactly_one_retry_of_the_same_command_through() {
 /// The approval is bound to the command, its arguments and the thread. Each case has its own task: three denials in a row stop one.
 #[tokio::test]
 async fn an_approval_covers_only_the_exact_command_arguments_and_thread() {
-    for case in ["command", "spacing", "arguments", "paths", "thread"] {
-        let (w, id) = held_world().await;
+    let w = held_ready().await;
+    for (n, case) in ["command", "spacing", "arguments", "paths", "thread"]
+        .into_iter()
+        .enumerate()
+    {
+        // Each task writes paths no earlier task holds, since a running task keeps its lease.
+        let writes = format!("src/case-{n}/**");
+        let id = second_task(&w, case, &writes).await;
         let hold = hold_of(&w, &id, "make deploy").await;
         let nonce = grant_for(&w, &hold);
         w.core
@@ -368,7 +404,10 @@ async fn a_second_grant_replaces_the_first_and_a_grant_runs_out() {
     let (w, id) = held_world().await;
     let hold = hold_of(&w, &id, "make deploy").await;
     let first = grant_for(&w, &hold);
-    let second = grant_at(&w, &hold, &different_from(&first), unix_now());
+    // One reading of the clock for every time below, so a slow step on a loaded machine cannot push the
+    // second grant past its own lifetime before the test has used it.
+    let t = unix_now();
+    let second = grant_at(&w, &hold, &different_from(&first), t);
     assert_eq!(w.core.presence.len(), 1);
     let old = w.core.autopilot_approve_once(&hold, Some(&first)).await;
     assert!(
@@ -377,7 +416,7 @@ async fn a_second_grant_replaces_the_first_and_a_grant_runs_out() {
     );
 
     // Sixty seconds on, the grant has run out; the hold itself is still open.
-    let late = unix_now() + PRESENCE_LIFETIME_SECS;
+    let late = t + PRESENCE_LIFETIME_SECS;
     let expired = w
         .core
         .autopilot_approve_once_at(&hold, Some(&second), late)
@@ -386,11 +425,7 @@ async fn a_second_grant_replaces_the_first_and_a_grant_runs_out() {
     assert_eq!(state_of(&w, &hold), State::Held);
     let live = w
         .core
-        .autopilot_approve_once_at(
-            &hold,
-            Some(&second),
-            unix_now() + PRESENCE_LIFETIME_SECS - 2,
-        )
+        .autopilot_approve_once_at(&hold, Some(&second), t + PRESENCE_LIFETIME_SECS - 2)
         .await
         .unwrap();
     assert_eq!(live.state, State::Approved);
@@ -421,7 +456,7 @@ async fn without_a_desktop_shell_nothing_can_be_approved() {
 async fn a_hold_and_an_approval_expire() {
     let (w, id) = held_world().await;
     let hold = hold_of(&w, &id, "make deploy").await;
-    let late = unix_now() + HELD_LIFETIME_SECS + 1;
+    let late = created_at(&w, &hold) + HELD_LIFETIME_SECS + 1;
     // The grant was made just before the hold ran out, so it is still live when the hold is over: the answer is `gone`.
     let nonce = grant_at(&w, &hold, &fresh_nonce(), late - 2);
     let gone = w
@@ -652,9 +687,14 @@ async fn dismissing_is_logged_and_a_retry_may_be_held_again() {
 /// winner's, the loser answers that the hold is decided, and one ledger row records the decision.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_racing_approve_and_deny_have_exactly_one_winner_in_either_order() {
+    // One world for every round; each round starts its own task, because the hold's denial is one more on
+    // that task's run and three in a row stop it.
+    let w = held_ready().await;
+    let mut case = 0;
     for approve_first in [true, false] {
         for round in 0..4 {
-            let (w, id) = held_world().await;
+            let id = second_task(&w, &format!("race {case}"), &format!("src/case-{case}/**")).await;
+            case += 1;
             let hold = hold_of(&w, &id, &format!("make step-{round}")).await;
             let nonce = grant_for(&w, &hold);
             let approve = || {
@@ -1176,14 +1216,19 @@ async fn an_unknown_field_or_a_changed_kind_or_environment_is_not_the_approved_r
     environment["environmentId"] = json!("env-2");
     let mut added = base.clone();
     added["somethingNew"] = json!(true);
-    // Each refusal is a task of its own: a run of refusals in a row stops the task and ends its holds.
-    for (name, changed) in [
+    // Each case gets its own task: a run of refusals in a row stops the task and ends its holds.
+    let w = held_ready().await;
+    for (n, (name, changed)) in [
         ("kind", kind),
         ("environmentId", environment),
         ("an added field", added),
         ("a dropped field", dropped),
-    ] {
-        let (w, id) = held_world().await;
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let writes = format!("src/case-{n}/**");
+        let id = second_task(&w, name, &writes).await;
         let hold = held_detail(&w, &id, "make deploy", base.clone()).await;
         approve(&w, &hold).await;
         let verdict = retry_with(&w, &id, "make deploy", changed).await;
@@ -1191,7 +1236,7 @@ async fn an_unknown_field_or_a_changed_kind_or_environment_is_not_the_approved_r
         assert_eq!(state_of(&w, &hold), State::Approved, "{name}: still unused");
     }
     // Only the bookkeeping changes on a real retry.
-    let (w, id) = held_world().await;
+    let id = second_task(&w, "bookkeeping only", "src/case-bookkeeping/**").await;
     let hold = held_detail(&w, &id, "make deploy", base.clone()).await;
     approve(&w, &hold).await;
     let mut retry = base;

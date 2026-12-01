@@ -27,6 +27,15 @@ Everything about the coding engines Orbyn runs: which exist, how to talk to each
 
 The crate's [group table](../../README.md#groups) lists every group.
 
+## Muse Code
+
+Muse Code speaks its own `muse serve` protocol, not ACP. A `muse` program on PATH is the
+engine `muse`, and only the engine host's `muse` family starts it: there is no Rust driver
+to fall back to. It offers Supervised and Full access, the host always asks before it acts,
+and Orbyn supplies no key because the person's own `muse login` is the only sign-in. No Muse
+turn has run against a real `muse`; the family and this wiring are covered with a test agent,
+so the engine stays Not verified.
+
 ## Codex run end
 
 A Codex run ends only on `turn/completed` for the turn started for the person's prompt. A previous or engine-started turn on the same thread does not end it.
