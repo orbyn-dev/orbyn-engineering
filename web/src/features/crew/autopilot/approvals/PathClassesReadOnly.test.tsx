@@ -12,7 +12,7 @@ import { PathClasses } from "./PathClasses";
 
 const read: CrewClassesView = {
   built_in: "Everything else", rules: [], problems: [], notes: [], working_copy_differs: false,
-  worktree: "feat/crew-map", linked_worktree: true,
+  worktree: "feat-crew-map", linked_worktree: true,
 };
 
 const thread = (over: Partial<Thread> = {}): Thread => ({
@@ -47,7 +47,7 @@ describe("the read-only banner on Path classes", () => {
     render(<PathClasses />);
     const banner = await screen.findByRole("note", { name: "Read-only" });
     expect(banner).toHaveTextContent("Read-only · not this thread’s worktree");
-    expect(banner).toHaveTextContent(".orbyn/crew.json is in the worktree feat/crew-map. Classes here can be read, not changed.");
+    expect(banner).toHaveTextContent(".orbyn/crew.json is in the worktree feat-crew-map. Classes here can be read, not changed.");
   });
 
   it("says checkout, not worktree, when the file is in a folder that is not a linked worktree, and starts a thread there", async () => {
