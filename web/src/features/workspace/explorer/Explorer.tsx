@@ -1,5 +1,5 @@
-import { Minus, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Minus, Plus, RefreshCw } from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { api } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
 import { registerRefresh, under, EVERYTHING } from "../../../lib/dataRefresh";
@@ -26,6 +26,8 @@ import { buildRows, checkoutFileTarget, fileMention, threadPathOf, type Row, typ
 import { RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { canStartThreadIn, startThreadIn } from "./startThread";
 import { levelKey, repoLevelKey, useExplorer } from "./store";
+import { useFileOps } from "./useFileOps";
+import "./fileOps.css";
 
 /** A row's height with the 1px gap under it; rows of a long list are placed by it. */
 const PITCH = 25;
@@ -189,6 +191,11 @@ export function Explorer({ route }: { route: Route }) {
       measure();
     }
   };
+  /** Focus a row by key, even when the read that draws it is still on its way. */
+  const focusByKey = (key: string) => {
+    wantFocus.current = true;
+    setFocusKey(key);
+  };
   useLayoutEffect(() => {
     if (!wantFocus.current) return;
     const element = scroller.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey ?? "")}"]`);
@@ -218,6 +225,8 @@ export function Explorer({ route }: { route: Route }) {
     const target = targetOf(row);
     if (target) useUi.getState().openFileTab(target);
   };
+  // Create, rename and delete belong to the open thread's own checkout only; the hook says which rows are its own.
+  const ops = useFileOps({ rows, thread: current ?? null, checkout: threadCheckout, focusKey, focusByKey, openFile: (target) => useUi.getState().openFileTab(target) });
   /** The file as the open thread names it (relative to its own folder), or null when its routes cannot reach the file. */
   const threadPath = (row: Row) => (current && row.worktree && row.path !== undefined ? threadPathOf(row.worktree.path, current.cwd, row.path) : null);
   /** The file as the open thread's message names it: its checkout path, or another repository's path with that repository's client-only identity. */
@@ -257,12 +266,17 @@ export function Explorer({ route }: { route: Route }) {
         label: "Worktree actions",
         row,
         items: [
+          ...ops.menuFor(row),
           ...(canStartThreadIn(worktree, Object.values(threads))
-            ? [{ label: "New thread here", onSelect: () => startThreadIn(row.projectId, worktree) }]
+            ? [{ label: "New thread here", separatorBefore: true, onSelect: () => startThreadIn(row.projectId, worktree) }]
             : []),
           { label: "Copy path", onSelect: () => void copyText(worktree.path, "Path copied") },
         ],
       });
+      return;
+    }
+    if (row.kind === "dir" && row.path !== undefined && (row.worktree || row.checkout)) {
+      setMenu({ x, y, label: "Folder actions", row, items: ops.menuFor(row) });
       return;
     }
     if (row.kind === "file" && row.checkout && row.path !== undefined) {
@@ -274,6 +288,7 @@ export function Explorer({ route }: { route: Route }) {
         { label: "Open", shortcut: "↵", onSelect: () => openFile(row) },
         ...(file ? [{ label: "Add to this thread", shortcut: "@", onSelect: () => addToThread(row) }] : []),
         { label: "Copy path", onSelect: () => void copyText(path, "Path copied") },
+        ...ops.menuFor(row),
       ] });
       return;
     }
@@ -298,6 +313,7 @@ export function Explorer({ route }: { route: Route }) {
         ...(manager && current
           ? [{ label: `Reveal in ${manager.name}`, onSelect: () => void api.openInEditor(current.id, { path: threadPath(row) ?? path, editor: manager.id }).catch(() => undefined) }]
           : []),
+        ...ops.menuFor(row),
       ],
     });
   };
@@ -330,7 +346,7 @@ export function Explorer({ route }: { route: Route }) {
     const element = (event.target as HTMLElement).closest<HTMLElement>("[data-key]");
     const nav = rows.filter(navigable);
     const row = rows.find((one) => one.key === element?.dataset.key);
-    if (!row || (event.target as HTMLElement).closest("button")) return;
+    if (!row || (event.target as HTMLElement).closest("button, input, textarea, select, [contenteditable]")) return;
     const at = nav.indexOf(row);
     const expandable = row.kind === "project" || row.kind === "group" || row.kind === "worktree" || row.kind === "repo" || row.kind === "dir";
     const move = (to: Row | undefined) => {
@@ -369,6 +385,12 @@ export function Explorer({ route }: { route: Route }) {
           return;
         }
         return activate(row, event);
+      case "F2":
+        if (ops.startRename(row)) event.preventDefault();
+        return;
+      case "Delete":
+        if (ops.requestDelete(row)) event.preventDefault();
+        return;
       case " ":
         event.preventDefault();
         return row.kind === "file" ? openFile(row) : activate(row, event);
@@ -405,7 +427,13 @@ export function Explorer({ route }: { route: Route }) {
     if (row.kind !== "file") return false;
     if (row.checkout && row.path !== undefined) return selectedTab === fileTabId(checkoutFileTarget(row.checkout, row.path));
     const target = targetOf(row);
-    return target !== null && selectedTab === fileTabId(target);
+    if (target !== null && selectedTab === fileTabId(target)) return true;
+    // A file opened from a message, or just created, is the thread's own tab of the row.
+    if (current && row.worktree && row.path !== undefined) {
+      const path = threadPath(row);
+      return path !== null && selectedTab === fileTabId({ kind: "thread", path });
+    }
+    return false;
   };
 
   return (
@@ -413,6 +441,17 @@ export function Explorer({ route }: { route: Route }) {
       <div className="side-label">
         <LeftBarSwitch />
         <span className="side-label-tools">
+          {ops.offered ? (
+            <IconButton
+              label="New"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                ops.openNewMenu(rect.left, rect.bottom + 4);
+              }}
+            >
+              <Plus size={14} aria-hidden />
+            </IconButton>
+          ) : null}
           <IconButton label="Collapse all" onClick={collapseAll}>
             <Minus size={14} aria-hidden />
           </IconButton>
@@ -435,18 +474,22 @@ export function Explorer({ route }: { route: Route }) {
         ) : (
           <div className="x2tree" role="tree" aria-label="Projects, worktrees and files" onKeyDown={onKey}>
             {start > 0 ? <div style={{ height: start * PITCH }} aria-hidden /> : null}
-            {drawn.map((row) => (
-              <ExplorerRow
-                key={row.key}
-                row={row}
-                selected={isSelected(row)}
-                focusable={row.key === stop?.key}
-                menuOpen={menu?.row.key === row.key}
-                drag={row.kind === "file" ? mentioned(row) : null}
-                place={places.get(row.key)}
-                handlers={handlers}
-              />
+            {drawn.map((row, at) => (
+              <Fragment key={row.key}>
+                {ops.createIndex === start + at ? ops.createRow : null}
+                <ExplorerRow
+                  row={row}
+                  selected={isSelected(row)}
+                  focusable={row.key === stop?.key}
+                  menuOpen={menu?.row.key === row.key}
+                  drag={row.kind === "file" ? mentioned(row) : null}
+                  place={places.get(row.key)}
+                  rename={ops.renameFor(row)}
+                  handlers={handlers}
+                />
+              </Fragment>
             ))}
+            {ops.createIndex === rows.length && end === rows.length ? ops.createRow : null}
             {end < rows.length ? <div style={{ height: (rows.length - end) * PITCH }} aria-hidden /> : null}
           </div>
         )}
@@ -462,6 +505,7 @@ export function Explorer({ route }: { route: Route }) {
           />
         ) : null}
       </Presence>
+      {ops.layer}
     </>
   );
 }
