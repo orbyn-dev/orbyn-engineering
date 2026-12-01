@@ -399,3 +399,77 @@ it("while one write is in flight no other control on the page can start one", as
   await waitFor(() => expect(screen.getByRole("button", { name: "Edit description" })).toBeEnabled());
   expect(writesOf(mock)).toHaveLength(1);
 });
+
+// ---- one assignee: Azure DevOps and Linear (issue-write-assignee-single-none, -one, -replace) ----
+
+const LINEAR = "#/issues/linear/Orbyn%20team/ORB-87";
+const openSingle = async () => {
+  const sent: unknown[] = [];
+  const mock = createIssuesMock();
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open(LINEAR);
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Assign one person" });
+  return { sent, user, picker };
+};
+
+it("on Linear with nobody assigned: radio rows, no Unassign row, nothing selected and Apply off", async () => {
+  const { picker } = await openSingle();
+  expect(await within(picker).findAllByRole("radio")).toHaveLength(4);
+  expect(within(picker).queryByRole("checkbox")).toBeNull();
+  expect(within(picker).queryByRole("radio", { name: "Unassign" })).toBeNull();
+  for (const one of within(picker).getAllByRole("radio")) expect(one).not.toBeChecked();
+  expect(within(picker).getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
+it("choosing a person selects only that one and Apply writes the one candidate id", async () => {
+  const { sent, user, picker } = await openSingle();
+  await user.click(await within(picker).findByRole("radio", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("radio", { name: /^mika/ }));
+  expect(within(picker).getByRole("radio", { name: /^sam/ })).not.toBeChecked();
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["u-2"] }]);
+});
+
+it("with one assigned: that person is selected, Unassign is offered, Apply is off until the pick changes, and a new pick says it replaces", async () => {
+  const { sent, user, picker } = await openSingle();
+  await user.click(await within(picker).findByRole("radio", { name: /^riley/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+
+  await user.click(await live("Change assignees"));
+  const again = await screen.findByRole("group", { name: "Assign one person" });
+  expect(await within(again).findByRole("radio", { name: /^riley/ })).toBeChecked();
+  expect(within(again).getByRole("radio", { name: "Unassign" })).not.toBeChecked();
+  expect(within(again).getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(again).not.toHaveTextContent("replaces");
+
+  await user.click(within(again).getByRole("radio", { name: /^sam/ }));
+  expect(again).toHaveTextContent("Choosing sam replaces riley. Only one person can be assigned on Linear.");
+  expect(within(again).getByRole("button", { name: "Apply" })).toBeEnabled();
+  await user.click(within(again).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["u-1"] }, { assignees: ["u-3"] }]);
+
+  await user.click(await live("Change assignees"));
+  const last = await screen.findByRole("group", { name: "Assign one person" });
+  await user.click(await within(last).findByRole("radio", { name: "Unassign" }));
+  expect(last).not.toHaveTextContent("replaces");
+  await user.click(within(last).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent.at(-1)).toEqual({ assignees: [] });
+});
+
+it("GitHub keeps the multiple-choice picker", async () => {
+  setIssuesApi(createIssuesMock());
+  const user = userEvent.setup();
+  open();
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Change assignees" });
+  expect((await within(picker).findAllByRole("checkbox")).length).toBeGreaterThan(1);
+  expect(within(picker).queryByRole("radio")).toBeNull();
+});
