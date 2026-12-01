@@ -712,6 +712,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 | `POST /api/issues/item/comment` | **yes** | `IssueComment`. Body `{ tracker, scope, key, body }` |
 | `POST /api/issues/item/react` | **yes** | `IssueDetail`. Body `{ tracker, scope, key, comment_id?, reaction, on }` |
 | `GET /api/issues/templates` | no | `IssueTemplate[]`. Query `tracker`, `scope` |
+| `GET /api/projects/{id}/issue-tracker` | no | `ProjectIssueBindingRead`: `{ binding: { tracker, scope, host, connected } }`, or `{ binding: null }`. Stored state only: no tracker is asked |
+| `GET /api/issues/trackers/{tracker}/scopes` | no | `TrackerScopes { tracker, scopes, can_list, truncated }`. The scopes `POST .../issue-tracker` takes for that connection (saved scopes, the repositories of the person's own projects for a forge, a workspace's teams for Linear: one cached request), `search` optional (case-insensitive, 64 characters), at most 100; `can_list` is `true` for all five trackers today; a tracker that is not connected is `409 tracker_not_connected` |
 | `POST /api/projects/{id}/issue-tracker` | **yes** | `200 { tracker, scope }`, or `204` to unbind. Body `{ tracker, scope }` or `{ tracker: null }` |
 
 - `create` (**built, GitHub**): `title` is one line, 1 to 256 characters; `body` at most 64 KiB; `labels` (at most 50) are names, `assignees`
