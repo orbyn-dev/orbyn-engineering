@@ -124,6 +124,13 @@ it("says the list is cut when the read is truncated, and the filter takes at mos
   const mock = createIssuesMock({ trackers: GITLAB });
   const read = mock.scopesOf;
   mock.scopesOf = async (tracker, search, signal) => ({ ...(await read(tracker, search, signal)), truncated: true });
+  setIssuesApi(mock);
+  render(<IssueTrackersSettings projectId="p1" />);
+  const user = userEvent.setup();
+  await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
+  expect(await screen.findByText("Showing the first 100. Type to narrow the list.")).toBeVisible();
+  expect(screen.getByRole("searchbox", { name: "Filter repositories" })).toHaveAttribute("maxlength", "64");
+});
 
 // ---- the four states of the list (issue-tracker-repository-loading, -read-failed, -no-match, -none) ----
 
@@ -136,9 +143,6 @@ it("says Loading repositories… while the read is on its way, and offers no Sav
   render(<IssueTrackersSettings projectId="p1" />);
   const user = userEvent.setup();
   await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
-  expect(await screen.findByText("Showing the first 100. Type to narrow the list.")).toBeVisible();
-  expect(screen.getByRole("searchbox", { name: "Filter repositories" })).toHaveAttribute("maxlength", "64");
-
   expect(await screen.findByRole("status")).toHaveTextContent("Loading repositories…");
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   release?.();
