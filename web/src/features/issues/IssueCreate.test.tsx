@@ -257,7 +257,7 @@ it("a connected tracker with no stored scope: New issue stays in place, dimmed, 
   const button = await screen.findByRole("button", { name: "New issue" });
   expect(button).toBeDisabled();
   const note = await screen.findByText(NOTE);
-  expect(button).toHaveAccessibleDescription(NOTE);
+  expect(button).toHaveAttribute("aria-describedby", note.id);
   expect(note.closest("[role=alert]")).toBeNull();
   await userEvent.setup().click(button);
   expect(screen.queryByRole("dialog", { name: "New issue" })).toBeNull();
