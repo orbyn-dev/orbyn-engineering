@@ -17,7 +17,7 @@
 pub(crate) use self::edit::state_category;
 use self::edit::{html_body, state_of};
 use super::frame::cut;
-use super::host::validate_host;
+use super::host::{tracker_origin_override, validate_host};
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
 use super::{IssueEdit, IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
@@ -906,8 +906,18 @@ fn parse(body: &[u8]) -> Result<Value> {
 }
 
 impl Azure {
-    /// A reader of one connection. A host that is not `https://` is refused here, before any request.
+    /// A reader of one connection. A host that is not `https://` is refused here, before any request. A debug build may instead send every request to the loopback origin in `ORBYN_E2E_TRACKER_ORIGIN_<KIND>`.
     pub(crate) fn new(host: &str, token: Zeroizing<String>) -> Result<Self> {
+        if let Some(origin) = tracker_origin_override("azure") {
+            return Ok(Self {
+                host: origin,
+                host_org: None,
+                legacy: false,
+                token,
+                client: build_client(false)?,
+                timeout: TIMEOUT,
+            });
+        }
         let host = validate_host(host)?;
         let (host, host_org, legacy) = host_shape(&host)?;
         Ok(Self {

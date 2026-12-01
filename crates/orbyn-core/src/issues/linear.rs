@@ -16,7 +16,7 @@ pub(crate) use self::edit::{
 };
 pub(crate) use self::edit::{state_of, states_from};
 use super::frame::cut;
-use super::host::validate_host;
+use super::host::{tracker_origin_override, validate_host};
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
 use super::{IssueEdit, IssueSource, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
@@ -629,6 +629,14 @@ impl Linear {
     /// A reader of the one Linear endpoint. A stored host that is not `https://api.linear.app` is refused here,
     /// before any request.
     pub(crate) fn new(host: &str, token: Zeroizing<String>) -> Result<Self> {
+        if let Some(origin) = tracker_origin_override("linear") {
+            return Ok(Self {
+                host: origin,
+                token,
+                client: build_client(false)?,
+                timeout: TIMEOUT,
+            });
+        }
         Ok(Self {
             host: validate_linear_host(host)?,
             token,
