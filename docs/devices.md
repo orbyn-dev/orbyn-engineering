@@ -1,7 +1,7 @@
 # Devices contract
 
 What the web Device panel needs from the service: a list of Android AVDs and iOS simulators, and typed controls for them (toolbar
-actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions; not the tools drawer or the agent permission flow) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
+actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions, the tools drawer and its one install, and the agent permission state and decisions) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
 PR says so. Rows: H20-H25 and H31 in [parity](parity.md) (H22 is the tabs and float, H24 and H25 the fold and hinge controls, H31 tool versions).
 
 Source: T3 Code at `9168ca73d` (MIT), ideas and field names only, no code copied. T3's contract is `packages/contracts/src/device.ts`
@@ -308,18 +308,19 @@ its fold actions are `not_foldable`.
 
 ## Planned service pieces
 
-Tool inspection and the one agent-device install are defined above and built. The frames also draw a latest-tested version
-comparison, an agent-access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may
-be driving a device. This document does not define those routes, so `web/src/features/devices/planned.ts` declares them as clearly
+Tool inspection and the one agent-device install are defined above and built, and the agent-access state and decisions have their
+own routes below and their own web client (`agentApi.ts`). The frames also draw a latest-tested version comparison, the setup hub's
+access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may be driving a device.
+This document does not define those remaining routes, so `web/src/features/devices/planned.ts` declares them as clearly
 marked typed clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface
 is additive at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap,
 swipe and scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
-`hand_back`). For the latest-tested comparison, the agent-access writes, restart, pointer, typing and agent state **there is no
-production implementation**: the planned client answers `null` and sends nothing, so the UI draws the frame's Planned or
+`hand_back`). For the latest-tested comparison, the setup hub's access toggle, restart, pointer, typing and agent state **there is
+no production implementation**: the planned client answers `null` and sends nothing, so the UI draws the frame's Planned or
 unavailable state. The dev-only mock
 (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built, and
-the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the agent-access
-toggle still draw Planned.
+the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the setup hub's
+access step still draw Planned.
 
 `stream` now has a production implementation, `web/src/features/devices/liveStream.ts`. When the detail's `actions` list `frame` it
 polls `POST /api/devices/{id}/actions` with `{"type":"frame"}`: one capture per call, one request in flight, the next poll 400 ms after
@@ -438,34 +439,37 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Permission rows
   read Unknown. Not verified: every command in `tool_settings_table.rs` is UNVERIFIED against a real `adb` or `simctl`.
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
-  person's switch turns it on; reading the Planned client never grants anything. The service routes now exist: the shim opens a
-  request, the person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running.
-  The shim and its `PATH` wiring are built too (below). The lead answer, the running-as Device chip ("Claude Code · this thread") and
-  the revoked and off messages are drawn from the same typed state. The production Planned client is still not wired to those routes,
-  and the setting still refuses `true`, so access resolves off today. The frames are preview-only; the setup hub keeps its access step.
+  person's switch turns it on; reading the client never grants anything. The service routes exist: the shim opens a request, the
+  person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running. The shim
+  and its `PATH` wiring are built too (below). The web has the real client (`web/src/features/devices/agentApi.ts`): the switch
+  reads and writes `GET`/`PUT /api/devices/agent-access`, the card sends one answer, and the client can `DELETE` the grant. The lead
+  answer, the running-as Device chip ("Claude Code · this thread") and the revoked and off messages are drawn from the same typed
+  state. The production app still mounts no screen for this real setting (the design leaves where it lives unsettled), and the release
+  switch still refuses `true`, so access resolves off today. The frames are preview-only; the setup hub keeps its Planned access step.
 - **Agent access state (H27).** `GET /api/devices/agent-access` is a Local read for the environment or one `?project=` scope,
   answering `AgentAccessState` (`enabled`, `request`, `grant` and an optional `reason`). Access is on only when
   `enable_agent_device_access` is on and the H21 agent-device install is `ready` (files present and Node works); a switch that is on without a working CLI answers
   `enabled: false` with "Install agent-device first.". `request` is the newest waiting request in scope and `grant` the newest thread
-  grant, each with its thread when there is one. The setting still refuses `true`, so the state is off today. A debug build started with `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` accepts `true` so the real end-to-end spec can run the agent path; the variable is compiled out of release builds, where the setting stays refused. The web Planned client
-  is not wired to the route and still answers `null`.
+  grant, each with its thread when there is one. The setting still refuses `true`, so the state is off today. A debug build started with `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` accepts `true` so the real end-to-end spec can run the agent path; the variable is compiled out of release builds, where the setting stays refused. The web client reads the route on open and on
+  focus/visibility, and a `404` is the older-service Planned note.
 
 **Planned.** iOS pointer and typing, agent
 driving and its permission (H27), the Devices settings frames, and the latest-tested half of the version check,
-restart. The agent-access service routes are built but stay off: the setting still refuses
-`true`, and no web client calls them. The live screen itself is built: when
+restart. The agent-access service routes are built and the web client and preview now call them; the release switch still refuses
+`true`, so access stays off in a shipped build. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
 one capture per poll and no read-back, about 1 to 2 frames a second, with a hidden window paused. **It has not run against a real `adb`,
 `xcrun` or simulator.** Pointer, typing and agent state still answer `null` in production. The web draws the remaining live frames, the
-tools drawer from the built routes and the agent permission frames only against the Planned client and its dev mock; show elements and
-the agent permission flow still show their Planned state.
+tools drawer from the built routes and the agent permission frames against the real client's dev mock; show elements and
+the agent permission flow's screen placement still show their Planned state.
 These services are not started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real
 device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
 The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3), the short place list,
-Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the service contract. The H27 access writes still have no
-production web client; the H27 state read route exists but is not wired. Show elements stays Planned: the accessibility tree needs a live
+Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the service contract. H27's access writes now have a
+production web client (`agentApi.ts`) and its read/write/answer paths are jsdom-tested against a mock; the switch still resolves off
+until the service enables it. Show elements stays Planned: the accessibility tree needs a live
 screen the service does not read yet, so the tab draws its row with "Outlines need a live screen." and no control.
 Not verified: every route and field against a real service, `adb` and `simctl` behavior, the hinge preset values (0, 130, 180), the
 1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands (this Mac has no adb).
