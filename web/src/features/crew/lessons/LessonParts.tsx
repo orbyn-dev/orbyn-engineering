@@ -228,7 +228,7 @@ export function FactsBox({
   return (
     <div className="cx-fbx">
       {title ? (
-        <h6>
+        <h6 aria-level={4}>
           {title}
           {chip ? <span style={{ verticalAlign: "middle", marginLeft: "6px" }}>{chip}</span> : null}
         </h6>
