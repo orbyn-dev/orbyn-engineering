@@ -27,7 +27,7 @@ fn task_row<'a>(list: &'a FlowTaskList, task: &str) -> &'a FlowTaskRow {
 
 /// A task routed to `alpha` whose worker is running, then moved to `needs_person` before any report: the stored shape of a task
 /// whose start was refused after it was routed.
-async fn refused_after_routing(w: &World, outcome: &str) -> String {
+pub(super) async fn refused_after_routing(w: &World, outcome: &str) -> String {
     let (answer, error) = w
         .start(
             brief(
