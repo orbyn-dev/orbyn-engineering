@@ -26,6 +26,8 @@ import type { IssueDraft as ThreadDraft } from "../../generated/IssueDraft";
 import type { IssueList } from "../../generated/IssueList";
 import type { IssueFind } from "../../generated/IssueFind";
 import type { IssueListFailure } from "../../generated/IssueListFailure";
+import type { ProjectIssueBinding } from "../../generated/ProjectIssueBinding";
+import type { TrackerScopes } from "../../generated/TrackerScopes";
 
 // Where the generated type is the same type (the drift test keeps it so), the contract re-exports it rather than declaring it again.
 export type { IssueActor, IssueCandidates, IssueComment, IssueLabel, IssueList, IssueReaction, IssueReactionCount, IssueRef, IssueState, IssueSummary, IssueTemplate, TrackerRow, LinkedPullRequest, ThreadDraft };
@@ -198,7 +200,15 @@ export interface IssuesApi {
    * the eight reactions on the issue itself. Answers the issue with the counts the tracker reports.
    */
   react(issue: IssueTarget, reaction: IssueReaction, on: boolean): Promise<IssueDetail>;
+  /** The tracker and scope a project's issues come from, or `null` when none is bound (`GET /api/projects/{id}/issue-tracker`, stored state only). */
+  binding(projectId: string, signal?: AbortSignal): Promise<ProjectIssueBinding | null>;
+  /** The scopes a binding may name for this connection, at most 100, narrowed by `search` (`GET /api/issues/trackers/{tracker}/scopes`). `can_list: false` means type it. */
+  scopesOf(tracker: TrackerKind, search?: string, signal?: AbortSignal): Promise<TrackerScopes>;
+  /** One write per call, Person-class: binds the project to one scope of a connected tracker, or unbinds it with `scope: null`. A scope outside the connection is a 400 `That scope is not part of this connection.` */
+  bind(projectId: string, tracker: TrackerKind | null, scope?: string): Promise<void>;
 }
+
+export type { ProjectIssueBinding, TrackerScopes };
 
 export const TRACKER_NAMES: Record<TrackerKind, string> = {
   github: "GitHub",

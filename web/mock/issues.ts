@@ -130,7 +130,15 @@ export function createIssuesMock(init: {
   createUnknown?: boolean;
   /** The reaction counts an answer already reports, by the issue's key (the frame's state: the real plain detail read carries none). */
   reactions?: Record<string, IssueReactionCount[]>;
+  /** The scopes each tracker offers to bind, and whether it can list them. Absent: GitLab lists three, Forgejo cannot list (type it), the rest list none. */
+  scopes?: Partial<Record<TrackerKind, { scopes: string[]; can_list: boolean }>>;
+  /** The project's binding to begin with. Absent: none. */
+  bound?: { tracker: TrackerKind; scope: string };
+  /** Scopes the service refuses on a bind with the 400 a scope outside the connection gets, even when typed. */
+  refuseScopes?: string[];
 } = {}): IssuesMock {
+  let binding: { tracker: TrackerKind; scope: string } | null = init.bound ?? null;
+  const offered = init.scopes ?? { gitlab: { scopes: ["group/app", "group/web", "group/infra"], can_list: true }, forgejo: { scopes: [], can_list: false } };
   let trackers = init.trackers === undefined ? trackerFixtures() : init.trackers;
   const issues = init.issues ?? issueFixtures();
   let links: Record<string, IssueRef[]> = init.links ?? (issues[0] ? { "thread-1": [refOf(issues[0])] } : {});
@@ -192,6 +200,28 @@ export function createIssuesMock(init: {
     candidatesRead,
     failNext: (what) => { fail = what; },
     trackers: async () => trackers,
+    binding: async () => {
+      await wait();
+      const row = binding && trackers?.find((one) => one.tracker === binding!.tracker);
+      return binding ? { tracker: binding.tracker, scope: binding.scope, host: row?.host ?? null, connected: row?.connected === true } : null;
+    },
+    scopesOf: async (tracker, search) => {
+      await wait();
+      if (!trackers?.find((one) => one.tracker === tracker)?.connected) throw new ApiFailure("tracker_not_connected", "That tracker is not connected.", 409);
+      const known = offered[tracker] ?? { scopes: [], can_list: true };
+      const wanted = (search ?? "").toLowerCase();
+      return { tracker, scopes: known.scopes.filter((one) => one.toLowerCase().includes(wanted)), can_list: known.can_list, truncated: false };
+    },
+    bind: async (projectId, tracker, scope) => {
+      writes.push(`bind:${projectId}:${tracker ?? "none"}:${scope ?? ""}`);
+      await wait();
+      if (tracker === null) { binding = null; return; }
+      const known = offered[tracker];
+      if ((init.refuseScopes ?? []).includes(scope ?? "") || (known?.can_list === true && !known.scopes.includes(scope ?? ""))) {
+        throw new ApiFailure("invalid_input", "That scope is not part of this connection.", 400);
+      }
+      binding = { tracker, scope: scope ?? "" };
+    },
     list: async (query: IssueQuery, _signal?: AbortSignal, cursors?: Record<string, string>): Promise<IssueList> => {
       listed.push({ query, cursors });
       await wait();
