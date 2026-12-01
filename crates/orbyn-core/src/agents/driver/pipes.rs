@@ -162,6 +162,17 @@ pub(crate) fn spawn_engine_confined(
     })
 }
 
+/// Hands a run's process tree to the Crew group when the run is a crew worker's, so the turn's end can kill everything
+/// the turn started before the checks run (#436, box 4). A run of a person's own thread is left alone: its background
+/// processes are its own, as a terminal tab's are.
+pub(crate) fn track_worker_tree(spec: &super::RunSpec, process: &EngineProcess) {
+    crate::crew::worker_process::track(
+        &spec.thread_id,
+        spec.crew_task.is_some(),
+        process.child.tree(),
+    );
+}
+
 /// Runs a CLI once from a fresh neutral folder with the prompt on stdin.
 /// Drivers must separately suppress user-level hooks, tools and MCP servers.
 pub(crate) async fn one_shot_cli(program: &str, args: &[&str], prompt: &str) -> Result<String> {

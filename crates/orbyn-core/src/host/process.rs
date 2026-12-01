@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use tokio::process::{Child, Command};
 
@@ -631,7 +632,7 @@ fn isolate(command: &mut Command) {
 /// Owns a spawned child. Dropping it kills the whole tree.
 pub struct ManagedChild {
     child: Child,
-    tree: ProcessTree,
+    tree: Arc<ProcessTree>,
 }
 
 // Counts the children this thread spawned, so a test can prove a read no longer starts one
@@ -660,12 +661,20 @@ impl ManagedChild {
         let pid = child
             .id()
             .ok_or_else(|| CoreError::Internal("child exited before it had a pid".into()))?;
-        let tree = ProcessTree::attach(&child, pid);
+        let tree = Arc::new(ProcessTree::attach(&child, pid));
         Ok(Self { child, tree })
     }
 
     pub fn child_mut(&mut self) -> &mut Child {
         &mut self.child
+    }
+
+    /// The process tree this owner is responsible for: its own process group on Unix, its own job object on Windows.
+    /// A caller that must end the tree at a moment of its own — a Crew worker's turn end, before the checks run — holds
+    /// this alongside the owner; dropping the owner still kills the tree, and a tree whose owner is gone is not killed
+    /// again because its pid may no longer be its own.
+    pub fn tree(&self) -> Arc<ProcessTree> {
+        Arc::clone(&self.tree)
     }
 
     /// Asks the tree to stop. Windows has no such signal, so callers use the
