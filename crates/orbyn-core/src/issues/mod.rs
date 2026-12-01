@@ -15,6 +15,7 @@ mod gitlab;
 mod host;
 mod linear;
 mod query;
+mod scopes_read;
 mod template;
 #[cfg(test)]
 pub(crate) use azure::Azure;

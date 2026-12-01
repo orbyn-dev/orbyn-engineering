@@ -488,6 +488,42 @@ pub struct ProjectIssueTracker {
 }
 }
 
+wire! {
+/// A project's issue tracker binding as the Repository row reads it, from stored state only (no tracker is asked).
+pub struct ProjectIssueBinding {
+    pub tracker: TrackerKind,
+    pub scope: String,
+    /// The host the tracker is connected to; absent for GitHub and Linear, which have one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub host: Option<String>,
+    /// Whether the tracker is connected now (a bound project can outlive its connection).
+    pub connected: bool,
+}
+}
+
+wire! {
+/// `GET /api/projects/{id}/issue-tracker`: the project's current binding, or `null` when it has none.
+pub struct ProjectIssueBindingRead {
+    pub binding: Option<ProjectIssueBinding>,
+}
+}
+
+wire! {
+/// `GET /api/issues/trackers/{tracker}/scopes`: the scopes a binding may name for this connection (the scopes the
+/// connection was made with, the repositories of the person's own projects for a forge, a workspace's teams for Linear),
+/// at most 100, filtered by the optional search text.
+pub struct TrackerScopes {
+    pub tracker: TrackerKind,
+    pub scopes: Vec<String>,
+    /// Whether this tracker's reachable scopes can be listed here. When `false` the list is empty and the person types
+    /// the scope instead.
+    pub can_list: bool,
+    /// More scopes matched than were returned.
+    pub truncated: bool,
+}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
