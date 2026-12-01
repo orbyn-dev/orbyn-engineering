@@ -8,7 +8,10 @@
  *   stored-issue read an edit makes first);
  * - `GET  /labels` (candidates, and the name-to-id lookup of an update) and `GET /assignees` (candidates);
  * - `PATCH /issues/{n}` (title, body, assignees by login, and `state` `open|closed`) and `PUT /issues/{n}/labels` (the whole id set);
- * - `GET  /api/v1/user`, for the `me` filter.
+ * - `POST /issues` (create: number assigned, labels by id, assignees by login), `POST /issues/{n}/comments`, and reactions on an issue
+ *   (`/issues/{n}/reactions`) and on a comment (`/issues/comments/{id}/reactions`): `GET` (rows `{ user, content, created_at }`),
+ *   `POST` (`{ content }`, one row per user and content word) and `DELETE` (`{ content }`, answers `204`), all as the signed-in user;
+ * - `GET  /api/v1/user`, for the `me` filter and the reaction lookup: the signed-in user is always `grace`.
  *
  * Any other method and path answers `404` naming both, so a request the client was never meant to make fails the run loudly.
  * The service reaches it through the debug-only `ORBYN_E2E_TRACKER_ORIGIN_FORGEJO=<origin>` override (`issues/host.rs`).
@@ -71,6 +74,10 @@ export interface ForgejoStandIn {
   people: ForgejoPersonFixture[];
   /** One issue as the stand-in stores it now (a copy). */
   issue(number: number): ForgejoIssueFixture | undefined;
+  /** An issue's comments as stored now, oldest first (a copy). */
+  comments(number: number): { id: number; body: string; user: string }[];
+  /** The reaction rows stored on an issue or on a comment (by comment id) now: who reacted with which content word. */
+  reactions(target: "issue" | "comment", id: number): { login: string; content: string }[];
   /** While on, `GET /issues` (the list and its totals) answers `500`, as a Forgejo that is down for searches does. */
   failSearch(on: boolean): void;
   stop(): Promise<void>;
@@ -132,6 +139,8 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
   const closedAt = new Map<number, string>();
   const updatedAt = new Map<number, string>();
   for (const issue of issues.values()) if (issue.state === "closed") closedAt.set(issue.number, STAMP);
+  const reactionRows = new Map<string, { login: string; content: string }[]>();
+  let nextCommentId = 1000;
   const requests: RecordedForgejoRequest[] = [];
   let searchFails = false;
   let origin = "";
@@ -181,6 +190,48 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
         const rows = [...issues.values()].filter((issue) => wanted === "all" || issue.state === wanted).sort((a, b) => b.number - a.number);
         return answer(200, paged(rows).map(wire), { "x-total-count": String(rows.length) });
       }
+      if (method === "POST" && rest === "/issues") {
+        const input = object(body);
+        const created: ForgejoIssueFixture = {
+          number: Math.max(0, ...issues.keys()) + 1,
+          title: typeof input.title === "string" ? input.title : "",
+          body: typeof input.body === "string" ? input.body : "",
+          state: "open",
+          labels: (Array.isArray(input.labels) ? (input.labels as unknown[]) : []).flatMap((id) => labels.filter((label) => label.id === id)),
+          assignees: (Array.isArray(input.assignees) ? (input.assignees as unknown[]) : []).filter((login): login is string => typeof login === "string"),
+          author: "grace",
+          comments: [],
+        };
+        issues.set(created.number, created);
+        return answer(201, wire(created));
+      }
+      // Reactions: `/issues/{n}/reactions` or `/issues/comments/{id}/reactions`, keyed by the subject they sit on.
+      const reaction = /^\/issues\/(?:(\d+)|comments\/(\d+))\/reactions$/.exec(rest);
+      if (reaction) {
+        const issueNumber = reaction[1] === undefined ? undefined : Number(reaction[1]);
+        const commentId = reaction[2] === undefined ? undefined : Number(reaction[2]);
+        const exists = issueNumber !== undefined ? issues.has(issueNumber) : [...issues.values()].some((row) => row.comments?.some((comment) => comment.id === commentId));
+        if (exists) {
+          const key = issueNumber !== undefined ? `issue:${issueNumber}` : `comment:${commentId}`;
+          const rows = reactionRows.get(key) ?? [];
+          reactionRows.set(key, rows);
+          const content = String(object(body).content ?? "");
+          const wireRow = (row: { login: string; content: string }) => ({ user: { login: row.login }, content: row.content, created_at: STAMP });
+          if (method === "GET") return answer(200, paged(rows).map(wireRow));
+          if (method === "POST" && content) {
+            if (!rows.some((row) => row.login === "grace" && row.content === content)) rows.push({ login: "grace", content });
+            return answer(201, wireRow({ login: "grace", content }));
+          }
+          if (method === "DELETE" && content) {
+            const at = rows.findIndex((row) => row.login === "grace" && row.content === content);
+            if (at < 0) return answer(404, { message: "no such reaction" });
+            rows.splice(at, 1);
+            record.status = 204;
+            response.writeHead(204);
+            return response.end();
+          }
+        }
+      }
       const match = /^\/issues\/(\d+)(\/comments|\/labels)?$/.exec(rest);
       const issue = match ? issues.get(Number(match[1])) : undefined;
       if (match && issue) {
@@ -188,6 +239,15 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
         if (method === "GET" && !sub) return answer(200, wire(issue));
         if (method === "GET" && sub === "/comments") {
           return answer(200, (issue.comments ?? []).map((comment) => ({ id: comment.id, body: comment.body, user: { login: comment.user }, created_at: STAMP, updated_at: STAMP })));
+        }
+        if (method === "POST" && sub === "/comments") {
+          const text = object(body).body;
+          if (typeof text !== "string") return answer(422, { message: "body is required" });
+          nextCommentId += 1;
+          const comment = { id: nextCommentId, body: text, user: "grace" };
+          issue.comments = [...(issue.comments ?? []), comment];
+          updatedAt.set(issue.number, LATER);
+          return answer(201, { id: comment.id, body: comment.body, user: { login: comment.user }, created_at: LATER, updated_at: LATER });
         }
         if (method === "PATCH" && !sub) {
           const patch = object(body);
@@ -230,6 +290,8 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
       const found = issues.get(number);
       return found ? structuredClone(found) : undefined;
     },
+    comments: (number) => structuredClone(issues.get(number)?.comments ?? []),
+    reactions: (target, id) => structuredClone(reactionRows.get(`${target}:${id}`) ?? []),
     failSearch: (on) => {
       searchFails = on;
     },
