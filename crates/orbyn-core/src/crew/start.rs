@@ -516,21 +516,14 @@ impl Core {
         // A correction review keeps the checkout it recorded for its subject, so whether this start
         // gives its worker a checkout of its own (#436) is decided here, before the baselines: they
         // describe the checkout the worker's checks read.
-        let correction_subject = match self
-            .store
-            .crew_review(brief.id.as_str())
-            .map_err(internal)?
-        {
-            Some(review)
-                if self
-                    .store
-                    .crew_correction_for_task(&review.subject_id)
-                    .map_err(internal)?
-                    .is_some() =>
-            {
-                Some(review.subject_id)
+        let correction_subject = match self.correction_subject_of(brief.id.as_str()) {
+            Ok(subject) => subject,
+            Err(error) => {
+                // The task and its worker row exist, so a failed read settles the start like any other
+                // refusal here, rather than leaving a `briefed` task that no one is working on.
+                let _ = self.store.move_crew_task(&task.id, "needs_person", None);
+                return Err(error);
             }
-            _ => None,
         };
         // The protected files and the index flags are the record of the checkout the verifier reads:
         // `run.worktree` when the worker has a checkout of its own, the lead's checkout when it runs
@@ -932,6 +925,19 @@ impl Core {
             }
         };
         Ok(json!({ "thread": thread.id, "member": member }))
+    }
+
+    /// The task a correction review is about, or `None` when `brief` is not one.
+    fn correction_subject_of(&self, brief: &str) -> Result<Option<String>, CrewError> {
+        let Some(review) = self.store.crew_review(brief).map_err(internal)? else {
+            return Ok(None);
+        };
+        let is_correction = self
+            .store
+            .crew_correction_for_task(&review.subject_id)
+            .map_err(internal)?
+            .is_some();
+        Ok(is_correction.then_some(review.subject_id))
     }
 
     /// Records what the verifier compares for a task: the protected files as `dir` holds them, and

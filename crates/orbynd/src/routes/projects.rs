@@ -35,7 +35,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/{id}/git/init", post(init_project_git))
         .route("/api/fs/browse", get(browse))
         .route("/api/projects/{id}/publish", post(publish_project))
-        .route("/api/projects/{id}/issue-tracker", post(bind_issue_tracker))
+        .route(
+            "/api/projects/{id}/issue-tracker",
+            post(bind_issue_tracker).get(read_issue_tracker),
+        )
         .route("/api/projects/{id}/icon", get(project_icon))
         .route(
             "/api/projects/{id}/icon/resource",
@@ -325,6 +328,15 @@ async fn browse(Query(query): Query<BrowseQuery>) -> ApiResult<Json<FsListing>> 
         path: path.to_string_lossy().into_owned(),
         entries,
     }))
+}
+
+/// The project's current binding, from stored state; `{ "binding": null }` when it has none.
+async fn read_issue_tracker(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    on(&state)?;
+    Ok(Json(state.core.project_issue_binding(&id).await?))
 }
 
 /// Binds (200 with the binding) or unbinds (204) the project's issue tracker scope.

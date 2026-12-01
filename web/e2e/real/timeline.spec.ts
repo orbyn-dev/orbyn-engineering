@@ -280,6 +280,43 @@ test("a stopped turn calls a call it never answered unknown, not no result repor
   await expect(page.getByRole("button", { name: "npm run build Outcome unknown · run interrupted" })).toBeVisible();
 });
 
+/**
+ * C4, a failed turn. This closes the "failed or lost state not told apart" note only for a turn that ends
+ * FAILED (a `step.end` of `failed` with an error); a lost session state is not driven here. Today the page
+ * treats only a run whose outcome is `cancelled` as interrupted (`items.tsx` and `ToolTrail.tsx` pass
+ * `run.outcome === "cancelled"` to `callOutcome`), and the projection stamps a `RUN_ERROR` run `failed`
+ * (`projection.ts`), so a call the engine never answered in a failed turn reads `no result reported`, the same
+ * as in a turn that ended normally, and never `outcome unknown` as in a stopped turn. This test pins that:
+ * if failed runs are later told apart, it should fail and be rewritten.
+ */
+test("a failed turn reads a call it never answered as no result reported, not as unknown", async ({ page }) => {
+  await page.goto(`${service.page}#/new/${projectId}`);
+  await send(page, "[scene:tool-failed]");
+  await expect(page).toHaveURL(/#\/threads\//);
+  await expect(page.getByRole("alert").filter({ hasText: "disk full" })).toBeVisible({ timeout: 15_000 });
+  await settled(service, threadIdOf(page));
+
+  // The turn's fold names the open call as unanswered, not as a stop or an unknown outcome.
+  const fold = page.locator("button.work-summary").filter({ hasText: /^Ran 1 command; 1 tool call with no result reported/ });
+  await expect(fold).toBeVisible();
+  await expect(page.getByRole("button", { name: /^You stopped/ })).toHaveCount(0);
+  await fold.click();
+
+  // The count line tallies the pass and the unanswered call, and has no unknown part.
+  await expect(page.locator(".tcmini .cnt")).toHaveText("2 tool calls · 1 succeeded · 1 no result reported");
+
+  const group = page.locator(".steps.tc").getByRole("button", { name: /^Ran 2 commands · 1 no result reported/ });
+  await expect(group.locator(".tla")).toHaveText("Ran 2 commands · 1 no result reported");
+  await expect(group.locator(".tla-fail")).toHaveCount(0);
+  await expect(group).not.toHaveClass(/s-fail/);
+  await group.click();
+
+  // The row says "ended without one", and nowhere does the open list say unknown or interrupted.
+  const fetch = page.getByRole("button", { name: "git fetch origin No result reported · ended without one" });
+  await expect(fetch.locator(".du")).toHaveText("No result reported · ended without one");
+  await expect(page.locator(".steps.tc").getByRole("button", { name: /outcome unknown|run interrupted/i })).toHaveCount(0);
+});
+
 test("rich Markdown renders: table, math, diagram, links, image and details", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   // The browser now loads the authenticated proxy, not the upstream URL.

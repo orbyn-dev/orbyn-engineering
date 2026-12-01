@@ -1,6 +1,6 @@
 import { ApiFailure, request } from "../../api/client";
 import type {
-  CreateIssueInput, IssueDetail, IssueList, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow,
+  CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ProjectIssueBinding, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
 } from "./contract";
 import { commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./edit";
 
@@ -71,11 +71,29 @@ export function createHttpIssuesApi(): IssuesApi {
     get: async (issue, signal): Promise<IssueDetail> => readDetail(await request<IssueDetail>("GET", `/api/issues/item?${target(issue)}`, undefined, signal)),
     links: async (signal) => (await request<Record<string, IssueRef[]> | undefined>("GET", "/api/issues/links", undefined, signal)) ?? {},
     find: async (input, signal) => asArray<IssueRef>(await request<unknown>("GET", `/api/issues/find?${new URLSearchParams({ q: input })}`, undefined, signal)),
+    search: async (input, signal) => {
+      const body = await request<unknown>("GET", `/api/issues/find?${new URLSearchParams({ q: input, detail: "1" })}`, undefined, signal);
+      if (Array.isArray(body)) return { issues: body as IssueRef[], failed: [] };
+      const answer = (body ?? {}) as Partial<IssueFind>;
+      return { issues: asArray<IssueRef>(answer.issues), failed: asArray<IssueListFailure>(answer.failed) };
+    },
     draft: (issue, signal) => request<ThreadDraft>("GET", `/api/issues/draft?${target(issue)}`, undefined, signal),
     link: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links`, named(issue)),
     unlink: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links/remove`, named(issue)),
     connect: (tracker: TrackerKind, input) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/connect`, input),
     disconnect: (tracker: TrackerKind) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/disconnect`),
+    binding: async (projectId, signal) => {
+      const body = await request<{ binding?: ProjectIssueBinding | null } | undefined>("GET", `/api/projects/${segment(projectId)}/issue-tracker`, undefined, signal);
+      return body?.binding ?? null;
+    },
+    scopesOf: async (tracker, search, signal) => {
+      const query = search ? `?${new URLSearchParams({ search })}` : "";
+      const body = await request<Partial<TrackerScopes> | undefined>("GET", `/api/issues/trackers/${segment(tracker)}/scopes${query}`, undefined, signal);
+      return { tracker, scopes: asArray<string>(body?.scopes), can_list: body?.can_list === true, truncated: body?.truncated === true };
+    },
+    bind: async (projectId, tracker, scope) => {
+      await request<unknown>("POST", `/api/projects/${segment(projectId)}/issue-tracker`, tracker === null ? { tracker: null } : { tracker, scope });
+    },
     startThread: (issue, input) => request("POST", "/api/issues/start-thread", { ...named(issue), message: input.message, project_id: input.project_id }),
     // A read that changes nothing: with no query the route can only answer 400 or 409 when it exists, and a 405, a 404 whose code
     // is not `not_found`, or the SPA fallback's own 404 `not_found` (its message is `NO_SUCH_ROUTE`) says it does not (#1530).
@@ -161,12 +179,16 @@ export function createLiveIssuesApi(http: IssuesApi = createHttpIssuesApi()): Is
     get: strict(http.get),
     links: quiet(http.links, {}),
     find: quiet(http.find, []),
+    search: quiet(http.search, { issues: [], failed: [] }),
     draft: strict(http.draft),
     link: strict(http.link),
     unlink: strict(http.unlink),
     connect: strict(http.connect),
     disconnect: strict(http.disconnect),
     startThread: strict(http.startThread),
+    binding: quiet(http.binding, null),
+    scopesOf: strict(http.scopesOf),
+    bind: strict(http.bind),
     // A 404 or 405 from the first probe is cached as "not offered" for the life of the page; a network failure asks again next time.
     offers: async (signal) => {
       if (offered !== null) return offered;
