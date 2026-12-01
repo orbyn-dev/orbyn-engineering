@@ -1,18 +1,20 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { createDevicesMock, createDevicesPlannedMock, stateFixture } from "../../../mock/devices";
+import { createDeviceToolsApiMock, createDevicesMock, createDevicesPlannedMock, stateFixture } from "../../../mock/devices";
 import { IOS_LOGIN } from "../../../mock/deviceScreens";
 import { DeviceView } from "./DeviceView";
 import { setDevicesApi } from "./api";
 import type { Device } from "./contract";
 import { setDevicesPlannedApi } from "./planned";
+import { setDeviceToolsApi } from "./toolsApi";
 
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); });
+afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); setDeviceToolsApi(null); vi.unstubAllGlobals(); });
 
 function renderDevice(device: Device = stateFixture("booted")) {
   const api = createDevicesMock({ devices: [device] });
   setDevicesApi(api);
+  setDeviceToolsApi(createDeviceToolsApiMock({ platform: device.platform }));
   const view = render(
     <DeviceView
       device={device}
@@ -105,7 +107,7 @@ it("pauses a driving agent when the person touches the screen", async () => {
   expect(screen.getByRole("button", { name: "Hand back" })).toBeVisible();
 });
 
-it("passes the running stream to the tools drawer so outlines stay enabled", async () => {
+it("draws Show elements as Planned, with no control, while the live screen runs", async () => {
   renderDevice();
   setDevicesPlannedApi(createDevicesPlannedMock({ live: { screen: IOS_LOGIN } }));
   await screen.findByRole("img", { name: "Live screen of iPhone 16" });
@@ -113,24 +115,8 @@ it("passes the running stream to the tools drawer so outlines stay enabled", asy
   await user.click(screen.getByRole("button", { name: /Device tools/ }));
   const drawer = await screen.findByRole("region", { name: "Device tools" });
   await user.click(within(drawer).getByRole("tab", { name: "Accessibility" }));
-  const toggle = await within(drawer).findByRole("switch", { name: "Show elements" });
-  expect(toggle).toBeEnabled();
-  expect(within(drawer).getByText("Sign in · Button")).toBeVisible();
-});
-
-it("keeps outlines disabled when the production client has no live screen", async () => {
-  renderDevice();
-  const toolsOnly = { ...createDevicesPlannedMock() };
-  delete (toolsOnly as { stream?: unknown }).stream;
-  setDevicesPlannedApi(toolsOnly);
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: /Device tools/ }));
-  const drawer = await screen.findByRole("region", { name: "Device tools" });
-  await user.click(within(drawer).getByRole("tab", { name: "Accessibility" }));
-  const toggle = await within(drawer).findByRole("switch", { name: "Show elements" });
-  expect(toggle).toBeDisabled();
-  expect(toggle).toHaveAttribute("title", "Outlines need a live screen.");
+  expect(await within(drawer).findByText("Show elements")).toBeVisible();
   expect(within(drawer).getByText("Outlines need a live screen.")).toBeVisible();
-  expect(within(drawer).getByText("No screen is live.")).toBeVisible();
-  expect(within(drawer).queryByText("Sign in · Button")).toBeNull();
+  expect(within(drawer).getByText("Planned")).toBeVisible();
+  expect(within(drawer).queryByRole("switch")).toBeNull();
 });
