@@ -54,6 +54,7 @@ mod crew_refusal;
 mod dashboard;
 #[cfg(debug_assertions)]
 mod dev_seed;
+mod digest_claim;
 mod disk;
 mod draft;
 mod escape_check;

@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{CodexState, SPENT_PRIMARY_RESET, SPENT_SECONDARY_RESET, USAGE_LIMIT_MESSAGE};
+use crate::crew_worker;
 use crate::shared::{has, mcp_call, record_launch, send, sibling_exists, write_sibling};
 
 fn codex_note(state: &CodexState, method: &str, mut params: Value) {
@@ -537,6 +538,12 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
                 .and_then(Value::as_str)
                 .unwrap_or("none"),
         );
+    }
+
+    // `[crew-worker:<file>:<summary>]` is a whole Crew worker turn: write, commit, report,
+    // and answer with the report's reply. It runs only in the core's worker prompt.
+    if let Some(reply) = crew_worker::run(prompt, state.mcp_url.as_deref()) {
+        answer = reply;
     }
 
     if has(prompt, "mcp-tools") {
