@@ -58,11 +58,15 @@ test("the dashboard reads the real route with the period and offset, and draws i
   expect(asked.searchParams.get("days")).toBe("60");
   expect(asked.searchParams.get("utc_offset_minutes")).toBe(String(offset));
 
-  // A repository with no merges draws its real empty state, not four tiles of invented figures and not a Right now row.
+  // A repository with no merges draws its real empty state, not four tiles of invented figures. Its live Right now row still shows
+  // (869654c66), with only its two live tiles (Needs you and Working) at zero; none of the window's tiles are drawn.
   await expect(page.getByText("No merges yet", { exact: true })).toBeVisible({ timeout: PAGE_READY });
   await expect(page.getByText(/When Crew merges a change in my-repo/)).toBeVisible();
-  expect(await page.locator("[data-tile]").count()).toBe(0);
-  expect(await page.getByRole("group", { name: "Right now" }).count()).toBe(0);
+  const live = page.getByRole("group", { name: "Right now" });
+  await expect(live).toBeVisible();
+  await expect(page.locator("[data-tile]")).toHaveCount(2);
+  await expect(live.locator('[data-tile="Needs you"]')).toContainText("Nothing waits for you.");
+  await expect(live.locator('[data-tile="Working"]')).toContainText("Nothing is running.");
 
   // The period is a read: picking 30 days asks the service again with that period and marks the choice.
   const period = page.getByRole("radiogroup", { name: "Period" });
