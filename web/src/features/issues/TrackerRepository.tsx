@@ -76,7 +76,7 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
       ) : null}
       {read.status === "ready" && listing ? (
         <>
-          <input type="search" aria-label="Filter repositories" placeholder="Filter repositories" value={filter} onChange={(event) => setFilter(event.target.value)} disabled={busy} />
+          <input type="search" aria-label="Filter repositories" placeholder="Filter repositories" maxLength={64} value={filter} onChange={(event) => setFilter(event.target.value)} disabled={busy} />
           <ul className="trk-repo-list" role="radiogroup" aria-label="Repository">
             {read.data!.scopes.length === 0 ? <li className="setting-line-desc">{filter.trim() ? "No repository matches." : "No repository to choose from."}</li> : read.data!.scopes.map((scope) => (
               <li key={scope}>
@@ -87,7 +87,7 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
               </li>
             ))}
           </ul>
-          {read.data!.truncated ? <p className="setting-line-desc">The list is cut short. Filter to find one that is missing.</p> : null}
+          {read.data!.truncated ? <p className="setting-line-desc">Showing the first 100. Type to narrow the list.</p> : null}
         </>
       ) : null}
       {read.status === "ready" && !listing ? (
