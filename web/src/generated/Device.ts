@@ -28,4 +28,16 @@ fold?: DeviceFold,
 /**
  * The current orientation, when the device is booted and the tool reports it.
  */
-orientation?: DeviceOrientation, };
+orientation?: DeviceOrientation, 
+/**
+ * `Frozen` only: whole seconds the device has not answered.
+ */
+unresponsive_secs?: number, 
+/**
+ * `Crashed` only, when the tool reported it: the process's exit code.
+ */
+exit_code?: number, 
+/**
+ * `Crashed` only, when known: whole seconds since it ended.
+ */
+ended_secs_ago?: number, };

@@ -140,6 +140,11 @@ if (tool === 'adb') {
     fs.writeSync(1, name + '\nOK\n');
     process.exit(0);
   }
+  if (args.includes('getprop') && args.includes('sys.boot_completed')) {
+    if (read('boot_probe_fail', '0') === '1') exit(2, 'no answer');
+    fs.writeSync(1, read('boot_completed', '1') + '\n');
+    process.exit(0);
+  }
   if (args.includes('getprop') && args.includes('ro.build.version.release')) {
     fs.writeSync(1, '14\n');
     process.exit(0);
@@ -286,7 +291,7 @@ if (tool === 'xcrun') {
     const payload = { devices: {
       'com.apple.CoreSimulator.SimRuntime.iOS-26-1': [
         { udid: 'UDID-1', name: 'iPhone 17 Pro', state: booted ? 'Booted' : 'Shutdown', isAvailable: true },
-        { udid: 'UDID-2', name: 'iPhone Fold', state: 'Shutdown', isAvailable: available },
+        { udid: 'UDID-2', name: 'iPhone Fold', state: read('ios_fold_state', 'Shutdown'), isAvailable: available },
       ],
       'com.apple.CoreSimulator.SimRuntime.watchOS-11-0': [
         { udid: 'WATCH-1', name: 'Watch', state: 'Shutdown', isAvailable: true },
