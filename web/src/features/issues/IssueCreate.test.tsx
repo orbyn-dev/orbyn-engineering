@@ -246,3 +246,43 @@ it("does not offer the Person-class New issue control in a browser tab with no d
   expect(await screen.findByRole("button", { name: "Refresh" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
 });
+
+// ---- no stored scope (issue-write-new-no-scope, issue-write-new-with-scope) ----
+
+const NOTE = "Choose a repository in Settings › Source control to create issues here.";
+
+it("a connected tracker with no stored scope: New issue stays in place, dimmed, and a quiet line says where to fix it", async () => {
+  setIssuesApi(createIssuesMock({ trackers: [{ tracker: "gitlab", connected: true, scope: null }, { tracker: "github", connected: false, scope: null }] }));
+  list();
+  const button = await screen.findByRole("button", { name: "New issue" });
+  expect(button).toBeDisabled();
+  const note = await screen.findByText(NOTE);
+  expect(button).toHaveAttribute("aria-describedby", note.id);
+  expect(note.closest("[role=alert]")).toBeNull();
+  await userEvent.setup().click(button);
+  expect(screen.queryByRole("dialog", { name: "New issue" })).toBeNull();
+});
+
+it("with a stored scope New issue is the normal button and there is no line", async () => {
+  setIssuesApi(createIssuesMock({ trackers: [{ tracker: "gitlab", connected: true, scope: GITLAB }] }));
+  list();
+  expect(await screen.findByRole("button", { name: "New issue" })).toBeEnabled();
+  expect(screen.queryByText(NOTE)).toBeNull();
+});
+
+it("only GitHub connected, no scope: nothing is said, since its scope comes from the project's remote", async () => {
+  setIssuesApi(createIssuesMock({ trackers: [{ tracker: "github", connected: true, scope: null }] }));
+  list();
+  await screen.findByRole("heading", { name: "Issues" });
+  expect(screen.queryByText(NOTE)).toBeNull();
+  expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
+});
+
+it("a tab with no desktop shell is offered neither the button nor the line", async () => {
+  shell.canSend = false;
+  setIssuesApi(createIssuesMock({ trackers: [{ tracker: "gitlab", connected: true, scope: null }] }));
+  list();
+  await screen.findByRole("heading", { name: "Issues" });
+  expect(screen.queryByText(NOTE)).toBeNull();
+  expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
+});
