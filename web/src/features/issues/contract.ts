@@ -26,7 +26,6 @@ import type { IssueDraft as ThreadDraft } from "../../generated/IssueDraft";
 import type { IssueList } from "../../generated/IssueList";
 import type { IssueFind } from "../../generated/IssueFind";
 import type { IssueListFailure } from "../../generated/IssueListFailure";
-import type { PullChecks } from "../../generated/PullChecks";
 
 // Where the generated type is the same type (the drift test keeps it so), the contract re-exports it rather than declaring it again.
 export type { IssueActor, IssueCandidates, IssueComment, IssueLabel, IssueList, IssueReaction, IssueReactionCount, IssueRef, IssueState, IssueSummary, IssueTemplate, TrackerRow, LinkedPullRequest, ThreadDraft };
