@@ -26,6 +26,10 @@ the last section. The Rust types live in `orbyn-contracts` and generate the web 
   never returned by any route. No OAuth.
 - The host is not secret. It is stored with the connection and must be `https://` (no `http`, no user info, no
   query or fragment). Redirects are followed only within the same host.
+- A debug build started with `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO>=http://127.0.0.1:<port>` (or
+  `localhost` or `[::1]`, a port, no path, user info or query) sends that tracker's requests to the loopback origin
+  over plain http, so a real run can use a stand-in server. Any other value is ignored. The code is compiled out of
+  release builds, which keep `https://` only. GitLab and GitHub are not covered.
 - T3 reads these trackers through each host's own command-line tool and takes the host from the project's git
   remote. We keep `gh` for GitHub and use a keychain token for the others, by the lead's ruling; a project's
   remote still picks the scope (below) when its host matches a connection.
