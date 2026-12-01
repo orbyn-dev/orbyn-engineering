@@ -565,3 +565,5 @@ fn parse_auth_account(stdout: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tools_tests;
