@@ -25,6 +25,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/shell/events", get(shell_events))
         .route("/api/updates/events", get(update_events))
+        .route("/api/environment/events", get(environment_events))
         .route("/api/threads/{id}/events", get(thread_events))
         .route("/api/engines/update-events", get(engine_update_events))
         .route("/agui/threads/{id}", post(agui_run))
@@ -32,6 +33,7 @@ pub fn routes() -> Router<AppState> {
 
 const BATCH: u32 = 500;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
+const ENVIRONMENT_POLL: Duration = Duration::from_millis(750);
 /// The actor recorded for decisions arriving through the AG-UI endpoint.
 const AGUI_ACTOR: &str = "agui-client";
 
@@ -128,6 +130,37 @@ pub async fn update_events(
             Some((Ok(frame), (updates, changes, false)))
         },
     );
+    Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+}
+
+/// `GET /api/environment/events`: the published theme, then each change. A viewer
+/// applies a frame only when its `set_at` is newer than the one it last applied.
+pub async fn environment_events(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let core = state.core.clone();
+    let frames = stream::unfold(None, move |last| {
+        let core = core.clone();
+        async move {
+            loop {
+                let current = match core.environment_theme() {
+                    Ok(current) => current,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read the environment theme");
+                        None
+                    }
+                };
+                if let Some(theme) = current
+                    && last.as_ref() != Some(&theme)
+                {
+                    // A cleared theme sends nothing: a viewer keeps the theme it has.
+                    let frame = Event::default().json_data(&theme).ok()?;
+                    return Some((Ok(frame), Some(theme)));
+                }
+                tokio::time::sleep(ENVIRONMENT_POLL).await;
+            }
+        }
+    });
     Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
 }
 
