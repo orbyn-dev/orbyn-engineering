@@ -6,17 +6,17 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-const TOKEN: &str = "fj-SECRET-token-123";
+pub(crate) const TOKEN: &str = "fj-SECRET-token-123";
 
-fn reader(server: &Server) -> Forgejo {
+pub(crate) fn reader(server: &Server) -> Forgejo {
     Forgejo::for_test(&server.base, TOKEN, Duration::from_secs(5))
 }
 
-fn base_of(req: &Seen) -> String {
+pub(crate) fn base_of(req: &Seen) -> String {
     format!("http://{}", req.header("host").unwrap_or_default())
 }
 
-fn issue(base: &str, number: u64) -> Value {
+pub(crate) fn issue(base: &str, number: u64) -> Value {
     json!({
         "number": number, "id": 9000 + number, "title": format!("Issue {number}"), "state": "open",
         "html_url": format!("{base}/grp/proj/issues/{number}"),
@@ -27,7 +27,7 @@ fn issue(base: &str, number: u64) -> Value {
 }
 
 /// A list answer one page long; the counts reads answer with a total of one.
-async fn answering(items: Vec<u64>) -> Server {
+pub(crate) async fn answering(items: Vec<u64>) -> Server {
     Server::start(move |req| {
         let base = base_of(req);
         let path = req.path();
