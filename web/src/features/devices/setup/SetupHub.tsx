@@ -37,6 +37,21 @@ const agentTool = (row: DeviceToolRow): DeviceTool => {
   };
 };
 
+/** The platform tools the service itself inspects, by platform: GET /api/devices/tools carries one required row for each. */
+const SERVICE_PLATFORM_TOOLS: Record<Platform, readonly string[]> = { android: ["adb", "emulator"], ios: ["xcrun"] };
+const MISSING_TOOL_NOTE = "Not found on this computer. Orbyn installs no toolchain: use the vendor’s own installer, then Check again.";
+
+/** A platform tool row of the service, as the row component draws it. The service sends no vendor steps, so none are offered. */
+const platformTool = (row: DeviceToolRow): DeviceTool => ({
+  id: row.id,
+  name: row.name,
+  required: true,
+  state: row.state,
+  version: row.version ?? null,
+  latest: null,
+  note: row.state === "ready" ? (row.version ? `Version ${row.version}` : "Found on this computer") : row.state === "failed" ? row.note ?? "" : MISSING_TOOL_NOTE,
+});
+
 const STEPS: { step: 1 | 2 | 3; label: string }[] = [
   { step: 1, label: "Platform" },
   { step: 2, label: "Tools" },
@@ -84,9 +99,15 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   // their vendor steps stay the Planned sample. Check again, and a successful install, re-read it.
   const live = useAsync(`device-tools:${seenApi}`, (signal) => devicesApi().tools(signal));
   const tools = read.status === "ready" ? read.data : null;
-  const loading = read.status === "loading";
+  // The platform's own tool rows: the typed Planned client's when it answers, otherwise the service's own (GET /api/devices/tools),
+  // so a service that answers the real route is never held at "Planned" and Continue follows what is really installed.
+  const serviceRows = platform && live.status === "ready"
+    ? SERVICE_PLATFORM_TOOLS[platform].flatMap((id) => live.data.tools.filter((row) => row.id === id).map(platformTool))
+    : [];
+  const fromService = tools === null && platform !== null && serviceRows.length === SERVICE_PLATFORM_TOOLS[platform].length;
+  const loading = read.status === "loading" || (read.status === "ready" && tools === null && live.status === "loading");
   const failed = read.status === "error" ? plain(read.error.message, 200) : "";
-  const planned = read.status === "ready" && tools === null;
+  const planned = read.status === "ready" && tools === null && !fromService && live.status !== "loading";
   const status = platform ? platforms.find((one) => one.platform === platform) : undefined;
   const platformMessage = status?.available === false ? plain(status.message, 200) : "";
   const ios = mac;
@@ -101,7 +122,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     setOpenSteps(new Set());
   }, [platform]);
 
-  const plannedTools = tools?.tools ?? [];
+  const plannedTools = tools?.tools ?? (fromService ? serviceRows : []);
   const wireAgent = live.status === "ready" ? live.data.tools.find((row) => row.id === AGENT_DEVICE_ID) ?? null : null;
   const agentRow = wireAgent ? agentTool(wireAgent) : plannedTools.find((tool) => tool.id === AGENT_DEVICE_ID) ?? null;
   // The optional row is always last, on both platforms.
@@ -126,7 +147,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     const reread = live.reloadNow();
     try {
       const answer = await devicesPlannedApi().check(platform);
-      if (answer === null) setCheckError("Tool checks are Planned. The service has no such route yet.");
+      if (answer === null) { if (!fromService) setCheckError("Tool checks are Planned. The service has no such route yet."); }
       else read.setData(answer);
     } catch (error) {
       setCheckError(error instanceof Error ? plain(error.message, 200) : "Couldn’t check the tools.");
@@ -267,7 +288,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
                 })}
               </ul>
               {listed.filter((tool) => tool.id !== AGENT_DEVICE_ID && openSteps.has(tool.id)).map((tool) => <ToolStepsView key={tool.id} tool={tool} />)}
-              {tools ? <p className="dev-note" role="status">{readyCount} of {listed.length} ready{optional ? " · agent-device is optional" : ""}</p> : null}
+              {tools || fromService ? <p className="dev-note" role="status">{readyCount} of {listed.length} ready{optional ? " · agent-device is optional" : ""}</p> : null}
             </>
           ) : null}
           <div className="dev-setup-actions">
