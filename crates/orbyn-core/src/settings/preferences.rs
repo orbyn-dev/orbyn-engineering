@@ -237,6 +237,20 @@ fn definition(key: &str) -> Result<&'static Definition> {
         .ok_or_else(|| CoreError::Invalid(format!("Unknown setting {key}.")))
 }
 
+/// `auto_every_days` is a whole number of days from 1 through 90, or null/absent
+/// for Off. Other storage-cleanup keys stay forward-compatible objects.
+fn validate_storage_cleanup(value: &Value) -> Result<()> {
+    let Some(days) = value.get("auto_every_days") else {
+        return Ok(());
+    };
+    if days.is_null() || days.as_u64().is_some_and(|days| (1..=90).contains(&days)) {
+        return Ok(());
+    }
+    Err(CoreError::Invalid(
+        "That is not a valid value for storage_cleanup.".into(),
+    ))
+}
+
 fn check(definition: &Definition, value: &Value) -> Result<()> {
     let fits = match definition.kind {
         Kind::Bool => value.is_boolean(),
@@ -251,6 +265,9 @@ fn check(definition: &Definition, value: &Value) -> Result<()> {
     };
     if fits && definition.key == "worktree_cleanup" {
         worktree_cleanup::validate(value)?;
+    }
+    if fits && definition.key == "storage_cleanup" {
+        validate_storage_cleanup(value)?;
     }
     if fits && definition.key == "default_theme" && !theme_name(value) {
         return Err(CoreError::Invalid(
@@ -790,6 +807,32 @@ mod tests {
             invalid(
                 check(path, &bad),
                 "That is not a valid value for claude_engine_path.",
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_storage_cleanup_is_whole_days_from_one_to_ninety_or_off() {
+        let cleanup = definition("storage_cleanup").unwrap();
+        for good in [
+            json!({}),
+            json!({"auto_every_days": 1}),
+            json!({"auto_every_days": 90}),
+            json!({"auto_every_days": null}),
+            json!({"logs_after_days": 7}),
+        ] {
+            assert!(check(cleanup, &good).is_ok(), "{good}");
+        }
+        for bad in [
+            json!({"auto_every_days": 0}),
+            json!({"auto_every_days": 91}),
+            json!({"auto_every_days": 1.5}),
+            json!({"auto_every_days": "7"}),
+            json!({"auto_every_days": -1}),
+        ] {
+            invalid(
+                check(cleanup, &bad),
+                "That is not a valid value for storage_cleanup.",
             );
         }
     }

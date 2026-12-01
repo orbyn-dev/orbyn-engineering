@@ -1594,7 +1594,7 @@ the settled-age rule accepts zero and uses an independent on/off switch. Environ
 project overrides. Numeric conflicts refresh saved policy while preserving the
 person's draft for explicit retry, and late responses stay with their original
 scope. Unsupported cleanup rules are not exposed; inactive, merged, deleted and
-unchanged-worktree cleanup and automatic scheduling remain unimplemented.
+unchanged-worktree cleanup remain unimplemented.
 
 The Maintenance artifacts/log retention controls and Delete now action are visible
 only for the local environment. Their scoped snapshot supplies the membership and
@@ -1611,6 +1611,8 @@ distinct worktree policy: explicit environment Off suppresses legacy defaults,
 empty environment policy retains a valid global age including zero, and project
 Custom ages can independently enable cleanup. Legacy project storage cleanup
 objects never enable it. The project policy and its runtime retain their own owner.
+The Run automatically row writes `storage_cleanup.auto_every_days` through the same
+scoped object update: Off, or every 1, 3, 7, 14 or 30 days, and off by default.
 
 Worktree retention uses the separate project-scoped `worktree_cleanup` preference.
 Its default `{}` inherits: an empty project object first uses the new environment
@@ -1635,8 +1637,11 @@ cleanup returns the existing settings conflict instead of accepting a policy edi
 against that pass. Manual passes serialize. Membership and row revisions still
 fence scoped edits; they do not themselves fence filesystem effects. Before each
 worktree removal, the live-owner check scans all projects, including selected
-subfolders inside that worktree. Concurrent thread creation after this check remains
-an existing unfenced boundary; no concurrent thread-creation guarantee is claimed.
+subfolders inside that worktree. Thread admission that makes a worktree takes shared
+admission before `git worktree add` and holds it through thread registration, so a
+pass waits for the creation and then sees the thread's worktree. A creation never
+takes exclusive admission, and a pass never creates a thread, so neither waits on the
+other. A pass already running makes automatic cleanup skip its turn rather than wait.
 
 Schema 20 is a semantic writer fence with no row conversion or deletion. The app's
 data-directory owner lock excludes another running service. Its owning guard is
@@ -1651,7 +1656,13 @@ lower the schema marker or reopen this database with an older cleanup writer.
 Storage cleanup removes logs, browser artifacts and worktrees settled past their
 retention. A worktree goes only through `git worktree remove` with no force, so Git
 keeps uncommitted work. Candidates observed as owned by another live thread are
-kept. `?dry_run=true` only reports. Database repair is a `VACUUM`, refused during a run, and suggested at
+kept. Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
+is a whole number of days from 1 through 90, or null/absent for Off. The hourly
+lifecycle tick then runs a real pass when no report is stored or its `ran_at` is at
+least that many days old, and records the report like a manual run. A pass already
+running makes it skip, a failure is logged at debug and retried on the next tick, and
+a stored preference that is not valid never starts one. `?dry_run=true` only reports.
+Database repair is a `VACUUM`, refused during a run, and suggested at
 1 GiB reclaimable. The OTLP check posts an empty export to the entered absolute
 HTTP(S) URL and reports its status without following redirects. Localhost and LAN
 collectors are supported. Credentials in the URL, fragments and control characters

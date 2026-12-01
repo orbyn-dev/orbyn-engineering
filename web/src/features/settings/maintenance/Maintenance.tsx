@@ -39,7 +39,6 @@ const SIGNALS = [
 type SignalKey = typeof SIGNALS[number]["key"];
 type EndpointCheck = { url: string; message: string; pending: boolean; failed?: boolean };
 const isHttpUrl = (url: string) => /^https?:\/\/./i.test(url);
-
 function TelemetryEnvironmentNotice() {
   const scope = useSettingsScope();
   const info = useAsync("telemetry-environment", (signal) => api.info(signal), { keep: true });
@@ -172,12 +171,10 @@ function TelemetryForm({ query, disabled }: { query: ProjectScopesQuery; disable
 }
 
 const RETENTION = [
-  { key: "browser_artifacts_after_days", title: settingsLabel("maintenance-browser-artifacts-days"),
-    description: "Screenshots and downloads the Browser panel saved" },
-  { key: "logs_after_days", title: settingsLabel("maintenance-logs-days"),
-    description: "Log files that are no longer written to" },
+  { key: "browser_artifacts_after_days", title: settingsLabel("maintenance-browser-artifacts-days"), description: "Screenshots and downloads the Browser panel saved" },
+  { key: "logs_after_days", title: settingsLabel("maintenance-logs-days"), description: "Log files that are no longer written to" },
 ] as const;
-type RetentionKey = typeof RETENTION[number]["key"];
+type RetentionKey = typeof RETENTION[number]["key"] | "auto_every_days";
 
 function CleanupGroup() {
   const scope = useSettingsScope();
@@ -319,6 +316,9 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
           <span className="t3" aria-hidden>days</span>
         </span>
       </SettingRow>)}
+      <SettingRow title="Run automatically" description="Removes what the rules above allow, on its own. Off by default.">
+        <select aria-label="Run automatically" disabled={busy} value={saved("auto_every_days") ?? ""} onChange={(event) => void save("auto_every_days", event.target.value === "" ? null : Number(event.target.value))}><option value="">Off</option>{[1, 3, 7, 14, 30].map((days) => <option key={days} value={days}>Every {days} {days === 1 ? "day" : "days"}</option>)}</select>
+      </SettingRow>
     </SettingGroup>
     <SettingGroup>
       <SettingRow title={settingsLabel("maintenance-run-the-rules")} description={!hasRules ? "Turn on a cleanup rule to use this." : previewLine(counts)}>

@@ -222,9 +222,58 @@ impl Core {
         }
     }
 
+    /// Runs the retention rules on their opt-in cadence, when the last run is old
+    /// enough. It never waits for a pass already running: the next tick tries again.
+    pub async fn auto_cleanup(&self) {
+        if !self.automatic_cleanup_due() {
+            return;
+        }
+        let Ok(_admission) = self.cleanup_policy_gate.try_write() else {
+            return;
+        };
+        // A manual pass may have finished between the check and admission.
+        if !self.automatic_cleanup_due() {
+            return;
+        }
+        if let Err(error) = self.cleanup_pass(false).await {
+            tracing::debug!(%error, "automatic cleanup failed; the next tick retries");
+        }
+    }
+
+    /// Whether the opt-in cadence is due. A missing or invalid schedule is never due.
+    fn automatic_cleanup_due(&self) -> bool {
+        // An invalid stored object must not delete anything, even if it names a cadence.
+        let rules = match self.preference("storage_cleanup", None) {
+            Ok(rules) => rules,
+            Err(error) => {
+                tracing::debug!(%error, "automatic cleanup skipped: settings are invalid");
+                return false;
+            }
+        };
+        let Some(age) = days(&rules, "auto_every_days").filter(|days| (1..=90).contains(days))
+        else {
+            return false;
+        };
+        match self.cleanup_report() {
+            Ok(None) => true,
+            Ok(Some(report)) => {
+                parse_time(&report.ran_at).is_none_or(|ran_at| unix_now() - ran_at >= age * DAY)
+            }
+            Err(error) => {
+                tracing::debug!(%error, "automatic cleanup could not read its report");
+                false
+            }
+        }
+    }
+
     /// Applies the retention rules, or with `dry_run` only says what they would do.
     pub async fn storage_cleanup(&self, dry_run: bool) -> Result<CleanupReport> {
         let _admission = self.cleanup_policy_gate.write().await;
+        self.cleanup_pass(dry_run).await
+    }
+
+    /// The pass itself; its caller holds the cleanup gate's write side.
+    async fn cleanup_pass(&self, dry_run: bool) -> Result<CleanupReport> {
         let worktree_policies = self.worktree_retention()?;
         let rules = self.preference("storage_cleanup", None)?;
         let mut entries = Vec::new();
@@ -448,5 +497,135 @@ mod tests {
             core.cleanup_report().unwrap().is_none(),
             "no report is kept"
         );
+    }
+
+    fn cleanup_core(dir: &TempDir) -> Core {
+        Core::open(CoreConfig::new(
+            dir.path().join("data"),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap()
+    }
+
+    fn set_cleanup_rules(core: &Core, rules: Value) {
+        core.set_preferences(
+            None,
+            &std::collections::BTreeMap::from([("storage_cleanup".to_owned(), rules)]),
+        )
+        .unwrap();
+    }
+
+    fn log_file(core: &Core, name: &str) -> std::path::PathBuf {
+        let logs = core.config.data_dir.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let file = logs.join(name);
+        std::fs::write(&file, "old").unwrap();
+        file
+    }
+
+    #[tokio::test]
+    async fn automatic_cleanup_does_nothing_until_its_cadence_is_chosen() {
+        let dir = TempDir::new();
+        let core = cleanup_core(&dir);
+        set_cleanup_rules(&core, json!({ "logs_after_days": 0 }));
+        let file = log_file(&core, "keep.log");
+
+        core.auto_cleanup().await;
+
+        assert!(file.exists(), "cleanup stays off by default");
+        assert!(core.cleanup_report().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_due_automatic_cleanup_runs_once_and_keeps_its_report() {
+        let dir = TempDir::new();
+        let core = cleanup_core(&dir);
+        set_cleanup_rules(&core, json!({ "logs_after_days": 0, "auto_every_days": 1 }));
+        let file = log_file(&core, "first.log");
+
+        core.auto_cleanup().await;
+
+        let report = core.cleanup_report().unwrap().expect("the run is recorded");
+        assert!(!report.dry_run);
+        assert!(
+            report
+                .entries
+                .iter()
+                .any(|entry| entry.path.ends_with("first.log") && entry.removed)
+        );
+        assert!(!file.exists());
+        // The fresh report makes the next pass wait for the next day.
+        let later = log_file(&core, "later.log");
+        core.auto_cleanup().await;
+        assert!(later.exists(), "a run that just happened is not due again");
+    }
+
+    #[tokio::test]
+    async fn a_recent_report_keeps_the_next_automatic_cleanup_from_running() {
+        let dir = TempDir::new();
+        let core = cleanup_core(&dir);
+        set_cleanup_rules(&core, json!({ "logs_after_days": 0, "auto_every_days": 1 }));
+        core.storage_cleanup(false).await.unwrap();
+        let file = log_file(&core, "later.log");
+
+        core.auto_cleanup().await;
+
+        assert!(file.exists());
+    }
+
+    #[tokio::test]
+    async fn a_report_older_than_the_cadence_makes_cleanup_due() {
+        let dir = TempDir::new();
+        let core = cleanup_core(&dir);
+        set_cleanup_rules(&core, json!({ "logs_after_days": 0, "auto_every_days": 1 }));
+        let ran_at = crate::util::format_unix(unix_now() - 2 * DAY);
+        core.store
+            .set_setting(
+                REPORT_SETTING,
+                &json!({ "dry_run": false, "ran_at": ran_at, "entries": [] }).to_string(),
+            )
+            .unwrap();
+        let file = log_file(&core, "due.log");
+
+        core.auto_cleanup().await;
+
+        assert!(!file.exists(), "a two-day-old report is due");
+        assert_ne!(core.cleanup_report().unwrap().unwrap().ran_at, ran_at);
+    }
+
+    #[tokio::test]
+    async fn an_invalid_cadence_never_starts_automatic_cleanup() {
+        let dir = TempDir::new();
+        let core = cleanup_core(&dir);
+        // A value an older or edited store could hold, past the write validation.
+        core.store
+            .set_setting(
+                "pref:storage_cleanup",
+                r#"{"logs_after_days":0,"auto_every_days":0}"#,
+            )
+            .unwrap();
+        let file = log_file(&core, "keep.log");
+
+        core.auto_cleanup().await;
+
+        assert!(file.exists(), "an invalid cadence leaves every file alone");
+        assert!(core.cleanup_report().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_held_pass_makes_automatic_cleanup_skip_without_error() {
+        let dir = TempDir::new();
+        let core = cleanup_core(&dir);
+        set_cleanup_rules(&core, json!({ "logs_after_days": 0, "auto_every_days": 1 }));
+        let file = log_file(&core, "held.log");
+        let held = core.cleanup_policy_gate.write().await;
+
+        core.auto_cleanup().await;
+
+        assert!(file.exists(), "the running pass owns admission");
+        assert!(core.cleanup_report().unwrap().is_none());
+        drop(held);
+        core.auto_cleanup().await;
+        assert!(!file.exists(), "the next pass runs once the gate is free");
     }
 }
