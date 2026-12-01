@@ -70,3 +70,17 @@ it("draws no agent chip for a grant on another device", async () => {
   await waitFor(() => expect(agent.reads).toBeGreaterThan(0));
   expect(screen.queryByText("claude can use this device")).toBeNull();
 });
+
+it("takes over and hands back by keyboard alone, and the button keeps focus through the write", async () => {
+  const agent = open(false);
+  const user = userEvent.setup();
+  const take = await screen.findByRole("button", { name: "Take over" });
+  take.focus();
+  expect(take).toHaveFocus();
+  await user.keyboard("{Enter}");
+  const back = await screen.findByRole("button", { name: "Hand back" });
+  expect(back).toHaveFocus();
+  await user.keyboard(" ");
+  expect(await screen.findByRole("button", { name: "Take over" })).toHaveFocus();
+  expect(agent.writes.map((write) => write.type === "paused" && write.paused)).toEqual([true, false]);
+});
