@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, CircleDashed, File, Folder, GitBranch, MoreHorizontal } from "lucide-react";
-import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { compactAge } from "../../../lib/format";
 import { useWaited } from "../../../lib/motion";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
@@ -38,6 +38,11 @@ export interface RowHandlers {
   onActivate(row: Row, event: MouseEvent | KeyboardEvent): void;
   onMenu(row: Row, x: number, y: number): void;
   onFocus(row: Row): void;
+  /** The row began the private move drag, which the mention drag never carries. */
+  onMoveStart?(event: DragEvent<HTMLDivElement>, rowKey: string): void;
+  onMoveEnd?(): void;
+  /** The pointer that pressed the row; a touch never starts a move drag. */
+  onPointerType?(rowKey: string, type: string): void;
 }
 
 /** One line of the tree. Click opens or folds; a file opens as a tab; the row is one tab stop, moved by the arrows. */
@@ -47,6 +52,9 @@ export const ExplorerRow = memo(function ExplorerRow({
   focusable,
   menuOpen,
   drag,
+  move,
+  moving,
+  dropTarget,
   place,
   rename,
   handlers,
@@ -57,6 +65,12 @@ export const ExplorerRow = memo(function ExplorerRow({
   menuOpen: boolean;
   /** A file the open thread's message can name can be dragged into it: its path, and another repository's identity. */
   drag: FileMention | null;
+  /** A file or folder of the open thread's own checkout can be dragged to move it. */
+  move: boolean;
+  /** Its move is out: the row is dimmed and no other drag starts. */
+  moving: boolean;
+  /** The valid folder under the pointer: the selected row with the move ring. */
+  dropTarget: boolean;
   /** Its place among its siblings, for a list that draws only some of its rows. */
   place?: { pos: number; size: number };
   /** This row's label is being renamed: draw the field in its place. */
@@ -93,7 +107,7 @@ export const ExplorerRow = memo(function ExplorerRow({
   }
 
   const expandable = row.kind === "project" || row.kind === "group" || row.kind === "dir" || row.kind === "repo" || (row.kind === "worktree" && !row.missing);
-  const cls = ["x2r", row.kind === "thread" ? "x2t" : "", row.kind === "group" ? "x2g" : "", selected ? "on" : "", row.current ? "cur" : "", menuOpen ? "mopen" : "", row.missing ? "xg-miss" : "", row.change === "conflicted" ? "xg-c" : "", row.change === "deleted" ? "xg-d" : "", rename ? "x2r-edit" : ""]
+  const cls = ["x2r", row.kind === "thread" ? "x2t" : "", row.kind === "group" ? "x2g" : "", selected ? "on" : "", row.current ? "cur" : "", menuOpen ? "mopen" : "", row.missing ? "xg-miss" : "", row.change === "conflicted" ? "xg-c" : "", row.change === "deleted" ? "xg-d" : "", rename ? "x2r-edit" : "", moving ? "x2r-moving" : "", dropTarget ? "x2r-drop" : ""]
     .filter(Boolean)
     .join(" ");
   const deep = row.depth > MAX_DEPTH;
@@ -111,14 +125,19 @@ export const ExplorerRow = memo(function ExplorerRow({
       title={title}
       aria-posinset={place?.pos}
       aria-setsize={place?.size}
-      draggable={drag !== null || undefined}
-      onDragStart={drag !== null ? (event) => {
-        event.dataTransfer.setData(FILE_MENTION_TYPE, drag.path);
-        // Another repository's file carries its client-only id and name too, so the message names `<name>/<path>`.
-        if (drag.repoId !== undefined && drag.repoName !== undefined) {
-          event.dataTransfer.setData(FILE_MENTION_REPO_TYPE, JSON.stringify({ repoId: drag.repoId, repoName: drag.repoName }));
+      draggable={drag !== null || move || undefined}
+      onDragStart={drag !== null || move ? (event) => {
+        if (drag !== null) {
+          event.dataTransfer.setData(FILE_MENTION_TYPE, drag.path);
+          // Another repository's file carries its client-only id and name too, so the message names `<name>/<path>`.
+          if (drag.repoId !== undefined && drag.repoName !== undefined) {
+            event.dataTransfer.setData(FILE_MENTION_REPO_TYPE, JSON.stringify({ repoId: drag.repoId, repoName: drag.repoName }));
+          }
         }
+        if (move) handlers.onMoveStart?.(event, row.key);
       } : undefined}
+      onDragEnd={drag !== null || move ? () => handlers.onMoveEnd?.() : undefined}
+      onPointerDown={move ? (event: PointerEvent<HTMLDivElement>) => handlers.onPointerType?.(row.key, event.pointerType) : undefined}
       onClick={(event) => handlers.onActivate(row, event)}
       onContextMenu={(event) => {
         if (row.kind !== "file" && row.kind !== "worktree" && row.kind !== "dir") return;
@@ -138,6 +157,7 @@ export const ExplorerRow = memo(function ExplorerRow({
           label={`Rename ${row.label}`}
           initial={rename.initial}
           beforeExtension={rename.beforeExtension}
+          scrollEnd
           busy={rename.busy}
           error={rename.error}
           onSubmit={rename.onSubmit}
