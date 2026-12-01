@@ -2943,7 +2943,7 @@ browser-process exit whose callback is still registered; an exit whose callback 
 been removed is not observed and starts no sweep, and no attempt is guaranteed to
 succeed. A status-only check never enters that path, so it sweeps nothing. The window
 state the app keeps covers its own windows only, never a check window.
-Nothing else crosses back: no handle, no cookie, no page text. A device with no
+Nothing else crosses back: no handle, no cookie, no page text beyond the answer's `caps` and the fixed console, measure and probe results a job asked for (the service caps each and trusts a field only when its cap was declared). A device with no
 capture path (Linux, CI, a service started by hand) registers no browser host, so
 those checks stay `skipped`.
 
