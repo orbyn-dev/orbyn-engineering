@@ -13,7 +13,6 @@
     "crates/orbyn-core/src/library/tests.rs": 1840,
     "crates/orbyn-core/src/repos/tests.rs": 2050,
     "crates/orbyn-core/src/source_control/git.rs": 2196,
-    "crates/orbyn-core/src/store/crew_background.rs": 1579,
     "crates/orbyn-core/src/store/crew_background_tests.rs": 1668,
     "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 4170,
     "crates/orbynd/tests/files.rs": 1857,
