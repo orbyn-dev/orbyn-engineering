@@ -10,8 +10,7 @@
     "crates/orbyn-core/src/issues/mod.rs": 1828,
     "crates/orbyn-core/src/repos/tests.rs": 2050,
     "crates/orbyn-core/src/source_control/git.rs": 2196,
-    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 4170,
-    "crates/orbynd/tests/service.rs": 1870
+    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 4170
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {
