@@ -53,6 +53,7 @@ mod core;
 mod could_not_start;
 mod crew_refusal;
 mod dashboard;
+mod dashboard_live;
 #[cfg(debug_assertions)]
 mod dev_seed;
 mod digest_claim;
