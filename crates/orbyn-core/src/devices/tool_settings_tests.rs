@@ -964,6 +964,30 @@ async fn invalid_push_requests_are_four_hundred_and_run_no_tool() {
         )
         .await;
     }
+    for app in [
+        "-x", "--foo", "--help", "-s", ".hidden", "nodot", "a..b", "a.", "-x.y", "a.-b",
+    ] {
+        assert_push_invalid(
+            &fake,
+            &devices,
+            PushRequest {
+                app: app.to_owned(),
+                payload: PUSH_PAYLOAD.to_owned(),
+            },
+        )
+        .await;
+        assert_invalid(
+            &fake,
+            &devices,
+            ANDROID,
+            DeviceToolChange::Permission {
+                app: app.to_owned(),
+                id: "camera".to_owned(),
+                decision: PermissionDecision::Grant,
+            },
+        )
+        .await;
+    }
     assert_push_invalid(
         &fake,
         &devices,
@@ -1369,6 +1393,20 @@ async fn an_app_list_entry_with_shell_text_is_never_an_app() {
     fake.set(
         "android_apps",
         format!("package:{APP}\npackage:ORBYN_CANARY_$(touch pwned)\n"),
+    );
+    let state = fake.devices().tools_state(ANDROID).await.unwrap();
+    assert!(!state.permissions.is_empty());
+    assert!(state.permissions.iter().all(|row| row.app == APP));
+}
+
+#[tokio::test]
+async fn an_app_list_entry_that_reads_as_an_option_is_never_an_app() {
+    let fake = Fake::new();
+    fake.set(
+        "android_apps",
+        format!(
+            "package:{APP}\npackage:-x.y\npackage:--help\npackage:.hidden.app\npackage:nodot\n"
+        ),
     );
     let state = fake.devices().tools_state(ANDROID).await.unwrap();
     assert!(!state.permissions.is_empty());

@@ -290,14 +290,21 @@ pub(super) fn find_place(name: &str) -> Option<Place> {
     PLACE_ROWS.iter().find(|place| place.name == name).copied()
 }
 
-/// The one id shape an app may have. It is checked on both the client value and
-/// every id read from the platform.
+/// The one id shape an app may have: a reverse-domain name of dot-separated parts, each
+/// starting with a letter or digit and holding only letters, digits, `_` and `-`. It never
+/// starts with `-` or `.`, so no id can read as an option to `simctl` or `adb`. It is
+/// checked on both the client value and every id read from the platform.
 pub(super) fn valid_app_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 155
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    id.len() <= 155
+        && id.contains('.')
+        && id.split('.').all(|part| {
+            part.bytes()
+                .next()
+                .is_some_and(|byte| byte.is_ascii_alphanumeric())
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        })
 }
 
 // UNVERIFIED: `xcrun simctl ui <udid> appearance`.

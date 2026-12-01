@@ -258,6 +258,10 @@ impl Devices {
             .into_iter()
             .find(|listed| listed.device.id == reference.id)
             .ok_or_else(device_not_found)?;
+        // A serial or UDID the tool reported is a value slot, never an option.
+        if listed.tool_id.is_empty() || listed.tool_id.starts_with('-') {
+            return Err(device_not_found());
+        }
         Ok((listed.device, listed.tool_id))
     }
 
@@ -491,7 +495,12 @@ impl Devices {
         }
         let path = self.write_push_file(&request.payload)?;
         let _cleanup = PushFile(path.clone());
-        let Some(file) = path.to_str() else {
+        // The file is the service's own absolute path; a path that could read as an option is
+        // never handed to the tool.
+        let Some(file) = path
+            .to_str()
+            .filter(|file| file.starts_with('/') || path.is_absolute())
+        else {
             return Err(tool_failed());
         };
         let argv = table::push_command(tool_id, &request.app, file);
