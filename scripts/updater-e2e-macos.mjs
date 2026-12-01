@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { smokeAppEnvironment } from "./smoke-app-environment.mjs";
-import { executableName, latestManifest, readPlistString, serviceVersion, shortVersion } from "./updater-e2e-lib.mjs";
+import { executableName, isSignatureRejection, isVersionBindingRejection, latestManifest, readPlistString, serviceVersion, shortVersion } from "./updater-e2e-lib.mjs";
 
 if (process.platform !== "darwin" || process.arch !== "arm64") {
   console.log(`SKIP: the updater e2e runs on macOS arm64 only; this is ${process.platform}/${process.arch}.`);
@@ -465,6 +465,10 @@ async function checkNoUpdate(run) {
   await delay(750);
   const status = await getStatus(run);
   run.tracker?.observe(status.app);
+  // A failed check also leaves nothing to offer, so a clean outcome must be proved, not assumed.
+  expect(!status.error, `the no-update check failed: ${status.error}.`);
+  expect(status.checked_at, "the no-update check never recorded a successful check.");
+  expect(!status.app.update_error && !status.app.failed_phase, `the no-update check reports an app error: ${status.app.update_error ?? status.app.failed_phase}.`);
   expect(status.app.phase === "idle", `the no-update check left phase ${status.app.phase}.`);
   expect(status.app.latest === null, `the no-update check still reports latest ${status.app.latest}.`);
   expect(status.app.release_id == null, `the no-update check still reports release_id ${status.app.release_id}.`);
@@ -495,24 +499,26 @@ async function caseHappy(run) {
   });
   return `installed 0.1.1 and relaunched; service answered (reports its own crate version ${serviceVersion(info)})`;
 }
-async function refusedCase(run, version, signature, name) {
+async function refusedCase(run, version, signature, name, isExpectedReason, reasonName) {
   updateServer.setManifest(manifestFor(version, signature));
   const found = await checkUntilAvailable(run, version);
   const settled = await downloadUntilSettled(run, found.app);
   expect(settled.app.phase !== "ready", `the ${name} update reached ready.`);
   expect(settled.app.failed_phase === "downloading", `the ${name} update failed in phase ${settled.app.failed_phase ?? "none"}.`);
   expect(settled.app.update_error, `the ${name} update reported no error.`);
+  // Any failure would also stop before ready; only the expected rejection proves the check that case exists for.
+  expect(isExpectedReason(settled.app.update_error), `the ${name} update failed for another reason than ${reasonName}: ${settled.app.update_error}`);
   await delay(500);
   expect(versionOf(run.appPath) === "0.1.0", `the ${name} update changed the installed version to ${versionOf(run.appPath)}.`);
   const info = await until(30_000, "/api/info after the refused update", () => tryInfo(run));
   expect(serviceVersion(info) === "0.1.0", `the service reports ${serviceVersion(info)}, not 0.1.0.`);
-  return "refused before ready; installed 0.1.0";
+  return `refused before ready with "${settled.app.update_error}"; installed 0.1.0`;
 }
 function caseWrongKey(run) {
-  return refusedCase(run, "0.1.1", readFileSync(bWrongSignature, "utf8"), "wrong-key");
+  return refusedCase(run, "0.1.1", readFileSync(bWrongSignature, "utf8"), "wrong-key", isSignatureRejection, "a signature or key mismatch");
 }
 function caseVersionBinding(run) {
-  return refusedCase(run, "0.1.2", readFileSync(bSignature, "utf8"), "mismatched version binding");
+  return refusedCase(run, "0.1.2", readFileSync(bSignature, "utf8"), "mismatched version binding", (message) => isVersionBindingRejection(message, "0.1.1", "0.1.2"), "the signed 0.1.1 against the announced 0.1.2");
 }
 async function runCase(index, name, scenario) {
   stage(`(e)/(f) case ${index}: ${name}`);

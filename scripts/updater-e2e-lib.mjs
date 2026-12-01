@@ -65,3 +65,15 @@ export function serviceVersion(info) {
   }
   return info.version.trim();
 }
+
+/** True when `message` is the updater plugin refusing an artifact signature (wrong key), not a transport or download failure. */
+export function isSignatureRejection(message) {
+  return typeof message === "string" && /signature was created with a different key|signature verification failed|unexpected key id/i.test(message);
+}
+
+/** True when `message` is the shell's version binding refusing a release signed for `signed` but announced as `announced`. */
+export function isVersionBindingRejection(message, signed, announced) {
+  if (typeof message !== "string") return false;
+  const escape = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`signed for version ${escape(signed)} but the update endpoint announced version ${escape(announced)}`).test(message);
+}

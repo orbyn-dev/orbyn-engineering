@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   executableName,
+  isSignatureRejection,
+  isVersionBindingRejection,
   latestManifest,
   readPlistString,
   serviceVersion,
@@ -93,4 +95,21 @@ test("serviceVersion reports the /api/info version and refuses an answer without
   assert.throws(() => serviceVersion({ version: " " }), /did not report a version/);
   assert.throws(() => serviceVersion({ version: 1 }), /did not report a version/);
   assert.throws(() => serviceVersion(null), /did not report a version/);
+});
+
+test("a signature rejection names the signature or key, not a download failure", () => {
+  assert.equal(isSignatureRejection("The signature was created with a different key than the one provided"), true);
+  assert.equal(isSignatureRejection("The signature verification failed"), true);
+  assert.equal(isSignatureRejection("Unexpected key id: expected AB, got CD"), true);
+  assert.equal(isSignatureRejection("error sending request for url (http://127.0.0.1:1/x)"), false);
+  assert.equal(isSignatureRejection("Could not fetch a valid release JSON from the remote"), false);
+  assert.equal(isSignatureRejection(undefined), false);
+});
+
+test("a version binding rejection names the signed and the announced version", () => {
+  const message = "The update was signed for version 0.1.1 but the update endpoint announced version 0.1.2. The endpoint response may have been tampered with.";
+  assert.equal(isVersionBindingRejection(message, "0.1.1", "0.1.2"), true);
+  assert.equal(isVersionBindingRejection(message, "0.1.1", "0.1.3"), false);
+  assert.equal(isVersionBindingRejection("The signature verification failed", "0.1.1", "0.1.2"), false);
+  assert.equal(isVersionBindingRejection(null, "0.1.1", "0.1.2"), false);
 });
