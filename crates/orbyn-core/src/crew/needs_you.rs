@@ -133,6 +133,21 @@ fn stop_words(reason: Option<&str>) -> Option<&'static str> {
     })
 }
 
+/// How long after a stop the worker's own budget or repeated-failure stop is still listed. A task that stopped before this
+/// version, or long ago, is not a new wait: it would otherwise raise a burst of old items (and notifications) on upgrade.
+const SELF_STOP_DAYS: i64 = 7;
+
+/// A stop the service itself made, that no trip wire event records: the task used up its budget, or the same check kept
+/// failing. The stop reason is the stored record (`crew/settle.rs` writes it with the move to `stopped`), so no second event
+/// is written. A stop the person or the lead asked for (`lead_stopped`) is not a wait.
+fn self_stop(task: &crate::store::CrewTask, now: i64) -> bool {
+    matches!(
+        task.stop_reason.as_deref(),
+        Some("budget" | "repeated_failure")
+    ) && crate::util::parse_time(&task.updated_at)
+        .is_some_and(|at| now.saturating_sub(at) <= SELF_STOP_DAYS * 86_400)
+}
+
 /// Whether the person may dismiss this kind. A wait that is answered rather than hidden is not dismissible.
 fn dismissible(kind: wire::NeedsYouKind) -> bool {
     matches!(
@@ -498,8 +513,11 @@ impl Core {
             scope.crew(),
             scope.project(),
         )?;
+        let now = crate::util::unix_now();
         for place in &stopped {
-            if !tripwire.contains(&place.task.id) || !seen.insert(place.task.id.clone()) {
+            if !(tripwire.contains(&place.task.id) || self_stop(&place.task, now))
+                || !seen.insert(place.task.id.clone())
+            {
                 continue;
             }
             items.push(wire::NeedsYouItem {

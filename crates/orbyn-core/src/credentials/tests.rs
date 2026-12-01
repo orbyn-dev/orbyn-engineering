@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
 use super::*;
+use crate::app::Core;
 
 #[derive(Default)]
 struct Memory {
@@ -240,4 +241,65 @@ fn a_tracker_token_is_kept_under_its_own_account_and_only_for_known_trackers() {
         Ok(()),
         "removing nothing is fine"
     );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_debug_memory_store_round_trips_a_tracker_token_and_shares_nothing() {
+    let first = Core::issue_credentials_with(true);
+    first.tracker_save("gitlab", "glpat-memory-only").unwrap();
+    assert_eq!(first.tracker_saved("gitlab"), Ok(true));
+    assert_eq!(
+        first.tracker_token("gitlab").unwrap().unwrap().as_str(),
+        "glpat-memory-only"
+    );
+    assert!(
+        !format!("{first:?}").contains("glpat-memory-only"),
+        "the store prints no value"
+    );
+    assert_eq!(first.tracker_remove("gitlab"), Ok(()));
+    assert_eq!(
+        first.tracker_remove("gitlab"),
+        Ok(()),
+        "deleting nothing is fine"
+    );
+    assert_eq!(first.tracker_saved("gitlab"), Ok(false));
+
+    first.tracker_save("gitlab", "glpat-memory-only").unwrap();
+    let second = Core::issue_credentials_with(true);
+    assert_eq!(
+        second.tracker_saved("gitlab"),
+        Ok(false),
+        "a second store shares nothing"
+    );
+    assert!(second.tracker_token("gitlab").unwrap().is_none());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_debug_memory_switch_off_is_the_system_store() {
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(
+        Core::issue_credentials_with(false).tracker_saved("gitlab"),
+        Err(CredentialError::Unavailable)
+    );
+    #[cfg(target_os = "macos")]
+    let _ = Core::issue_credentials_with(false);
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn a_release_build_ignores_the_memory_credentials_variable() {
+    // SAFETY: the test sets one variable for its own read; in a release build no other code path
+    // reads it, which is what this test proves.
+    unsafe { std::env::set_var("ORBYN_E2E_MEMORY_CREDENTIALS", "1") };
+    let credentials = Core::issue_credentials();
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(
+        credentials.tracker_saved("gitlab"),
+        Err(CredentialError::Unavailable),
+        "the release store is the system store, not the debug memory"
+    );
+    #[cfg(target_os = "macos")]
+    let _ = credentials;
 }

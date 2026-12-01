@@ -3863,8 +3863,9 @@ Hard rule 7 applies: where the restriction cannot be applied, the worker is refu
 with a plain line in the task's "refused by the app" item. That item is "Could not start", not an approval: a task in
 `needs_person` whose worker never reported (`crew_runs.last_report_run` empty, no evidence) derives as could-not-start from stored
 data, so tasks stored before this derive the same way. It offers Retry on another engine (`POST /api/crew/tasks/{id}/retry-elsewhere`:
-person only; another engine must be allowed, then the person's cancel and a message to the lead to start it again) and Dismiss (the
-person's cancel). That covers Windows and Linux ("Crew runs on
+person only; another engine must be allowed, then the person's cancel and a message to the lead to start it again), Reassign
+(`POST /api/crew/tasks/{id}/reassign` with `{"engine"}`: the same, for the engine a card is dropped on; an engine that is not allowed is
+refused and nothing changes) and Dismiss (the person's cancel). That covers Windows and Linux ("Crew runs on
 macOS in the beta; Windows later."), a missing `sandbox-exec`, a core that itself runs under a macOS
 restriction (`sandbox-exec` cannot nest), Codex while the beta gate is off (one constant,
 `CODEX_WORKERS_ALLOWED`; it stays false until the real-Mac probe passes, so flipping it is one
