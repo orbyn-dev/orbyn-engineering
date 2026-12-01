@@ -78,7 +78,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::Instant;
 
 use block2::{Block, RcBlock};
@@ -98,7 +98,7 @@ use objc2_web_kit::{
     WKNavigationResponsePolicy, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime,
     WKWebView,
 };
-use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use super::page_js::{
     INSTALL, MEASURE, READ_CONSOLE, parse_console, parse_measures, parse_probe, wrap_probe,
@@ -483,6 +483,53 @@ fn forget(job: u64) {
     });
 }
 
+/// The windows whose destruction has been queued and not yet reported by the window system.
+///
+/// Tao names a window by the address of its `NSWindow`, and the Tauri runtime keeps that name in a
+/// map that is never pruned. A window's `Destroyed` event is delivered after the window has closed,
+/// so a job that builds its window straight after the previous job's teardown can be given the same
+/// address; the late `Destroyed` then removes the new window from the runtime, every message for its
+/// webview is dropped without an error, and the job waits for a page request that is never made. A
+/// job therefore builds its window only once no earlier window is still being destroyed.
+struct Teardowns {
+    pending: Mutex<usize>,
+    done: Condvar,
+}
+
+static TEARDOWNS: Teardowns = Teardowns {
+    pending: Mutex::new(0),
+    done: Condvar::new(),
+};
+
+impl Teardowns {
+    fn begin(&self) {
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    }
+
+    fn end(&self) {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *pending = pending.saturating_sub(1);
+        self.done.notify_all();
+    }
+
+    /// Waits until no window is being destroyed, or until the job's deadline. False means the
+    /// deadline came first: the job answers with the timeout sentence and builds nothing.
+    fn settle(&self, deadline: Instant) -> bool {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        while *pending > 0 {
+            let Some(left) = time_left(deadline) else {
+                return false;
+            };
+            pending = self
+                .done
+                .wait_timeout(pending, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
+    }
+}
+
 /// The job's window, gone however the job ends. The answer is published before this is dropped;
 /// the drop queues the window's destruction on the main thread, and the webview's non-persistent
 /// store is released with the webview that owns it.
@@ -490,6 +537,8 @@ struct CheckWindow {
     app: AppHandle,
     job: u64,
     window: Option<WebviewWindow>,
+    /// True from the moment the window's destruction is queued until the window system reports it.
+    tearing: Arc<AtomicBool>,
 }
 
 impl CheckWindow {
@@ -498,12 +547,21 @@ impl CheckWindow {
             app: app.clone(),
             job,
             window: None,
+            tearing: Arc::new(AtomicBool::new(false)),
         }
     }
 
     /// Keeps the window for teardown and gives the caller its own handle to the same window.
     fn hold(&mut self, window: WebviewWindow) -> WebviewWindow {
         let client = window.clone();
+        let tearing = self.tearing.clone();
+        // The runtime calls this listener for the window's `Destroyed` event before it forgets the
+        // window, and the next window's creation is queued behind that handler on the main thread.
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) && tearing.swap(false, Ordering::SeqCst) {
+                TEARDOWNS.end();
+            }
+        });
         self.window = Some(window);
         client
     }
@@ -520,15 +578,24 @@ impl Drop for CheckWindow {
         };
         let app = self.app.clone();
         let job = self.job;
+        let tearing = self.tearing.clone();
+        tearing.store(true, Ordering::SeqCst);
+        TEARDOWNS.begin();
         // This closure runs on the main thread. `destroy` posts the actual window close to the
         // event loop, which is also the main thread; the delegate is released here, after the close
         // is queued, so no later callback reaches a job that has already answered. The webview's
         // non-persistent store is released when the queued destruction runs. If the app is too far
         // into shutdown to take the message, the process exit is what releases them.
-        let _ = app.run_on_main_thread(move || {
-            let _ = window.destroy();
+        let queued = app.run_on_main_thread(move || {
+            if window.destroy().is_err() && tearing.swap(false, Ordering::SeqCst) {
+                TEARDOWNS.end();
+            }
             forget(job);
         });
+        // No closure will run, so no `Destroyed` will come: the next job must not wait for one.
+        if queued.is_err() && self.tearing.swap(false, Ordering::SeqCst) {
+            TEARDOWNS.end();
+        }
     }
 }
 
@@ -1231,6 +1298,10 @@ pub(super) fn capture(
         let probe = request.probe.as_deref().map(wrap_probe).transpose()?;
         let start = url::Url::parse(START)
             .map_err(|_| "The page's window could not be opened.".to_owned())?;
+        // Never build beside a window that is still closing (see `Teardowns`).
+        if !TEARDOWNS.settle(deadline) {
+            return Err(TIMEOUT.to_owned());
+        }
         let built = WebviewWindowBuilder::new(
             app,
             window_label(&request.request_id),
