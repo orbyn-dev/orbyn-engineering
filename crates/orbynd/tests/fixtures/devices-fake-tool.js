@@ -23,6 +23,19 @@
 //   wm_size_override      the Override size line for `wm size` (none by default)
 //   wm_size_fail          "1" exits non-zero for `wm size`
 //   wm_size_timeout       "1" hangs `wm size` past the service's timeout
+//   ui_appearance         the iOS appearance read and write (`light`/`dark`)
+//   ui_increase_contrast  the iOS contrast read and write (`enabled`/`disabled`)
+//   ui_content_size       the iOS content-size read and write (a category)
+//   uimode_night          the Android night-mode read and write (`yes`/`no`/`auto`)
+//   high_contrast         the Android high-text-contrast read and write (`1`/`0`/`null`)
+//   animator_scale        the Android animator scale read and write (`0` or a number)
+//   font_scale            the Android font-scale read and write (a number)
+//   ios_apps              the `simctl listapps` text
+//   android_apps          the `pm list packages -3` text
+//   push_payload          the content of the file `simctl push` was handed
+//   read_exit             exit code for a new read (2 leaves its field Unknown)
+//   The new writes (`simctl privacy|location|push|ui ...`, `settings put`,
+//   `cmd uimode night yes|no`, `pm grant|revoke`, `emu geo fix`) are actions too.
 //   adb_version, emulator_version, xcrun_version   stdout for that tool's version argv
 //   adb_version_exit, emulator_version_exit, xcrun_version_exit   its exit code
 //   adb_version_stderr, emulator_version_stderr, xcrun_version_stderr   its stderr
@@ -69,9 +82,19 @@ const version = (name, fallback) => {
   process.exit(0);
 };
 const action = (args) =>
-  (args.includes('emu') && (args.includes('fold') || args.includes('unfold') || args.includes('kill') || args.includes('set')))
+  (args.includes('emu') && (args.includes('fold') || args.includes('unfold') || args.includes('kill') || args.includes('set') || (args.includes('geo') && args.includes('fix'))))
   || (args.includes('settings') && args.includes('put'))
-  || (args.includes('input') && (args.includes('keyevent') || args.includes('tap') || args.includes('swipe') || args.includes('text')));
+  || (args.includes('input') && (args.includes('keyevent') || args.includes('tap') || args.includes('swipe') || args.includes('text')))
+  || (args.includes('cmd') && args.includes('uimode') && (args.includes('yes') || args.includes('no')))
+  || (args.includes('pm') && (args.includes('grant') || args.includes('revoke')))
+  || args.includes('privacy')
+  || args.includes('location')
+  || args.includes('push')
+  || (args.includes('ui') && (
+    (args.includes('appearance') && (args.includes('light') || args.includes('dark')))
+    || (args.includes('increase_contrast') && (args.includes('enabled') || args.includes('disabled')))
+    || (args.includes('content_size') && args.length >= 5)
+  ));
 const maybeAction = () => {
   if (!action(args)) return false;
   write('action_started', process.pid);
@@ -87,6 +110,10 @@ const maybeAction = () => {
   const bytes = Number(read('action_stdout_bytes', '0'));
   if (bytes > 0) writeAll(Buffer.alloc(bytes, 0x78));
   return true;
+};
+const maybeReadFail = () => {
+  const code = Number(read('read_exit', '0'));
+  if (code !== 0) exit(code, 'read failed');
 };
 
 if (tool === 'adb') {
@@ -155,6 +182,53 @@ if (tool === 'adb') {
     if (override) fs.writeSync(1, 'Override size: ' + override + '\n');
     process.exit(0);
   }
+  if (args.includes('cmd') && args.includes('uimode') && args.includes('night')) {
+    if (args.includes('yes') || args.includes('no')) {
+      write('uimode_night', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, 'Night mode: ' + read('uimode_night', 'no') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('settings') && args.includes('high_text_contrast_enabled')) {
+    if (args.includes('put')) {
+      write('high_contrast', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('high_contrast', 'null') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('settings') && args.includes('animator_duration_scale')) {
+    if (args.includes('put')) {
+      write('animator_scale', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('animator_scale', '1.0') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('settings') && args.includes('font_scale')) {
+    if (args.includes('put')) {
+      write('font_scale', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('font_scale', '1.0') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('pm') && args.includes('list') && args.includes('packages')) {
+    maybeReadFail();
+    fs.writeSync(1, read('android_apps', 'package:com.example.app\npackage:com.orbyn.preview') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('pm') && (args.includes('grant') || args.includes('revoke'))) {
+    if (maybeAction()) process.exit(0);
+  }
+  if (args.includes('emu') && args.includes('geo') && args.includes('fix')) {
+    if (maybeAction()) process.exit(0);
+  }
   if (args.includes('exec-out') && args.includes('screencap')) {
     const delay = Number(read('screenshot_delay_ms', '0'));
     if (delay > 0) sleep(delay);
@@ -214,7 +288,11 @@ if (tool === 'xcrun') {
     fs.writeSync(1, JSON.stringify(payload));
     process.exit(0);
   }
-  if (maybeAction()) process.exit(0);
+  if (args.includes('listapps')) {
+    maybeReadFail();
+    fs.writeSync(1, read('ios_apps', '{\n    "com.apple.Preferences" = {\n        ApplicationType = System;\n        Bundle = "com.apple.Preferences";\n    };\n    "com.example.app" = {\n        ApplicationType = User;\n        Bundle = "com.example.app";\n    };\n}') + '\n');
+    process.exit(0);
+  }
   if (args.includes('io') && args.includes('screenshot')) {
     const file = args[args.length - 1];
     const fail = Number(read('screenshot_exit', '0'));
@@ -234,6 +312,45 @@ if (tool === 'xcrun') {
   }
   if (args.includes('ui') && args.includes('home')) process.exit(0);
   if (args.includes('shutdown')) { write('ios_booted', '0'); process.exit(0); }
+  if (args.includes('ui') && args.includes('appearance')) {
+    if (args.includes('light') || args.includes('dark')) {
+      write('ui_appearance', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('ui_appearance', 'light') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('ui') && args.includes('increase_contrast')) {
+    if (args.includes('enabled') || args.includes('disabled')) {
+      write('ui_increase_contrast', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('ui_increase_contrast', 'disabled') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('ui') && args.includes('content_size')) {
+    if (args.length >= 5) {
+      write('ui_content_size', args[args.length - 1]);
+      if (maybeAction()) process.exit(0);
+    }
+    maybeReadFail();
+    fs.writeSync(1, read('ui_content_size', 'large') + '\n');
+    process.exit(0);
+  }
+  if (args.includes('privacy')) {
+    if (maybeAction()) process.exit(0);
+  }
+  if (args.includes('push')) {
+    const file = args[args.length - 1];
+    try { write('push_payload', fs.readFileSync(file)); } catch { }
+    if (maybeAction()) process.exit(0);
+  }
+  if (args.includes('location')) {
+    if (maybeAction()) process.exit(0);
+  }
+  if (maybeAction()) process.exit(0);
   process.exit(0);
 }
 
