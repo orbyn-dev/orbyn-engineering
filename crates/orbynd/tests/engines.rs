@@ -477,6 +477,97 @@ async fn a_cli_on_this_machine_is_an_engine_with_its_own_launch() {
 }
 
 #[tokio::test]
+async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission_modes() {
+    let dir = TempDir::new();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = std::path::Path::new(env!("CARGO_BIN_EXE_orbyn-fake-engine"));
+    for program in [
+        "fx",
+        "kimi",
+        "dsh",
+        "command-code",
+        "cline",
+        "kilo",
+        "hermes",
+    ] {
+        let name = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+        std::fs::copy(fake, bin.join(name)).unwrap();
+    }
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let launch = dir.path().join("launches");
+    let options = Options {
+        env: vec![
+            ("PATH".into(), path.to_string_lossy().into_owned()),
+            (
+                "ORBYN_FAKE_LAUNCH_FILE".into(),
+                launch.to_string_lossy().into_owned(),
+            ),
+        ],
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+    service.post("/api/engines/refresh").send().await.unwrap();
+    let project = service.json("/api/projects").await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // fx and DeepSeek are not verified to ask before an edit (`asks: false` in known.rs), so they offer only no
+    // approvals: the fx Supervised/Auto matrix of `permission_modes::offered` is not what the service reports.
+    let none = json!(["no_approvals"]);
+    let every_mode = json!(["supervised", "auto_edits", "auto", "full_access"]);
+    for (id, expected_args, expected_modes) in [
+        ("fx", json!(["acp"]), none.clone()),
+        ("kimi", json!(["acp"]), every_mode.clone()),
+        ("deepseek", json!(["--profile", "acp"]), none.clone()),
+        ("commandcode", json!(["acp"]), every_mode.clone()),
+        ("cline", json!(["--acp"]), every_mode.clone()),
+        ("kilo", json!(["acp"]), every_mode.clone()),
+        ("hermes", json!(["acp"]), every_mode.clone()),
+    ] {
+        let engine = listed(&service, id)
+            .await
+            .unwrap_or_else(|| panic!("no {id} engine"));
+        assert_eq!(engine["tier"], "acp", "{id}");
+        assert_eq!(engine["installed"], true, "{id}");
+        assert_eq!(
+            engine["capabilities"]["permission_modes"], expected_modes,
+            "{id}"
+        );
+
+        // The fake agent answers only `acp`; a launch by `--acp` or `--profile acp` is not something it can run.
+        if expected_args != json!(["acp"]) {
+            continue;
+        }
+        let thread = service.thread(&project, id).await;
+        if id == "fx" {
+            // fx has a notice to accept first, so its first run is refused until the project accepts it.
+            let (code, body) = service
+                .send(
+                    &format!("/api/threads/{thread}/runs"),
+                    json!({ "prompt": "hello" }),
+                )
+                .await;
+            assert_eq!(code, 409, "{body}");
+            assert_eq!(body["code"], "engine_notice_required", "{body}");
+            continue;
+        }
+        service.admit(&thread, "hello").await;
+        assert_eq!(service.finished(&thread).await, "completed", "{id}");
+
+        let seen = launches(&launch);
+        let run = seen
+            .iter()
+            .rfind(|entry| entry["mode"] == "acp")
+            .unwrap_or_else(|| panic!("no ACP launch for {id}"));
+        assert_eq!(run["args"], expected_args, "{id}");
+    }
+}
+
+#[tokio::test]
 async fn the_provider_list_labels_what_was_found_and_lists_what_is_not_built() {
     let dir = TempDir::new();
     let bin = dir.path().join("bin");
