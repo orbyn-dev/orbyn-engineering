@@ -154,3 +154,76 @@ fn a_grant_keeps_the_live_facts_and_an_absent_device_loses_it() {
             .is_some()
     );
 }
+
+#[test]
+fn pausing_a_grant_keeps_it_audits_each_change_once_and_a_new_answer_resets_it() {
+    let f = fixture();
+    f.store
+        .insert_device_grant(&f.thread, "sim-1", "alpha")
+        .unwrap();
+    assert!(
+        !f.store
+            .device_grant(&f.thread, "sim-1")
+            .unwrap()
+            .unwrap()
+            .paused
+    );
+
+    assert!(
+        f.store
+            .set_device_grant_paused(&f.thread, "sim-1", true, "user")
+            .unwrap()
+    );
+    assert!(
+        f.store
+            .device_grant(&f.thread, "sim-1")
+            .unwrap()
+            .unwrap()
+            .paused
+    );
+    // A repeat of the state it is in writes no second row.
+    assert!(
+        f.store
+            .set_device_grant_paused(&f.thread, "sim-1", true, "user")
+            .unwrap()
+    );
+    let rows = |action: &str| {
+        f.store
+            .list_audit(Some(&f.thread), 100)
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.action == action)
+            .count()
+    };
+    assert_eq!(rows("device.agent.pause"), 1);
+
+    // A new answer to a request replaces the grant and gives the device back.
+    f.store
+        .insert_device_grant(&f.thread, "sim-1", "alpha")
+        .unwrap();
+    assert!(
+        !f.store
+            .device_grant(&f.thread, "sim-1")
+            .unwrap()
+            .unwrap()
+            .paused
+    );
+
+    assert!(
+        f.store
+            .set_device_grant_paused(&f.thread, "sim-1", true, "user")
+            .unwrap()
+    );
+    assert!(
+        f.store
+            .set_device_grant_paused(&f.thread, "sim-1", false, "user")
+            .unwrap()
+    );
+    assert_eq!(rows("device.agent.resume"), 1);
+    assert!(
+        !f.store
+            .set_device_grant_paused(&f.thread, "sim-none", true, "user")
+            .unwrap(),
+        "no such grant"
+    );
+}

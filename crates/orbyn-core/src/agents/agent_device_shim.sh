@@ -257,6 +257,11 @@ orbyn_code=$(curl_config | curl --disable --config - --silent --show-error \
 
 case "$orbyn_code" in
     2[0-9][0-9]) ;;
+    409)
+        # The person has taken the device over: a fixed sentence, then the same exit as a denial.
+        printf '%s\n' "The person is using this device. Wait for them to hand it back." >&2
+        exit 4
+        ;;
     *) orbyn_fail_check ;;
 esac
 looks_like_json "$orbyn_body" || orbyn_fail_check

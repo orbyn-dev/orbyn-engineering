@@ -1017,3 +1017,119 @@ async fn the_real_service_denial_reaches_the_shim_and_the_cli_does_not_run() {
         .send()
         .await;
 }
+
+/// One run of the shim against the real service, for the pause test.
+#[cfg(unix)]
+async fn shim_once(
+    service: &Service,
+    dir: &TempDir,
+    run: &str,
+    thread: &str,
+    marker: &Path,
+    args_file: &Path,
+) -> std::process::Output {
+    let (token_path, _) = token_file(dir, run).await;
+    let shim = shim_file(dir, run).await;
+    let bin = fake_cli(dir.path());
+    run_shim_for(
+        FAKE_DEVICE,
+        &shim,
+        &bin,
+        &service.url,
+        Some(&token_path),
+        thread,
+        marker,
+        args_file,
+    )
+    .await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_person_who_takes_the_device_over_stops_the_agent_until_they_hand_it_back() {
+    let dir = TempDir::new();
+    let (service, key) = agent_access_service(&dir).await;
+    let (thread, run) = hanging_run(&service, &dir).await;
+    let marker = dir.path().join("marker");
+    let args_file = dir.path().join("args");
+
+    // The person answers "for this thread", so the grant stands.
+    let first = tokio::spawn({
+        let (service_url, thread) = (service.url.clone(), thread.clone());
+        let (token_path, _) = token_file(&dir, &run).await;
+        let (shim, bin) = (shim_file(&dir, &run).await, fake_cli(dir.path()));
+        let (marker, args_file) = (marker.clone(), args_file.clone());
+        async move {
+            run_shim_for(
+                FAKE_DEVICE,
+                &shim,
+                &bin,
+                &service_url,
+                Some(&token_path),
+                &thread,
+                &marker,
+                &args_file,
+            )
+            .await
+        }
+    });
+    let request = waiting_request(&service).await;
+    let id = request["id"].as_str().expect("a request id").to_owned();
+    let decision = serde_json::to_value(AgentDeviceDecision::Thread).unwrap();
+    let state = answer_device_request(&service, &key, &id, json!({ "decision": decision })).await;
+    assert_eq!(state["grant"]["paused"], json!(false), "{state}");
+    let output = first.await.unwrap();
+    assert!(output.status.success());
+    let device = state["grant"]["device"].as_str().unwrap().to_owned();
+    std::fs::remove_file(&marker).unwrap();
+
+    let put = |paused: bool, thread: &str| {
+        service
+            .client
+            .put(format!(
+                "{}/api/devices/agent-access/grant/paused",
+                service.url
+            ))
+            .bearer_auth(&service.token)
+            .header(PERSON_HEADER, &key)
+            .json(&json!({ "thread": thread, "device": &device, "paused": paused }))
+            .send()
+    };
+
+    // Taking over: the grant stays and shows paused, and the agent is told, runs nothing.
+    let response = put(true, &thread).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let state: Value = response.json().await.unwrap();
+    assert_eq!(state["grant"]["paused"], json!(true), "{state}");
+    let output = shim_once(&service, &dir, &run, &thread, &marker, &args_file).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(4), "stderr: {stderr}");
+    assert!(
+        stderr.contains("The person is using this device."),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !marker.exists(),
+        "the real CLI ran while the person had the device"
+    );
+
+    // Handing back: the same grant answers again with no new question.
+    let response = put(false, &thread).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let output = shim_once(&service, &dir, &run, &thread, &marker, &args_file).await;
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(marker.is_file());
+
+    // A grant that does not exist is not found.
+    let missing = put(true, "no-such-thread").await.unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+
+    let _ = service
+        .post(&format!("/api/runs/{run}/cancel"))
+        .send()
+        .await;
+}
