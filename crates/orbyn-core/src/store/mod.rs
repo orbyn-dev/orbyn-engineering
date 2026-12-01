@@ -148,6 +148,8 @@ pub use account_sync::{MergeReport, SyncConflict};
 mod setup;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_lifecycle_tests;
 mod threads;
 
 pub use billed_events::{AccountRead, BilledEvent, BilledTotal, Recorded, parse_billed_events};
