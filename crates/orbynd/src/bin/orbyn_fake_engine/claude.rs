@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use crate::crew_worker;
 use crate::shared::{
     WORKFLOW_SCRIPT, has, mcp_call, record_claude_control, record_launch, send, stdin_lines,
 };
@@ -560,6 +561,22 @@ pub(crate) fn claude(args: &[String]) {
         }));
 
         answer = "launched an agent".to_owned();
+    }
+
+    // `[crew-worker:<file>:<summary>]` is a whole Crew worker turn: write, commit, report,
+    // and answer with the report's reply. It runs only in the core's worker prompt.
+    if prompt.contains("[crew-worker:") {
+        let url = flag("--mcp-config")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|config| {
+                config["mcpServers"]["orbyn_engineering"]["url"]
+                    .as_str()
+                    .map(str::to_owned)
+            });
+        if let Some(reply) = crew_worker::run(&prompt, url.as_deref()) {
+            answer = reply;
+        }
     }
 
     record_launch("claude-prompt", std::slice::from_ref(&prompt));
