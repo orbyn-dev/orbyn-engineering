@@ -94,6 +94,7 @@ mod crew_review_migration_tests;
 mod crew_review_publications;
 mod crew_runs;
 mod crew_schema;
+mod crew_task_ledger;
 #[cfg(test)]
 mod crew_tests;
 mod crew_tier_settings;

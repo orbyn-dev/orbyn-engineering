@@ -12,7 +12,7 @@ afterEach(async () => {
 });
 
 async function inDesktop(attached: boolean) {
-  vi.spyOn(api, "shell").mockResolvedValue({ attached, windows: 1, facts: { cli: null, permissions: [] } });
+  vi.spyOn(api, "shell").mockResolvedValue({ attached, windows: 1, facts: { cli: null, permissions: [] }, background: { paused: false, rule: null, profile: "balanced" } });
   await readShellStatus();
 }
 

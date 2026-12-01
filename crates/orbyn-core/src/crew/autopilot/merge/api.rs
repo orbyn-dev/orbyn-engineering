@@ -73,7 +73,7 @@ impl Page {
         Ok(Self { limit, offset })
     }
 
-    fn next(self, total: usize) -> Option<u32> {
+    pub(crate) fn next(self, total: usize) -> Option<u32> {
         let next = u64::from(self.offset) + u64::from(self.limit);
         u32::try_from(next)
             .ok()

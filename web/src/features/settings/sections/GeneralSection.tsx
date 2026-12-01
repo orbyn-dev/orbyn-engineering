@@ -16,6 +16,7 @@ import { DesktopApp } from "./DesktopApp";
 import { SnapshotSettingsSection } from "../../snapshot";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { Toggle } from "./parts";
+import { BackgroundPauseBlock, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
 
 function DetailRowsButton() {
   const hidden = useUi((state) => state.detailsHidden);
@@ -96,6 +97,7 @@ export function GeneralSection() {
   // ⌘Q is the macOS desktop app's key, so its confirmation is the only row drawn there.
   const info = useAsync("environment-identity", (signal) => api.info(signal));
   const macos = info.data?.platform === "macos";
+  const background = useBackgroundPause();
   const order = [{ value: "updated_at", label: "Last user message" }, { value: "created_at", label: "Created" }] as const;
   return (
     <>
@@ -182,6 +184,7 @@ export function GeneralSection() {
           <DetailRowsButton />
         </SettingRow>
       </SettingGroup>
+      <BackgroundPauseStatus state={background} />
       <PreferenceGroups groups={[{ title: "", rows: [{
         key: "background_activity_profile",
         title: settingsLabel("general-activity-profile"),
@@ -202,6 +205,7 @@ export function GeneralSection() {
       { key: "add_project_base_directory", title: settingsLabel("general-base-directory"), description: "Where new projects are created",
         render: (value, save, control) => <BaseDirectory value={value} save={save} disabled={control.disabled} /> },
       ] }]} />
+      <BackgroundPauseBlock state={background} macos={macos} />
       <DesktopApp />
       <SnapshotSettingsSection />
       <p className="set-grp">Ask before</p>

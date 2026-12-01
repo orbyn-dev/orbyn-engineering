@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{RunState, ShellAction, ShellEvent, ShellFacts, ShellStatus};
+use orbyn_contracts::{
+    BackgroundPause, RunState, ShellAction, ShellEvent, ShellFacts, ShellStatus,
+};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -217,6 +219,7 @@ impl ShellBridge {
             attached: lock(&self.lines).is_some(),
             windows: self.windows.load(Ordering::SeqCst),
             facts: lock(&self.facts).clone(),
+            background: BackgroundPause::default(),
         }
     }
 

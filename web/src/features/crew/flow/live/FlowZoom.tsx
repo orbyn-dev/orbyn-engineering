@@ -16,6 +16,7 @@ import { flowApi } from "./api";
 import { RunPage } from "../../runpage/RunPage";
 import { TaskArtifacts } from "./TaskArtifacts";
 import { TaskGates } from "./TaskGates";
+import { RestartHistory } from "./RestartHistory";
 
 /** The Review queue is not a tab of the Crew view yet, so Review has nowhere to open. */
 const NO_QUEUE = "The Review queue is not in this app yet";
@@ -144,6 +145,8 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
 
       {detail.same_engine_security_high ? <p className="fv-note">Same-engine Security review raises this task to High risk.</p> : null}
       <RequiredLanes task={row.id} name={row.name || "Untitled task"} onChanged={onChanged} />
+
+      <RestartHistory id={row.id} />
 
       <div className="fv-two">
         <section className="fv-box" aria-label="Brief">
