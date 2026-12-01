@@ -23,6 +23,7 @@ mod crew_autopilot;
 mod crew_background;
 #[cfg(test)]
 mod crew_background_tests;
+mod crew_background_watch;
 mod crew_backtest;
 #[cfg(test)]
 mod crew_backtest_tests;
@@ -159,9 +160,11 @@ pub use crew_autonomy::{AreaChange, AreaEvent, AreaMode, AreaWrite};
 pub use crew_autonomy_person::{PersonWrite, Seen};
 pub use crew_autopilot::{AutopilotEvent, EVENT_KINDS};
 pub use crew_background::{
-    BackgroundReviewRow, BackgroundRow, BackgroundRunRow, NewBackground, NewWatchChange,
-    PER_PROJECT_MAX as BACKGROUND_PER_PROJECT_MAX, RunEnd, Unwound, WATCHES_PER_PROJECT_MAX,
-    WatchChangeRow, WatchRaisedRow, WatchStateRow,
+    BackgroundReviewRow, BackgroundRow, BackgroundRunRow, NewBackground,
+    PER_PROJECT_MAX as BACKGROUND_PER_PROJECT_MAX, RunEnd, Unwound,
+};
+pub use crew_background_watch::{
+    NewWatchChange, WATCHES_PER_PROJECT_MAX, WatchChangeRow, WatchRaisedRow, WatchStateRow,
 };
 pub use crew_backtest::{
     BacktestLaneRow, BacktestResultRow, BacktestRunRow, BacktestState, LaneState,
