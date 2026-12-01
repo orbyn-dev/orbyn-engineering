@@ -1052,6 +1052,7 @@ mod scoped_consumer_tests {
         );
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     fn only_the_exact_value_one_turns_the_debug_override_on() {
         assert!(override_on(Some("1")));
