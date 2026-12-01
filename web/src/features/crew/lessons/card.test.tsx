@@ -366,6 +366,30 @@ describe("a lesson's card on the real route", () => {
     expect(bodyOf(writes(calls, "PATCH")[0]?.init)).toEqual({ text: "Ask before changing a test’s expected value.", rev: 1 });
   });
 
+  it("reads Saving… while the edit is on its way: the field is read only, Save is busy and a second press sends nothing", async () => {
+    let answer: (one: Answer) => void = () => undefined;
+    answers.write = ({ method }) =>
+      method === "PATCH" ? new Promise<Answer>((resolve) => { answer = resolve; }) : notFound;
+    const user = userEvent.setup();
+    open();
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const field = await screen.findByRole("textbox", { name: "Lesson text" });
+    await user.clear(field);
+    await user.type(field, "A held sentence.");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const saving = await screen.findByRole("button", { name: /Saving…/ });
+    expect(saving).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Saving to this device.")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing is saved until you press Save.")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Lesson text" })).toHaveAttribute("readonly");
+    await user.click(saving);
+    expect(writes(calls, "PATCH")).toHaveLength(1);
+    answer({ status: 200, body: lesson({ text: "A held sentence.", edited_by_person: true, rev: 2, updated_at: "2026-11-08T09:12:00Z" }) });
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(writes(calls, "PATCH")).toHaveLength(1);
+  });
+
   it("does not say briefs get the text when the saved lesson is not in the next brief", async () => {
     answers.detail = { status: 200, body: detail({ lesson: lesson({ hidden_by_cap: true, in_next_brief: false }) }) };
     answers.write = ({ method, url, body }) =>
