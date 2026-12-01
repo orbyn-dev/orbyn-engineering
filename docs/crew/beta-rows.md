@@ -150,7 +150,7 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | K34 | partial | Triage: playbook thread with source for server version | no release tags or build revision exist yet, so the link is the main branch until releases set `ORBYN_SOURCE_REVISION`; the source is linked, not checked out |
 | K35 | partial | Welcome wizard: computers, agents, project import | not walked end to end against a real `orbynd` with real Claude or Codex history |
 | K36 | partial | Agent history import: scans Claude, Codex, Pi with limits | Pi is not an engine here; imported threads show no earlier messages; a real Claude or Codex resume of an imported session was not observed |
-| K38 | partial | GitHub star prompt: occasional prompt | desktop restart persistence across per-launch origins and packaged Windows/macOS walkthrough |
+| K38 | partial | GitHub star prompt: occasional prompt | one real restart in a packaged app (the page origin is the bundled one, not per launch, so storage is shared by design) and packaged Windows/macOS walkthrough |
 | K48 | partial | Reserved keys: mod+w never closes the desktop window; browsers need alt+w style rebind | the packaged desktop window was not observed with mod+w |
 | K49 | open | Snap Shot settings: shortcut (including both Shift keys), sound choice, flash, animations, include accessibility data, setup dialog |  |
 
