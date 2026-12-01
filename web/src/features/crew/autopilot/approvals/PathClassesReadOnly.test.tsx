@@ -50,6 +50,17 @@ describe("the read-only banner on Path classes", () => {
     expect(banner).toHaveTextContent(".orbyn/crew.json is in the worktree feat/crew-map. Classes here can be read, not changed.");
   });
 
+  it("says checkout, not worktree, when the file is in a folder that is not a linked worktree, and starts a thread there", async () => {
+    const user = userEvent.setup();
+    setup({ ...read, worktree: "orbyn-app", linked_worktree: false }, [thread({ worktree: worktree("feat/other") })], "t-1");
+    render(<PathClasses />);
+    const banner = await screen.findByRole("note", { name: "Read-only" });
+    expect(banner).toHaveTextContent(".orbyn/crew.json is in the checkout orbyn-app. Classes here can be read, not changed.");
+    await user.click(screen.getByRole("button", { name: "Start a thread here" }));
+    expect(window.location.hash).toContain("/new");
+    expect(useDraftStore.getState().reuseWorktree).toBeNull();
+  });
+
   it("draws no banner for a thread in the file's own worktree, with no open thread, or when the read names no checkout", async () => {
     setup(read, [thread({ worktree: worktree("feat/crew-map") })], "t-1");
     const first = render(<PathClasses />);
