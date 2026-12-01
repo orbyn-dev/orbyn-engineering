@@ -274,6 +274,15 @@ pub struct IssueListFailure {
 }
 
 wire! {
+/// The detailed answer of `GET /api/issues/find?detail=1`: the issues found, and each tracker that did not answer while
+/// others did (an answer of "no such issue" is an answer). The plain answer stays the issue list alone.
+pub struct IssueFind {
+    pub issues: Vec<IssueRef>,
+    pub failed: Vec<IssueListFailure>,
+}
+}
+
+wire! {
 pub struct IssueList {
     pub issues: Vec<IssueSummary>,
     /// Totals before label, assignee and text filters; absent when the tracker cannot say.

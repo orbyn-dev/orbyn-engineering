@@ -9,6 +9,9 @@
 //! prompt, `[crew-worker:<file>:<summary>]` writes, commits and reports a file. With
 //! `ORBYN_FAKE_LOSE_SESSION` set, Claude and Codex refuse every resume.
 //!
+//! The ACP agent answers three launch shapes as its first arguments: `acp`, `--acp` and
+//! `--profile acp`; the launch is recorded as mode `acp` with the arguments as given.
+//!
 //! Copied under the name `git` (or `git.exe`), it also stands in for Git: `version`
 //! answers an old release and every other call runs the real Git named by
 //! `ORBYN_FAKE_GIT_REAL`.
@@ -92,7 +95,12 @@ fn main() {
             probe_service(&args);
             claude(&args);
         }
-        "acp" => {
+        // `acp` (most engines), `--acp` (Cline) and `--profile acp` (DeepSeek's `dsh`) all start the ACP agent.
+        "acp" | "--acp" => {
+            record_launch("acp", &args);
+            acp();
+        }
+        "--profile" if args.get(1).map(String::as_str) == Some("acp") => {
             record_launch("acp", &args);
             acp();
         }

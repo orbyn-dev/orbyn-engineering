@@ -26,10 +26,10 @@ the last section. The Rust types live in `orbyn-contracts` and generate the web 
   never returned by any route. No OAuth.
 - The host is not secret. It is stored with the connection and must be `https://` (no `http`, no user info, no
   query or fragment). Redirects are followed only within the same host.
-- A debug build started with `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO>=http://127.0.0.1:<port>` (or
+- A debug build started with `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO|GITLAB>=http://127.0.0.1:<port>` (or
   `localhost` or `[::1]`, a port, no path, user info or query) sends that tracker's requests to the loopback origin
   over plain http, so a real run can use a stand-in server. Any other value is ignored. The code is compiled out of
-  release builds, which keep `https://` only. GitLab and GitHub are not covered.
+  release builds, which keep `https://` only. GitHub is not covered.
 - A debug build started with `ORBYN_E2E_MEMORY_CREDENTIALS=1` keeps tracker tokens in memory only (no keychain),
   for real-service runs; the switch is compiled out of release builds and is never used for provider or account
   credentials.
@@ -54,7 +54,7 @@ write is, and goes in `ENFORCED` and `PERSON_ROUTES` (`personKey.ts`).
 | `GET /api/issues` | no | `IssueList`. Query: `tracker`, `state`, `label` (repeat), `assignee`, `q`, `sort`, `limit`, `cursors` (below) |
 | `GET /api/issues/item` | no | `IssueDetail`. Query: `tracker`, `scope`, `key` |
 | `GET /api/issues/links` | no | `Record<thread_id, IssueRef[]>`, oldest link first |
-| `GET /api/issues/find` | no | `IssueRef[]`. Query `q`: a number, words or a pasted issue link |
+| `GET /api/issues/find` | no | `IssueRef[]`. Query `q`: a number, words or a pasted issue link. With `detail=1` the answer is `IssueFind`: `issues` (the same list) and `failed` (`IssueListFailure[]`, one per tracker that could not be read while others answered; "no such issue" is an answer, not a failure) |
 | `GET /api/issues/draft` | no | `{ message }`. Query: `tracker`, `scope`, `key` (see "Issue text") |
 | `POST /api/threads/{id}/issue-links` | **yes** | `204`. Body `{ tracker, scope, key }` |
 | `POST /api/threads/{id}/issue-links/remove` | **yes** | `204`. Removes this thread's link only |
