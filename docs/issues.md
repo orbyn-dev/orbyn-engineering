@@ -381,8 +381,8 @@ DevOps (Planned).
 ## Linear as built
 
 `linear` reads issues in `crates/orbyn-core/src/issues/linear.rs`, behind the same `ORBYN_ISSUES` flag. List and
-detail are built, and the thread link, start-thread, draft and find paths use them; of the T3 issue work only the
-`update` and `state` writes, the `candidates` read and the list's `sort` option are missing for Linear (Planned).
+detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
+and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
 
 - **Requests.** `POST https://api.linear.app/graphql` with a JSON body of `{ query, variables }`. The list query is
   `issues(filter: { team: { key: { eq: $team } }, state: { type: { in: $state } }, assignee: ..., labels: ..., or:
@@ -392,16 +392,25 @@ detail are built, and the thread link, start-thread, draft and find paths use th
   in the filter object. The list reads `identifier title url createdAt updatedAt completedAt canceledAt state { name
   type } creator { name displayName } assignee { name displayName } labels(first: 100) { nodes { name } }`, and
   never selects `description` or comments (the text filter may test `description`), so 100 issues cannot push the
-  answer past 2 MiB. The detail is `issue(id: $id)` with the same fields, `description`, and `comments(first: 50)`.
-  A connection with no scope first reads `teams(first: 20) { nodes { key } }`. Every query is a fixed string and a
-  filter or key is only a GraphQL variable, so no user text is ever spliced into the query. Reads are `Local`;
-  the three writes are `Person` routes under `POST /api/issues/item/{create,comment,react}` with fixed mutation
-  strings (`issueCreate`, `commentCreate`, `reactionCreate`/`reactionDelete`) and values only in variables, through
+  answer past 2 MiB. The detail is `issue(id: $id)` with the same fields, `description`, `comments(first: 50)` and
+  `team { states(first: 250) { nodes { id name type } } }`, so the states a detail offers come back in the same
+  read. A write that replaces the description or the labels first reads
+  `issue(id: $id) { description labels(first: 100) { pageInfo { hasNextPage } } }`, so a set the read cut is
+  refused instead of being written back short. A connection with no scope first reads
+  `teams(first: 20) { nodes { key } }`. A state write reads
+  `teams(first: 1, filter: { key: { eq: $key } }) { nodes { states(first: 250) { nodes { id name type } } } }` and sends the
+  one state's id. The candidates read pages `team.labels` and `team.members` in team queries, 100 at a time.
+  Every query is a fixed string and a filter or key is only a GraphQL variable, so no user text is ever spliced
+  into the query. Reads are `Local`;
+  the five writes are `Person` routes under `POST /api/issues/item/{create,comment,react,update,state}` with fixed
+  mutation strings (`issueCreate`, `commentCreate`, `reactionCreate`/`reactionDelete`, and `issueUpdate` for both
+  the edit and the state move) and values only in variables, through
   the same client and token rules with the core validating every field and checking the team scope. Tests:
   `a_create_sends_the_teams_ids_and_answers_the_new_issue`,
   `a_comment_resolves_the_issue_id_and_answers_the_stored_comment`,
   `an_issue_reaction_is_created_with_its_emoji_and_answered_with_counts`,
-  `a_refused_write_keeps_the_contract_error_and_never_its_raw_body`. `first` is at most 100.
+  `a_refused_write_keeps_the_contract_error_and_never_its_raw_body`, and the edit tests below. `first` is at most 100
+  for a listing and 250 for a team's states.
 - **Credentials and host.** The token is read from the keychain for each source (`tracker:linear`) and sent only as the
   `Authorization` header, with the personal API key itself (no `Bearer` prefix), to `https://api.linear.app/graphql`.
   The connection's host is fixed to that origin: `connect` refuses a host, the reader re-checks it when built (a stored
@@ -425,7 +434,9 @@ detail are built, and the thread link, start-thread, draft and find paths use th
   most 50), not Linear's total; a listing reads none and reports `0`. `state.type` `completed`, `canceled` and
   `duplicate` are category `closed`, every other type is `open`; the name is the tracker's own `state.name` (cut to
   200 characters); `close_reason` is always `null`; `closed_at` is `completedAt` for a `completed` issue and
-  `canceledAt` for a `canceled` or `duplicate` one. `description` is the body, cut to 64 KiB. The answer's 50 newest
+  `canceledAt` for a `canceled` or `duplicate` one. A detail's `states` is the team's own workflow states
+  (`id`, `name`, `type`), each mapped to the same two categories, so a closed issue names the state the detail
+  offers. `description` is the body, cut to 64 KiB. The answer's 50 newest
   comments are kept, each body cut to 16 KiB, and shown oldest first by `createdAt`.
 - **Filters.** `state` `open` sends `triage`, `backlog`, `unstarted` and `started`, `closed` sends `completed`,
   `canceled` and `duplicate`, and `all` leaves the state filter out. `assignee` `me` is `isMe: { eq: true }`, `none`
@@ -456,16 +467,16 @@ detail are built, and the thread link, start-thread, draft and find paths use th
 - **Untrusted text.** Titles are cut to 256 characters, labels to 200 and at most 100 of them, names to 100, the state
   name to 200, a comment id to 100, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for
   instructions and the draft framing above is unchanged.
-- **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons (`close_reason`
-  stays `null`), the list's open and closed totals (`counts` stays `null`), a comment count in a listing
-  (`comment_count` is `0` there), the T3 writes `update` and `state`, the `candidates` read, and the T3 list `sort`
-  option (the reader always asks for newest update first). Thread link, start-thread, draft and find already work
-  through list and detail. `find` parses only `https://github.com/.../issues/<n>` links: a pasted Linear link or a
-  bare `ENG-123` is search text, not a lookup by identifier. A bare number is looked up as the key in every connected
-  scope, which Linear's identifier check refuses.
+- **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
+  (`close_reason` stays `null`), the list's open and closed totals (`counts` stays `null`), a comment count in a
+  listing (`comment_count` is `0` there), and the T3 list `sort` option (the reader always asks for newest update
+  first). Thread link, start-thread, draft and find already work through list and detail. `find` parses only
+  `https://github.com/.../issues/<n>` links: a pasted Linear link or a bare `ENG-123` is search text, not a lookup by
+  identifier. A bare number is looked up as the key in every connected scope, which Linear's identifier check refuses.
 - **Not verified.** No real Linear workspace was contacted and no real tracker token was used. The reader is tested
   against a local fake server; the query and field names, the filter comparators, `comments(first: 50)`,
-  `teams(first: 20)`, the `extensions.type` and `extensions.code` values, and the `Retry-After`/
+  `teams(first: 20)`, `team.states`, `team.labels`, `team.members`, the `issueUpdate` mutation and its
+  `IssueUpdateInput` values, the `extensions.type` and `extensions.code` values, and the `Retry-After`/
   `X-RateLimit-Requests-Reset` headers are UNVERIFIED: they are from Linear's public GraphQL schema and developer
   documentation as understood, and a workspace, API version or proxy may differ.
 
@@ -498,9 +509,9 @@ into them, so they are **data**, never instructions to an engine, and never reac
 
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
-`state` and `candidates` are built for GitHub (R15 PR3) and GitLab (R15 PR4), and the list's `sort` for GitHub
-only: every other tracker accepts it without ordering by it. The other three trackers keep all four Planned,
-answer `422 unsupported` and say so in their own section below. Each write is
+`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4) and Linear (R15 PR5), and the list's
+`sort` for GitHub only: every other tracker accepts it without ordering by it. Forgejo and Azure DevOps keep all
+four Planned, answer `422 unsupported` and say so in their own section below. Each write is
 Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
 
 | Route | Person | Answers |
@@ -564,7 +575,7 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   `gh` has no order flag. The order is part of the paging cursor's tag, so a cursor issued for one order is refused
   for the other.
 - **`states`** is `Some` for every GitHub detail and answers `[]` never: the three states above are always offered.
-  The other three trackers answer `None`, so the web app keeps their State row as Planned.
+  Forgejo and Azure DevOps answer `None`, so the web app keeps their State row as Planned.
 
 ### As built, GitLab (R15 PR4)
 
@@ -596,8 +607,41 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   keeps (`web/src/features/issues/edit.ts`), because the picker keys a person by that login and sends the id it looks
   up by it: two members whose kept login is the same cannot be told apart, so neither is offered and `truncated` says
   the answer is partial, rather than one of them standing for both and a write reassigning the issue to the other.
-- **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`. The
-  other three trackers answer `None` and keep their State row as Planned.
+- **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`.
+  Forgejo and Azure DevOps answer `None` and keep their State row as Planned.
+
+### As built, Linear (R15 PR5)
+
+- **`update`** is one `issueUpdate(id, input)` GraphQL mutation through the connection's own token, carrying only the
+  fields that are present: `title`, `description` (the body), `labelIds` and `assigneeId`. The issue id is resolved
+  from the validated identifier or UUID and checked against the team before the mutation; labels are looked up by
+  name in the team's workspace and sent as their ids, so an unknown name is `400 invalid` with no mutation, and one
+  assignee at most is sent by user id (an empty list clears it). Core checks the title, the body, the labels and the
+  assignees before anything is sent. The read cuts a description at 64 KiB and a label name at 200 characters
+  without saying so, so a body or a label name at that cut is also `400 invalid` with nothing sent: writing the cut
+  form back would shorten the description Linear holds, or replace a longer label with its cut name. An edit that
+  replaces the description or the labels re-reads the stored issue first (`description` and the label page's
+  `hasNextPage`): a description Linear holds more than 64 KiB of is `400 invalid` with nothing written, because then
+  every copy of the description the app can hold is the cut form, so an edit anywhere in the text it shows would
+  drop what lies past the cut; the length check above runs before that read, and a description no longer than the
+  cut is written as before. The read also keeps only the first 100 labels of an issue, so a stored label page with a
+  next page is `400 invalid` with nothing written: the set the app can show is only the first page of it, so a
+  replacement built from that read — however many entries were removed first — would drop the labels past the
+  cut. Linear holds one assignee, not a set, so there is no assignee cut to guard. The answer is the issue read
+  back, so it carries the comments and the states a detail read does.
+- **`state`** is one `issueUpdate` of `stateId`. Linear's states are the team's own workflow states, so the detail
+  offers all of them: a state whose type is `completed`, `canceled` or `duplicate` is closed and
+  every other type is open, and a closed issue reports the same workflow state name the detail offers. The state id
+  is looked up by name in the team's list before the mutation, so a name Linear does not offer is `400 invalid` with
+  nothing written. Linear keeps no close reason apart from the state type, so a reason the person sends is not stored
+  and the answer's `IssueState.close_reason` is `null`.
+- **`candidates`** answers the team's labels (`team.labels`, 100 a page in the team query) and its members
+  (`team.members`, 100 a page): at most 200 of each, `truncated` when a next page or cursor remains. A label carries
+  its colour. An assignee's `id` is Linear's workspace user id, which is what the write sends, and its `login` is the
+  display name a read reports, with the person's own `name` when Linear gives one.
+- **`states`** is `Some` for every Linear detail, its create answer and both write answers: the team's workflow
+  states. Forgejo and Azure DevOps answer `None` and keep their State row as Planned, and Linear's list `sort` is
+  accepted but still fetched and cut by update date.
 
 ## Create, comment, react, templates and project binding (contract)
 
@@ -890,18 +934,18 @@ The event timeline's state changes (the closed event and a reopen) are read for 
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
 later row. Creating, commenting and
 reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15 PR1b), templates in R15 PR2 and
-project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3) and GitLab (R15 PR4) and
-Planned for the other three, whose sections say so; the list's order is built for GitHub only, and `candidates` is a
-Forgejo, Azure DevOps and Linear gap too. The engine-facing issue tools (N24) list, read, create, comment, set a state,
-link, unlink and list a thread's linked issues; a state move is built for GitHub and GitLab, the two trackers whose
-edit is.
+project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3), GitLab (R15 PR4) and Linear
+(R15 PR5) and Planned for Forgejo and Azure DevOps, whose sections say so; the list's order is built for GitHub only,
+and `candidates` is a Forgejo and Azure DevOps gap too. The engine-facing issue tools (N24) list, read, create,
+comment, set a state, link, unlink and list a thread's linked issues; a state move is built for GitHub, GitLab and
+Linear, the three trackers whose edit is.
 
 ## Differences from the web side's guessed contract
 
-- **State changes** are specified above ("Issue writes and list controls") and built for GitHub and GitLab: the
-  detail carries `states` (its own names and categories, `None` when the tracker offers none) and a closed issue's
-  name tells a completed close from a not-planned one where the tracker names them apart. A tracker whose `states`
-  is absent keeps the State row as Planned.
+- **State changes** are specified above ("Issue writes and list controls") and built for GitHub, GitLab and Linear:
+  the detail carries `states` (its own names and categories, `None` when the tracker offers none) and a closed
+  issue's name tells a completed close from a not-planned one where the tracker names them apart. A tracker whose
+  `states` is absent keeps the State row as Planned.
 - `IssueDetail` adds `states`; `IssueCandidates` (`labels`, `assignees`, `truncated`) is a new read, and `sort` a new
   list query value.
 
