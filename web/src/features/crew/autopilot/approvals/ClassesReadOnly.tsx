@@ -1,7 +1,7 @@
 // The read-only banner of Settings › Crew › Path classes (frame classes-readonly): the file the classes were read from is in another
 // worktree than the thread the person last had open, so the classes can be read here and not changed from that thread. The rules
-// still apply to the repo's tasks wherever they run. The comparison is the service's own label (`worktree`) against the thread's
-// worktree branch, or its folder name when it has none.
+// still apply to the repo's tasks wherever they run. A project read labels the checkout by its folder name (never a branch), so the
+// comparison is by folder name on both sides: the thread's checkout folder, which is its worktree's folder or its own.
 import type { CrewClassesView } from "../../../../generated/CrewClassesView";
 import type { Thread } from "../../../../api/types";
 import { navigate } from "../../../../product/state/route";
@@ -10,8 +10,8 @@ import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { Button } from "../../../../ui/controls";
 
-/** The label the service gives a thread's checkout: its worktree's branch, else the folder's name. */
-export const threadCheckout = (thread: Thread): string => thread.worktree?.branch ?? worktreePurpose(thread.cwd);
+/** The folder name of a thread's checkout: its worktree's folder, else its own working folder. */
+export const threadCheckout = (thread: Thread): string => worktreePurpose(thread.worktree?.path ?? thread.cwd);
 
 /** The thread the person last had open, when it is one this page may compare with (same project, known). */
 function useOpenThread(project: string): Thread | null {
@@ -28,7 +28,7 @@ export function ClassesReadOnly({ project, view }: { project: string; view: Pick
   const label = view.worktree;
   // A thread in the file's checkout can be started only where the app knows how to reuse it: the primary checkout, or a linked one
   // a thread of ours already works in.
-  const owner = view.linked_worktree ? Object.values(threads).find((one) => one.project_id === project && one.worktree?.branch === label) : null;
+  const owner = view.linked_worktree ? Object.values(threads).find((one) => one.project_id === project && one.worktree !== null && worktreePurpose(one.worktree.path) === label) : null;
   const canStart = view.linked_worktree ? Boolean(owner?.worktree) : true;
   const start = () => {
     const drafts = useDraftStore.getState();
