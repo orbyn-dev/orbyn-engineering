@@ -134,7 +134,9 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/devices/agent-access/requests/{id}/answer"),
     ("POST", "/api/devices/tools/agent-device/install"),
     ("POST", "/api/devices/{id}/actions"),
+    ("POST", "/api/devices/{id}/push"),
     ("PUT", "/api/devices/agent-access"),
+    ("PUT", "/api/devices/{id}/tools"),
     // Engines, updates, workspace and the shell.
     ("POST", "/api/acp/registry/{id}"),
     ("DELETE", "/api/acp/registry/{id}"),
@@ -1415,6 +1417,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/devices/{id}/actions",
         "controls a local device and can expose its screen; every action is a Person write (docs/devices.md)",
+    ),
+    (
+        "PUT",
+        "/api/devices/{id}/tools",
+        "changes a device's own appearance, text size, location or app permissions; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/push",
+        "sends a notification payload to an iOS simulator; person-only and never reachable through the agent path (docs/devices.md)",
     ),
     (
         "POST",
