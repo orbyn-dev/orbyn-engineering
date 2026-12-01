@@ -9,10 +9,29 @@ export const plain = (text: unknown, max = 80): string => {
 const STATES = new Map<string, string>([
   ["shutdown", "Shut down"],
   ["booted", "Running"],
+  ["booting", "Starting"],
   // Planned words the frames draw (device-frozen, device-crashed); the service contract has neither yet.
   ["frozen", "Not responding"],
   ["crashed", "Stopped"],
 ]);
+/** The frozen overlay's sentence: with the seconds the service counted when it sent them, without when it did not. */
+export function frozenSentence(secs: number | undefined): string {
+  if (typeof secs !== "number" || !Number.isFinite(secs) || secs < 0) return "The simulator has not answered.";
+  const whole = Math.round(secs);
+  return `The simulator has not answered for ${whole} ${whole === 1 ? "second" : "seconds"}.`;
+}
+
+/** The crashed overlay's number line, "Exit code 9 · 0:04 ago", from only the parts the service sent; null when it sent neither. */
+export function crashedNumbers(device: { exit_code?: number; ended_secs_ago?: number }): string | null {
+  const parts: string[] = [];
+  if (typeof device.exit_code === "number" && Number.isFinite(device.exit_code)) parts.push(`Exit code ${Math.round(device.exit_code)}`);
+  if (typeof device.ended_secs_ago === "number" && Number.isFinite(device.ended_secs_ago) && device.ended_secs_ago >= 0) {
+    const secs = Math.round(device.ended_secs_ago);
+    parts.push(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} ago`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 export const stateLabel = (state: DeviceState | string): string => STATES.get(state) ?? "Unknown";
 
 const ORIENTATIONS: readonly Orientation[] = ["portrait", "landscape_left", "portrait_upside_down", "landscape_right"];

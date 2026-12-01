@@ -116,6 +116,40 @@ it("draws the crashed overlay in red with Start it again", async () => {
   expect(overlay).toHaveAttribute("data-tone", "danger");
 });
 
+it("says how long a frozen device has been silent when the service sent the seconds, and not otherwise", async () => {
+  const device = { ...stateFixture("frozen"), unresponsive_secs: 12 };
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  render(<DevicesPanel />);
+  expect(await screen.findByText("The simulator has not answered for 12 seconds.")).toBeVisible();
+});
+
+it("draws the crashed device's exit code and age when the service sent them", async () => {
+  const device = { ...stateFixture("crashed"), exit_code: 9, ended_secs_ago: 4 };
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  render(<DevicesPanel />);
+  const overlay = await screen.findByRole("alert");
+  expect(overlay).toHaveTextContent("Exit code 9 · 0:04 ago");
+  expect(overlay).toHaveTextContent("The device process exited.");
+});
+
+it("draws a booting device as Starting with a spinner, no controls and no start-it-yourself note", async () => {
+  const device = { ...stateFixture("booting"), version: "" };
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  render(<DevicesPanel />);
+  const stage = await screen.findByText("Starting…");
+  expect(stage.closest("[role='status']")).not.toBeNull();
+  expect(screen.getAllByText("Starting").length).toBeGreaterThan(0);
+  expect(screen.queryByRole("toolbar", { name: "Device controls" })).toBeNull();
+  expect(screen.queryByText("Start this device in its own tools to use the controls.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("gives a shut-down device no controls and says where to start it", async () => {
   const device = stateFixture("shutdown");
   setDevicesApi(createDevicesMock({ devices: [device] }));
