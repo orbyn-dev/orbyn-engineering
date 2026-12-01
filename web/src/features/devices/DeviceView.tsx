@@ -301,6 +301,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   ) : null;
   const agentDriving = agent?.status === "driving";
   const agentPaused = agent?.status === "paused";
+  const agentGranted = agent?.status === "granted";
 
   return (
     <div className="dev-view">
@@ -355,11 +356,11 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         ) : (
           <p className="dev-note">{waitingForFrame ? "Starting the live screen…" : device.state === "booted" ? "No screenshot yet. The live screen is Planned." : "The live screen is Planned."}</p>
         )}
-        {agentDriving || agentPaused ? (
+        {agentDriving || agentGranted || agentPaused ? (
           <div className="dev-agent" data-status={agent?.status} role="status">
-            <span>{agentDriving ? `${plain(agent?.name ?? "An agent", 40)} is using this device` : "Paused. You are in control."}</span>
-            <Button small tone="quiet" busy={agentWorking} disabled={busy} onClick={() => void setAgentHold(agentDriving ? "take_over" : "hand_back")}>
-              {agentDriving ? "Take over" : "Hand back"}
+            <span>{agentPaused ? "Paused. You are in control." : `${plain(agent?.name ?? "An agent", 40)} ${agentDriving ? "is using" : "can use"} this device`}</span>
+            <Button small tone="quiet" busy={agentWorking} disabled={busy} onClick={() => void setAgentHold(agentPaused ? "hand_back" : "take_over")}>
+              {agentPaused ? "Hand back" : "Take over"}
             </Button>
           </div>
         ) : null}
