@@ -402,6 +402,61 @@ async fn the_shell_hears_when_work_starts_and_ends() {
 }
 
 #[tokio::test]
+async fn the_shell_hears_waiting_runs_and_leaves_archived_unread_out() {
+    async fn activity(service: &mut Service, matches: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..500 {
+            let mut line = String::new();
+            service.stdout.read_line(&mut line).unwrap();
+            assert!(!line.is_empty(), "stdout closed");
+            let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if value["type"] == "activity" && matches(&value) {
+                return value;
+            }
+        }
+        panic!("the activity line never arrived");
+    }
+
+    let dir = TempDir::new();
+    let (mut service, thread) = setup(&dir, desktop(), "codex").await;
+    service.admit(&thread, "[approve]").await;
+    for _ in 0..500 {
+        if service.run_state(&thread).await == "awaiting_approval" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(service.run_state(&thread).await, "awaiting_approval");
+    let seen = activity(&mut service, |line| {
+        line["running"] == 1 && line["waiting"] == 1
+    })
+    .await;
+    assert_eq!(seen["keep_awake"], true);
+
+    let approval = service.pending().await;
+    let (status, decided) = service.decide(approval["id"].as_str().unwrap(), true).await;
+    assert_eq!(status, 200, "{decided}");
+    assert_eq!(service.finished(&thread).await, "completed");
+    let seen = activity(&mut service, |line| {
+        line["running"] == 0 && line["waiting"] == 0
+    })
+    .await;
+    assert_eq!(seen["keep_awake"], false);
+
+    let (status, _) = service.patch(&thread, json!({ "unread": true })).await;
+    assert_eq!(status, 200, "{status}");
+    let seen = activity(&mut service, |line| line["unread"] == 1).await;
+    assert_eq!(seen["unread"], 1);
+    let (status, _) = service.patch(&thread, json!({ "archived": true })).await;
+    assert_eq!(status, 200, "{status}");
+    let seen = activity(&mut service, |line| line["unread"] == 0).await;
+    assert_eq!(seen["unread"], 0);
+    let (status, _) = service.patch(&thread, json!({ "archived": false })).await;
+    assert_eq!(status, 200, "{status}");
+}
+
+#[tokio::test]
 async fn only_verified_readiness_allows_install_and_a_new_run_can_still_refuse_it() {
     let dir = TempDir::new();
     let (mut service, thread) = setup(&dir, desktop(), "codex").await;

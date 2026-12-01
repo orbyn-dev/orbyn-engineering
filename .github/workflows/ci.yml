@@ -64,6 +64,7 @@ jobs:
       rust_macos: ${{ steps.scope.outputs.rust_macos }}
       full: ${{ steps.scope.outputs.full }}
       desktop_matrix: ${{ steps.scope.outputs.desktop_matrix }}
+      desktop_lint: ${{ steps.scope.outputs.desktop_lint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,7 +79,7 @@ jobs:
         run: |
           mac='{"os":"macos-15","bundles":"app","codex":"codex"}'
           win='{"os":"windows-2022","bundles":"nsis","codex":"codex.cmd"}'
-          all() { for k in rust web e2e desktop windows windows_rust rust_macos full; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; echo "desktop_matrix={\"include\":[$mac,$win]}" >> "$GITHUB_OUTPUT"; echo "Running every check: $1"; }
+          all() { for k in rust web e2e desktop windows windows_rust rust_macos full; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; echo "desktop_matrix={\"include\":[$mac,$win]}" >> "$GITHUB_OUTPUT"; echo "desktop_lint=false" >> "$GITHUB_OUTPUT"; echo "Running every check: $1"; }
           if [ "$EVENT" != "pull_request" ]; then all "not a pull request"; exit 0; fi
           if [ "$FULL_LABEL" = true ]; then all "the full-ci label"; exit 0; fi
           if ! files=$(git diff --no-renames --name-only "$BASE"...HEAD); then all "could not compare with the base"; exit 0; fi
@@ -95,12 +96,15 @@ jobs:
           if [ -n "$unknown" ]; then all "unrecognised paths: $(echo $unknown)"; exit 0; fi
           has() { printf '%s\n' "$code" | grep -Eq "$1" && echo true || echo false; }
           r=$(has "$rust"); w=$(has "$web")
+          # The shell crate is outside the Cargo workspace, so the Linux clippy job never sees it (#1966). A pull request that
+          # changes it gets the macOS lint alone; the full runs lint it inside the desktop build.
+          l=$(has '^desktop/src-tauri/')
           # A pull request without the full-ci label runs the light set only: Cheap checks, Web
           # and Rust on Linux. The browser suite, the desktop build, Windows and macOS Rust are
           # left to main, the nightly run, manual runs and the label. The matrix keeps its macOS
           # leg so it stays a valid matrix; its job is skipped.
           e=false; k=false; x=false; y=false; m="[$mac]"
-          printf 'rust=%s\nweb=%s\ne2e=%s\ndesktop=%s\nwindows=%s\nwindows_rust=%s\nrust_macos=false\nfull=false\ndesktop_matrix={"include":%s}\n' "$r" "$w" "$e" "$k" "$x" "$y" "$m" >> "$GITHUB_OUTPUT"
+          printf 'rust=%s\nweb=%s\ne2e=%s\ndesktop=%s\nwindows=%s\nwindows_rust=%s\nrust_macos=false\nfull=false\ndesktop_matrix={"include":%s}\ndesktop_lint=%s\n' "$r" "$w" "$e" "$k" "$x" "$y" "$m" "$l" >> "$GITHUB_OUTPUT"
           echo "light pull request: rust=$r web=$w (add the full-ci label for the full suite)"
           printf '%s\n' "$files"
 
@@ -726,11 +730,45 @@ jobs:
           path: bundle.tar
           retention-days: 1
 
+  # Lints the desktop shell crate on a light pull request that changes it (#1966). The crate is outside the Cargo
+  # workspace, and it has macOS-only modules, so this runs on macOS with empty stand-ins for the sidecars and resources
+  # its build script requires; nothing is built or run. Not a required check: branch protection is the owner's.
+  desktop-lint:
+    name: Desktop lint (macos-15)
+    needs: [changes]
+    if: needs.changes.outputs.desktop_lint == 'true'
+    timeout-minutes: 30
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: desktop-lint
+          workspaces: desktop/src-tauri
+      - name: Stand in for the sidecars and resources
+        shell: bash
+        run: |
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          mkdir -p desktop/src-tauri/binaries build/ui build/library build/sdk
+          for name in orbynd orbyn orbyn-engine-host; do : > "desktop/src-tauri/binaries/$name-$triple"; done
+          echo '<!doctype html>' > build/ui/index.html
+      - name: Lint the shell
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+
   # The required "Unsigned desktop build" checks, one per OS. They read the whole matrix, so a
   # failed leg on one OS turns both red; a leg the scope left out passes.
   desktop-macos:
     name: Unsigned desktop build (macos-15)
-    needs: [changes, lint, desktop-build]
+    needs: [changes, lint, desktop-build, desktop-lint]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -741,15 +779,17 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.desktop }}
           BUILD: ${{ needs.desktop-build.result }}
+          SHELL_LINT: ${{ needs.desktop-lint.result }}
+          SHELL_LINT_SCOPE: ${{ needs.changes.outputs.desktop_lint }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
 
   desktop-windows:
     name: Unsigned desktop build (windows-2022)
-    needs: [changes, lint, desktop-build]
+    needs: [changes, lint, desktop-build, desktop-lint]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -760,11 +800,13 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.desktop }}
           BUILD: ${{ needs.desktop-build.result }}
+          SHELL_LINT: ${{ needs.desktop-lint.result }}
+          SHELL_LINT_SCOPE: ${{ needs.changes.outputs.desktop_lint }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
 
   # Pull requests restore this cache (a cache saved on the default branch is readable from
   # every branch), so their first desktop build is warm. Pushes to main only; not required, and
