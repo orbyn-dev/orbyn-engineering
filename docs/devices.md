@@ -437,7 +437,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 11 to its categories `small` through
   `accessibility-extra-extra-extra-large`, so step 12 repeats step 11 and `extra-small` reads as step 1. A simulated location cannot be read
   back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Permission rows
-  read Unknown. Not verified: every command in `tool_settings_table.rs` is UNVERIFIED against a real `adb` or `simctl`.
+  read Unknown. Not verified: every command in `tool_settings_table.rs` is UNVERIFIED against a real `adb` or `simctl`. On a Mac where `xcode-select` points at the command-line tools, `xcrun simctl` fails; the service then retries that call once with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` when that folder exists, remembers that it worked, and never takes the folder from a client or overrides a `DEVELOPER_DIR` the environment already sets. A push checks the app id and the payload (4000 characters, a JSON object with an `aps` object) before it lists any device; both failures answer the same `invalid_action`, so they cannot be told apart from outside, and the web checks the payload itself before it sends.
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
   person's switch turns it on; reading the client never grants anything. The service routes exist: the shim opens a request, the
   person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running. The shim

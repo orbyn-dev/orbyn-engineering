@@ -10,7 +10,7 @@
 //! may differ.
 
 use super::frame::cut;
-use super::host::validate_host;
+use super::host::{tracker_origin_override, validate_host};
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
 use super::{IssueEdit, IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
@@ -130,8 +130,16 @@ fn shared_client() -> Result<Client> {
 }
 
 impl Forgejo {
-    /// A reader of one connection. A host that is not `https://` is refused here, before any request.
+    /// A reader of one connection. A host that is not `https://` is refused here, before any request. A debug build may instead send every request to the loopback origin in `ORBYN_E2E_TRACKER_ORIGIN_<KIND>`.
     pub(crate) fn new(host: &str, token: Zeroizing<String>) -> Result<Self> {
+        if let Some(origin) = tracker_origin_override("forgejo") {
+            return Ok(Self {
+                host: origin,
+                token,
+                client: build_client(false)?,
+                timeout: TIMEOUT,
+            });
+        }
         Ok(Self {
             host: validate_host(host)?,
             token,
