@@ -411,17 +411,22 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   Unknown (or, for orientation, not shown). Vendor links are used only when they are `http(s)` URLs. Device ids come only from the list.
 
 - **Device tools drawer (H26; device-tools-appearance, -text, -accessibility, -location, -permissions, -push,
-  -push-android, -platforms).** The Device tools Planned pill under the device opens a drawer over the panel. It has the six tabs
+  -push-android, -platforms, -unavailable).** The Device tools pill under the device opens a drawer over the panel. It has the six tabs
   the frames draw (Appearance, Text, Accessibility, Location, Permissions, Push) and an info action with the "Device tools by
-  platform" table. Every control is labelled Not verified; Push on Android says "Not available on Android" and offers nothing to send,
-  while the rest of the tabs keep working. Appearance, text size, location, permissions and the push payload are typed changes on the
-  Planned client (`DeviceToolsPlannedApi`), and show elements is one too while the live screen runs: the service routes below exist but the web does not call them yet, so the
-  production client answers `null` and the drawer draws one Planned note with no controls. The mock (`createDevicesPlannedMock`) supplies
-  the frame state for tests and the preview. Show elements stays in place but is disabled until the device's live stream runs, with
-  "Outlines need a live screen." as its row line and switch tooltip and "No screen is live." in place of the element rows; when the stream
-  goes away while it is on, the drawer turns it off once through the Planned client. Nothing here changes Orbyn's own appearance, and the
-  payload is kept per device.
-- **Device tools routes (H26, built, not wired, not run against real tools).** `GET /api/devices/{id}/tools` (Local read) answers
+  platform" table. Opening it reads `GET /api/devices/{id}/tools` through `web/src/features/devices/toolsApi.ts`; once that answers, the
+  pill reads "Device tools" instead of "Device tools · Planned". Every control is labelled Not verified; Push on Android says "Not
+  available on Android" and offers nothing to send, while the rest of the tabs keep working. The drawer draws only the controls
+  `DeviceToolsState.controls` lists (a control a platform lacks is hidden, never disabled): an iPhone has no Reduce motion, Android has
+  no Bold text, and Android has no Push. Each press sends one typed `DeviceToolChange` on `PUT /api/devices/{id}/tools` behind a busy
+  guard, and the answer's state is what the drawer shows next; a field the service could not read is `null` and reads Unknown. Text is
+  the one 12-step scale with Default at step 3, and iOS step 12 says it is the same as step 11. Location keeps both coordinate fields
+  empty until something is remembered; Android refuses a clear with the service's sentence. Permission rows read `<app> · Unknown`
+  with "Orbyn can’t read these back from the device." Push counts the payload against 4,000, lists the installed apps the state reports,
+  checks for an `aps` object before sending, and shows only "Sent." or the fixed refusal. A `404` read means an older service: the drawer
+  keeps the Planned label and draws the unavailable note with no control. Without the person key every write control is absent. Nothing
+  here changes Orbyn's own appearance. Show elements stays Planned: the contract has no accessibility tree, so the tab draws its row and
+  reason with no control.
+- **Device tools routes (H26, built, wired in the web, not run against real tools).** `web/src/features/devices/toolsApi.ts` calls the three routes with the generated bodies (`DeviceToolsState`, `DeviceToolChange`, `PushOutcome`); `GET /api/devices/{id}/tools` (Local read) answers
   `DeviceToolsState` for a booted device: `controls` lists what the platform offers (a control it lacks is hidden, never disabled) and a field
   it cannot read is `null`. `PUT /api/devices/{id}/tools` takes one `DeviceToolChange` (JSON, max 4 KiB), writes it, and answers the state
   read back; `POST /api/devices/{id}/push` (iOS only, JSON, max 32 KiB) takes `{app, payload}` and answers `{ok, reason?}`. Both writes are
@@ -447,21 +452,21 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
 
 **Planned.** iOS pointer and typing, agent
 driving and its permission (H27), the Devices settings frames, and the latest-tested half of the version check,
-restart, and the web wiring of the H26 tools route. The agent-access service routes are built but stay off: the setting still refuses
+restart. The agent-access service routes are built but stay off: the setting still refuses
 `true`, and no web client calls them. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
 one capture per poll and no read-back, about 1 to 2 frames a second, with a hidden window paused. **It has not run against a real `adb`,
 `xcrun` or simulator.** Pointer, typing and agent state still answer `null` in production. The web draws the remaining live frames, the
-tools drawer and the agent permission frames only against the Planned client and its dev mock; production shows their Planned state.
+tools drawer from the built routes and the agent permission frames only against the Planned client and its dev mock; show elements and
+the agent permission flow still show their Planned state.
 These services are not started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real
 device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
-For the H26 tools drawer and the H27 access writes there is no production web client; the H27 state read route exists but is not
-wired. Their state shape, the 12 text-size steps (Default is step 3), the short place list,
-Ask/Allow/Deny as reset/grant/deny, the 4000-character push cap, the once/thread agent scopes and the lead answer are the preview's own
-stand-ins. The accessibility element outlines need the live screen (phase 2): Show elements stays disabled with "Outlines need a live screen."
-until that stream runs, the element rows read "No screen is live." instead, and a stream that goes away turns the switch off once.
+The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3), the short place list,
+Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the service contract. The H27 access writes still have no
+production web client; the H27 state read route exists but is not wired. Show elements stays Planned: the accessibility tree needs a live
+screen the service does not read yet, so the tab draws its row with "Outlines need a live screen." and no control.
 Not verified: every route and field against a real service, `adb` and `simctl` behavior, the hinge preset values (0, 130, 180), the
 1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands (this Mac has no adb).
 

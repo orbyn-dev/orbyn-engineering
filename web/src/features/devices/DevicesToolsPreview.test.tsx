@@ -3,10 +3,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DevicesToolsPreview } from "./DevicesToolsPreview";
 import { setDevicesApi } from "./api";
 import { setDevicesPlannedApi } from "./planned";
+import { setDeviceToolsApi } from "./toolsApi";
 
 afterEach(() => {
   setDevicesApi(null);
   setDevicesPlannedApi(null);
+  setDeviceToolsApi(null);
   vi.unstubAllGlobals();
 });
 
@@ -14,7 +16,8 @@ it("draws the appearance drawer over the built device panel", async () => {
   render(<DevicesToolsPreview frame="device-tools-appearance" />);
   const drawer = await screen.findByRole("region", { name: "Device tools" });
   expect(within(drawer).getByRole("tab", { name: "Appearance" })).toHaveAttribute("aria-selected", "true");
-  expect(await within(drawer).findByText("The device’s own setting")).toBeVisible();
+  expect(await within(drawer).findByRole("group", { name: "Appearance" })).toBeVisible();
+  expect(within(drawer).getAllByText("Light").length).toBeGreaterThan(0);
   expect(screen.getAllByText("iPhone 16").length).toBeGreaterThan(0);
   expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
 });
@@ -25,6 +28,13 @@ it("draws the push frame on Android with Send disabled", async () => {
   expect(await within(drawer).findByText("Not available on Android")).toBeVisible();
   expect(within(drawer).getByRole("button", { name: "Send" })).toBeDisabled();
   expect(screen.getAllByText("Pixel 8").length).toBeGreaterThan(0);
+});
+
+it("draws the unavailable note for an older service with no tools route", async () => {
+  render(<DevicesToolsPreview frame="device-tools-unavailable" />);
+  const drawer = await screen.findByRole("region", { name: "Device tools" });
+  expect(await within(drawer).findByText(/Device tools are Planned/)).toBeVisible();
+  expect(within(drawer).queryByRole("switch")).toBeNull();
 });
 
 it("draws the platform table as its own panel", async () => {

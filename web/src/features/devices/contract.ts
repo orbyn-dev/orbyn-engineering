@@ -9,6 +9,12 @@ import type { DeviceToolList } from "../../generated/DeviceToolList";
 export type { DeviceToolInstallResult } from "../../generated/DeviceToolInstallResult";
 export type { DeviceToolList } from "../../generated/DeviceToolList";
 export type { DeviceToolRow } from "../../generated/DeviceToolRow";
+/** H26: the three tools routes' generated bodies (`toolsApi.ts`). */
+export type { DeviceToolChange } from "../../generated/DeviceToolChange";
+export type { DeviceToolsState } from "../../generated/DeviceToolsState";
+export type { PushOutcome } from "../../generated/PushOutcome";
+export type { PushRequest } from "../../generated/PushRequest";
+export type { ToolControl } from "../../generated/ToolControl";
 
 export type Platform = "android" | "ios";
 /**

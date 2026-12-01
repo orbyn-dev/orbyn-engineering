@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from "react";
+import type { DeviceToolsState } from "../../generated/DeviceToolsState";
 import type { Device, Platform } from "./contract";
 import { pointerDevice, typeDevice, type DevicePoint, type DevicePointerInput } from "./liveInput";
 import { streamDeviceFrames, type LiveStreamOptions } from "./liveStream";
@@ -92,8 +93,6 @@ const absent: DevicesPlannedApi = {
   restart: async () => null,
   versions: async () => null,
   deviceTools: async () => null,
-  setDeviceTool: async () => null,
-  sendDevicePush: async () => null,
   agentAccess: async () => null,
   setAgentAccess: async () => null,
   answerAgentRequest: async () => null,
@@ -144,93 +143,16 @@ export function usePlannedSupport(): boolean | null {
 export const restartLabel = (state: Device["state"]): string => (state === "crashed" ? "Start it again" : "Restart device");
 
 /* ------------------------------------------------------------------------------------------------------------------ */
-/* H26 device tools and H27 agent permission. The H27 state read route exists, but this client is not wired to it;    */
-/* the writes have no route: production answers `null` and sends nothing, and every screen draws its Planned state.   */
-/* The dev-only mock fills these in for tests and `#/preview/devices`. This block is appended so another run's        */
-/* live-screen members can merge beside it without touching these types or methods.                                   */
+/* H26 device tools and H27 agent permission. The H26 routes have their own real client (`toolsApi.ts`), so this block */
+/* keeps only the fallback read: a `404` from `GET /api/devices/{id}/tools` means an older service, and production      */
+/* answers `null` here, so the drawer draws its Planned unavailable note with no control. The H27 state read route      */
+/* exists, but this client is not wired to it; production answers `null` and every screen draws its Planned state. The   */
+/* dev-only mock fills the H27 states in for tests and `#/preview/devices`.                                               */
 /* ------------------------------------------------------------------------------------------------------------------ */
 
-export type AppearanceMode = "light" | "dark";
-export type PermissionDecision = "ask" | "allow" | "deny";
+export type { DeviceToolsState } from "../../generated/DeviceToolsState";
+
 export type AgentRequestDecision = "once" | "thread" | "deny";
-
-export interface ToolsAppearance {
-  mode: AppearanceMode;
-  increaseContrast: boolean;
-  reduceMotion: boolean;
-}
-
-export interface ToolsText {
-  /** The step the device is on, 1 based, and how many steps the platform has. */
-  step: number;
-  total: number;
-  /** The platform's own name for the step, such as `Large`. */
-  name: string;
-  bold: boolean;
-}
-
-export interface ToolsAccessibilityElement {
-  id: string;
-  label: string;
-  role: string;
-  /** The element's text, as the platform's tree reports it. Untrusted: drawn as text, capped. */
-  detail: string;
-}
-
-export interface ToolsAccessibility {
-  showElements: boolean;
-  elements: ToolsAccessibilityElement[];
-}
-
-export interface ToolsLocation {
-  /** `null` is the frame's None: the device gets no simulated place. */
-  place: string | null;
-  coordinates: string;
-  places: string[];
-}
-
-export interface ToolsPermission {
-  id: string;
-  name: string;
-  app: string;
-  askedOnce: boolean;
-  decision: PermissionDecision;
-}
-
-export interface ToolsPush {
-  app: string;
-  apps: string[];
-  /** The payload kept per device. */
-  payload: string;
-}
-
-/** The drawers' one read. Every field is the device's own setting, not Orbyn's. */
-export interface DeviceToolsState {
-  appearance: ToolsAppearance;
-  text: ToolsText;
-  accessibility: ToolsAccessibility;
-  location: ToolsLocation;
-  permissions: ToolsPermission[];
-  push: ToolsPush;
-}
-
-/** One typed change. The service route, when it exists, reads back the state after the write. */
-export type DeviceToolChange =
-  | { type: "appearance"; mode: AppearanceMode }
-  | { type: "increase_contrast"; on: boolean }
-  | { type: "reduce_motion"; on: boolean }
-  | { type: "text_size"; step: number }
-  | { type: "bold"; on: boolean }
-  | { type: "show_elements"; on: boolean }
-  | { type: "location"; place: string | null; coordinates?: string }
-  | { type: "permission"; id: string; decision: PermissionDecision }
-  | { type: "push_app"; app: string };
-
-export interface PushOutcome {
-  ok: boolean;
-  /** The platform's own failure line, shown under the editor. */
-  error?: string;
-}
 
 export interface AgentDeviceRequest {
   id: string;
@@ -258,11 +180,12 @@ export interface AgentAccessState {
   reason?: string;
 }
 
-/** The H26 methods. `null` is Planned: no route answers. */
+/**
+ * The one H26 Planned member kept: the fallback read for a `404` from the real route. Production answers `null`, which
+ * is the "older service has no tools route" case the drawer draws as its Planned unavailable note.
+ */
 export interface DeviceToolsPlannedApi {
   deviceTools(id: string, signal?: AbortSignal): Promise<DeviceToolsState | null>;
-  setDeviceTool(id: string, change: DeviceToolChange): Promise<DeviceToolsState | null>;
-  sendDevicePush(id: string, payload: string): Promise<PushOutcome | null>;
 }
 
 /**

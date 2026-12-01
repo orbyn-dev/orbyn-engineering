@@ -10,6 +10,7 @@ import { stateLabel } from "./model";
 import { devicesPlannedApi, setDevicesPlannedApi, usePlannedApiVersion, type AgentAccessState, type AgentRequestDecision } from "./planned";
 import { AgentDeviceChip, AgentPermissionCard } from "./agent/AgentDevice";
 import { DeviceToolsDrawer, DeviceToolsPlatforms, type ToolTab } from "./tools/DeviceTools";
+import { setDeviceToolsApi } from "./toolsApi";
 import "./DevicesToolsPreview.css";
 
 /** The preview frames this file owns. `DevicesPreview` adds them to its frame list in one line. */
@@ -22,6 +23,7 @@ export const TOOLS_FRAMES = [
   "device-tools-push",
   "device-tools-push-android",
   "device-tools-platforms",
+  "device-tools-unavailable",
   "device-agent-permission",
   "device-agent-permission-lead",
   "device-agent-permission-granted",
@@ -37,6 +39,7 @@ const TOOL_TABS: Record<string, ToolTab> = {
   "device-tools-permissions": "permissions",
   "device-tools-push": "push",
   "device-tools-push-android": "push",
+  "device-tools-unavailable": "appearance",
 };
 
 const isAgentFrame = (frame: string): boolean => frame.startsWith("device-agent-");
@@ -79,6 +82,9 @@ export function DevicesToolsPreview({ frame }: { frame: string }) {
       const chosen = frame === "device-tools-push-android" ? m.stateFixture("booted", "android") : m.stateFixture("booted");
       setDevice(chosen);
       setDevicesApi(m.createDevicesMock({ devices: [chosen] }));
+      const tools = m.createDeviceToolsApiMock({ platform: chosen.platform });
+      if (frame === "device-tools-unavailable") tools.failNextRead("not_found");
+      setDeviceToolsApi(tools);
       if (isAgentFrame(frame)) {
         const seed = agentSeed(frame, chosen);
         setDevicesPlannedApi(m.createDevicesPlannedMock({ access: seed.access, agentRequest: seed.request, agentGrant: seed.grant }));
@@ -91,6 +97,7 @@ export function DevicesToolsPreview({ frame }: { frame: string }) {
     return () => {
       live = false;
       setDevicesApi(null);
+      setDeviceToolsApi(null);
       setDevicesPlannedApi(null);
     };
   }, [frame]);
