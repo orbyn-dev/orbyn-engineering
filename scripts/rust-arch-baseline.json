@@ -15,7 +15,6 @@
     "crates/orbyn-core/src/source_control/git.rs": 2196,
     "crates/orbyn-core/src/store/crew_background_tests.rs": 1668,
     "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 4170,
-    "crates/orbynd/tests/files.rs": 1857,
     "crates/orbynd/tests/service.rs": 1870
   },
   "orbynd_git_spawns": {},
