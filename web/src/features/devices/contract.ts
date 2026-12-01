@@ -18,11 +18,11 @@ export type { ToolControl } from "../../generated/ToolControl";
 
 export type Platform = "android" | "ios";
 /**
- * The service answers `booted` or `shutdown` only; `booting` is never sent and is not mapped. `frozen` and `crashed`
- * are the target states the frames draw (device-frozen, device-crashed) and the mock sends them for those frames;
- * a word the service adds later is shown as Unknown.
+ * The service answers `booted`, `shutdown`, `booting` and `frozen` (with `unresponsive_secs`); `crashed` is in its
+ * contract (with `exit_code` and `ended_secs_ago`) but not sent yet. `booting` has no label here until its frame is
+ * built, so it reads as Unknown; a word the service adds later is shown as Unknown.
  */
-export type DeviceState = "shutdown" | "booted" | "frozen" | "crashed";
+export type DeviceState = "shutdown" | "booted" | "booting" | "frozen" | "crashed";
 /** The device's current orientation in the contract's order. Only when the device is booted and the tool reports it. */
 export type Orientation = "portrait" | "landscape_left" | "portrait_upside_down" | "landscape_right";
 /** `flipped` and `tent` are read only. The web renders whatever posture the service returns and never assumes one. */
@@ -47,6 +47,12 @@ export interface Device {
   orientation?: Orientation;
   /** Only when `foldable` and the device is booted. */
   fold?: Fold;
+  /** `frozen` only: whole seconds the device has not answered. */
+  unresponsive_secs?: number;
+  /** `crashed` only, when the tool reported it: the process's exit code. */
+  exit_code?: number;
+  /** `crashed` only, when known: whole seconds since it ended. */
+  ended_secs_ago?: number;
 }
 
 export interface PlatformStatus {

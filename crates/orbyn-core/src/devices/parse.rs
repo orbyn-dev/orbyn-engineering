@@ -162,6 +162,7 @@ pub(super) fn simctl_devices(text: &str) -> Option<Vec<Device>> {
             }
             let state = match item.get("state").and_then(Value::as_str) {
                 Some("Booted") => DeviceState::Booted,
+                Some("Booting") => DeviceState::Booting,
                 _ => DeviceState::Shutdown,
             };
             devices.push(Device {
@@ -173,6 +174,9 @@ pub(super) fn simctl_devices(text: &str) -> Option<Vec<Device>> {
                 foldable: false,
                 fold: None,
                 orientation: None,
+                unresponsive_secs: None,
+                exit_code: None,
+                ended_secs_ago: None,
             });
         }
     }

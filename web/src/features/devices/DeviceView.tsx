@@ -1,11 +1,11 @@
-import { Camera, ChevronLeft, FoldHorizontal, House, Power, RotateCw, SlidersHorizontal, Square, UnfoldHorizontal } from "lucide-react";
+import { Camera, ChevronLeft, FoldHorizontal, House, Loader2, Power, RotateCw, SlidersHorizontal, Square, UnfoldHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
 import { Button, IconButton, Pill } from "../../ui/controls";
 import { devicesApi, useApiVersion } from "./api";
 import { HINGE_MAX, HINGE_MIN, type ButtonName, type Device, type DeviceAction, type HingePreset } from "./contract";
-import { clampAngle, controlsFor, hingeLabel, nextOrientation, orientationLabel, plain, postureLabel, screenshotSrc, stateLabel } from "./model";
+import { clampAngle, controlsFor, crashedNumbers, frozenSentence, hingeLabel, nextOrientation, orientationLabel, plain, postureLabel, screenshotSrc, stateLabel } from "./model";
 import { whenLiveIdle } from "./liveStream";
 import { devicesLivePlannedApi, devicesPlannedApi, liveScreenIsReal, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
 import { DeviceToolsButton } from "./tools/DeviceTools";
@@ -286,7 +286,8 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const overlay = device.state === "frozen" || device.state === "crashed" ? (
     <div className="dev-overlay" data-tone={device.state === "crashed" ? "danger" : undefined} role="alert">
       <b>{device.state === "frozen" ? "Not responding" : "The simulator stopped"}</b>
-      <p>{device.state === "frozen" ? "The simulator has not answered." : "The device process exited."}</p>
+      <p>{device.state === "frozen" ? frozenSentence(device.unresponsive_secs) : "The device process exited."}</p>
+      {device.state === "crashed" && crashedNumbers(device) ? <p className="dev-note">{crashedNumbers(device)}</p> : null}
       <Button small tone={device.state === "crashed" ? "danger" : "secondary"} disabled={busy} onClick={() => void restart()}>{restartLabel(device.state)}</Button>
     </div>
   ) : null;
@@ -298,11 +299,13 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       <div className="dev-bar">
         <b title={plain(device.name, 60)}>{plain(device.name, 60)}</b>
         <span className="dev-meta">{stateLabel(device.state)}</span>
-        {orientation ? <span className="dev-orientation" aria-label="Orientation">{orientation}</span> : null}
+        {orientation && device.state !== "booting" ? <span className="dev-orientation" aria-label="Orientation">{orientation}</span> : null}
         {fold ? <span className="dev-posture" aria-label="Posture">{readout(device)}</span> : null}
       </div>
       <div className="dev-stage" data-state={device.state}>
-        {shot?.id === device.id ? <img className="dev-shot" src={shot.src} alt={`Screenshot of ${plain(device.name, 40)}`} /> : device.state === "frozen" || device.state === "crashed" ? null : stopped ? (
+        {shot?.id === device.id ? <img className="dev-shot" src={shot.src} alt={`Screenshot of ${plain(device.name, 40)}`} /> : device.state === "booting" ? (
+          <div className="dev-starting" role="status"><Loader2 size={16} className="spin" aria-hidden /> Starting…</div>
+        ) : device.state === "frozen" || device.state === "crashed" ? null : stopped ? (
           <div className="dev-fail" role="status">
             <span>The live screen stopped. Try again.</span>
             <Button small tone="quiet" disabled={busy} onClick={retryLive}>Try again</Button>
@@ -378,7 +381,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         </form>
       ) : null}
       {typingFailure ? <p className="field-error" role="alert">{typingFailure}</p> : null}
-      {device.state === "shutdown" ? <p className="dev-note">Start this device in its own tools to use the controls.</p> : device.state === "frozen" || device.state === "crashed" ? null : detail.status === "loading" ? <p className="dev-note" role="status">Reading what this device can do…</p> : detail.status === "error" ? detailGone ? null : <p className="field-error" role="alert">Could not read what this device can do.</p> : controls && offered ? (
+      {device.state === "shutdown" ? <p className="dev-note">Start this device in its own tools to use the controls.</p> : device.state === "booting" || device.state === "frozen" || device.state === "crashed" ? null : detail.status === "loading" ? <p className="dev-note" role="status">Reading what this device can do…</p> : detail.status === "error" ? detailGone ? null : <p className="field-error" role="alert">Could not read what this device can do.</p> : controls && offered ? (
         <div className="dev-rail" data-agent={agentDriving ? "driving" : undefined} role="toolbar" aria-label="Device controls">
           {controls.buttons ? <>{tool("Back", <ChevronLeft size={16} aria-hidden />, () => press("back"))}{tool("Home", <House size={16} aria-hidden />, () => press("home"))}{tool("Recents", <Square size={16} aria-hidden />, () => press("recents"))}</> : null}
           {controls.rotate ? tool("Rotate", <RotateCw size={16} aria-hidden />, rotate) : null}

@@ -760,6 +760,9 @@ mod tests {
             foldable: false,
             fold: None,
             orientation: None,
+            unresponsive_secs: None,
+            exit_code: None,
+            ended_secs_ago: None,
         }
     }
 

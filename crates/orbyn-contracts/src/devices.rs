@@ -20,11 +20,17 @@ pub enum DevicePlatform {
 }
 
 wire_enum! {
-/// The state the platform tool reports. A transition is not a state of its own
-/// (T3 has `booted: boolean`).
+/// The state of a device. `Booted` and `Shutdown` come straight from the platform tool. `Booting` is a device the tool
+/// lists as starting up (iOS `Booting`) or an Android emulator that answers but has not finished starting. `Frozen` is an
+/// Android emulator `adb` lists that has not answered a read for some seconds (`unresponsive_secs` says how many). `Crashed`
+/// is a device that ended with a failure (`exit_code` and `ended_secs_ago` when known); the service does not start devices
+/// yet, so nothing sends it today. T3 has `booted: boolean`.
 pub enum DeviceState {
     Booted,
     Shutdown,
+    Booting,
+    Frozen,
+    Crashed,
 }
 }
 
@@ -82,6 +88,18 @@ pub struct Device {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub orientation: Option<DeviceOrientation>,
+    /// `Frozen` only: whole seconds the device has not answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unresponsive_secs: Option<u32>,
+    /// `Crashed` only, when the tool reported it: the process's exit code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub exit_code: Option<i32>,
+    /// `Crashed` only, when known: whole seconds since it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended_secs_ago: Option<u32>,
 }
 }
 
@@ -771,6 +789,9 @@ mod tests {
                 foldable: false,
                 fold: None,
                 orientation: Some(DeviceOrientation::Portrait),
+                unresponsive_secs: None,
+                exit_code: None,
+                ended_secs_ago: None,
             },
             actions: vec![DeviceActionType::Screenshot, DeviceActionType::Rotate],
         };
@@ -937,6 +958,9 @@ mod tests {
             foldable: false,
             fold: None,
             orientation: None,
+            unresponsive_secs: None,
+            exit_code: None,
+            ended_secs_ago: None,
         };
         let value = serde_json::to_value(&device).unwrap();
         assert!(value.get("orientation").is_none());
