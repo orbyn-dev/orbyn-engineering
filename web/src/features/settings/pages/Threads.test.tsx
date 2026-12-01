@@ -28,6 +28,7 @@ const titleModel = async () => {
 
 describe("Settings › Threads › Title model", () => {
   it("draws the Title model select above the Text generators heading, starting on Automatic", async () => {
+    seedPreference(mock, "text_generation_model", "");
     render(page());
     const select = await titleModel();
     expect(select).toHaveValue("");
