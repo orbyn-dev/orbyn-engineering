@@ -538,11 +538,23 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
             "{id}"
         );
 
-        // The fake agent answers only `acp`; a launch by `--acp` or `--profile acp` is not something it can run.
-        if expected_args != json!(["acp"]) {
-            continue;
-        }
+        // The fake agent answers `acp`, `--acp` (Cline) and `--profile acp` (DeepSeek), so every
+        // listed engine runs. fx stops at its notice below; DeepSeek never asks either, so its notice is accepted first.
         let thread = service.thread(&project, id).await;
+        if id == "deepseek" {
+            let (code, ack) = service
+                .send(
+                    &format!("/api/projects/{project}/engines/deepseek/notice/acknowledge"),
+                    json!(null),
+                )
+                .await;
+            assert_eq!(code, 200, "{ack}");
+            // A thread saved Supervised is refused on a never-asks engine: it runs with No approvals.
+            let (code, saved) = service
+                .patch(&thread, json!({ "permission_mode": "no_approvals" }))
+                .await;
+            assert_eq!(code, 200, "{saved}");
+        }
         if id == "fx" {
             // fx has a notice to accept first, so its first run is refused until the project accepts it.
             let (code, body) = service
