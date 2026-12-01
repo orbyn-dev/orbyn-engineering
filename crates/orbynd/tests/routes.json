@@ -385,6 +385,7 @@
     ["POST","/api/diagnostics/processes/{pid}/resume","local"],
     ["POST","/api/diagnostics/processes/{pid}/stop","local"],
     ["POST","/api/diagnostics/repair","local"],
+    ["POST","/api/diagnostics/telemetry/retry","local"],
     ["POST","/api/engine-host/{family}/restart","person"],
     ["POST","/api/engine-host/{family}/stop","person"],
     ["POST","/api/engines/custom","person"],
