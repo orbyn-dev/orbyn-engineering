@@ -80,6 +80,11 @@ export interface ForgejoStandIn {
   reactions(target: "issue" | "comment", id: number): { login: string; content: string }[];
   /** While on, `GET /issues` (the list and its totals) answers `500`, as a Forgejo that is down for searches does. */
   failSearch(on: boolean): void;
+  /**
+   * While set, every `POST`, `PUT`, `PATCH` and `DELETE` answers `status` with a Forgejo-style JSON message (and a `Retry-After` header when
+   * `retryAfter` is given) and changes nothing; the request is still recorded. `GET` stays normal. `null` switches it off.
+   */
+  failWrites(status: 500 | 429 | null, options?: { retryAfter?: string }): void;
   stop(): Promise<void>;
 }
 
@@ -143,6 +148,7 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
   let nextCommentId = 1000;
   const requests: RecordedForgejoRequest[] = [];
   let searchFails = false;
+  let writeFailure: { status: 500 | 429; retryAfter?: string } | null = null;
   let origin = "";
   const prefix = `/api/v1/repos/${scope}`;
 
@@ -175,6 +181,10 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
       send(response, status, payload, headers);
     };
     if (!authorized) return answer(401, { message: "token rejected" });
+    if (writeFailure && method !== "GET") {
+      const message = writeFailure.status === 429 ? "stand-in Forgejo upstream rate limit detail" : "stand-in Forgejo upstream failure detail";
+      return answer(writeFailure.status, { message, url: `${origin}/api/swagger` }, writeFailure.retryAfter === undefined ? undefined : { "retry-after": writeFailure.retryAfter });
+    }
 
     if (method === "GET" && path === "/api/v1/user") return answer(200, { login: "grace" });
     if (path.startsWith(`${prefix}/`)) {
@@ -294,6 +304,9 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
     reactions: (target, id) => structuredClone(reactionRows.get(`${target}:${id}`) ?? []),
     failSearch: (on) => {
       searchFails = on;
+    },
+    failWrites: (status, options) => {
+      writeFailure = status === null ? null : { status, ...(options?.retryAfter === undefined ? {} : { retryAfter: options.retryAfter }) };
     },
     stop: () =>
       new Promise<void>((done) => {
