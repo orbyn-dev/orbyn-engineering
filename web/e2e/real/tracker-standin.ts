@@ -256,6 +256,8 @@ export async function startLinearStandIn(options: LinearStandInOptions = {}): Pr
       const query = stringValue(parsed.query) ?? "";
       const operation = graphqlOperation(query);
       recordRequest(requests, request, url, authorized, operation);
+      const recorded = requests.at(-1);
+      if (recorded) recorded.variables = record(parsed.variables);
       if (!authorized) {
         linearAuthFailure(response);
         return;
