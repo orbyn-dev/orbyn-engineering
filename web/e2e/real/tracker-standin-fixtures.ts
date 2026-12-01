@@ -100,6 +100,8 @@ export interface LinearIssueFixture {
   url?: string;
   comments: StandInComment[];
   reactions?: StandInReaction[];
+  /** The stored issue carries more than 100 labels, so Linear says another page exists (the edit path refuses it). */
+  moreLabels?: boolean;
 }
 
 export interface LinearStandInState {
@@ -540,10 +542,13 @@ function wiqlLiterals(query: string, field: string): string[] {
 export function azureFilteredIssues(state: AzureStandInState, wiql: string): AzureIssueFixture[] {
   const stateClauses = [...wiql.matchAll(/\[System\.State\]\s*(<>|=)\s*'((?:[^']|'')*)'/g)].map((match) => ({
     operator: match[1],
-    name: (match[2] ?? "").replaceAll("''", "").trim().toLowerCase(),
+    name: (match[2] ?? "").replaceAll("''", "'").trim().toLowerCase(),
   }));
   const excluded = stateClauses.filter((clause) => clause.operator === "<>").map((clause) => clause.name);
   const included = stateClauses.filter((clause) => clause.operator === "=").map((clause) => clause.name);
+  const excludedTypes = [...wiql.matchAll(/\[System\.WorkItemType\]\s*<>\s*'((?:[^']|'')*)'/g)].map((match) =>
+    (match[1] ?? "").replaceAll("''", "'").trim().toLowerCase(),
+  );
   const text = wiqlLiterals(wiql, "System.Title")[0]?.toLowerCase();
   const labels = wiqlLiterals(wiql, "System.Tags").map((label) => label.toLowerCase());
   const me = wiql.includes("[System.AssignedTo] = @Me");
@@ -552,6 +557,7 @@ export function azureFilteredIssues(state: AzureStandInState, wiql: string): Azu
   return state.issues
     .filter((issue) => {
       const name = issue.state.trim().toLowerCase();
+      if (excludedTypes.includes(issue.workItemType.trim().toLowerCase())) return false;
       if (excluded.includes(name)) return false;
       if (included.length > 0 && !included.includes(name)) return false;
       if (text && !issue.title.toLowerCase().includes(text)) return false;
@@ -634,7 +640,8 @@ export async function linearAnswer(
   switch (operation) {
     case "OrbynIssues": {
       const size = Math.max(1, Math.min(100, Number(variables.first) || 50));
-      return { issues: pageOf(linearFilteredIssues(state, variables, query), variables.after, size) };
+      const rows = linearFilteredIssues(state, variables, query).map((issue) => linearRow(state, issue));
+      return { issues: pageOf(rows, variables.after, size) };
     }
     case "OrbynIssue": {
       const issue = linearIssue(state, stringValue(variables.id));
@@ -691,7 +698,7 @@ export async function linearAnswer(
     }
     case "OrbynIssueStored": {
       const issue = linearIssue(state, stringValue(variables.id));
-      return { issue: issue ? { description: issue.body, labels: { pageInfo: { hasNextPage: false } } } : null };
+      return { issue: issue ? { description: issue.body, labels: { pageInfo: { hasNextPage: issue.moreLabels === true } } } : null };
     }
     case "OrbynTeamStates":
       return { teams: { nodes: [{ states: { nodes: state.states } }] } };

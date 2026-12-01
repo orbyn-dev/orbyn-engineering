@@ -482,7 +482,8 @@ export async function selfCheckTrackerStandIn(): Promise<string> {
       "query OrbynIssues($team:String!,$first:Int!){issues(filter:{team:{key:{eq:$team}}},first:$first){nodes{identifier title} pageInfo{hasNextPage endCursor}}}",
       { team: "ENG", first: 50 },
     );
-    assert.match(list.text, /ENG-1/);
+    assert.match(list.text, /"identifier":"ENG-1"/);
+    assert.match(list.text, /"state":\{"name":"In Progress"/);
     assert.match(list.text, /ENG-3/);
     const detail = await linearPost(
       "query OrbynIssue($id:String!){issue(id:$id){identifier description comments(first:50){nodes{id body}}}}",
