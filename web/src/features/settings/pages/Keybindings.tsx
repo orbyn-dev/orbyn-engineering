@@ -36,6 +36,19 @@ const COLUMNS = "minmax(150px, 1fr) minmax(120px, 230px) 150px 72px";
 const normalisedKey = (key: string) => key.split("+").map((part) => part.trim().toLowerCase()).join("+");
 const sameKey = (a: string, b: string) => normalisedKey(a) === normalisedKey(b);
 
+/** The same row: one command in one context. */
+const sameRow = (a: { command: string; when: string | null }, b: { command: string; when: string | null }) =>
+  a.command === b.command && (a.when ?? "") === (b.when ?? "");
+
+/** The listed rules, with each row the page unbound put back where it was while the service does not list it. */
+function rowsOf(rules: KeybindingViewRule[], unbound: { rule: KeybindingViewRule; at: number }[]): KeybindingViewRule[] {
+  const rows = [...rules];
+  for (const one of [...unbound].sort((a, b) => a.at - b.at)) {
+    if (!rules.some((rule) => sameRow(rule, one.rule))) rows.splice(Math.min(one.at, rows.length), 0, one.rule);
+  }
+  return rows;
+}
+
 export function KeybindingsSection() {
   const view = useAsync("keybindings", load, { keep: true });
   const [filter, setFilter] = useState("");
@@ -43,7 +56,10 @@ export function KeybindingsSection() {
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; rule: KeybindingViewRule } | null>(null);
   const pushToast = useUi((state) => state.pushToast);
-  const menuReset = menu?.rule.custom === true ? menu.rule.default_keys?.[0] || undefined : undefined;
+  // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
+  const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
+  const menuIsUnbound = menu ? unbound.some((one) => sameRow(one.rule, menu.rule)) : false;
+  const menuReset = menuIsUnbound ? menu?.rule.key : menu?.rule.custom === true ? menu.rule.default_keys?.[0] || undefined : undefined;
 
   const resetToDefault = (rule: KeybindingViewRule) => {
     const previous = rule.key;
@@ -63,6 +79,33 @@ export function KeybindingsSection() {
             );
           },
         });
+      },
+      (failure: unknown) => setError(toFailure(failure).message),
+    );
+  };
+
+  /** Unbinds a built-in key. The service stops listing a removed default, so the Undo on the toast is the way back; no confirm. */
+  const removeShortcut = (rule: KeybindingViewRule) => {
+    const label = commandLabel(rule.command);
+    const at = view.data?.rules.findIndex((one) => sameRow(one, rule)) ?? -1;
+    saveKeybinding({ key: rule.key, command: rule.command, when: rule.when, remove: true }).then(
+      (next) => {
+        view.setData(next);
+        runHandlers("keybindings.reload");
+        setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
+        pushToast(`Removed the shortcut for ${label}`, undefined, { label: "Undo", run: () => putBack(rule) });
+      },
+      (failure: unknown) => setError(toFailure(failure).message),
+    );
+  };
+
+  /** Saves a built-in key back; the service's own reset keeps a removed default removed, so this is the way back. */
+  const putBack = (rule: KeybindingViewRule) => {
+    saveKeybinding({ key: rule.key, command: rule.command, when: rule.when, remove: false }).then(
+      (back) => {
+        view.setData(back);
+        runHandlers("keybindings.reload");
+        setUnbound((now) => now.filter((one) => !sameRow(one.rule, rule)));
       },
       (failure: unknown) => setError(toFailure(failure).message),
     );
@@ -130,17 +173,19 @@ export function KeybindingsSection() {
               <div className="set-tr h" role="row" style={{ gridTemplateColumns: COLUMNS }}>
                 <span role="columnheader">Action</span><span role="columnheader">When</span><span role="columnheader">Shortcut</span><span role="columnheader" />
               </div>
-              {view.data.rules
+              {rowsOf(view.data.rules, unbound)
                 .filter((rule) => !rule.remove && `${commandLabel(rule.command)} ${rule.command} ${whenPhrase(rule.when)} ${rule.key}`.toLowerCase().includes(filter.toLowerCase()))
                 .map((rule) => {
+                  const off = unbound.some((one) => sameRow(one.rule, rule)) && !view.data.rules.some((one) => sameRow(one, rule));
                   const id = `${rule.command}:${rule.key}:${rule.when ?? ""}`;
-                  const clash = view.data.conflicts.find((conflict) => sameKey(conflict.key, rule.key) && ((conflict.when ?? "") === (rule.when ?? "") || !rule.when?.trim()) && conflict.commands.includes(rule.command));
+                  const clash = off ? undefined : view.data.conflicts.find((conflict) => sameKey(conflict.key, rule.key) && ((conflict.when ?? "") === (rule.when ?? "") || !rule.when?.trim()) && conflict.commands.includes(rule.command));
                   return (
                     <div key={id} role="row" className="set-tr" style={{ gridTemplateColumns: COLUMNS }}>
                       <span role="cell" title={rule.command}>{commandLabel(rule.command)}</span>
                       <span role="cell" className="t3" title={rule.when ?? undefined}>{whenPhrase(rule.when)}</span>
                       <span role="cell">
                         {editing === id ? <button type="button" className="btn btn-small" onKeyDown={(event) => capture(event, rule.command, rule.when)} ref={(element) => element?.focus()}>Press keys…</button>
+                          : off ? <span className="kb-shortcut"><span className="t3">Not set</span><small className="t3">Default: {formatShortcut(rule.key)}</small></span>
                           : <span className="kb-shortcut">
                               <span className="keycaps" aria-label={formatShortcut(rule.key)}>{keyCaps(rule.key).map((cap, at) => <span key={at} className={clash ? "kc warn" : "kc"} aria-hidden>{cap}</span>)}</span>
                               {rule.custom === true ? <span className="set-pill">Custom</span> : null}
@@ -173,13 +218,18 @@ export function KeybindingsSection() {
               items={[{
                 label: "Copy id",
                 onSelect: () => void navigator.clipboard?.writeText(menu.rule.command).then(() => pushToast(`Copied ${menu.rule.command}`)),
-              }, {
+              }, ...(menu.rule.custom === true || menuIsUnbound ? [] : [{
+                label: "Remove shortcut",
+                onSelect: () => removeShortcut(menu.rule),
+              }]), {
                 label: "Reset to default",
                 disabled: menuReset === undefined,
                 title: menuReset === undefined ? "Already the default" : undefined,
                 shortcut: menuReset === undefined ? undefined : formatShortcut(menuReset),
                 onSelect: () => {
-                  if (menuReset !== undefined) resetToDefault(menu.rule);
+                  if (menuReset === undefined) return;
+                  if (menuIsUnbound) putBack(menu.rule);
+                  else resetToDefault(menu.rule);
                 },
               }]}
             />
