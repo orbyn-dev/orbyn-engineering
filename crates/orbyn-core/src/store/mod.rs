@@ -33,6 +33,7 @@ mod crew_cancel;
 mod crew_capacity;
 #[cfg(test)]
 mod crew_capacity_tests;
+mod crew_digest_claims;
 mod crew_escape_checks;
 #[cfg(test)]
 mod crew_escape_checks_tests;

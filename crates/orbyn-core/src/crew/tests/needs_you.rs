@@ -40,7 +40,7 @@ async fn started_hanging(w: &World, outcome: &str) -> String {
 }
 
 /// A task that ran and then waited on a person, so it is not "could not start".
-async fn needs_person_task(w: &World, why: &str) -> String {
+pub(super) async fn needs_person_task(w: &World, why: &str) -> String {
     let id = started_hanging(w, "Undecided.").await;
     w.core
         .store
@@ -601,7 +601,7 @@ async fn with_the_flag_off_the_inbox_and_its_dismissal_are_not_found() {
     ));
 }
 
-fn refer(kind: NeedsYouKind, id: &str) -> NeedsYouRef {
+pub(super) fn refer(kind: NeedsYouKind, id: &str) -> NeedsYouRef {
     NeedsYouRef {
         kind,
         id: id.to_owned(),

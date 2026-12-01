@@ -1209,9 +1209,13 @@ impl Core {
                     at: e.at,
                 })
                 .collect(),
+            waited: 0,
+            still_open: 0,
             quiet: false,
         };
-        digest.quiet = digest.merged_count == 0
+        (digest.waited, digest.still_open) = self.digest_waited(since)?;
+        digest.quiet = digest.waited == 0
+            && digest.merged_count == 0
             && digest.reverted_count == 0
             && digest.waiting_review == 0
             && digest.needs_person == 0
