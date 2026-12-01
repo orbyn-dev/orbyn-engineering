@@ -44,7 +44,7 @@
 
 /* boxes and banners */
 .ap-box { border-radius: 10px; background: var(--color-chip); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ap-box h4 { margin: 0; font-size: 12px; font-weight: 500; color: var(--color-text); }
+.ap-box h3, .ap-box h4 { margin: 0; font-size: 12px; font-weight: 500; color: var(--color-text); }
 .ap-box p { margin: 0; line-height: 1.45; color: var(--color-muted); }
 .ap-box-am { background: var(--color-warnSoft); box-shadow: inset 0 0 0 1px var(--color-warnBorder); }
 .ap-box-plain { background: transparent; box-shadow: inset 0 0 0 1px var(--color-borderStrong); }
