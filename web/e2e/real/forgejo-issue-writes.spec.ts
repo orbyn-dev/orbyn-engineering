@@ -121,11 +121,12 @@ test("comment sends one POST and answers its author and body, and the issue read
 
 test("a blank comment is refused and nothing is sent", async () => {
   const from = forgejo.requests.length;
+  const before = forgejo.comments(1).length;
   const message = await failure("POST", "/api/issues/item/comment", { ...base, key: "1", body: "  \n " });
   expect(message).toContain("400");
   expect(message).toContain("The comment is empty.");
   expect(since(from)).toHaveLength(0);
-  expect(forgejo.comments(1)).toHaveLength(2);
+  expect(forgejo.comments(1)).toHaveLength(before);
 });
 
 test("a reaction on the issue: add writes once, a second add writes nothing, remove sends one DELETE, a second remove writes nothing", async () => {
