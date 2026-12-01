@@ -16,6 +16,7 @@ import type { AgentAccessState } from "../../generated/AgentAccessState";
 import type { AgentDeviceAnswer } from "../../generated/AgentDeviceAnswer";
 import type { AgentDeviceDecision } from "../../generated/AgentDeviceDecision";
 import type { AgentDeviceGrant } from "../../generated/AgentDeviceGrant";
+import type { AgentGrantPause } from "../../generated/AgentGrantPause";
 import type { AgentDeviceRequest } from "../../generated/AgentDeviceRequest";
 
 export type { AgentAccessState, AgentDeviceDecision, AgentDeviceGrant, AgentDeviceRequest };
@@ -41,6 +42,8 @@ export interface AgentApi {
   answer(id: string, decision: AgentDeviceDecision, reply?: string): Promise<AgentAccessState>;
   /** `DELETE /api/devices/agent-access/grant`: drops matching grants; the device itself keeps running. Person-class. */
   revoke(filter?: AgentGrantFilter): Promise<AgentAccessState>;
+  /** `PUT /api/devices/agent-access/grant/paused`: take the device over from the agent (`true`) or hand it back. The grant stays. Person-class. */
+  setPaused(thread: string, device: string, paused: boolean): Promise<AgentAccessState>;
 }
 
 const http: AgentApi = {
@@ -62,6 +65,8 @@ const http: AgentApi = {
     const suffix = encoded ? `?${encoded}` : "";
     return request<AgentAccessState>("DELETE", `/api/devices/agent-access/grant${suffix}`);
   },
+  setPaused: (thread, device, paused) =>
+    request<AgentAccessState>("PUT", "/api/devices/agent-access/grant/paused", { thread, device, paused } satisfies AgentGrantPause),
 };
 
 let current: AgentApi = http;

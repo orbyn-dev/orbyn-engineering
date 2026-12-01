@@ -169,9 +169,12 @@ export interface DeviceLiveFrame {
   cursor?: DevicePoint;
 }
 
-/** Who holds the device: the person (off), the agent, or the agent paused by the person. */
+/**
+ * Who holds the device: the person (off), the agent acting now (driving), the agent paused by the person, or an agent
+ * that holds a grant and may use it (granted: the service does not say it is acting, so nothing claims it is).
+ */
 export interface DeviceAgentState {
-  status: "off" | "driving" | "paused";
+  status: "off" | "driving" | "paused" | "granted";
   /** The agent's own name, untrusted text: it is drawn capped and escaped, never as markup. */
   name: string | null;
 }
