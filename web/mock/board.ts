@@ -151,7 +151,7 @@ const facet = (rows: Row[], pick: (row: Row) => string | null | undefined): Flow
 
 const invalid = (message: string): MockResponse => ({ status: 422, body: { code: "invalid", message } });
 
-const WRITE = /^\/api\/crew\/tasks\/([^/]+)\/(cancel|rerun-checks|retry-elsewhere)$/;
+const WRITE = /^\/api\/crew\/tasks\/([^/]+)\/(cancel|rerun-checks|retry-elsewhere|reassign)$/;
 const KNOWN = /^(b-|task-)/;
 const fail = (status: number, code: string, message: string): MockResponse => ({ status, body: { code, message } });
 
@@ -172,6 +172,10 @@ function writeMock(scenario: string, path: string): MockResponse | null {
     if (scenario === "crew-write-engine") return fail(502, "engine_unavailable", "The task was not cancelled. Try again.");
     if (scenario === "crew-write-engine-cancelled") return fail(502, "engine_unavailable", "The task is cancelled, but its worker could not be stopped. Try again.");
     return { status: 200, body: { task: id, state: "cancelled", already: scenario === "crew-write-already" } };
+  }
+  if (found[2] === "reassign") {
+    if (scenario === "crew-could-not-start-no-engine") return fail(409, "task_busy", "That engine is not allowed to run crew workers.");
+    return { status: 200, body: { task: id, lead_told: true } };
   }
   if (found[2] === "retry-elsewhere") {
     if (scenario === "crew-could-not-start-no-engine") return fail(409, "task_busy", "No other engine is set up to run crew workers. Turn one on in Settings, or dismiss this task.");

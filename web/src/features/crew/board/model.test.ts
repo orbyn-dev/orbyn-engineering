@@ -78,9 +78,9 @@ describe("the board's words", () => {
   });
 
   it("draws Cancel and Re-run checks only for a task they could apply to, enabled by the write state, and the rest inert", () => {
-    const base = { state: "running", can_cancel: false, can_rerun: false };
-    const on = { can: () => ({ enabled: true, why: null }), ask: vi.fn() };
-    const off = { can: () => ({ enabled: false, why: "Waiting for the answer" }), ask: vi.fn() };
+    const base = { state: "running", can_cancel: false, can_rerun: false, could_not_start: false, engine: "codex" };
+    const on = { can: () => ({ enabled: true, why: null }), ask: vi.fn(), reassign: vi.fn() };
+    const off = { can: () => ({ enabled: false, why: "Waiting for the answer" }), ask: vi.fn(), reassign: vi.fn() };
     expect(cardItems(base, on).map((item) => item.label)).toEqual(["Reassign engine", "Message into a lane", "Add reviewer lane", "Propose a check"]);
     expect(cardItems({ ...base, can_cancel: true }, on).map((item) => item.label)[0]).toBe("Cancel");
     expect(cardItems({ ...base, can_rerun: true }, on).map((item) => item.label)).toContain("Re-run checks");
@@ -93,8 +93,14 @@ describe("the board's words", () => {
     expect(on.ask).toHaveBeenCalledWith("cancel");
     expect(cardItems({ ...base, can_cancel: true }, off)[0]).toMatchObject({ label: "Cancel", disabled: true });
     // Every item that is target design stays inert whatever the state.
-    const inert = cardItems({ state: "needs_person", can_cancel: true, can_rerun: true }, on).filter((item) => !["Cancel", "Re-run checks"].includes(item.label));
+    const inert = cardItems({ ...base, state: "needs_person", can_cancel: true, can_rerun: true }, on).filter((item) => !["Cancel", "Re-run checks"].includes(item.label));
     expect(inert.map((item) => item.label)).toEqual(["Reassign engine", "Message into a lane", "Add reviewer lane", "Answer a worker’s question", "Propose a check"]);
+    // Reassign is real only for a task that could not start: one item per other engine, each asking first.
+    const [start] = cardItems({ ...base, could_not_start: true }, on, ["codex", "claude"]);
+    expect(start).toMatchObject({ label: "Start on claude" });
+    start!.onSelect!();
+    expect(on.reassign).toHaveBeenCalledWith("claude");
+    expect(cardItems({ ...base, could_not_start: true }, on, ["codex"])[0]).toMatchObject({ label: "Reassign engine", disabled: true });
     for (const item of inert) {
       expect(item.disabled).toBe(true);
       expect(item.onSelect).toBeUndefined();

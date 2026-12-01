@@ -91,6 +91,7 @@ mod preview;
 mod proposals;
 mod protect;
 mod provider_facts;
+mod reassign;
 mod resume;
 mod resume_held;
 mod reviewer_only;
