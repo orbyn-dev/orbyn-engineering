@@ -1,7 +1,7 @@
 //! Issue trackers beside the code (docs/issues.md): the list a tracker reports, the connections that read it,
 //! a thread's links to issues, a thread started from one, and the person's own issue writes (create, comment and
-//! react) through the tracker's own credential, with the edits and state moves built for GitHub, GitLab, Forgejo and
-//! Azure DevOps. Everything a tracker returns is untrusted text and is never fed to an engine except in the framed
+//! react) through the tracker's own credential, with the edits and state moves built for GitHub, GitLab, Forgejo,
+//! Azure DevOps and Linear. Everything a tracker returns is untrusted text and is never fed to an engine except in the framed
 //! first message; issue text going in travels as a field value, never as an argument.
 
 mod azure;

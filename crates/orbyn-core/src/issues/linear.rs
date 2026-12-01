@@ -1,7 +1,7 @@
 //! Linear issues through its GraphQL API (docs/issues.md, "Linear as built"). One endpoint,
 //! `https://api.linear.app/graphql`, with fixed query strings and GraphQL variables; nothing the person types is ever
-//! spliced into the query. Reads are queries; the create, comment and react writes are fixed mutation strings with
-//! values only in variables. The token comes from the keychain, goes only in the
+//! spliced into the query. Reads are queries; every write is a fixed mutation string with values only in variables.
+//! The token comes from the keychain, goes only in the
 //! `Authorization` header of a request to that one host, and is never logged or put in an error. Everything the
 //! tracker returns is untrusted text: it is cut to the limits below and is never parsed for instructions.
 //!
@@ -9,15 +9,21 @@
 //! `extensions.code`, the rate-limit headers and `teams(first: 20)` come from Linear's public GraphQL schema and
 //! developer documentation as understood; a workspace, version or proxy may differ.
 
+#[cfg(test)]
+pub(crate) use self::edit::{
+    ISSUE_STORED_QUERY, ISSUE_UPDATE_MUTATION, TEAM_LABELS_QUERY, TEAM_MEMBERS_QUERY,
+    TEAM_STATES_QUERY,
+};
+pub(crate) use self::edit::{state_of, states_from};
 use super::frame::cut;
 use super::host::validate_host;
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
-use super::{IssueSource, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue, ScopeList};
+use super::{IssueEdit, IssueSource, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueComment, IssueDetail, IssueReaction, IssueReactionCount, IssueState,
-    IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
+    IssueActor, IssueCandidates, IssueCloseReason, IssueComment, IssueDetail, IssueReaction,
+    IssueReactionCount, IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, StatusCode, Url, redirect};
@@ -58,7 +64,8 @@ const LIST_FIELDS: &str = "identifier title url createdAt updatedAt completedAt 
 /// The fields a detail asks for, including the body. Comments are added by the detail query.
 const DETAIL_FIELDS: &str = "identifier title description url createdAt updatedAt completedAt canceledAt \
      state { name type } creator { name displayName } assignee { name displayName } \
-     labels(first: 100) { nodes { name } }";
+     labels(first: 100) { nodes { name } } \
+     team { states(first: 250) { nodes { id name type } } }";
 /// The one read a connection with no stored scope makes (docs/issues.md, "Linear as built").
 const TEAMS_QUERY: &str = "query OrbynTeams { teams(first: 20) { nodes { key } } }";
 /// The writes' GraphQL documents: fixed strings, so the person's text is only ever a variable value.
@@ -70,7 +77,7 @@ const TEAM_TEMPLATES_QUERY: &str = "query OrbynTeamTemplates($key:String!){teams
 const ISSUE_REF_QUERY: &str =
     "query OrbynIssueRef($id:String!){issue(id:$id){id identifier team{key}}}";
 const COMMENT_REF_QUERY: &str = "query OrbynCommentRef($id:String!){comment(id:$id){id issue{id}}}";
-const ISSUE_CREATE_MUTATION: &str = "mutation OrbynIssueCreate($input:IssueCreateInput!){issueCreate(input:$input){success issue{identifier title description url createdAt updatedAt completedAt canceledAt state{name type} creator{name displayName} assignee{name displayName} labels(first:100){nodes{name}}}}}";
+const ISSUE_CREATE_MUTATION: &str = "mutation OrbynIssueCreate($input:IssueCreateInput!){issueCreate(input:$input){success issue{identifier title description url createdAt updatedAt completedAt canceledAt state{name type} creator{name displayName} assignee{name displayName} labels(first:100){nodes{name}} team{states(first:250){nodes{id name type}}}}}}";
 const COMMENT_CREATE_MUTATION: &str = "mutation OrbynCommentCreate($input:CommentCreateInput!){commentCreate(input:$input){success comment{id body createdAt user{name displayName}}}}";
 const VIEWER_QUERY: &str = "query OrbynViewer{viewer{id}}";
 const ISSUE_REACTIONS_QUERY: &str =
@@ -552,10 +559,9 @@ fn summary(scope: &str, value: &Value, comment_count: u32) -> Option<IssueSummar
     if !identifier_ok(identifier) {
         return None;
     }
-    let state = value.get("state")?;
-    let state_type = state.get("type")?.as_str()?;
-    let state_name = state.get("name")?.as_str()?;
-    let closed = matches!(state_type, "completed" | "canceled" | "duplicate");
+    let state = state_of(value.get("state")?)?;
+    let state_type = value.pointer("/state/type")?.as_str()?;
+    let closed = state.category == IssueStateCategory::Closed;
     let closed_at = if closed {
         let key = if state_type == "completed" {
             "completedAt"
@@ -592,15 +598,7 @@ fn summary(scope: &str, value: &Value, comment_count: u32) -> Option<IssueSummar
         title: clip(&text(value, "title"), MAX_TITLE),
         url: web_url(identifier, value),
         author: value.get("creator").and_then(actor),
-        state: IssueState {
-            category: if closed {
-                IssueStateCategory::Closed
-            } else {
-                IssueStateCategory::Open
-            },
-            name: clip(state_name, MAX_LABEL),
-            close_reason: None,
-        },
+        state,
         created_at: text(value, "createdAt"),
         updated_at: text(value, "updatedAt"),
         closed_at,
@@ -650,7 +648,7 @@ impl Linear {
         }
     }
 
-    /// One GraphQL read. Only a `query` is ever sent (docs/issues.md, "Linear as built").
+    /// One GraphQL call: a fixed document and its variable values, so no text is ever spliced into the query.
     async fn fetch(&self, body: &Value) -> Result<Fetched> {
         let mut token = HeaderValue::from_str(self.token.as_str()).map_err(|_| {
             CoreError::TrackerNotConnected(
@@ -872,6 +870,10 @@ impl IssueSource for Linear {
         true
     }
 
+    fn can_edit(&self) -> bool {
+        true
+    }
+
     /// The team's own issue templates: Linear's templates live on the team, and a form-shaped one renders only on
     /// Linear's site (this shape carries no form), so only body-shaped issue templates are answered.
     async fn templates(&self, scope: &str) -> Result<Vec<IssueTemplate>> {
@@ -984,6 +986,7 @@ impl IssueSource for Linear {
             .filter(|issue| !issue.is_null())
             .ok_or_else(unreadable)?;
         let summary = summary(scope, issue, 0).ok_or_else(unreadable)?;
+        let states = states_from(issue).ok();
         // A new issue has no comments: its own reply is the whole answer, so a successful create is never reported
         // as a failure by a second read.
         Ok(IssueDetail {
@@ -994,7 +997,7 @@ impl IssueSource for Linear {
             linked_threads: Vec::new(),
             activity: Vec::new(),
             reactions: None,
-            states: None,
+            states,
         })
     }
 
@@ -1152,6 +1155,7 @@ impl IssueSource for Linear {
         {
             return Err(CoreError::NotFound("issue".into()));
         }
+        let states = states_from(node).ok();
         Ok(IssueDetail {
             summary,
             body: cut(&text(node, "description"), MAX_BODY_BYTES).to_owned(),
@@ -1160,8 +1164,30 @@ impl IssueSource for Linear {
             linked_threads: Vec::new(),
             activity: Vec::new(),
             reactions: None,
-            states: None,
+            states,
         })
+    }
+
+    /// Writes the present fields in one `issueUpdate` and answers the issue as a detail read has it, so the reply
+    /// carries the comments and the states a read does (docs/issues.md, "Issue writes and list controls").
+    async fn update(&self, scope: &str, key: &str, edit: &IssueEdit<'_>) -> Result<IssueDetail> {
+        Linear::update(self, scope, key, edit).await
+    }
+
+    /// Moves the issue to one of its team's workflow states and answers it as it is now stored.
+    async fn set_state(
+        &self,
+        scope: &str,
+        key: &str,
+        state: &str,
+        close_reason: Option<IssueCloseReason>,
+    ) -> Result<IssueDetail> {
+        Linear::set_state(self, scope, key, state, close_reason).await
+    }
+
+    /// The team's labels and its members, at most 200 of each (docs/issues.md, "Issue writes and list controls").
+    async fn candidates(&self, scope: &str) -> Result<IssueCandidates> {
+        Linear::candidates(self, scope).await
     }
 
     /// The team keys the saved key can see, used by a connection that stores no scope. At most 20 are kept.
@@ -1188,6 +1214,13 @@ impl IssueSource for Linear {
     }
 }
 
+#[path = "linear_edit.rs"]
+mod edit;
+
 #[cfg(test)]
 #[path = "linear_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "linear_edit_tests.rs"]
+mod edit_tests;
