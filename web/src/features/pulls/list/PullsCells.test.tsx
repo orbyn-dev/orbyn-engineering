@@ -345,7 +345,7 @@ describe("one details chunk failing", () => {
     vi.mocked(pullsApi.details).mockImplementation(() => new Promise((resolve) => { land = resolve as typeof land; }));
     render(<PullsPage />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(screen.getByText("Pull 1")).toBeInTheDocument();
+    expect(row()).toBeInTheDocument();
     expect(document.querySelector(".pull-state-word")).toBeNull();
     expect(screen.queryByRole("button", { name: "Merge #1" })).toBeNull();
     await act(async () => {
