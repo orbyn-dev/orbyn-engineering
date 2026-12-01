@@ -4,10 +4,13 @@
 //!
 //! This version runs the command kinds (`command`, `test`, `lint`, `typecheck`,
 //! `custom_script`), `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required`,
-//! `http_probe`, and `accessibility_audit` where a desktop host can run our page probe; `manual` is
-//! a person's decision, taken in the verifier itself. Any other kind reports `skipped` with the
-//! accepted limit it records (#793): what it needs and the decision that has to come first, so the
-//! result lists it as not verified and says why rather than passing or failing on a guess.
+//! `http_probe` and the page kinds (`preview`, `visual_compare`, `screenshot_only`,
+//! `performance_budget`, `accessibility_audit`) where the desktop app registers its page host;
+//! `manual` is a person's decision, taken in the verifier itself. Without that host a page kind
+//! reports `skipped` with the accepted limit it records (#793), as does `licence_scan`, which this
+//! version does not run at all: the limit names what the kind needs and the decision that has to
+//! come first, so the result lists it as not verified and says why rather than passing or
+//! failing on a guess.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
