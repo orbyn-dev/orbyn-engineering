@@ -6,7 +6,8 @@ import type { TrackerKind } from "./TrackerKind";
  */
 export type ProjectIssueBinding = { tracker: TrackerKind, scope: string, 
 /**
- * The host the tracker is connected to; absent for GitHub and Linear, which have one.
+ * The host the tracker is connected to: the address the service reads it from (`https://api.linear.app` for Linear, the saved
+ * host for GitLab, Forgejo and Azure DevOps); absent for GitHub, which reads through the person's own `gh`.
  */
 host?: string | null, 
 /**
