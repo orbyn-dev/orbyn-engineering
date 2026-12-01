@@ -59,9 +59,9 @@ describe("the block's hidden mark", () => {
     install([block({ command: "one", hidden_count: 1 }), block({ id: "b2", command: "two", hidden_count: 2 })], { b1: page("first"), b2: page("second") });
     mount();
     const one = await screen.findByRole("group", { name: "Command one" });
-    const two = group("two");
     const singular = await within(one).findByText("1 value hidden");
-    const plural = within(two).getByText("2 values hidden");
+    const two = await screen.findByRole("group", { name: "Command two" });
+    const plural = await within(two).findByText("2 values hidden");
 
     for (const label of [singular, plural]) {
       const row = label.parentElement;

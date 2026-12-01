@@ -12,7 +12,7 @@ export function RestartHistory({ id }: { id: string }) {
   const read = useTaskLedger(id);
   const lines = (read.data ?? []).flatMap((line) => {
     const words = ledgerWords(line);
-    return words === null ? [] : [{ key: line.id, time: ledgerTime(line.at), words }];
+    return words === null ? [] : [{ key: line.id, at: line.at, time: ledgerTime(line.at), words }];
   });
   if (lines.length === 0) return null;
   return (
@@ -21,7 +21,7 @@ export function RestartHistory({ id }: { id: string }) {
       <ol className="fv-history-list">
         {lines.map((line) => (
           <li key={line.key}>
-            {line.time ? <time className="fv-muted">{line.time}</time> : null}
+            {line.time ? <time className="fv-muted" dateTime={line.at}>{line.time}</time> : null}
             <span>{line.words}</span>
           </li>
         ))}
