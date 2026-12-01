@@ -561,7 +561,7 @@ impl Core {
         // The turn is over, so everything it started ends with it: a process the worker left behind is gone before any
         // check runs, and so cannot edit a protected file a check has read or be read out of `ps` while one runs
         // (#436, box 4). Every path below runs a check or ends the task, so the kill comes first.
-        super::worker_process::kill_left_behind(&thread_id);
+        super::worker_process::kill_left_behind(&thread_id, &run_id);
         let Ok(Some((task, run))) = self.store.crew_task_for_worker(&thread_id) else {
             return;
         };

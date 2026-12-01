@@ -310,7 +310,12 @@ impl EngineDriver for Fake {
             && let Some(pid_file) = self.leave_behind.as_deref()
         {
             let leftover = leftover_process(pid_file);
-            crate::crew::worker_process::track(&spec.thread_id, true, leftover.tree());
+            crate::crew::worker_process::track(
+                &spec.thread_id,
+                &spec.run_id,
+                true,
+                leftover.tree(),
+            );
             self.leftovers.lock().unwrap().push(leftover);
         }
         let script = self.script.clone();
@@ -587,7 +592,7 @@ pub async fn world_with_a_leftover(script: Script, pid_file: std::path::PathBuf)
 /// A process a worker's turn leaves running: a sleeper, started in the background of a shell that exits, so nothing but the
 /// process group it inherited (Unix) or the job object it inherited (Windows) still ends it. It writes its own pid to
 /// `pid_file` first.
-fn leftover_process(pid_file: &std::path::Path) -> crate::host::process::ManagedChild {
+pub(super) fn leftover_process(pid_file: &std::path::Path) -> crate::host::process::ManagedChild {
     #[cfg(unix)]
     let mut command = {
         let script = format!("sleep 600 & echo $! > '{}'", pid_file.display());

@@ -168,6 +168,7 @@ pub(crate) fn spawn_engine_confined(
 pub(crate) fn track_worker_tree(spec: &super::RunSpec, process: &EngineProcess) {
     crate::crew::worker_process::track(
         &spec.thread_id,
+        &spec.run_id,
         spec.crew_task.is_some(),
         process.child.tree(),
     );

@@ -175,6 +175,40 @@ pub fn terminate(leader: i32, seen: &mut HashSet<Member>) {
     }
 }
 
+/// Whether `leader` is still a child of this process that was not waited for: running, or exited and not yet reaped. Reads the
+/// state without reaping it (`WNOWAIT`). A pid that was reaped, or that now belongs to another process, answers no (`ECHILD`).
+pub fn leader_unreaped(leader: i32) -> bool {
+    // SAFETY: `waitid` writes only the `siginfo_t` it is given; with `WNOWAIT` it reaps nothing.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        libc::waitid(
+            libc::P_PID,
+            leader as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        ) == 0
+    }
+}
+
+/// Kills the descendants recorded earlier that a fresh table still shows with their recorded start time, and forgets them. No
+/// group signal: used when the leader was waited for, so its pid is no longer certainly its own.
+pub fn kill_recorded(seen: &mut HashSet<Member>) {
+    if seen.is_empty() {
+        return;
+    }
+    let live: HashSet<Member> = table()
+        .iter()
+        .map(|r| Member {
+            pid: r.pid,
+            start: r.start,
+        })
+        .collect();
+    for member in seen.iter().filter(|m| live.contains(m)) {
+        send(member.pid, libc::SIGKILL);
+    }
+    seen.clear();
+}
+
 /// Kills the group and every descendant. While `leader_unreaped`, the group and the descendants are stopped round after round until
 /// one finds nothing new, so nothing forks while the tree is found. Everything stopped in this call is then killed without another
 /// look (a stopped process cannot exit, so its pid is still its own, and a failed second read must not leave it stopped for good).
