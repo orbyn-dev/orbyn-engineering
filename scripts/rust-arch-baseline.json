@@ -9,8 +9,8 @@
     "crates/orbyn-core/src/crew/tests/issues.rs": 3069,
     "crates/orbyn-core/src/devices/tests.rs": 1917,
     "crates/orbyn-core/src/issues/azure_tests.rs": 1990,
-    "crates/orbyn-core/src/issues/forgejo_tests.rs": 1617,
-    "crates/orbyn-core/src/issues/github.rs": 1963,
+    "crates/orbyn-core/src/issues/forgejo_tests.rs": 1600,
+    "crates/orbyn-core/src/issues/github.rs": 1661,
     "crates/orbyn-core/src/issues/gitlab_tests.rs": 2505,
     "crates/orbyn-core/src/issues/linear_tests.rs": 2039,
     "crates/orbyn-core/src/issues/mod.rs": 1828,
@@ -44,6 +44,6 @@
     "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": 1,
     "crates/orbyn-core/src/host/child_env.rs": 1,
     "crates/orbynd/src/bin/orbyn_fake_engine/acp.rs": 2,
-    "crates/orbynd/src/bin/orbyn_fake_engine/main.rs": 1
+    "crates/orbynd/src/bin/orbyn_fake_engine/shared.rs": 1
   }
 }
