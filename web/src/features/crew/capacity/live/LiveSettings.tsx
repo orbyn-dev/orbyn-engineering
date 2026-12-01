@@ -265,7 +265,7 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
       ) : null}
       {state.settings_saved ? (
         <div className="cx-fbx">
-          <h6>What the limit does and doesn’t do</h6>
+          <h6 aria-level={4}>What the limit does and doesn’t do</h6>
           <div className="cx-fkv">
             <span>Does</span>
             <b>Pauses new Low-priority starts while the queue is over the limit, and says so on the Crew page</b>
