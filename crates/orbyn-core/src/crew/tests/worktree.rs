@@ -1,10 +1,12 @@
 //! A writing worker's own worktree (issue #436). Each test starts a real `Core` with a git project
 //! and a lead thread, and asks for the checkout a writing brief's worker would get: the paths are
-//! real folders git made beside the clone, so every claim here is read back from git.
+//! real folders git made beside the clone, so every claim here is read back from git. The last test
+//! goes through a real start instead: it is the one test that turns the flag on, so only it runs a
+//! worker in a checkout a start made (box 3 of #436).
 
 use std::path::{Path, PathBuf};
 
-use orbyn_contracts::{Brief, CrewMember, Thread};
+use orbyn_contracts::{Brief, CheckOutcome, CrewMember, Thread};
 use serde_json::json;
 
 use super::fake;
@@ -746,4 +748,136 @@ async fn a_branch_another_checkout_holds_is_reused_and_kept() {
     );
     assert!(recovered.created, "this start made that folder");
     assert_eq!(branch(&at(&recovered)), "crew-worker-a");
+}
+
+/// Issue #436, box 3: a change in the lead's checkout does not fail a writer's `file_scope`. The lead
+/// leaves an uncommitted file outside the brief's lease, one start is made with the crew writer
+/// worktrees flag on through `crew_start` as production does, and the writer works and reports in the
+/// checkout that start made. The verifier's `file_scope` passes because the diff it reads is the
+/// writer's own checkout, which never held the lead's file — and the same check over the lead's
+/// checkout fails, so the pass is the writer's checkout's, not a check that could never see the file.
+/// Every other test here asks for a checkout directly and never enables the flag, so this is the only
+/// one that exercises a real start making a writer's checkout.
+///
+/// It does not pass today, and that is box 3's answer: the start still records the key's protected
+/// files and the checkout's index flags from the lead's checkout, so the verifier refuses the writer's
+/// own checkout and runs no check at all. #436's rest moves both baselines to the worker's checkout;
+/// the ignore comes off with them.
+#[ignore = "box 3 of #436: with the crew writer worktrees flag on, a start still records the key's \
+            protected files and the checkout's index flags from the lead's checkout, so the verifier \
+            refuses the writer's own checkout (the index flags were recorded for another directory \
+            than the one checked) and runs no check; un-ignore when both baselines move to the \
+            worker's checkout"]
+#[tokio::test]
+async fn a_lead_checkout_change_does_not_fail_the_writers_file_scope() {
+    let world = harness::world_writer_worktrees(std::sync::Arc::new(|_, checkout: &Path| {
+        // The worker's own work, in the checkout its start made rather than in the lead's.
+        std::fs::write(checkout.join("src/worker.txt"), "worker\n").unwrap();
+        Turn::Report(harness::report("Added the worker's file."))
+    }))
+    .await;
+    let repo = Path::new(&world.repo);
+    // The lead's own work, uncommitted and outside every path the brief may write.
+    std::fs::write(
+        repo.join("lead-note.txt"),
+        "the lead's uncommitted change\n",
+    )
+    .unwrap();
+    assert_eq!(
+        git_out(repo, &["status", "--porcelain"]),
+        "?? lead-note.txt",
+        "the lead's change is uncommitted in the lead's checkout"
+    );
+
+    let (answer, error) = world.start(harness::brief(json!({})), harness::key()).await;
+    assert!(!error, "a start with the flag on is accepted: {answer}");
+    let task = answer["task"].as_str().expect("a task").to_owned();
+    let run = world.core.store.crew_run(&task).unwrap().expect("one run");
+    let head = git_out(repo, &["rev-parse", "HEAD"]);
+
+    // The real start made the writer a checkout of its own, from the commit it began at, and the
+    // lead's uncommitted file is not in it.
+    let checkout = PathBuf::from(run.worktree.clone().expect("the start recorded a checkout"));
+    assert_eq!(
+        checkout,
+        worktree_root(repo).join(format!("crew-{}", run.member)),
+        "the start made the writer's own checkout"
+    );
+    assert_eq!(
+        run.base_commit.as_deref(),
+        Some(head.as_str()),
+        "the writer's checkout starts at the lead's commit"
+    );
+    assert!(checkout.is_dir(), "{} is a checkout", checkout.display());
+    assert!(
+        !checkout.join("lead-note.txt").exists(),
+        "the lead's uncommitted change is not in the writer's checkout"
+    );
+
+    // The writer is judged in that checkout, and its `file_scope` passes although the lead's checkout
+    // holds a file outside the lease.
+    world
+        .until("the writer's verification to end", |w| {
+            !matches!(
+                w.task(&task).state.as_str(),
+                "briefed" | "routed" | "running" | "verifying"
+            )
+        })
+        .await;
+    let state = world.task(&task).state.clone();
+    // Where the start kept the index flags: the lead's checkout, which the verifier never reads, since
+    // the worker now has one of its own. This is the limitation the ignore names.
+    let recorded: serde_json::Value = serde_json::from_str(
+        run.index_flags
+            .as_deref()
+            .expect("the start recorded the index flags"),
+    )
+    .unwrap();
+    let recorded_dir = recorded["dir"].as_str().unwrap_or_default().to_owned();
+    // What the verifier says when it runs the key again. It changes no state.
+    let judged = world.core.crew_verify(&world.task(&task), &run).await;
+    assert_eq!(
+        state,
+        "passed",
+        "the verifier judges the writer in its own checkout: {}",
+        match &judged {
+            Ok(judged) => format!(
+                "{} checks, {} failures",
+                judged.checks.len(),
+                judged.failures.len()
+            ),
+            Err(error) => format!(
+                "refused, because the start recorded the index flags for {recorded_dir:?}: {}",
+                error.message
+            ),
+        }
+    );
+    let evidence = world.core.store.crew_evidence(&task).unwrap();
+    let scope = evidence
+        .iter()
+        .find(|evidence| evidence.check.as_str() == "chk-scope")
+        .expect("the scope check ran");
+    assert_eq!(
+        scope.outcome,
+        CheckOutcome::Pass,
+        "the lead's uncommitted change does not fail the writer's file_scope"
+    );
+
+    // The same check over the lead's checkout fails, which is what the writer's own checkout keeps out
+    // of the writer's diff.
+    let site = crate::crew::checks::Site {
+        worktree: repo,
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(60),
+        base: None,
+    };
+    let check: orbyn_contracts::CrewCheck = serde_json::from_value(json!({
+        "id": "chk-scope", "kind": "file_scope", "proves": "Only leased paths changed.",
+        "params": { "only": ["src/**"] },
+    }))
+    .unwrap();
+    assert_eq!(
+        crate::crew::checks::run_check(&check, &site).await.outcome,
+        CheckOutcome::Fail,
+        "the lead's checkout holds a change outside the lease"
+    );
 }
