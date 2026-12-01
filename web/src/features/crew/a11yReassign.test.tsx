@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../api/types";
 import type { CrewClassesView } from "../../generated/CrewClassesView";
+import { engines as fixtureEngines } from "../../../mock/fixtures";
 import { useConnection } from "../../product/state/connection";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -17,6 +18,7 @@ beforeEach(() => {
   window.location.hash = "";
   useConnection.setState({ remote: false, crewPreview: true });
   useWrites.setState({ ops: {} });
+  useWorkspace.setState({ engines: { data: [{ ...fixtureEngines[0]!, id: "claude", name: "claude" }, { ...fixtureEngines[0]!, id: "opencode", name: "opencode" }], error: null, loading: false } });
 });
 
 describe("the Reassign confirm", () => {
