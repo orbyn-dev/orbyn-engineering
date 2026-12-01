@@ -158,12 +158,21 @@ async fn a_running_run_is_cancelled_while_its_outer_call_is_still_waiting() {
 #[tokio::test]
 async fn a_cancel_during_prepare_never_spawns_the_script_and_releases_the_slot() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let lead = lead_binding(&w);
+    // Hold three of the thread's four run slots with paused runs, so the gated prepare below
+    // holds the last one: the replacement can only start if the cancel released its reservation.
+    w.core
+        .code_runs
+        .set_executor(Arc::new(Fake), Duration::from_millis(50));
+    for _ in 0..3 {
+        let paused = run_text(&w, &lead, json!({ "code": "sleep 60000" })).await;
+        assert_eq!(paused["status"], "paused", "{paused}");
+    }
     let gate = Arc::new(Semaphore::new(0));
     w.core.code_runs.set_executor(
         Arc::new(GatePrepare { gate: gate.clone() }),
         Duration::from_secs(10),
     );
-    let lead = lead_binding(&w);
     let core = w.core.clone();
     let binding = lead.clone();
     let outer = tokio::spawn(async move {
@@ -433,7 +442,8 @@ async fn waited_ms_sums_two_approvals_and_survives_a_pause() {
     let paused_again = run_text(&w, &lead, json!({ "run_id": run_id })).await;
     assert_eq!(paused_again["status"], "paused", "{paused_again}");
     let mid = w.core.code_run_record(&run_id).unwrap();
-    assert!(mid.waited_ms.unwrap() >= 100, "{mid:?}");
+    let first_total = mid.waited_ms.unwrap();
+    assert!(first_total >= 100, "{mid:?}");
     let second = next_pending(&w, &w.lead).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     w.core
@@ -445,7 +455,10 @@ async fn waited_ms_sums_two_approvals_and_survives_a_pause() {
     let record = w.core.code_run_record(&run_id).unwrap();
     assert_eq!(record.status, CodeRunStatus::Completed);
     let waited = record.waited_ms.expect("a waited run has a number");
-    assert!((200..=2_000).contains(&waited), "{record:?}");
+    assert!(
+        waited > first_total && (200..=2_000).contains(&waited),
+        "the total grows past the first approval's {first_total}: {record:?}"
+    );
     let summary = w
         .core
         .code_runs_list(&w.lead)
