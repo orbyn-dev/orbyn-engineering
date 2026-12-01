@@ -415,12 +415,23 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   the frames draw (Appearance, Text, Accessibility, Location, Permissions, Push) and an info action with the "Device tools by
   platform" table. Every control is labelled Not verified; Push on Android says "Not available on Android" and offers nothing to send,
   while the rest of the tabs keep working. Appearance, text size, location, permissions and the push payload are typed changes on the
-  Planned client (`DeviceToolsPlannedApi`), and show elements is one too while the live screen runs: there is no service route, so the
+  Planned client (`DeviceToolsPlannedApi`), and show elements is one too while the live screen runs: the service routes below exist but the web does not call them yet, so the
   production client answers `null` and the drawer draws one Planned note with no controls. The mock (`createDevicesPlannedMock`) supplies
   the frame state for tests and the preview. Show elements stays in place but is disabled until the device's live stream runs, with
   "Outlines need a live screen." as its row line and switch tooltip and "No screen is live." in place of the element rows; when the stream
   goes away while it is on, the drawer turns it off once through the Planned client. Nothing here changes Orbyn's own appearance, and the
   payload is kept per device.
+- **Device tools routes (H26, built, not wired, not run against real tools).** `GET /api/devices/{id}/tools` (Local read) answers
+  `DeviceToolsState` for a booted device: `controls` lists what the platform offers (a control it lacks is hidden, never disabled) and a field
+  it cannot read is `null`. `PUT /api/devices/{id}/tools` takes one `DeviceToolChange` (JSON, max 4 KiB), writes it, and answers the state
+  read back; `POST /api/devices/{id}/push` (iOS only, JSON, max 32 KiB) takes `{app, payload}` and answers `{ok, reason?}`. Both writes are
+  Person-class, share the one-writer-per-device rule with the actions (`device_busy`) and are never reachable through the agent path.
+  Every value is looked up or validated (`invalid_action`), no client text reaches argv, and no tool text reaches a message. An app id must be
+  an installed user app the device itself lists; permission ids, places and text steps come from fixed tables. Text size is one 12-step scale
+  with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 11 to its categories `small` through
+  `accessibility-extra-extra-extra-large`, so step 12 repeats step 11 and `extra-small` reads as step 1. A simulated location cannot be read
+  back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Permission rows
+  read Unknown. Not verified: every command in `tool_settings_table.rs` is UNVERIFIED against a real `adb` or `simctl`.
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
   person's switch turns it on; reading the Planned client never grants anything. The service routes now exist: the shim opens a
   request, the person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running.

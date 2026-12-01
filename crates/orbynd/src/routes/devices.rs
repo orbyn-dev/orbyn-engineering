@@ -9,7 +9,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use orbyn_contracts::{
     AgentAccessState, DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceList,
-    DeviceToolInstallResult, DeviceToolInstallState, DeviceToolList,
+    DeviceToolChange, DeviceToolInstallResult, DeviceToolInstallState, DeviceToolList,
+    DeviceToolsState, PushOutcome, PushRequest,
 };
 use orbyn_core::devices::{INVALID_ACTION_MESSAGE, VERSION};
 use serde::Deserialize;
@@ -19,6 +20,9 @@ use crate::http::{ApiFailure, ApiResult, AppState, LOCAL_USER};
 
 /// The typed action body is at most 4 KiB, before any process can start.
 const MAX_ACTION_BODY: usize = 4 * 1024;
+/// A push body carries up to 4000 payload characters, which JSON escaping can multiply, so it
+/// gets more room than an action; the core still caps the payload itself.
+const MAX_PUSH_BODY: usize = 32 * 1024;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -30,6 +34,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/devices/agent-access", get(agent_access))
         .route("/api/devices/{id}", get(detail))
         .route("/api/devices/{id}/actions", post(act))
+        .route("/api/devices/{id}/tools", get(tools_state).put(change_tool))
+        .route("/api/devices/{id}/push", post(push))
 }
 
 #[derive(Deserialize)]
@@ -106,6 +112,47 @@ async fn act(
         return Err(invalid_action());
     }
     Ok(Json(state.core.devices.act(&id, input).await?))
+}
+
+/// The device's own tools settings, read back (H26). A Local read.
+async fn tools_state(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<DeviceToolsState>> {
+    Ok(Json(state.core.devices.tools_state(&id).await?))
+}
+
+/// One typed change, then the state read back. Person-class by the route table.
+async fn change_tool(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> ApiResult<Json<DeviceToolsState>> {
+    let change: DeviceToolChange = json_body(request, MAX_ACTION_BODY).await?;
+    Ok(Json(state.core.devices.change_tool(&id, change).await?))
+}
+
+/// The iOS push. Person-class by the route table.
+async fn push(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> ApiResult<Json<PushOutcome>> {
+    let body: PushRequest = json_body(request, MAX_PUSH_BODY).await?;
+    Ok(Json(state.core.devices.push(&id, body).await?))
+}
+
+async fn json_body<T: serde::de::DeserializeOwned>(
+    request: Request,
+    max: usize,
+) -> Result<T, ApiFailure> {
+    if !json_content_type(request.headers()) {
+        return Err(invalid_action());
+    }
+    let bytes = to_bytes(request.into_body(), max)
+        .await
+        .map_err(|_| invalid_action())?;
+    serde_json::from_slice(&bytes).map_err(|_| invalid_action())
 }
 
 fn invalid_action() -> ApiFailure {

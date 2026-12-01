@@ -1,11 +1,11 @@
 //! Local devices: the list of Android AVDs and iOS simulators, what each can do
 //! now, and the one action route (docs/devices.md, H20-H25).
 //!
-//! Every command is an argv array from the fixed table in `tools`; a device id is
-//! matched whole against the list this service just built, and only the service's
-//! own stored id reaches a process. The tool's output never reaches a client
-//! message: errors are fixed copy, and logs carry only the action, device id,
-//! exit status and duration.
+//! Every command is an argv array from a fixed table in `tools` or
+//! `tool_settings_table`; a device id is matched whole against the list this
+//! service just built, and only the service's own stored id reaches a process. The
+//! tool's output never reaches a client message: errors are fixed copy, and logs
+//! carry only the action, device id, exit status and duration.
 
 mod agent_access;
 mod agent_device;
@@ -13,6 +13,9 @@ mod agent_requests;
 mod parse;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod tool_settings;
+#[cfg(test)]
+mod tool_settings_tests;
 mod tools;
 mod versions;
 
@@ -71,7 +74,7 @@ pub fn tool_missing_message(platform: DevicePlatform) -> &'static str {
 }
 
 /// The device list and controls. Cheap to keep for the process: it stores no
-/// device list, only the busy writer set.
+/// device list, only the busy writer set and the last location it set.
 pub struct Devices {
     tools: Tools,
     node: ToolSource,
@@ -80,6 +83,9 @@ pub struct Devices {
     /// Where the optional `agent-device` tarball is unpacked: `<data_dir>/devices/agent-device`.
     data_dir: PathBuf,
     busy: Mutex<HashSet<String>>,
+    /// The last location this service set per device id. Neither platform reads a
+    /// simulated location back, so the drawer's state comes from here.
+    locations: Mutex<HashMap<String, tool_settings::RememberedLocation>>,
     /// One `agent-device` install at a time; a second arrives before the first writes.
     installing: AtomicBool,
     /// Whether this machine has a platform's tools, read once: the tool list asks on every
@@ -122,6 +128,7 @@ impl Devices {
             avd_home: default_avd_home(),
             data_dir,
             busy: Mutex::new(HashSet::new()),
+            locations: Mutex::new(HashMap::new()),
             installing: AtomicBool::new(false),
             tools_available: OnceLock::new(),
             #[cfg(test)]
@@ -146,6 +153,7 @@ impl Devices {
             avd_home,
             data_dir,
             busy: Mutex::new(HashSet::new()),
+            locations: Mutex::new(HashMap::new()),
             installing: AtomicBool::new(false),
             tools_available: OnceLock::new(),
             integrity: None,

@@ -844,3 +844,80 @@ async fn a_concurrent_install_gets_409_with_the_fixed_sentence() {
     );
     held.task.abort();
 }
+
+async fn put_tools(service: &Service, keyed: bool, body: Value) -> (u16, Value) {
+    let mut request = service
+        .client
+        .put(format!("{}/api/devices/android:Pixel_8/tools", service.url))
+        .bearer_auth(&service.token)
+        .json(&body);
+    if keyed && let Some(key) = &service.person_key {
+        request = request.header("x-orbyn-person", key);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn the_tools_state_is_a_local_read_and_a_change_or_push_needs_the_person() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    // Without the person key a change and a push are refused before any tool runs.
+    let (status, answer) = put_tools(
+        &service,
+        false,
+        json!({ "type": "appearance", "mode": "dark" }),
+    )
+    .await;
+    assert_eq!(status, 403, "{answer}");
+    assert_eq!(answer["code"], "person_required");
+    let response = service
+        .post("/api/devices/ios:UDID-1/push")
+        .json(&json!({ "app": "com.example.app", "payload": "{\"aps\":{}}" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    assert!(
+        calls(&dir).is_empty(),
+        "a refused write started a device tool: {}",
+        calls(&dir)
+    );
+
+    // The read needs only the service token and lists what an Android emulator offers.
+    let state = service.json("/api/devices/android:Pixel_8/tools").await;
+    let controls = state["controls"].as_array().unwrap();
+    assert!(controls.contains(&json!("appearance")), "{state}");
+    assert!(controls.contains(&json!("reduce_motion")), "{state}");
+    assert!(!controls.contains(&json!("push")), "{state}");
+
+    // With the key a change is written and read back.
+    let (status, answer) = put_tools(
+        &service,
+        true,
+        json!({ "type": "appearance", "mode": "dark" }),
+    )
+    .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["appearance"]["mode"], "dark", "{answer}");
+
+    // A bad value is a fixed 400 and starts no new tool.
+    let before = calls(&dir);
+    let (status, answer) =
+        put_tools(&service, true, json!({ "type": "text_size", "step": 99 })).await;
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["code"], "invalid_action");
+    assert_eq!(calls(&dir), before);
+
+    // Push is iOS only: an Android device answers action_unsupported.
+    let (status, answer) = service
+        .send(
+            "/api/devices/android:Pixel_8/push",
+            json!({ "app": "com.example.app", "payload": "{\"aps\":{}}" }),
+        )
+        .await;
+    assert_ne!(status, 200, "{answer}");
+    assert_eq!(answer["code"], "action_unsupported", "{answer}");
+}
