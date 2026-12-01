@@ -3964,7 +3964,7 @@ network retrieval and publication require the person's approval.
 
 In the app, `GET /api/triage/playbook` returns the opening message for a triage
 thread: the running service's version, channel and platform, a link to its source
-(the build's `ORBYN_SOURCE_REVISION`, or the main branch, marked as possibly different)
+(the build's `ORBYN_SOURCE_REVISION`: the value in the build's environment if set, else the checkout's commit from `git rev-parse HEAD` read by `crates/orbyn-core/build.rs`; with neither, for example a source archive or a machine without `git`, the main branch, marked as possibly different; no network is used and the build never fails for it)
 and the same limits as the command line's prompt. About puts it in a new draft without
 a project; the person picks the agent and sends it, and the thread is an ordinary
 governed run. Orbyn fetches no source and reads no logs for it.
