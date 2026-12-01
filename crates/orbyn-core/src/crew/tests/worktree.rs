@@ -759,15 +759,9 @@ async fn a_branch_another_checkout_holds_is_reused_and_kept() {
 /// Every other test here asks for a checkout directly and never enables the flag, so this is the only
 /// one that exercises a real start making a writer's checkout.
 ///
-/// It does not pass today, and that is box 3's answer: the start still records the key's protected
-/// files and the checkout's index flags from the lead's checkout, so the verifier refuses the writer's
-/// own checkout and runs no check at all. #436's rest moves both baselines to the worker's checkout;
-/// the ignore comes off with them.
-#[ignore = "box 3 of #436: with the crew writer worktrees flag on, a start still records the key's \
-            protected files and the checkout's index flags from the lead's checkout, so the verifier \
-            refuses the writer's own checkout (the index flags were recorded for another directory \
-            than the one checked) and runs no check; un-ignore when both baselines move to the \
-            worker's checkout"]
+/// Box 3 of #436: the start records the key's protected files and the checkout's index flags from the
+/// checkout the worker's checks read, so a writer with a checkout of its own is judged in it rather
+/// than refused for a record taken from somewhere else.
 #[tokio::test]
 async fn a_lead_checkout_change_does_not_fail_the_writers_file_scope() {
     let world = harness::world_writer_worktrees(std::sync::Arc::new(|_, checkout: &Path| {
