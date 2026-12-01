@@ -644,6 +644,21 @@ pub async fn world_own_turns(preview: bool, script: Script) -> World {
     .await
 }
 
+/// `world`, with the crew writer worktrees flag on (#436), as a start reads it from its config.
+/// It ships off, so only a test that asks for it exercises a writing worker's own checkout.
+pub async fn world_writer_worktrees(script: Script) -> World {
+    world_full(
+        true,
+        script,
+        &[("alpha", false)],
+        WorldKnobs {
+            writer_worktrees: true,
+            ..WorldKnobs::default()
+        },
+    )
+    .await
+}
+
 /// The rarely changed parts of a test world, so a new one adds a field here and no argument to every call.
 #[derive(Default)]
 struct WorldKnobs {
@@ -655,6 +670,7 @@ struct WorldKnobs {
     own_turns: bool,
     /// Where the fake engine writes the pid of the process a worker's turn leaves behind, when the world asks for one.
     leave_behind: Option<std::path::PathBuf>,
+    writer_worktrees: bool,
 }
 
 async fn world_full(
@@ -671,6 +687,7 @@ async fn world_full(
         refuses_after,
         own_turns,
         leave_behind,
+        writer_worktrees,
     } = knobs;
     let dir = TempDir::new();
     let library = crate::testing::library(&dir.path().join("library"));
@@ -688,6 +705,7 @@ async fn world_full(
     }
     config.crew_merge_required_checks = merge_checks;
     config.crew_confine_workers = confine;
+    config.crew_writer_worktrees = writer_worktrees;
     if tiered {
         let words = crate::crew::TierWords {
             lead: Some("lead".into()),

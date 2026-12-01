@@ -10,10 +10,27 @@
  * are untrusted: render them as text only.
  */
 import type { IssueActivity } from "../../generated/IssueActivity";
+import type { TrackerRow } from "../../generated/TrackerRow";
+import type { IssueState } from "../../generated/IssueState";
+import type { IssueActor } from "../../generated/IssueActor";
+import type { IssueLabel } from "../../generated/IssueLabel";
+import type { IssueSummary } from "../../generated/IssueSummary";
+import type { IssueComment } from "../../generated/IssueComment";
+import type { IssueReactionCount } from "../../generated/IssueReactionCount";
+import type { IssueReaction } from "../../generated/IssueReaction";
+import type { IssueTemplate } from "../../generated/IssueTemplate";
+import type { IssueLinkedPull as LinkedPullRequest } from "../../generated/IssueLinkedPull";
+import type { IssueRef } from "../../generated/IssueRef";
+import type { IssueCandidates } from "../../generated/IssueCandidates";
+import type { IssueDraft as ThreadDraft } from "../../generated/IssueDraft";
+import type { IssueList } from "../../generated/IssueList";
 import type { IssueFind } from "../../generated/IssueFind";
 import type { IssueListFailure } from "../../generated/IssueListFailure";
-import type { PullChecks } from "../../generated/PullChecks";
+import type { ProjectIssueBinding } from "../../generated/ProjectIssueBinding";
+import type { TrackerScopes } from "../../generated/TrackerScopes";
 
+// Where the generated type is the same type (the drift test keeps it so), the contract re-exports it rather than declaring it again.
+export type { IssueActor, IssueCandidates, IssueComment, IssueLabel, IssueList, IssueReaction, IssueReactionCount, IssueRef, IssueState, IssueSummary, IssueTemplate, TrackerRow, LinkedPullRequest, ThreadDraft };
 export type { IssueFind, IssueListFailure };
 export const TRACKER_KINDS = ["github", "gitlab", "azure_devops", "forgejo", "linear"] as const;
 export type TrackerKind = (typeof TRACKER_KINDS)[number];
@@ -25,18 +42,6 @@ export type TrackerKind = (typeof TRACKER_KINDS)[number];
  */
 export type TrackerStatus = "signed_in" | "saved" | "attention" | "not_connected";
 
-/** One tracker as the picker lists it. A tracker the service does not know of is simply not in the list. */
-export interface TrackerRow {
-  tracker: TrackerKind;
-  connected: boolean;
-  /** What it is connected to: a repository, a project, a team. */
-  scope?: string | null;
-  /** The host the connection uses: the GitLab or Forgejo address, or the Azure DevOps organisation URL. Not secret; never a token. */
-  host?: string | null;
-  /** Why it is not connected, in the service's words ("gh is not installed"). */
-  detail?: string | null;
-}
-
 /**
  * The body of the connect route: the host where the tracker needs one (`https://` only: the service refuses anything else), a scope
  * when the person names one, and the token, once. `token` is absent for GitHub. Nothing answers with any token.
@@ -45,79 +50,6 @@ export interface TrackerConnectInput {
   host?: string;
   scope?: string;
   token?: string;
-}
-
-/** `open` or `closed`, plus the tracker's own word, and how it closed when the tracker says so (`not_planned`). */
-export interface IssueState {
-  category: "open" | "closed";
-  name: string;
-  close_reason?: "completed" | "not_planned" | null;
-}
-
-export interface IssueActor { login: string }
-export interface IssueLabel { name: string }
-
-export interface IssueSummary {
-  tracker: TrackerKind;
-  scope: string;
-  /** The tracker's own key: `412`, `ORB-87`. Unique with `tracker` and `scope`. */
-  key: string;
-  /** How it is written: `#412`, `ORB-87`. */
-  display_key: string;
-  title: string;
-  /** Where the tracker shows it. Only ever opened by a click on "Open on <tracker>". */
-  url: string;
-  author: IssueActor | null;
-  state: IssueState;
-  created_at: string;
-  updated_at: string;
-  closed_at?: string | null;
-  assignees: IssueActor[];
-  labels: IssueLabel[];
-  comment_count: number;
-}
-
-export interface IssueComment {
-  id: string;
-  author: IssueActor | null;
-  body: string;
-  created_at: string;
-}
-
-/** One reaction the tracker reports on an issue, as a count. `content` is the tracker's own word for it (`HEART` on GitHub). */
-export interface IssueReactionCount {
-  content: string;
-  count: number;
-}
-
-/** The reaction a person adds: one of the eight the service's react route takes. A tracker with fewer refuses one it lacks. */
-export type IssueReaction = "thumbs_up" | "thumbs_down" | "laugh" | "hooray" | "confused" | "heart" | "rocket" | "eyes";
-
-/** One starting point the tracker offers for a new issue (`GET /api/issues/templates`): tracker text, shown as text. */
-export interface IssueTemplate {
-  id: string;
-  name: string;
-  /** The one-line description the tracker gives the template, when it gives one. */
-  description?: string | null;
-  body: string;
-  /** The label names the template suggests, as the wire type carries them. They are never merged into the create's labels. */
-  labels: string[];
-}
-
-/** A pull request the tracker reports against an issue, of its own accord. Read only. */
-export interface LinkedPullRequest {
-  repository: string;
-  number: number;
-  title: string;
-  url: string;
-  state: "open" | "closed" | "merged";
-  is_draft: boolean;
-  closes_issue: boolean;
-  /**
-   * Where its CI checks stand, the same counts the pull request list carries. Absent when the tracker did not report them
-   * or the read did not answer: absent is unknown, never "no checks" (docs/issues.md).
-   */
-  checks?: PullChecks | null;
 }
 
 export interface IssueDetail extends IssueSummary {
@@ -161,17 +93,6 @@ export interface CreateIssueInput {
   template?: string;
 }
 
-/** What a thread's link keeps of an issue: enough for the chip, the list and the row marker. */
-export interface IssueRef {
-  tracker: TrackerKind;
-  scope: string;
-  key: string;
-  display_key: string;
-  title: string;
-  state: IssueState;
-  labels: IssueLabel[];
-}
-
 /** The three fields that name one issue: a key is unique only within a tracker's scope. */
 export type IssueTarget = Pick<IssueRef, "tracker" | "scope" | "key">;
 
@@ -190,16 +111,6 @@ export interface IssueQuery {
   sort?: IssueSort;
 }
 
-export interface IssueList {
-  issues: IssueSummary[];
-  /** Counts for the tabs, before any label, assignee or search filter. `null` when the tracker cannot say. */
-  counts: { open: number; closed: number } | null;
-  /** A tracker that did not answer while others did: its name and the service's own message. */
-  failed: { tracker: TrackerKind; message: string }[];
-  /** Where each tracker and scope left off, `"<tracker> <scope>"` to an opaque cursor; only those with more are listed. Send it back as `cursors` for the next page. */
-  next_cursors: Record<string, string>;
-}
-
 /**
  * The body of `POST /api/issues/item/update`: only the fields present are written; `labels` and `assignees` are the whole new set.
  * `labels` are names; `assignees` are the candidates' `id`s (docs/issues.md: "`id` is how the tracker addresses the person on a write").
@@ -213,13 +124,6 @@ export interface IssueUpdateInput {
   assignees?: string[];
 }
 
-/** What a label or assignee picker offers, read when the picker opens: at most 200 of each, `truncated` when there were more. */
-export interface IssueCandidates {
-  labels: { name: string; color?: string | null }[];
-  assignees: { login: string; name?: string | null; id: string }[];
-  truncated: boolean;
-}
-
 export interface StartThreadInput {
   /** The first message, already edited by the person. */
   message: string;
@@ -228,9 +132,6 @@ export interface StartThreadInput {
 
 /** The thread the service created and linked; the same `Thread` the rest of the app holds. */
 export type StartedThread = import("../../api/types").Thread;
-
-/** What the draft route answers: the framed first message, for the person to read and edit before it is sent. */
-export interface ThreadDraft { message: string }
 
 /**
  * Every call is a route in docs/issues.md. Every write is Person-class: its route is in `PERSON_ROUTES` or, until `routes.json`
@@ -299,7 +200,15 @@ export interface IssuesApi {
    * the eight reactions on the issue itself. Answers the issue with the counts the tracker reports.
    */
   react(issue: IssueTarget, reaction: IssueReaction, on: boolean): Promise<IssueDetail>;
+  /** The tracker and scope a project's issues come from, or `null` when none is bound (`GET /api/projects/{id}/issue-tracker`, stored state only). */
+  binding(projectId: string, signal?: AbortSignal): Promise<ProjectIssueBinding | null>;
+  /** The scopes a binding may name for this connection, at most 100, narrowed by `search` (`GET /api/issues/trackers/{tracker}/scopes`). `can_list: false` means type it. */
+  scopesOf(tracker: TrackerKind, search?: string, signal?: AbortSignal): Promise<TrackerScopes>;
+  /** One write per call, Person-class: binds the project to one scope of a connected tracker, or unbinds it with `scope: null`. A scope outside the connection is a 400 `That scope is not part of this connection.` */
+  bind(projectId: string, tracker: TrackerKind | null, scope?: string): Promise<void>;
 }
+
+export type { ProjectIssueBinding, TrackerScopes };
 
 export const TRACKER_NAMES: Record<TrackerKind, string> = {
   github: "GitHub",

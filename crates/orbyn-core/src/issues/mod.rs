@@ -15,6 +15,7 @@ mod gitlab;
 mod host;
 mod linear;
 mod query;
+mod scopes_read;
 mod template;
 #[cfg(test)]
 pub(crate) use azure::Azure;
@@ -139,8 +140,9 @@ pub(crate) fn possibly_created(tracker: &str, error: CoreError) -> CoreError {
 
 /// Whether a write's answer leaves one scope's cached listings unable to describe the tracker: the tracker accepted
 /// the write, or its answer does not prove the write failed, so it may have applied it. Only an answer decided from
-/// the request alone proves nothing was stored: every reader checks its fields before it sends anything, so `Invalid`
-/// came back without a request, and `Unsupported` is a reader with no write path at all. A rate limit, a forbidden
+/// the request alone, or the tracker's own answer that it did not accept the input, proves nothing was stored: every
+/// reader checks its fields before it sends anything, so `Invalid` came back without a request (or, for Linear, with
+/// its "invalid input" refusal, which stored nothing), and `Unsupported` is a reader with no write path at all. A rate limit, a forbidden
 /// answer, a `NotFound`, a broken connection, a timeout or an unreadable reply can each come back from the read that
 /// answers a write the tracker already stored (GitHub patches the issue and then reads it back), so none of them
 /// proves the edit was dropped, and each drops the scope's pages too.

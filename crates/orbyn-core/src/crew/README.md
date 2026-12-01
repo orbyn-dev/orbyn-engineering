@@ -120,6 +120,7 @@ measures each and guards a budget with 25% headroom. Re-measure with
 
 ## Known limits of Preview
 
+<<<<<<< HEAD
 - A process a worker leaves behind ends with its turn, before the checks run: the worker's engine process leads its
   own process group on Unix and its own job object on Windows (`host/process.rs`), and the turn's end kills that group
   (`worker_process.rs`). A descendant that leaves the group with `setsid`, or an orphan of a job object Windows refuses
@@ -127,6 +128,16 @@ measures each and guards a budget with 25% headroom. Re-measure with
 - A worker runs as the same OS user, so its shell can read the Orbyn SQLite store (the answer-key table and the
   lead's thread) or call the `orbyn` CLI. No tool refusal can stop that; it needs a sandbox that blocks reads of
   the app data folder (#441).
+=======
+- Background processes a worker starts outlive its turn. They can edit protected files after a check has read
+  them, or read a check command from `ps`. Fixing it needs the worker's own worktree and killing its process
+  group (#436).
+- A worker runs as the same OS user, so on macOS a per-worker profile denies reading and writing the data folder
+  apart from its own run folder, checkout and library: the Orbyn SQLite store, `service.json` and other runs' files
+  stay shut. Windows and Linux have no such restriction and refuse the worker instead (#441). The environment scrub
+  is no boundary: it drops the folder's names and the `orbyn` CLI from the search path, but an absolute path still
+  starts a binary.
+>>>>>>> origin/main
 - An attachment tool takes a thread id; a worker may name only its own. `computer_*` and every `orbyn_*` tool
   off the allow list are refused to a worker.
 - A worker's shell command is not read, so it can still write outside its lease; the gate sees the engine's

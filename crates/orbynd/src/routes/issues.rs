@@ -21,6 +21,7 @@ use crate::http::{ApiJson, ApiResult, AppState};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/issues/trackers", get(trackers))
+        .route("/api/issues/trackers/{tracker}/scopes", get(scopes))
         .route("/api/issues/trackers/{tracker}/connect", post(connect))
         .route(
             "/api/issues/trackers/{tracker}/disconnect",
@@ -54,6 +55,26 @@ pub(crate) fn on(state: &AppState) -> Result<(), CoreError> {
 async fn trackers(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     on(&state)?;
     Ok(Json(state.core.issue_trackers().await?))
+}
+
+#[derive(Deserialize)]
+struct ScopesQuery {
+    search: Option<String>,
+}
+
+/// The scopes a binding to this tracker may name (docs/issues.md, "Choosing a project's tracker and scope").
+async fn scopes(
+    State(state): State<AppState>,
+    Path(tracker): Path<TrackerKind>,
+    Query(q): Query<ScopesQuery>,
+) -> ApiResult<impl IntoResponse> {
+    on(&state)?;
+    Ok(Json(
+        state
+            .core
+            .tracker_scopes(tracker, q.search.as_deref())
+            .await?,
+    ))
 }
 
 async fn connect(

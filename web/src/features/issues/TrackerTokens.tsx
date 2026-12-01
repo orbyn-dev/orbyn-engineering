@@ -1,10 +1,12 @@
 import { Loader2, TriangleAlert } from "lucide-react";
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Fragment, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useAsync } from "../../lib/useAsync";
 import { Button } from "../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../ui/Dialog";
 import { issuesApi, useTrackers } from "./api";
 import { TRACKER_ADDRESS, TRACKER_NAMES, type TrackerKind, type TrackerRow, type TrackerStatus } from "./contract";
 import { hostFor, knownTrackers, reasonOf, trackerDetail, trackerLine, trackerMark, trackerStatus } from "./model";
+import { RepositoryRow } from "./TrackerRepository";
 import "./trackers.css";
 
 /**
@@ -162,17 +164,26 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
 }
 
 /** The Issue trackers group of Settings › Source control. Nothing is drawn until the service reports its trackers. */
-export function IssueTrackersSettings() {
+export function IssueTrackersSettings({ projectId = null }: { projectId?: string | null }) {
   const { rows, replace, refresh } = useTrackers();
+  // The open project's one binding; a failed read draws no Repository row rather than a wrong one.
+  const bound = useAsync(`issues:binding:${projectId ?? ""}`, (signal) => (projectId === null ? Promise.resolve(null) : issuesApi().binding(projectId, signal)));
   if (rows === null) return null;
   const trackers = knownTrackers(rows);
+  const changed = () => { bound.reload(); refresh(); };
   return (
     <section aria-labelledby="trk-head">
       {trackers.filter((row) => trackerStatus(row) === "attention").map((row) => <TrackerBanner key={row.tracker} row={row} refresh={refresh} />)}
       <div className="set-grp" id="trk-head">Issue trackers <span className="set-pill">Beta</span></div>
       <p className="setting-line-desc">GitHub uses your gh sign-in. Tokens you add for other trackers are kept in your keychain and never shown again.</p>
       <div className="set-tbl trk-table" role="table" aria-label="Issue trackers">
-        {trackers.map((row) => <TrackerRowView key={row.tracker} row={row} replace={replace} refresh={refresh} />)}
+        {trackers.map((row) => (
+          <Fragment key={row.tracker}>
+            <TrackerRowView row={row} replace={replace} refresh={refresh} />
+            {projectId !== null && bound.status === "ready" && row.tracker !== "github" && trackerStatus(row) === "saved"
+              ? <RepositoryRow tracker={row.tracker} projectId={projectId} binding={bound.data} onChanged={changed} /> : null}
+          </Fragment>
+        ))}
       </div>
     </section>
   );

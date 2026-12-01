@@ -486,7 +486,9 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` option is a
   too, even at HTTP 200: `extensions.type` is read before `extensions.code`, and case, spaces, underscores and
   hyphens are ignored; authentication is `tracker_not_connected`, forbidden is `forbidden`, ratelimited is
   `rate_limited` with the headers, and on a detail `invalid input`, `not found` or `entity not found` is `not_found`;
-  everything else is `tracker_unavailable`. The message is always the service's sentence, never Linear's `message`.
+  on a write (create, comment, reaction, edit, state move) `invalid input` is `invalid_input` (400, "Linear did not accept the issue."):
+  Linear answered and stored nothing, so a create is not "possibly created"; everything else is `tracker_unavailable`. The message is
+  always the service's sentence, never Linear's `message`.
   A detail whose `data.issue` is null is `not_found`. A list that fails for any other reason goes in
   `IssueList.failed` while other trackers answer; an invalid cursor, scope or label filter is the usual `400 invalid_input`
   and no list at all.
@@ -710,6 +712,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 | `POST /api/issues/item/comment` | **yes** | `IssueComment`. Body `{ tracker, scope, key, body }` |
 | `POST /api/issues/item/react` | **yes** | `IssueDetail`. Body `{ tracker, scope, key, comment_id?, reaction, on }` |
 | `GET /api/issues/templates` | no | `IssueTemplate[]`. Query `tracker`, `scope` |
+| `GET /api/projects/{id}/issue-tracker` | no | `ProjectIssueBindingRead`: `{ binding: { tracker, scope, host, connected } }`, or `{ binding: null }`. `host` is the address the service reads the tracker from (`https://api.linear.app` for Linear) and `null` for GitHub. Stored state only: no tracker is asked |
+| `GET /api/issues/trackers/{tracker}/scopes` | no | `TrackerScopes { tracker, scopes, can_list, truncated }`. The scopes `POST .../issue-tracker` takes for that connection (saved scopes, the repositories of the person's own projects for a forge, a workspace's teams for Linear: one cached request), `search` optional (case-insensitive, 64 characters), at most 100; `can_list` is `true` for all five trackers today; a tracker that is not connected is `409 tracker_not_connected` |
 | `POST /api/projects/{id}/issue-tracker` | **yes** | `200 { tracker, scope }`, or `204` to unbind. Body `{ tracker, scope }` or `{ tracker: null }` |
 
 - `create` (**built, GitHub**): `title` is one line, 1 to 256 characters; `body` at most 64 KiB; `labels` (at most 50) are names, `assignees`

@@ -3,6 +3,9 @@ import { defineConfig, devices } from "@playwright/test";
 // Playwright's own headless shell from node_modules, never an installed browser.
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
 
+// The dev server's port. Two runs on one machine (the box) each pass their own with ORBYN_E2E_PORT; the default is unchanged.
+const PORT = Number(process.env.ORBYN_E2E_PORT) || 5274;
+
 /** Runs against the dev server's deterministic mock API; `e2e/real` starts the real service. */
 export default defineConfig({
   testDir: "./e2e",
@@ -20,7 +23,7 @@ export default defineConfig({
     ...(process.env.ORBYN_E2E_WEBKIT ? [{ name: "webkit", testMatch: /reading-layout\.spec\.ts/, use: { ...devices["Desktop Safari"] } }] : []),
   ],
   use: {
-    baseURL: "http://localhost:5274",
+    baseURL: `http://localhost:${PORT}`,
     ...devices["Desktop Chrome"],
     headless: true,
     trace: "retain-on-failure",
@@ -28,8 +31,8 @@ export default defineConfig({
     launchOptions: { args: ["--in-process-gpu"] },
   },
   webServer: {
-    command: "npx vite --port 5274 --strictPort",
-    url: "http://localhost:5274",
+    command: `npx vite --port ${PORT} --strictPort`,
+    url: `http://localhost:${PORT}`,
     reuseExistingServer: false,
   },
 });
