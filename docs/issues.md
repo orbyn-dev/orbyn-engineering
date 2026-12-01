@@ -486,7 +486,9 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` option is a
   too, even at HTTP 200: `extensions.type` is read before `extensions.code`, and case, spaces, underscores and
   hyphens are ignored; authentication is `tracker_not_connected`, forbidden is `forbidden`, ratelimited is
   `rate_limited` with the headers, and on a detail `invalid input`, `not found` or `entity not found` is `not_found`;
-  everything else is `tracker_unavailable`. The message is always the service's sentence, never Linear's `message`.
+  on a write (create, comment, reaction, edit, state move) `invalid input` is `invalid_input` (400, "Linear did not accept the issue."):
+  Linear answered and stored nothing, so a create is not "possibly created"; everything else is `tracker_unavailable`. The message is
+  always the service's sentence, never Linear's `message`.
   A detail whose `data.issue` is null is `not_found`. A list that fails for any other reason goes in
   `IssueList.failed` while other trackers answer; an invalid cursor, scope or label filter is the usual `400 invalid_input`
   and no list at all.
