@@ -227,6 +227,23 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
       const paged = <T>(rows: T[]) => rows.slice((page - 1) * perPage, page * perPage);
       if (method === "GET" && rest === "/labels") return answer(200, paged(labels));
       if (method === "GET" && rest === "/members/all") return answer(200, paged(people).map((member) => ({ ...member, state: "active" })));
+      // The list the Issues page reads (state, labels, search, paging) and the totals behind it, as GitLab answers them.
+      if (method === "GET" && rest === "/issues_statistics") {
+        const all = [...issues.values()];
+        return answer(200, { statistics: { counts: { opened: all.filter((row) => row.state === "opened").length, closed: all.filter((row) => row.state === "closed").length, all: all.length } } });
+      }
+      if (method === "GET" && rest === "/issues") {
+        const wanted = query.state ?? "opened";
+        const labelled = (query.labels ?? "").split(",").filter((name) => name !== "");
+        const needle = (query.search ?? "").toLowerCase();
+        const rows = [...issues.values()]
+          .filter((row) => wanted === "all" || row.state === wanted)
+          .filter((row) => labelled.every((name) => row.labels.includes(name)))
+          .filter((row) => needle === "" || `${row.title} ${row.description}`.toLowerCase().includes(needle))
+          .sort((left, right) => right.iid - left.iid);
+        const next = page * perPage < rows.length ? String(page + 1) : "";
+        return answer(200, paged(rows).map(wire), { "x-next-page": next });
+      }
       if (method === "POST" && rest === "/issues") {
         const fields = object(body);
         const iid = Math.max(0, ...issues.keys()) + 1;
