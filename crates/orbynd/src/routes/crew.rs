@@ -215,6 +215,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/reassign",
+        "core crew_reassign: as retry-elsewhere (a task whose worker never ran, no other window acting, the person's cancel with its audit rows, a message to the lead) but with the engine the card was dropped on named in the body; that engine must be on, signed in and allowed to run crew workers and not the one that refused (409 task_busy otherwise); no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/needs-you/dismiss",
         "core crew_needs_you_dismiss: Preview, a dismissible kind only, the id must be a current item of that kind, the audit row first in the same transaction as the device-local dismissal keyed by the item's since; hides only that item and never touches the task, merge or run; local only",
     ),
@@ -460,6 +465,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/api/crew/tasks/{id}/retry-elsewhere",
             post(retry_elsewhere),
         )
+        .route("/api/crew/tasks/{id}/reassign", post(reassign))
         .route("/api/crew/needs-you/dismiss", post(needs_you_dismiss))
         .route("/api/crew/needs-you/notify", post(needs_you_notify))
         .route("/api/crew/autopilot/digest/claim", post(digest_claim))
@@ -1249,6 +1255,20 @@ async fn retry_elsewhere(
         return Err(CoreError::NotFound("route".into()).into());
     }
     Ok(Json(state.core.crew_retry_elsewhere(&id, "user").await?))
+}
+
+/// The person drops a card that could not start on an engine chip: cancels it and asks its lead to start it again on that engine.
+async fn reassign(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<orbyn_contracts::CrewReassignBody>,
+) -> ApiResult<impl IntoResponse> {
+    if !state.core.config.crew_preview {
+        return Err(CoreError::NotFound("route".into()).into());
+    }
+    Ok(Json(
+        state.core.crew_reassign(&id, &body.engine, "user").await?,
+    ))
 }
 
 /// Everything that waits for the person, across every crew. Read-only.

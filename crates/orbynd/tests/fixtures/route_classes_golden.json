@@ -371,6 +371,7 @@
     ["POST","/api/crew/tasks/{id}/cancel","person"],
     ["POST","/api/crew/tasks/{id}/checks/{check}/decide","person"],
     ["POST","/api/crew/tasks/{id}/merge","person"],
+    ["POST","/api/crew/tasks/{id}/reassign","person"],
     ["POST","/api/crew/tasks/{id}/rerun-checks","person"],
     ["POST","/api/crew/tasks/{id}/retry-elsewhere","person"],
     ["POST","/api/devices/agent-access/requests/{id}/answer","person"],
