@@ -404,6 +404,15 @@ fn migration_82_keeps_background_rows_and_lets_a_run_never_start() {
         ),
         "two runs of one crew ran at once",
     );
+    // A ledger row of the live run, so the crew's own delete has something to cascade (run-1's was removed above).
+    store
+        .writer()
+        .execute(
+            "INSERT INTO crew_background_daily (background_id, run_id, day, engine, turns_spent)
+             VALUES ('old', 'run-3', '2026-11-02', 'claude', 5)",
+            [],
+        )
+        .unwrap();
     store
         .writer()
         .execute("DELETE FROM crew_background WHERE id = 'old'", [])
@@ -447,6 +456,11 @@ fn a_watch_turned_off_writes_one_turned_off_row_in_the_switch() {
     store
         .set_background_enabled(&crew.id, false, "user")
         .unwrap();
+    store
+        .set_background_enabled(&crew.id, true, "user")
+        .unwrap();
+    assert_eq!(store.watch_changes_page(&crew.id, 10, 0).unwrap().1, 0);
+    // Enabled again while already enabled: still nothing.
     store
         .set_background_enabled(&crew.id, true, "user")
         .unwrap();
