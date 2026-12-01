@@ -17,7 +17,7 @@ use crate::crew::Stamper;
 use crate::error::CoreError;
 
 /// The builder writes a file under `src/` and reports, naming what no check covered.
-fn built_noting(root: &Path) -> Turn {
+pub(super) fn built_noting(root: &Path) -> Turn {
     std::fs::write(root.join("src/lib.txt"), "fn parse_duration() {}\n").unwrap();
     Turn::Report(json!({ "summary": "Added it.", "not_verified": ["Windows paths."] }))
 }
@@ -50,7 +50,7 @@ fn add_evidence(
 }
 
 /// A later checks gate citing exactly `evidence`, built from a real one.
-fn add_gate(
+pub(super) fn add_gate(
     store: &crate::store::Store,
     task: &str,
     base: &Value,
@@ -69,7 +69,7 @@ fn add_gate(
 }
 
 /// The result that round wrote, built from a real one.
-fn add_result(
+pub(super) fn add_result(
     store: &crate::store::Store,
     task: &str,
     base: &Value,
@@ -124,7 +124,7 @@ fn only_fix(w: &World, subject: &str) -> crate::store::CrewFix {
 
 /// The evidence one check of the build round wrote, found by the check it records rather than by its place in the
 /// task's evidence list.
-fn evidence_for(w: &World, task: &str, check: &str) -> Evidence {
+pub(super) fn evidence_for(w: &World, task: &str, check: &str) -> Evidence {
     w.core
         .store
         .crew_evidence(task)
@@ -136,7 +136,7 @@ fn evidence_for(w: &World, task: &str, check: &str) -> Evidence {
 
 /// The build round's result that ran this check, found by the check its own list names rather than by its place in the
 /// task's results.
-fn result_that_ran(w: &World, task: &str, check: &str) -> CrewResult {
+pub(super) fn result_that_ran(w: &World, task: &str, check: &str) -> CrewResult {
     w.core
         .store
         .crew_results(task)
