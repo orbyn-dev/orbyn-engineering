@@ -7,10 +7,10 @@ export interface WireCall {
   body?: unknown;
 }
 
-/** Every request sent through the stubbed `fetch`, in order, as the service received it. The update and thread event streams are left out. */
+/** Every request sent through the stubbed `fetch`, in order, as the service received it. The event streams are left out. */
 export function wire(): WireCall[] {
   return vi.mocked(fetch).mock.calls
-    .filter(([url]) => !/^\/api\/(engines\/update-events|threads\/[^/?]+\/events)/.test(String(url)))
+    .filter(([url]) => !/^\/api\/(engines\/update-events|environment\/events|threads\/[^/?]+\/events)/.test(String(url)))
     .map(([url, init]) => ({
       method: init?.method ?? "GET",
       path: String(url),

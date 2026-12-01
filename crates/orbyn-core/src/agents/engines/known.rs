@@ -1,13 +1,14 @@
-//! Engines Orbyn can run with nothing set up, because each speaks ACP from its own
-//! CLI. One is offered only when its program is on this machine, and its own login
-//! stays its own: an agent that is not signed in says so when it runs.
+//! Engines Orbyn can run with nothing set up. Each is offered only when its program is
+//! on this machine, and its own login stays its own: an agent that is not signed in
+//! says so when it runs. Muse Code has no ACP mode, so only the engine host starts it.
 
 use orbyn_contracts::{CustomEngine, EngineTier};
 
 use super::instances::LOCAL_ACP_DRIVER;
 use crate::error::{CoreError, Result};
 
-/// One CLI and how to reach its ACP mode.
+/// One CLI and how to reach it. `args` is its ACP mode; Muse Code has none and runs
+/// only on the engine host.
 pub struct KnownEngine {
     pub id: &'static str,
     pub name: &'static str,
@@ -184,6 +185,15 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         not_from: &[],
     },
     KnownEngine {
+        id: "muse",
+        name: "Muse Code",
+        programs: &["muse"],
+        args: &[],
+        env: &[],
+        asks: true,
+        not_from: &[],
+    },
+    KnownEngine {
         id: "omp",
         name: "Oh My Pi",
         programs: &["omp"],
@@ -223,6 +233,15 @@ impl KnownEngine {
     /// Found on this machine, and not another CLI that shares the name.
     fn found(&self, program: &str) -> bool {
         crate::host::process::resolve(program).is_some_and(|command| !self.is_other(&command))
+    }
+
+    /// The same check against a given PATH, so a test never changes the process's own.
+    #[cfg(test)]
+    pub(crate) fn found_in(&self, search: &std::ffi::OsStr) -> bool {
+        self.programs.iter().any(|program| {
+            crate::host::process::resolve_in(program, search)
+                .is_some_and(|command| !self.is_other(&command))
+        })
     }
 
     pub(crate) fn is_other(&self, command: &crate::host::process::ResolvedCommand) -> bool {
@@ -340,6 +359,26 @@ mod tests {
         assert_eq!(copilot.args, ["--no-auto-update", "--acp", "--stdio"]);
         assert_eq!(known_engine("cursor").unwrap().programs, ["cursor-agent"]);
         assert!(known_engine("nothing").is_none());
+    }
+
+    #[test]
+    fn a_muse_program_on_path_is_the_muse_engine() {
+        let dir = crate::testing::TempDir::new();
+        let program = dir
+            .path()
+            .join(if cfg!(windows) { "muse.exe" } else { "muse" });
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let search = std::env::join_paths([dir.path()]).unwrap();
+        let muse = known_engine("muse").unwrap();
+        assert_eq!(muse.programs, ["muse"]);
+        assert!(muse.args.is_empty(), "the host family runs `muse serve`");
+        assert!(muse.asks);
+        assert!(muse.found_in(&search));
     }
 
     #[test]

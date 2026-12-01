@@ -407,6 +407,7 @@ impl EngineDriver for HostDriver {
         let options = match family.as_str() {
             "claude" => options::claude(&spec, claude_path.as_deref()),
             "cursor" => options::cursor(&spec),
+            "muse" => options::muse(&spec),
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
                 None => {
@@ -418,8 +419,8 @@ impl EngineDriver for HostDriver {
             _ => json!({}),
         };
         // Cursor's model and mode are per-send overrides as well as per-agent options; the
-        // host hands them to `agent.send`.
-        let send_options = if family == "cursor" {
+        // host hands them to `agent.send`. Muse takes the effort the same way.
+        let send_options = if matches!(family.as_str(), "cursor" | "muse") {
             options.clone()
         } else {
             json!({})
@@ -505,6 +506,10 @@ impl EngineDriver for HostDriver {
         refresh: bool,
         probe: &crate::agents::tools_report::ToolsProbe,
     ) -> Result<Option<orbyn_contracts::EngineTools>> {
+        // Muse Code has no ACP mode: the wrapped driver would start `muse` as an ACP agent, which it is not.
+        if self.pool.family == "muse" {
+            return Ok(None);
+        }
         self.inner.tools(cwd, init, refresh, probe).await
     }
 
@@ -513,6 +518,9 @@ impl EngineDriver for HostDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
+        if self.pool.family == "muse" {
+            return Ok(None);
+        }
         let Some(agent) = &self.acp else {
             return self.inner.models().await;
         };
