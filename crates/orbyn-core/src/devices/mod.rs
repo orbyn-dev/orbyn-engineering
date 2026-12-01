@@ -11,6 +11,7 @@ mod agent_access;
 mod agent_device;
 mod agent_requests;
 mod parse;
+mod state;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod tool_settings;
@@ -19,6 +20,8 @@ mod tool_settings_tests;
 mod tools;
 mod versions;
 
+#[cfg(test)]
+mod state_tests;
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +86,10 @@ pub struct Devices {
     /// Where the optional `agent-device` tarball is unpacked: `<data_dir>/devices/agent-device`.
     data_dir: PathBuf,
     busy: Mutex<HashSet<String>>,
+    /// When each listed emulator serial first stopped answering, until it answers again (`state`).
+    silent: Mutex<HashMap<String, std::time::Instant>>,
+    /// How long a serial stays silent before it reads as frozen.
+    unresponsive_after: Duration,
     /// The last location this service set per device id. Neither platform reads a
     /// simulated location back, so the drawer's state comes from here.
     locations: Mutex<HashMap<String, tool_settings::RememberedLocation>>,
@@ -133,6 +140,8 @@ impl Devices {
             avd_home: default_avd_home(),
             data_dir,
             busy: Mutex::new(HashSet::new()),
+            silent: Mutex::new(HashMap::new()),
+            unresponsive_after: state::UNRESPONSIVE_AFTER,
             locations: Mutex::new(HashMap::new()),
             xcode_dir: default_xcode_dir(),
             xcode_dir_needed: AtomicBool::new(false),
@@ -160,6 +169,8 @@ impl Devices {
             avd_home,
             data_dir,
             busy: Mutex::new(HashSet::new()),
+            silent: Mutex::new(HashMap::new()),
+            unresponsive_after: Duration::ZERO,
             locations: Mutex::new(HashMap::new()),
             xcode_dir: None,
             xcode_dir_needed: AtomicBool::new(false),
@@ -731,6 +742,9 @@ impl Devices {
                         foldable: self.avd_foldable(&name),
                         fold: None,
                         orientation: None,
+                        unresponsive_secs: None,
+                        exit_code: None,
+                        ended_secs_ago: None,
                     },
                     // Unused while shutdown; the booted row replaces it with the serial.
                     tool_id: name.clone(),
@@ -742,6 +756,38 @@ impl Devices {
             let name = name.unwrap_or_else(|| serial.clone());
             let id = format!("android:{name}");
             if !parse::valid_id(&id) {
+                continue;
+            }
+            let probe = self.boot_probe(adb, &serial).await;
+            if probe != state::Probe::Ready {
+                // A device that is starting or silent answers none of the reads below, so the row says only that.
+                let (state, unresponsive_secs) = match probe {
+                    state::Probe::Frozen { secs } => (DeviceState::Frozen, Some(secs)),
+                    _ => (DeviceState::Booting, None),
+                };
+                let row = ListedDevice {
+                    device: Device {
+                        id,
+                        name: name.clone(),
+                        platform: DevicePlatform::Android,
+                        state,
+                        version: String::new(),
+                        foldable: self.avd_foldable(&name),
+                        fold: None,
+                        orientation: None,
+                        unresponsive_secs,
+                        exit_code: None,
+                        ended_secs_ago: None,
+                    },
+                    tool_id: serial.clone(),
+                };
+                match positions.get(&name).copied() {
+                    Some(index) => devices[index] = row,
+                    None => {
+                        positions.insert(name, devices.len());
+                        devices.push(row);
+                    }
+                }
                 continue;
             }
             let version = self
@@ -773,6 +819,9 @@ impl Devices {
                     foldable,
                     fold,
                     orientation,
+                    unresponsive_secs: None,
+                    exit_code: None,
+                    ended_secs_ago: None,
                 },
                 tool_id: serial.clone(),
             };
