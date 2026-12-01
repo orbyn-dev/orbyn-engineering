@@ -2,6 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import { engines as fixtureEngines } from "../../../../mock/fixtures";
+import { useWorkspace } from "../../../product/state/workspace";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { useWrites } from "../writes/store";
@@ -9,7 +11,11 @@ import { BoardView } from "./BoardView";
 
 /** Reassign engine on a card that could not start: the menu's way to the drop on an engine chip, by keyboard or pointer. */
 let mock: MockApi;
+const engineRow = (id: string, installed = true) => ({ ...fixtureEngines[0]!, id, name: id, installed });
+const listEngines = (...rows: ReturnType<typeof engineRow>[]) => useWorkspace.setState({ engines: { data: rows, error: null, loading: false } });
+
 beforeEach(() => {
+  listEngines(engineRow("claude"), engineRow("codex"), engineRow("opencode"), engineRow("gemini", false));
   mock = installMockFetch();
   useConnection.setState({ remote: false });
   useWrites.setState({ ops: {} });
@@ -34,6 +40,25 @@ describe("Reassign engine", () => {
     await user.click(screen.getByRole("menuitem", { name: "Start on opencode" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("Start this task on another engine?");
     expect(posts()).toHaveLength(0);
+  });
+
+  it("offers every installed engine the service lists, routed or not, and none that is not installed", async () => {
+    mock.reset("crew-could-not-start");
+    const user = userEvent.setup();
+    await openMenu(user, /^Actions for Rename returnTo/);
+    expect(await screen.findByRole("menuitem", { name: "Start on claude" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Start on opencode" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Start on gemini" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Start on codex" })).toBeNull();
+  });
+
+  it("stays unreachable only when the service lists no other installed engine", async () => {
+    listEngines(engineRow("codex"), engineRow("claude", false));
+    mock.reset("crew-could-not-start");
+    const user = userEvent.setup();
+    await openMenu(user, /^Actions for Rename returnTo/);
+    expect(await screen.findByText("No other engine is listed")).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: /^Start on/ })).toBeNull();
   });
 
   it("sends one POST naming the engine, by keyboard, and says its lead is asked", async () => {
