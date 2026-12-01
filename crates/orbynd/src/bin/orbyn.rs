@@ -3,6 +3,8 @@
 //! through `service.json` in the data folder, which the service writes at start, and
 //! removes at exit.
 
+#[path = "../cli/app.rs"]
+mod cli_app;
 #[path = "../cli/bridge.rs"]
 mod cli_bridge;
 #[path = "../cli/service.rs"]
@@ -29,10 +31,6 @@ const WAIT_POLL: Duration = Duration::from_millis(200);
 const REPAIR_HINT_BYTES: u64 = 1024 * 1024 * 1024;
 /// How long a started service gets to say it is ready.
 const START_LIMIT: Duration = Duration::from_secs(20);
-/// How long `orbyn app` waits for the desktop app to report it took the link.
-const APP_ACK_WAIT: Duration = Duration::from_millis(5000);
-/// Milliseconds to wait for an acknowledgement; `0` opens and reports nothing.
-const APP_ACK_WAIT_VARIABLE: &str = "ORBYN_APP_ACK_WAIT_MS";
 /// Set to `-`, this prints what would have opened. Anything else is the program to use.
 const OPENER_VARIABLE: &str = "ORBYN_OPENER";
 
@@ -1035,84 +1033,6 @@ async fn start(cli: &Cli, path: Option<&Path>, no_open: bool) -> Outcome<()> {
     Ok(())
 }
 
-async fn open_app(cli: &Cli, path: Option<&Path>) -> Outcome<()> {
-    let Some(path) = path else {
-        return open_current_folder_in_app(cli).await;
-    };
-    let service = Service::find(&data_dir(cli)?)?;
-    let project = project_for(&service, path).await?;
-    open_and_acknowledge(cli, &service, &format!("orbyn://new/{project}")).await
-}
-
-/// With no folder, the current one only when it is in a Git repository and a service runs.
-async fn open_current_folder_in_app(cli: &Cli) -> Outcome<()> {
-    let Some(folder) = std::env::current_dir()
-        .ok()
-        .filter(|folder| inside_git_repo(folder))
-    else {
-        return open("orbyn://");
-    };
-    let Some(service) = data_dir(cli).and_then(|data| Service::find(&data)).ok() else {
-        return open("orbyn://");
-    };
-    match project_for(&service, &folder).await {
-        Ok(project) => open_and_acknowledge(cli, &service, &format!("orbyn://new/{project}")).await,
-        Err(_) => open_and_acknowledge(cli, &service, "orbyn://").await,
-    }
-}
-
-/// Opens a link through the system opener, then reports whether the desktop app took it.
-async fn open_and_acknowledge(cli: &Cli, service: &Service, link: &str) -> Outcome<()> {
-    let nonce = new_nonce()?;
-    open(&format!("{link}?ack={nonce}"))?;
-    let wait = app_ack_wait();
-    if wait.is_zero() {
-        return Ok(());
-    }
-    let acknowledged = wait_for_ack(service, &nonce, wait).await;
-    if cli.json {
-        println!("{}", json!({ "acknowledged": acknowledged }));
-    } else if acknowledged {
-        println!("Opened in the desktop app.");
-    } else {
-        println!("Sent the link; no desktop app confirmed it. Is the app installed and running?");
-    }
-    Ok(())
-}
-
-/// 128 random bits as lowercase hex, so each opening has its own acknowledgement.
-fn new_nonce() -> Outcome<String> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes)
-        .map_err(|error| Failure::new(format!("Could not make a link acknowledgement: {error}")))?;
-    Ok(orbyn_core::util::hex(&bytes))
-}
-
-fn app_ack_wait() -> Duration {
-    std::env::var(APP_ACK_WAIT_VARIABLE)
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .map(Duration::from_millis)
-        .unwrap_or(APP_ACK_WAIT)
-}
-
-/// Polls until the desktop app takes the link, or the wait runs out. A request that fails
-/// counts as no answer.
-async fn wait_for_ack(service: &Service, nonce: &str, wait: Duration) -> bool {
-    let started = Instant::now();
-    loop {
-        let answer = service.get(&format!("/api/links/ack/{nonce}")).await;
-        if answer.is_ok_and(|body| body["acknowledged"].as_bool() == Some(true)) {
-            return true;
-        }
-        let elapsed = started.elapsed();
-        if elapsed >= wait {
-            return false;
-        }
-        tokio::time::sleep(WAIT_POLL.min(wait - elapsed)).await;
-    }
-}
-
 /// Whether `start` or a parent holds `.git`: a filesystem check, so nothing runs.
 fn inside_git_repo(start: &Path) -> bool {
     start
@@ -1361,7 +1281,7 @@ async fn run(cli: Cli) -> Outcome<()> {
                 .map_err(Failure::new);
         }
         Command::Start { path, no_open } => return start(&cli, path.as_deref(), *no_open).await,
-        Command::App { path } => return open_app(&cli, path.as_deref()).await,
+        Command::App { path } => return cli_app::open_app(&cli, path.as_deref()).await,
         Command::Service(service) => return service_command(&cli, service),
         Command::Browser(BrowserCommand::Setup) => {
             if !cfg!(any(target_os = "macos", windows)) {
