@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import type { ThreadItem } from "../../../product/timeline/types";
+import {
+  continueListLine,
+  indentListLine,
+  localCommand,
+  promptHistory,
+  recallStep,
+  type RecallPosition,
+} from "./composerInput";
+
+const message = (text: string, role: string): ThreadItem =>
+  ({ kind: "message", role, text, done: true, key: text, seq: 0, ts: "2026-01-01T00:00:00Z", runId: null }) as ThreadItem;
+
+const tool: ThreadItem = {
+  kind: "tool",
+  key: "tool",
+  seq: 1,
+  ts: "2026-01-01T00:00:00Z",
+  runId: null,
+  callId: "call",
+  name: "Read",
+  args: "{}",
+  output: "",
+  result: "ok",
+  done: true,
+  exitCode: null,
+};
+
+describe("localCommand", () => {
+  it("recognises the slash command the composer answers itself, with surrounding whitespace", () => {
+    expect(localCommand("/usage-limits")).toBe("usage-limits");
+    expect(localCommand("  /usage-limits  ")).toBe("usage-limits");
+    expect(localCommand("/usage-limits\n")).toBe("usage-limits");
+  });
+
+  it("leaves commands for the agent, arguments, and ordinary text to the send path", () => {
+    expect(localCommand("/compact")).toBeNull();
+    expect(localCommand("/usage-limits now")).toBeNull();
+    expect(localCommand("/Usage-Limits")).toBeNull();
+    expect(localCommand("usage-limits")).toBeNull();
+    expect(localCommand("please run /usage-limits")).toBeNull();
+    expect(localCommand("")).toBeNull();
+  });
+});
+
+describe("promptHistory", () => {
+  it("keeps the user's messages in order and leaves assistant messages and tool rows out", () => {
+    expect(promptHistory([
+      message("first question", "user"),
+      message("an answer", "assistant"),
+      tool,
+      message("second question", "user"),
+    ])).toEqual(["first question", "second question"]);
+  });
+
+  it("has no history for a thread with no messages", () => {
+    expect(promptHistory([])).toEqual([]);
+  });
+});
+
+describe("recallStep", () => {
+  const history = ["one", "two", "three"];
+
+  it("walks back from an empty composer to the newest prompt, then older ones", () => {
+    const last = recallStep(history, null, "", -1);
+    expect(last).toEqual({ position: { index: 2, text: "three" }, text: "three" });
+    const older = recallStep(history, last?.position ?? null, "three", -1);
+    expect(older).toEqual({ position: { index: 1, text: "two" }, text: "two" });
+  });
+
+  it("walks forward to the newest prompt and then clears the composer", () => {
+    const older: RecallPosition = { index: 0, text: "one" };
+    expect(recallStep(history, older, "one", 1)).toEqual({ position: { index: 1, text: "two" }, text: "two" });
+    expect(recallStep(history, { index: 2, text: "three" }, "three", 1)).toEqual({ position: null, text: "" });
+  });
+
+  it("stops at the oldest prompt instead of wrapping", () => {
+    expect(recallStep(history, { index: 0, text: "one" }, "one", -1)).toBeNull();
+  });
+
+  it("does not recall over text the person edited, and does not move forward from an empty draft", () => {
+    expect(recallStep(history, { index: 2, text: "three" }, "three, but edited", -1)).toBeNull();
+    expect(recallStep(history, null, "typing", -1)).toBeNull();
+    expect(recallStep(history, null, "", 1)).toBeNull();
+    expect(recallStep(history, null, "typing", 1)).toBeNull();
+  });
+
+  it("has nothing to recall when history is empty", () => {
+    expect(recallStep([], null, "", -1)).toBeNull();
+  });
+
+  it("clears the draft beyond the newest prompt when history is shorter than the position", () => {
+    expect(recallStep(["one"], { index: 3, text: "gone" }, "gone", 1)).toEqual({ position: null, text: "" });
+  });
+});
+
+describe("continueListLine", () => {
+  it("carries a bullet onto the next line", () => {
+    expect(continueListLine("- one", 5)).toEqual({ text: "- one\n- ", caret: 8 });
+    expect(continueListLine("* one", 5)).toEqual({ text: "* one\n* ", caret: 8 });
+    expect(continueListLine("+ one", 5)).toEqual({ text: "+ one\n+ ", caret: 8 });
+  });
+
+  it("counts a numbered list up and keeps its delimiter", () => {
+    expect(continueListLine("1. one", 6)).toEqual({ text: "1. one\n2. ", caret: 10 });
+    expect(continueListLine("9) one", 6)).toEqual({ text: "9) one\n10) ", caret: 11 });
+  });
+
+  it("carries a quote and a task's unchecked box", () => {
+    expect(continueListLine("> quote", 7)).toEqual({ text: "> quote\n> ", caret: 10 });
+    expect(continueListLine("- [ ] task", 10)).toEqual({ text: "- [ ] task\n- [ ] ", caret: 17 });
+    expect(continueListLine("- [x] task", 10)).toEqual({ text: "- [x] task\n- [ ] ", caret: 17 });
+  });
+
+  it("keeps the item's indentation", () => {
+    expect(continueListLine("  2. nested", 11)).toEqual({ text: "  2. nested\n  3. ", caret: 17 });
+  });
+
+  it("leaves ordinary lines and an empty marker alone", () => {
+    expect(continueListLine("plain text", 10)).toBeNull();
+    expect(continueListLine("- ", 2)).toBeNull();
+    expect(continueListLine("> ", 2)).toBeNull();
+  });
+
+  it("inserts at the caret on the line the person is editing", () => {
+    expect(continueListLine("before\n- item\nafter", 13)).toEqual({ text: "before\n- item\n- \nafter", caret: 16 });
+  });
+
+  it("uses the whole text when there is no next line", () => {
+    expect(continueListLine("first\n1. last", 13)).toEqual({ text: "first\n1. last\n2. ", caret: 17 });
+  });
+});
+
+describe("indentListLine", () => {
+  it("nests a list item two spaces and keeps the caret with it", () => {
+    expect(indentListLine("- one", 0, false)).toEqual({ text: "  - one", caret: 2 });
+    expect(indentListLine("- one", 5, false)).toEqual({ text: "  - one", caret: 7 });
+    expect(indentListLine("1. one", 2, false)).toEqual({ text: "  1. one", caret: 4 });
+    expect(indentListLine("> quote", 3, false)).toEqual({ text: "  > quote", caret: 5 });
+  });
+
+  it("lifts one indentation step and never leaves the caret before the line", () => {
+    expect(indentListLine("  - one", 7, true)).toEqual({ text: "- one", caret: 5 });
+    expect(indentListLine("    - one", 2, true)).toEqual({ text: "  - one", caret: 0 });
+  });
+
+  it("does nothing for an ordinary line, a list without indentation, or a line outside any list", () => {
+    expect(indentListLine("plain text", 4, false)).toBeNull();
+    expect(indentListLine("- one", 5, true)).toBeNull();
+    expect(indentListLine("  plain", 5, true)).toBeNull();
+  });
+
+  it("only changes the line the caret is on", () => {
+    expect(indentListLine("plain\n- item", 12, false)).toEqual({ text: "plain\n  - item", caret: 14 });
+  });
+});
