@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_IMAGE_CHARS, clampAngle, controlsFor, hingeLabel, nextOrientation, orientationLabel, plain, platformLabel, postureLabel, screenshotSrc, stateLabel } from "./model";
+import { MAX_IMAGE_CHARS, clampAngle, controlsFor, crashedNumbers, frozenSentence, hingeLabel, nextOrientation, orientationLabel, plain, platformLabel, postureLabel, screenshotSrc, stateLabel } from "./model";
 
 const ALL = ["screenshot", "rotate", "button", "power_off", "fold", "unfold", "hinge", "hinge_preset"] as const;
 
@@ -79,4 +79,24 @@ describe("screenshotSrc", () => {
 
 it("clamps a hinge angle to 1 to 179", () => {
   expect([clampAngle(0), clampAngle(180), clampAngle(90.4), clampAngle(-5)]).toEqual([1, 179, 90, 1]);
+});
+
+describe("the frozen and crashed numbers", () => {
+  it("says the seconds only when the service sent them", () => {
+    expect(frozenSentence(12)).toBe("The emulator has not answered for 12 seconds.");
+    expect(frozenSentence(1)).toBe("The emulator has not answered for 1 second.");
+    expect(frozenSentence(undefined)).toBe("The emulator has not answered.");
+    expect(frozenSentence(-3)).toBe("The emulator has not answered.");
+  });
+
+  it("writes the exit code and the age from whichever the service sent", () => {
+    expect(crashedNumbers({ exit_code: 9, ended_secs_ago: 4 })).toBe("Exit code 9 · 0:04 ago");
+    expect(crashedNumbers({ exit_code: 0 })).toBe("Exit code 0");
+    expect(crashedNumbers({ ended_secs_ago: 75 })).toBe("1:15 ago");
+    expect(crashedNumbers({})).toBeNull();
+  });
+
+  it("words the booting state as Starting", () => {
+    expect(stateLabel("booting")).toBe("Starting");
+  });
 });

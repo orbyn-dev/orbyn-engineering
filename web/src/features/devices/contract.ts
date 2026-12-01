@@ -47,6 +47,12 @@ export interface Device {
   orientation?: Orientation;
   /** Only when `foldable` and the device is booted. */
   fold?: Fold;
+  /** `frozen` only: whole seconds the device has not answered. */
+  unresponsive_secs?: number;
+  /** `crashed` only, when the tool reported it: the process's exit code. */
+  exit_code?: number;
+  /** `crashed` only, when known: whole seconds since it ended. */
+  ended_secs_ago?: number;
 }
 
 export interface PlatformStatus {
