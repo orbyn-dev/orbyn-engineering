@@ -124,10 +124,63 @@ it("says the list is cut when the read is truncated, and the filter takes at mos
   const mock = createIssuesMock({ trackers: GITLAB });
   const read = mock.scopesOf;
   mock.scopesOf = async (tracker, search, signal) => ({ ...(await read(tracker, search, signal)), truncated: true });
+
+// ---- the four states of the list (issue-tracker-repository-loading, -read-failed, -no-match, -none) ----
+
+it("says Loading repositories… while the read is on its way, and offers no Save yet", async () => {
+  const mock = createIssuesMock({ trackers: GITLAB });
+  let release: (() => void) | undefined;
+  const read = mock.scopesOf;
+  mock.scopesOf = async (tracker, search, signal) => { await new Promise<void>((resolve) => { release = resolve; }); return read(tracker, search, signal); };
   setIssuesApi(mock);
   render(<IssueTrackersSettings projectId="p1" />);
   const user = userEvent.setup();
   await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
   expect(await screen.findByText("Showing the first 100. Type to narrow the list.")).toBeVisible();
   expect(screen.getByRole("searchbox", { name: "Filter repositories" })).toHaveAttribute("maxlength", "64");
+
+  expect(await screen.findByRole("status")).toHaveTextContent("Loading repositories…");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  release?.();
+  expect(await screen.findByRole("radio", { name: "group/app" })).toBeVisible();
+  expect(screen.queryByText("Loading repositories…")).toBeNull();
+});
+
+it("a failed read says it could not read, with the service's words, and Retry reads again", async () => {
+  const mock = createIssuesMock({ trackers: GITLAB });
+  const read = mock.scopesOf;
+  let fails = true;
+  mock.scopesOf = async (tracker, search, signal) => {
+    if (fails) throw new Error("GitLab did not answer.");
+    return read(tracker, search, signal);
+  };
+  setIssuesApi(mock);
+  render(<IssueTrackersSettings projectId="p1" />);
+  const user = userEvent.setup();
+  await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn’t read the repositories. GitLab did not answer.");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  fails = false;
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("radio", { name: "group/app" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("says No repository matches. when the filter finds nothing, and keeps the filter", async () => {
+  await start({ trackers: GITLAB });
+  const user = userEvent.setup();
+  await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
+  await user.type(await screen.findByRole("searchbox", { name: "Filter repositories" }), "zzzz");
+  expect(await screen.findByText("No repository matches.")).toBeVisible();
+  expect(screen.getByRole("searchbox", { name: "Filter repositories" })).toHaveValue("zzzz");
+  expect(screen.queryByRole("radio")).toBeNull();
+});
+
+it("says No repository to choose from. when the connection has none, and Save stays off", async () => {
+  await start({ trackers: GITLAB, scopes: { gitlab: { scopes: [], can_list: true } } });
+  const user = userEvent.setup();
+  await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
+  expect(await screen.findByText("No repository to choose from.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 });
