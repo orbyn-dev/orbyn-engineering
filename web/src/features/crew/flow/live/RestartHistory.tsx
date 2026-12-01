@@ -16,7 +16,7 @@ export function RestartHistory({ id }: { id: string }) {
   });
   if (lines.length === 0) return null;
   return (
-    <section className="fv-box fv-history" aria-label="Restart history">
+    <section className="fv-box" aria-label="Restart history">
       <h3>Restart history</h3>
       <ol className="fv-history-list">
         {lines.map((line) => (
