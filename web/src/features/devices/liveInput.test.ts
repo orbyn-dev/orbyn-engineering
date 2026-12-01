@@ -19,6 +19,8 @@ function install(options: { actions?: ActionType[]; act?: (action: DeviceAction,
     },
     tools: async () => ({ tools: [], checked_at: "2026-11-08T10:00:00Z" }),
     installAgentDevice: async () => ({ state: "done" as const }),
+    start: async () => { throw new Error("not used"); },
+    restart: async () => { throw new Error("not used"); },
   };
   setDevicesApi(api);
   return calls;
