@@ -6,16 +6,18 @@
  * mock's own guess (the doc leaves open what Android reports at 130); the panel must render whatever comes back.
  *
  * `createDevicesPlannedMock` covers the pieces docs/devices.md does not define (tools, their versions, the one Orbyn install, the
- * agent-access toggle, the H27 permission flow, the live screen stream and its pointer/typing input, and the driving agent's
- * hold). The production client for those answers nothing; only this mock makes the setup, agent and live frames interactive.
- * The H26 Device tools drawer mocks its real routes in `web/mock/deviceToolsApi.ts`, installed through `setDeviceToolsApi`.
+ * setup hub's access toggle, the live screen stream and its pointer/typing input, and the driving agent's hold). The production
+ * client for those answers nothing; only this mock makes the setup and live frames interactive. The H26 Device tools drawer and
+ * the H27 permission surface mock their real routes in `web/mock/deviceToolsApi.ts` and `web/mock/agentDeviceApi.ts`, installed
+ * through `setDeviceToolsApi` and `setAgentApi`.
  */
 import { ApiFailure } from "../src/api/client.ts";
 import type { DeviceToolRow } from "../src/generated/DeviceToolRow.ts";
 import type { ActionResult, ActionType, Device, DeviceAction, DeviceDetail, DeviceList, DeviceState, DevicesApi, Fold, PlatformStatus } from "../src/features/devices/contract.ts";
 import { createDeviceToolsMock, type DeviceToolsMock } from "./deviceTools.ts";
+export { createAgentDeviceApiMock, createAgentMock } from "./agentDeviceApi.ts";
 export { createDeviceToolsApiMock, createToolsMock, deviceToolsFixture } from "./deviceToolsApi.ts";
-import type { AgentAccessState, AgentDeviceGrant, AgentDeviceRequest, DeviceAgentState, DeviceLiveFrame, DevicePoint, DevicePointerInput, DeviceTool, DevicesLivePlannedApi, DevicesPlannedApi, InstallProgress, ToolSnapshot, ToolVersions } from "../src/features/devices/planned.ts";
+import type { DeviceAgentState, DeviceLiveFrame, DevicePoint, DevicePointerInput, DeviceTool, DevicesLivePlannedApi, DevicesPlannedApi, InstallProgress, ToolSnapshot, ToolVersions } from "../src/features/devices/planned.ts";
 
 
 /** A 1 by 1 PNG, as base64. */
@@ -212,7 +214,7 @@ function androidTools(missing = true): DeviceTool[] {
 export interface DevicesPlannedMock extends DevicesPlannedApi, DevicesLivePlannedApi {
   /** How many times a version check ran. */
   checks: number;
-  /** Every agent-access write, in order. */
+  /** Every setup-hub access write, in order. */
   accessWrites: boolean[];
   /** Every restart request, by device id. */
   restarts: string[];
@@ -244,9 +246,6 @@ export function createDevicesPlannedMock(init: {
   androidTools?: DeviceTool[];
   versions?: DeviceTool[];
   supported?: boolean;
-  agentRequest?: AgentDeviceRequest | null;
-  agentGrant?: AgentDeviceGrant | null;
-  agentReason?: string;
   /** The Planned live screen. Omitted or `false` means the service has no live stream (`null`, Planned). */
   live?: {
     screen?: string;
@@ -270,12 +269,6 @@ export function createDevicesPlannedMock(init: {
   let offline = init.offline === true;
   let access = init.access === true;
   let failInstall = false;
-  let agent: AgentAccessState = {
-    enabled: access,
-    request: init.agentRequest ?? null,
-    grant: init.agentGrant ?? null,
-    ...(init.agentReason ? { reason: init.agentReason } : {}),
-  };
   const live = init.live === false || init.live === undefined ? null : init.live;
   let hold: DeviceAgentState = {
     status: live?.agent ?? "off",
@@ -346,7 +339,6 @@ export function createDevicesPlannedMock(init: {
     async setAccess(on) {
       await wait();
       access = on;
-      agent = { ...agent, enabled: on, ...(on ? {} : { request: null, grant: null }) };
       this.accessWrites.push(on);
       return access;
     },
@@ -367,35 +359,6 @@ export function createDevicesPlannedMock(init: {
     async deviceTools() {
       await wait();
       return null;
-    },
-    async agentAccess() {
-      await wait();
-      return { ...agent };
-    },
-    async setAgentAccess(on) {
-      await wait();
-      access = on;
-      agent = { ...agent, enabled: on, reason: undefined, ...(on ? {} : { request: null, grant: null }) };
-      this.accessWrites.push(on);
-      return { ...agent };
-    },
-    async answerAgentRequest(id, decision) {
-      await wait();
-      if (!agent.enabled) throw new ApiFailure("agent_access_off", "Agent access is off.", 403);
-      const request = agent.request;
-      if (!request || request.id !== id) return { ...agent };
-      if (decision === "deny") agent = { ...agent, request: null, grant: null };
-      else agent = {
-        ...agent,
-        request: null,
-        grant: { agent: request.agent, device: request.device, scope: decision === "once" ? "once" : "thread", thread: request.thread, by: "person" },
-      };
-      return { ...agent };
-    },
-    async revokeAgentAccess() {
-      await wait();
-      agent = { ...agent, grant: null };
-      return { ...agent };
     },
     async stream(_id, onFrame: (frame: DeviceLiveFrame) => void, signal?: AbortSignal) {
       if (!live) return null;

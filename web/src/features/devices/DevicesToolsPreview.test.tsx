@@ -1,14 +1,18 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { DevicesToolsPreview } from "./DevicesToolsPreview";
+import { agentApi, setAgentApi } from "./agentApi";
 import { setDevicesApi } from "./api";
 import { setDevicesPlannedApi } from "./planned";
 import { setDeviceToolsApi } from "./toolsApi";
+import type { AgentDeviceApiMock } from "../../../mock/agentDeviceApi";
 
 afterEach(() => {
   setDevicesApi(null);
   setDevicesPlannedApi(null);
   setDeviceToolsApi(null);
+  setAgentApi(null);
   vi.unstubAllGlobals();
 });
 
@@ -81,10 +85,42 @@ it("draws agent access off with the failed call and no ask", async () => {
   expect(screen.queryByText("Waiting for you")).toBeNull();
 });
 
-it("answers a waiting request only when the person chooses", async () => {
+it("answers a waiting request only when the person chooses, one write per answer", async () => {
+  const user = userEvent.setup();
+  for (const [label, decision] of [["Deny", "deny"], ["Allow once", "once"], ["Allow for this thread", "thread"]] as const) {
+    const view = render(<DevicesToolsPreview frame="device-agent-permission" />);
+    const button = await view.findByRole("button", { name: label });
+    const api = agentApi() as AgentDeviceApiMock;
+    expect(api.writes).toEqual([]);
+    await user.click(button);
+    await waitFor(() => expect(api.writes).toEqual([{ type: "answer", id: "req-1", decision }]));
+    await waitFor(() => expect(view.queryByText("Waiting for you")).toBeNull());
+    if (decision === "thread") expect(view.getByRole("button", { name: "Device" })).toBeVisible();
+    else expect(view.queryByRole("button", { name: "Device" })).toBeNull();
+    view.unmount();
+  }
+});
+
+it("ignores a second answer while one write is in flight", async () => {
+  render(<DevicesToolsPreview frame="device-agent-permission" />);
+  const button = await screen.findByRole("button", { name: "Deny" });
+  const api = agentApi() as AgentDeviceApiMock;
+  const release = api.holdNextWrite();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(api.writes).toEqual([{ type: "answer", id: "req-1", decision: "deny" }]);
+  release();
+  await waitFor(() => expect(screen.queryByText("Waiting for you")).toBeNull());
+  expect(api.writes).toHaveLength(1);
+});
+
+it("shows the service's own answer refusal in one alert", async () => {
+  const user = userEvent.setup();
   render(<DevicesToolsPreview frame="device-agent-permission" />);
   const button = await screen.findByRole("button", { name: "Allow once" });
-  button.click();
-  await waitFor(() => expect(screen.queryByText("Waiting for you")).toBeNull());
-  expect(screen.getByRole("button", { name: "Device" })).toBeVisible();
+  const api = agentApi() as AgentDeviceApiMock;
+  api.failNextWrite("agent_access_off");
+  await user.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Agent access is off.");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
 });
