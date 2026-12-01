@@ -1101,7 +1101,7 @@ export function createMockApi(options: MockOptions = {}) {
         return seg[2] === "otlp" ? { status: 200, body: { ok: true, status: 200, message: null } } : { status: 204 };
       // No desktop app is attached to this service.
       case "GET /api/shell":
-        return { status: 200, body: { attached: false, windows: 0, facts: { cli: null, permissions: [] } } satisfies ShellStatus };
+        return { status: 200, body: { attached: false, windows: 0, facts: { cli: null, permissions: [] }, background: { paused: false, rule: null, profile: "balanced" } } satisfies ShellStatus };
       case "GET /api/storage":
         if (seg[2] === "cleanup" && seg[3] === "preview") return { status: 200, body: cleanupPreviewOverride ?? cleanupSummary() };
         return { status: 200, body: null };

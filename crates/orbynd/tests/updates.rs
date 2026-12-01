@@ -363,7 +363,13 @@ async fn a_window_reaches_the_shell_only_through_listed_actions() {
         .send("/api/shell/actions", json!({ "action": "zoom_in" }))
         .await;
     assert_eq!(code, 422);
-    assert_eq!(server.json("/api/shell").await["attached"], false);
+    let status = server.json("/api/shell").await;
+    assert_eq!(status["attached"], false);
+    // Background work reports its profile and that no rule holds it, with or without a shell.
+    assert_eq!(
+        status["background"],
+        json!({ "paused": false, "rule": null, "profile": "balanced" })
+    );
 }
 
 #[tokio::test]
