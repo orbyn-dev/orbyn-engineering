@@ -63,8 +63,21 @@ export interface LinearStandIn extends StandInServer {
   state: LinearStandInState;
 }
 
+/** One request body the Azure DevOps stand-in read, as parsed JSON, with the content type the service sent it as. */
+export interface RecordedBody {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  contentType: string;
+  body: unknown;
+}
+
 export interface AzureStandIn extends StandInServer {
   state: AzureStandInState;
+  /** Every JSON body the stand-in read, in order (a create's JSON patch, a comment's text, an edit's patch). */
+  bodies: RecordedBody[];
+  /** The comment reactions now held, as `workItemId:commentId:kind`. */
+  reactions: ReadonlySet<string>;
 }
 
 type RequestHandler = (request: IncomingMessage, response: ServerResponse, url: URL, origin: string) => Promise<void>;
@@ -272,7 +285,13 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
   const token = options.token ?? AZURE_STANDIN_TOKEN;
   const requests: RecordedRequest[] = [];
   const reactions = new Set<string>();
+  const bodies: RecordedBody[] = [];
   const { server, origin } = await startServer(async (request, response, url) => {
+    const read = async (): Promise<unknown> => {
+      const body = await readJson(request);
+      bodies.push({ method: request.method ?? "GET", path: url.pathname, query: queryOf(url), contentType: request.headers["content-type"] ?? "", body });
+      return body;
+    };
     const authorized = azureAuthorized(request.headers.authorization, token);
     recordRequest(requests, request, url, authorized);
     if (!authorized) {
@@ -295,7 +314,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
       const rest = parts.slice(api + 2).map((part) => part.toLowerCase());
       const raw = parts.slice(api + 2);
       if (method === "POST" && rest.length === 1 && rest[0] === "wiql") {
-        const body = record(await readJson(request));
+        const body = record(await read());
         const wiql = stringValue(body.query) ?? "";
         const top = Math.max(0, Number(url.searchParams.get("$top") ?? "50") || 50);
         const rows = azureFilteredIssues(state, wiql).slice(0, top);
@@ -333,7 +352,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
       }
       if (rest.length === 2 && rest[1]?.startsWith("$") && method === "POST") {
         const kind = raw[1]?.slice(1) ?? state.workItemTypes[0] ?? "Bug";
-        const body = await readJson(request);
+        const body = await read();
         const input = Array.isArray(body) ? body.map((entry) => record(entry)) : [];
         const field = (path: string) => stringValue(input.find((entry) => entry.path === path)?.value);
         const id = state.issues.reduce((max, issue) => Math.max(max, issue.id), 0) + 1;
@@ -375,7 +394,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
           const rows = [...issue.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, 50);
           sendJson(response, 200, { totalCount: issue.comments.length, count: rows.length, comments: rows.map((row) => azureComment(state, row)) });
         } else {
-          const body = record(await readJson(request));
+          const body = record(await read());
           const now = new Date().toISOString();
           const comment = { id: nextAzureCommentId(state), body: stringValue(body.text) ?? "", author: memberOf(state.members, state.viewerId)?.login ?? state.viewerId, createdAt: now };
           issue.comments.push(comment);
@@ -413,7 +432,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
           azureNotFound(response, request, url);
           return;
         }
-        applyAzurePatch(state, issue, await readJson(request));
+        applyAzurePatch(state, issue, await read());
         sendJson(response, 200, azureItem(state, issue, origin));
         return;
       }
@@ -454,7 +473,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
     }
     notFound(response, request, url);
   });
-  return { origin, requests, stop: stopServer(server), token, state };
+  return { origin, requests, stop: stopServer(server), token, state, bodies, reactions };
 }
 
 /**
