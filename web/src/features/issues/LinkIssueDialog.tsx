@@ -6,8 +6,9 @@ import { navigate } from "../../product/state/route";
 import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { issuesApi, useTrackers } from "./api";
-import { TRACKER_NAMES, type IssueRef } from "./contract";
+import { TRACKER_NAMES, type IssueListFailure, type IssueRef } from "./contract";
 import { IssueGlyph } from "./IssueGlyph";
+import { FailedStrips } from "./IssueStates";
 import { useThreadIssues } from "./links";
 import { isTracker, notFoundWords, reasonOf, refKey, stateWord, trackerName } from "./model";
 import "./issues.css";
@@ -24,6 +25,8 @@ export function LinkIssueDialog({ thread, onClose }: { thread: Thread; onClose()
   const { issues: linked, reload } = useThreadIssues(thread.id);
   const [value, setValue] = useState("");
   const [found, setFound] = useState<IssueRef[] | null>(null);
+  // Trackers that did not answer while others did; one line each above the rows.
+  const [unreached, setUnreached] = useState<IssueListFailure[]>([]);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [chosen, setChosen] = useState<IssueRef | null>(null);
@@ -41,16 +44,20 @@ export function LinkIssueDialog({ thread, onClose }: { thread: Thread; onClose()
     if (!settled || noTracker) return;
     const id = ++latest.current;
     setFound(null);
+    setUnreached([]);
     setFailed(false);
     const timer = setTimeout(() => {
-      issuesApi().find(value.trim()).then(
-        (issues) => { if (id === latest.current) setFound(issues); },
+      issuesApi().search(value.trim()).then(
+        (answer) => { if (id === latest.current) { setFound(answer.issues); setUnreached(answer.failed); } },
         () => { if (id === latest.current) setFailed(true); },
       );
     }, value.trim() === "" ? 0 : SEARCH_MS);
     return () => clearTimeout(timer);
   }, [value, attempt, noTracker, settled]);
   const waited = useWaited(found === null && !failed);
+  // Every connected tracker failed and nothing came back: the whole search failed, so the "Can’t read your trackers" block takes over.
+  const allFailed = found !== null && found.length === 0 && connected.length > 0 && connected.every((row) => unreached.some((one) => one.tracker === row.tracker));
+  const strips = !allFailed && unreached.length > 0 ? <FailedStrips failed={unreached} onRetry={() => setAttempt(attempt + 1)} /> : null;
   const have = new Set(linked.map(refKey));
   const options = (found ?? []).filter((issue) => !have.has(refKey(issue)));
 
@@ -109,7 +116,7 @@ export function LinkIssueDialog({ thread, onClose }: { thread: Thread; onClose()
         onChange={(event) => { setValue(event.target.value); setChosen(null); setError(null); }}
         onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); list.current?.querySelector<HTMLElement>("[role=option]")?.focus(); } }}
       />
-      {failed ? (
+      {failed || allFailed ? (
         <div className="iss-dlg-empty" role="alert">
           <h3>Can’t read your trackers</h3>
           <p>{said} did not answer. Nothing is changed. Retry asks again.</p>
@@ -118,8 +125,13 @@ export function LinkIssueDialog({ thread, onClose }: { thread: Thread; onClose()
       ) : found === null ? (
         <div className="iss-dlg-list" aria-busy>{waited ? [72, 58, 66].map((width) => <span key={width} className="iss-bar" style={{ width: `${width}%`, height: 14 }} aria-hidden />) : null}</div>
       ) : options.length === 0 ? (
-        <p className="iss-quiet iss-dlg-none">{value.trim() === "" ? "No open issue to link." : "No issue matches."}</p>
+        <>
+          {strips}
+          <p className="iss-quiet iss-dlg-none">{value.trim() === "" ? "No open issue to link." : "No issue matches."}</p>
+        </>
       ) : (
+        <>
+        {strips}
         <ul id="iss-dlg-options" ref={list} role="listbox" aria-label="Matching issues" className="iss-dlg-list">
           {options.map((option) => {
             const on = chosen !== null && refKey(chosen) === refKey(option);
@@ -143,6 +155,7 @@ export function LinkIssueDialog({ thread, onClose }: { thread: Thread; onClose()
             );
           })}
         </ul>
+        </>
       )}
       {error ? <p className="field-error" role="alert">{error}</p> : null}
     </Dialog>

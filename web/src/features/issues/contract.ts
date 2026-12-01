@@ -10,8 +10,11 @@
  * are untrusted: render them as text only.
  */
 import type { IssueActivity } from "../../generated/IssueActivity";
+import type { IssueFind } from "../../generated/IssueFind";
+import type { IssueListFailure } from "../../generated/IssueListFailure";
 import type { PullChecks } from "../../generated/PullChecks";
 
+export type { IssueFind, IssueListFailure };
 export const TRACKER_KINDS = ["github", "gitlab", "azure_devops", "forgejo", "linear"] as const;
 export type TrackerKind = (typeof TRACKER_KINDS)[number];
 
@@ -247,6 +250,8 @@ export interface IssuesApi {
   links(signal?: AbortSignal): Promise<Record<string, IssueRef[]>>;
   /** A number, words or a pasted issue link, searched over the connected trackers. Empty when nothing matches; empty input lists the latest. */
   find(input: string, signal?: AbortSignal): Promise<IssueRef[]>;
+  /** `find`, with each tracker that did not answer while others did (`detail=1`). A service that answers the plain list has none failed. */
+  search(input: string, signal?: AbortSignal): Promise<IssueFind>;
   /** The first message for a thread started from this issue, framed so the issue's text is data. The person sees and edits it; nothing is written. */
   draft(issue: IssueTarget, signal?: AbortSignal): Promise<ThreadDraft>;
   /** One write per call: adds the link. An issue the tracker does not have is a 404 `not_found`. */

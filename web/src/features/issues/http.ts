@@ -1,6 +1,6 @@
 import { ApiFailure, request } from "../../api/client";
 import type {
-  CreateIssueInput, IssueDetail, IssueList, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow,
+  CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow,
 } from "./contract";
 import { commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./edit";
 
@@ -71,6 +71,12 @@ export function createHttpIssuesApi(): IssuesApi {
     get: async (issue, signal): Promise<IssueDetail> => readDetail(await request<IssueDetail>("GET", `/api/issues/item?${target(issue)}`, undefined, signal)),
     links: async (signal) => (await request<Record<string, IssueRef[]> | undefined>("GET", "/api/issues/links", undefined, signal)) ?? {},
     find: async (input, signal) => asArray<IssueRef>(await request<unknown>("GET", `/api/issues/find?${new URLSearchParams({ q: input })}`, undefined, signal)),
+    search: async (input, signal) => {
+      const body = await request<unknown>("GET", `/api/issues/find?${new URLSearchParams({ q: input, detail: "1" })}`, undefined, signal);
+      if (Array.isArray(body)) return { issues: body as IssueRef[], failed: [] };
+      const answer = (body ?? {}) as Partial<IssueFind>;
+      return { issues: asArray<IssueRef>(answer.issues), failed: asArray<IssueListFailure>(answer.failed) };
+    },
     draft: (issue, signal) => request<ThreadDraft>("GET", `/api/issues/draft?${target(issue)}`, undefined, signal),
     link: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links`, named(issue)),
     unlink: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links/remove`, named(issue)),
@@ -161,6 +167,7 @@ export function createLiveIssuesApi(http: IssuesApi = createHttpIssuesApi()): Is
     get: strict(http.get),
     links: quiet(http.links, {}),
     find: quiet(http.find, []),
+    search: quiet(http.search, { issues: [], failed: [] }),
     draft: strict(http.draft),
     link: strict(http.link),
     unlink: strict(http.unlink),
