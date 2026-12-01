@@ -20,6 +20,9 @@
  * what is stored for an assertion. Any other method and path answers `404` naming both, so a request the client was never meant to make fails the run loudly.
  * The service reaches it through the debug-only `ORBYN_E2E_TRACKER_ORIGIN_GITLAB=<origin>` override (`issues/host.rs`).
  *
+ * `failWrites(500 | 429 | null, { retryAfter })` makes every POST, PUT and DELETE answer that status with a GitLab-style JSON
+ * message (a `429` may carry `Retry-After`) while still recording the request and storing nothing; GETs stay normal.
+ *
  * The token travels only in the `PRIVATE-TOKEN` header. It is checked here and never recorded, logged or echoed: a request
  * records its method, path (as sent, `%2F` kept), query, its parsed JSON body (the client sends no secret in one) and whether
  * the header matched.
@@ -92,6 +95,8 @@ export interface GitLabStandIn {
   people: GitLabPersonFixture[];
   /** The username `GET /api/v4/user` answers: the signed-in user, the author of every comment written. */
   user: string;
+  /** Makes every write (POST, PUT, DELETE) answer `status` without storing it, or `null` to answer normally again. GETs are unaffected. */
+  failWrites(status: 500 | 429 | null, options?: { retryAfter?: string }): void;
   /** One issue as the stand-in stores it now (a copy). */
   issue(iid: number): GitLabIssueFixture | undefined;
   /** The awards stored on one issue, or on one of its notes when `note` is given (a copy). */
@@ -169,6 +174,7 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
   const updatedAt = new Map<number, string>();
   for (const issue of issues.values()) if (issue.state === "closed") closedAt.set(issue.iid, STAMP);
   const requests: RecordedGitLabRequest[] = [];
+  let failing: { status: 500 | 429; retryAfter?: string } | null = null;
   let origin = "";
   const prefix = `/api/v4/projects/${scope.replace(/\//g, "%2F")}`;
   const person = (id: number) => people.find((candidate) => candidate.id === id);
@@ -206,6 +212,13 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
     };
     if (!authorized) return answer(401, { message: "401 Unauthorized" });
     if (method === "GET" && path === "/api/v4/user") return answer(200, { username: user });
+    if (method !== "GET" && failing) {
+      return answer(
+        failing.status,
+        { message: failing.status === 429 ? "Retry later (stand-in rate limit)" : "500 Internal Server Error (stand-in upstream detail)" },
+        failing.retryAfter === undefined ? {} : { "retry-after": failing.retryAfter },
+      );
+    }
 
     if (path.startsWith(`${prefix}/`)) {
       const rest = path.slice(prefix.length);
@@ -306,6 +319,9 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
     user,
     awards: (iid, note) =>
       awards.filter((row) => row.iid === iid && row.note === note).map(({ id: _id, ...row }) => ({ ...row })),
+    failWrites: (status, options) => {
+      failing = status === null ? null : { status, ...(options?.retryAfter === undefined ? {} : { retryAfter: options.retryAfter }) };
+    },
     issue: (iid) => {
       const found = issues.get(iid);
       return found ? structuredClone(found) : undefined;
