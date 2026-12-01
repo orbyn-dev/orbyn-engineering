@@ -1430,3 +1430,70 @@ async fn permissions_cover_at_most_twenty_apps_sorted_by_id() {
         .collect();
     assert_eq!(covered, apps[..20].to_vec());
 }
+
+// The Xcode developer folder fallback.
+
+#[tokio::test]
+async fn simctl_retries_with_the_xcode_folder_when_only_the_command_line_tools_are_active() {
+    let fake = Fake::new();
+    set_apps(&fake);
+    fake.set("ui_appearance", "dark");
+    let xcode = fake.dir.path().join("Xcode/Developer");
+    std::fs::create_dir_all(&xcode).unwrap();
+    fake.set("developer_dir_required", xcode.display());
+    let mut devices = fake.devices();
+    devices.xcode_dir = Some(xcode.clone());
+
+    let state = devices.tools_state(IOS).await.unwrap();
+    assert_eq!(state.appearance.mode, Some(AppearanceMode::Dark));
+
+    // Once the retry worked the folder is passed at once: a later call fails no extra simctl call first.
+    let before = fake.calls().len();
+    devices.tools_state(IOS).await.unwrap();
+    let ran = fake.calls().len() - before;
+    fake.clear_calls();
+    devices.tools_state(IOS).await.unwrap();
+    assert_eq!(
+        fake.calls().len(),
+        ran,
+        "no failing first attempt once the folder is known"
+    );
+
+    // Without the fallback folder the same fake fails like the command-line tools, and a field reads Unknown.
+    let plain = fake.devices();
+    assert!(plain.xcode_dir.is_none());
+    assert!(plain.tools_state(IOS).await.is_err());
+}
+
+#[tokio::test]
+async fn an_unrelated_simctl_failure_is_not_retried_with_the_xcode_folder() {
+    let fake = Fake::new();
+    set_apps(&fake);
+    let xcode = fake.dir.path().join("Xcode/Developer");
+    std::fs::create_dir_all(&xcode).unwrap();
+    let mut devices = fake.devices();
+    devices.xcode_dir = Some(xcode);
+    fake.set("action_exit", 2);
+    fake.clear_calls();
+
+    let error = devices
+        .change_tool(
+            IOS,
+            DeviceToolChange::Appearance {
+                mode: AppearanceMode::Dark,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "tool_failed");
+    let writes = logged(&fake)
+        .into_iter()
+        .filter(|call| {
+            call.iter().any(|arg| arg == "appearance") && call.iter().any(|arg| arg == "dark")
+        })
+        .count();
+    assert_eq!(
+        writes, 1,
+        "the write ran once, not again with the Xcode folder"
+    );
+}

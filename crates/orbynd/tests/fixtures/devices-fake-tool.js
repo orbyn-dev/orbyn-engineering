@@ -36,6 +36,7 @@
 //   read_exit             exit code for a new read (2 leaves its field Unknown)
 //   The new writes (`simctl privacy|location|push|ui ...`, `settings put`,
 //   `cmd uimode night yes|no`, `pm grant|revoke`, `emu geo fix`) are actions too.
+//   developer_dir_required  the DEVELOPER_DIR a simctl call needs (else it fails like the command-line tools)
 //   adb_version, emulator_version, xcrun_version   stdout for that tool's version argv
 //   adb_version_exit, emulator_version_exit, xcrun_version_exit   its exit code
 //   adb_version_stderr, emulator_version_stderr, xcrun_version_stderr   its stderr
@@ -266,6 +267,12 @@ if (tool === 'emulator') {
 }
 
 if (tool === 'xcrun') {
+  // `developer_dir_required` holds the folder a simctl call must carry in DEVELOPER_DIR; without it the fake
+  // fails the way xcrun does when the command-line tools are the active developer folder.
+  const requiredDir = read('developer_dir_required', '');
+  if (requiredDir && args[0] === 'simctl' && process.env.DEVELOPER_DIR !== requiredDir) {
+    exit(72, "xcode-select: error: tool 'simctl' requires Xcode, but active developer directory '/Library/Developer/CommandLineTools' is a command line tools instance");
+  }
   if (args.length === 1 && args[0] === '--version') version('xcrun', 'xcrun version 66.\n');
   if (read('ios_mode', 'normal') === 'fail') exit(2, 'simctl broke');
   if (read('ios_mode', 'normal') === 'timeout') {
