@@ -299,6 +299,45 @@ async fn a_link_waits_for_the_window_and_arrives_as_a_route() {
 }
 
 #[tokio::test]
+async fn a_link_the_shell_took_is_acknowledged_once() {
+    let dir = TempDir::new();
+    let (mut service, _thread) = setup(&dir, desktop(), "codex").await;
+    let nonce = "0123456789abcdef0123456789abcdef";
+    let route = format!("/api/links/ack/{nonce}");
+    assert_eq!(service.json(&route).await, json!({ "acknowledged": false }));
+
+    let line = json!({ "type": "open_link", "url": format!("orbyn://new/p1?ack={nonce}") });
+    say(&mut service, &line.to_string());
+    let mut acknowledged = false;
+    for _ in 0..500 {
+        if service.json(&route).await["acknowledged"] == true {
+            acknowledged = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(acknowledged, "the shell's link never arrived");
+    assert_eq!(service.json(&route).await, json!({ "acknowledged": false }));
+
+    for bad in ["not-a-nonce", "ABCDEF0123456789ABCDEF0123456789"] {
+        let response = service
+            .get(&format!("/api/links/ack/{bad}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400, "{bad}");
+    }
+    let no_token = service
+        .client
+        .get(format!("{}/api/links/ack/{nonce}", service.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(no_token.status(), 401);
+    service.stop().await;
+}
+
+#[tokio::test]
 async fn a_window_reaches_the_shell_only_through_listed_actions() {
     let dir = TempDir::new();
     let (mut service, _thread) = setup(&dir, desktop(), "codex").await;

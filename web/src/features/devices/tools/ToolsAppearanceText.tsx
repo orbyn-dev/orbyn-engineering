@@ -1,0 +1,135 @@
+import { hasControl, modeLabel, NotVerified, onOff, Switch, ValueText, type PaneProps } from "./ToolsShared";
+import { textStepLabel, textStepName, TEXT_STEP_COUNT, TEXT_STEP_DEFAULT } from "./textSteps";
+
+export function AppearancePane({ state, busy, canWrite, onChange }: PaneProps) {
+  const appearance = state.appearance;
+  return (
+    <>
+      <NotVerified />
+      {hasControl(state, "appearance") ? (
+        <div className="dt-row">
+          <div className="dt-row-label">
+            <b>Appearance</b>
+            <ValueText value={modeLabel(appearance.mode)} />
+          </div>
+          {canWrite ? (
+            <div className="dt-seg" role="group" aria-label="Appearance">
+              {(["light", "dark"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={appearance.mode === mode}
+                  disabled={busy}
+                  onClick={() => onChange({ type: "appearance", mode })}
+                >
+                  {mode === "light" ? "Light" : "Dark"}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {hasControl(state, "increase_contrast") ? (
+        <div className="dt-row">
+          <div className="dt-row-label">
+            <b>Increase contrast</b>
+            <ValueText value={onOff(appearance.increase_contrast)} />
+          </div>
+          {canWrite ? (
+            <Switch
+              label="Increase contrast"
+              on={appearance.increase_contrast ?? false}
+              disabled={busy}
+              onChange={(on) => onChange({ type: "increase_contrast", on })}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      {hasControl(state, "reduce_motion") ? (
+        <div className="dt-row">
+          <div className="dt-row-label">
+            <b>Reduce motion</b>
+            <ValueText value={onOff(appearance.reduce_motion)} />
+          </div>
+          {canWrite ? (
+            <Switch
+              label="Reduce motion"
+              on={appearance.reduce_motion ?? false}
+              disabled={busy}
+              onChange={(on) => onChange({ type: "reduce_motion", on })}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProps) {
+  const text = state.text;
+  const step = textStepName(text.step) === null ? null : text.step;
+  // An unreadable step still leaves the buttons usable: the person is choosing an absolute step, not incrementing a read value.
+  const current = step ?? TEXT_STEP_DEFAULT;
+  const showText = hasControl(state, "text_size");
+  const showBold = hasControl(state, "bold");
+  return (
+    <>
+      <NotVerified />
+      {showText ? (
+        <div className="dt-row">
+          <div className="dt-row-label">
+            <b>Text size</b>
+            <ValueText value={step === null ? null : textStepLabel(step)} />
+            {platform === "ios" && step === TEXT_STEP_COUNT ? (
+              <small className="dt-value">Same size as step 11 on iOS.</small>
+            ) : null}
+          </div>
+          {canWrite ? (
+            <div className="dt-seg" role="group" aria-label="Text size">
+              <button
+                type="button"
+                aria-label="Smaller"
+                disabled={busy || current <= 1}
+                onClick={() => onChange({ type: "text_size", step: current - 1 })}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                aria-label="Default"
+                aria-pressed={step === TEXT_STEP_DEFAULT}
+                disabled={busy}
+                onClick={() => onChange({ type: "text_size", step: TEXT_STEP_DEFAULT })}
+              >
+                Default
+              </button>
+              <button
+                type="button"
+                aria-label="Larger"
+                disabled={busy || current >= TEXT_STEP_COUNT}
+                onClick={() => onChange({ type: "text_size", step: current + 1 })}
+              >
+                +
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {showBold ? (
+        <div className="dt-row">
+          <div className="dt-row-label">
+            <b>Bold text</b>
+            <ValueText value={onOff(text.bold)} />
+          </div>
+          {canWrite ? (
+            <Switch
+              label="Bold text"
+              on={text.bold ?? false}
+              disabled={busy}
+              onChange={(on) => onChange({ type: "bold", on })} />
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}

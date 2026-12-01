@@ -1,5 +1,5 @@
 import { Minus, Plus, RefreshCw } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { api } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
 import { registerRefresh, under, EVERYTHING } from "../../../lib/dataRefresh";
@@ -27,6 +27,8 @@ import { RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../rep
 import { canStartThreadIn, startThreadIn } from "./startThread";
 import { levelKey, repoLevelKey, useExplorer } from "./store";
 import { useFileOps } from "./useFileOps";
+import { useFileDrag } from "./useFileDrag";
+import { DROP_RING_MS } from "./fileDragModel";
 import "./fileOps.css";
 
 /** A row's height with the 1px gap under it; rows of a long list are placed by it. */
@@ -227,6 +229,8 @@ export function Explorer({ route }: { route: Route }) {
   };
   // Create, rename and delete belong to the open thread's own checkout only; the hook says which rows are its own.
   const ops = useFileOps({ rows, thread: current ?? null, checkout: threadCheckout, focusKey, focusByKey, openFile: (target) => useUi.getState().openFileTab(target) });
+  // A file or folder of the open thread's own checkout moves by drag onto a folder of that checkout or its root row.
+  const drag = useFileDrag({ rows, thread: current ?? null, focusByKey });
   /** The file as the open thread names it (relative to its own folder), or null when its routes cannot reach the file. */
   const threadPath = (row: Row) => (current && row.worktree && row.path !== undefined ? threadPathOf(row.worktree.path, current.cwd, row.path) : null);
   /** The file as the open thread's message names it: its checkout path, or another repository's path with that repository's client-only identity. */
@@ -340,7 +344,14 @@ export function Explorer({ route }: { route: Route }) {
     }
     if (event.type === "click" || event.type === "keydown") toggle(row);
   };
-  const handlers: RowHandlers = { onActivate: activate, onMenu: openMenu, onFocus: (row) => setFocusKey(row.key) };
+  const handlers: RowHandlers = {
+    onActivate: activate,
+    onMenu: openMenu,
+    onFocus: (row) => setFocusKey(row.key),
+    onMoveStart: drag.start,
+    onMoveEnd: drag.end,
+    onPointerType: (_rowKey, type) => drag.pointerType(type),
+  };
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const element = (event.target as HTMLElement).closest<HTMLElement>("[data-key]");
@@ -472,7 +483,17 @@ export function Explorer({ route }: { route: Route }) {
         ) : !projectsState.data ? (
           <Loading label="Loading projects" rows={5} />
         ) : (
-          <div className="x2tree" role="tree" aria-label="Projects, worktrees and files" onKeyDown={onKey}>
+          <div
+            className="x2tree"
+            role="tree"
+            aria-label="Projects, worktrees and files"
+            onKeyDown={onKey}
+            onDragOver={drag.over}
+            onDragLeave={drag.leave}
+            onDrop={drag.drop}
+            data-motion={drag.reduced ? "still" : undefined}
+            style={{ "--x2-drop-ms": `${DROP_RING_MS}ms` } as CSSProperties}
+          >
             {start > 0 ? <div style={{ height: start * PITCH }} aria-hidden /> : null}
             {drawn.map((row, at) => (
               <Fragment key={row.key}>
@@ -482,7 +503,10 @@ export function Explorer({ route }: { route: Route }) {
                   selected={isSelected(row)}
                   focusable={row.key === stop?.key}
                   menuOpen={menu?.row.key === row.key}
-                  drag={row.kind === "file" ? mentioned(row) : null}
+                  drag={drag.movingKey === null && row.kind === "file" ? mentioned(row) : null}
+                  move={drag.moveFor(row)}
+                  moving={drag.movingKey === row.key}
+                  dropTarget={drag.dropKey === row.key}
                   place={places.get(row.key)}
                   rename={ops.renameFor(row)}
                   handlers={handlers}

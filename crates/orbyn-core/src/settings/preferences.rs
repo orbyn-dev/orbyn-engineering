@@ -75,7 +75,11 @@ fn normalized(key: &str, value: Value) -> Value {
 /// the whole function is compiled to `false`, so the shipped setting stays refused.
 #[cfg(debug_assertions)]
 pub(crate) fn agent_device_access_override() -> bool {
-    override_on(std::env::var("ORBYN_E2E_AGENT_DEVICE_ACCESS").ok().as_deref())
+    override_on(
+        std::env::var("ORBYN_E2E_AGENT_DEVICE_ACCESS")
+            .ok()
+            .as_deref(),
+    )
 }
 
 #[cfg(debug_assertions)]
@@ -1051,7 +1055,14 @@ mod scoped_consumer_tests {
     #[test]
     fn only_the_exact_value_one_turns_the_debug_override_on() {
         assert!(override_on(Some("1")));
-        for value in [None, Some(""), Some("0"), Some("true"), Some("1 "), Some("yes")] {
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("true"),
+            Some("1 "),
+            Some("yes"),
+        ] {
             assert!(!override_on(value), "{value:?}");
         }
     }

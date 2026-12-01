@@ -70,3 +70,60 @@
   font-size: var(--text-meta);
   overflow-wrap: anywhere;
 }
+
+/* A narrow explorer (frame explorer-op-narrow): the name field takes the row it is in, and a refusal wraps under it
+   instead of making the tree scroll sideways. */
+.x2field-row,
+.x2r.x2r-edit {
+  overflow-x: hidden;
+}
+.x2field {
+  max-width: 100%;
+}
+.x2field-error {
+  max-width: 100%;
+  word-break: break-word;
+}
+
+/* Drag to move (frames explorer-op-drag-file, -drag-inside, -drag-large): the name alone follows the pointer, the
+   source dims while the request is out, and the one valid folder under the pointer is selected with a ring. */
+.x2r.x2r-moving {
+  opacity: 0.5;
+}
+.x2r.x2r-drop {
+  background: var(--color-selected);
+  color: var(--color-text);
+  box-shadow: inset 0 0 0 1.5px var(--color-focus);
+  transition: box-shadow var(--x2-drop-ms, 80ms) var(--m-io);
+}
+.x2tree[data-motion="still"] .x2r.x2r-drop {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .x2r.x2r-drop {
+    transition: none;
+  }
+}
+.x2drag-ghost {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  display: flex;
+  max-width: 160px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-size: var(--text-nav);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.x2drag-head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.x2drag-tail {
+  flex: none;
+}
