@@ -357,3 +357,70 @@ it("names r1 when its download fails after a newer r2 check", async () => {
   expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
   expect(screen.queryByText("Couldn’t download 0.44.0. Try again.")).toBeNull();
 });
+
+it("shows the Checking… spinner in place of the check button while a check is running", async () => {
+  const slow = holdFetch("POST", "/api/updates/check");
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await user.click(await screen.findByRole("button", { name: "Check for updates" }));
+  const status = await screen.findByRole("status");
+  expect(status).toHaveTextContent("Checking…");
+  expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+  expect(screen.getByText("0.42.1")).toBeVisible();
+  slow.release();
+  expect(await screen.findByRole("button", { name: "Check for updates" })).toBeVisible();
+  expect(screen.queryByText("Checking…")).toBeNull();
+});
+
+it("offers Retry download, not Download update, once a download has failed", async () => {
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 1, can_apply: true,
+    update_error: "network", failed_phase: "downloading", failed_version: "0.43.0" });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry download" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Download update" })).toBeNull();
+});
+
+it("says an available update is waiting for a connection when offline, and disables the download", async () => {
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 0, can_apply: true }, { checked_at: hour(0) });
+  useConnection.setState({ offline: true });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("You’re offline. Connect to download the update.")).toBeVisible();
+  expect(screen.getByText(/^0\.42\.1 · 0\.43\.0 was available at \d{2}:\d{2}$/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download update" })).toBeDisabled();
+  expect(screen.queryByText("You’re offline. Updates are checked when you’re back.")).toBeNull();
+});
+
+it("shows Installing… with a disabled Restart to update while the update installs", async () => {
+  await setApp({ latest: "0.43.0", phase: "installing", release_id: "release-1", operation: 1, can_apply: true });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("0.42.1 · Installing 0.43.0…")).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("Installing 0.43.0…");
+  expect(screen.getByRole("button", { name: "Restart to update" })).toBeDisabled();
+});
+
+it("says an install failure by version, and Restart to update tries the install again", async () => {
+  await setApp({ latest: "0.43.0", phase: "ready", release_id: "release-1", operation: 1, can_apply: true,
+    update_error: "installer refused", failed_phase: "installing", failed_version: "0.43.0" });
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Couldn’t install 0.43.0. Try again.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry download" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Restart to update" }));
+  await waitFor(() => expect(wireWrites()).toContainEqual({ method: "POST", path: "/api/updates/app/apply", body: { release_id: "release-1", operation: 1 } }));
+});
+
+it("goes from Preparing to a refused download, then Retry download asks the service again", async () => {
+  await setApp({ latest: "0.43.0", phase: "preparing", downloaded: 100, total: 100, can_apply: true, release_id: "release-1", operation: 1 });
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Preparing 0.43.0…")).toBeVisible();
+  await act(async () => {
+    await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 1, can_apply: true,
+      update_error: "The update signature could not be verified.", failed_phase: "downloading", failed_version: "0.43.0" });
+  });
+  expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
+  expect(screen.queryByText("Preparing 0.43.0…")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Retry download" }));
+  await waitFor(() => expect(downloads()).toEqual([{ method: "POST", path: "/api/updates/app/download", body: { release_id: "release-1", operation: 1 } }]));
+});
