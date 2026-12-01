@@ -14,7 +14,7 @@ import type { Thread } from "../src/api/types.ts";
 import type { IssueActivity } from "../src/generated/IssueActivity.ts";
 import {
   TRACKER_KINDS, TRACKER_NAMES,
-  type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
+  type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueFind, type IssueList, type IssueListFailure, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
 } from "../src/features/issues/contract.ts";
 import { applyQuery } from "../src/features/issues/model.ts";
 import { commentProblem, createProblem, updateProblem } from "../src/features/issues/edit.ts";
@@ -107,6 +107,8 @@ export function createIssuesMock(init: {
   /** Trackers whose label and people list is not built: their candidates read is the service's `422 unsupported` (GitLab, Forgejo,
    * Azure DevOps and Linear today; only GitHub builds it). */
   unsupportedCandidates?: TrackerKind[];
+  /** Trackers that did not answer a search while others did. */
+  findFailed?: IssueListFailure[];
   /** Answer the candidates with this many fewer than exist, and `truncated: true`. */
   truncateCandidates?: boolean;
   /** The candidates the service answers, instead of the fixtures. */
@@ -177,6 +179,11 @@ export function createIssuesMock(init: {
     links = Object.fromEntries(Object.entries(links).map(([id, held]) => [id, held.map((entry) => (same(entry, ref) ? moved : entry))]));
   };
   const edits = init.edits !== false;
+  const findIssues = (input: string): IssueRef[] => {
+    const text = input.trim().replace(/^#/, "").toLowerCase();
+    if (!text) return connectedIssues().filter((one) => one.state.category === "open").sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 8).map(refOf);
+    return connectedIssues().filter((one) => one.key.toLowerCase() === text || one.title.toLowerCase().includes(text)).map(refOf);
+  };
   return {
     writes,
     messages,
@@ -207,13 +214,8 @@ export function createIssuesMock(init: {
       return detailOf(one);
     },
     links: async () => { await wait(); take("links"); return links; },
-    find: async (input) => {
-      await wait();
-      take("find");
-      const text = input.trim().replace(/^#/, "").toLowerCase();
-      if (!text) return connectedIssues().filter((one) => one.state.category === "open").sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 8).map(refOf);
-      return connectedIssues().filter((one) => one.key.toLowerCase() === text || one.title.toLowerCase().includes(text)).map(refOf);
-    },
+    find: async (input) => { await wait(); take("find"); return findIssues(input); },
+    search: async (input) => { await wait(); take("find"); return { issues: findIssues(input), failed: init.findFailed ?? [] }; },
     link: async (threadId, ref) => {
       writes.push(`link:${threadId}:${ref.key}`);
       await wait();
