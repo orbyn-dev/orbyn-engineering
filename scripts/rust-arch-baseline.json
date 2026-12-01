@@ -3,7 +3,6 @@
   "max_lines": 1500,
   "long_files": {
     "crates/orbyn-core/src/agents/driver/claude/tests.rs": 1603,
-    "crates/orbyn-core/src/crew/tests/background_watch.rs": 1510,
     "crates/orbyn-core/src/crew/tests/code_mode.rs": 1907,
     "crates/orbyn-core/src/crew/tests/dashboard.rs": 1590,
     "crates/orbyn-core/src/crew/tests/issues.rs": 3069,

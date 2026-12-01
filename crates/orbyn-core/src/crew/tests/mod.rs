@@ -25,6 +25,7 @@ mod background_listeners;
 mod background_review;
 mod background_start;
 mod background_watch;
+mod background_watch_runner;
 mod backtest_api;
 mod backtest_escapes;
 mod budget;
