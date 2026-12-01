@@ -370,6 +370,8 @@ switch (route) {
   }
   // The issue reads the service makes through `gh`: a listing with its four filters, and one issue as a detail.
   case "issue list": {
+    // A listing that fails the way real gh does (its message on stderr, a non-zero exit), while the state says so.
+    if (state.issueListError) fail(state.issueListError);
     const labels = args.reduce((all, arg, at) => (arg === "--label" && at + 1 < args.length ? [...all, args[at + 1]] : all), []);
     const wanted = flag("--state") ?? "open";
     const assignee = flag("--assignee");
