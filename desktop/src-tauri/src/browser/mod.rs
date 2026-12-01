@@ -161,8 +161,47 @@ impl Answer {
 pub(super) struct Captured {
     /// The status the navigation was answered with; a `404` is an answer, not a failure.
     pub status: u16,
-    /// The PNG, within the job's cap.
-    pub png: Vec<u8>,
+    /// The PNG, within the job's cap; none when the job did not ask for an image.
+    pub png: Option<Vec<u8>>,
+    /// The console lines, read from the same navigation; none unless the job asked for them.
+    pub console: Option<Vec<String>>,
+    /// The page's measures, read from the same navigation; none unless the job asked for them.
+    pub metrics: Option<PageMeasures>,
+    /// The probe's value, read from the same navigation; none unless the job asked for it.
+    pub probe: Option<serde_json::Value>,
+}
+
+impl Captured {
+    /// A status and an image and nothing else: what the Windows capture gives (and the tests).
+    #[cfg(any(windows, test))]
+    pub(super) fn with_png(status: u16, png: Vec<u8>) -> Self {
+        Self {
+            status,
+            png: Some(png),
+            console: None,
+            metrics: None,
+            probe: None,
+        }
+    }
+}
+
+/// What this build can serve beyond status and image, declared in every answer. Only the macOS
+/// capture reads the console, the measures and the probe; elsewhere nothing is promised.
+fn served_caps() -> Caps {
+    let served = cfg!(target_os = "macos");
+    Caps {
+        console: served,
+        metrics: served,
+        probe: served,
+    }
+}
+
+/// Whether a job needs a page window: an image always does, and so does any page read this build
+/// can serve. A job with none of these keeps the plain document read.
+fn needs_page(request: &Request, serves_page_reads: bool) -> bool {
+    request.screenshot
+        || (serves_page_reads
+            && (request.console_ms.is_some() || request.metrics || request.probe.is_some()))
 }
 
 /// Loads one page for the service and answers it. The work runs on a thread of its own: a webview
@@ -190,29 +229,28 @@ fn run(app: &AppHandle, request: &Request) -> Answer {
         return Answer::Failed(TIMEOUT.to_owned());
     };
     let deadline = Instant::now() + left;
-    // The status is the one the page's own navigation was answered with. When an image is asked
-    // for, that navigation is the capture's: a second load of the same address could answer with
-    // another status and describe a page that is not the one in the image.
-    if request.screenshot {
+    // The status is the one the page's own navigation was answered with. When an image or a page
+    // read is asked for, that navigation is the capture's: a second load of the same address could
+    // answer with another status and describe a page that is not the one in the image or the read.
+    let caps = served_caps();
+    if needs_page(request, caps.console) {
         return match capture_within(app, &url, request, deadline) {
-            // slice 2/3 fills these in: the capture will carry caps and the console, measures and probe.
-            Ok(Captured { status, png }) => Answer::Report {
-                status,
-                png: Some(png),
-                caps: Caps::default(),
-                console_errors: None,
-                metrics: None,
-                probe: None,
+            Ok(captured) => Answer::Report {
+                status: captured.status,
+                png: captured.png,
+                caps,
+                console_errors: captured.console,
+                metrics: captured.metrics,
+                probe: captured.probe,
             },
             Err(why) => Answer::Failed(why),
         };
     }
     match document_status(&url, deadline) {
-        // slice 2/3 fills these in
         Ok(status) => Answer::Report {
             status,
             png: None,
-            caps: Caps::default(),
+            caps,
             console_errors: None,
             metrics: None,
             probe: None,
@@ -790,6 +828,45 @@ mod tests {
     }
 
     #[test]
+    fn a_page_read_needs_a_window_only_where_it_can_be_served() {
+        let request = |screenshot, console_ms, metrics, probe: Option<&str>| Request {
+            request_id: "r".to_owned(),
+            url: "http://127.0.0.1/".to_owned(),
+            viewport: (1280, 800),
+            screenshot,
+            allowed_ms: 5,
+            console_ms,
+            metrics,
+            probe: probe.map(str::to_owned),
+        };
+        // A plain job keeps the plain document read everywhere.
+        assert!(!needs_page(&request(false, None, false, None), true));
+        assert!(!needs_page(&request(false, None, false, None), false));
+        // An image always needs the window.
+        assert!(needs_page(&request(true, None, false, None), false));
+        assert!(needs_page(&request(true, None, false, None), true));
+        // Each page read needs it where this build serves them, and keeps today's path elsewhere.
+        for asked in [
+            request(false, Some(0), false, None),
+            request(false, None, true, None),
+            request(false, None, false, Some("1")),
+        ] {
+            assert!(needs_page(&asked, true));
+            assert!(!needs_page(&asked, false));
+        }
+    }
+
+    #[test]
+    fn caps_declare_what_this_build_serves() {
+        let caps = served_caps();
+        let served = cfg!(target_os = "macos");
+        assert_eq!(
+            (caps.console, caps.metrics, caps.probe),
+            (served, served, served)
+        );
+    }
+
+    #[test]
     fn a_job_with_no_time_left_never_opens_a_page() {
         assert!(time_left(Instant::now() - Duration::from_millis(1)).is_none());
         assert!(time_left(Instant::now() + Duration::from_secs(1)).is_some());
@@ -943,10 +1020,7 @@ mod tests {
         // The whole capture is a native webview, so the decision the job makes about its answer is
         // fixed here: the receive can return a message a capture queued after the deadline, and a
         // report read then must not be the job's success.
-        let captured = || Captured {
-            status: 200,
-            png: b"\x89PNG\r\n\x1a\nx".to_vec(),
-        };
+        let captured = || Captured::with_png(200, b"\x89PNG\r\n\x1a\nx".to_vec());
         // Time left when the answer arrived: the capture's own answer, as it always was.
         let ended = AtomicBool::new(false);
         assert_eq!(

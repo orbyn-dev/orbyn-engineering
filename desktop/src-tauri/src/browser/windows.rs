@@ -260,7 +260,7 @@ pub(super) fn capture(
         if left_among(heard.try_iter()) {
             return Err(LEFT.to_owned());
         }
-        Ok(Captured { status, png })
+        Ok(Captured::with_png(status, png))
     })();
     let _ = answers.send(outcome);
 }

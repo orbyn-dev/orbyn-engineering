@@ -161,9 +161,8 @@ mod tests {
 
     #[test]
     fn measures_are_whole_numbers_or_none() {
-        let m = parse_measures(
-            r#"{"total_bytes":1200,"js_bytes":300,"dom_nodes":42,"lcp_ms":null}"#,
-        );
+        let m =
+            parse_measures(r#"{"total_bytes":1200,"js_bytes":300,"dom_nodes":42,"lcp_ms":null}"#);
         assert_eq!(m.total_bytes, Some(1200));
         assert_eq!(m.js_bytes, Some(300));
         assert_eq!(m.dom_nodes, Some(42));
@@ -172,9 +171,8 @@ mod tests {
 
     #[test]
     fn a_bad_measure_is_none_never_zero() {
-        let m = parse_measures(
-            r#"{"total_bytes":-5,"js_bytes":1.5,"dom_nodes":"7","lcp_ms":true}"#,
-        );
+        let m =
+            parse_measures(r#"{"total_bytes":-5,"js_bytes":1.5,"dom_nodes":"7","lcp_ms":true}"#);
         assert_eq!(m, PageMeasures::default());
         assert_eq!(parse_measures("garbage"), PageMeasures::default());
         assert_eq!(parse_measures("[1,2]"), PageMeasures::default());
