@@ -95,6 +95,7 @@ mod reassign;
 mod resume;
 mod resume_held;
 mod reviewer_only;
+mod self_stops;
 mod unmanaged;
 mod unrun_kinds;
 mod visual;
