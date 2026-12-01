@@ -122,7 +122,7 @@ it("says how long a frozen device has been silent when the service sent the seco
   setDevicesPlannedApi(createDevicesPlannedMock());
   prefs([device.id]);
   render(<DevicesPanel />);
-  expect(await screen.findByText("The simulator has not answered for 12 seconds.")).toBeVisible();
+  expect(await screen.findByText("The emulator has not answered for 12 seconds.")).toBeVisible();
 });
 
 it("draws the crashed device's exit code and age when the service sent them", async () => {
@@ -137,7 +137,7 @@ it("draws the crashed device's exit code and age when the service sent them", as
 });
 
 it("draws a booting device as Starting with a spinner, no controls and no start-it-yourself note", async () => {
-  const device = { ...stateFixture("booting"), version: "" };
+  const device = { ...stateFixture("booting"), version: "", orientation: "portrait" as const };
   setDevicesApi(createDevicesMock({ devices: [device] }));
   setDevicesPlannedApi(createDevicesPlannedMock());
   prefs([device.id]);
@@ -148,6 +148,7 @@ it("draws a booting device as Starting with a spinner, no controls and no start-
   expect(screen.queryByRole("toolbar", { name: "Device controls" })).toBeNull();
   expect(screen.queryByText("Start this device in its own tools to use the controls.")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByLabelText("Orientation")).toBeNull();
 });
 
 it("gives a shut-down device no controls and says where to start it", async () => {

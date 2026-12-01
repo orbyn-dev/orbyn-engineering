@@ -299,7 +299,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       <div className="dev-bar">
         <b title={plain(device.name, 60)}>{plain(device.name, 60)}</b>
         <span className="dev-meta">{stateLabel(device.state)}</span>
-        {orientation ? <span className="dev-orientation" aria-label="Orientation">{orientation}</span> : null}
+        {orientation && device.state !== "booting" ? <span className="dev-orientation" aria-label="Orientation">{orientation}</span> : null}
         {fold ? <span className="dev-posture" aria-label="Posture">{readout(device)}</span> : null}
       </div>
       <div className="dev-stage" data-state={device.state}>

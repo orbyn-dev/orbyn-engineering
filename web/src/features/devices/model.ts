@@ -14,11 +14,11 @@ const STATES = new Map<string, string>([
   ["frozen", "Not responding"],
   ["crashed", "Stopped"],
 ]);
-/** The frozen overlay's sentence: with the seconds the service counted when it sent them, without when it did not. */
+/** The frozen overlay (only an Android emulator freezes): with the seconds the service counted when it sent them, without when it did not. */
 export function frozenSentence(secs: number | undefined): string {
-  if (typeof secs !== "number" || !Number.isFinite(secs) || secs < 0) return "The simulator has not answered.";
+  if (typeof secs !== "number" || !Number.isFinite(secs) || secs < 0) return "The emulator has not answered.";
   const whole = Math.round(secs);
-  return `The simulator has not answered for ${whole} ${whole === 1 ? "second" : "seconds"}.`;
+  return `The emulator has not answered for ${whole} ${whole === 1 ? "second" : "seconds"}.`;
 }
 
 /** The crashed overlay's number line, "Exit code 9 · 0:04 ago", from only the parts the service sent; null when it sent neither. */

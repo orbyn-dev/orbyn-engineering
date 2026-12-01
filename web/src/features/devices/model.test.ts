@@ -83,10 +83,10 @@ it("clamps a hinge angle to 1 to 179", () => {
 
 describe("the frozen and crashed numbers", () => {
   it("says the seconds only when the service sent them", () => {
-    expect(frozenSentence(12)).toBe("The simulator has not answered for 12 seconds.");
-    expect(frozenSentence(1)).toBe("The simulator has not answered for 1 second.");
-    expect(frozenSentence(undefined)).toBe("The simulator has not answered.");
-    expect(frozenSentence(-3)).toBe("The simulator has not answered.");
+    expect(frozenSentence(12)).toBe("The emulator has not answered for 12 seconds.");
+    expect(frozenSentence(1)).toBe("The emulator has not answered for 1 second.");
+    expect(frozenSentence(undefined)).toBe("The emulator has not answered.");
+    expect(frozenSentence(-3)).toBe("The emulator has not answered.");
   });
 
   it("writes the exit code and the age from whichever the service sent", () => {
