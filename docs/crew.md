@@ -812,8 +812,10 @@ moved. The forge is read first, with a search for the PR when none is recorded. 
 flag. With it off every route answers 404 for every method, like a path nothing serves, and `/api/info` omits `crew_preview`. The flag is
 read, never set, over HTTP. **The Preview flag stays while Crew is unfinished, not to keep a worker out:** every route that changes state needs the
 person key only the desktop shell holds (`docs/worker-token-isolation.md`, step 3), so a worker that read the service token
-gets `403 person_required`. What [#441](https://github.com/orbyn-dev/orbyn-engineering/issues/441) still holds is the Windows
-sandbox and the store read.
+gets `403 person_required`. A macOS worker cannot read it either: the per-worker profile denies reading and writing Orbyn's data folder
+apart from the worker's own run folder, checkout and library, so the Orbyn SQLite store, `service.json` and other runs' files stay
+shut. What [#441](https://github.com/orbyn-dev/orbyn-engineering/issues/441) still holds is the rest: Windows and Linux have no such
+restriction, so a worker is refused there instead.
 Reads: `GET /api/crew/preview`, `/autopilot` (modes, `confirmed`), `/autopilot/guards`, `/autopilot/risk/{task}`, `/autopilot/review` (with KC3's
 `waiting_elsewhere`: the one needs-you field's items this queue does not answer, by kind, never a second rule),
 `/autopilot/review/{task}/revert-check` (later merges), `/autopilot/merge-queue` (with what goes next), `/autopilot/watch`,
