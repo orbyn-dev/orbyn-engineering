@@ -111,7 +111,7 @@ it("draws the crashed overlay in red with Start it again", async () => {
   prefs([device.id]);
   render(<DevicesPanel />);
   const overlay = await screen.findByRole("alert");
-  expect(overlay).toHaveTextContent("The simulator stopped");
+  expect(overlay).toHaveTextContent("The device stopped");
   expect(within(overlay).getByRole("button", { name: "Start it again" })).toBeVisible();
   expect(overlay).toHaveAttribute("data-tone", "danger");
 });

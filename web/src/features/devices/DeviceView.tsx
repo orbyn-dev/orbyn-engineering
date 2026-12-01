@@ -285,7 +285,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   );
   const overlay = device.state === "frozen" || device.state === "crashed" ? (
     <div className="dev-overlay" data-tone={device.state === "crashed" ? "danger" : undefined} role="alert">
-      <b>{device.state === "frozen" ? "Not responding" : "The simulator stopped"}</b>
+      <b>{device.state === "frozen" ? "Not responding" : "The device stopped"}</b>
       <p>{device.state === "frozen" ? frozenSentence(device.unresponsive_secs) : "The device process exited."}</p>
       {device.state === "crashed" && crashedNumbers(device) ? <p className="dev-note">{crashedNumbers(device)}</p> : null}
       <Button small tone={device.state === "crashed" ? "danger" : "secondary"} disabled={busy} onClick={() => void restart()}>{restartLabel(device.state)}</Button>
