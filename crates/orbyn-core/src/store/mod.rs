@@ -23,6 +23,8 @@ mod crew_autopilot;
 mod crew_background;
 #[cfg(test)]
 mod crew_background_tests;
+#[cfg(test)]
+mod crew_background_watch_tests;
 mod crew_background_watch;
 mod crew_backtest;
 #[cfg(test)]
