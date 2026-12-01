@@ -47,6 +47,21 @@ pub(super) fn simulator_shutdown_command(udid: &str) -> Vec<String> {
     vec!["simctl".to_owned(), "shutdown".to_owned(), udid.to_owned()]
 }
 
+/// `emulator -avd <name> -no-snapshot-save`: the whole argv of a start. `avd` is a name from the live
+/// `emulator -list-avds` that matched `^[A-Za-z0-9_.-]{1,64}$`, never client text.
+pub(super) fn emulator_start_command(avd: &str) -> Vec<String> {
+    vec![
+        "-avd".to_owned(),
+        avd.to_owned(),
+        "-no-snapshot-save".to_owned(),
+    ]
+}
+
+/// `adb -s <serial> emu kill`, the first half of an Android restart; `serial` is the one `adb devices` just listed.
+pub(super) fn emulator_kill_command(serial: &str) -> Vec<String> {
+    adb(serial, &["emu", "kill"])
+}
+
 /// `adb -s <serial> shell wm size`, read once before a pointer action.
 pub(super) fn screen_size_command(serial: &str) -> Vec<String> {
     adb(serial, &["shell", "wm", "size"])
@@ -59,6 +74,10 @@ fn adb(serial: &str, rest: &[&str]) -> Vec<String> {
 }
 
 // UNVERIFIED: `emulator -list-avds`.
+// UNVERIFIED: `emulator -avd <name> -no-snapshot-save`, spawned as a long-running child by `android_start.rs`
+// (stdio to a log file, `kill_on_drop(false)`); only ever run against the fake tool, never a real emulator. So are
+// the process start-time read (`/proc/<pid>/stat`, else `ps -o lstart= -p <pid>`) that guards pid reuse and the
+// SIGTERM/SIGKILL escalation of `emulator.rs`.
 // UNVERIFIED: `adb devices`.
 // UNVERIFIED: `adb -s <serial> emu avd name`.
 // UNVERIFIED: `adb -s <serial> shell getprop ro.build.version.release`.

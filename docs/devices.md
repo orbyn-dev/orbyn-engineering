@@ -18,7 +18,7 @@ call (short cache allowed, at most 2 s); the service never stores it.
 | `id` | string, max 256 | Stable per platform: AVD name for Android, or `android:<serial>` when the tool cannot read the AVD name; simulator UDID for iOS. Prefixed `android:` or `ios:` so ids never collide. |
 | `name` | string | Display name, such as `Pixel 8` or `iPhone 17 Pro`. |
 | `platform` | `android` or `ios` | |
-| `state` | `booted`, `shutdown`, `booting`, `frozen` or `crashed` | T3 has `booted: boolean`; this contract names the state so a transition can be added later. The service also sends `booting` (iOS lists the simulator as `Booting`, or an Android emulator `adb` lists answers but `sys.boot_completed` is not `1`; no version, orientation or fold is read then) and `frozen` (an Android emulator `adb` lists that has not answered `sys.boot_completed` for 10 seconds, with `unresponsive_secs`; one answer clears it; iOS has no such signal). `crashed` is in the contract with `exit_code` and `ended_secs_ago` but nothing sends it: the service does not start devices, so it never sees one end. Every action and tool change still needs `booted`. |
+| `state` | `booted`, `shutdown`, `booting`, `frozen` or `crashed` | T3 has `booted: boolean`; this contract names the state so a transition can be added later. The service also sends `booting` (iOS lists the simulator as `Booting`, or an Android emulator `adb` lists answers but `sys.boot_completed` is not `1`; no version, orientation or fold is read then) and `frozen` (an Android emulator `adb` lists that has not answered `sys.boot_completed` for 10 seconds, with `unresponsive_secs`; one answer clears it; iOS has no such signal). `crashed` (with `exit_code` and `ended_secs_ago`) is sent for an Android emulator this service started and that ended without a stop it asked for, for ten minutes (see Start and restart, Android); iOS never reports it. Every action and tool change still needs `booted`. |
 | `version` | string | OS version, empty when unknown (T3 `version`). |
 | `orientation` | `portrait`, `landscape_left`, `portrait_upside_down` or `landscape_right`, or absent | The current orientation, when the device is booted and the tool reports it (T3 `setOrientation`); absent when it is not booted or cannot be read. The web shows it when present and assumes none when absent. |
 | `foldable` | boolean | See detection below. |
@@ -427,18 +427,41 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   keeps the Planned label and draws the unavailable note with no control. Without the person key every write control is absent. Nothing
   here changes Orbyn's own appearance. Show elements stays Planned: the contract has no accessibility tree, so the tab draws its row and
   reason with no control.
-- **Start and restart (slice 1, built, not run against a real simulator).** `POST /api/devices/{id}/start` and `POST /api/devices/{id}/restart` take
+- **Start and restart (built, not run against a real simulator or emulator).** `POST /api/devices/{id}/start` and `POST /api/devices/{id}/restart` take
   an empty body and answer the `Device` row read back after the call. Person-only (the person key, like every device write), local only,
   gated by the same flag as the other device routes, and never reachable through the agent shim: an agent gets no start or stop. The id is
   matched to the list this call builds (unknown or gone is `device_not_found`, 404), and only the listed UDID reaches argv. iOS: start is
   `xcrun simctl boot <udid>`; restart is `xcrun simctl shutdown <udid>` then the boot. Simctl's exit 149 ("already in that state") counts as
-  success. Orbyn never opens Simulator.app. Android answers `409 device_start_unsupported` ("Starting an Android emulator is not built
-  yet.") and runs nothing; the emulator child, crash observation and `crashed` come in slice 2. One call runs per device at a time
+  success. Orbyn never opens Simulator.app. Android is described below. One call runs per device at a time
   (`device_busy`, shared with actions), and one start or restart per device is accepted every 10 seconds, kept in memory; a call inside
   the window answers `429 device_start_rate_limited` ("That device was just started. Wait a few seconds."). Each call that reached a
   listed device writes one audit row, `devices.start` or `devices.restart`, with the device id, platform and outcome only (no path or tool
   text). **Unverified:** `simctl boot` and its exit 149 were run only against the fake tool in `crates/orbynd/tests/fixtures/devices-fake-tool.js`
   (its `boot_fail` file picks the exit code), never a real simulator; the list may still read `Booting` right after the call.
+- **Android start and restart (slice 2, built, fake tool only).** The same routes, answers and guards (id matched to the live list, `device_busy`,
+  the 10 second cap, audit rows `devices.start` / `devices.restart`, person and local only, never from the agent shim). **Start** spawns
+  `emulator -avd <name> -no-snapshot-save` as a long-running child (`devices/android_start.rs`): null stdin, stdout and stderr to
+  `<data dir>/devices/emulators/<name>.log` (emptied at each start and again when it passes 4 MiB), its own process group and
+  `kill_on_drop(false)`, so a core restart leaves it running. `<name>` is never client text: it must be a line of the live
+  `emulator -list-avds` and match `^[A-Za-z0-9_.-]{1,64}$` (no leading `-`), else `404 device_not_found` and nothing runs. A start of an AVD
+  that is already running (ours or the person's) answers `409 device_already_running` ("That emulator is already running."); a start while
+  another emulator we own is still booting answers `409 emulator_still_booting` ("Another emulator is still starting. Wait for it to
+  finish."). The answer is the row read back: `booting` while our child is up and `adb` does not list it yet. **Restart** is stop then
+  start: `adb -s <serial> emu kill` (serial from the live `adb devices`), a bounded wait (4 s) for the emulator to end, and, only if we
+  own the child, SIGTERM then SIGKILL to our own pid (2 s each); an emulator that will not end answers `504 tool_timeout`.
+  **Ownership.** Each emulator we spawn is kept in memory as `{avd, pid, started_at_unix, expected_stop}` and in the sidecar
+  `<data dir>/devices/emulators/<name>.json` with the process start time the OS reports (`/proc/<pid>/stat`, else `ps -o lstart=`). A pid is
+  signalled only while the OS still reports that exact start time, so a reused pid is never touched; an emulator the person started has no
+  sidecar and is only ever stopped through `adb emu kill`. A restarted core reads the sidecars on its first list or start, adopts a
+  matching live pid and polls it every 3 s; a sidecar that no longer matches is deleted and never signalled. **Crash.** `expected_stop`
+  is set before any stop we ask for. An exit without it, other than exit code 0 (the person closing the window), is `crashed`: the
+  row is `state: "crashed"` with `exit_code` (a signal is 128 plus its number; absent after a core restart, where only the pid's
+  disappearance is seen) and `ended_secs_ago`, kept in memory until the next successful start of that AVD or ten minutes. Android
+  only; a simulator that shuts down on its own stays plain `shutdown`. **Unverified:** everything above ran only against the fake
+  tool (`emulator_exit`, `emulator_signal`, `emulator_boots`, `emulator_ignore_term`, `emu_kill_ignored` files in
+  `devices-fake-tool.js`), never a real emulator: the real `emulator` flags, how long it takes to release the AVD after `emu kill`
+  (a start right after may fail and read `crashed`), `ps -o lstart=` on macOS and `/proc` start times on Linux, and the exit codes
+  a real crash gives are all unconfirmed. Windows spawns the child but records no start time, so it is never signalled or adopted.
 - **Device tools routes (H26, built, wired in the web, not run against real tools).** `web/src/features/devices/toolsApi.ts` calls the three routes with the generated bodies (`DeviceToolsState`, `DeviceToolChange`, `PushOutcome`); `GET /api/devices/{id}/tools` (Local read) answers
   `DeviceToolsState` for a booted device: `controls` lists what the platform offers (a control it lacks is hidden, never disabled) and a field
   it cannot read is `null`. `PUT /api/devices/{id}/tools` takes one `DeviceToolChange` (JSON, max 4 KiB), writes it, and answers the state
