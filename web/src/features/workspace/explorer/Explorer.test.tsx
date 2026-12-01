@@ -11,6 +11,7 @@ import { App } from "../../../app/App";
 import { dataChanged } from "../../../api/shell";
 import { startDataRefresh } from "../../../lib/dataRefresh";
 import { fileTabId, useUi } from "../../../product/state/ui";
+import { FILE_MOVE_TYPE } from "./fileDragModel";
 import { installMockFetch } from "../../../test-support";
 import { FILE_MENTION_TYPE } from "../../../product/composer/skillMention";
 import { folderKey, projectKey, worktreeKey } from "./model";
@@ -298,9 +299,11 @@ it("lets a file of the thread's own worktree be dragged into its message, and no
   const own = await findRow(/^README\.md/);
   const setData = vi.fn();
   fireEvent.dragStart(own, { dataTransfer: { setData } });
-  // The thread's own file is its path alone, exactly as before: no repository rides along.
-  expect(setData).toHaveBeenCalledTimes(1);
+  // The thread's own file is its path alone, exactly as before: no repository rides along. Its move rides beside the
+  // mention under a private type, which the composer never reads.
   expect(setData).toHaveBeenCalledWith(FILE_MENTION_TYPE, "README.md");
+  expect(setData).toHaveBeenCalledWith(FILE_MOVE_TYPE, JSON.stringify({ path: "README.md", kind: "file" }));
+  expect(setData.mock.calls.filter(([type]) => type === FILE_MENTION_TYPE)).toHaveLength(1);
   await user.click(await findRow("approval-timeout"));
   await waitFor(() => expect(within(treeOf()).getAllByRole("treeitem", { name: /^README\.md/ })).toHaveLength(2));
   expect(within(treeOf()).getAllByRole("treeitem", { name: /^README\.md/ }).at(-1)).not.toHaveAttribute("draggable");

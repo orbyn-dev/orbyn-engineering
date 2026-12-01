@@ -31,6 +31,8 @@ import {
   type FolderPlace,
 } from "./fileOpsModel";
 import { openFileTarget, retargetFileTabs } from "./fileOpsTabs";
+import { retargetMovedFolder } from "./fileDragTabs";
+import { renameMoveOf } from "./fileDragModel";
 import { threadPathOf, type Row, type ThreadCheckout } from "./model";
 import { useExplorer } from "./store";
 
@@ -219,22 +221,26 @@ export function useFileOps({
     if (!rename || !thread) return;
     if (value.trim() === "" || value === rename.name) return cancelRename();
     const { kind, folder, path, name } = rename;
+    // A typed path with `/` is a move from the checkout root; a plain name stays a rename in the folder.
+    const move = renameMoveOf(value, folder, thread.cwd);
     setRename((held) => (held ? { ...held, busy: true, error: null } : held));
     try {
       await rpcWritesApi.mutateFile(thread.id, {
         action: "move",
         path: childOpPath(folder, name),
-        destination: childOpPath(folder, value),
+        destination: move.destination,
       });
     } catch (failure) {
       setRename((held) => (held ? { ...held, busy: false, error: toFailure(failure).message } : held));
       return;
     }
     setRename(null);
-    const nextPath = childPath(folder, value);
-    if (kind === "file") retargetFileTabs(renameTargets(folder, thread.cwd, path, nextPath));
+    const target = { ...folder, levelPath: move.folderPath };
+    if (kind === "file") retargetFileTabs(renameTargets(folder, thread.cwd, path, move.nextPath));
+    else retargetMovedFolder(folder, thread.cwd, path, move.nextPath);
     await reloadLevel(folder);
-    focusByKey(kind === "file" ? fileKeyOf(folder, nextPath) : folderKeyOf(folder, nextPath));
+    if (move.folderPath !== folder.levelPath) await reloadLevel(target);
+    focusByKey(kind === "file" ? fileKeyOf(target, move.nextPath) : folderKeyOf(target, move.nextPath));
   };
 
   /** The tab label an open file already has, or null when it is not open. */

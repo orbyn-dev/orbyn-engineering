@@ -17,6 +17,7 @@ export type Standing = "saved" | "unsaved" | "read-only";
  */
 export function EditorSurface({
   path,
+  viewKey,
   text: raw,
   eolLabel,
   standing,
@@ -27,6 +28,8 @@ export function EditorSurface({
   onSave,
 }: {
   path: string;
+  /** The tab that shows the text, so a moved tab keeps its place in the code; absent for a reading only surface. */
+  viewKey?: string;
   text: string;
   /** The file's line ending, when `text` has already had its breaks made line feeds. */
   eolLabel?: string;
@@ -226,6 +229,7 @@ export function EditorSurface({
       {banner}
       <CodeEditor
         ref={editor}
+        viewKey={viewKey}
         text={text}
         label={`${standing === "read-only" ? "Read" : "Edit"} ${path}`}
         grammar={language.grammar}
