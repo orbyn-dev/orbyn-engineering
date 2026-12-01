@@ -71,6 +71,8 @@ export interface ForgejoStandIn {
   people: ForgejoPersonFixture[];
   /** One issue as the stand-in stores it now (a copy). */
   issue(number: number): ForgejoIssueFixture | undefined;
+  /** While on, `GET /issues` (the list and its totals) answers `500`, as a Forgejo that is down for searches does. */
+  failSearch(on: boolean): void;
   stop(): Promise<void>;
 }
 
@@ -131,6 +133,7 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
   const updatedAt = new Map<number, string>();
   for (const issue of issues.values()) if (issue.state === "closed") closedAt.set(issue.number, STAMP);
   const requests: RecordedForgejoRequest[] = [];
+  let searchFails = false;
   let origin = "";
   const prefix = `/api/v1/repos/${scope}`;
 
@@ -172,6 +175,7 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
       const paged = <T>(rows: T[]) => rows.slice((page - 1) * limit, page * limit);
       if (method === "GET" && rest === "/labels") return answer(200, paged(labels));
       if (method === "GET" && rest === "/assignees") return answer(200, paged(people));
+      if (method === "GET" && rest === "/issues" && searchFails) return answer(500, { message: "stand-in Forgejo is failing searches" });
       if (method === "GET" && rest === "/issues") {
         const wanted = query.state ?? "open";
         const rows = [...issues.values()].filter((issue) => wanted === "all" || issue.state === wanted).sort((a, b) => b.number - a.number);
@@ -225,6 +229,9 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
     issue: (number) => {
       const found = issues.get(number);
       return found ? structuredClone(found) : undefined;
+    },
+    failSearch: (on) => {
+      searchFails = on;
     },
     stop: () =>
       new Promise<void>((done) => {
