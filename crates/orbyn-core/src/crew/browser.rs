@@ -185,8 +185,8 @@ fn refusal(sentence: &str) -> HostFailure {
     HostFailure(sentence.to_owned())
 }
 
-/// The console lines of an answer: strings only, at most `MAX_CONSOLE_LINES`, each cut to `MAX_CONSOLE_LINE_CHARS`
-/// characters, and one closing line counting what was left out.
+/// The console lines of an answer: strings only, at most `MAX_CONSOLE_LINES` including a closing line that counts
+/// what was left out, each cut to `MAX_CONSOLE_LINE_CHARS` characters.
 fn console_lines(field: Option<&serde_json::Value>) -> Result<Vec<String>, HostFailure> {
     let unreadable = || refusal("The desktop app's console answer was not readable.");
     let entries = match field {
@@ -194,17 +194,23 @@ fn console_lines(field: Option<&serde_json::Value>) -> Result<Vec<String>, HostF
         Some(serde_json::Value::Array(entries)) => entries,
         Some(_) => return Err(unreadable()),
     };
-    let mut lines = Vec::with_capacity(entries.len().min(MAX_CONSOLE_LINES + 1));
+    // The closing line counts toward the limit: past it, `MAX_CONSOLE_LINES - 1` messages and the count.
+    let kept = if entries.len() > MAX_CONSOLE_LINES {
+        MAX_CONSOLE_LINES - 1
+    } else {
+        entries.len()
+    };
+    let mut lines = Vec::with_capacity(kept + 1);
     for entry in entries {
         let text = entry.as_str().ok_or_else(unreadable)?;
-        if lines.len() < MAX_CONSOLE_LINES {
+        if lines.len() < kept {
             lines.push(text.chars().take(MAX_CONSOLE_LINE_CHARS).collect());
         }
     }
     if entries.len() > MAX_CONSOLE_LINES {
         lines.push(format!(
             "{} more console messages were cut.",
-            entries.len() - MAX_CONSOLE_LINES
+            entries.len() - kept
         ));
     }
     Ok(lines)
@@ -702,16 +708,16 @@ mod tests {
     }
 
     #[test]
-    fn the_console_is_cut_to_twenty_lines_with_one_line_counting_the_rest() {
+    fn the_console_is_cut_to_twenty_lines_counting_the_closing_one() {
         let lines: Vec<String> = (0..25).map(|n| format!("error {n}")).collect();
         let reported = json!({ "status": 200, "caps": caps_all(), "console_errors": lines });
         let report = answer(&reported, &settling()).unwrap();
-        assert_eq!(report.console_errors.len(), 21);
+        assert_eq!(report.console_errors.len(), 20);
         assert_eq!(report.console_errors[0], "error 0");
-        assert_eq!(report.console_errors[19], "error 19");
+        assert_eq!(report.console_errors[18], "error 18");
         assert_eq!(
-            report.console_errors[20],
-            "5 more console messages were cut."
+            report.console_errors[19],
+            "6 more console messages were cut."
         );
         // Exactly twenty is whole.
         let twenty: Vec<String> = (0..20).map(|n| n.to_string()).collect();
