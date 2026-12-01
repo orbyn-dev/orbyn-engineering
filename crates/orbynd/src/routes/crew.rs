@@ -225,6 +225,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/autopilot/digest/claim",
+        "core crew_digest_claim: Preview, no body; once per local day in the stored send-time offset, after the send time has passed and only when the digest is not quiet (a quiet day is not used up); answers the digest with the first caller and `claimed: false` for every later one; with no stored offset nothing is claimed; the row holds the day and the time only; touches no task, merge or run; local only",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/rerun-checks",
         "core crew_rerun_checks: the person's re-run of the key's checks only; the task must be passed, or stopped for a benign reason after its checks ran live (a safety stop is refused), with a key and a checkout, no live verification, no open worker run, no other re-run on the device and a 10 second gap per task (409 task_busy); the intent audit row before any command, every command screened by the always-denied list and the blast-radius guard (a refused check is not run), bounded in time, the outcome row after with counts only; no Evidence or Gate is stored; the answer has counts and the ids of refused checks, never a command, output or claim, and no state changes; optional reason 1 to 200 characters, redacted; no agent tool reaches it; local only",
     ),
@@ -457,6 +462,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         )
         .route("/api/crew/needs-you/dismiss", post(needs_you_dismiss))
         .route("/api/crew/needs-you/notify", post(needs_you_notify))
+        .route("/api/crew/autopilot/digest/claim", post(digest_claim))
         .route("/api/crew/lead/{thread_id}/close", post(lead_close))
         .route("/api/crew/tasks/{id}/merge", post(merge_request));
     // Debug builds only, and only when the service started with `ORBYN_DEV_SEED_PROPOSALS` on: a release build has
@@ -953,6 +959,12 @@ async fn digest(State(state): State<AppState>, query: QueryMap) -> ApiResult<imp
             .core
             .autopilot_digest(unix_now(), number(&query, "hours")?)?,
     ))
+}
+
+/// A window asks for today's digest notification: given once per local day, after the stored send time, when there is
+/// something to say.
+async fn digest_claim(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_digest_claim()?))
 }
 
 async fn digest_schedule(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
