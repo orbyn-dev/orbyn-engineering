@@ -10,7 +10,6 @@
     "crates/orbyn-core/src/issues/gitlab_tests.rs": 2505,
     "crates/orbyn-core/src/issues/linear_tests.rs": 2039,
     "crates/orbyn-core/src/issues/mod.rs": 1828,
-    "crates/orbyn-core/src/library/tests.rs": 1840,
     "crates/orbyn-core/src/repos/tests.rs": 2050,
     "crates/orbyn-core/src/source_control/git.rs": 2196,
     "crates/orbyn-core/src/store/crew_background_tests.rs": 1668,
