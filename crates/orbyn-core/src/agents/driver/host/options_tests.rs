@@ -1,8 +1,9 @@
 use std::path::Path;
 
+use orbyn_contracts::PermissionMode;
 use serde_json::json;
 
-use super::claude;
+use super::{claude, muse};
 use crate::agents::driver::host::support::run_spec;
 
 #[test]
@@ -68,4 +69,21 @@ fn cursor_options_are_model_mode_and_mcp_only() {
 
     spec.mcp_url = None;
     assert!(super::cursor(&spec).get("mcpServers").is_none());
+}
+
+#[test]
+fn muse_options_are_model_and_effort_only() {
+    let mut spec = run_spec();
+    spec.model = Some("muse-spark-1.3-contributor".into());
+    assert_eq!(
+        muse(&spec),
+        json!({"model": "muse-spark-1.3-contributor", "effort": "high"})
+    );
+
+    spec.mode = PermissionMode::FullAccess;
+    let options = muse(&spec);
+    assert!(
+        options.get("mode").is_none(),
+        "the host states the ask mode; the core never sends one that skips approvals"
+    );
 }
