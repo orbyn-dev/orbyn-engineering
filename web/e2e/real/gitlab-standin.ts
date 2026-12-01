@@ -8,9 +8,16 @@
  * - `GET /issues/{iid}` and `GET /issues/{iid}/notes` (a detail, and the stored-issue read an edit makes first);
  * - `GET /labels` and `GET /members/all` (candidates, 100 a page);
  * - `PUT /issues/{iid}` (`title`, `description`, `labels` as one comma-joined value, `assignee_ids` as the whole set, and
- *   `state_event` `close|reopen`).
+ *   `state_event` `close|reopen`);
+ * - the write paths of create, comment and react: `POST /issues` (next iid; `title`, `description`, `labels` comma-joined,
+ *   `assignee_ids` numeric; answers `201` with the issue), `POST /issues/{iid}/notes` (`body`; answers `201` with the note,
+ *   authored by the signed-in user), `GET /api/v4/user` (the signed-in user, outside the project path) and the award list
+ *   (`GET`, paged), add (`POST ?name=`, `201`, a repeat is `404` as GitLab's own "already taken") and remove
+ *   (`DELETE .../{awardId}`, `204`, only the signed-in user's own) of `.../issues/{iid}/award_emoji` and
+ *   `.../issues/{iid}/notes/{noteId}/award_emoji`.
  *
- * Any other method and path answers `404` naming both, so a request the client was never meant to make fails the run loudly.
+ * Created issues, notes and awards are stored and read back by the GET paths; `issue(iid)` and `awards(iid, note?)` expose
+ * what is stored for an assertion. Any other method and path answers `404` naming both, so a request the client was never meant to make fails the run loudly.
  * The service reaches it through the debug-only `ORBYN_E2E_TRACKER_ORIGIN_GITLAB=<origin>` override (`issues/host.rs`).
  *
  * The token travels only in the `PRIVATE-TOKEN` header. It is checked here and never recorded, logged or echoed: a request
@@ -45,6 +52,16 @@ export interface GitLabIssueFixture {
   notes?: { id: number; body: string; user: string; system?: boolean }[];
 }
 
+/** One award emoji as stored. `note` is absent for an award on the issue itself. */
+export interface GitLabAwardFixture {
+  iid: number;
+  note?: number;
+  /** GitLab's own award name, such as `thumbsup`. */
+  name: string;
+  /** The username that holds it. */
+  user: string;
+}
+
 export interface RecordedGitLabRequest {
   method: string;
   /** The path as sent: the project path stays one segment, `acme%2Fwidgets`. */
@@ -73,8 +90,12 @@ export interface GitLabStandIn {
   labels: GitLabLabelFixture[];
   /** The members, as stored. */
   people: GitLabPersonFixture[];
+  /** The username `GET /api/v4/user` answers: the signed-in user, the author of every comment written. */
+  user: string;
   /** One issue as the stand-in stores it now (a copy). */
   issue(iid: number): GitLabIssueFixture | undefined;
+  /** The awards stored on one issue, or on one of its notes when `note` is given (a copy). */
+  awards(iid: number, note?: number): GitLabAwardFixture[];
   stop(): Promise<void>;
 }
 
@@ -83,6 +104,10 @@ export interface GitLabStandInOptions {
   issues?: GitLabIssueFixture[];
   labels?: GitLabLabelFixture[];
   people?: GitLabPersonFixture[];
+  /** The signed-in user's username (default `ada`, a default member). */
+  user?: string;
+  /** Awards that exist before the run, held by anyone. */
+  awards?: GitLabAwardFixture[];
 }
 
 const STAMP = "2026-01-01T00:00:00Z";
@@ -106,6 +131,11 @@ export const DEFAULT_GITLAB_ISSUES: GitLabIssueFixture[] = [
 ];
 
 function send(response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  if (body === undefined) {
+    response.writeHead(status, { "cache-control": "no-store", "content-length": 0, ...headers });
+    response.end();
+    return;
+  }
   const text = JSON.stringify(body);
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(text), ...headers });
   response.end(text);
@@ -131,6 +161,10 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
   const people = (options.people ?? DEFAULT_GITLAB_PEOPLE).map((person) => ({ ...person }));
   const issues = new Map<number, GitLabIssueFixture>();
   for (const issue of options.issues ?? DEFAULT_GITLAB_ISSUES) issues.set(issue.iid, structuredClone(issue));
+  const user = options.user ?? "ada";
+  const awards = (options.awards ?? []).map((award, index) => ({ ...award, id: 900 + index }));
+  let nextAward = 900 + awards.length;
+  const awardRow = (award: (typeof awards)[number]) => ({ id: award.id, name: award.name, user: { username: award.user } });
   const closedAt = new Map<number, string>();
   const updatedAt = new Map<number, string>();
   for (const issue of issues.values()) if (issue.state === "closed") closedAt.set(issue.iid, STAMP);
@@ -171,6 +205,7 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
       send(response, status, payload, headers);
     };
     if (!authorized) return answer(401, { message: "401 Unauthorized" });
+    if (method === "GET" && path === "/api/v4/user") return answer(200, { username: user });
 
     if (path.startsWith(`${prefix}/`)) {
       const rest = path.slice(prefix.length);
@@ -179,6 +214,42 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
       const paged = <T>(rows: T[]) => rows.slice((page - 1) * perPage, page * perPage);
       if (method === "GET" && rest === "/labels") return answer(200, paged(labels));
       if (method === "GET" && rest === "/members/all") return answer(200, paged(people).map((member) => ({ ...member, state: "active" })));
+      if (method === "POST" && rest === "/issues") {
+        const fields = object(body);
+        const iid = Math.max(0, ...issues.keys()) + 1;
+        const made: GitLabIssueFixture = {
+          iid,
+          title: typeof fields.title === "string" ? fields.title : "",
+          description: typeof fields.description === "string" ? fields.description : "",
+          state: "opened",
+          labels: typeof fields.labels === "string" && fields.labels !== "" ? fields.labels.split(",") : [],
+          assignees: Array.isArray(fields.assignee_ids) ? fields.assignee_ids.filter((id): id is number => typeof id === "number" && person(id) !== undefined) : [],
+          author: user,
+        };
+        issues.set(iid, made);
+        return answer(201, wire(made));
+      }
+      const award = /^\/issues\/(\d+)(?:\/notes\/(\d+))?\/award_emoji(?:\/(\d+))?$/.exec(rest);
+      const awarded = award ? issues.get(Number(award[1])) : undefined;
+      if (award && awarded) {
+        const note = award[2] === undefined ? undefined : Number(award[2]);
+        if (note !== undefined && !(awarded.notes ?? []).some((candidate) => candidate.id === note)) return answer(404, { message: "404 Not found" });
+        const here = awards.filter((row) => row.iid === awarded.iid && row.note === note);
+        if (method === "GET" && award[3] === undefined) return answer(200, paged(here).map(awardRow));
+        if (method === "POST" && award[3] === undefined) {
+          const name = query.name ?? "";
+          if (name === "" || here.some((row) => row.name === name && row.user === user)) return answer(404, { message: "404 Award Emoji Name has already been taken" });
+          const row = { id: nextAward++, iid: awarded.iid, ...(note === undefined ? {} : { note }), name, user };
+          awards.push(row);
+          return answer(201, awardRow(row));
+        }
+        if (method === "DELETE" && award[3] !== undefined) {
+          const at = awards.findIndex((row) => row.id === Number(award[3]) && row.iid === awarded.iid && row.note === note && row.user === user);
+          if (at < 0) return answer(404, { message: "404 Not found" });
+          awards.splice(at, 1);
+          return answer(204, undefined);
+        }
+      }
       const match = /^\/issues\/(\d+)(\/notes)?$/.exec(rest);
       const issue = match ? issues.get(Number(match[1])) : undefined;
       if (match && issue) {
@@ -189,6 +260,12 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
             200,
             (issue.notes ?? []).map((note) => ({ id: note.id, body: note.body, author: { username: note.user }, system: note.system === true, created_at: STAMP })),
           );
+        }
+        if (method === "POST" && sub === "/notes") {
+          const text = object(body).body;
+          const id = Math.max(100, ...[...issues.values()].flatMap((stored) => (stored.notes ?? []).map((note) => note.id))) + 1;
+          (issue.notes ??= []).push({ id, body: typeof text === "string" ? text : "", user });
+          return answer(201, { id, body: text, author: { username: user }, system: false, created_at: LATER });
         }
         if (method === "PUT" && !sub) {
           const patch = object(body);
@@ -226,6 +303,9 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
     requests,
     labels,
     people,
+    user,
+    awards: (iid, note) =>
+      awards.filter((row) => row.iid === iid && row.note === note).map(({ id: _id, ...row }) => ({ ...row })),
     issue: (iid) => {
       const found = issues.get(iid);
       return found ? structuredClone(found) : undefined;
