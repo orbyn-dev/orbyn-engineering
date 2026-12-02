@@ -197,3 +197,84 @@ describe("the toast and chip frames at both widths", () => {
     expect(screen.getByRole("button", { name: "Remove Snap Shot · Safari" })).toBeVisible();
   });
 });
+
+describe("the failure toast frames", () => {
+  it.each([
+    ["snapshot-failed-error", "Could not capture. Something went wrong while capturing the window. Try again, or check the setup.", "Set up Snap Shot…"],
+    ["snapshot-failed-no-window", "No window to capture. There is no other app's window in front of Orbyn. Bring the window you want to the front, then try again.", null],
+    ["snapshot-failed-timeout", "The capture timed out. The window did not answer within 10 seconds, so the capture was stopped and nothing was kept. Try again.", null],
+    ["snapshot-failed-too-large", "That window is too large. The window is bigger than a capture can be. Make it smaller, then try again.", null],
+  ])("%s draws its failure toast title and body, its action only where it has one, and no chip", async (frame, toast, action) => {
+    draw(frame);
+    await expectPage(toast);
+    expect(document.title).toBe(`Snap Shot preview · ${frame}`);
+    if (action) expect(screen.getByRole("button", { name: action })).toBeVisible();
+    else expect(screen.queryByRole("button", { name: /Set up Snap Shot|Allow Screen Recording|Open Settings/ })).toBeNull();
+    expect(page()).not.toContain("Not sent yet");
+  });
+});
+
+describe("the capturing, captured, no-thread and details frames", () => {
+  it("snapshot-capturing draws the capturing chip with its time limit and a cancel action and no toast", async () => {
+    draw("snapshot-capturing");
+    await expectPage("Capturing · gives up after 10 seconds");
+    expect(screen.getByRole("button", { name: "Cancel capture" })).toBeVisible();
+    expect(page()).not.toContain("Not sent yet");
+    expect(page()).not.toContain("Captured Safari");
+  });
+
+  it("snapshot-captured draws the thread toast and the draft chip with its source line", async () => {
+    draw("snapshot-captured");
+    await expectPage("Captured Safari · it is a draft in Fix login redirect. Nothing is sent until you send it.");
+    await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
+    expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
+    expect(page()).not.toContain("no thread is open");
+  });
+
+  it("snapshot-no-thread draws the new-thread composer toast and the draft chip", async () => {
+    draw("snapshot-no-thread");
+    await expectPage("Captured Safari · no thread is open, so it is a draft in the new-thread composer. Nothing is sent.");
+    await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
+    expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
+    expect(page()).not.toContain("it is a draft in Fix login redirect");
+  });
+
+  it("snapshot-details opens the details dialog from the chip with every row label and the captured line", async () => {
+    const user = userEvent.setup();
+    draw("snapshot-details");
+    await user.click(await screen.findByRole("button", { name: "Show Snap Shot details" }, { timeout: 2000 }));
+    const dialog = await screen.findByRole("dialog", { name: "Snap Shot details" });
+    for (const label of ["App name", "Window title", "App id", "Size and time"]) expect(within(dialog).getByText(label)).toBeVisible();
+    expect(within(dialog).getByText("Safari", { selector: "dd" })).toBeVisible();
+    expect(within(dialog).getByText("Acme · Sign in", { selector: "dd" })).toBeVisible();
+    expect(within(dialog).getByText("com.apple.Safari")).toBeVisible();
+    expect(within(dialog).getByText(/^Captured .* · Not sent yet$/)).toBeVisible();
+    expect(within(dialog).getByText(/1280 × 800 · captured /)).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Snap Shot details" })).toBeNull());
+  });
+});
+
+describe("the accessibility settings frame", () => {
+  it("snapshot-settings-accessibility draws Screen Recording granted, Accessibility not granted, the switch on, the warning and its setup line", async () => {
+    draw("snapshot-settings-accessibility");
+    expect(await screen.findByRole("switch", { name: "Include accessibility text" })).toBeChecked();
+    expect(document.title).toBe("Snap Shot preview · snapshot-settings-accessibility");
+    await expectPage(
+      "Settings",
+      "Desktop app · applies to this computer",
+      "Accessibility is not allowed for Orbyn, so no text is read. Captures still work without it.",
+      "Orbyn on under System Settings › Privacy & Security › Accessibility; Orbyn never grants it itself.",
+      "Accessibility is not allowed. Captures still work without text.",
+    );
+    expect(count("Granted by macOS")).toBe(1);
+    expect(screen.getAllByText("Granted")).toHaveLength(1);
+    expect(screen.getAllByText("Not granted")).toHaveLength(1);
+    expect(page()).toContain("Not granted.");
+    expect(screen.getAllByRole("button", { name: "Open System Settings" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Allow Accessibility" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Set up Snap Shot" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Set up Snap Shot…" })).toBeVisible();
+  });
+});
