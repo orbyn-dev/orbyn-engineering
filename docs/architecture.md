@@ -2374,7 +2374,7 @@ and subscribes topics with plain POSTs. The old routes stay.
 - Topics: `environment`, `shell`, `engine-updates`, `thread:{id}` and `explorer:{json [[project, worktree], ...]}` (the
   worktree filter belongs to that subscription). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
   newest answers `resync`. The other topics send a snapshot on subscribe and `seq: null`.
-- A stream belongs to the credential that opened it; another credential, or an id that ended, is 404 `not_found`.
+- A stream belongs to the credential that opened it; another credential, or an id that ended or never was, is 410 `gone` (so a client can tell it from an unknown thread, 404 `not_found`).
   Limits: 64 topics per stream (400), 16 open streams per credential (429 `rate_limited`), a queue of 1,024 frames. A client
   that takes no frame for 30 seconds with the queue full has its whole stream closed, which ends every topic task and releases
   the shell watch and explorer leases they held; it reconnects and resubscribes.

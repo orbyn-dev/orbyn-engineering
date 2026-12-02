@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use futures_util::{Stream, StreamExt, stream};
@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use super::explorer::explorer_lease;
 use super::stream::{engine_update_stream, environment_stream, follower, shell_stream};
 use crate::http::mux::{Body, Hub, Out};
-use crate::http::{ApiJson, ApiResult, AppState, QueryMap};
+use crate::http::{ApiJson, ApiResult, AppState};
 
 /// The version `GET /api/info` advertises as `stream`.
 pub const VERSION: u8 = 1;
@@ -39,16 +39,12 @@ pub fn routes() -> Router<AppState> {
         .route("/api/stream/{id}/unsubscribe", post(unsubscribe))
 }
 
-/// Who holds a stream: a digest of the credential the request carried. The auth layer already accepted it.
-fn principal(headers: &HeaderMap, query: &QueryMap) -> String {
-    let raw = headers
-        .get(header::AUTHORIZATION)
-        .or_else(|| headers.get(header::COOKIE))
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned)
-        .or_else(|| query.get("token").cloned())
-        .unwrap_or_default();
-    orbyn_core::util::sha256_hex(raw.as_bytes())
+/// Who holds a stream: the credential `require_auth` accepted for this request (`Access::credential_id`).
+fn principal(state: &AppState, headers: &HeaderMap) -> Result<String, CoreError> {
+    state
+        .access
+        .credential_id(headers)
+        .ok_or_else(|| CoreError::Gone("That stream has ended. Open the stream again.".into()))
 }
 
 enum Topic {
@@ -86,9 +82,8 @@ impl Topic {
 async fn open(
     State(state): State<AppState>,
     headers: HeaderMap,
-    query: QueryMap,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let (id, rx, lease) = state.access.streams.open(&principal(&headers, &query))?;
+    let (id, rx, lease) = state.access.streams.open(&principal(&state, &headers)?)?;
     let hello = Event::default()
         .event("hello")
         .json_data(json!({ "stream_id": id, "version": VERSION }))
@@ -141,10 +136,9 @@ async fn subscribe(
     State(state): State<AppState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    query: QueryMap,
     ApiJson(body): ApiJson<Subscribe>,
 ) -> ApiResult<StatusCode> {
-    let principal = principal(&headers, &query);
+    let principal = principal(&state, &headers)?;
     let hub = state.access.streams.clone();
     let tx = hub.sender(&id, &principal)?;
     let topic = Topic::parse(&body.topic)?;
@@ -167,13 +161,12 @@ async fn unsubscribe(
     State(state): State<AppState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    query: QueryMap,
     ApiJson(body): ApiJson<Unsubscribe>,
 ) -> ApiResult<StatusCode> {
     state
         .access
         .streams
-        .detach(&id, &principal(&headers, &query), &body.topic)?;
+        .detach(&id, &principal(&state, &headers)?, &body.topic)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -333,10 +326,7 @@ mod tests {
             released.await.is_err(),
             "the shell watch and explorer lease the tasks held are released"
         );
-        assert!(matches!(
-            hub.sender(&id, "alice"),
-            Err(CoreError::NotFound(_))
-        ));
+        assert!(matches!(hub.sender(&id, "alice"), Err(CoreError::Gone(_))));
         drop(rx);
     }
 }

@@ -132,8 +132,8 @@ async fn the_service_advertises_the_stream_and_each_window_holds_one_connection(
             json!({ "topic": "shell" }),
         )
         .await;
-    assert_eq!(status, 404, "{body}");
-    assert_eq!(body["code"], "not_found");
+    assert_eq!(status, 410, "{body}");
+    assert_eq!(body["code"], "gone");
     drop(second);
     open_count_settles_at(&service, 0).await;
 }
@@ -177,7 +177,8 @@ async fn a_subscribe_is_refused_with_the_topics_own_answer() {
             json!({ "topic": "shell" }),
         )
         .await;
-    assert_eq!(status, 404, "{body}");
+    assert_eq!(status, 410, "{body}");
+    assert_eq!(body["code"], "gone");
 }
 
 #[tokio::test]
