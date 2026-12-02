@@ -67,6 +67,7 @@ mod verify;
 mod view;
 mod visual;
 mod watch;
+pub(crate) mod worker_process;
 mod workers;
 mod working;
 mod worktree;

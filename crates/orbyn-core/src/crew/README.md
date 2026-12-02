@@ -120,9 +120,12 @@ measures each and guards a budget with 25% headroom. Re-measure with
 
 ## Known limits of Preview
 
-- Background processes a worker starts outlive its turn. They can edit protected files after a check has read
-  them, or read a check command from `ps`. Fixing it needs the worker's own worktree and killing its process
-  group (#436).
+- A process a worker leaves behind ends with its turn, before the checks run: the worker's engine process leads its
+  own process group on Unix and its own job object on Windows (`host/process.rs`), and the turn's end kills it
+  (`worker_process.rs`, keyed by thread and run, so a later run on the same thread is never touched). While the engine
+  process has not been waited for, that reaches the group and every descendant, `setsid` ones included; once it has, only
+  descendants recorded earlier with their start times are killed, and a `setsid` process started after the last record
+  is out of reach until the owner drops. Closing that needs a container such as a cgroup or a launchd job.
 - A worker runs as the same OS user, so on macOS a per-worker profile denies reading and writing the data folder
   apart from its own run folder, checkout and library: the Orbyn SQLite store, `service.json` and other runs' files
   stay shut. Windows and Linux have no such restriction and refuse the worker instead (#441). The environment scrub

@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::pipes::{one_shot_cli, resolve_engine, spawn_engine_confined};
+use super::pipes::{one_shot_cli, resolve_engine, spawn_engine_confined, track_worker_tree};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog, RunHandle, RunSpec,
@@ -437,6 +437,7 @@ impl CodexDriver {
         // put the profile in front of it.
         let process =
             spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
+        track_worker_tree(&spec, &process);
         let cancel = CancellationToken::new();
         let (input, steering) = mpsc::unbounded_channel();
         let task = tokio::spawn(run_protocol(
