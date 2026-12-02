@@ -81,6 +81,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The engine an Unmanaged thread runs on: its pills must not be clipped, and the history sentence reads in the normal text colour. */
+.page-sub-item.thread-engine {
+  max-width: none;
+  overflow: visible;
+}
+.page-sub-item.thread-ran-on {
+  max-width: none;
+  color: var(--color-text);
+}
 .crumb-slash {
   flex: none;
   color: var(--color-faint);
