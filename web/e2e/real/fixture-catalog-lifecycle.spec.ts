@@ -56,10 +56,16 @@ setInterval(()=>{fs.mkdirSync(path.join(home,'.config','controlled-catalog'),{re
     const engines = await service.api<{ id:string }[]>("GET", "/api/engines");
     expect(engines.some((engine) => engine.id === "opencode")).toBe(true);
     await expect.poll(() => records().filter((row) => row.kind === "request").length).toBeGreaterThan(0);
-    const writer = records()[0]!;
-    // The diagnostics list a process only after it has run for about two seconds, so wait for the writer to appear.
+    // The service can start the provider more than once, and the first one may be gone by now: the writer is the one that is still
+    // running, and the diagnostics list a process only after it has run for about two seconds, so wait for it to appear.
     const listed = () => service.api<{processes:{pid:number;parent:number|null;name:string}[]}>("GET", "/api/diagnostics").then((all) => all.processes);
-    await expect.poll(async () => (await listed()).some((row) => row.pid === writer.pid), { timeout: 15_000 }).toBe(true);
+    let writer = records()[0]!;
+    await expect.poll(async () => {
+      const running = await listed();
+      const found = records().find((row) => row.kind === "request" && running.some((proc) => proc.pid === row.pid));
+      if (found) writer = found;
+      return found !== undefined;
+    }, { timeout: 15_000 }).toBe(true);
     const children = await listed();
     appendFileSync(events, `${JSON.stringify({kind:"before-stop",time:Date.now(),children})}\n`);
     stopAttempted = true;
