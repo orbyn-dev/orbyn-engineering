@@ -4,6 +4,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../mock/api";
+import type { AppUpdateStatus } from "../../generated/AppUpdateStatus";
+import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { TextGenerators } from "./pages/TextGenerators";
 import { SettingsScopeProvider } from "./rows/SettingsScopeContext";
@@ -184,5 +186,23 @@ describe("update-tracks-narrow", () => {
     expect(design).toMatch(/\.set-tracks\s*\{[^}]*flex-direction: column;/s);
     expect(design).toMatch(/\.set-track\s*\{[^}]*display: flex;[^}]*align-items: flex-start;/s);
     expect(design).toMatch(/\.set-track small\s*\{[^}]*display: block;[^}]*line-height: 1.45;/s);
+  });
+});
+
+describe("updater-signed-refused-narrow", () => {
+  it.each([320, 520, 640])("keeps the refused download's banner and Retry download reachable at %i px", async (width) => {
+    setViewportWidth(width);
+    const app = { current: "0.42.1", latest: "0.43.0", notes: null, mode: "desktop", can_apply: true, blocked_reason: null, unconfigured: false,
+      phase: "available", release_id: "release-1", operation: 1, update_error: "The update signature could not be verified.",
+      failed_phase: "downloading", failed_version: "0.43.0" };
+    mock.patchUpdates({ app: app as unknown as AppUpdateStatus });
+    await useWorkspace.getState().refreshUpdates();
+    const { container } = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
+
+    expect(container.querySelector(".settings-page")).not.toBeNull();
+    expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
+    expect(screen.getByText("0.42.1 · 0.43.0 is available")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry download" })).toBeVisible();
+    expectNoInlineWidthPast(container, width);
   });
 });
