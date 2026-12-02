@@ -122,31 +122,48 @@ async fn file(
     ))
 }
 
+/// The lease on the worktrees a client watches, and the hint it starts with: one `data_changed` per project, so a client catches up
+/// after the watch became live (also after focus or a reconnect). It is the same hint as the shell event stream. Shared by
+/// `GET /api/explorer/events` and the multiplexed stream's `explorer:` topic.
+pub(super) async fn explorer_lease(
+    core: &std::sync::Arc<orbyn_core::Core>,
+    raw: &str,
+) -> Result<
+    (
+        Vec<ShellEvent>,
+        Vec<std::sync::Arc<orbyn_core::project::explorer::ExplorerWatch>>,
+    ),
+    CoreError,
+> {
+    if raw.len() > 8192 {
+        return Err(CoreError::Invalid("Too many worktrees to watch.".into()));
+    }
+    let pairs: Vec<(String, String)> = serde_json::from_str(raw)
+        .map_err(|_| CoreError::Invalid("Expected project and worktree id pairs.".into()))?;
+    let watches = core.explorer_watch(&pairs).await?;
+    let ready = pairs
+        .into_iter()
+        .map(|(project, _)| project)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|project| ShellEvent::DataChanged {
+            what: format!("explorer:{project}"),
+        })
+        .collect();
+    Ok((ready, watches))
+}
+
 /// This stream owns the leases; actual changes use the existing shell event channel.
 async fn events(
     State(state): State<AppState>,
     Query(query): Params,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let raw = param(&query, "worktrees");
-    if raw.len() > 8192 {
-        return Err(CoreError::Invalid("Too many worktrees to watch.".into()).into());
-    }
-    let pairs: Vec<(String, String)> = serde_json::from_str(raw)
-        .map_err(|_| CoreError::Invalid("Expected project and worktree id pairs.".into()))?;
-    let watches = state.core.explorer_watch(&pairs).await?;
-    // A ready frame lets the client catch up after the watch became live, including
-    // after focus or a reconnect. It is the same hint as the shell event stream.
-    let projects = pairs
+    let (ready, watches) = explorer_lease(&state.core, param(&query, "worktrees")).await?;
+    let frames = ready
         .into_iter()
-        .map(|(project, _)| project)
-        .collect::<BTreeSet<_>>();
-    let frames = projects
-        .into_iter()
-        .map(|project| {
+        .map(|event| {
             Ok(Event::default()
-                .json_data(ShellEvent::DataChanged {
-                    what: format!("explorer:{project}"),
-                })
+                .json_data(event)
                 .expect("a topic serializes"))
         })
         .collect::<Vec<Result<Event, Infallible>>>();
