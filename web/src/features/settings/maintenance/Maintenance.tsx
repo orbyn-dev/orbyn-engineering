@@ -39,6 +39,10 @@ const SIGNALS = [
 type SignalKey = typeof SIGNALS[number]["key"];
 type EndpointCheck = { url: string; message: string; pending: boolean; failed?: boolean };
 const isHttpUrl = (url: string) => /^https?:\/\/./i.test(url);
+/** The desktop shell's three reasons for refusing an update's signature (`version_binding` in app_update.rs). Any other error text stays out of the banner. */
+const SIGNATURE_REASON =
+  /^(The update is unsigned, so it cannot be installed\.|The update signature does not carry the version it was signed for\.|The update was signed for version .+, not the announced .+\.)$/;
+
 function TelemetryEnvironmentNotice() {
   const scope = useSettingsScope();
   const info = useAsync("telemetry-environment", (signal) => api.info(signal), { keep: true });
@@ -560,7 +564,8 @@ export function MaintenanceSection() {
         {available && offline ? <SettingsBanner>You’re offline. Connect to download the update.</SettingsBanner> : null}
         {activeRuns && (available || ready) ? <SettingsBanner>Wait for active runs to finish before updating.</SettingsBanner> : null}
         {app?.update_error ? <SettingsBanner tone="err">
-          {!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}
+          <span>{!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}</span>
+          {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
         </SettingsBanner> : null}
         {actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
         <SettingRow title="Version" settingId="maintenance-check-for-updates" description={versionDescription}>
