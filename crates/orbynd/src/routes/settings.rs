@@ -66,6 +66,7 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         environment_icon: state.core.environment_icon().ok().flatten(),
         database_upgrade: state.core.store.upgrade(),
         crew_preview: state.core.config.crew_preview.then_some(true),
+        stream: Some(super::stream_mux::VERSION),
     })
 }
 

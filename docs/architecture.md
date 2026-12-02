@@ -2357,6 +2357,29 @@ replays from `Last-Event-ID`, then follows live. Events use AG-UI 1.0 names.
 Delivery to clients is a projection of the log; a client that reconnects loses
 nothing.
 
+### One stream per window
+
+A browser allows six HTTP/1.1 connections per origin, shared by every window, and a window used to hold one long-lived
+stream per topic. `GET /api/info` advertises `"stream": 1`, and a client that sees it opens one `GET /api/stream` per window
+and subscribes topics with plain POSTs. The old routes stay.
+
+- `GET /api/stream` (SSE) first sends `event: hello` with `{stream_id, version: 1}`. Then each frame is `event: topic`, with an `id`
+  that counts that stream's frames, and data `{topic, seq, event}`. `event` is exactly what the topic's separate route sends.
+  A control frame is `{topic, control: "resync"}` (reread, then subscribe from 0) or `{topic, control: "closed", reason}` with
+  `not_found` (the thread is gone) or `gone` (an explorer watch stopped).
+- `POST /api/stream/{id}/subscribe` `{topic, last_seq?}` and `POST /api/stream/{id}/unsubscribe` `{topic}` answer 204. A
+  subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
+  explorer pairs); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
+  `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
+- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}` and `explorer:{json [[project, worktree], ...]}` (the
+  worktree filter belongs to that subscription). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
+  newest answers `resync`. The other topics send a snapshot on subscribe and `seq: null`.
+- A stream belongs to the credential that opened it; another credential, or an id that ended, is 404 `not_found`.
+  Limits: 64 topics per stream (400), 16 open streams per credential (429 `rate_limited`), a queue of 1,024 frames. A client
+  that takes no frame for 30 seconds with the queue full has its whole stream closed, which ends every topic task and releases
+  the shell watch and explorer leases they held; it reconnects and resubscribes.
+- All four routes are Local class: reads of this service's own state, no person key (`route_classes_golden`).
+
 A plan has two forms. Steps are a `plan` activity, from Codex's `turn/plan/updated` and
 Claude's `TodoWrite`, `TaskCreate`, `TaskUpdate` and `TaskList`. A proposed plan is an
 assistant message holding `<proposed_plan>...</proposed_plan>`, from Codex's finished

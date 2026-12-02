@@ -5,6 +5,7 @@ mod activity;
 mod detached;
 mod error;
 mod json;
+pub mod mux;
 mod query;
 mod state;
 

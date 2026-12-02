@@ -88,6 +88,8 @@ pub struct Access {
     /// `None` until the service hands core's check in, and then no frame token opens
     /// anything.
     frames: Option<FrameCheck>,
+    /// The multiplexed streams this service holds open (`GET /api/stream`).
+    pub streams: Arc<super::mux::Hub>,
     /// SHA-256 of this launch's person key. `None` unless a desktop shell owns the service, and then no
     /// request can present a valid key. The key itself is never stored here.
     person_key_sha256: Option<String>,
@@ -151,6 +153,7 @@ impl Access {
                 sessions: Mutex::new(HashMap::new()),
             }),
             frames: None,
+            streams: Arc::default(),
             person_key_sha256: None,
             refusals: None,
             #[cfg(debug_assertions)]
