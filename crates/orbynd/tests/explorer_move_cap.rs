@@ -37,6 +37,9 @@ async fn a_folder_above_twenty_thousand_entries_is_refused_and_stays_in_place() 
     assert_eq!(response.status(), 400);
     let answer: serde_json::Value = response.json().await.unwrap();
     assert_eq!(answer["code"], "invalid_input", "{answer}");
-    assert_eq!(answer["message"], "This folder is too large to move here.", "{answer}");
+    assert_eq!(
+        answer["message"], "This folder is too large to move here.",
+        "{answer}"
+    );
     assert!(big.join("f20000").exists() && !folder.join("moved").exists());
 }

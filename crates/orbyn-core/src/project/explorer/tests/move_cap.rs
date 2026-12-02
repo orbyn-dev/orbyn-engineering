@@ -8,7 +8,11 @@ use orbyn_contracts::ExplorerFileAction as Action;
 fn fill(folder: &Path, files: usize) {
     std::fs::create_dir_all(folder.join("deep")).unwrap();
     for n in 0..files {
-        let at = if n % 2 == 0 { folder.join("deep") } else { folder.to_path_buf() };
+        let at = if n % 2 == 0 {
+            folder.join("deep")
+        } else {
+            folder.to_path_buf()
+        };
         std::fs::write(at.join(format!("f{n}")), "").unwrap();
     }
 }
