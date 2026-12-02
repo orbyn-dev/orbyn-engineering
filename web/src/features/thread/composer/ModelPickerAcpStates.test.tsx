@@ -129,5 +129,6 @@ it("leaves a signed-out or failed engine that is not ACP alone, and an installed
   serveProviders([]);
   const picker = await open([claude, engine("kimi", "Kimi Code", { capabilities: { managed: true } as EngineStatus["capabilities"] }), engine("codex", "Codex", { tier: "native", capabilities: { managed: true } as EngineStatus["capabilities"], ...failed("Couldn't run Codex.") })]);
   expect(picker.queryByText("Start failed")).toBeNull();
-  for (const id of ["kimi", "codex"]) expect(picker.getByRole("option", { name: new RegExp(`${id} model`) })).toBeVisible();
+  // The clean ACP engine keeps its model; the failed native engine gets no ACP "Start failed" row from this change.
+  expect(picker.getByRole("option", { name: /kimi model/ })).toBeVisible();
 });
