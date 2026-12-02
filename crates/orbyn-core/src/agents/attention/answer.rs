@@ -88,11 +88,8 @@ impl Core {
         }
         let mut line = typed(answer, kind)?;
         self.take_answer_slot(thread_id)?;
-        line.push('\r');
-        let written = session.write(line.as_bytes());
-        // The typed line leaves memory as soon as it is written, whatever came of the write.
-        line.clear();
-        written?;
+        // Audited before it is typed, like opening a file in an editor: a store that cannot record the answer must not
+        // leave one in the terminal with no row. The row names ids only, so a write that then fails still reads as an attempt.
         self.record_user_audit(
             actor,
             "terminal.attention_answer",
@@ -108,6 +105,11 @@ impl Core {
                 },
             }),
         )?;
+        line.push('\r');
+        let written = session.write(line.as_bytes());
+        // The typed line leaves memory as soon as it is written, whatever came of the write.
+        line.clear();
+        written?;
         Ok(())
     }
 

@@ -309,3 +309,42 @@ async fn a_thread_over_its_limit_is_refused_with_the_item_open_and_nothing_writt
     // Another thread's window is its own.
     core.take_answer_slot("another-thread").unwrap();
 }
+
+#[tokio::test]
+async fn an_answer_the_store_cannot_audit_is_not_typed_and_the_item_stays_open() {
+    let dir = TempDir::new();
+    let (core, thread) = core_with_thread(&dir);
+    let out = dir.path().join("read.txt");
+    let script = format!(
+        "printf 'Continue? (y/N)\\n'; read answer; echo \"got:$answer\" > '{}'",
+        out.display()
+    );
+    let (item, _) = waiting(&core, &thread, dir.path(), &script).await;
+    // A second connection to the same database file, since the store's own writer is private to it.
+    rusqlite::Connection::open(dir.path().join("data").join("orbyn.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_answer_audit BEFORE INSERT ON audit_events WHEN NEW.action = 'terminal.attention_answer' BEGIN SELECT RAISE(ABORT, 'test audit failure'); END;",
+        )
+        .unwrap();
+    assert!(
+        core.answer_terminal_attention(
+            &thread,
+            TERMINAL,
+            &choice(&item, TerminalAnswerYesNo::Yes),
+            "tester",
+        )
+        .is_err()
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !out.exists(),
+        "nothing reached the program without its audit row"
+    );
+    assert_eq!(
+        core.terminal_attention(&thread).unwrap().len(),
+        1,
+        "the item stays open"
+    );
+    assert!(audit_rows(&core).is_empty());
+}
