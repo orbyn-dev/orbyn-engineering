@@ -232,8 +232,8 @@ class Hub {
       topic.sinks.forEach((sink) => sink.status("live"));
       return;
     }
-    // The service answers 404 both for a stream that ended and for a thread that is gone: only the body tells them apart.
-    const streamGone = answer.status === 404 && /\bstream\b/i.test(answer.message);
+    // 410 says the stream ended; a service from before that answered 404 for it as for a thread that is gone, and only the body told them apart.
+    const streamGone = answer.status === 410 || (answer.status === 404 && /\bstream\b/i.test(answer.message));
     if (answer.status === 0 || answer.status >= 500 || streamGone) {
       this.drop();
       return;

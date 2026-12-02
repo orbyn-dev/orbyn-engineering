@@ -261,15 +261,16 @@ describe("the window's single event stream", () => {
     expect(openHubStreams()).toBe(1);
   });
 
-  it("connects again and subscribes everything anew when the refusal says the stream itself is gone", async () => {
+  it("connects again and subscribes everything anew when the refusal says the stream itself is gone (410, or 404 naming the stream)", async () => {
     vi.useFakeTimers();
     try {
-      let refuse = true;
+      const refusals = [
+        new Response(JSON.stringify({ code: "gone", message: "That stream has ended. Open the stream again." }), { status: 410 }),
+        new Response(JSON.stringify({ message: "stream not found" }), { status: 404 }),
+      ];
       const service = standIn({
         subscribe: () => {
-          const gone = refuse;
-          refuse = false;
-          return gone ? new Response(JSON.stringify({ message: "stream not found" }), { status: 404 }) : new Response(null, { status: 204 });
+          return refusals.shift() ?? new Response(null, { status: 204 });
         },
       });
       const a = sink();
@@ -278,6 +279,8 @@ describe("the window's single event stream", () => {
       expect(a.statuses).toContain("down");
       await vi.advanceTimersByTimeAsync(600);
       expect(service.gets()).toBe(2);
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(service.gets()).toBe(3);
       expect(a.closed).toEqual([]);
     } finally {
       vi.useRealTimers();
