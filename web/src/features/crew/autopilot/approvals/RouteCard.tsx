@@ -12,6 +12,7 @@ import { crewApi } from "./api";
 import { GUARD_WORKERS } from "./copy";
 import { Chip } from "./parts";
 import { clockOf } from "./routing";
+import { pinnedRefusal, RoutePinnedRefused } from "./RoutePinnedRefused";
 
 const FILE = ".orbyn/crew.json";
 
@@ -62,9 +63,12 @@ function Task({ row }: { row: CrewRouteClassRow }) {
 }
 
 /** What a task's routing says when the rules of the repo took part. Pure: the screen reads the view. */
-export function RouteClassCard({ view, onCheck }: { view: CrewRouteView; onCheck?(): void }) {
+export function RouteClassCard({ view, onCheck, onChooseEngine }: { view: CrewRouteView; onCheck?(): void; onChooseEngine?(engine: string): void }) {
   const frame = routeFrame(view);
   const row = view.rows.at(-1);
+  // A pinned engine that cannot write is refused with no path class involved, so no row is needed; an invalid rules file still comes first.
+  const pinned = frame === "route-class-invalid" ? null : pinnedRefusal(view);
+  if (pinned) return <RoutePinnedRefused refusal={pinned} onChooseEngine={onChooseEngine} />;
   if (!frame || !row) return null;
   if (frame === "route-class-invalid") {
     return (
@@ -135,9 +139,9 @@ export function RouteClassCard({ view, onCheck }: { view: CrewRouteView; onCheck
 }
 
 /** The Route card of one task. Nothing is drawn while no rule took part in its routing. */
-export function RouteCard({ task }: { task: string }) {
+export function RouteCard({ task, onChooseEngine }: { task: string; onChooseEngine?(engine: string): void }) {
   const read = useAsync(`crew-route:${task}`, (signal) => crewApi.route(task, signal));
   if (read.status === "loading") return <Loading label="Reading the route" rows={3} />;
   if (read.status === "error") return <ErrorState title="Can't read the route" failure={read.error} onRetry={read.reload} />;
-  return <RouteClassCard view={read.data} onCheck={read.reload} />;
+  return <RouteClassCard view={read.data} onCheck={read.reload} onChooseEngine={onChooseEngine} />;
 }
