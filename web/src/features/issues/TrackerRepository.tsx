@@ -31,7 +31,8 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  // Set on every mount: StrictMode runs mount, cleanup, mount, and a guard only cleared on cleanup would stay false.
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const asked = useRef<AbortController | null>(null);
   const load = (search: string) => {
     asked.current?.abort();
