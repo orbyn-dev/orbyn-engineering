@@ -167,6 +167,10 @@ export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotM
         state = baseState({ enabled: true, permissions: { screen_recording: true, accessibility: false }, needs_setup: "accessibility" });
       } else if (frame === "snapshot-setup-denied" || frame === "snapshot-setup-narrow") {
         state = baseState({ enabled: true, permissions: { screen_recording: false, accessibility: false }, needs_setup: "screen_recording" });
+      } else if (frame === "snapshot-setup-mac") {
+        // The design: Screen Recording allowed, Accessibility not, shortcut registered, nothing left to set up
+        // (Include accessibility text is off, so Accessibility is optional and needs_setup is null).
+        state = baseState({ enabled: true, permissions: { screen_recording: true, accessibility: false }, needs_setup: null });
       } else if (frame === "snapshot-setup-granted") {
         state = baseState({ enabled: true, ...GRANTED });
       } else if (frame === "snapshot-setup-asked") {
