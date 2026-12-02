@@ -1,10 +1,13 @@
 /** Serves the mock API through a stubbed fetch, including a live SSE stream. */
 import { vi } from "vitest";
+import { withoutSharedStream } from "./api/streamHub";
 import { createMockApi, type MockApi } from "../mock/api";
 
 export function installMockFetch(options: { stepMs?: number } = {}): MockApi {
   const mock = createMockApi({ stepMs: options.stepMs ?? 0 });
   const encoder = new TextEncoder();
+  // The mock offers no shared stream, so every follow runs on its own old one.
+  withoutSharedStream();
 
   vi.stubGlobal(
     "fetch",

@@ -1,0 +1,349 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { followTopic, openHubStreams, resetStreamHub, type HubSink } from "./streamHub";
+
+const encoder = new TextEncoder();
+
+/** A stand-in service: GET /api/stream is one open stream the test writes frames to; POSTs are recorded. */
+function standIn(options: { stream?: number; subscribe?: (body: Record<string, unknown>) => Response | Promise<Response> } = {}) {
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  let gets = 0;
+  let push: (...frames: unknown[]) => void = () => undefined;
+  let end: () => void = () => undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        posts.push({ path: input, body });
+        if (input.endsWith("/subscribe") && options.subscribe) return options.subscribe(body);
+        return new Response(null, { status: 204 });
+      }
+      if (input === "/api/stream") {
+        gets += 1;
+        if (options.stream) return new Response("no", { status: options.stream });
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            push = (...frames) => controller.enqueue(encoder.encode(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("")));
+            end = () => controller.close();
+            init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+            push({ stream_id: "st1" });
+          },
+        });
+        return new Response(body, { status: 200 });
+      }
+      throw new Error(`unexpected ${input}`);
+    }),
+  );
+  return { posts, gets: () => gets, push: (...frames: unknown[]) => push(...frames), end: () => end() };
+}
+
+function sink(extra: Partial<HubSink> = {}) {
+  const got: unknown[][] = [];
+  const statuses: string[] = [];
+  const closed: string[] = [];
+  const resyncs: number[] = [];
+  const value: HubSink = {
+    resync: () => resyncs.push(1),
+    frames: (payloads) => got.push(payloads),
+    status: (status) => statuses.push(status),
+    closed: (reason) => closed.push(reason),
+    ...extra,
+  };
+  return { value, got, statuses, closed, resyncs };
+}
+
+const settle = async () => {
+  for (let at = 0; at < 20; at++) await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+describe("the window's single event stream", () => {
+  beforeEach(() => resetStreamHub());
+  afterEach(() => {
+    resetStreamHub();
+    vi.unstubAllGlobals();
+  });
+
+  it("holds one stream for every follow and subscribes each by topic with its own last seq", async () => {
+    const service = standIn();
+    const a = sink({ lastSeq: () => 7 });
+    const b = sink();
+    const stopA = followTopic("thread:t1", a.value, () => vi.fn());
+    const stopB = followTopic("shell", b.value, () => vi.fn());
+    await settle();
+    expect(service.gets()).toBe(1);
+    expect(openHubStreams()).toBe(1);
+    expect(service.posts.map((post) => [post.path, post.body["topic"], post.body["last_seq"]])).toEqual([
+      ["/api/stream/st1/subscribe", "thread:t1", 7],
+      ["/api/stream/st1/subscribe", "shell", 0],
+    ]);
+    stopA();
+    stopB();
+  });
+
+  it("hands each follow only its own frames, in one batch per chunk, and goes live", async () => {
+    const service = standIn();
+    const a = sink();
+    const b = sink();
+    const stopA = followTopic("thread:t1", a.value, () => vi.fn());
+    const stopB = followTopic("thread:t2", b.value, () => vi.fn());
+    await settle();
+    service.push({ topic: "thread:t1", seq: 1, event: { n: 1 } });
+    service.push({ topic: "thread:t2", seq: 1, event: { n: 9 } });
+    service.push({ topic: "thread:t1", seq: 2, event: { n: 2 } });
+    await settle();
+    expect(a.got.flat()).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(b.got.flat()).toEqual([{ n: 9 }]);
+    expect(a.statuses).toContain("live");
+    stopA();
+    stopB();
+  });
+
+  it("unsubscribes a stopped follow and closes the stream with the last one", async () => {
+    const service = standIn();
+    const a = sink();
+    const b = sink();
+    const stopA = followTopic("thread:t1", a.value, () => vi.fn());
+    const stopB = followTopic("thread:t2", b.value, () => vi.fn());
+    await settle();
+    stopA();
+    await settle();
+    expect(service.posts.filter((post) => post.path.endsWith("/unsubscribe"))).toHaveLength(1);
+    expect(openHubStreams()).toBe(1);
+    stopB();
+    expect(openHubStreams()).toBe(0);
+  });
+
+  it("subscribes again from the start after a resync, and ends a follow the service closed", async () => {
+    const service = standIn();
+    const a = sink({ lastSeq: () => 40 });
+    const stop = followTopic("thread:t1", a.value, () => vi.fn());
+    await settle();
+    service.push({ topic: "thread:t1", control: "resync" });
+    await settle();
+    const subscribes = service.posts.filter((post) => post.path.endsWith("/subscribe"));
+    expect(subscribes.map((post) => post.body["last_seq"])).toEqual([40, 0]);
+    service.push({ topic: "thread:t1", control: "closed", reason: "not_found" });
+    await settle();
+    expect(a.closed).toEqual(["not_found"]);
+    expect(openHubStreams()).toBe(0);
+    stop();
+  });
+
+  it("marks every follow down when the stream drops and subscribes them again on the next one", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = standIn();
+      const a = sink({ lastSeq: () => 3 });
+      const stop = followTopic("thread:t1", a.value, () => vi.fn());
+      await vi.advanceTimersByTimeAsync(0);
+      service.end();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.statuses).toContain("down");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(service.gets()).toBe(2);
+      expect(service.posts.filter((post) => post.path.endsWith("/subscribe"))).toHaveLength(2);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shares one subscription between two follows, restarts it from the lowest seq for a late one, and each follow skips what it holds", async () => {
+    const service = standIn();
+    const first = sink({ lastSeq: () => 9 });
+    const second = sink({ lastSeq: () => 4 });
+    const third = sink();
+    const stopFirst = followTopic("thread:t1", first.value, () => vi.fn());
+    await settle();
+    const stopSecond = followTopic("thread:t1", second.value, () => vi.fn());
+    await settle();
+    const stopThird = followTopic("thread:t1", third.value, () => vi.fn());
+    await settle();
+    expect(service.posts.map((post) => [post.path.split("/").pop(), post.body["last_seq"]])).toEqual([
+      ["subscribe", 9],
+      ["subscribe", 4],
+      ["subscribe", 0],
+    ]);
+    service.push({ topic: "thread:t1", seq: 5, event: { n: 5 } }, { topic: "thread:t1", seq: 10, event: { n: 10 } });
+    await settle();
+    expect(first.got.flat()).toEqual([{ n: 10 }]);
+    expect(second.got.flat()).toEqual([{ n: 5 }, { n: 10 }]);
+    expect(third.got.flat()).toEqual([{ n: 5 }, { n: 10 }]);
+    stopFirst();
+    stopSecond();
+    await settle();
+    expect(service.posts.filter((post) => post.path.endsWith("/unsubscribe"))).toHaveLength(0);
+    stopThird();
+    expect(openHubStreams()).toBe(0);
+  });
+
+  it("runs the follow's own old stream when the service has no shared one", async () => {
+    standIn({ stream: 404 });
+    const stopLegacy = vi.fn();
+    const legacy = vi.fn(() => stopLegacy);
+    const stop = followTopic("shell", sink().value, legacy);
+    await settle();
+    expect(legacy).toHaveBeenCalledTimes(1);
+    expect(openHubStreams()).toBe(0);
+    // Later follows skip the probe.
+    const second = vi.fn(() => vi.fn());
+    followTopic("environment", sink().value, second);
+    expect(second).toHaveBeenCalledTimes(1);
+    stop();
+    expect(stopLegacy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a follow stopped before the service answers never starts", async () => {
+    standIn({ stream: 404 });
+    const legacy = vi.fn(() => vi.fn());
+    followTopic("shell", sink().value, legacy)();
+    await settle();
+    expect(legacy).not.toHaveBeenCalled();
+  });
+
+  it("ends every follow without retrying when the service refuses the stream (401), and a later follow tries once more", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = standIn({ stream: 401 });
+      const a = sink();
+      const b = sink();
+      followTopic("thread:t1", a.value, () => vi.fn());
+      followTopic("shell", b.value, () => vi.fn());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(service.gets()).toBe(1);
+      expect(a.closed).toEqual(["unauthorized"]);
+      expect(b.closed).toEqual(["unauthorized"]);
+      followTopic("thread:t2", sink().value, () => vi.fn());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(service.gets()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends the follows too when the service has no room for another stream (429)", async () => {
+    standIn({ stream: 429 });
+    const a = sink();
+    followTopic("thread:t1", a.value, () => vi.fn());
+    await settle();
+    expect(a.closed).toEqual(["rate_limited"]);
+  });
+
+  it("ends only the follow whose subscribe was refused, and leaves the stream and the other follows alone", async () => {
+    const service = standIn({
+      subscribe: (body) =>
+        body["topic"] === "thread:gone"
+          ? new Response(JSON.stringify({ code: "not_found", message: "Thread not found." }), { status: 404 })
+          : new Response(null, { status: 204 }),
+    });
+    const gone = sink();
+    const kept = sink();
+    followTopic("thread:gone", gone.value, () => vi.fn());
+    followTopic("thread:kept", kept.value, () => vi.fn());
+    await settle();
+    expect(gone.closed).toEqual(["not_found"]);
+    expect(kept.closed).toEqual([]);
+    expect(kept.statuses).not.toContain("down");
+    expect(service.gets()).toBe(1);
+    expect(openHubStreams()).toBe(1);
+  });
+
+  it("connects again and subscribes everything anew when the refusal says the stream itself is gone", async () => {
+    vi.useFakeTimers();
+    try {
+      let refuse = true;
+      const service = standIn({
+        subscribe: () => {
+          const gone = refuse;
+          refuse = false;
+          return gone ? new Response(JSON.stringify({ message: "stream not found" }), { status: 404 }) : new Response(null, { status: 204 });
+        },
+      });
+      const a = sink();
+      followTopic("thread:t1", a.value, () => vi.fn());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.statuses).toContain("down");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(service.gets()).toBe(2);
+      expect(a.closed).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tells the follow when the replay point is gone, before it subscribes again from 0", async () => {
+    const service = standIn();
+    const a = sink({ lastSeq: () => 40 });
+    followTopic("thread:t1", a.value, () => vi.fn());
+    await settle();
+    service.push({ topic: "thread:t1", control: "resync" });
+    await settle();
+    expect(a.resyncs).toHaveLength(1);
+    expect(service.posts.filter((post) => post.path.endsWith("/subscribe")).map((post) => post.body["last_seq"])).toEqual([40, 0]);
+  });
+
+  it("sends the unsubscribe of a follow stopped mid-subscribe only after that subscribe was answered", async () => {
+    let release: (response: Response) => void = () => undefined;
+    const service = standIn({
+      subscribe: (body) => (body["topic"] === "thread:t1" ? new Promise<Response>((resolve) => (release = resolve)) : new Response(null, { status: 204 })),
+    });
+    const stop = followTopic("thread:t1", sink().value, () => vi.fn());
+    const stopOther = followTopic("thread:t2", sink().value, () => vi.fn());
+    await settle();
+    const calls = () => service.posts.map((post) => `${post.path.split("/").pop()} ${String(post.body["topic"])}`);
+    expect(calls()).toEqual(["subscribe thread:t1"]);
+    stop();
+    await settle();
+    expect(calls()).toEqual(["subscribe thread:t1"]);
+    release(new Response(null, { status: 204 }));
+    await settle();
+    expect(calls()).toEqual(["subscribe thread:t1", "subscribe thread:t2", "unsubscribe thread:t1"]);
+    stopOther();
+  });
+
+  it("stops reconnecting once the only follow waiting for the answer is stopped", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = standIn({ stream: 500 });
+      const stop = followTopic("thread:t1", sink().value, () => vi.fn());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(service.gets()).toBe(1);
+      stop();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(service.gets()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hands over the events that came before a closing frame in the same chunk", async () => {
+    const service = standIn();
+    const a = sink();
+    followTopic("thread:t1", a.value, () => vi.fn());
+    await settle();
+    service.push({ topic: "thread:t1", seq: 1, event: { n: 1 } }, { topic: "thread:t1", control: "closed", reason: "not_found" });
+    await settle();
+    expect(a.got.flat()).toEqual([{ n: 1 }]);
+    expect(a.closed).toEqual(["not_found"]);
+  });
+
+  it("reconnects a stream that has said nothing, keep-alives included, for 45 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = standIn();
+      const a = sink();
+      const stop = followTopic("thread:t1", a.value, () => vi.fn());
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(44_000);
+      expect(service.gets()).toBe(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(a.statuses).toContain("down");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(service.gets()).toBe(2);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
