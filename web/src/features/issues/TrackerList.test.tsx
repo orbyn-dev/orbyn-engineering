@@ -32,7 +32,7 @@ it("draws one fixed two-letter badge per tracker, and the five are distinct (Git
   await user.click(screen.getByRole("button", { name: /^Tracker/ }));
   const menu = await screen.findByRole("dialog", { name: "Tracker" });
   const badges = Array.from(menu.querySelectorAll(".iss-badge")).map((one) => one.textContent);
-  expect([...badges].sort()).toEqual(["All", "AZ", "FJ", "GH", "GL", "LN"]);
+  expect([...badges].sort()).toEqual(["AZ", "All", "FJ", "GH", "GL", "LN"]);
   expect(new Set(badges).size).toBe(badges.length);
   // Picking GitLab puts its own badge on the toolbar button.
   await user.click(within(menu).getByRole("button", { name: /GitLab/ }));
