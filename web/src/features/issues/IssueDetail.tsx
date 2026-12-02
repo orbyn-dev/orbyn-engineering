@@ -275,7 +275,7 @@ export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: strin
     <>
       <PageBar back={{ name: "issues" }} actions={issue && issue.linked_threads.length > 0 ? <LinkedThreadsChip issue={issue} /> : undefined}>
         {issue ? <IssueTitle issue={issue} offered={offered} write={write} writing={writing} /> : <h1 tabIndex={-1} data-page-title>Issue</h1>}
-        {issue ? <span className="page-sub"><span className="page-sub-item">{issue.display_key} · {trackerName(issue.tracker)} · {issue.scope}</span><span className="page-sub-item iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}</span></span> : null}
+        {issue ? <span className="page-sub"><span className="page-sub-item">{issue.display_key} · {trackerName(issue.tracker)} · {issue.scope}</span><span className="page-sub-item iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}</span>{closedWords(issue) ? <span className="page-sub-item">{closedWords(issue)}</span> : null}</span> : null}
       </PageBar>
       <div className="iss-detail">
         {phone ? null : back}
