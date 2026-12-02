@@ -14,7 +14,7 @@ import type { IssueList, IssueQuery, IssueSummary, TrackerKind, TrackerRow } fro
 import { NewIssue, NewIssueNote } from "./IssueCreate";
 import { IssueDetail } from "./IssueDetail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
-import { FailedStrips, FailedTrackers, NoIssues, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
+import { FailedStrips, FailedTrackers, NoIssues, NoScopeStrips, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
 import { IssuesToolbar } from "./IssuesToolbar";
 import { isTracker, labelCounts, noQuery, reasonOf, trackerName } from "./model";
 
@@ -110,6 +110,10 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
   // The trackers the query asks: the picked one, or every connected tracker. The whole list failed only when all of them
   // are in `failed` and no issue came back at all.
   const selected = query.tracker === null ? connected.map((row) => row.tracker) : [query.tracker];
+  // A connected tracker (not GitHub, whose scope is the project's remote) with no stored scope, no failure and nothing in the list.
+  const noScope = connected
+    .filter((row) => row.tracker !== "github" && (row.scope ?? "") === "" && selected.includes(row.tracker) && !failed.some((one) => one.tracker === row.tracker) && !issues.some((issue) => issue.tracker === row.tracker))
+    .map((row) => row.tracker);
   const allFailed = issues.length === 0 && selected.length > 0 && selected.every((tracker) => failed.some((one) => one.tracker === tracker));
 
   // The "/" key goes to the search box, unless a field already has the keys.
@@ -216,6 +220,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
         ) : (
           <>
             {failed.length > 0 ? <FailedStrips failed={failed} onRetry={() => void read.reload()} /> : null}
+            {noScope.length > 0 ? <NoScopeStrips trackers={noScope} /> : null}
             {issues.length === 0 && filtered ? (
               <NoMatch words={noMatchWords(query)} onClear={() => change({ ...noQuery, tracker: query.tracker, state: query.state, sort: query.sort })} />
             ) : issues.length === 0 ? (
