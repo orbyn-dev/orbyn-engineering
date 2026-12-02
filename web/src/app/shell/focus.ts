@@ -138,6 +138,14 @@ export function useRouteFocus(
     previous.current = { key: routeKey, name: routeName };
     // A page kept mounted behind settings is hidden, so it never takes the focus.
     const visible = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].find((element) => !element.closest("[hidden]")) ?? null;
+    // The very first handoff is the page the app opened on. Its screen is a lazy chunk and can arrive after the person has already
+    // put focus on a control (a thread row in the sidebar, the title bar): that focus stays, the page does not take it.
+    const held = document.activeElement;
+    if (first.current && held instanceof HTMLElement && held !== document.body && held !== root && !root.contains(held)) {
+      first.current = false;
+      owed.current = false;
+      return;
+    }
     const target = visible("[data-autofocus]") ?? (first.current ? null : visible("[data-page-title]"));
     first.current = false;
     owed.current = false;
