@@ -98,3 +98,22 @@ it("opens a GitLab issue's page: the key, tracker and scope", async () => {
   expect(await screen.findByRole("heading", { name: "Pipeline badge points at the wrong branch" })).toBeVisible();
   expect(screen.getByText("#31 · GitLab · orbyn/web")).toBeVisible();
 });
+
+const PAGES: Array<[TrackerKind, string, string, string, string, string]> = [
+  ["gitlab", "GitLab", "orbyn/web", "31", "#31", "Pipeline badge points at the wrong branch"],
+  ["azure_devops", "Azure DevOps", "Platform", "1042", "1042", "Build agent runs out of disk"],
+  ["forgejo", "Forgejo", "orbyn/site", "7", "#7", "Footer links 404"],
+];
+
+for (const [tracker, name, scope, key, display, title] of PAGES) {
+  it(`opens a ${name} issue's page: its title, the link Open on ${name} to the tracker's own address, and the open state`, async () => {
+    const issue = summary(tracker, scope, key, title, { display_key: display });
+    setIssuesApi(createIssuesMock({ trackers: connected(tracker), issues: [issue] }));
+    at(`#/issues/${tracker}/${encodeURIComponent(scope)}/${encodeURIComponent(key)}`);
+    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+    expect(screen.getByRole("link", { name: `Open on ${name}` })).toHaveAttribute("href", issue.url);
+    expect(screen.getByText(`${display} · ${name} · ${scope}`)).toBeVisible();
+    // The state sits in the same page line as the key, tracker and scope.
+    expect(within(screen.getByText(`${display} · ${name} · ${scope}`).parentElement as HTMLElement).getByText("Open")).toBeVisible();
+  });
+}
