@@ -185,7 +185,10 @@ async fn a_run_that_is_not_a_crew_workers_is_never_killed() {
     let pid = crate::testing::sleeper_pid(&pid_file).await;
     crate::crew::worker_process::kill_left_behind("thread-person", "run-1");
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(crate::testing::process_alive(pid), "a person's thread keeps its processes");
+    assert!(
+        crate::testing::process_alive(pid),
+        "a person's thread keeps its processes"
+    );
     drop(process);
 }
 
