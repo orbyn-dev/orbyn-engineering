@@ -51,8 +51,40 @@ describe("the artifacts view", () => {
     expect(screen.getByTitle(/Nothing records that an artifact’s bytes were pruned/)).toBeInTheDocument();
     expect(view).toHaveTextContent("Rules for every artifact");
     expect(view).toHaveTextContent("Pinned to a commit.");
-    expect(screen.getByTitle("The read reports the checkout’s head and each row’s commit, so a row can be marked stale; this view does not mark one yet")).toBeInTheDocument();
+    // With no head served, nothing is claimed stale: the Rules card says the head was not read.
+    expect(screen.getByTitle("The read did not report the checkout’s head this time, so no row can be marked stale")).toBeInTheDocument();
+    expect(screen.queryByText("Stale")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("marks a check stale when its commit is behind the checkout’s head", async () => {
+    // The checkout has moved on to a new head; check-1 ran on the old commit, check-2 on the new one.
+    const stale = taskArtifacts({
+      head: "9f9f9f9f0000000000000000000000000000000a",
+      checks: [
+        { id: "check-1", kind: "test", task: "task-redirect", outcome: "pass", exit_code: 0, duration_ms: 4000, commit: "a41c9e2c0ffee0123456789abcdef0123456789a", artifacts: [] },
+        { id: "check-2", kind: "lint", task: "task-redirect", outcome: "pass", exit_code: 0, duration_ms: 4000, commit: "9f9f9f9f0000000000000000000000000000000a", artifacts: [] },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(stale))));
+    render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    const view = await screen.findByRole("region", { name: "Artifacts" });
+    // Exactly one check is stale: the one whose commit differs from the head.
+    const marks = screen.getAllByText("Stale");
+    expect(marks).toHaveLength(1);
+    // The Rules card names the current head, not the Planned placeholder.
+    expect(view).toHaveTextContent("the checkout is on");
+    expect(screen.queryByTitle("The read did not report the checkout’s head this time, so no row can be marked stale")).toBeNull();
+  });
+
+  it("marks nothing stale when every check ran on the current head", async () => {
+    const fresh = taskArtifacts({
+      head: "a41c9e2c0ffee0123456789abcdef0123456789a", // equals both checks' commit
+    });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(fresh))));
+    render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    await screen.findByRole("region", { name: "Artifacts" });
+    expect(screen.queryByText("Stale")).toBeNull();
   });
 
   it("says a read with no check and no checkout is empty, and keeps the Planned marks", async () => {
