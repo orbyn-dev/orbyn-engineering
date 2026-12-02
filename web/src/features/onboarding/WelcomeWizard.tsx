@@ -331,7 +331,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
             <span />
           )
         ) : (
-          <Button small onClick={() => setStep(step - 1)}>
+          <Button small disabled={saving} onClick={() => setStep(step - 1)}>
             Back
           </Button>
         )}

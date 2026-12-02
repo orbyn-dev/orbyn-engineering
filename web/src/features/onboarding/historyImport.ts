@@ -34,6 +34,9 @@ const update = (patch: Partial<ImportTask>) => {
  * finished. Safe to call on every mount of the step; the loop runs exactly once per scan.
  */
 export function startHistoryImport(sessions: readonly HistorySession[]): void {
+  // Nothing to start, and never replace a running task with an empty one: a step that remounts with no
+  // sessions (a new wizard whose scan found none) must observe the existing task, not stop it at 0 of 0.
+  if (sessions.length === 0) return;
   const key = keyFor(sessions);
   if (useStore.getState().task?.key === key) return;
   useStore.setState({ task: { key, total: sessions.length, done: 0, failed: 0, complete: false } });
