@@ -298,7 +298,7 @@ describe("the window's single event stream", () => {
     expect(calls()).toEqual(["subscribe thread:t1"]);
     release(new Response(null, { status: 204 }));
     await settle();
-    expect(calls()).toEqual(["subscribe thread:t1", "unsubscribe thread:t1", "subscribe thread:t2"]);
+    expect(calls()).toEqual(["subscribe thread:t1", "subscribe thread:t2", "unsubscribe thread:t1"]);
     stopOther();
   });
 

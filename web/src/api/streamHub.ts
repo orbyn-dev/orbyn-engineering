@@ -32,6 +32,8 @@ export interface HubSink {
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
 /** The service sends a keep-alive every 15 s; a stream that said nothing for this long is half dead. */
 const IDLE_MS = 45_000;
+/** One unanswered subscribe would hold every later one in the chain: it ends as a failed request and the stream is dropped. */
+const POST_TIMEOUT_MS = 15_000;
 /** A stream that stayed up this long is healthy: the next drop starts the backoff over. */
 const STABLE_MS = 10_000;
 
@@ -176,6 +178,7 @@ class Hub {
       const response = await fetch(serviceUrl(path), {
         method: "POST",
         credentials: "same-origin",
+        signal: AbortSignal.timeout(POST_TIMEOUT_MS),
         headers: { ...authHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
