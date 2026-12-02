@@ -121,6 +121,15 @@ export function useRouteFocus(
       return;
     }
     if (!root) return;
+    // A row the page itself revealed and focused (a settings search result, an address that names a row) keeps the focus:
+    // a lazily loaded screen turns ready after it, and taking the title then would drop the person off the row.
+    const kept = document.activeElement;
+    if (kept instanceof HTMLElement && kept !== root && root.contains(kept) && kept.hasAttribute("data-focus-kept")) {
+      previous.current = { key: routeKey, name: routeName };
+      first.current = false;
+      owed.current = false;
+      return;
+    }
     // The screen only became ready: the phone's sheet closed over the same page, so nothing moved and
     // focus stays where it was given (the title bar button, or the sheet's own Close). A page that
     // changed is followed below, and one the route left and came back to counts as changed even though

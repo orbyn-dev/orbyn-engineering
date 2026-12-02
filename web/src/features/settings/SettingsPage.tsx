@@ -200,6 +200,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         if (row.closest("[hidden]")) return;
         row.scrollIntoView?.({ block: "center" });
         row.focus({ preventScroll: true });
+        // The route's own focus handoff (useRouteFocus) runs when the lazily loaded screen turns ready, which can be after this:
+        // it leaves a focused row that says it was put there on purpose.
+        row.setAttribute("data-focus-kept", "true");
+        row.addEventListener("blur", () => row.removeAttribute("data-focus-kept"), { once: true });
         if (target.anchor) {
           // No timer: the ring stays while the row has focus, and goes with the next click or key.
           ringed = row;
