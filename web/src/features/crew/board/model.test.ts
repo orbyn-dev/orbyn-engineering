@@ -95,11 +95,14 @@ describe("the board's words", () => {
     // Every item that is target design stays inert whatever the state.
     const inert = cardItems({ ...base, state: "needs_person", can_cancel: true, can_rerun: true }, on).filter((item) => !["Cancel", "Re-run checks"].includes(item.label));
     expect(inert.map((item) => item.label)).toEqual(["Reassign engine", "Message into a lane", "Add reviewer lane", "Answer a worker’s question", "Propose a check"]);
-    // Reassign is real only for a task that could not start: one item per other engine, each asking first.
-    const [start] = cardItems({ ...base, could_not_start: true }, on, ["codex", "claude"]);
-    expect(start).toMatchObject({ label: "Start on claude" });
-    start!.onSelect!();
-    expect(on.reassign).toHaveBeenCalledWith("claude");
+    // Reassign is real only for a task that could not start: one item that opens the writer picker (frame acp-status-crew-writer-picker).
+    const pick = vi.fn();
+    const [reassign] = cardItems({ ...base, could_not_start: true }, on, ["codex", "claude"], pick);
+    expect(reassign).toMatchObject({ label: "Reassign engine" });
+    expect(reassign!.disabled).toBeUndefined();
+    reassign!.onSelect!();
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(on.reassign).not.toHaveBeenCalled();
     expect(cardItems({ ...base, could_not_start: true }, on, ["codex"])[0]).toMatchObject({ label: "Reassign engine", disabled: true });
     for (const item of inert) {
       expect(item.disabled).toBe(true);
