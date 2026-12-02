@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Loader2, Search } from "lucide-react";
+import { Check, ChevronDown, Search } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { EngineStatus } from "../../../api/types";
@@ -6,9 +6,10 @@ import { useCommand } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
 import { EngineGlyph } from "../../../product/ui/badges";
 import {
-  chipFor, ClaudeHostActions, claudeHostDown, claudeHostSentence, claudeHostWaiting, engineGap, pickerGap, PickerGapRow, useEngineHosts,
+  ClaudeHostActions, claudeHostDown, claudeHostSentence, claudeHostWaiting, engineGap, pickerGap, PickerGapRow, useEngineHosts,
   type Gap, type HostRow,
 } from "../../enginehost";
+import { HostStateChip, StateWord } from "./pickerStateWords";
 import { acpStartGap, engineSignedOut, NotVerifiedLabel, notVerifiedId, useNotVerified } from "./acpPickerStates";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
@@ -188,21 +189,6 @@ function sectionState(section: PickerSection): SectionState | null {
     }
   }
   return null;
-}
-
-/** The engine's state word in the provider's heading, with its dot. */
-function StateWord({ word }: { word: "Ready" | "Not found" | "Signed out" }) {
-  return <span className={`model-state ${word === "Ready" ? "ok" : "plain"}`}>{word}</span>;
-}
-
-/** The engine host's own chip; the SDK row alone carries it. */
-function HostStateChip({ host }: { host: HostRow }) {
-  const chip = chipFor(host.state);
-  return (
-    <span className={`model-state ${chip.tone}`}>
-      {chip.spin ? <Loader2 size={11} className="spin" aria-hidden /> : null}{chip.label}
-    </span>
-  );
 }
 
 function ModelPopover({
