@@ -11,7 +11,7 @@ import { startProject, type Service } from "./service";
  *
  * Covered: the Facts card has a Closed row with the time ("3 hr. ago", short relative form), the state button reads "State: Closed as not planned",
  * the header line under the title holds the state word with no close time (as built), and the list row carries "· closed 3 hr. ago"; a closed
- * issue with no close date draws neither the Closed row nor the list row's close line. Not covered: the other trackers' closed states, the glyph's pixels (only its button name), a close date in
+ * issue with no close date draws no Closed row and no close line on the detail, and its list row in the Closed list has the state and no close line. Not covered: the other trackers' closed states, the glyph's pixels (only its button name), a close date in
  * another time zone.
  */
 
@@ -70,4 +70,11 @@ test("a closed issue with no close date draws no closed line and no Closed row",
   await expect(page.getByRole("button", { name: "State: Closed as not planned" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Facts" }).locator("dt", { hasText: "Closed" })).toHaveCount(0);
   await expect(page.locator(".page-sub")).not.toContainText(/ ago/);
+  // The list row of the same issue is in the Closed list, with its state and no close line.
+  await page.goto(`${service.page}#/issues`);
+  await page.getByRole("button", { name: /^Closed · \d+/ }).click();
+  const row = page.locator(".iss-rows > li").filter({ hasText: "Retry the queue" });
+  await expect(row).toHaveCount(1);
+  await expect(row.locator(".iss-state")).toHaveText("Closed as not planned");
+  await expect(row.locator(".iss-sub")).not.toContainText("closed");
 });
