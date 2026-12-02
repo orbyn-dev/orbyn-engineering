@@ -520,8 +520,10 @@ impl Core {
             Ok(subject) => subject,
             Err(error) => {
                 // The task and its worker row exist, so a failed read settles the start like any other
-                // refusal here, rather than leaving a `briefed` task that no one is working on.
-                let _ = self.store.move_crew_task(&task.id, "needs_person", None);
+                // refusal here, rather than leaving a `briefed` task that no one is working on. The
+                // person is told this error's message, as they are when a worker cannot start: the
+                // same failure, the same outcome for whoever is watching the task.
+                self.crew_needs_person(&task.id, &error.message, false);
                 return Err(error);
             }
         };
