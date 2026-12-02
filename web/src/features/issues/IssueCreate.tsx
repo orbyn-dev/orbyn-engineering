@@ -13,7 +13,7 @@ import { TRACKER_NAMES, type TrackerKind, type TrackerRow } from "./contract";
 import { BODY_MAX, byteLength, createProblem, outcomeUnknown, routeAbsent } from "./edit";
 import { Person } from "./IssuePerson";
 import { Picker, type PickChoice } from "./IssueEdit";
-import { reasonOf } from "./model";
+import { reasonOf, TRACKER_BADGES } from "./model";
 import { PlannedControl } from "./Planned";
 
 /**
@@ -75,7 +75,6 @@ export function NewIssueNote({ trackers }: { trackers: TrackerRow[] }) {
   if (!canSendPersonKey() || !needsScope(trackers)) return null;
   return <p id={NO_SCOPE_ID} className="iss-quiet iss-noscope">Choose a repository in Settings › Source control to create issues here.</p>;
 }
-const badgeOf = (tracker: TrackerKind): string => TRACKER_NAMES[tracker].slice(0, 2).toUpperCase();
 
 /** Whether a candidates read means this tracker has no label and people list (`422 unsupported`) or no route at all. */
 const noCandidates = (failure: ApiFailure): boolean => failure.status === 422 || routeAbsent(failure.status, failure.code, failure.message);
@@ -203,7 +202,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
             const rect = event.currentTarget.getBoundingClientRect();
             setTrackerMenu(trackerMenu ? null : { x: rect.left, y: rect.bottom + 4 });
           }}>
-            <span className="iss-badge" aria-hidden>{badgeOf(picked.tracker)}</span>
+            <span className="iss-badge" aria-hidden>{TRACKER_BADGES[picked.tracker]}</span>
             <span className="iss-new-select-value">{TRACKER_NAMES[picked.tracker]} · {scope}</span>
             <ChevronDown size={12} aria-hidden />
           </button>
