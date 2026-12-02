@@ -193,7 +193,7 @@ test.describe("paging, one service for each test", () => {
     expect(retried.map((request) => request.status)).toEqual([500, 200]);
     expect(retried[1]?.query).toEqual(cursor);
     await expect(strip).toHaveCount(0);
-    await evidence(page, "t3gap-issues-paging-error");
+    await evidence(page, "t3gap-issues-paging-error-retried");
   });
 
   test("last: once every page is read there is no Load more row and no empty row", async ({ page }) => {
