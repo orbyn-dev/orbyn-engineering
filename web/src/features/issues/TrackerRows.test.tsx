@@ -113,6 +113,7 @@ for (const [tracker, name, scope, key, display, title] of PAGES) {
     expect(await screen.findByRole("heading", { name: title })).toBeVisible();
     expect(screen.getByRole("link", { name: `Open on ${name}` })).toHaveAttribute("href", issue.url);
     expect(screen.getByText(`${display} · ${name} · ${scope}`)).toBeVisible();
-    expect(document.querySelector(".page-sub .iss-state")).toHaveTextContent("Open");
+    // The state sits in the same page line as the key, tracker and scope.
+    expect(within(screen.getByText(`${display} · ${name} · ${scope}`).parentElement as HTMLElement).getByText("Open")).toBeVisible();
   });
 }
