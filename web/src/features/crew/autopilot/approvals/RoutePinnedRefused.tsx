@@ -2,6 +2,7 @@
 // refused the pick with its own sentence and never swapped the engine. Read-only apart from "Choose another engine", which only appears when
 // the screen that draws the card has a way to pick one. One column, so the sentences wrap in a narrow window and nothing is cut.
 import type { CrewRouteView } from "../../../../generated/CrewRouteView";
+import type { EngineStatus } from "../../../../generated/EngineStatus";
 import type { RouteRejection } from "../../../../generated/RouteRejection";
 import { Button } from "../../../../ui/controls";
 import { GUARD_WORKERS } from "./copy";
@@ -29,8 +30,33 @@ export function pinnedRefusal(view: CrewRouteView): PinnedRefusal | null {
   return { message: refusal.message, engine: pinned, rejected: refusal.rejected };
 }
 
+/** Core's sentence when the router refuses a writing pick for an engine Orbyn cannot gate (`crew/filters.rs`). */
+const cannotGate = (name: string): string => `${name} can’t be gated by Orbyn, so it can’t write.`;
+
+/** The engine the Kimi line is about: it asks before it acts, so it is missing from the list above it. */
+const KIMI = "kimi";
+
+/** The second card: every installed engine the service says Orbyn cannot gate, with the router's sentence for each. Nothing when none. */
+function CannotBeGated({ engines }: { engines: readonly EngineStatus[] }) {
+  const ungated = engines.filter((engine) => engine.installed && !engine.capabilities.managed);
+  const kimi = engines.find((engine) => engine.id === KIMI);
+  const kimiAsks = kimi !== undefined && kimi.installed && kimi.capabilities.managed;
+  if (ungated.length === 0) return null;
+  return (
+    <div className="ap-route-col">
+      <h5>The service’s sentence for each engine that cannot be gated</h5>
+      <ul className="ap-rej">
+        {ungated.map((engine) => (
+          <li key={engine.id}><b>{engine.name}</b><small>{cannotGate(engine.name)}</small></li>
+        ))}
+      </ul>
+      {kimiAsks ? <p className="ap-muted">{kimi.name} asks before it acts, so it is not refused for a brief that writes.</p> : null}
+    </div>
+  );
+}
+
 /** The pinned engine was refused: why, what was not done, and the way out when the screen has one. */
-export function RoutePinnedRefused({ refusal, onChooseEngine }: { refusal: PinnedRefusal; onChooseEngine?(engine: string): void }) {
+export function RoutePinnedRefused({ refusal, engines, onChooseEngine }: { refusal: PinnedRefusal; engines?: readonly EngineStatus[]; onChooseEngine?(engine: string): void }) {
   return (
     <section className="ap-route" data-frame="acp-status-crew-start-refused" aria-label="Route">
       <div className="ap-route-head"><b>Why no engine was picked</b><Chip tone="am">Needs you</Chip></div>
@@ -47,6 +73,7 @@ export function RoutePinnedRefused({ refusal, onChooseEngine }: { refusal: Pinne
           ))}
         </ul>
       </div>
+      {engines ? <CannotBeGated engines={engines} /> : null}
       {onChooseEngine ? (
         <div className="ap-route-acts"><Button small onClick={() => onChooseEngine(refusal.engine)}>Choose another engine</Button></div>
       ) : null}
