@@ -9,6 +9,7 @@ import {
   chipFor, ClaudeHostActions, claudeHostDown, claudeHostSentence, claudeHostWaiting, engineGap, pickerGap, PickerGapRow, useEngineHosts,
   type Gap, type HostRow,
 } from "../../enginehost";
+import { acpStartGap, engineSignedOut, NotVerifiedLabel, useNotVerified } from "./acpPickerStates";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { CLAUDE_CLI_NOTE, CLAUDE_SDK_NOTE, useClaudeEnginePath, type ClaudeEnginePath } from "../../../product/engines/claudePath";
@@ -128,8 +129,7 @@ type SectionState =
 const CLAUDE_SDK_KEY = "claude:sdk";
 const CLAUDE_CLI_KEY = "claude:cli";
 
-const signedOut = (engine: EngineStatus): boolean =>
-  engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
+const signedOut = engineSignedOut;
 
 /** The engine's own state word, the same on both Claude paths because both run the same installed claude. */
 function engineWord(engine: EngineStatus): "Ready" | "Not found" | "Signed out" {
@@ -172,7 +172,8 @@ const hostTitle = (host: HostRow): string =>
 
 function sectionState(section: PickerSection): SectionState | null {
   if (!section.path) {
-    const gap = pickerGap(section.engine, section.host);
+    // Not installed and the host's own states first, then an ACP engine's signed out or failed start.
+    const gap = pickerGap(section.engine, section.host) ?? acpStartGap(section.engine);
     return gap ? { kind: "gap", gap, host: section.host } : null;
   }
   const own = engineState(section.engine, section.host);
@@ -230,6 +231,7 @@ function ModelPopover({
   const load = useModelStore((state) => state.load);
   const { path, choose } = useClaudeEnginePath();
   const { hosts } = useEngineHosts();
+  const notVerified = useNotVerified(engines);
   const [chip, setChip] = useState(ALL);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(-1);
@@ -478,6 +480,7 @@ function ModelPopover({
                 <div className="model-heading" aria-hidden>
                   {section.name}
                   <UnmanagedLabel engine={section.engine} />
+                  <NotVerifiedLabel show={section.engine.tier === "acp" && notVerified.has(section.engine.id)} />
                 </div>
               )}
               {section.note ? <div className="model-path-note">{section.note}</div> : null}
