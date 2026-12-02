@@ -55,14 +55,11 @@ test("review-comments-narrow: at 320 px the actions wrap under the text, the pat
   await openTab(page, /^Review and comments/);
 
   await page.setViewportSize({ width: 320, height: 640 });
-  // The phone layout puts the panel away on the resize; let that settle before reaching it again.
-  await page.waitForTimeout(800);
-  // A phone-width window puts the panel away; the Details row for the changed files brings it back, then the tab is chosen again.
-  if (!(await page.locator(".review-panel").isVisible())) {
-    await page.getByRole("button", { name: "Details", exact: true }).click();
-    await page.getByRole("dialog", { name: "Thread details" }).getByRole("button", { name: /Changes|file/ }).first().click();
-    await openTab(page, /^Review and comments/);
-  }
+  // The phone layout puts the panel away on the resize; the Details row for the changed files brings it back, then the tab is chosen again.
+  await expect(page.locator(".review-panel")).toBeHidden();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await page.getByRole("dialog", { name: "Thread details" }).getByRole("button", { name: /Changes|file/ }).first().click();
+  await openTab(page, /^Review and comments/);
   const panel = page.locator(".review-panel");
   await expect(panel).toBeVisible();
 
