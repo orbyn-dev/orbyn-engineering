@@ -5,7 +5,7 @@ import { TranscriptShelf } from "./TranscriptShelf";
 import type { TranscriptEntry } from "./useTranscripts";
 
 const file = (name: string) => new File(["x"], name);
-const ready = (title: string, messageCount: number): TranscriptEntry => ({ key: title, file: file("a.orbyn.json"), state: "ready", id: "i", title, messageCount, leftOut: 0 });
+const ready = (title: string, messageCount: number, leftOut = 0): TranscriptEntry => ({ key: title, file: file("a.orbyn.json"), state: "ready", id: "i", title, messageCount, leftOut });
 
 it("says a kept transcript rides on the next message only", () => {
   render(<TranscriptShelf entries={[ready("Tiny", 1)]} remove={vi.fn()} addAsFile={vi.fn()} />);
@@ -56,7 +56,7 @@ it("shows a transcript being read with a spinner and a cancel", () => {
 });
 
 it("says how many messages the service left out of the file, and nothing when it left none out", () => {
-  render(<TranscriptShelf entries={[{ ...ready("Redirect loop on logout", 212), leftOut: 2 }, { ...ready("Whole file", 40), leftOut: 0 }]} remove={vi.fn()} addAsFile={vi.fn()} />);
+  render(<TranscriptShelf entries={[ready("Redirect loop on logout", 212, 2), ready("Whole file", 40)]} remove={vi.fn()} addAsFile={vi.fn()} />);
   expect(screen.getByText(/^· 212 messages\s*· 2 left out$/)).toBeInTheDocument();
   expect(screen.getByText("· 40 messages")).toBeInTheDocument();
   expect(screen.queryByText(/0 left out/)).toBeNull();
