@@ -117,7 +117,16 @@ it("draws the Android type-refused frame for text the service refuses, keeping t
 });
 
 it("draws the fold working state: the status sentence and every control disabled while Fold is pending", async () => {
-  setDevicesApi(createDevicesMock({ delayMs: 60 }));
+  const mock = createDevicesMock();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const act = mock.act.bind(mock);
+  // The Fold write answers only when the test releases it, so the pending state does not depend on a timer.
+  mock.act = async (id, action) => {
+    if (action.type === "fold") await gate;
+    return act(id, action);
+  };
+  setDevicesApi(mock);
   render(<DevicesPanel />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /Pixel Fold/ }));
@@ -132,6 +141,7 @@ it("draws the fold working state: the status sentence and every control disabled
   }
   expect(within(bar).getByRole("button", { name: "Fold" })).toBeDisabled();
   expect(within(bar).getByRole("button", { name: "Hinge angle" })).toBeDisabled();
+  release();
   await waitFor(() => expect(screen.queryByText("Working on Pixel Fold…")).toBeNull());
   expect(await screen.findByText("Closed · 0°")).toBeVisible();
 });
