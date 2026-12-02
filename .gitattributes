@@ -2,9 +2,16 @@
 crates/orbyn-core/src/agents/engines/tested-versions.* -text
 
 # Embedded or generated: every checkout gets the same bytes on every platform.
-crates/**/*.sh text eol=lf
 crates/**/fixtures/** text eol=lf
 web/src/generated/** text eol=lf
+
+# Every tracked shell script is POSIX, and a shebang with a trailing CR is
+# `bad interpreter: /bin/sh^M`. The agent-device shim is compiled in with
+# `include_str!`, so a converted checkout embeds a script no shell can run, and
+# the rest are scripts a contributor runs from a checkout. Windows converts them
+# by default (`core.autocrlf=true`), so the rule covers the whole repository
+# rather than the one subtree a test reads today.
+*.sh text eol=lf
 
 # Stylesheet contract tests read source bytes, including LF-delimited rules.
 *.css text eol=lf
