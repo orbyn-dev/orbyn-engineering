@@ -21,13 +21,19 @@ export interface HubSink {
   /** The payloads that arrived in one network chunk, in order. */
   frames(payloads: unknown[]): void;
   status(status: HubStatus): void;
-  /** The service ended this follow for good (`not_found`, `forbidden`). */
+  /** The service ended this follow for good (`not_found`, `forbidden`, `refused`), or the stream is not given (`unauthorized`, `forbidden`, `rate_limited`). */
   closed(reason: string): void;
-  /** The highest seq the caller holds; sent as `last_seq` on every (re)subscribe. */
+  /** The replay point is gone (another log): forget what is held, the replay starts over from 0. */
+  resync?(): void;
+  /** The highest seq the caller holds; sent as `last_seq` on every (re)subscribe and used to skip frames already held. */
   lastSeq?(): number;
 }
 
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
+/** The service sends a keep-alive every 15 s; a stream that said nothing for this long is half dead. */
+const IDLE_MS = 45_000;
+/** A stream that stayed up this long is healthy: the next drop starts the backoff over. */
+const STABLE_MS = 10_000;
 
 /** One topic on the stream, shared by every follow of it. */
 interface Topic {
@@ -39,6 +45,18 @@ interface Topic {
   fromStart: boolean;
 }
 
+interface Item {
+  seq: number | null;
+  event: unknown;
+}
+
+interface Posted {
+  ok: boolean;
+  /** 0 when the request never got an answer. */
+  status: number;
+  message: string;
+}
+
 type Support = "unknown" | "yes" | "no";
 
 class Hub {
@@ -47,17 +65,16 @@ class Hub {
   private controller: AbortController | null = null;
   private streamId: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private stable: ReturnType<typeof setTimeout> | undefined;
   private attempt = 0;
-  private waiting = new Set<() => void>();
+  /** Why the service will not give this window a stream (401/403), until a follow starts again with none held. */
+  private failed: string | null = null;
+  private readonly waiting = new Set<() => void>();
+  /** Every subscribe and unsubscribe goes out in the order it was asked, so a quick follow and stop cannot leave a topic running. */
+  private chain: Promise<void> = Promise.resolve();
 
-  /** Resolves once the service has said whether it offers the stream. A transient failure retries and leaves callers waiting. */
-  private async probe(): Promise<void> {
-    this.ensureConnected();
-    await new Promise<void>((resolve) => this.waiting.add(resolve));
-  }
-
-  private settle(support: "yes" | "no") {
-    this.support = support;
+  private settle(support: Support) {
+    if (support !== "unknown") this.support = support;
     const waiting = [...this.waiting];
     this.waiting.clear();
     waiting.forEach((resolve) => resolve());
@@ -66,10 +83,16 @@ class Hub {
   follow(topicName: string, sink: HubSink, legacy: () => () => void): () => void {
     let stopped = false;
     let stop: (() => void) | null = null;
+    let waiter: (() => void) | null = null;
+    if (this.topics.size === 0 && this.waiting.size === 0) this.failed = null;
     const start = () => {
       if (stopped) return;
       if (this.support === "no") {
         stop = legacy();
+        return;
+      }
+      if (this.failed !== null) {
+        sink.closed(this.failed);
         return;
       }
       let topic = this.topics.get(topicName);
@@ -78,30 +101,38 @@ class Hub {
         this.topics.set(topicName, topic);
       }
       const joined = topic;
-      const late = joined.sent && sink.lastSeq !== undefined;
+      const late = joined.sent;
       joined.sinks.add(sink);
       sink.status("connecting");
       this.ensureConnected();
       if (late && this.streamId !== null) {
-        // A second follow of a live topic may hold less than the first: subscribe again from the lowest seq (a log ingests by seq).
-        void this.resubscribe(joined);
+        // A follow joining a live topic may hold less than the first: the topic restarts from the lowest seq, and each follow skips what it holds.
+        joined.sent = false;
+        this.subscribe(joined);
       } else if (joined.sent) {
         sink.status("live");
       } else if (this.streamId !== null) {
-        void this.subscribe(joined);
+        this.subscribe(joined);
       }
       stop = () => this.leave(joined, sink);
     };
     if (this.support === "unknown") {
-      void this.probe().then(() => {
+      waiter = () => {
+        waiter = null;
         start();
-        if (this.topics.size === 0) this.close();
-      });
+      };
+      this.waiting.add(waiter);
+      this.ensureConnected();
     } else {
       start();
     }
     return () => {
       stopped = true;
+      if (waiter) {
+        this.waiting.delete(waiter);
+        waiter = null;
+        if (this.topics.size === 0 && this.waiting.size === 0) this.close();
+      }
       stop?.();
       stop = null;
     };
@@ -111,8 +142,13 @@ class Hub {
     topic.sinks.delete(sink);
     if (topic.sinks.size > 0 || this.topics.get(topic.topic) !== topic) return;
     this.topics.delete(topic.topic);
-    if (topic.sent && this.streamId !== null) void this.post(`/api/stream/${encodeURIComponent(this.streamId)}/unsubscribe`, { topic: topic.topic });
-    if (this.topics.size === 0) this.close();
+    const id = this.streamId;
+    if (topic.sent && id !== null) {
+      this.enqueue(async () => {
+        if (this.streamId === id) await this.post(`/api/stream/${encodeURIComponent(id)}/unsubscribe`, { topic: topic.topic });
+      });
+    }
+    if (this.topics.size === 0 && this.waiting.size === 0) this.close();
   }
 
   private close() {
@@ -121,6 +157,8 @@ class Hub {
     this.streamId = null;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+    if (this.stable !== undefined) clearTimeout(this.stable);
+    this.stable = undefined;
     this.attempt = 0;
   }
 
@@ -129,7 +167,11 @@ class Hub {
     void this.connect();
   }
 
-  private async post(path: string, body: unknown): Promise<boolean> {
+  private enqueue(task: () => Promise<void>) {
+    this.chain = this.chain.then(task);
+  }
+
+  private async post(path: string, body: unknown): Promise<Posted> {
     try {
       const response = await fetch(serviceUrl(path), {
         method: "POST",
@@ -137,9 +179,18 @@ class Hub {
         headers: { ...authHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      return response.ok;
+      if (response.ok) return { ok: true, status: response.status, message: "" };
+      const text = await response.text().catch(() => "");
+      let message = text;
+      try {
+        const parsed = JSON.parse(text) as { message?: unknown; error?: { message?: unknown } };
+        message = String(parsed.message ?? parsed.error?.message ?? text);
+      } catch {
+        // The body is not JSON: its text is the message.
+      }
+      return { ok: false, status: response.status, message };
     } catch {
-      return false;
+      return { ok: false, status: 0, message: "" };
     }
   }
 
@@ -154,25 +205,36 @@ class Hub {
     return low ?? 0;
   }
 
-  private async subscribe(topic: Topic) {
+  private subscribe(topic: Topic) {
     const id = this.streamId;
     if (id === null || topic.sent) return;
     topic.sent = true;
     const lastSeq = this.fromSeq(topic);
     topic.fromStart = false;
-    const ok = await this.post(`/api/stream/${encodeURIComponent(id)}/subscribe`, { topic: topic.topic, last_seq: lastSeq });
-    if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
-    // A refused subscribe (the stream is gone, 404) is a broken stream: connect again, which subscribes everything anew.
-    if (!ok) this.drop();
-    else topic.sinks.forEach((sink) => sink.status("live"));
+    this.enqueue(async () => {
+      if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
+      const answer = await this.post(`/api/stream/${encodeURIComponent(id)}/subscribe`, { topic: topic.topic, last_seq: lastSeq });
+      if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
+      this.answered(topic, answer);
+    });
   }
 
-  private async resubscribe(topic: Topic) {
-    const id = this.streamId;
-    if (id === null) return;
-    topic.sent = false;
-    await this.post(`/api/stream/${encodeURIComponent(id)}/unsubscribe`, { topic: topic.topic });
-    if (this.streamId === id && this.topics.get(topic.topic) === topic) await this.subscribe(topic);
+  /** A refused subscribe ends that topic only; the stream is dropped only when it is the stream that is gone or unreachable. */
+  private answered(topic: Topic, answer: Posted) {
+    if (answer.ok) {
+      topic.sinks.forEach((sink) => sink.status("live"));
+      return;
+    }
+    // The service answers 404 both for a stream that ended and for a thread that is gone: only the body tells them apart.
+    const streamGone = answer.status === 404 && /\bstream\b/i.test(answer.message);
+    if (answer.status === 0 || answer.status >= 500 || streamGone) {
+      this.drop();
+      return;
+    }
+    const reason = answer.status === 404 ? "not_found" : answer.status === 403 ? "forbidden" : answer.status === 401 ? "unauthorized" : "refused";
+    this.topics.delete(topic.topic);
+    topic.sinks.forEach((sink) => sink.closed(reason));
+    if (this.topics.size === 0 && this.waiting.size === 0) this.close();
   }
 
   /** The current stream is unusable: close it and reconnect with backoff. */
@@ -180,6 +242,8 @@ class Hub {
     this.controller?.abort();
     this.controller = null;
     this.streamId = null;
+    if (this.stable !== undefined) clearTimeout(this.stable);
+    this.stable = undefined;
     this.topics.forEach((topic) => {
       topic.sent = false;
       topic.sinks.forEach((sink) => sink.status("down"));
@@ -194,10 +258,31 @@ class Hub {
     }, delay);
   }
 
+  /** The service will not give this window a stream: every follow ends, and nothing retries until a follow starts again. */
+  private refuse(reason: string) {
+    this.controller = null;
+    this.streamId = null;
+    this.failed = reason;
+    const topics = [...this.topics.values()];
+    this.topics.clear();
+    this.close();
+    topics.forEach((topic) => topic.sinks.forEach((sink) => sink.closed(reason)));
+    this.settle("unknown");
+  }
+
   private async connect() {
     if (this.controller || this.support === "no") return;
     const controller = new AbortController();
     this.controller = controller;
+    let silent = false;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const watch = () => {
+      if (watchdog !== undefined) clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        silent = true;
+        controller.abort();
+      }, IDLE_MS);
+    };
     try {
       const response = await fetch(serviceUrl("/api/stream"), {
         signal: controller.signal,
@@ -209,23 +294,49 @@ class Hub {
         this.settle("no");
         return;
       }
+      if (response.status === 401 || response.status === 403) {
+        this.refuse(response.status === 401 ? "unauthorized" : "forbidden");
+        return;
+      }
+      if (response.status === 429) {
+        this.refuse("rate_limited");
+        return;
+      }
       if (!response.ok || !response.body) throw new Error("no stream");
       const parser = new SseParser();
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      watch();
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        watch();
         this.read(controller, parser.push(value));
       }
     } catch {
       // Retried below, unless this stream was stopped.
+    } finally {
+      if (watchdog !== undefined) clearTimeout(watchdog);
     }
-    if (controller.signal.aborted || this.controller !== controller) return;
+    if ((controller.signal.aborted && !silent) || this.controller !== controller) return;
     this.drop();
   }
 
   private read(controller: AbortController, datas: string[]) {
-    const batches = new Map<string, unknown[]>();
+    const batches = new Map<string, Item[]>();
+    /** Hands a topic's frames to its follows, each skipping what it already holds. */
+    const deliver = (name: string) => {
+      const items = batches.get(name);
+      batches.delete(name);
+      const topic = this.topics.get(name);
+      if (!items || !topic || controller.signal.aborted) return;
+      topic.sinks.forEach((sink) => {
+        const held = sink.lastSeq?.();
+        const payloads = items.filter((item) => held === undefined || item.seq === null || item.seq > held).map((item) => item.event);
+        if (payloads.length === 0) return;
+        sink.status("live");
+        sink.frames(payloads);
+      });
+    };
     for (const data of datas) {
       let frame: unknown;
       try {
@@ -238,36 +349,35 @@ class Hub {
       if (typeof record["stream_id"] === "string") {
         if (this.support === "unknown") this.settle("yes");
         this.streamId = record["stream_id"];
-        this.attempt = 0;
-        this.topics.forEach((topic) => void this.subscribe(topic));
+        if (this.stable !== undefined) clearTimeout(this.stable);
+        this.stable = setTimeout(() => {
+          this.attempt = 0;
+        }, STABLE_MS);
+        this.topics.forEach((topic) => this.subscribe(topic));
         continue;
       }
       const topic = typeof record["topic"] === "string" ? this.topics.get(record["topic"]) : undefined;
       if (!topic) continue;
       const control = record["control"];
+      if (control === "resync" || control === "closed") deliver(topic.topic);
       if (control === "resync") {
-        // The replay point is gone: subscribe again from the start.
+        // The replay point is gone: each follow forgets what it holds, and the topic starts again from 0.
         topic.fromStart = true;
-        void this.resubscribe(topic);
+        topic.sinks.forEach((sink) => sink.resync?.());
+        topic.sent = false;
+        this.subscribe(topic);
       } else if (control === "closed") {
         this.topics.delete(topic.topic);
         const reason = typeof record["reason"] === "string" ? record["reason"] : "closed";
         topic.sinks.forEach((sink) => sink.closed(reason));
-        if (this.topics.size === 0) this.close();
+        if (this.topics.size === 0 && this.waiting.size === 0) this.close();
       } else if ("event" in record) {
         const list = batches.get(topic.topic) ?? [];
-        list.push(record["event"]);
+        list.push({ seq: typeof record["seq"] === "number" ? record["seq"] : null, event: record["event"] });
         batches.set(topic.topic, list);
       }
     }
-    for (const [name, payloads] of batches) {
-      const topic = this.topics.get(name);
-      if (!topic || controller.signal.aborted) continue;
-      topic.sinks.forEach((sink) => {
-        sink.status("live");
-        sink.frames(payloads);
-      });
-    }
+    for (const name of [...batches.keys()]) deliver(name);
   }
 
   /** For tests: forget every follow, close the stream and the answer about the service. */
@@ -275,7 +385,9 @@ class Hub {
     this.close();
     this.topics.clear();
     this.support = "unknown";
+    this.failed = null;
     this.waiting.clear();
+    this.chain = Promise.resolve();
   }
 
   /** For tests of a follow's own old stream: the service is taken as having no shared one. */

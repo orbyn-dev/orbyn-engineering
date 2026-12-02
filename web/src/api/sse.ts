@@ -15,6 +15,8 @@ export interface StreamHandlers {
   onStatus(status: StreamStatus, failure?: ApiFailure): void;
   /** The highest seq this client holds, read on every (re)connect. */
   lastSeq(): number;
+  /** The service's log is another one than the client holds (shared stream only): forget the held log, the replay starts over. */
+  onResync?(): void;
 }
 
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
@@ -30,7 +32,11 @@ export function followThread(threadId: string, handlers: StreamHandlers): () => 
     {
       frames: (events) => handlers.onEvents(events as WireThreadEvent[]),
       status: (status) => handlers.onStatus(status === "down" ? "reconnecting" : status),
-      closed: () => handlers.onStatus("failed", new ApiFailure("http_404", "This thread can't be read.", 404)),
+      closed: (reason) => {
+        const status = reason === "unauthorized" ? 401 : reason === "forbidden" ? 403 : reason === "rate_limited" ? 429 : 404;
+        handlers.onStatus("failed", new ApiFailure(`http_${status}`, "This thread can't be read.", status));
+      },
+      resync: handlers.onResync,
       lastSeq: handlers.lastSeq,
     },
     () => followThreadOnItsOwn(threadId, handlers),
