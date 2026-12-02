@@ -363,6 +363,7 @@ export function ThreadView({ id }: { id: string }) {
     !hasContent &&
     stream === "live" &&
     thread !== undefined &&
+    thread.imported_at === undefined &&
     thread.active_run === null &&
     thread.last_run_state === null;
   const { mover, anchor, recordStart } = useComposerDock(hero, motion.enabled, motion.durationMs);

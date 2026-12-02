@@ -343,25 +343,6 @@ describe("the window's single event stream", () => {
     expect(a.closed).toEqual(["not_found"]);
   });
 
-  it("reconnects a stream that has said nothing, keep-alives included, for 45 seconds", async () => {
-    vi.useFakeTimers();
-    try {
-      const service = standIn();
-      const a = sink();
-      const stop = followTopic("thread:t1", a.value, () => vi.fn());
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(44_000);
-      expect(service.gets()).toBe(1);
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(a.statuses).toContain("down");
-      await vi.advanceTimersByTimeAsync(600);
-      expect(service.gets()).toBe(2);
-      stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("keeps subscribing the other follows when one follow's own handler throws", async () => {
     const service = standIn();
     const broken = sink({

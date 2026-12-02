@@ -30,8 +30,6 @@ export interface HubSink {
 }
 
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
-/** The service sends a keep-alive every 15 s; a stream that said nothing for this long is half dead. */
-const IDLE_MS = 45_000;
 /** One unanswered subscribe would hold every later one in the chain: it ends as a failed request and the stream is dropped. */
 const POST_TIMEOUT_MS = 15_000;
 /** How long the old streams stay in use after the service said it has no room for another shared stream. */
@@ -299,16 +297,6 @@ class Hub {
     if (this.controller || this.support === "no") return;
     const controller = new AbortController();
     this.controller = controller;
-    let silent = false;
-    let watchdog: ReturnType<typeof setTimeout> | undefined;
-    const watch = () => {
-      if (watchdog !== undefined) clearTimeout(watchdog);
-      watchdog = setTimeout(() => {
-        silent = true;
-        controller.abort();
-      }, IDLE_MS);
-    };
-    watch();
     try {
       const response = await fetch(serviceUrl("/api/stream"), {
         signal: controller.signal,
@@ -334,15 +322,12 @@ class Hub {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        watch();
         this.read(controller, parser.push(value));
       }
     } catch {
       // Retried below, unless this stream was stopped.
-    } finally {
-      if (watchdog !== undefined) clearTimeout(watchdog);
     }
-    if ((controller.signal.aborted && !silent) || this.controller !== controller) return;
+    if (controller.signal.aborted || this.controller !== controller) return;
     this.drop();
   }
 
