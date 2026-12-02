@@ -3,8 +3,7 @@ import { useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
-import { CREW_ROLE_TOOLTIP } from "../../cursorthread/CrewRole";
-import { displayText } from "../../cursorthread/refusal";
+import { CREW_ROLE_TOOLTIP, displayText } from "../../cursorthread";
 
 /** The group captions and the dialog's own words, from frames acp-status-crew-writer-picker and acp-status-crew-writer-picker-narrow. */
 const CAN = "Can take this brief";
