@@ -6,7 +6,7 @@
 mod support;
 
 use serde_json::json;
-use support::{Options, TempDir, setup};
+use support::{Options, Service, TempDir, setup};
 
 fn path(thread: &str, terminal: &str) -> String {
     format!("/api/threads/{thread}/terminals/{terminal}/answer")
@@ -48,10 +48,10 @@ async fn a_service_without_a_desktop_shell_answers_desktop_required() {
     let dir = TempDir::new();
     let mut options = Options::default();
     options.env.push(("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()));
-    let (service, thread) = setup(&dir, options, "codex").await;
+    let service = Service::start(&dir.path().join("data"), options);
     assert!(service.person_key.is_none(), "no shell, no key");
     let (status, answer) = service
-        .send(&path(&thread, "engine-console"), json!({ "item_id": "x", "text": "yes" }))
+        .send(&path("any-thread", "engine-console"), json!({ "item_id": "x", "text": "yes" }))
         .await;
     assert_eq!(status, 403, "{answer}");
     assert_eq!(answer["code"], "desktop_required");

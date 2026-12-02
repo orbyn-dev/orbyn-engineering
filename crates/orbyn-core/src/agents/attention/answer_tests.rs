@@ -7,11 +7,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{TerminalAnswerYesNo, TerminalAttentionAnswer, TerminalAttentionKind};
+use orbyn_contracts::{
+    TerminalAnswerYesNo, TerminalAttentionAnswer, TerminalAttentionEvent, TerminalAttentionKind,
+};
 use serde_json::Value;
 
 use super::tests::{console_program_absolute, core_with_thread};
 use super::*;
+use crate::error::CoreError;
+use crate::host::terminal::{PtySpec, TerminalLabel};
+use crate::redaction::Redactor;
 use crate::testing::TempDir;
 
 const TERMINAL: &str = "engine-console";
