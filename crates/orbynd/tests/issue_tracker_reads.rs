@@ -2,6 +2,8 @@
 //! project's current binding from stored state, or none) and `GET /api/issues/trackers/{tracker}/scopes` (the scopes a binding may
 //! name, filtered and capped). The stand-in `gh` exits 1 when run, so a read that succeeds asked no tracker anything.
 
+#![cfg(unix)]
+
 mod support;
 
 use std::path::Path;

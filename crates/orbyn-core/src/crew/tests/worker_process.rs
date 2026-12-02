@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::harness::{Turn, brief, key as standard_key, leftover_process, world_with_a_leftover};
+#[cfg(unix)]
+use super::harness::leftover_process;
+use super::harness::{Turn, brief, key as standard_key, world_with_a_leftover};
 
 /// The standard answer key, whose command check asks what the test needs to know: whether the process the worker's turn
 /// left behind is still running while the checks run. The rest of the key stays every other task's, so nothing about it
