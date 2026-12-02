@@ -56,5 +56,65 @@ export function checksLine(card: Pick<FlowCard, "checks">): string | null {
   return `${passed} of ${of} ${of === 1 ? "check" : "checks"} passed`;
 }
 
+/** "Working · checks running": why a card's worker owns live work now. A value a later service sends is left out, never guessed. */
+export function workingLine(working: string | null | undefined): string | null {
+  switch (working) {
+    case "running":
+      return "Working";
+    case "verifying":
+      return "Working · checks running";
+    case "retry":
+      return "Working · retrying after a failed check";
+    case "fix":
+      return "Working · fixing a review finding";
+    default:
+      return null;
+  }
+}
+
+export interface WaitingLine {
+  /** The sentence's bold lead, on the kinds that name the wait itself. */
+  lead?: string;
+  /** What follows the lead after " · ", or the whole line when there is no lead. */
+  text?: string;
+}
+
+/** The amber sentence a waiting card draws: the kind's own words where it has them, else the card's reason as before. */
+export function waitingLine(card: { needs_you?: string | null; reason?: string | null }): WaitingLine | null {
+  const reason = card.reason?.trim() || null;
+  switch (card.needs_you) {
+    case "task_needs_person":
+      return reason ? { lead: "Asked you a question", text: reason } : { lead: "Asked you a question" };
+    case "merge_waiting":
+      return { text: "The merge waits for you" };
+    case "manual_check":
+    default:
+      return reason ? { text: reason } : null;
+  }
+}
+
+const STOP_SENTENCE: Record<string, string> = {
+  repeated_failure: "The same check kept failing, so the worker stopped.",
+  budget: "The task used up its budget, so the worker stopped.",
+  too_many_denials: "Too many of the worker’s actions were turned down, so it stopped.",
+  injection_suspected: "The worker stopped because something it read looked like instructions it should not follow.",
+  lead_stopped: "The lead stopped this task.",
+};
+const ENGINE_STOPPED = "The worker’s engine stopped with an error.";
+
+/**
+ * The muted sentence a stopped card draws: the service's own sentence when it sends one, else the words for its stop reason.
+ * A cancelled task, a missing reason or one this app has no words for says nothing, never a raw code.
+ */
+export function stopLine(card: Pick<FlowCard, "state" | "stop_reason" | "stop_detail" | "reason">): string | null {
+  if (card.state !== "stopped") return null;
+  const own = card.reason?.trim();
+  if (own) return own;
+  if (card.stop_reason === "engine_error") {
+    return card.stop_detail === "worker_stopped_twice" ? `${ENGINE_STOPPED} It had already resumed once, so it did not resume again.` : ENGINE_STOPPED;
+  }
+  return card.stop_reason && Object.hasOwn(STOP_SENTENCE, card.stop_reason) ? (STOP_SENTENCE[card.stop_reason] ?? null) : null;
+}
+
 /** Cards of a column still to read, from the count the service gives and the cards held. */
 export const moreOf = (count: number, held: number): number => Math.max(0, count - held);

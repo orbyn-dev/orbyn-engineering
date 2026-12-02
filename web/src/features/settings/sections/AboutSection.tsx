@@ -12,7 +12,13 @@ import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { navigate } from "../../../product/state/route";
 import { LogoTile } from "../../../product/ui/Logo";
 import { DRAFT_KEY, SCRATCH } from "../../../product/state/draftStore";
-import { heading, Toggle } from "./parts";
+import { Toggle } from "./parts";
+
+/** Text the service chose: cut so no line grows the card. React escapes it; it is never markup. Each feature keeps its own copy of this cap. */
+const plain = (text: string, max = 80): string => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+const PLATFORM_NAMES: Record<string, string> = { macos: "macOS", windows: "Windows", linux: "Linux" };
+
 
 /** The two lists of open-source packages, one for the interface and one for the service. */
 function LicenceLists({ onBack }: { onBack(): void }) {
@@ -131,10 +137,9 @@ export function AboutSection() {
   const info = useAsync("about-info", (signal) => api.info(signal), { keep: true });
   const [licences, setLicences] = useState(false);
   const update = useDownloadedUpdate();
-  if (licences) return <><h1 className="sr-only" tabIndex={-1} data-page-title>About</h1><LicenceLists onBack={() => setLicences(false)} /></>;
+  if (licences) return <LicenceLists onBack={() => setLicences(false)} />;
   return (
     <>
-      {heading("About")}
       <div className="set-card">
         <LogoTile size={40} />
         <div>
@@ -150,6 +155,11 @@ export function AboutSection() {
       </div>
       {update?.error ? <p className="field-error" role="alert">{update.error}</p> : null}
       <SettingGroup>
+        {info.data ? (
+          <SettingRow title="Platform">
+            <span className="t3">{PLATFORM_NAMES[info.data.platform] ?? plain(info.data.platform)}</span>
+          </SettingRow>
+        ) : null}
         <AutomaticUpdateChecks />
         <AgentClis />
         <TriageRow />

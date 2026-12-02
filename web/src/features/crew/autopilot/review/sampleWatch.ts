@@ -79,7 +79,7 @@ export const watchAsks: WatchData = {
   ask: {
     heading: "Needs you.",
     text: "Pick what to do. Nothing has been reverted.",
-    actions: [{ label: "Revert the later one", primary: true }, { label: "Revert both" }, { label: "Re-run the check" }, { label: "Leave main" }],
+    actions: [{ label: "Revert the later one", primary: true }, { label: "Revert both" }, { label: "Re-run the check", planned: true }, { label: "Leave main" }],
   },
   evidence: {
     heading: "What Crew knows",
@@ -108,7 +108,7 @@ export const watchFlaky: WatchData = {
   ask: {
     heading: "Needs you.",
     text: "Nothing has been reverted. Main is as it was.",
-    actions: [{ label: "Re-run the check", primary: true }, { label: "Revert 9be4410" }, { label: "Leave main" }],
+    actions: [{ label: "Re-run the check", primary: true, planned: true }, { label: "Revert 9be4410" }, { label: "Leave main" }],
   },
   evidence: {
     heading: "What Crew saw",
@@ -117,7 +117,7 @@ export const watchFlaky: WatchData = {
       { text: "With 9be4410, the check failed once.", evidence: "npm test auth/redirect · exit 1 · 15:20", ok: false },
       { text: "With 9be4410, it passed on the re-run.", evidence: "npm test auth/redirect · exit 0 · 15:24", ok: true },
       {
-        text: "",
+        text: "Without 9be4410, it passes.",
         evidence: "npm test auth/redirect · exit 0 · 15:28",
         note: "A failure that doesn’t reproduce could be a flaky test, so it is not treated as certain.",
         ok: true,

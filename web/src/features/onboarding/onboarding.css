@@ -391,7 +391,6 @@ input.welcome-radio:checked {
   margin: 0;
   min-width: 0;
   color: var(--color-text);
-  text-align: right;
 }
 .trust-path {
   font-family: var(--font-mono);
@@ -439,6 +438,11 @@ input.welcome-radio:checked {
   background: var(--color-selected);
   color: var(--color-text);
 }
+.draft-naming {
+  margin: 6px 0 0;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
 
 /* Settings groups reused inside the steps line up with the step's own title. */
 .welcome-wizard .setting-group h2,
@@ -473,6 +477,9 @@ input.welcome-radio:checked {
 }
 .draft-stage .composer-context > span:empty {
   display: none;
+}
+.draft-stage .composer-context > .unmanaged-label-text {
+  color: var(--color-warnText);
 }
 .draft-stage .composer-context dd .context-action {
   padding: 0;
@@ -656,6 +663,11 @@ input.welcome-radio:checked {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.welcome-agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .welcome-agent-state {
   color: var(--color-muted);
   font-size: var(--text-label);
@@ -724,7 +736,7 @@ input.welcome-radio:checked {
   .welcome-agent-row {
     grid-template-columns: 28px minmax(0, 1fr) auto;
   }
-  .welcome-agent-state {
+  .welcome-agent-status {
     display: none;
   }
   .welcome-project-row {

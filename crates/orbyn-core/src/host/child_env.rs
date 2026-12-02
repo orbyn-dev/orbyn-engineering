@@ -3,11 +3,15 @@
 //! how a child behaves without any sign, so every spawn goes through this file. Only
 //! variable names are ever reported; a value is compared, never kept or logged.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(unix)]
+use std::time::Duration;
 
 /// Set by Claude Code in everything it starts. A CLI that sees it treats itself as a
 /// nested session.
@@ -100,6 +104,52 @@ fn name_of(name: &OsStr) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// A name in the form this platform compares it: folded to ASCII upper case on Windows, where
+/// a variable name ignores case, and left alone everywhere else, where `PATH` is the only
+/// spelling of `PATH`.
+fn compared(name: &str) -> Cow<'_, str> {
+    if cfg!(windows) {
+        Cow::Owned(name.to_ascii_uppercase())
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
+/// Whether an inherited name is `wanted` in the sense this platform means.
+fn is_named(name: &OsStr, wanted: &str) -> bool {
+    let name = name.to_string_lossy();
+    compared(&name) == compared(wanted)
+}
+
+/// The entry `wanted` names, as the environment spells it. Windows keeps the spelling a
+/// variable was set with — the search path arrives as `Path` as often as `PATH` — and treats
+/// both as one variable; POSIX treats them as two, so the comparison there is byte for byte.
+pub fn lookup<'a>(
+    vars: &'a [(OsString, OsString)],
+    wanted: &str,
+) -> Option<(&'a OsStr, &'a OsStr)> {
+    find_entry(vars, wanted).map(|(name, value)| (name.as_os_str(), value.as_os_str()))
+}
+
+fn find_entry<'a>(
+    vars: &'a [(OsString, OsString)],
+    wanted: &str,
+) -> Option<&'a (OsString, OsString)> {
+    vars.iter().find(|(name, _)| is_named(name, wanted))
+}
+
+/// The search path a child gets: the planned one when a rule changed it, otherwise the
+/// inherited one, under the name this environment spells it with, ready to widen.
+fn search_path<'a>(
+    vars: &'a [(OsString, OsString)],
+    planned: Option<&'a (OsString, OsString)>,
+) -> (OsString, Option<&'a OsStr>) {
+    planned.or_else(|| find_entry(vars, "PATH")).map_or_else(
+        || (OsString::from("PATH"), None),
+        |(name, value)| (name.clone(), Some(value.as_os_str())),
+    )
+}
+
 /// Whether an inherited `ANTHROPIC_BASE_URL` belongs to the host Claude session rather
 /// than to the person: it is nested, and no key or token for a gateway is set beside it.
 fn drops_host_endpoint(nested: bool, set: impl Fn(&str) -> bool) -> bool {
@@ -109,29 +159,31 @@ fn drops_host_endpoint(nested: bool, set: impl Fn(&str) -> bool) -> bool {
 /// Works out what to change. `engine` is true for a spawn that runs a coding engine,
 /// the only one a login preference applies to.
 pub fn plan(vars: &[(OsString, OsString)], engine: bool, prefer_saved: bool) -> EnvPlan {
-    let has = |wanted: &str| vars.iter().any(|(name, _)| name == wanted);
+    let has = |wanted: &str| find_entry(vars, wanted).is_some();
     let nested = has(NESTED_MARKER);
-    let app_dir = vars
-        .iter()
-        .find(|(name, _)| name == "APPDIR")
+    let app_dir = find_entry(vars, "APPDIR")
         .filter(|_| has("APPIMAGE"))
         .map(|(_, value)| PathBuf::from(value));
     let mut changes = EnvPlan::default();
     for (name, value) in vars {
-        let text = name_of(name);
+        // Every rule matches a variable by name, so it matches the way the platform does:
+        // without regard to case on Windows, byte for byte everywhere else. The name a
+        // variable is removed or set under stays as the environment spells it.
+        let spelled = name_of(name);
+        let text = compared(&spelled);
         let host_session =
-            nested && text.starts_with("CLAUDE") && !CLAUDE_SETTINGS.contains(&text.as_str());
+            nested && text.starts_with("CLAUDE") && !CLAUDE_SETTINGS.contains(&text.as_ref());
         let scrubbed_login = engine
             && prefer_saved
-            && (CLAUDE_CREDENTIALS.contains(&text.as_str())
-                || CODEX_CREDENTIALS.contains(&text.as_str())
-                || ENDPOINTS.contains(&text.as_str()));
+            && (CLAUDE_CREDENTIALS.contains(&text.as_ref())
+                || CODEX_CREDENTIALS.contains(&text.as_ref())
+                || ENDPOINTS.contains(&text.as_ref()));
         // The endpoint under the marker was set by the host session, not by the person,
         // unless a credential for it travels with it: that is a gateway of their own, and
         // dropping the URL would send its token to the default host.
         let host_endpoint =
-            engine && text == "ANTHROPIC_BASE_URL" && drops_host_endpoint(nested, |name| has(name));
-        let dev_login = engine && OAUTH_DEV_SWITCHES.contains(&text.as_str());
+            engine && text.as_ref() == "ANTHROPIC_BASE_URL" && drops_host_endpoint(nested, has);
+        let dev_login = engine && OAUTH_DEV_SWITCHES.contains(&text.as_ref());
         // Account material goes from every child: an engine, a tool, a terminal.
         let account = is_account_name(&text);
         if account
@@ -139,15 +191,15 @@ pub fn plan(vars: &[(OsString, OsString)], engine: bool, prefer_saved: bool) -> 
             || host_endpoint
             || dev_login
             || scrubbed_login
-            || CODEX_SESSION.contains(&text.as_str())
+            || CODEX_SESSION.contains(&text.as_ref())
         {
             changes.remove.push(name.clone());
             continue;
         }
         let Some(mount) = &app_dir else { continue };
-        if APPIMAGE_ONLY.contains(&text.as_str()) {
+        if APPIMAGE_ONLY.contains(&text.as_ref()) {
             changes.remove.push(name.clone());
-        } else if APPIMAGE_LISTS.contains(&text.as_str()) {
+        } else if APPIMAGE_LISTS.contains(&text.as_ref()) {
             let kept: Vec<PathBuf> = std::env::split_paths(value)
                 .filter(|entry| !entry.starts_with(mount))
                 .collect();
@@ -170,17 +222,13 @@ fn apply(command: &mut Command, engine: bool) {
         command.env_remove(name);
     }
     for (name, value) in &changes.set {
-        if name != "PATH" {
+        if !is_named(name, "PATH") {
             command.env(name, value);
         }
     }
-    let base = changes
-        .set
-        .iter()
-        .find(|(name, _)| name == "PATH")
-        .map(|(_, value)| value.clone())
-        .or_else(|| std::env::var_os("PATH"));
-    command.env("PATH", widened(base.as_deref()));
+    let planned = changes.set.iter().find(|(name, _)| is_named(name, "PATH"));
+    let (name, base) = search_path(&vars, planned);
+    command.env(name, widened(base));
 }
 
 /// For git, forge CLIs, browsers and anything else that is not an engine.
@@ -193,27 +241,80 @@ pub fn for_engine(command: &mut Command) {
     apply(command, true);
 }
 
+/// The variable Windows PowerShell takes its module analysis cache path from.
+///
+/// Its default is `%LOCALAPPDATA%\Microsoft\Windows\PowerShell\ModuleAnalysisCache`, and a
+/// shell that cannot resolve that base writes the cache relative to its working directory:
+/// an Orbyn terminal opened in a project checkout then dirties it with an untracked
+/// `Microsoft\` folder. A value the person set to an absolute path is left alone.
+#[cfg(windows)]
+const MODULE_ANALYSIS_CACHE: &str = "PSModuleAnalysisCachePath";
+
+/// The cache file a Windows terminal's shell gets, outside any project checkout. Orbyn's own
+/// data folder is the base, the same place the service keeps its caches; without one, the
+/// user's profile data folder, then the system temp folder, keeps the path absolute.
+#[cfg(windows)]
+fn terminal_module_cache(vars: &[(OsString, OsString)]) -> Option<PathBuf> {
+    // Windows environment names ignore case yet keep the spelling they were set with, so a
+    // `psmoduleanalysiscachepath` inherited from a parent is the same setting as the name
+    // below; the lookup compares them the way Windows does.
+    let value = |name: &str| lookup(vars, name).map(|(_, value)| PathBuf::from(value));
+    if value(MODULE_ANALYSIS_CACHE).is_some_and(|path| path.is_absolute()) {
+        return None;
+    }
+    let data = value("ORBYN_DATA_DIR")
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| {
+            value("LOCALAPPDATA")
+                .map(|dir| dir.join("Orbyn"))
+                .filter(|dir| dir.is_absolute())
+        })
+        .or_else(|| {
+            value("USERPROFILE")
+                .map(|home| home.join("AppData").join("Local").join("Orbyn"))
+                .filter(|dir| dir.is_absolute())
+        })
+        .unwrap_or_else(|| std::env::temp_dir().join("orbyn"));
+    let cache = data.join("powershell").join("ModuleAnalysisCache");
+    cache.is_absolute().then_some(cache)
+}
+
 /// Names to drop and values to set on a terminal. A shell is the person's own, so
 /// the login preference does not reach it; an engine's console (`engine`) is an
 /// engine, so it does.
 pub fn for_terminal(engine: bool) -> EnvPlan {
     let vars: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    terminal_plan(
+    let changes = terminal_plan(
         &vars,
         engine,
         engine && PREFER_SAVED_LOGIN.load(Ordering::Relaxed),
-    )
+    );
+    // The shell does not create the folder it is told to cache in, and a missing parent
+    // would leave the cache unwritten; the spawn makes it first.
+    #[cfg(windows)]
+    if let Some((_, cache)) = changes
+        .set
+        .iter()
+        .find(|(name, _)| name == MODULE_ANALYSIS_CACHE)
+        && let Some(parent) = Path::new(cache).parent()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    changes
 }
 
 /// The terminal's plan for the given variables, so a test can feed it any set.
 fn terminal_plan(vars: &[(OsString, OsString)], engine: bool, prefer_saved: bool) -> EnvPlan {
     let mut changes = plan(vars, engine, prefer_saved);
-    changes.set.retain(|(name, _)| name != "PATH");
-    let base = vars
-        .iter()
-        .find(|(name, _)| name == "PATH")
-        .map(|(_, value)| value.clone());
-    changes.set.push(("PATH".into(), widened(base.as_deref())));
+    changes.set.retain(|(name, _)| !is_named(name, "PATH"));
+    let (name, base) = search_path(vars, None);
+    changes.set.push((name, widened(base)));
+    #[cfg(windows)]
+    if let Some(cache) = terminal_module_cache(vars) {
+        changes
+            .set
+            .push((MODULE_ANALYSIS_CACHE.into(), cache.into_os_string()));
+    }
     changes
 }
 
@@ -253,9 +354,143 @@ pub fn url_origin(url: &str) -> Option<String> {
     Some(format!("{}://{host}{port}", parsed.scheme()))
 }
 
-/// PATH with the usual install folders added after what is already there. An app
-/// started from Finder, the Dock or the Start menu gets a minimal PATH, and nothing
-/// here runs a shell to find a better one.
+/// The sentinel the login shell prints around its `PATH`, so rc-file noise can be
+/// told apart from the answer.
+#[cfg(unix)]
+const LOGIN_PATH_SENTINEL: &str = "__ORBYN_PATH__";
+
+/// The child runs with only what a login shell needs to start; the service's own
+/// variables (tokens, `ORBYN_*` settings, keys) must not reach a person's rc files.
+#[cfg(unix)]
+const LOGIN_SHELL_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// A login shell that takes longer than this is killed and the answer is refused.
+#[cfg(all(unix, not(test)))]
+const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The person's login-shell `PATH`, read once per process and kept for every spawn.
+#[cfg(all(unix, not(test)))]
+static LOGIN_PATH: OnceLock<Option<Vec<PathBuf>>> = OnceLock::new();
+
+/// Asks the person's login shell for its `PATH` now, in the calling thread. The
+/// answer is cached for every later spawn; the service calls this in the background.
+pub fn warm_login_path() {
+    let _ = login_path();
+}
+
+/// The cached login-shell `PATH`. Tests never run a shell.
+fn login_path() -> Option<&'static [PathBuf]> {
+    #[cfg(all(unix, not(test)))]
+    {
+        LOGIN_PATH
+            .get_or_init(|| {
+                login_shell().and_then(|shell| login_shell_path(&shell, LOGIN_PATH_TIMEOUT))
+            })
+            .as_deref()
+    }
+    #[cfg(not(all(unix, not(test))))]
+    {
+        None
+    }
+}
+
+/// The shell to ask: `SHELL` when it names an existing absolute file, otherwise the
+/// platform's login shell. `ORBYN_NO_LOGIN_SHELL=1` skips the question entirely.
+#[cfg(all(unix, not(test)))]
+fn login_shell() -> Option<PathBuf> {
+    if std::env::var_os("ORBYN_NO_LOGIN_SHELL").as_deref() == Some(OsStr::new("1")) {
+        return None;
+    }
+    let chosen = std::env::var_os("SHELL")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_file());
+    chosen.or_else(|| {
+        let fallback = PathBuf::from(if cfg!(target_os = "macos") {
+            "/bin/zsh"
+        } else {
+            "/bin/sh"
+        });
+        fallback.is_file().then_some(fallback)
+    })
+}
+
+/// Runs one interactive login shell with a cleared environment and reads its `PATH`
+/// between the sentinels. The child is killed if it outlives `timeout`.
+#[cfg(unix)]
+fn login_shell_path(shell: &Path, timeout: Duration) -> Option<Vec<PathBuf>> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    let script = format!("printf '{LOGIN_PATH_SENTINEL}%s{LOGIN_PATH_SENTINEL}' \"$PATH\"");
+    let mut command = Command::new(shell);
+    command
+        .arg("-i")
+        .arg("-l")
+        .arg("-c")
+        .arg(&script)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0);
+    for name in ["HOME", "USER", "LOGNAME"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command.env("SHELL", shell).env("PATH", LOGIN_SHELL_PATH);
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        let _ = sender.send(bytes);
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let bytes = receiver.recv_timeout(remaining).ok()?;
+    parse_login_path(&String::from_utf8_lossy(&bytes))
+}
+
+/// The entries between the sentinel pair, without the relative ones a broken profile
+/// can leave in `PATH`. No pair, or no absolute entry, means no answer.
+#[cfg(unix)]
+fn parse_login_path(output: &str) -> Option<Vec<PathBuf>> {
+    let start = output.find(LOGIN_PATH_SENTINEL)? + LOGIN_PATH_SENTINEL.len();
+    let end = output[start..].find(LOGIN_PATH_SENTINEL)? + start;
+    let entries: Vec<PathBuf> = std::env::split_paths(OsStr::new(&output[start..end]))
+        .filter(|entry| entry.is_absolute())
+        .collect();
+    (!entries.is_empty()).then_some(entries)
+}
+
+/// PATH with the person's login-shell entries and the usual install folders added
+/// after what is already there. On Unix the service runs the person's login shell
+/// once, interactive login (`$SHELL -ilc`), with one fixed command that contains no
+/// user input; it reads back only `PATH`, runs with a cleared environment and a
+/// 3 second limit, falls back silently on any failure, and can be switched off with
+/// `ORBYN_NO_LOGIN_SHELL=1`. An app started from Finder, the Dock or the Start menu
+/// gets a minimal PATH; the person's shell knows which of their installs comes first.
 pub fn widened(path: Option<&OsStr>) -> OsString {
     static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     let dirs = DIRS.get_or_init(|| {
@@ -264,10 +499,15 @@ pub fn widened(path: Option<&OsStr>) -> OsString {
             .filter(|dir| dir.is_dir())
             .collect()
     });
+    widened_with(path, login_path(), dirs)
+}
+
+/// The ordering rule on its own, so a test can inject the login and install folders.
+fn widened_with(path: Option<&OsStr>, login: Option<&[PathBuf]>, dirs: &[PathBuf]) -> OsString {
     let mut entries: Vec<PathBuf> = path.map_or_else(Vec::new, |path| {
         std::env::split_paths(path).collect::<Vec<_>>()
     });
-    for dir in dirs {
+    for dir in login.unwrap_or_default().iter().chain(dirs) {
         if !entries.contains(dir) {
             entries.push(dir.clone());
         }
@@ -579,6 +819,82 @@ mod tests {
         assert_eq!(unique.len(), entries.len());
     }
 
+    /// The search path a plan sets, whatever spelling this platform gives its name.
+    fn planned_path(changes: &EnvPlan) -> &OsStr {
+        changes
+            .set
+            .iter()
+            .find(|(name, _)| name.to_string_lossy().eq_ignore_ascii_case("PATH"))
+            .map(|(_, value)| value.as_os_str())
+            .expect("the plan sets a search path")
+    }
+
+    #[test]
+    fn the_terminal_path_keeps_the_folders_the_environment_already_has() {
+        // The terminal starts from the person's own search path. On Windows it is usually
+        // spelled `Path`, and an exact lookup lost every entry, System32 among them, so a
+        // plain `ping` in that terminal was not recognised.
+        let inherited: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        let changes = terminal_plan(&inherited, false, false);
+        let entries: Vec<PathBuf> = std::env::split_paths(planned_path(&changes)).collect();
+        let base: Vec<PathBuf> =
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+        assert!(!base.is_empty(), "the test process has no PATH");
+        assert!(
+            entries.len() >= base.len(),
+            "the terminal kept {} of the {} folders it inherited: {entries:?}",
+            entries.len(),
+            base.len()
+        );
+        assert_eq!(&entries[..base.len()], base.as_slice());
+        #[cfg(windows)]
+        {
+            let system32 =
+                PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot")).join("System32");
+            assert!(
+                entries.iter().any(|entry| entry
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&system32.to_string_lossy())),
+                "a terminal with no System32 cannot find ping: {entries:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_search_path_named_in_mixed_case_is_the_path_only_where_names_ignore_case() {
+        // Windows names ignore case, so `Path` is `PATH` there; POSIX compares the bytes.
+        let dir = crate::testing::TempDir::new();
+        let marker = dir.path();
+        let inherited = vec![(
+            OsString::from("Path"),
+            std::env::join_paths([marker]).unwrap(),
+        )];
+        let changes = terminal_plan(&inherited, false, false);
+        let entries: Vec<PathBuf> = std::env::split_paths(planned_path(&changes)).collect();
+        #[cfg(windows)]
+        assert_eq!(
+            entries.first().map(PathBuf::as_path),
+            Some(marker),
+            "Windows ignores case in a name, so `Path` is the search path: {entries:?}"
+        );
+        #[cfg(not(windows))]
+        assert!(
+            !entries.contains(&marker.to_path_buf()),
+            "POSIX compares names exactly, so `Path` is not the search path: {entries:?}"
+        );
+    }
+
+    #[test]
+    fn a_variable_name_matches_without_regard_to_case_only_where_the_platform_does() {
+        // Windows resolves `claudecode` as `CLAUDECODE`, so the host-session rule sees it.
+        let inherited = vars(&[("claudecode", "1"), ("claude_code_simple", "1")]);
+        let gone = removed(&plan(&inherited, false, false));
+        #[cfg(windows)]
+        assert_eq!(gone, ["claudecode", "claude_code_simple"]);
+        #[cfg(not(windows))]
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
     #[test]
     fn install_folders_follow_the_platform() {
         let install = Install {
@@ -715,6 +1031,101 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_terminal_points_the_powershell_module_cache_out_of_the_checkout() {
+        let inherited = vars(&[
+            ("LOCALAPPDATA", r"C:\Users\team\AppData\Local"),
+            ("TEMP", r"C:\Temp"),
+        ]);
+        let cache = terminal_plan(&inherited, false, false)
+            .set
+            .into_iter()
+            .find(|(name, _)| name == MODULE_ANALYSIS_CACHE)
+            .map(|(_, value)| PathBuf::from(value))
+            .expect("the terminal env carries the module analysis cache path");
+        assert_eq!(
+            cache,
+            PathBuf::from(r"C:\Users\team\AppData\Local\Orbyn\powershell\ModuleAnalysisCache")
+        );
+        assert!(cache.is_absolute(), "{}", cache.display());
+        assert!(
+            !cache.starts_with(std::env::current_dir().unwrap()),
+            "{} is inside the checkout",
+            cache.display()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_terminal_keeps_an_absolute_module_cache_the_person_set() {
+        let mine = vars(&[("PSModuleAnalysisCachePath", r"C:\mine\ModuleAnalysisCache")]);
+        assert!(
+            terminal_plan(&mine, false, false)
+                .set
+                .iter()
+                .all(|(name, _)| name != MODULE_ANALYSIS_CACHE)
+        );
+        let relative = vars(&[("PSModuleAnalysisCachePath", r"Microsoft\Windows\PowerShell")]);
+        let cache = terminal_plan(&relative, false, false)
+            .set
+            .into_iter()
+            .find(|(name, _)| name == MODULE_ANALYSIS_CACHE)
+            .map(|(_, value)| PathBuf::from(value))
+            .expect("a relative setting is replaced");
+        assert!(cache.is_absolute(), "{}", cache.display());
+        assert!(
+            cache.ends_with(r"powershell\ModuleAnalysisCache"),
+            "{}",
+            cache.display()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_terminal_reads_the_module_cache_names_without_regard_to_case() {
+        // Windows keeps the spelling a variable was set with, so the person's setting can
+        // arrive lower-cased and must still keep its precedence.
+        let mine = vars(&[("psmoduleanalysiscachepath", r"C:\mine\ModuleAnalysisCache")]);
+        assert!(
+            terminal_plan(&mine, false, false)
+                .set
+                .iter()
+                .all(|(name, _)| name != MODULE_ANALYSIS_CACHE),
+            "a lower-cased absolute setting is kept"
+        );
+        let relative = vars(&[("psmoduleanalysiscachepath", r"Microsoft\Windows\PowerShell")]);
+        let replaced = terminal_plan(&relative, false, false)
+            .set
+            .into_iter()
+            .find(|(name, _)| name == MODULE_ANALYSIS_CACHE)
+            .map(|(_, value)| PathBuf::from(value))
+            .expect("a lower-cased relative setting is replaced");
+        assert!(replaced.is_absolute(), "{}", replaced.display());
+        // The fallback bases are read the same way, so another spelling still bases the
+        // default path where it says, and ORBYN_DATA_DIR keeps its precedence.
+        let bases = vars(&[
+            ("localappdata", r"C:\Users\team\AppData\Local"),
+            ("USERPROFILE", r"C:\Users\team"),
+        ]);
+        assert_eq!(
+            terminal_module_cache(&bases),
+            Some(PathBuf::from(
+                r"C:\Users\team\AppData\Local\Orbyn\powershell\ModuleAnalysisCache"
+            ))
+        );
+        let with_data = vars(&[
+            ("orbyn_data_dir", r"D:\Orbyn\data"),
+            ("LocalAppData", r"C:\Users\team\AppData\Local"),
+        ]);
+        assert_eq!(
+            terminal_module_cache(&with_data),
+            Some(PathBuf::from(
+                r"D:\Orbyn\data\powershell\ModuleAnalysisCache"
+            ))
+        );
+    }
+
     #[test]
     fn a_name_is_reserved_without_regard_to_case_and_only_by_prefix_or_exact_name() {
         for name in reserved() {
@@ -832,5 +1243,237 @@ mod tests {
                 assert!(!is_account_name(name), "{kind}: {name}");
             }
         }
+    }
+
+    // ---- the person's login shell knows which install folder comes first ----
+
+    fn widened_entries(path: &[&str], login: &[&str], dirs: &[&str]) -> Vec<PathBuf> {
+        let path = (!path.is_empty()).then(|| std::env::join_paths(path.iter().copied()).unwrap());
+        let login: Vec<PathBuf> = login.iter().map(|entry| PathBuf::from(*entry)).collect();
+        let dirs: Vec<PathBuf> = dirs.iter().map(|entry| PathBuf::from(*entry)).collect();
+        std::env::split_paths(&widened_with(path.as_deref(), Some(&login), &dirs)).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_path_output_is_read_only_between_the_sentinels() {
+        let output =
+            "rc noise before\n__ORBYN_PATH__/n/bin:/usr/local/bin__ORBYN_PATH__\nrc noise after\n";
+        assert_eq!(
+            parse_login_path(output),
+            Some(vec![
+                PathBuf::from("/n/bin"),
+                PathBuf::from("/usr/local/bin")
+            ])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_path_output_without_a_sentinel_pair_is_refused() {
+        assert_eq!(parse_login_path("/n/bin:/usr/local/bin\n"), None);
+        assert_eq!(parse_login_path("__ORBYN_PATH__/n/bin\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_path_output_drops_relative_entries_and_keeps_the_absolute_ones() {
+        let output = "__ORBYN_PATH__relative:/n/bin:.:/usr/bin__ORBYN_PATH__";
+        assert_eq!(
+            parse_login_path(output),
+            Some(vec![PathBuf::from("/n/bin"), PathBuf::from("/usr/bin")])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_path_output_that_leaves_no_absolute_entry_is_refused() {
+        assert_eq!(parse_login_path("__ORBYN_PATH____ORBYN_PATH__"), None);
+        assert_eq!(parse_login_path("__ORBYN_PATH__:__ORBYN_PATH__"), None);
+        assert_eq!(
+            parse_login_path("__ORBYN_PATH__relative:.__ORBYN_PATH__"),
+            None
+        );
+    }
+
+    #[test]
+    fn login_entries_follow_the_existing_path_and_precede_tool_dirs() {
+        let entries = widened_entries(
+            &["/first"],
+            &["/n/bin", "/usr/bin"],
+            &["/opt/homebrew/bin", "/usr/local/bin"],
+        );
+        assert_eq!(
+            entries,
+            [
+                PathBuf::from("/first"),
+                PathBuf::from("/n/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_login_entry_equal_to_a_tool_dir_appears_once_at_the_login_position() {
+        let entries = widened_entries(
+            &["/first", "/n/bin"],
+            &["/n/bin", "/usr/bin"],
+            &["/usr/bin", "/opt/homebrew/bin", "/opt/homebrew/bin"],
+        );
+        assert_eq!(
+            entries,
+            [
+                PathBuf::from("/first"),
+                PathBuf::from("/n/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/opt/homebrew/bin"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_n_node_folder_comes_before_homebrew() {
+        let entries = widened_entries(
+            &[],
+            &["/usr/local/n/versions/node/22.16.0/bin"],
+            &["/opt/homebrew/bin"],
+        );
+        assert_eq!(
+            entries,
+            [
+                PathBuf::from("/usr/local/n/versions/node/22.16.0/bin"),
+                PathBuf::from("/opt/homebrew/bin"),
+            ]
+        );
+    }
+
+    #[test]
+    fn homebrew_that_follows_n_in_the_login_shell_stays_after_n() {
+        let entries = widened_entries(
+            &[],
+            &[
+                "/usr/local/n/versions/node/22.16.0/bin",
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+            ],
+            &["/opt/homebrew/bin", "/usr/local/bin"],
+        );
+        assert_eq!(
+            entries,
+            [
+                PathBuf::from("/usr/local/n/versions/node/22.16.0/bin"),
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    fn executable_script(dir: &crate::testing::TempDir, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_login_shell_that_does_not_finish_within_the_timeout_is_killed() {
+        let dir = crate::testing::TempDir::new();
+        let shell = executable_script(&dir, "slow-shell", "#!/bin/sh\nsleep 10\n");
+        let started = std::time::Instant::now();
+        assert_eq!(
+            login_shell_path(&shell, std::time::Duration::from_millis(300)),
+            None
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_login_shell_path_is_read_from_between_the_sentinels() {
+        let dir = crate::testing::TempDir::new();
+        let shell = executable_script(
+            &dir,
+            "path-shell",
+            "#!/bin/sh\nprintf 'noise before\\n'\nprintf '__ORBYN_PATH__%s__ORBYN_PATH__' '/n/bin:/usr/local/bin'\nprintf 'noise after\\n'\n",
+        );
+        assert_eq!(
+            login_shell_path(&shell, std::time::Duration::from_secs(3)),
+            Some(vec![
+                PathBuf::from("/n/bin"),
+                PathBuf::from("/usr/local/bin")
+            ])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_login_shell_is_interactive_and_finds_the_n_node_folder() {
+        let dir = crate::testing::TempDir::new();
+        let shell = executable_script(
+            &dir,
+            "interactive-shell",
+            "#!/bin/sh\ninteractive=0\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"-i\" ]; then\n    interactive=1\n  fi\ndone\nif [ \"$interactive\" = \"1\" ]; then\n  . \"$(dirname \"$0\")/rc\"\nfi\nprintf '__ORBYN_PATH__%s__ORBYN_PATH__' \"$PATH\"\n",
+        );
+        std::fs::write(
+            dir.path().join("rc"),
+            "PATH=/usr/local/n/versions/node/22.16.0/bin:/opt/homebrew/bin:/usr/local/bin\n",
+        )
+        .unwrap();
+        assert_eq!(
+            login_shell_path(&shell, std::time::Duration::from_secs(3)),
+            Some(vec![
+                PathBuf::from("/usr/local/n/versions/node/22.16.0/bin"),
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+            ])
+        );
+        // Without -i the fixture is never read, so the n folder is absent: the
+        // interactive flag is what finds it, not the script or the environment.
+        let without_interactive = Command::new(&shell)
+            .args([
+                "-l",
+                "-c",
+                "printf '__ORBYN_PATH__%s__ORBYN_PATH__' \"$PATH\"",
+            ])
+            .env_clear()
+            .env("PATH", LOGIN_SHELL_PATH)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&without_interactive.stdout);
+        assert!(text.contains("__ORBYN_PATH__"), "{text}");
+        assert!(
+            !text.contains("/usr/local/n/versions/node/22.16.0/bin"),
+            "{text}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_login_shell_child_gets_a_cleared_environment() {
+        let dir = crate::testing::TempDir::new();
+        let secret = format!("/orbyn-login-shell-secret-{}", ulid::Ulid::generate());
+        let shell = executable_script(
+            &dir,
+            "env-shell",
+            "#!/bin/sh\nprintf '__ORBYN_PATH__%s__ORBYN_PATH__' \"${ORBYN_SECRET:-unset}:/usr/bin\"\n",
+        );
+        let previous = std::env::var_os("ORBYN_SECRET");
+        // SAFETY: this is the only test that sets or reads ORBYN_SECRET.
+        unsafe { std::env::set_var("ORBYN_SECRET", &secret) };
+        let path = login_shell_path(&shell, std::time::Duration::from_secs(3));
+        match previous {
+            Some(value) => unsafe { std::env::set_var("ORBYN_SECRET", value) },
+            None => unsafe { std::env::remove_var("ORBYN_SECRET") },
+        }
+        assert_eq!(path, Some(vec![PathBuf::from("/usr/bin")]), "{path:?}");
     }
 }

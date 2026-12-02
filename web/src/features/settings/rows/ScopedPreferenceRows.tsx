@@ -27,7 +27,8 @@ export function ScopedRows({ groups, query, inheritance }: {
   const keys = groups.flatMap((group) => group.rows.map((row) => row.key));
   const list = useAsync(JSON.stringify([query, keys]), (signal) =>
     queryPreferences({ scope: query, keys }, signal), { keep: true });
-  const [error, setError] = useState<string | null>(null);
+  /** The failed save's message stays on the row whose key it names; a row is never picked by its place in the list. */
+  const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const mounted = useRef(true);
@@ -54,7 +55,7 @@ export function ScopedRows({ groups, query, inheritance }: {
       return { saved: true, row: changed.rows.find((value) => value.key === row.key) };
     } catch (failure) {
       const message = toFailure(failure).message;
-      if (mounted.current) setError(message);
+      if (mounted.current) setError({ key: row.key, message });
       return { saved: false, error: message };
     } finally {
       pending.current = false;
@@ -63,7 +64,6 @@ export function ScopedRows({ groups, query, inheritance }: {
   };
   const save = (row: ScopedPreferenceRow, edit: PreferenceEdit) => { void commit(row, edit); };
   return <>
-    {error ? <p className="field-error" role="alert">{error} <button type="button" disabled={busy} onClick={list.reload}>Retry</button></p> : null}
     {groups.filter((group) => group.rows.some((row) => result.rows.some((entry) => entry.key === row.key))).map((group) => <SettingGroup key={group.title} title={group.title}>
       {group.rows.map((row) => {
         const value = result.rows.find((entry) => entry.key === row.key);
@@ -71,7 +71,9 @@ export function ScopedRows({ groups, query, inheritance }: {
         if (row.showWhen && !row.showWhen((key) => result.rows.find((entry) => entry.key === key)?.value)) return null;
         const hasOverride = value.members.some((member) => member.view.source === "project");
         const description = row.describe?.((key) => result.rows.find((entry) => entry.key === key)?.value) ?? row.description;
-        return <SettingRow key={row.key} title={row.title} description={description} actions={
+        const failure = error?.key === row.key ? error.message : null;
+        return <SettingRow key={row.key} title={row.title} description={description}
+          error={failure === null ? undefined : <>{failure} <button type="button" disabled={busy} onClick={list.reload}>Retry</button></>} actions={
           <div className="setting-inheritance-actions">
             {showInheritance && (inheritance === true || value.project_scoped) ? <PreferenceInheritance row={row} view={value.members[0]?.view ?? value.environment} global={value.environment}
               members={value.members} mixed={value.mixed} overrides={all ? value.overrides : []} disabled={disabled}
@@ -103,13 +105,20 @@ function ValueControl({ row, value, save, control }: { row: PreferenceRow; value
     {value.mixed ? <span>Mixed</span> : null}
     {row.render(value.value, (next) => { if (!value.mixed || touched.current) save(next); }, control)}
   </div>;
-  if (row.options && row.segmented && !value.mixed) return <Segmented label={row.title} value={String(value.value ?? "")} options={row.options}
+  if (row.options && row.segmented && !value.mixed) return <Segmented label={row.title} value={row.shown ? row.shown(value.value) : String(value.value ?? "")} options={row.options}
     onChange={(next) => save(row.parse ? row.parse(next) : next)} />;
-  if (row.options) return <select aria-label={row.title} value={value.mixed ? "__mixed__" : String(value.value ?? "")}
-    onChange={(event) => save(row.parse ? row.parse(event.target.value) : event.target.value)}>
-    {value.mixed ? <option value="__mixed__" disabled>Mixed</option> : null}
-    {row.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-  </select>;
+  if (row.options) {
+    const selected = value.mixed ? "__mixed__" : row.shown ? row.shown(value.value) : String(value.value ?? "");
+    // A stored value the options do not offer (a custom model, or one from a list that is loading) still shows, and changes nothing until picked.
+    const options = value.mixed || row.options.some((option) => option.value === selected)
+      ? row.options
+      : [...row.options, { value: selected, label: selected }];
+    return <select aria-label={row.title} value={selected}
+      onChange={(event) => save(row.parse ? row.parse(event.target.value) : event.target.value)}>
+      {value.mixed ? <option value="__mixed__" disabled>Mixed</option> : null}
+      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>;
+  }
   if (typeof value.default === "boolean") return <input type="checkbox" role="switch" aria-label={row.title}
     aria-checked={value.mixed ? "mixed" : value.value === true}
     ref={(element) => { if (element) element.indeterminate = value.mixed; }}

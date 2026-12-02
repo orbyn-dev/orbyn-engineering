@@ -10,12 +10,18 @@ import type { FlowCard } from "../../../generated/FlowCard";
 import { modeName, plural } from "../autopilot/approvals/areas";
 import { stopOf } from "../autopilot/approvals/ledger";
 import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
+import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
+import { whenLong } from "../autopilot/approvals/when";
+import { diskLowOf, diskSentence, NO_WORKER_RAN } from "../tool";
 import { KIND_FILTER, NEEDS_KINDS, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
 
 const time = (text: string | null | undefined) => {
   const at = text ? Date.parse(text) : Number.NaN;
   return Number.isNaN(at) ? null : at;
 };
+
+/** The service's own kind, id and dismissible flag a shared-read row keeps, so its Dismiss can address the route. */
+const shared = (item: NeedsYouItem) => ({ serviceKind: item.kind, serviceId: item.id, dismissible: item.dismissible });
 
 /** Existing approval-one-vendor frame, pinned to design Git a582a9ba4fb9.
  * Ordinary notices have Sign in and Dismiss; guarded-command authority is separate. */
@@ -58,31 +64,170 @@ export function heldItems(rows: ApprovalRow[], now: number): NeedsItem[] {
 export const NEVER_RAN = "The worker never ran.";
 
 /**
+ * A could-not-start card with the refusal's structured fields, when the service sends them: the
+ * `CrewError`'s code and the two numbers (never a path). A card without them is an older answer and
+ * keeps the reason it carries.
+ */
+export type CouldNotStartCard = FlowCard & {
+  code?: string | null;
+  free_bytes?: number | null;
+  floor_gb?: number | null;
+};
+
+/**
  * Tasks refused at their start, from the Needs you column of each crew's board. Not an approval: nothing is asked of the person but
  * to retry the task on another engine or dismiss it, so the item has no Approve or Deny. The reason is the service's own redacted
- * text, drawn as text.
+ * text, drawn as text. A `disk_low` refusal is read from its code and numbers, never from that sentence: it writes the disk
+ * sentence, says what did not happen, and offers Dismiss only (another engine writes to the same disk).
  */
-export function couldNotStartItems(cards: FlowCard[]): NeedsItem[] {
+export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
   return cards
     .filter((card) => card.could_not_start)
-    .map((card) => ({
-      id: `task:${card.id}`,
-      kind: "could_not_start" as const,
-      // The task's name: the narrow card's title (its kind label says "Could not start"). The wide row keeps the drawn frame's "Could not start" in bold (NeedsRow).
-      title: card.name?.trim() || card.id,
+    .map((card) => {
+      const lowDisk = diskLowOf(card);
+      return {
+        id: `task:${card.id}`,
+        kind: "could_not_start" as const,
+        // The task's name: the narrow card's title (its kind label says "Could not start"). The wide row keeps the drawn frame's "Could not start" in bold (NeedsRow).
+        title: card.name?.trim() || card.id,
+        risk: null,
+        undo: null,
+        from: `Task ${card.name?.trim() || card.id}${card.engine ? ` · ${card.engine}` : ""}`,
+        cost: lowDisk ? diskSentence(lowDisk.free_bytes, lowDisk.floor_gb) : (card.reason?.trim() || NEVER_RAN),
+        hint: lowDisk ? NO_WORKER_RAN : undefined,
+        since: time(card.updated_at),
+        engine: card.engine ?? undefined,
+        actions: lowDisk
+          ? [{ key: "dismiss" as const, label: "Dismiss" }]
+          : [{ key: "retry" as const, label: "Retry on another engine", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
+        ref: card.id,
+      };
+    });
+}
+
+/** The sentence of the design when the service's item carries no line of its own. */
+export const WORKER_MAY_RUN = "Its worker may still be running. Stop it again.";
+
+/**
+ * Tasks whose last cancel attempt could not stop their worker (kc2-close-lead-could-not-stop). The item carries the task's name,
+ * engine and model, so the row is built without a board read; an item with no name is named by its id. The line is the service's own,
+ * or the design's when it sends none. Not dismissible: only stopping the task again clears it, and that never restarts the task.
+ */
+export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "could_not_stop")
+    .map((item) => {
+      const name = item.name?.trim() || `Task ${item.id}`;
+      const engine = [item.engine, item.model].filter(Boolean).join(" · ");
+      return {
+        id: `stuck:${item.id}`,
+        kind: "could_not_stop" as const,
+        title: name,
+        risk: null,
+        undo: null,
+        from: engine || `Task ${item.id}`,
+        cost: item.reason?.trim() || WORKER_MAY_RUN,
+        since: time(item.since),
+        ...(item.engine ? { engine: item.engine } : {}),
+        ...shared(item),
+        actions: [{ key: "stop-again" as const, label: "Stop again", primary: true }, { key: "open" as const, label: "Open task" }],
+        ref: item.id,
+        ...(item.project_id ? { project: item.project_id } : {}),
+      };
+    });
+}
+
+/** The service's own sentence for a merge held at the gate, when its item carries none. */
+export const MERGE_GATE = "A merge waits for your release.";
+
+/**
+ * A merge the merge queue holds for the person before it lands (`merge_gate_waiting`, needs-one-source-inbox and
+ * needs-one-source-merge-gate-waiting): a Merges row with the service's own line. Not dismissible: the queue answers it, and a
+ * release drops the item. "Open the merge" goes to the task's Flow line, where its Merge cell says Needs you (no Merge queue tab
+ * exists yet).
+ */
+export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "merge_gate_waiting")
+    .map((item) => {
+      const engine = [item.engine, item.model].filter(Boolean).join(" · ");
+      return {
+        id: `merge-gate:${item.id}`,
+        kind: "merge" as const,
+        title: item.name?.trim() || `Task ${item.id}`,
+        risk: null,
+        undo: null,
+        from: engine || `Task ${item.id}`,
+        cost: item.reason?.trim() || MERGE_GATE,
+        since: time(item.since),
+        ...(item.engine ? { engine: item.engine } : {}),
+        ...shared(item),
+        actions: [{ key: "open-merge" as const, label: "Open the merge", primary: true }],
+        ref: item.id,
+        ...(item.project_id ? { project: item.project_id } : {}),
+      };
+    });
+}
+
+/** The design's words for a Stops row's Dismiss: the stop from the stops read hides here; a shared stopped-twice row asks the service. */
+export const STOP_HINT = "Dismiss hides this stop on this device.";
+
+/** The sentence of the design when the service's worker-stopped-twice item carries no line of its own. */
+export const WORKER_STOPPED_TWICE = "The worker’s engine stopped with an error. It had already resumed once, so it did not resume again.";
+
+/**
+ * A task whose worker died again after its one resume (kc8-resumed-inbox). It is a Stops row: the service's own line, or the design's
+ * when it sends none, and Dismiss alone (the shared read's own dismissal, device-local on the service). The time is part of the id, so
+ * a later second stop of another attempt is another row.
+ */
+export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "worker_stopped_twice")
+    .map((item) => ({
+      id: `twice:${item.id}:${item.since}`,
+      kind: "stopped" as const,
+      title: "Stopped: its worker stopped twice",
       risk: null,
       undo: null,
-      from: `Task ${card.name?.trim() || card.id}${card.engine ? ` · ${card.engine}` : ""}`,
-      cost: card.reason?.trim() || NEVER_RAN,
-      since: time(card.updated_at),
-      engine: card.engine ?? undefined,
-      actions: [{ key: "retry" as const, label: "Retry on another engine", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
-      ref: card.id,
+      from: `Task ${item.id}`,
+      cost: item.reason?.trim() || WORKER_STOPPED_TWICE,
+      since: time(item.since),
+      hint: STOP_HINT,
+      ...shared(item),
+      actions: [{ key: "dismiss" as const, label: "Dismiss" }],
+      ref: item.id,
+      ...(item.project_id ? { project: item.project_id } : {}),
     }));
 }
 
-/** Dismissing a stop is local to this device: nothing is sent to the service. */
-export const STOP_HINT = "Dismiss hides this stop on this device.";
+/** The sentence of the design when the service's question item carries no line of its own. */
+export const QUESTION_WAITING = "The worker is waiting for your answer.";
+
+/**
+ * A task whose worker asked the person a question (`task_needs_person`). The row shows the service's own redacted question line and
+ * opens the lead thread it was asked in, when the task has one. Nothing in the app answers from the Inbox, so there is no Answer;
+ * the service clears the item when the question is answered, so there is no Dismiss either. A task with no lead thread has nowhere
+ * to open and keeps no actions.
+ */
+export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "task_needs_person")
+    .map((item) => ({
+      id: `question:${item.id}`,
+      kind: "questions" as const,
+      title: "Asked you a question",
+      risk: null,
+      undo: null,
+      from: `Task ${item.id}`,
+      cost: item.reason?.trim() || QUESTION_WAITING,
+      since: time(item.since),
+      ...shared(item),
+      actions: item.thread_id ? [{ key: "open-thread" as const, label: "Open thread", primary: true }] : [],
+      ref: item.thread_id || item.id,
+      ...(item.thread_id ? { thread: item.thread_id } : {}),
+      ...(item.project_id ? { project: item.project_id } : {}),
+    }));
+}
 
 /** Tasks Crew stopped on a trip wire, from `GET /api/crew/stops`. The service lists the latest wires; none says it was answered. */
 export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; inARun: number }): NeedsItem[] {
@@ -173,6 +318,43 @@ export function backgroundItems(runs: { crew: BackgroundCrew; runs: BackgroundRu
         };
       }),
   );
+}
+
+/** The streak a could-not-run reason opens with ("3 checks in a row could not run: timed out."), as read; null when it has none. */
+const STREAK = /^(\d+) checks? in a row/;
+
+/**
+ * The two watch rows of the Needs you read (KC6, watch-needsyou): a watch whose command turned failing and asked for the
+ * person, and one whose last three checks in a row could not run. Both settle themselves on a check that runs again, so
+ * neither is dismissible; each action opens the watch itself. The core's one redacted line is the reason, and the design's
+ * sentence says how it settles. A watch whose crew is not in the list keeps its id's row without a name it cannot learn.
+ */
+export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, string> }): NeedsItem[] {
+  return read.items.map((item) => {
+    const name = read.names[item.crew_id ?? item.id] ?? item.id;
+    const reason = item.reason?.trim() || (item.kind === "watch_failing" ? "The watch’s command is failing." : "Checks in a row could not run.");
+    const streak = item.kind === "watch_could_not_run" ? STREAK.exec(reason)?.[1] : undefined;
+    const failing = item.kind === "watch_failing";
+    return {
+      id: `watch:${item.id}`,
+      kind: "background" as const,
+      title: failing ? `Watch failing: ${name}` : `Watch could not run: ${name}`,
+      risk: null,
+      undo: null,
+      // `since` is the latest check (the service's row time), not the streak's first error: only a "one row since" claim is true.
+      from: failing
+        ? `Watch · ${name} · turned failing ${whenLong(item.since)}`
+        : `Watch · ${name} · ${streak ? `${streak} checks in a row · one row since` : "one row since"} ${whenLong(item.since)}`,
+      cost: failing
+        ? `${reason} This is raised once for this change and is meant not to repeat while the check keeps failing. It resolves itself when a check passes.`
+        : `${reason} One row for the whole stretch: it is updated at each later check, not repeated, and it resolves itself when a check passes.`,
+      since: time(item.since),
+      ...shared(item),
+      actions: [{ key: "open" as const, label: "Open", primary: true }],
+      ref: item.crew_id ?? item.id,
+      ...(item.project_id ? { project: item.project_id } : {}),
+    };
+  });
 }
 
 const RISK_RANK: Record<Risk, number> = { high: 0, medium: 1, low: 2 };

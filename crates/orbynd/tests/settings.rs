@@ -3,6 +3,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use support::{FAKE, Options, Service, TempDir, run_git, setup};
 
@@ -432,12 +434,44 @@ async fn the_network_list_names_each_switch_and_reports_it() {
     let rows = service.json("/api/network").await;
     assert_eq!(row(&rows, "poll_pull_requests")["enabled"], true);
     assert_eq!(row(&rows, "auto_pull")["enabled"], false, "off by default");
+    assert_eq!(
+        row(&rows, "observability")["enabled"],
+        false,
+        "telemetry export is off without an endpoint"
+    );
     assert_eq!(row(&rows, "background_update_checks")["enabled"], true);
     assert_eq!(row(&rows, "auto_thread_titles")["enabled"], true);
+    assert_eq!(
+        row(&rows, "branch_naming_mode")["enabled"],
+        false,
+        "the custom branch-name call needs custom mode and instructions"
+    );
     let (code, _) = put_value(
         &service,
         "/api/preferences",
-        json!({ "values": { "poll_pull_requests": false, "auto_pull": true } }),
+        json!({ "values": { "branch_naming_mode": "custom", "branch_name_instructions": "Use release/." } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let rows = service.json("/api/network").await;
+    assert_eq!(row(&rows, "branch_naming_mode")["enabled"], true);
+    let (code, _) = put_value(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "branch_name_instructions": "" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let rows = service.json("/api/network").await;
+    assert_eq!(
+        row(&rows, "branch_naming_mode")["enabled"],
+        false,
+        "custom mode without instructions asks no engine"
+    );
+    let (code, _) = put_value(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "branch_naming_mode": "static", "branch_name_instructions": null, "poll_pull_requests": false, "auto_pull": true } }),
     )
     .await;
     assert_eq!(code, 200);
@@ -451,6 +485,19 @@ async fn the_network_list_names_each_switch_and_reports_it() {
     assert_eq!(code, 200);
     let rows = service.json("/api/network").await;
     assert_eq!(row(&rows, "background_update_checks")["enabled"], false);
+    let (code, _) = put_value(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "observability": { "traces_url": "http://127.0.0.1:4318/v1/traces" } } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let rows = service.json("/api/network").await;
+    assert_eq!(
+        row(&rows, "observability")["enabled"],
+        true,
+        "a traces-only endpoint turns the exporter on"
+    );
     assert!(
         rows.as_array()
             .unwrap()
@@ -564,6 +611,65 @@ async fn the_environment_theme_is_published_with_its_set_time() {
 }
 
 #[tokio::test]
+async fn the_environment_theme_streams_to_open_windows() {
+    let dir = TempDir::new();
+    let (service, _) = setup(&dir, Options::default(), "codex").await;
+    for path in ["/api/info", "/api/environment/events"] {
+        let refused = service
+            .client
+            .get(format!("{}{path}", service.url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), 401, "{path}");
+    }
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "paper" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let mut stream = service.sse("/api/environment/events").await;
+    let first = stream.next().await.expect("the published theme");
+    assert_eq!(first["name"], "paper");
+    let first_set_at = first["set_at"].as_i64().unwrap();
+    assert!(first_set_at > 0);
+
+    // The service stamps milliseconds, so let the clock move before setting it again.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "dusk" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let second = tokio::time::timeout(Duration::from_secs(3), stream.next())
+        .await
+        .expect("the changed theme arrives within the poll")
+        .expect("the stream stays open");
+    assert_eq!(second["name"], "dusk");
+    assert!(second["set_at"].as_i64().unwrap() > first_set_at);
+
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": null } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1500), stream.next())
+            .await
+            .is_err(),
+        "clearing the theme sends no frame"
+    );
+    drop(stream);
+    service.stop().await;
+}
+
+#[tokio::test]
 async fn host_resources_read_this_machine_and_not_the_service_tree() {
     let dir = TempDir::new();
     let (service, _thread) = setup(&dir, fake_engines(), "claude").await;
@@ -635,7 +741,9 @@ async fn trace_diagnostics_summarise_the_local_timings_and_refuse_a_bad_window()
     let (service, _thread) = setup(&dir, fake_engines(), "claude").await;
     service.json("/api/diagnostics").await;
     service.json("/api/diagnostics").await;
-    let trace = service.json("/api/diagnostics/trace").await;
+    let trace = service
+        .json("/api/diagnostics/trace?since_minutes=525600")
+        .await;
     assert!(trace["span_count"].as_u64().unwrap() >= 2, "{trace}");
     let span = trace["spans"]
         .as_array()
@@ -665,6 +773,62 @@ async fn trace_diagnostics_summarise_the_local_timings_and_refuse_a_bad_window()
         .unwrap();
     assert_eq!(widest.status(), 200);
     service.stop().await;
+}
+
+#[tokio::test]
+async fn recent_trace_reads_newest_first_caps_at_100_and_an_absent_file_is_empty() {
+    let dir = TempDir::new();
+    let service = traced_service(&dir, 105);
+    let recent = service.json("/api/diagnostics/trace?limit=2").await;
+    let requests = recent["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["name"], "GET /api/recent/104");
+    assert_eq!(requests[1]["name"], "GET /api/recent/103");
+    assert_eq!(requests[0]["outcome"], "succeeded");
+    assert_eq!(requests[1]["outcome"], "failed");
+    assert!(requests[0]["ended_at"].as_str().unwrap().contains('T'));
+    service.stop().await;
+
+    // Each service makes its first read against the pre-written file alone; a read makes its
+    // own span only after the answer.
+    for limit in ["0", "garbage", "1000"] {
+        let dir = TempDir::new();
+        let service = traced_service(&dir, 105);
+        let recent = service
+            .json(&format!("/api/diagnostics/trace?limit={limit}"))
+            .await;
+        let requests = recent["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 100, "limit={limit}");
+        assert_eq!(requests[0]["name"], "GET /api/recent/104", "limit={limit}");
+        assert_eq!(requests[99]["name"], "GET /api/recent/5", "limit={limit}");
+        service.stop().await;
+    }
+
+    // A missing active file and backups read as no requests; the service still holds the
+    // removed file on Windows, so that half runs where the file can be removed.
+    let absent = TempDir::new();
+    let absent_data = absent.path().join("data");
+    let service = Service::start(&absent_data, fake_engines());
+    let trace_path = orbyn_core::operations::local_trace::trace_path(&absent_data);
+    if std::fs::remove_file(&trace_path).is_ok() {
+        let recent = service.json("/api/diagnostics/trace").await;
+        assert_eq!(recent["requests"], json!([]));
+    }
+    service.stop().await;
+}
+
+/// A service on a data folder whose trace file already holds `lines` finished requests, oldest first.
+fn traced_service(dir: &TempDir, lines: usize) -> Service {
+    let data = dir.path().join("data");
+    {
+        let trace = orbyn_core::operations::local_trace::LocalTrace::open(&data).unwrap();
+        for index in 0..lines {
+            trace
+                .span(&format!("GET /api/recent/{index}"))
+                .finish(index % 2 == 0);
+        }
+    }
+    Service::start(&data, fake_engines())
 }
 
 #[tokio::test]

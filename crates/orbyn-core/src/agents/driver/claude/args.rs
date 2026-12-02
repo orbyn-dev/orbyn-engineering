@@ -21,7 +21,7 @@ pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
         // the CLI ran for a finished background agent.
         "--replay-user-messages",
         "--permission-mode",
-        if spec.plan { "plan" } else { "default" },
+        "default",
         "--mcp-config",
     ]
     .iter()
@@ -45,6 +45,12 @@ pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
             args.push("--add-dir".into());
             args.push(extra.clone().into());
         }
+    }
+    // The run's own copy of the device-local skills, laid out as a `.claude/skills`
+    // root, so the CLI's native discovery sees them too. It is private to this run.
+    if let Some(local_skills) = &spec.local_skills {
+        args.push("--add-dir".into());
+        args.push(local_skills.clone().into());
     }
     args.push("--permission-prompt-tool".into());
     args.push(CLAUDE_APPROVE_TOOL.into());
@@ -118,10 +124,7 @@ pub fn console_args(console: &ConsoleSpec<'_>) -> Vec<OsString> {
     if let Some(model) = console.model {
         args.extend(["--model".into(), model.into()]);
     }
-    args.extend([
-        "--permission-mode".into(),
-        if console.plan { "plan" } else { "default" }.into(),
-    ]);
+    args.extend(["--permission-mode".into(), "default".into()]);
     // The same protection as a run: a checkout's allow rules and hooks must not decide a tool call that Orbyn's
     // write scope covers, and the library's settings and agents apply as they do to a run. The person at the
     // terminal still answers every write, so a project's `allow` never skips that question.

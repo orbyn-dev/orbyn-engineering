@@ -73,11 +73,19 @@ async fn valid_branch(cwd: &Path, name: &str) -> Result<()> {
 
 impl Core {
     fn scm_thread(&self, id: &str) -> Result<Thread> {
-        let thread = self.store.thread(id)?;
+        let thread = self.scoped_thread(id)?;
         if !self.store.project(&thread.project_id)?.trusted {
             return Err(CoreError::FolderUntrusted);
         }
         Ok(thread)
+    }
+
+    /// As `scm_thread`, with `cwd` at the worktree of `repo_id`. The thread's own project is its primary repository,
+    /// the one no `repo_id` names, so a pull request keyed by either is read in the worktree it always was.
+    async fn scm_thread_in(&self, id: &str, repo_id: &str) -> Result<Thread> {
+        let primary = self.store.thread(id)?.project_id;
+        let scope = (primary != repo_id).then(|| repo_id.to_owned());
+        crate::in_repo(scope, async { self.scm_thread(id) }).await
     }
 
     /// Git writes would race an engine in the same folder.
@@ -124,7 +132,7 @@ impl Core {
             ));
         }
         let cwd = Path::new(&thread.cwd);
-        prepared.check(cwd).await?;
+        prepared.check(cwd, Some(&self.config.data_dir)).await?;
         let action = &prepared.action;
         let mut phases = Vec::new();
         if let Some(message) = &action.commit_message {
@@ -135,7 +143,7 @@ impl Core {
             let outcome = async {
                 self.scm_idle(id)?;
                 git_user(cwd, &["add", "-A"], FORGE_TIMEOUT).await?;
-                prepared.check(cwd).await?;
+                prepared.check(cwd, Some(&self.config.data_dir)).await?;
                 self.scm_idle(id)?;
                 git_user(cwd, &["commit", "-q", "-m", message], FORGE_TIMEOUT).await?;
                 Ok(None)
@@ -184,6 +192,7 @@ impl Core {
         draft: &PullRequestDraft,
     ) -> Result<String> {
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         let url = create_pull(
             forge,
             cwd,
@@ -212,7 +221,7 @@ impl Core {
                     checks_state: None,
                     checks: None,
                 });
-                self.store.link_pull(id, &pull)?;
+                self.store.link_pull(id, &self.pull_repo(id)?, &pull)?;
             }
             None => tracing::warn!("the forge returned no pull request number"),
         }

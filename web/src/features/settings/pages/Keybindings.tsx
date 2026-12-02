@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { readKeybindings, saveKeybinding } from "../api";
+import { readKeybindings, resetKeybinding, saveKeybinding } from "../api";
 import { inDesktopApp } from "../api";
+import type { KeybindingViewRule } from "../../../generated/KeybindingViewRule";
 import { commandLabel, whenClause, whenPhrase } from "./commandLabels";
 import { formatShortcut, runHandlers, shortcutForEvent } from "../../../product/shell/shortcuts";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -9,6 +10,7 @@ import { IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import "./keybindings.css";
 
 const CAP_GLYPHS: Record<string, string> = { Enter: "↵", Backspace: "⌫" };
 
@@ -22,13 +24,99 @@ function keyCaps(rule: string): string[] {
 
 const load = (signal?: AbortSignal) => readKeybindings(signal);
 
+/**
+ * One template for the header and every row, so a body row cannot drift from the header.
+ * Action and When each keep a minimum width: a bare `minmax(0, 1fr)` let the Action track
+ * collapse to nothing on a narrow window and its label drew over the When column. When
+ * wraps inside its own track, and past the room these minimums need, `.kb-scroll` scrolls.
+ */
+const COLUMNS = "minmax(150px, 1fr) minmax(120px, 230px) 150px 72px";
+
+/** The service reports a clash under the normalised key (trimmed, lower case); a rule in the file may spell it otherwise. */
+const normalisedKey = (key: string) => key.split("+").map((part) => part.trim().toLowerCase()).join("+");
+const sameKey = (a: string, b: string) => normalisedKey(a) === normalisedKey(b);
+
+/**
+ * A rule the person changed. The service marks a rule written to the file as custom even when it equals the built-in key (what Undo
+ * and Reset on a Not set row save back), so a rule on its own default key is not shown as custom.
+ */
+const isCustom = (rule: KeybindingViewRule) =>
+  rule.custom === true && !(rule.default_keys ?? []).some((key) => sameKey(key, rule.key));
+
+/** The same row: one command in one context. */
+const sameRow = (a: { command: string; when: string | null }, b: { command: string; when: string | null }) =>
+  a.command === b.command && (a.when ?? "") === (b.when ?? "");
+
+/** The listed rules, with each row the page unbound put back where it was while the service does not list it. */
+function rowsOf(rules: KeybindingViewRule[], unbound: { rule: KeybindingViewRule; at: number }[]): KeybindingViewRule[] {
+  const rows = [...rules];
+  for (const one of [...unbound].sort((a, b) => a.at - b.at)) {
+    if (!rules.some((rule) => sameRow(rule, one.rule))) rows.splice(Math.min(one.at, rows.length), 0, one.rule);
+  }
+  return rows;
+}
+
 export function KeybindingsSection() {
   const view = useAsync("keybindings", load, { keep: true });
   const [filter, setFilter] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; command: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; rule: KeybindingViewRule } | null>(null);
   const pushToast = useUi((state) => state.pushToast);
+  // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
+  const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
+  const menuIsUnbound = menu ? unbound.some((one) => sameRow(one.rule, menu.rule)) : false;
+  const menuReset = menuIsUnbound ? menu?.rule.key : menu && isCustom(menu.rule) ? menu.rule.default_keys?.[0] || undefined : undefined;
+
+  const resetToDefault = (rule: KeybindingViewRule) => {
+    const previous = rule.key;
+    resetKeybinding({ command: rule.command, when: rule.when }).then(
+      (next) => {
+        view.setData(next);
+        runHandlers("keybindings.reload");
+        pushToast("Reset to default", undefined, {
+          label: "Undo",
+          run: () => {
+            saveKeybinding({ key: previous, command: rule.command, when: rule.when, remove: false }).then(
+              (back) => {
+                view.setData(back);
+                runHandlers("keybindings.reload");
+              },
+              (failure: unknown) => setError(toFailure(failure).message),
+            );
+          },
+        });
+      },
+      (failure: unknown) => setError(toFailure(failure).message),
+    );
+  };
+
+  /** Unbinds a built-in key. The service stops listing a removed default, so the Undo on the toast is the way back; no confirm. */
+  const removeShortcut = (rule: KeybindingViewRule) => {
+    const label = commandLabel(rule.command);
+    const at = view.data?.rules.findIndex((one) => sameRow(one, rule)) ?? -1;
+    saveKeybinding({ key: rule.key, command: rule.command, when: rule.when, remove: true }).then(
+      (next) => {
+        view.setData(next);
+        runHandlers("keybindings.reload");
+        setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
+        pushToast(`Removed the shortcut for ${label}`, undefined, { label: "Undo", run: () => putBack(rule) });
+      },
+      (failure: unknown) => setError(toFailure(failure).message),
+    );
+  };
+
+  /** Saves a built-in key back; the service's own reset keeps a removed default removed, so this is the way back. */
+  const putBack = (rule: KeybindingViewRule) => {
+    saveKeybinding({ key: rule.key, command: rule.command, when: rule.when, remove: false }).then(
+      (back) => {
+        view.setData(back);
+        runHandlers("keybindings.reload");
+        setUnbound((now) => now.filter((one) => !sameRow(one.rule, rule)));
+      },
+      (failure: unknown) => setError(toFailure(failure).message),
+    );
+  };
 
   const capture = (event: React.KeyboardEvent, command: string, when: string | null) => {
     const key = shortcutForEvent(event);
@@ -50,9 +138,6 @@ export function KeybindingsSection() {
 
   return (
     <>
-      <h1 className="sr-only" tabIndex={-1} data-page-title>
-        Keybindings
-      </h1>
       <label className="set-find">
         <Search size={13} aria-hidden />
         <input aria-label="Filter keybindings" placeholder="Find a shortcut" value={filter} onChange={(event) => setFilter(event.target.value)} />
@@ -90,39 +175,46 @@ export function KeybindingsSection() {
               {conflict.commands.map(commandLabel).join(" and ")} both use {keyCaps(conflict.key).join("")}{whenClause(conflict.when) ? ` ${whenClause(conflict.when)}` : ""}.
             </p>
           ))}
-          <div className="set-tbl" role="table" aria-label="Keybindings">
-            <div className="set-tr h" role="row" style={{ gridTemplateColumns: "minmax(0, 1fr) 230px 150px 72px" }}>
-              <span role="columnheader">Action</span><span role="columnheader">When</span><span role="columnheader">Shortcut</span><span role="columnheader" />
+          <div className="kb-scroll">
+            <div className="set-tbl kb-table" role="table" aria-label="Keybindings">
+              <div className="set-tr h" role="row" style={{ gridTemplateColumns: COLUMNS }}>
+                <span role="columnheader">Action</span><span role="columnheader">When</span><span role="columnheader">Shortcut</span><span role="columnheader" />
+              </div>
+              {rowsOf(view.data.rules, unbound)
+                .filter((rule) => !rule.remove && `${commandLabel(rule.command)} ${rule.command} ${whenPhrase(rule.when)} ${rule.key}`.toLowerCase().includes(filter.toLowerCase()))
+                .map((rule) => {
+                  const off = unbound.some((one) => sameRow(one.rule, rule)) && !view.data.rules.some((one) => sameRow(one, rule));
+                  const id = `${rule.command}:${rule.key}:${rule.when ?? ""}`;
+                  const clash = off ? undefined : view.data.conflicts.find((conflict) => sameKey(conflict.key, rule.key) && ((conflict.when ?? "") === (rule.when ?? "") || !rule.when?.trim()) && conflict.commands.includes(rule.command));
+                  return (
+                    <div key={id} role="row" className="set-tr" style={{ gridTemplateColumns: COLUMNS }}>
+                      <span role="cell" title={rule.command}>{commandLabel(rule.command)}</span>
+                      <span role="cell" className="t3" title={rule.when ?? undefined}>{whenPhrase(rule.when)}</span>
+                      <span role="cell">
+                        {editing === id ? <button type="button" className="btn btn-small" onKeyDown={(event) => capture(event, rule.command, rule.when)} ref={(element) => element?.focus()}>Press keys…</button>
+                          : off ? <span className="kb-shortcut"><span className="t3">Not set</span><small className="t3">Default: {formatShortcut(rule.key)}</small></span>
+                          : <span className="kb-shortcut">
+                              <span className="keycaps" aria-label={formatShortcut(rule.key)}>{keyCaps(rule.key).map((cap, at) => <span key={at} className={clash ? "kc warn" : "kc"} aria-hidden>{cap}</span>)}</span>
+                              {isCustom(rule) ? <span className="set-pill">Custom</span> : null}
+                            </span>}
+                      </span>
+                      <span role="cell">
+                        <IconButton label={`Change shortcut for ${commandLabel(rule.command)}`} onClick={() => setEditing(id)}><Pencil size={13} aria-hidden /></IconButton>
+                        <IconButton
+                          label={`More for ${commandLabel(rule.command)}`}
+                          aria-haspopup="menu"
+                          onClick={(event) => {
+                            const box = event.currentTarget.getBoundingClientRect();
+                            setMenu({ x: box.left, y: box.bottom + 4, rule });
+                          }}
+                        >
+                          <MoreHorizontal size={13} aria-hidden />
+                        </IconButton>
+                      </span>
+                    </div>
+                  );
+                })}
             </div>
-            {view.data.rules
-              .filter((rule) => !rule.remove && `${commandLabel(rule.command)} ${rule.command} ${whenPhrase(rule.when)} ${rule.key}`.toLowerCase().includes(filter.toLowerCase()))
-              .map((rule) => {
-                const id = `${rule.command}:${rule.key}:${rule.when ?? ""}`;
-                const clash = view.data.conflicts.find((conflict) => conflict.key === rule.key && (conflict.when ?? "") === (rule.when ?? "") && conflict.commands.includes(rule.command));
-                return (
-                  <div key={id} role="row" className="set-tr" style={{ gridTemplateColumns: "minmax(0, 1fr) 230px 150px 72px" }}>
-                    <span role="cell" title={rule.command}>{commandLabel(rule.command)}</span>
-                    <span role="cell" className="t3" title={rule.when ?? undefined}>{whenPhrase(rule.when)}</span>
-                    <span role="cell">
-                      {editing === id ? <button type="button" className="btn btn-small" onKeyDown={(event) => capture(event, rule.command, rule.when)} ref={(element) => element?.focus()}>Press keys…</button>
-                        : <span className="keycaps" aria-label={formatShortcut(rule.key)}>{keyCaps(rule.key).map((cap, at) => <span key={at} className={clash ? "kc warn" : "kc"} aria-hidden>{cap}</span>)}</span>}
-                    </span>
-                    <span role="cell">
-                      <IconButton label={`Change shortcut for ${commandLabel(rule.command)}`} onClick={() => setEditing(id)}><Pencil size={13} aria-hidden /></IconButton>
-                      <IconButton
-                        label={`More for ${commandLabel(rule.command)}`}
-                        aria-haspopup="menu"
-                        onClick={(event) => {
-                          const box = event.currentTarget.getBoundingClientRect();
-                          setMenu({ x: box.left, y: box.bottom + 4, command: rule.command });
-                        }}
-                      >
-                        <MoreHorizontal size={13} aria-hidden />
-                      </IconButton>
-                    </span>
-                  </div>
-                );
-              })}
           </div>
           {menu ? (
             <Menu
@@ -132,7 +224,20 @@ export function KeybindingsSection() {
               onClose={() => setMenu(null)}
               items={[{
                 label: "Copy id",
-                onSelect: () => void navigator.clipboard?.writeText(menu.command).then(() => pushToast(`Copied ${menu.command}`)),
+                onSelect: () => void navigator.clipboard?.writeText(menu.rule.command).then(() => pushToast(`Copied ${menu.rule.command}`)),
+              }, ...(isCustom(menu.rule) || menuIsUnbound ? [] : [{
+                label: "Remove shortcut",
+                onSelect: () => removeShortcut(menu.rule),
+              }]), {
+                label: "Reset to default",
+                disabled: menuReset === undefined,
+                title: menuReset === undefined ? "Already the default" : undefined,
+                shortcut: menuReset === undefined ? undefined : formatShortcut(menuReset),
+                onSelect: () => {
+                  if (menuReset === undefined) return;
+                  if (menuIsUnbound) putBack(menu.rule);
+                  else resetToDefault(menu.rule);
+                },
               }]}
             />
           ) : null}

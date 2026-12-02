@@ -19,11 +19,12 @@ use axum::response::Response;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::{SinkExt, Stream, StreamExt, stream};
 use orbyn_contracts::{
-    CommandOutputEvent, OpenConsole, OpenTerminal, RenameTerminal, RunScript, TerminalScrollback,
+    CommandOutputEvent, OpenConsole, OpenTerminal, RenameTerminal, RunScript,
+    TerminalAttentionOpen, TerminalScrollback,
 };
 use orbyn_core::CoreError;
 use orbyn_core::host::terminal::{
-    MAIN_TERMINAL, PtyOutputState, PtySession, PtySpec, TerminalLabel, default_shell,
+    MAIN_TERMINAL, PtyChunk, PtyOutputState, PtySession, PtySpec, TerminalLabel, default_shell,
 };
 use orbyn_core::util::new_id;
 use serde::Deserialize;
@@ -40,6 +41,11 @@ pub fn routes() -> Router<AppState> {
         .route("/ws/terminal/{thread_id}", get(terminal))
         .route("/ws/terminal/{thread_id}/{terminal}", get(attach))
         .route("/api/threads/{id}/terminals", get(list).post(open))
+        .route("/api/threads/{id}/terminal-attention", get(attention))
+        .route(
+            "/api/threads/{id}/terminals/{terminal}/answer",
+            post(answer),
+        )
         .route("/api/threads/{id}/console", post(console))
         .route(
             "/api/threads/{id}/terminals/{terminal}",
@@ -148,6 +154,32 @@ pub async fn list(
 ) -> ApiResult<impl IntoResponse> {
     state.core.store.thread(&id)?;
     Ok(Json(state.core.terminals.list(&id)))
+}
+
+/// `GET /api/threads/:id/terminal-attention`: the engine consoles waiting for the
+/// person now, from the in-memory registry. Local: the same redacted values the
+/// thread's log already carries.
+pub async fn attention(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let items = state.core.terminal_attention(&id)?;
+    Ok(Json(TerminalAttentionOpen { items }))
+}
+
+/// `POST /api/threads/:id/terminals/:terminal/answer`: the person's answer to one waiting item,
+/// typed into that terminal for them. Person class; a secret is never answered here, and the text
+/// is written, never kept.
+pub async fn answer(
+    State(state): State<AppState>,
+    Path((id, terminal)): Path<(String, String)>,
+    ApiJson(body): ApiJson<orbyn_contracts::TerminalAttentionAnswer>,
+) -> ApiResult<impl IntoResponse> {
+    trusted_thread(&state, &id)?;
+    state
+        .core
+        .answer_terminal_attention(&id, &terminal, &body, LOCAL_USER)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn open(
@@ -288,7 +320,7 @@ pub async fn output_events(
 /// and whether the output has ended.
 struct OutputFrames {
     session: Arc<PtySession>,
-    output: tokio::sync::broadcast::Receiver<Vec<u8>>,
+    output: tokio::sync::broadcast::Receiver<PtyChunk>,
     output_state: tokio::sync::watch::Receiver<PtyOutputState>,
     pending: VecDeque<CommandOutputEvent>,
     text: TextCarry,
@@ -509,7 +541,7 @@ async fn reap_if_idle(state: AppState, thread_id: String, session: Arc<PtySessio
 }
 
 async fn next_output(
-    output: &mut tokio::sync::broadcast::Receiver<Vec<u8>>,
+    output: &mut tokio::sync::broadcast::Receiver<PtyChunk>,
     state: &mut tokio::sync::watch::Receiver<PtyOutputState>,
 ) -> std::result::Result<Option<Vec<u8>>, RecvError> {
     loop {
@@ -520,7 +552,8 @@ async fn next_output(
             PtyOutputState::Reading => {}
         }
         tokio::select! {
-            chunk = output.recv() => return chunk.map(Some),
+            // A viewer draws the bytes; the chunk's resize attribution is the detector's.
+            chunk = output.recv() => return chunk.map(|chunk| Some(chunk.into_bytes())),
             changed = state.changed() => {
                 if changed.is_err() { return queued_output(output); }
             }
@@ -529,10 +562,10 @@ async fn next_output(
 }
 
 fn queued_output(
-    output: &mut tokio::sync::broadcast::Receiver<Vec<u8>>,
+    output: &mut tokio::sync::broadcast::Receiver<PtyChunk>,
 ) -> std::result::Result<Option<Vec<u8>>, RecvError> {
     match output.try_recv() {
-        Ok(bytes) => Ok(Some(bytes)),
+        Ok(chunk) => Ok(Some(chunk.into_bytes())),
         Err(TryRecvError::Lagged(count)) => Err(RecvError::Lagged(count)),
         Err(TryRecvError::Empty | TryRecvError::Closed) => Ok(None),
     }
@@ -545,7 +578,7 @@ fn input_allowed(observe: bool, child_alive: bool, output_state: PtyOutputState)
 #[cfg(test)]
 mod tests {
     use super::next_output;
-    use orbyn_core::host::terminal::PtyOutputState;
+    use orbyn_core::host::terminal::{PtyChunk, PtyOutputState};
 
     #[test]
     fn draining_output_does_not_extend_input_or_resize_authority() {
@@ -571,7 +604,9 @@ mod tests {
                 futures_util::poll!(&mut next).is_pending(),
                 "child exit is not PTY output EOF"
             );
-            output.send(b"final output".to_vec()).unwrap();
+            output
+                .send(PtyChunk::new(b"final output".to_vec(), false))
+                .unwrap();
             completion.send_replace(PtyOutputState::Ended);
             assert_eq!(next.await.unwrap(), Some(b"final output".to_vec()));
         }
@@ -583,7 +618,7 @@ mod tests {
         let (output, mut receiver) = tokio::sync::broadcast::channel(2);
         let (_completion, mut state) = tokio::sync::watch::channel(PtyOutputState::Ended);
         for byte in 0..4 {
-            output.send(vec![byte]).unwrap();
+            output.send(PtyChunk::new(vec![byte], false)).unwrap();
         }
         assert!(matches!(
             next_output(&mut receiver, &mut state).await,
@@ -609,6 +644,8 @@ mod tests {
         assert!(futures_util::poll!(&mut next).is_pending());
         completion.send_replace(PtyOutputState::Closed);
         assert_eq!(next.await.unwrap(), None);
-        output.send(b"final output".to_vec()).unwrap();
+        output
+            .send(PtyChunk::new(b"final output".to_vec(), false))
+            .unwrap();
     }
 }

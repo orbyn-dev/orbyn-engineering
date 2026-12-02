@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::background::{
+    BackgroundBudget, BackgroundRunState, BackgroundStopReason, BackgroundTemplate,
+};
+use crate::crew::NeedsYouKind;
+
 wire_enum! {
 /// How much Autopilot does: `off`, `on` or `full` (the default).
 pub enum AutopilotMode {
@@ -99,7 +104,7 @@ pub struct AutopilotRateRow {
 }
 
 wire! {
-/// The trust record the risk score reads: revert rates by area and by engine over the window, on this device.
+/// The trust record the risk score reads: revert rates by area, by engine and by reviewer over the window, on this device.
 pub struct AutopilotTrust {
     pub window_days: u32,
     pub min_sample: u32,
@@ -107,6 +112,12 @@ pub struct AutopilotTrust {
     pub total: AutopilotRate,
     pub areas: Vec<AutopilotRateRow>,
     pub engines: Vec<AutopilotRateRow>,
+    /// The reviewer numbers (slice 4g): for each engine whose review lanes read a merge, the merges it read and how many of them
+    /// were reverted. A reviewer's own precision (the findings it filed, and how many a finding check confirmed) needs a per-finding
+    /// read this one does not make, and a person's solo work is not recorded, so neither is here.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<AutopilotRateRow>>")]
+    pub reviewers: Vec<AutopilotRateRow>,
     /// The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Earning a higher mode is not built.
     pub autonomy_by_area: bool,
     pub truncated: bool,
@@ -183,6 +194,18 @@ pub struct AutopilotReviewItem {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaMode>>")]
     pub area_modes: Vec<AutopilotAreaMode>,
+    /// The engine routed to build the task, when the task has a route decision.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub engine: Option<String>,
+    /// The routed model, set with `engine`; redacted, at most 80 characters.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+    /// The check run that made the crew certain this merge broke main; absent when the break was not certain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub certain_run: Option<AutopilotCertainRun>,
 }
 }
 
@@ -193,8 +216,62 @@ pub struct AutopilotReviewQueue {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub next_offset: Option<u32>,
+    /// The background runs that stopped without a merge and wait for the person, oldest first, one page. A merge's risk ranks
+    /// the `items`; a background run has no risk, commit or diff, so it is listed beside them and carries its own state.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<AutopilotBackgroundReviewItem>>")]
+    pub background_runs: Vec<AutopilotBackgroundReviewItem>,
+    /// How many background runs wait in all. `background_runs` is the same `limit` and `offset` window of them as `items` is of
+    /// the merges, and `next_offset` is set while either list has more.
+    #[serde(default)]
+    #[ts(optional, as = "Option<u32>")]
+    pub background_total: u32,
+    /// The waits the one needs-you field (KC3) names that this queue does not answer: the Inbox's items this queue does not
+    /// answer, by kind, most first then by kind. The page says "N more wait for you in the Inbox" from these, and it is the
+    /// same field the Inbox and the Taskboard read (not necessarily the same count: the board cards only work tasks). A review
+    /// wait this queue owns is not here, and neither is a dismissed one.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<AutopilotWaitingElsewhere>>")]
+    pub waiting_elsewhere: Vec<AutopilotWaitingElsewhere>,
     #[ts(type = "number")]
     pub now_unix: i64,
+}
+}
+
+wire! {
+/// One kind of wait the Review queue does not answer, and how many: the Inbox's items this queue does not answer, from the
+/// one needs-you field.
+pub struct AutopilotWaitingElsewhere {
+    pub kind: NeedsYouKind,
+    pub count: u32,
+}
+}
+
+wire! {
+/// One background run in the Review queue: it stopped without a merge and waits for the person. It has no commit, diff or
+/// risk; the run's state, why it stopped and what it spent are what a person reads. It is not here while running, and not
+/// when the person's own switch stopped it.
+pub struct AutopilotBackgroundReviewItem {
+    pub run_id: String,
+    pub crew_id: String,
+    pub project_id: String,
+    pub crew_name: String,
+    pub template: BackgroundTemplate,
+    pub state: BackgroundRunState,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub stop_reason: Option<BackgroundStopReason>,
+    /// Why the run waits, in the core's plain words. Absent when the reason is the stored stop reason itself.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub review_reason: Option<String>,
+    pub turns_spent: u32,
+    pub minutes_spent: u32,
+    pub budget: BackgroundBudget,
+    pub started_at: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub ended_at: Option<String>,
 }
 }
 
@@ -444,6 +521,29 @@ pub struct AutopilotBisectCheck {
 }
 
 wire! {
+/// The repository check that failed at the commit that broke main: its command line, its exit code when it ended with one,
+/// and the last lines of its output, redacted, at most 600 characters.
+pub struct AutopilotFailingCheck {
+    pub command: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub exit_code: Option<i32>,
+    pub output: String,
+}
+}
+
+wire! {
+/// The check run that made the crew certain which merge broke main, and why it was certain.
+pub struct AutopilotCertainRun {
+    /// The run of the repository's checks that made the cause certain: the first run of a watch is 1.
+    #[ts(type = "number")]
+    pub run: u64,
+    /// Why the crew was certain, in one plain sentence.
+    pub reason: String,
+}
+}
+
+wire! {
 pub struct AutopilotWatch {
     pub rows: Vec<AutopilotWatchRow>,
     pub total: u32,
@@ -508,6 +608,20 @@ pub struct AutopilotLogRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub mode: Option<String>,
+    /// The task's title as it stood when the row was written (the lead thread's title), so the person reads
+    /// which work the row was for rather than an id alone. Absent when the title could not be read then.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub title: Option<String>,
+    /// The engine of the run that asked, when a run asked: the answer is the same one the gate decided on.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub asker_engine: Option<String>,
+    /// The model the asking run's thread was on, when the store knows one. Absent for a run with no model
+    /// recorded and for rows no run asked for.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub asker_model: Option<String>,
     #[serde(default)]
     #[ts(optional = nullable)]
     pub action_kind: Option<String>,
@@ -524,6 +638,10 @@ pub struct AutopilotLogRow {
     pub second: Option<AutopilotSecondKey>,
     /// The second key was missing, so the person is told to sign in to a second engine.
     pub needs_second_engine: bool,
+    /// Set on a `main_broken` row when the watch observed the failing run; absent otherwise.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub failing_check: Option<AutopilotFailingCheck>,
     /// The row as stored, cleaned.
     pub body: Value,
 }
@@ -652,8 +770,27 @@ pub struct AutopilotDigest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaChanged>>")]
     pub areas_changed: Vec<AutopilotAreaChanged>,
+    /// Things that needed the person and were announced since the digest was last claimed (or, before the first claim, in
+    /// the window): the "3 things waited" of the device notification (KC10).
+    #[serde(default)]
+    pub waited: u32,
+    /// Of those, the ones that still wait right now: the "2 are still open".
+    #[serde(default)]
+    pub still_open: u32,
     /// Nothing happened, so no notification is due.
     pub quiet: bool,
+}
+}
+
+wire! {
+/// A window's claim of today's digest for a device notification (KC10). `claimed` is true for the first window to ask on a
+/// local day once the stored send time has passed and there is something to say; the digest comes with it. Otherwise
+/// `claimed` is false and there is no digest.
+pub struct AutopilotDigestClaim {
+    pub claimed: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub digest: Option<AutopilotDigest>,
 }
 }
 

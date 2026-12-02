@@ -18,6 +18,7 @@ mod workflows;
 pub use args::{capability_args, console_args, run_args, session_cwd};
 pub use catalog::parse_capabilities;
 pub(crate) use mcp::McpListed;
+pub(crate) use protocol::prompt_uuid;
 pub(crate) use sdk::SdkMapper;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::pipes::{
     EngineProcess, one_shot_at, resolve_engine, spawn_engine_confined, spawn_engine_with,
+    track_worker_tree,
 };
 use super::worker_identity::{with_identity, worker_env};
 use super::{
@@ -56,6 +58,12 @@ const EXIT_GRACE: Duration = Duration::from_secs(3);
 /// How long a run held open for a workflow waits, once the last one ends, for the
 /// follow-up turn the CLI starts after a finished workflow. A stopped one starts none.
 const HOLD_GRACE: Duration = Duration::from_secs(5);
+/// How long a completed turn is held open for background work in all. A `local_agent` that
+/// never sends its notification must not keep the run open forever.
+const HOLD_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// How long the same hold waits with no line from the CLI at all: a finish signal that never
+/// comes must not use the whole limit.
+const HOLD_IDLE: Duration = Duration::from_secs(5 * 60);
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIALIZE_ID: &str = "orbyn-capabilities";
 const USAGE_ID: &str = "orbyn-usage";
@@ -257,6 +265,10 @@ impl EngineDriver for ClaudeDriver {
         Some(format!("{:?}|{:?}", probe.version, probe.auth))
     }
 
+    fn supports_one_shot(&self) -> bool {
+        true
+    }
+
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
         // Title generation and the like read nothing and write nothing, so they run as `write_text` does: no tools,
         // strict MCP, hooks off and the permission mode that denies whatever would ask. They used to start with the
@@ -451,8 +463,17 @@ impl ClaudeDriver {
         let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
             worker_env(task, "claude", spec.model.as_deref())
         });
-        let env = with_identity(&env, &identity);
-        spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())
+        let agent = crate::agents::agent_access::env(spec);
+        let mut env = with_identity(&env, &identity);
+        env.extend(
+            agent
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
+        let process =
+            spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
+        track_worker_tree(spec, &process);
+        Ok(process)
     }
 
     /// Reads the CLI's `initialize` response from a process that never gets a
@@ -548,3 +569,5 @@ fn parse_auth_account(stdout: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tools_tests;

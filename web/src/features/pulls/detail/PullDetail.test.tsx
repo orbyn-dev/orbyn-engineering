@@ -6,6 +6,9 @@ import { dataChanged } from "../../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
 import type { PullCheck, PullRequestDetail } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
+import { useUi } from "../../../product/state/ui";
+import { setRunLinkClient } from "../../crew";
+import { resetMergeOptions } from "../model/mergeOptions";
 import { PullDetail } from "./PullDetail";
 
 const pull = (over: Record<string, unknown> = {}): PullRequestDetail["pull"] =>
@@ -64,14 +67,15 @@ beforeEach(() => {
   vi.spyOn(pullsApi, "breakdown").mockResolvedValue({ files: 1n, added: 1n, modified: 0n, deleted: 0n, renamed: 0n, additions: 3n, deletions: 0n });
   vi.spyOn(pullsApi, "linkedThreads").mockResolvedValue([]);
   vi.spyOn(pullsApi, "files").mockResolvedValue([
-    { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false },
+    { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false },
   ]);
   vi.spyOn(pullsApi, "details").mockResolvedValue({ details: [{ project_id: "p", number: 142, comment_count: 3 }], paused: [] } as never);
-  vi.spyOn(pullsApi, "forges").mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, accounts: ["me"], viewer: "me", problem: null }]);
+  vi.spyOn(pullsApi, "forges").mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, enabled: true, accounts: ["me"], viewer: "me", problem: null }]);
   vi.spyOn(pullsApi, "stack").mockResolvedValue({ layers: [], position: 0 } as never);
   vi.spyOn(pullsApi, "reviewerCandidates").mockResolvedValue([]);
   vi.spyOn(pullsApi, "labelCandidates").mockResolvedValue([]);
   vi.spyOn(pullsApi, "update").mockResolvedValue(undefined);
+  vi.spyOn(pullsApi, "mergeMethodSetting").mockResolvedValue(null);
   vi.spyOn(pullsApi, "timeline").mockResolvedValue([1, 2, 3].map((id) => ({ id: String(id), kind: "commented", actor: "sam", created_at: null, text: `Comment ${id}` })) as never);
 });
 afterEach(() => {
@@ -103,6 +107,13 @@ describe("one pull request as a page", () => {
     expect(merge().hasAttribute("disabled")).toBe(!enabled);
     expect(document.querySelector(".pull-merge-hint")?.textContent ?? "").not.toContain("approvals · No conflicts");
     expect(document.querySelector(".pulls-banner")?.textContent ?? "").not.toContain("approvals. Checks passed");
+  });
+
+  it("names the person's own requested changes on the merge row, and keeps Merge disabled", async () => {
+    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, viewer_review_state: "changes_requested" }], paused: [] });
+    await show(detail({ review_state: "changes_requested" }));
+    expect(document.querySelector(".pull-merge-hint")).toHaveTextContent("You requested changes. Merge needs an approval.");
+    expect(merge()).toBeDisabled();
   });
 
   it("uses the current revision and forces a count read after approving", async () => {
@@ -342,15 +353,57 @@ describe("one pull request as a page", () => {
     await show(detail({ review_state: "approved" }));
     fireEvent.click(screen.getByRole("button", { name: /Squash and merge/ }));
     const menu = screen.getByRole("menu", { name: "Merge method" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Squash and merge",
-      "Create a merge commit",
-      "Rebase and merge",
-      "Merge when checks pass",
-      "Delete branch after merge",
-    ]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Squash and merge", "Create a merge commit", "Rebase and merge"]);
+    expect(within(menu).getAllByRole("menuitemcheckbox").map((item) => item.textContent)).toEqual(["Merge when checks pass", "Delete branch after merge"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Rebase and merge" }));
     expect(screen.getByRole("button", { name: /Rebase and merge/ })).toBeInTheDocument();
+  });
+
+  it("starts the merge menu and its dialog on the project's merge method", async () => {
+    vi.mocked(pullsApi.mergeMethodSetting).mockResolvedValue("rebase");
+    await show(detail({ review_state: "approved" }));
+    expect(pullsApi.mergeMethodSetting).toHaveBeenCalledWith("p", expect.anything());
+    expect(screen.getByRole("button", { name: /Rebase and merge/ })).toBeInTheDocument();
+    fireEvent.click(merge());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    // The page's menu chose the method, so the dialog only says which.
+    expect(screen.getByText("Rebase and merge #142 into main.")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Merge method" })).toBeNull();
+  });
+
+  it("waits for the project's merge method before the page dialog opens", async () => {
+    let release: (value: string | null) => void = () => undefined;
+    const setting = new Promise<string | null>((resolve) => { release = resolve; });
+    vi.mocked(pullsApi.mergeMethodSetting).mockReturnValue(setting);
+    await show(detail({ review_state: "approved" }));
+    // The setting is still loading, so Merge waits for it instead of opening on the fallback.
+    fireEvent.click(merge());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.queryByText("Merge pull request")).toBeNull();
+    await act(async () => { release("rebase"); await Promise.resolve(); });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.getByText("Rebase and merge #142 into main.")).toBeInTheDocument();
+  });
+
+  it("shares Merge when checks pass and Delete branch after merge between the menu and the dialog", async () => {
+    vi.spyOn(pullsApi, "creditsSetting").mockResolvedValue(false);
+    resetMergeOptions();
+    await show(detail({ review_state: "approved" }));
+    fireEvent.click(screen.getByRole("button", { name: /Squash and merge/ }));
+    // The two options are checkboxes with a plain check when on, and choosing one closes the menu.
+    fireEvent.click(within(screen.getByRole("menu", { name: "Merge method" })).getByRole("menuitemcheckbox", { name: "Merge when checks pass" }));
+    expect(screen.queryByRole("menu", { name: "Merge method" })).toBeNull();
+    fireEvent.click(merge());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.getByRole("checkbox", { name: "Merge when checks pass" })).toBeChecked();
+    // Ticking in the dialog shows ticked in the menu.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Delete the branch" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: /Squash and merge/ }));
+    const menu = screen.getByRole("menu", { name: "Merge method" });
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Merge when checks pass" })).toHaveAttribute("aria-checked", "true");
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Delete branch after merge" })).toHaveAttribute("aria-checked", "true");
+    expect(menu.querySelectorAll(".menu-check")).toHaveLength(2);
   });
 
   it("says it is offline, with Retry, and Merge waits for a connection", async () => {
@@ -390,6 +443,42 @@ describe("one pull request as a page", () => {
     expect(screen.getByText("This pull request changes auth/redirect.ts.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     expect(screen.queryByText(/No files match/)).toBeNull();
+  });
+
+  it("shows GitHub's own viewed state for the files and marks a file", async () => {
+    vi.mocked(pullsApi.files).mockResolvedValue([
+      { path: "auth/login.ts", previous_path: null, status: "modified", additions: 1, deletions: 0, patch: null, viewed: true, viewed_synced: true },
+      { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false },
+    ]);
+    const setViewed = vi.spyOn(pullsApi, "setViewed").mockResolvedValue(undefined);
+    await show(detail());
+    fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Viewed 1 of 2");
+    expect(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" }));
+    expect(setViewed).toHaveBeenCalledWith("p", 142, ["auth/redirect.ts"], true);
+  });
+
+  it("keeps a mark GitHub did not save, says so, and re-reads the files", async () => {
+    const unmarked = { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false };
+    const kept = { ...unmarked, viewed: true, viewed_synced: false };
+    vi.mocked(pullsApi.files).mockResolvedValueOnce([unmarked]).mockResolvedValue([kept]);
+    vi.spyOn(pullsApi, "setViewed").mockRejectedValue(
+      new ApiFailure("viewed_unsynced", "GitHub did not save the viewed mark for auth/redirect.ts. It is kept in Orbyn. HTTP 403: Resource not accessible by integration", 502),
+    );
+    useUi.setState({ toasts: [] });
+    await show(detail());
+    fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
+      "Couldn't mark that. GitHub did not save the viewed mark for auth/redirect.ts. It is kept in Orbyn. HTTP 403: Resource not accessible by integration",
+    ]);
+    expect(pullsApi.files).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" })).toBeChecked();
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Viewed 1 of 1");
   });
 
   it("says how many checks failed above the Checks tab, in place of the state banner", async () => {
@@ -468,7 +557,7 @@ describe("Request changes", () => {
     expect(screen.getByRole("region", { name: "You requested changes" })).toBeInTheDocument();
     expect(screen.getByText("Fix this")).toBeInTheDocument();
     expect(screen.getByText("Changes requested", { selector: ".pull-changes-label" })).toBeInTheDocument();
-    expect(screen.getByText("You requested changes.")).toBeInTheDocument();
+    expect(screen.getByText("You requested changes. Merge needs an approval.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "What needs to change?" })).toBeNull();
   });
 
@@ -587,5 +676,76 @@ describe("Request changes", () => {
     await flushAll();
     expect(screen.getByText(/It may have been sent/)).toBeInTheDocument();
     expect(vi.mocked(pullsApi.detail).mock.calls.length).toBeGreaterThan(reads);
+  });
+});
+
+describe("the Run tab", () => {
+  afterEach(() => {
+    setRunLinkClient(null);
+    useConnection.setState({ crewPreview: false });
+    vi.unstubAllGlobals();
+  });
+
+  it("is absent while Crew Preview is off, so no Crew route is asked", async () => {
+    await show(detail());
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+  });
+
+  it("is drawn from the service's own run link when Crew Preview is on", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    expect(fetch).toHaveBeenCalledWith("/api/crew/flow/run-link?project=p&number=142", expect.anything());
+    expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
+  });
+
+  it("is drawn when Crew Preview turns on while the page is open", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
+    vi.stubGlobal("fetch", fetch);
+    await show(detail());
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    act(() => useConnection.setState({ crewPreview: true }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(fetch).toHaveBeenCalledWith("/api/crew/flow/run-link?project=p&number=142", expect.anything());
+    expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
+  });
+
+  it("is absent when the service says no Crew task made the pull request", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+  });
+
+  it("is drawn only when the client says a Crew task made the pull request", async () => {
+    const forPull = vi.fn().mockResolvedValue({ task: "task-redirect" });
+    setRunLinkClient({ forPull });
+    await show(detail());
+    expect(forPull).toHaveBeenCalledWith("p", 142, expect.anything());
+    expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
+  });
+
+  it("marks the header between the title and the sub line when a crew run made the pull request", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    const mark = screen.getByText("Crew run");
+    expect(mark).toHaveAttribute("title", "Made by a crew.");
+    expect(document.querySelector(".page-bar")).toContainElement(mark);
+    expect(mark.previousElementSibling?.tagName).toBe("H1");
+    expect(mark.nextElementSibling).toHaveClass("pull-sub");
+  });
+
+  it("draws no header mark when no crew task made the pull request", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    expect(screen.queryByText("Crew run")).toBeNull();
   });
 });

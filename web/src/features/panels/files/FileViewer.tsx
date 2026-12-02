@@ -4,6 +4,7 @@ import { openThreadFileInBrowser, readThreadFile, saveThreadFile } from "../api"
 import type { FileContent } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
+import { useFileTabRefresh } from "../../../product/state/fileTabRefresh";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { chipId, fileExcerpt, languageForPath } from "../../../product/composer/composerContext";
 import { Button, IconButton } from "../../../ui/controls";
@@ -14,6 +15,7 @@ import { mediaKind, rawUrl } from "../../../product/media/media";
 import { FilePreview, previewKind } from "./FilePreview";
 import { ZipViewer, isZipPath } from "./ZipViewer";
 import { openInEditor } from "./openInEditor";
+import { TrustOffer } from "../../repos";
 import { useWorkspace } from "../../../product/state/workspace";
 import { FileComments } from "./FileComments";
 import { formatBytes } from "../../../lib/format";
@@ -30,6 +32,8 @@ function FileBody({
   file,
   line,
   cwd,
+  repoId,
+  repoName,
   onSaved,
 }: {
   threadId: string;
@@ -37,6 +41,10 @@ function FileBody({
   file: FileContent;
   line: number | null;
   cwd: string;
+  /** Another repository of the thread whose worktree holds `path`: the save and the line comments carry it. */
+  repoId?: string;
+  /** That repository's name, so a line comment says where the file is. */
+  repoName?: string;
   onSaved(): void;
 }) {
   const kind = previewKind(path);
@@ -48,7 +56,7 @@ function FileBody({
     setSaving(true);
     setError(null);
     try {
-      await saveThreadFile(threadId, { path, content: text, base_revision: file.revision });
+      await saveThreadFile(threadId, { path, content: text, base_revision: file.revision, ...(repoId === undefined ? {} : { repo_id: repoId }) });
       setMode(kind ? "preview" : "source");
       onSaved();
     } catch (failure) {
@@ -73,9 +81,9 @@ function FileBody({
           Edit
         </button>
       </div>
-      {mode === "preview" && kind ? <FilePreview kind={kind} text={file.content} /> : null}
-      {mode === "source" ? <FileComments key={`${threadId}:${cwd}:${path}:${file.revision}`} threadId={threadId} cwd={cwd}
-        path={path} revision={file.revision} text={file.content} revealedLine={line} /> : null}
+      {mode === "preview" && kind ? <FilePreview kind={kind} text={file.content} {...(repoId === undefined ? {} : { repoId })} /> : null}
+      {mode === "source" ? <FileComments key={`${threadId}:${cwd}:${path}:${file.revision}:${repoId ?? ""}`} threadId={threadId} cwd={cwd}
+        path={path} revision={file.revision} repoId={repoId} repoName={repoName} text={file.content} revealedLine={line} /> : null}
       {mode === "edit" ? (
         <div className="file-editor">
           <textarea aria-label={`Edit ${path}`} value={text} spellCheck={false} onChange={(event) => setText(event.target.value)} />
@@ -93,17 +101,26 @@ function FileBody({
   );
 }
 
-/** A file of the thread's checkout, by what it holds. Exported so the bar's own controls can be tested from one file. */
-export function Viewer({ threadId, tabId, path, line, locked: worktreeLocked = false, onBack }: { threadId: string; tabId: string; path: string; line: number | null; /** The thread's own worktree is locked: its files read and are never saved. */ locked?: boolean; onBack?(): void }) {
+/** A file of the thread's checkout, or of a repository it holds, by what it holds. Exported so the bar's own controls can be tested from one file. */
+export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryRepo, previewRepoId, locked: worktreeLocked = false, onBack }: { threadId: string; tabId: string; path: string; line: number | null; /** Another repository of a multi-repository thread: `path` is relative to it, and every read and write carries its `repo_id`. Absent is the thread's own checkout, as always. */ repoId?: string; /** The repository's name, so its chip and its line comments say where the file is. */ repoName?: string; /** The tab names the thread's primary repository of a multi-repository thread. */ primaryRepo?: boolean; /** Browser previews need the primary id because their absent-id path is relative to the task folder. */ previewRepoId?: string; /** The thread's own worktree is locked: its files read and are never saved. */ locked?: boolean; onBack?(): void }) {
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd ?? "");
+  // Every preview reads the raw route, which takes the repository: another repository's image, PDF, media, archive
+  // and document load from its own worktree. The outside editor (`open-in-editor`) and the browser preview
+  // (`previews/file`) take it too, so a foreign tab offers both; its line comment and its file chip name the repository.
+  // Primary file reads send no `repo_id`; browser previews instead need the explicit id because their default is the task folder.
+  const foreign = repoId !== undefined;
   const media = mediaKind(path);
   // An archive is read as a folder list rather than as bytes, so it never
   // reaches the hex view even though the service calls the file binary.
   const zip = isZipPath(path);
   // A Word document is read the same way: its own bytes, through the worker.
   const office = officeKind(path);
-  const read = useAsync(`file:${JSON.stringify([threadId, cwd, media ? "" : path])}`, async (signal) => {
-    const content = media ? null : await readThreadFile(threadId, path, signal);
+  // A person's file action in the explorer changed this path: read it again, so a deleted file says it is gone.
+  const fileOpVersion = useFileTabRefresh(path);
+  const read = useAsync(`file:${JSON.stringify(foreign ? [threadId, cwd, path, repoId] : [threadId, cwd, media ? "" : path])}:${fileOpVersion}`, async (signal) => {
+    // A media element asks for its own bytes: the thread's own checkout skips the read as it always has, while another
+    // repository's file reads it only to hear a refusal (an untrusted or missing repository) before an element fails to load.
+    const content = media && !foreign ? null : await readThreadFile(threadId, path, signal, repoId);
     if ((useWorkspace.getState().threads[threadId]?.cwd ?? "") !== cwd) throw new DOMException("Checkout changed", "AbortError");
     return { cwd, path, content };
   });
@@ -114,6 +131,9 @@ export function Viewer({ threadId, tabId, path, line, locked: worktreeLocked = f
   // Only a complete, non-binary file has text to copy: a media file is never
   // read here, and a truncated one is not all there is.
   const copyable = file.data && !file.data.binary && !file.data.truncated ? file.data.content : null;
+  // A repository's file chip names its repository, so it waits for the panel to have read that name: a path alone would read
+  // as the thread's own checkout's file of the same path. The primary repository's chip carries the name only.
+  const attachable = copyable !== null && ((repoId !== undefined || primaryRepo === true) ? repoName !== undefined : true);
   const copyContents = async () => {
     if (copyable === null) return;
     const clipboard = navigator.clipboard;
@@ -132,13 +152,20 @@ export function Viewer({ threadId, tabId, path, line, locked: worktreeLocked = f
       setCopying(false);
     }
   };
-  const open = () => openInEditor(threadId, path, line);
-  // A plain text file is drawn as the editor (Engineer Designs v106), which has no bar of its own: what it offers is in the header and the tab menu.
-  const editing = !media && !zip && !office && !previewKind(path) && !!file.data && !file.data.binary && !file.data.truncated;
-  const plain = !media && !zip && !office && !previewKind(path);
+  const open = () => openInEditor(threadId, path, line, repoId);
+  // Markdown and its siblings are drawn by what they hold, with Source and Edit beside Preview. Any other text file is the
+  // editor (Engineer Designs v106), which has no bar of its own: what it offers is in the header and the tab menu. Another
+  // repository's file is drawn the same way as the thread's own: this read, its save on screen, its rendered preview and its
+  // line comments all carry the tab's repo_id (issue #1060).
+  const preview = !media && !zip && !office && previewKind(path) !== null;
+  const plain = !media && !zip && !office && !preview;
+  const editing = plain && !!file.data && !file.data.binary && !file.data.truncated;
   const locked = plain && !!file.data && file.data.binary;
   // Everything but an error, an unfinished read or a file too big to read in full wears the editor's own frame.
   const bare = plain && file.status !== "error" && !file.data?.truncated;
+  // A rendered preview keeps the bar that reads it, saves it and copies it; the editor carries its own frame, and a
+  // refusal is drawn without one.
+  const bar = !bare && (!foreign || (file.status !== "error" && (!plain || !!file.data?.truncated)));
   const setLock = useEditorSessions((state) => state.lock);
   useEffect(() => {
     setLock(threadId, tabId, locked);
@@ -146,7 +173,7 @@ export function Viewer({ threadId, tabId, path, line, locked: worktreeLocked = f
   }, [threadId, tabId, locked, setLock]);
   const openInBrowser = async () => {
     try {
-      await openThreadFileInBrowser(threadId, path);
+      await openThreadFileInBrowser(threadId, path, repoId ?? previewRepoId);
       useUi.getState().showInBrowser("");
     } catch (failure) {
       pushToast(`Couldn't open it. ${toFailure(failure).message}`);
@@ -154,7 +181,7 @@ export function Viewer({ threadId, tabId, path, line, locked: worktreeLocked = f
   };
   return (
     <div className="files-viewer" data-thread-id={threadId} data-editor={bare || undefined}>
-      {bare ? null : (
+      {bar ? (
       <div className="panel-bar">
         {onBack ? (
           <Button small tone="quiet" onClick={onBack}>
@@ -166,9 +193,10 @@ export function Viewer({ threadId, tabId, path, line, locked: worktreeLocked = f
         <IconButton label="Copy contents" disabled={copyable === null || copying} onClick={() => void copyContents()}>
           <Copy size={14} aria-hidden />
         </IconButton>
+        {/* A repository's file keeps the chip its tab names, client-only, as its line comments do. */}
         <IconButton
           label="Add file to message"
-          disabled={copyable === null}
+          disabled={!attachable}
           onClick={() => {
             useComposerChips.getState().add(threadId, {
               id: chipId(),
@@ -177,13 +205,15 @@ export function Viewer({ threadId, tabId, path, line, locked: worktreeLocked = f
               line,
               excerpt: copyable === null ? null : fileExcerpt(copyable, line),
               language: languageForPath(path),
+              ...(repoId === undefined ? {} : { repoId }),
+              ...(repoName === undefined ? {} : { repoName }),
             });
             pushToast("File added to your message");
           }}
         >
           <Paperclip size={14} aria-hidden />
         </IconButton>
-        <a className="icon-btn" aria-label="Save file" title="Save file" href={rawUrl(threadId, path, true)} download onClick={() => pushToast("Download started")}>
+        <a className="icon-btn" aria-label="Save file" title="Save file" href={rawUrl(threadId, path, true, repoId)} download onClick={() => pushToast("Download started")}>
           <Download size={14} aria-hidden />
         </a>
         {/\.x?html?$/i.test(path) ? (
@@ -195,30 +225,32 @@ export function Viewer({ threadId, tabId, path, line, locked: worktreeLocked = f
           <ExternalLink size={14} aria-hidden />
         </IconButton>
       </div>
-      )}
-      {media ? (
-        <FileMedia kind={media} threadId={threadId} path={path} />
-      ) : file.status === "loading" ? (
-        plain ? <EditorLoading path={path} /> : <Loading label="Loading file" rows={6} />
+      ) : null}
+      {foreign && file.status === "error" && file.error.status === 409 && file.error.code === "repo_untrusted" ? (
+        <div className="ed-banner" data-tone="error" role="alert"><div><TrustOffer threadId={threadId} repoId={repoId} message={file.error.message} onDone={file.reload} /></div></div>
       ) : file.status === "error" && file.error.status === 404 ? (
         // A moved thread reads its files from the new checkout, which may not have this one.
-        <Empty title="This file isn't in this checkout." />
+        <Empty title={foreign ? "This file isn't in this repository." : "This file isn't in this checkout."} />
       ) : file.status === "error" ? (
         <ErrorState compact title="Couldn't read this file" failure={file.error} onRetry={file.reload} />
+      ) : media ? (
+        foreign && file.status === "loading" ? <Loading label="Loading file" rows={6} /> : <FileMedia kind={media} threadId={threadId} path={path} repoId={repoId} />
+      ) : file.status === "loading" ? (
+        plain ? <EditorLoading path={path} /> : <Loading label="Loading file" rows={6} />
       ) : !file.data ? null : zip ? (
-        <ZipViewer threadId={threadId} path={path} size={file.data.size} />
+        <ZipViewer threadId={threadId} path={path} size={file.data.size} repoId={repoId} />
       ) : office ? (
-        <DocumentViewer threadId={threadId} path={path} kind={office} size={file.data.size} />
+        <DocumentViewer threadId={threadId} path={path} kind={office} size={file.data.size} repoId={repoId} />
       ) : file.data.binary && plain ? (
-        <BinaryFile threadId={threadId} path={path} size={Number(file.data.size)} />
+        <BinaryFile threadId={threadId} path={path} size={Number(file.data.size)} repoId={repoId} />
       ) : file.data.binary ? (
-        <FileBytes threadId={threadId} path={path} size={file.data.size} as="hex" />
+        <FileBytes threadId={threadId} path={path} size={file.data.size} as="hex" repoId={repoId} />
       ) : file.data.truncated ? (
-        <FileBytes threadId={threadId} path={path} size={file.data.size} as="text" />
+        <FileBytes threadId={threadId} path={path} size={file.data.size} as="text" repoId={repoId} />
       ) : editing ? (
-        <FileEditor threadId={threadId} tabId={tabId} path={path} file={file.data} line={line} cwd={cwd} locked={worktreeLocked} onReload={file.reload} />
+        <FileEditor threadId={threadId} tabId={tabId} path={path} file={file.data} line={line} cwd={cwd} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} locked={worktreeLocked} onReload={file.reload} />
       ) : (
-        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} onSaved={file.reload} />
+        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={file.reload} />
       )}
     </div>
   );

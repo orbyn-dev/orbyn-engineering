@@ -3,12 +3,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::watch::{with_certain_run, with_failing_check};
 use super::{MergeTarget, gitops::Scratch};
 use crate::app::Core;
 use crate::crew::guard::{redact, refuse_secret};
 use crate::error::{CoreError, Result};
 use crate::source_control::forge::crew::{CrewRepository, crew_base};
 use crate::source_control::git::git;
+use serde_json::json;
 
 /// An HTTP future can be dropped independently of service shutdown. Release its read-only work
 /// in this epoch; completed receipts and a newer epoch's claim are protected by the Store writer.
@@ -127,7 +129,12 @@ impl Core {
                     }
                     None
                 }
-                super::watch::Found::Unsure { why, culprit, .. } => {
+                super::watch::Found::Unsure {
+                    why,
+                    culprit,
+                    dependents,
+                    failing_check,
+                } => {
                     for record in &records {
                         if crew_id.is_none_or(|crew| record.crew_id == crew)
                             && culprit.as_ref().is_none_or(|task| task == &record.task_id)
@@ -137,22 +144,61 @@ impl Core {
                                 .set_merge_needs_person(&record.task_id, Some(&why))?;
                         }
                     }
+                    // The same row the local watch writes, so the review read and the ledger see a forge break too.
+                    if let Some(task) = culprit.as_ref().filter(|task| {
+                        records.iter().any(|record| {
+                            &record.task_id == *task
+                                && crew_id.is_none_or(|crew| record.crew_id == crew)
+                        })
+                    }) {
+                        let body = with_failing_check(
+                            json!({ "why": why, "dependents": dependents, "asks": true }),
+                            failing_check.as_ref(),
+                        );
+                        self.merge_event(task, "main_broken", &body);
+                        self.merge_event(
+                            task,
+                            "person_told",
+                            &json!({ "about": "main_broken", "why": why }),
+                        );
+                    }
                     None
                 }
-                super::watch::Found::Certain(record) => {
+                super::watch::Found::Certain {
+                    record,
+                    failing_check,
+                } => {
                     if crew_id.is_some_and(|crew| record.crew_id != crew) {
                         // Another crew's merge: its own lead or the person decides. This caller records nothing about it.
                         None
-                    } else if self.merge_mode(&record.task_id)? == crate::crew::Mode::Off {
-                        self.store.set_merge_watch(&record.task_id, "broken")?;
-                        self.store.set_merge_needs_person(
-                            &record.task_id,
-                            Some("Autopilot is Off. A person must request the corrective PR."),
-                        )?;
-                        None
                     } else {
+                        let off = self.merge_mode(&record.task_id)? == crate::crew::Mode::Off;
+                        let why = if off {
+                            "Autopilot is Off. A person must request the corrective PR."
+                        } else {
+                            "The default branch fails after this merge. A person chooses whether to publish the corrective PR."
+                        };
                         self.store.set_merge_watch(&record.task_id, "broken")?;
-                        Some(record.task_id)
+                        let body = with_certain_run(
+                            with_failing_check(
+                                json!({ "why": why, "asks": true, "certain": true }),
+                                failing_check.as_ref(),
+                            ),
+                            failing_check.as_ref(),
+                        );
+                        self.merge_event(&record.task_id, "main_broken", &body);
+                        if off {
+                            self.store
+                                .set_merge_needs_person(&record.task_id, Some(why))?;
+                            self.merge_event(
+                                &record.task_id,
+                                "person_told",
+                                &json!({ "about": "main_broken", "why": why }),
+                            );
+                            None
+                        } else {
+                            Some(record.task_id)
+                        }
                     }
                 }
             };
@@ -254,10 +300,10 @@ impl Core {
                 branch,
                 owed: None,
             };
-            if let Err(error) = self
-                .crew_watch_forge_main(&target, None, crate::util::unix_now())
-                .await
-            {
+            // Holds the whole watch and correction chain; boxed to keep it off this tick's stack.
+            let watched =
+                Box::pin(self.crew_watch_forge_main(&target, None, crate::util::unix_now())).await;
+            if let Err(error) = watched {
                 tracing::warn!(%error, "Crew forge watch needs another observation");
             }
         }
@@ -298,8 +344,9 @@ impl Core {
                 deliver(
                     format!("digest:{}:{day}", run.lead_thread_id),
                     format!(
-                        "Crew daily digest: {} merged in the last day; {} waiting for review; {} overdue; {} need a person.",
+                        "Crew daily digest: {} merged in the last day; {} reverted; {} waiting for review; {} overdue; {} need a person.",
                         digest.merged_count,
+                        digest.reverted_count,
                         digest.waiting_review,
                         digest.overdue,
                         digest.needs_person

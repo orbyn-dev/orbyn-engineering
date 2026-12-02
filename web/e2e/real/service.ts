@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -8,9 +8,12 @@ import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { SCRIPTED_ENGINE, USAGE_ENGINE } from "./engine-scripts";
 import { editForgeState, readForgeState } from "./forge-state";
+import type { WireThreadEvent } from "../../src/api/types";
 
 const WEB = resolve(import.meta.dirname, "../..");
 const BIN = process.env.ORBYN_BIN ?? resolve(WEB, "../target/debug/orbynd");
+/** The protocol double the fake engines run, beside the service binary. */
+export const FAKE_ENGINE = resolve(BIN, "../orbyn-fake-engine");
 
 /** The shell from `npm run test:e2e:install`, so the service's previews never open an installed browser. */
 function headlessShell(): string {
@@ -35,8 +38,13 @@ function previewBrowser(dir: string): string {
   const wrapper = join(dir, "preview-browser");
   // Linux runners restrict user namespaces, which the shell's sandbox needs; Playwright drops it the same way.
   const flags = process.platform === "linux" ? "--in-process-gpu --no-sandbox" : "--in-process-gpu";
+  // The service gets a scrubbed environment, and the build box keeps the shell's libnss3 and libnspr4 outside
+  // the loader's paths, so the wrapper hands the shell the library path the test process was given.
+  const libs = process.env.LD_LIBRARY_PATH
+    ? `export LD_LIBRARY_PATH='${process.env.LD_LIBRARY_PATH.replace(/'/g, "'\\''")}'\n`
+    : "";
   // Kept only in a startup-failure diagnostic, so CI can verify the wrapper's actual flags.
-  writeFileSync(wrapper, `#!/bin/sh\nprintf '%s\\n' 'E2E preview flags: ${flags}' >&2\nexec "${shell}" ${flags} "$@"\n`, { mode: 0o755 });
+  writeFileSync(wrapper, `#!/bin/sh\nprintf '%s\\n' 'E2E preview flags: ${flags}' >&2\n${libs}exec "${shell}" ${flags} "$@"\n`, { mode: 0o755 });
   return wrapper;
 }
 
@@ -62,7 +70,93 @@ const pullRow = ({ number, ...rest }: PullFixture) => ({
   ...rest,
 });
 
+/** One issue the stand-in `gh` answers for (docs/issues.md): the fields GitHub's own `gh issue list` and `gh issue view` print. */
+export interface IssueFixture {
+  number: number;
+  title: string;
+  [field: string]: unknown;
+}
+
+/**
+ * The issues the stand-in `gh` holds: two open and one closed, with a body, a comment, labels and an assignee, so the
+ * Issues pages have something to list, filter and read. The scope is the repository the fixture project's tracker reads.
+ */
+const STAND_IN_ISSUES: IssueFixture[] = [
+  {
+    number: 7,
+    title: "Retry the queue",
+    url: "https://github.com/o/r/issues/7",
+    state: "OPEN",
+    stateReason: "",
+    createdAt: "2026-10-01T00:00:00Z",
+    updatedAt: "2026-10-02T00:00:00Z",
+    closedAt: "",
+    author: { login: "grace" },
+    assignees: [{ login: "me" }],
+    labels: [{ name: "bug" }],
+    body: "The queue stalls when the worker restarts.",
+    comments: [{ id: 71, author: { login: "ada" }, body: "I can reproduce it.", createdAt: "2026-10-01T01:00:00Z" }],
+  },
+  {
+    number: 12,
+    title: "Tidy the docs",
+    url: "https://github.com/o/r/issues/12",
+    state: "OPEN",
+    stateReason: "",
+    createdAt: "2026-09-28T00:00:00Z",
+    updatedAt: "2026-09-30T00:00:00Z",
+    closedAt: "",
+    author: { login: "ada" },
+    assignees: [],
+    labels: [{ name: "docs" }],
+    body: "The Getting started page names the old command.",
+    comments: [],
+  },
+  {
+    number: 9,
+    title: "Old cache bug",
+    url: "https://github.com/o/r/issues/9",
+    state: "CLOSED",
+    stateReason: "COMPLETED",
+    createdAt: "2026-09-01T00:00:00Z",
+    updatedAt: "2026-09-20T00:00:00Z",
+    closedAt: "2026-09-20T00:00:00Z",
+    author: { login: "grace" },
+    assignees: [],
+    labels: [],
+    body: "The cache kept the first answer.",
+    comments: [],
+  },
+];
+
 const STAND_IN_GH = resolve(WEB, "e2e/real/stand-in-gh.mjs");
+/** The stand-in imports this beside itself; a copy on Windows needs it copied too. */
+const STAND_IN_GH_LOCK = resolve(WEB, "e2e/real/forge-lock.mjs");
+
+/**
+ * A program named `gh` on the fixture PATH. Linux runs the linked script itself. Windows cannot run a shebang and may
+ * refuse a file symlink without Developer Mode, so the stand-in is linked when the OS allows it and copied, with the lock
+ * module its relative import needs, when it does not. Either way an npm-style `.cmd` shim is what the service resolves
+ * and follows to Node without a shell, so the forge probe really runs the stand-in.
+ */
+function standInGhProgram(bin: string): void {
+  if (process.platform !== "win32") {
+    symlinkSync(STAND_IN_GH, join(bin, "gh"));
+    return;
+  }
+  const launcher = join(bin, "gh.mjs");
+  try {
+    symlinkSync(STAND_IN_GH, launcher);
+  } catch (error) {
+    // A stock Windows box refuses a file symlink without Developer Mode (EPERM, or EACCES when a policy takes the
+    // right away). The copy runs from the fixture folder, so copy the lock module it imports beside it.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EPERM" && code !== "EACCES") throw error;
+    copyFileSync(STAND_IN_GH, launcher);
+    copyFileSync(STAND_IN_GH_LOCK, join(bin, "forge-lock.mjs"));
+  }
+  writeFileSync(join(bin, "gh.cmd"), '@echo off\r\nnode "%~dp0\\gh.mjs" %*\r\n');
+}
 
 /** A GitHub-only fixture: `gh` keeps state, and discovery of other forges fails locally. */
 function standInGh(dir: string, pulls: PullFixture[], starred = false): { bin: string; state: string; log: string } {
@@ -71,13 +165,8 @@ function standInGh(dir: string, pulls: PullFixture[], starred = false): { bin: s
   const state = join(dir, "gh-state.json");
   const log = join(dir, "gh-calls.log");
   writeFileSync(log, "");
-  writeFileSync(state, JSON.stringify({ starred, pulls: pulls.map(pullRow), repos: [], next: 100, people: ["ada", "grace"], labels: ["bug", "docs"], template: pullRow({ number: 0, title: "" }) }));
-  if (process.platform === "win32") {
-    symlinkSync(STAND_IN_GH, join(bin, "gh.mjs"));
-    writeFileSync(join(bin, "gh.cmd"), '@echo off\r\nnode "%~dp0gh.mjs" %*\r\n');
-  } else {
-    symlinkSync(STAND_IN_GH, join(bin, "gh"));
-  }
+  writeFileSync(state, JSON.stringify({ starred, pulls: pulls.map(pullRow), repos: [], next: 100, people: ["ada", "grace"], labels: [{ name: "bug", color: "d73a4a", description: "About bug" }, { name: "docs", color: "0075ca", description: "About docs" }], template: pullRow({ number: 0, title: "" }), issues: STAND_IN_ISSUES }));
+  standInGhProgram(bin);
   // /api/forges probes every forge. Never let this GitHub fixture reach an installed non-GitHub CLI.
   for (const program of ["glab", "az", "tea"]) {
     if (process.platform === "win32") {
@@ -100,7 +189,14 @@ function makeLibrary(root: string): string {
   writeFileSync(join(library, "skills/how/SKILL.md"), '---\nname: how\ndescription: "Trace behavior"\n---\n\n# how\n');
   for (const host of [".claude", ".agents"]) {
     mkdirSync(join(library, host, "skills"), { recursive: true });
-    symlinkSync("../../skills/how", join(library, host, "skills/how"));
+    // Windows refuses a symbolic link without Developer Mode; a directory junction needs no privilege and
+    // reads the same, so a machine that has neither can still start the service.
+    try {
+      symlinkSync("../../skills/how", join(library, host, "skills/how"));
+    } catch (error) {
+      if (process.platform !== "win32") throw error;
+      symlinkSync(join(library, "skills/how"), join(library, host, "skills/how"), "junction");
+    }
   }
   writeFileSync(join(library, ".gitignore"), "repo/\n");
   git(library, "init", "-q", "-b", "main");
@@ -124,6 +220,10 @@ export interface Service {
   repo: string;
   api<T>(method: string, path: string, body?: unknown): Promise<T>;
   stop(): Promise<void>;
+  /** This launch's person key, only when a shell owns the service (`parentStdin`). */
+  personKey?: string;
+  /** Writes one JSON line to the service as the desktop shell would (`parentStdin` only). */
+  shell(message: Record<string, unknown>): void;
   /** What the stand-in `gh` was asked, oldest first. */
   ghCalls(): string[][];
   /** What the stand-in holds for one pull request now. */
@@ -132,6 +232,13 @@ export interface Service {
   ghEdit(number: number, patch: Record<string, unknown>): void;
   /** The stand-in's bare remote, for specs that read what was pushed. */
   remote: string;
+  /** The protocol double this launch's engines are (crates/orbynd/src/bin/orbyn-fake-engine). */
+  fakeEngine: string;
+  /**
+   * The thread's own event log, read from the service over SSE until `stop` matches: the replay and the live
+   * frames the page's stream receives, straight from the service rather than from the page.
+   */
+  events(threadId: string, stop: (event: WireThreadEvent) => boolean, timeoutMs?: number): Promise<WireThreadEvent[]>;
 }
 
 export interface ServiceOptions {
@@ -139,10 +246,21 @@ export interface ServiceOptions {
   builtUi?: boolean;
   /** Records only protocol-double launches, for controlled ordering assertions. */
   engineLaunchLog?: string;
+  /**
+   * The real `orbyn-engine-host` program the service runs hosts with (`ORBYN_ENGINE_HOST`), and the
+   * families it may serve: `claude` is on by default as the service has it, and `acp` needs no engine
+   * login. Stop, restart and Try again are then the service's own routes, not a stand-in.
+   */
+  engineHost?: { program: string; claude?: boolean; acp?: boolean };
   /** Use production automatic provider discovery only in controlled lifecycle tests. */
   discoverKnownEngines?: boolean;
   starred?: boolean;
   fakeEngines?: boolean;
+  /**
+   * The protocol double's one-shot prompt file (`ORBYN_FAKE_ONE_SHOT_FILE`). A directory makes the
+   * double fail its one-shot before it can answer, which exercises the service's fallback.
+   */
+  fakeOneShotFile?: string;
   /** Enables desktop shell stdio semantics; closing stdin requests graceful shutdown. */
   parentStdin?: boolean;
   /** Fake engines, with this usage report added to each Claude turn's result. */
@@ -153,10 +271,31 @@ export interface ServiceOptions {
   registry?: string;
   /** A folder holding the protocol double's saved ACP sessions (`sessions.json`). */
   nativeSessions?: string;
+  /**
+   * Keeps the person key enforced, as in a release build a desktop shell owns: omits
+   * `ORBYN_DEV_DISABLE_PERSON_KEY`, so a Person route needs this launch's `x-orbyn-person`
+   * key and a browser gets `desktop_required`. With `parentStdin`, the key itself arrives
+   * as `personKey`. Without `parentStdin` a service has no key, so every Person route is
+   * `desktop_required`.
+   */
+  enforcePersonKey?: boolean;
   /** Extra stand-in folders ahead of host PATH; the selected GitHub fixture takes precedence. */
   path?: string[];
   /** Runs the service with Crew Preview on (`ORBYN_CREW_PREVIEW=1`): its beta routes, writes and hash screens. */
   crewPreview?: boolean;
+  /**
+   * Runs the background listener tick at this interval in seconds (60 to 86400), the service's own
+   * `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`: a spec needs a watch checked without waiting for a real schedule.
+   */
+  backgroundWatchIntervalSecs?: number;
+  /** Runs a debug service with `ORBYN_DEV_SEED_PROPOSALS=1`, so `POST /api/crew/dev/seed-proposal` exists (404 otherwise). */
+  seedProposals?: boolean;
+  /** Runs the service with Issues on (`ORBYN_ISSUES=1`): its beta routes, the Issues pages and the thread issue links. */
+  issues?: boolean;
+  /** Runs the service with multi-repository projects on (`ORBYN_MULTI_REPO=1`): repository lists, task folders and repo threads. */
+  multiRepo?: boolean;
+  /** Extra environment entries for the service process, such as a debug-only override. */
+  env?: Record<string, string>;
 }
 
 /** A port nothing holds, so two checkouts or specs can never answer for each other. */
@@ -181,6 +320,25 @@ function viteReady(vite: ChildProcess, port: number): Promise<void> {
   });
 }
 
+/**
+ * Deletes a run's temp directory once its processes have exited. Windows can still hold the service's
+ * workspace for a moment longer than the exit wait, and a busy box stretches that out (EBUSY), so retry
+ * there; a directory a stale child still holds after that is left to the OS rather than failing the run.
+ */
+async function removeRunDir(dir: string) {
+  const deadline = process.platform === "win32" ? Date.now() + 10_000 : 0;
+  for (;;) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      return;
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
+      if (Date.now() >= deadline) return;
+      await new Promise((done) => setTimeout(done, 250));
+    }
+  }
+}
+
 /** A real `orbynd` on a fresh data directory, with the dev UI proxied to it. */
 export async function startService(options: ServiceOptions = {}): Promise<Service> {
   if (!existsSync(BIN)) throw new Error(`Build the service first: cargo build -p orbynd (${BIN})`);
@@ -196,6 +354,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
         { ORBYN_CLAUDE_BIN: join(dir, "no-claude"), ORBYN_CODEX_BIN: join(dir, "no-codex") };
   if (options.engineLaunchLog) Object.assign(engines, { ORBYN_FAKE_LAUNCH_FILE: options.engineLaunchLog });
   if (options.nativeSessions) Object.assign(engines, { ORBYN_FAKE_ACP_NATIVE: options.nativeSessions });
+  if (options.fakeOneShotFile) Object.assign(engines, { ORBYN_FAKE_ONE_SHOT_FILE: options.fakeOneShotFile });
   const forge = options.forge
     ? standInGh(dir, options.forge === true ? [{ number: 42, title: "Fix the login" }, { number: 77, title: "Tidy the docs" }] : options.forge, options.starred)
     : null;
@@ -214,10 +373,10 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
   if (ui && !existsSync(join(ui, "index.html"))) throw new Error("Build this checkout's production UI first: npm run build");
   const service = spawn(BIN, ["serve", "--data-dir", join(dir, "data"), "--workspace-url", makeLibrary(dir), ...(options.parentStdin ? ["--parent-stdin"] : []), ...(ui ? ["--ui-dir", ui] : [])], {
     // A home of its own, so no real engine history or login is read.
-    env: { ...inherited, ...profile, ...engines, ...(options.crewPreview ? { ORBYN_CREW_PREVIEW: "1" } : {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ORBYN_DEV_DISABLE_PERSON_KEY: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
+    env: { ...inherited, ...profile, ...engines, ...(options.crewPreview ? { ORBYN_CREW_PREVIEW: "1" } : {}), ...(options.backgroundWatchIntervalSecs ? { ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS: String(options.backgroundWatchIntervalSecs) } : {}), ...(options.seedProposals ? { ORBYN_DEV_SEED_PROPOSALS: "1" } : {}), ...(options.issues ? { ORBYN_ISSUES: "1" } : {}), ...(options.multiRepo ? { ORBYN_MULTI_REPO: "1" } : {}), ...(options.engineHost ? { ORBYN_ENGINE_HOST: options.engineHost.program, ...(options.engineHost.claude === false ? { ORBYN_ENGINE_HOST_CLAUDE: "0" } : {}), ...(options.engineHost.acp ? { ORBYN_ENGINE_HOST_ACP: "1" } : {}) } : {}), ...(options.env ?? {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ...(options.enforcePersonKey ? {} : { ORBYN_DEV_DISABLE_PERSON_KEY: "1" }), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
     stdio: ["pipe", "pipe", "inherit"],
   });
-  const ready = await new Promise<{ url: string; token: string }>((done, fail) => {
+  const ready = await new Promise<{ url: string; token: string; person_key?: string }>((done, fail) => {
     service.once("exit", (code) => fail(new Error(`orbynd exited with ${code}`)));
     createInterface({ input: service.stdout }).once("line", (line) => done(JSON.parse(line) as never));
   });
@@ -251,6 +410,12 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     folder,
     repo,
     remote: join(dir, "github.com/o/r.git"),
+    fakeEngine: fake,
+    personKey: ready.person_key,
+    shell: (message) => {
+      if (!options.parentStdin || !service.stdin) throw new Error("shell() needs a service started with parentStdin.");
+      service.stdin.write(`${JSON.stringify(message)}\n`);
+    },
     ghPull: (number) =>
       readForgeState(forge?.state ?? "").pulls.find((pull) => pull.number === number) ?? {},
     ghEdit: (number, patch) => {
@@ -277,6 +442,42 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
       const text = await response.text();
       return (text ? JSON.parse(text) : undefined) as T;
     },
+    async events(threadId, stop, timeoutMs = 20_000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const frames: WireThreadEvent[] = [];
+      try {
+        // A fresh stream with no Last-Event-ID replays from the thread's first event, then follows live.
+        const response = await fetch(`${ready.url}/api/threads/${encodeURIComponent(threadId)}/events`, {
+          signal: controller.signal,
+          headers: { Authorization: `Bearer ${ready.token}`, Accept: "text/event-stream" },
+        });
+        if (!response.ok || !response.body) throw new Error(`events ${threadId}: ${response.status}`);
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += value;
+          for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+            const line = buffer.slice(0, at).replace(/\r$/, "");
+            buffer = buffer.slice(at + 1);
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (!payload) continue;
+            const event = JSON.parse(payload) as WireThreadEvent;
+            frames.push(event);
+            if (stop(event)) {
+              controller.abort();
+              return frames;
+            }
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+      throw new Error(`the service's log for thread ${threadId} did not reach the expected event (${frames.length} frames)`);
+    },
     async stop() {
       const children = [service, ...(vite ? [vite] : [])];
       const gone = children.filter((child) => child.exitCode === null).map((child) => once(child, "exit"));
@@ -285,7 +486,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
       vite?.kill();
       await Promise.all(gone);
       // An engine or preview the service just stopped can still be closing its files.
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await removeRunDir(dir);
     },
   };
 }
@@ -307,20 +508,37 @@ export async function startProject(options: ServiceOptions = {}) {
   return { service, projectId: project.id, engines };
 }
 
+/** A write that starts a turn on a thread: the routes the composer's Send reaches. The id is captured, not skipped. */
+const THREAD_WRITE = /^\/api\/threads\/([^/]+)\/(?:runs|queue|steer)$/;
+
 /**
  * Sends from the composer and waits for the service to take the prompt. Until then
  * the thread still reads as idle, so `settled` would pass before the run began.
  * A slash command stays in the client.
+ *
+ * With `thread`, both halves of the send belong to that thread. The composer's field is named for the thread it is
+ * bound to (`Message <title>`), so the field this types into is that thread's own composer: a window still showing the
+ * thread it was on, or still saying "Loading thread", has no such field and the send waits. The response it waits for
+ * is a write to that thread's own route, so a response that belongs to another thread cannot satisfy it.
  */
-export async function send(page: Page, text: string) {
-  const box = page.getByRole("textbox", { name: /^Message/ });
+export async function send(page: Page, text: string, thread?: { id: string; title: string }) {
+  const box = thread
+    ? page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true })
+    : page.getByRole("textbox", { name: /^Message/ });
   await box.fill(text);
+  // The composer ignores Enter until it can send: the draft's Send control stays disabled while
+  // the model defaults, the engine list and the checkout load, and a press made in that window is
+  // dropped, so no run request ever leaves. Wait for the control itself to say the composer is ready.
+  const composer = page.locator("form.composer").filter({ has: box });
+  await expect(composer.locator('button.send-btn[type="submit"]')).toBeEnabled();
   const taken = text.startsWith("/")
     ? null
-    : page.waitForResponse(
-        (response) =>
-          response.request().method() === "POST" && /\/api\/threads\/[^/]+\/(runs|queue|steer)$/.test(new URL(response.url()).pathname),
-      );
+    : page.waitForResponse((response) => {
+        if (response.request().method() !== "POST") return false;
+        const wrote = THREAD_WRITE.exec(new URL(response.url()).pathname);
+        if (wrote === null) return false;
+        return thread === undefined || decodeURIComponent(wrote[1] ?? "") === thread.id;
+      });
   await box.press("Enter");
   await taken;
 }

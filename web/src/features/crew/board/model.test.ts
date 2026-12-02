@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { boardPath, columnPath } from "./api";
-import { ago, checksLine, COLUMNS, effortLabel, modelLine, moreOf } from "./model";
+import { ago, checksLine, COLUMNS, effortLabel, modelLine, moreOf, waitingLine, workingLine } from "./model";
 import { cardItems } from "./CardMenu";
 
 describe("the board's words", () => {
@@ -41,6 +41,31 @@ describe("the board's words", () => {
     }
   });
 
+  it("says why a worker owns live work, and nothing for a value it does not know", () => {
+    expect(workingLine("running")).toBe("Working");
+    expect(workingLine("verifying")).toBe("Working · checks running");
+    expect(workingLine("retry")).toBe("Working · retrying after a failed check");
+    expect(workingLine("fix")).toBe("Working · fixing a review finding");
+    expect(workingLine(null)).toBeNull();
+    expect(workingLine(undefined)).toBeNull();
+    expect(workingLine("future")).toBeNull();
+  });
+
+  it("says the one needs-you sentence by kind, and keeps the reason for a kind it does not know", () => {
+    const question = "Which target wins when both next and returnTo are set?";
+    expect(waitingLine({ needs_you: "task_needs_person", reason: question })).toEqual({ lead: "Asked you a question", text: question });
+    expect(waitingLine({ needs_you: "task_needs_person", reason: null })).toEqual({ lead: "Asked you a question" });
+    expect(waitingLine({ needs_you: "merge_waiting", reason: "A merge needs your decision." })).toEqual({ text: "The merge waits for you" });
+    expect(waitingLine({ needs_you: "manual_check", reason: "A check only a person can make is waiting." })).toEqual({ text: "A check only a person can make is waiting." });
+    expect(waitingLine({ needs_you: "background_review", reason: "The review waits for you." })).toEqual({ text: "The review waits for you." });
+    expect(waitingLine({ needs_you: "future_kind", reason: "The reason still shows." })).toEqual({ text: "The reason still shows." });
+    expect(waitingLine({ needs_you: null, reason: "The field does not name it." })).toEqual({ text: "The field does not name it." });
+    expect(waitingLine({ needs_you: "merge_waiting" })).toEqual({ text: "The merge waits for you" });
+    expect(waitingLine({ needs_you: "manual_check", reason: null })).toBeNull();
+    expect(waitingLine({ needs_you: "future_kind", reason: null })).toBeNull();
+    expect(waitingLine({})).toBeNull();
+  });
+
   it("counts what a column still has to read from its real total", () => {
     expect(moreOf(12, 8)).toBe(4);
     expect(moreOf(3, 3)).toBe(0);
@@ -53,9 +78,9 @@ describe("the board's words", () => {
   });
 
   it("draws Cancel and Re-run checks only for a task they could apply to, enabled by the write state, and the rest inert", () => {
-    const base = { state: "running", can_cancel: false, can_rerun: false };
-    const on = { can: () => ({ enabled: true, why: null }), ask: vi.fn() };
-    const off = { can: () => ({ enabled: false, why: "Waiting for the answer" }), ask: vi.fn() };
+    const base = { state: "running", can_cancel: false, can_rerun: false, could_not_start: false, engine: "codex" };
+    const on = { can: () => ({ enabled: true, why: null }), ask: vi.fn(), reassign: vi.fn() };
+    const off = { can: () => ({ enabled: false, why: "Waiting for the answer" }), ask: vi.fn(), reassign: vi.fn() };
     expect(cardItems(base, on).map((item) => item.label)).toEqual(["Reassign engine", "Message into a lane", "Add reviewer lane", "Propose a check"]);
     expect(cardItems({ ...base, can_cancel: true }, on).map((item) => item.label)[0]).toBe("Cancel");
     expect(cardItems({ ...base, can_rerun: true }, on).map((item) => item.label)).toContain("Re-run checks");
@@ -68,8 +93,17 @@ describe("the board's words", () => {
     expect(on.ask).toHaveBeenCalledWith("cancel");
     expect(cardItems({ ...base, can_cancel: true }, off)[0]).toMatchObject({ label: "Cancel", disabled: true });
     // Every item that is target design stays inert whatever the state.
-    const inert = cardItems({ state: "needs_person", can_cancel: true, can_rerun: true }, on).filter((item) => !["Cancel", "Re-run checks"].includes(item.label));
+    const inert = cardItems({ ...base, state: "needs_person", can_cancel: true, can_rerun: true }, on).filter((item) => !["Cancel", "Re-run checks"].includes(item.label));
     expect(inert.map((item) => item.label)).toEqual(["Reassign engine", "Message into a lane", "Add reviewer lane", "Answer a worker’s question", "Propose a check"]);
+    // Reassign is real only for a task that could not start: one item that opens the writer picker (frame acp-status-crew-writer-picker).
+    const pick = vi.fn();
+    const [reassign] = cardItems({ ...base, could_not_start: true }, on, ["codex", "claude"], pick);
+    expect(reassign).toMatchObject({ label: "Reassign engine" });
+    expect(reassign!.disabled).toBeUndefined();
+    reassign!.onSelect!();
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(on.reassign).not.toHaveBeenCalled();
+    expect(cardItems({ ...base, could_not_start: true }, on, ["codex"])[0]).toMatchObject({ label: "Reassign engine", disabled: true });
     for (const item of inert) {
       expect(item.disabled).toBe(true);
       expect(item.onSelect).toBeUndefined();

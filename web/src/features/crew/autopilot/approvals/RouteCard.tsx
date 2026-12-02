@@ -3,7 +3,9 @@
 // a route the service lacks (open the rule, pin, split the task, change the rule, ask me to choose) are not drawn.
 import type { CrewRouteClassRow } from "../../../../generated/CrewRouteClassRow";
 import type { CrewRouteView } from "../../../../generated/CrewRouteView";
+import type { EngineStatus } from "../../../../generated/EngineStatus";
 import type { RouteRejection } from "../../../../generated/RouteRejection";
+import { api } from "../../../../api/client";
 import { navigate } from "../../../../product/state/route";
 import { Button } from "../../../../ui/controls";
 import { ErrorState, Loading } from "../../../../product/ui/states";
@@ -12,6 +14,7 @@ import { crewApi } from "./api";
 import { GUARD_WORKERS } from "./copy";
 import { Chip } from "./parts";
 import { clockOf } from "./routing";
+import { pinnedRefusal, RoutePinnedRefused } from "./RoutePinnedRefused";
 
 const FILE = ".orbyn/crew.json";
 
@@ -62,9 +65,12 @@ function Task({ row }: { row: CrewRouteClassRow }) {
 }
 
 /** What a task's routing says when the rules of the repo took part. Pure: the screen reads the view. */
-export function RouteClassCard({ view, onCheck }: { view: CrewRouteView; onCheck?(): void }) {
+export function RouteClassCard({ view, engines, onCheck, onChooseEngine }: { view: CrewRouteView; engines?: readonly EngineStatus[]; onCheck?(): void; onChooseEngine?(engine: string): void }) {
   const frame = routeFrame(view);
   const row = view.rows.at(-1);
+  // A pinned engine that cannot write is refused with no path class involved, so no row is needed; an invalid rules file still comes first.
+  const pinned = frame === "route-class-invalid" ? null : pinnedRefusal(view);
+  if (pinned) return <RoutePinnedRefused refusal={pinned} engines={engines} onChooseEngine={onChooseEngine} />;
   if (!frame || !row) return null;
   if (frame === "route-class-invalid") {
     return (
@@ -83,7 +89,7 @@ export function RouteClassCard({ view, onCheck }: { view: CrewRouteView; onCheck
             </section>
             <section className="ap-box">
               <h4>What Orbyn does</h4>
-              <p>It can’t tell which engines the rules allow, so it blocks every engine until the file is valid. It never guesses and never falls back to an engine.</p>
+              <p>It can’t tell which engines the rules allow, so it blocks every engine until the file is valid. It does not guess and does not fall back to an engine.</p>
             </section>
           </div>
           <Considered rejected={view.refusal?.rejected ?? row.rejected} row={row} />
@@ -135,9 +141,11 @@ export function RouteClassCard({ view, onCheck }: { view: CrewRouteView; onCheck
 }
 
 /** The Route card of one task. Nothing is drawn while no rule took part in its routing. */
-export function RouteCard({ task }: { task: string }) {
+export function RouteCard({ task, onChooseEngine }: { task: string; onChooseEngine?(engine: string): void }) {
   const read = useAsync(`crew-route:${task}`, (signal) => crewApi.route(task, signal));
+  // The engines the app already reads; a failed read only leaves the second card out.
+  const engines = useAsync("crew-route-engines", (signal) => api.engines(signal));
   if (read.status === "loading") return <Loading label="Reading the route" rows={3} />;
   if (read.status === "error") return <ErrorState title="Can't read the route" failure={read.error} onRetry={read.reload} />;
-  return <RouteClassCard view={read.data} onCheck={read.reload} />;
+  return <RouteClassCard view={read.data} engines={engines.status === "ready" ? engines.data : undefined} onCheck={read.reload} onChooseEngine={onChooseEngine} />;
 }

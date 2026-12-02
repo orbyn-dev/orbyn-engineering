@@ -96,11 +96,11 @@ impl EngineDriver for Fake {
 }
 
 struct Fixture {
-    _dir: TempDir,
     core: Core,
     upstream: PathBuf,
     thread: String,
     fake: Arc<Fake>,
+    _dir: TempDir,
 }
 
 async fn fixture(update: &'static str) -> Fixture {
@@ -139,6 +139,7 @@ async fn fixture_with(update: &'static str, online: bool) -> Fixture {
             base_branch: None,
             effort: None,
             options: std::collections::BTreeMap::new(),
+            branch_name_seed: None,
         })
         .await
         .unwrap()

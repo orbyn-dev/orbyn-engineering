@@ -14,12 +14,12 @@ pub fn run_spec() -> RunSpec {
         cwd: PathBuf::from("/workspace/repo/app"),
         checkout: PathBuf::from("/workspace/repo/app"),
         library: PathBuf::from("/workspace"),
+        local_skills: None,
         prompt: "context\n\nhello".into(),
         user_prompt: "hello".into(),
         context: "context".into(),
         kind: RunKind::Turn,
         mode: orbyn_contracts::PermissionMode::Supervised,
-        plan: false,
         model: Some("sonnet".into()),
         effort: Some("high".into()),
         options: std::collections::BTreeMap::new(),
@@ -28,6 +28,7 @@ pub fn run_spec() -> RunSpec {
         run_dir: PathBuf::from("/run"),
         confine: None,
         crew_task: None,
+        result_schema: None,
     }
 }
 

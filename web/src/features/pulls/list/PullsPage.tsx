@@ -23,6 +23,7 @@ import { PullsToolbar } from "./PullsToolbar";
 import { PullRows, PullsHead, PullsSkeleton } from "./PullRows";
 import { DetailsBanner, NoPulls, OfflineBanner, RateLimitBanner, SignedOut, Unreachable } from "./PullStates";
 import { usePullDetails } from "../model/usePullDetails";
+import { usePullRuns } from "../model/usePullRuns";
 import {
   activeChips,
   clearedFilters,
@@ -79,6 +80,8 @@ export function PullsPage() {
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
   const all = useMemo(() => list.data?.pulls ?? [], [list.data]);
   const details = usePullDetails(all);
+  // Which rows a crew run made, from the run link read: no marker for a pull request no local ledger names.
+  const runs = usePullRuns(all);
   const signedIn = (forges.data ?? []).filter((forge) => forge.signed_in);
   const viewers = useMemo(() => (forges.data ?? []).flatMap((forge) => (forge.signed_in && forge.viewer ? [forge.viewer] : [])), [forges.data]);
   const forgeLabel = signedIn[0]?.name ?? (forges.data ?? []).find((forge) => forge.installed)?.name ?? "GitHub";
@@ -317,11 +320,11 @@ export function PullsPage() {
             </span>
             {picked.length > 0 ? (
               <div className="pulls-bulk" role="status">
-                <span>{picked.length} selected</span>
-                <Button small tone="danger" onClick={() => void closePicked()}>
-                  Close selected
+                <b>{picked.length} selected</b>
+                <Button small aria-label="Close selected" onClick={() => void closePicked()}>
+                  Close
                 </Button>
-                <Button small tone="quiet" onClick={() => setPicked([])}>
+                <Button small onClick={() => setPicked([])}>
                   Clear
                 </Button>
               </div>
@@ -348,7 +351,7 @@ export function PullsPage() {
             ) : rows.length === 0 && criteria.length > 0 ? (
               <div className="pulls-nomatch">
                 <Search size={20} aria-hidden />
-                <b>No pull requests match</b>
+                <b>{filters.project ? "No pull requests" : "No pull requests match"}</b>
                 <p>
                   {filters.project
                     ? `No pull requests in ${nameOf(filters.project)} match these filters.`
@@ -398,6 +401,7 @@ export function PullsPage() {
     return {
       rows,
       details: details.byKey,
+      runs,
       env,
       picked,
       revealed,

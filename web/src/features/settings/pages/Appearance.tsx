@@ -2,6 +2,7 @@ import { settingsLabel } from "../settingsSearch";
 import { AlertTriangle, Info } from "lucide-react";
 import { useContext, useEffect, useRef, useState } from "react";
 import { navigate } from "../../../product/state/route";
+import { isMacClient } from "../../../lib/platform";
 import { SettingsSubPageContext } from "../subPage";
 import { MAX_PANEL_ANIMATION_MS } from "../../../product/panels/panelAnimations";
 import { applyTheme, useUi, type LayoutChoice, type ThemeChoice, type Typography } from "../../../product/state/ui";
@@ -265,7 +266,6 @@ function ThemeEditorPage() {
   };
   return (
     <>
-      <h1 className="sr-only" tabIndex={-1} data-page-title>Theme editor</h1>
       <div className="set-licence-bar">
         <select aria-label={`${scheme_name} theme`} value={presetValue ?? ""} onChange={(event) => { setPrefs({ [presetKey]: event.target.value || null }); applyTheme(theme); }}>
           <option value="">{scheme_name} theme · Orbyn {scheme_name}</option>
@@ -403,9 +403,6 @@ export function AppearanceSection() {
   if (editor) return <ThemeEditorPage />;
   return (
     <>
-      <h1 className="sr-only" tabIndex={-1} data-page-title>
-        Appearance
-      </h1>
       <SettingGroup>
         <ThemeChoiceRow />
       </SettingGroup>
@@ -431,18 +428,20 @@ export function AppearanceSection() {
             }}
           />
         </SettingRow>
-        <SettingRow title={settingsLabel("appearance-font-smoothing")} description="Smooth text on macOS">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Font smoothing"
-            checked={smoothing}
-            onChange={(event) => {
-              setPrefs({ fontSmoothing: event.target.checked });
-              applyTheme(theme);
-            }}
-          />
-        </SettingRow>
+        {isMacClient() ? (
+          <SettingRow title={settingsLabel("appearance-font-smoothing")} description="Smooth text on macOS">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="Font smoothing"
+              checked={smoothing}
+              onChange={(event) => {
+                setPrefs({ fontSmoothing: event.target.checked });
+                applyTheme(theme);
+              }}
+            />
+          </SettingRow>
+        ) : null}
         <SettingRow title={settingsLabel("appearance-effort-display")} description="How effort shows in the composer">
           <Segmented
             label="Effort display"

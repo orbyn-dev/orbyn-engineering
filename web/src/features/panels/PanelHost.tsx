@@ -15,16 +15,22 @@ import { useFileTabNames } from "../workspace";
 import { useWorkspace } from "../../product/state/workspace";
 import { api } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
-import { commandShortcut, formatShortcut } from "../../product/shell/shortcuts";
+import { closeTabShortcut, commandShortcut, formatShortcut } from "../../product/shell/shortcuts";
 import { usePanelShortcuts } from "./usePanelShortcuts";
 import { PanelEmpty } from "./strip/PanelEmpty";
+import { crewViewsItem, deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, slotShift, useTabDrag } from "./strip/tabDrag";
+import { repoLabel, useThreadRepos } from "../repos";
 import { RIGHT_TABS, SLOT_PITCH, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
 import { clampPanelWidth, dragPanelWidth, PANEL_DEFAULT, snapPoints } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
+import { useLayoutWidth } from "../../lib/useLayout";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
-import { useDevicesOffered } from "../devices";
+import { useDevicesEntry } from "../devices";
+import { useLibraryOffered } from "../library";
+import { useCrewPreview } from "../crew";
+import { setPageResizing, type PanelDrag } from "./strip/panelDrag";
 /** The launcher entries that already have a shortcut, by the command it runs. The rest show none. */
 const LAUNCHER_COMMANDS: Partial<Record<BuiltinTab, string>> = { diff: "diff.toggle", browser: "preview.toggle" };
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
@@ -35,26 +41,15 @@ const WAITING_LINE: Partial<Record<BuiltinTab, string>> = {
   diff: "The diff comes back when the service does.",
   activity: "Activity shows again as soon as it is back.",
   side: "Your side chats open again as soon as it is back. Nothing is lost.",
+  crew: "Crew shows again as soon as it is back.",
   linked: "Linked threads show again as soon as it is back.",
   tools: "The tools list comes back when the service does.",
   devices: "Devices show again as soon as it is back.",
+  library: "Your library shows again as soon as it is back.",
   review: "Your comments are kept here and show again when it is back.",
 };
 /** Tabs that need this device's network. Diff, Files, Activity and the terminal keep working offline. */
 const NEEDS_NETWORK: readonly RightTab[] = ["browser", "side"];
-
-interface PanelDrag {
-  panel: HTMLElement;
-  handle: HTMLElement;
-  pointerId: number;
-  right: number;
-  layoutKey: string;
-  startWidth: string;
-  /** The width this drag last wrote to the panel, or null before the first move. */
-  writtenWidth: string | null;
-  current: number;
-}
-
 /**
  * The panel's left edge. Dragging it resizes the panel, snapping to 380, 520 or 720 px within 12 px
  * and staying between 320 px and 60% of the window; a pill shows the width and faint ticks mark the
@@ -73,10 +68,11 @@ export function PanelResizer({ drawer = false }: { drawer?: boolean }) {
   const widthOfRef = useRef(widthOf);
   widthOfRef.current = widthOf;
 
-  /** Lets go of the pointer and clears the drag's marks on the panel. */
+  /** Lets go of the pointer and clears the drag's marks on the page and the panel. */
   const release = (active: PanelDrag) => {
     drag.current = null;
     delete active.panel.dataset.resizing;
+    setPageResizing(false);
     if (active.handle.hasPointerCapture?.(active.pointerId)) active.handle.releasePointerCapture(active.pointerId);
   };
 
@@ -121,6 +117,7 @@ export function PanelResizer({ drawer = false }: { drawer?: boolean }) {
           // Without this the drag selects the text it passes over.
           event.preventDefault();
           event.currentTarget.setPointerCapture(event.pointerId);
+          setPageResizing(true);
           const current = clampPanelWidth(panel.getBoundingClientRect().width, window.innerWidth);
           panel.dataset.resizing = "";
           drag.current = {
@@ -170,7 +167,6 @@ export function PanelResizer({ drawer = false }: { drawer?: boolean }) {
  * the header (medium and small windows), or "sheet" in place of the thread (phone).
  */
 export type PanelMode = "docked" | "overlay" | "sheet";
-
 const TAB_ID = "context-tab-";
 /** A tab's DOM id: a file tab's own id holds a path, which an id (and a selector) cannot. */
 const domId = (id: RightTab) => (isFileTab(id) ? `f${[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}` : id);
@@ -198,8 +194,12 @@ export function PanelHost({
 }) {
   const order = useUi((state) => state.panelTabOrder);
   const closedTabs = useUi((state) => state.panelTabsClosed);
-  const devicesOffered = useDevicesOffered();
-  const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesOffered)));
+  const devices = useDevicesEntry();
+  const phone = useLayoutWidth() === "phone";
+  const libraryOffered = useLibraryOffered();
+  const crewPreview = useCrewPreview();
+  const devicesShown = devices.state === "ready" && devices.enabled;
+  const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview)));
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);
   const tab: RightTab | null = chosen && rowIds.includes(chosen) ? chosen : (rowIds[0] ?? null);
@@ -227,6 +227,10 @@ export function PanelHost({
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number } | null>(null);
   const count = rowIds.length;
+  // A file of another repository names its repository on its tab and under its title; the thread's repositories are asked only while one is open.
+  const hasRepoTab = rowIds.some((id) => { const file = parseFileTab(id); return file?.kind === "thread" && file.repoId !== undefined; });
+  const threadRepos = useThreadRepos(thread.id, 0, hasRepoTab).repos;
+  const repoName = (repoId: string): string | undefined => { const found = threadRepos?.find((repo) => repo.repo_id === repoId); return found ? repoLabel(found.name) : undefined; };
   // The line beside the open file's name: the worktree it is in, and for another project's, which project.
   const target = tab ? parseFileTab(tab) : null;
   // An issue tab has no folder: only a file of another worktree has names to look up.
@@ -239,7 +243,7 @@ export function PanelHost({
   const gitless = notGit && jj.status === "ready" && jj.data === null;
   const subtitle =
     target === null ? null
-    : target.kind === "thread" ? (thread.worktree?.branch ?? null)
+    : target.kind === "thread" ? (target.repoId !== undefined ? (repoName(target.repoId) ?? null) : (thread.worktree?.branch ?? null))
     : placed === null || !names.worktree ? null
     : placed.projectId === thread.project_id || !names.project ? names.worktree : `${names.project} · ${names.worktree}`;
   const latest = useRef({ count });
@@ -283,7 +287,7 @@ export function PanelHost({
   const reset: MenuItem = { label: "Reset tab order", icon: <RefreshCw size={14} aria-hidden />, separatorBefore: true, onSelect: resetTabs };
   // The "..." menu: the tabs that do not fit, by name. The one chosen takes the last visible slot.
   const hiddenTabs: MenuItem[] = hidden.map((id) => {
-    const { label, icon: Icon } = tabOf(id);
+    const { label, icon: Icon } = tabOf(id, repoName);
     return {
       label,
       icon: <Icon size={14} aria-hidden />,
@@ -295,11 +299,17 @@ export function PanelHost({
     };
   });
   // The "+" lists everything that can be opened; choosing one already open shows it. Reset tab order shows once the order has changed.
+  // A phone does not show the Devices row; a missing route or no tools draws it disabled, a failure leaves it out.
+  const devicesItem: MenuItem[] = phone || devices.state === "loading" || devices.state === "failed" ? [] : [{
+    ...deviceLauncherItem(devices.enabled, devices.reason),
+    onSelect: () => reopenTab("devices"),
+  }];
   const launcher: MenuItem[] = [
-    ...RIGHT_TABS.filter(({ id }) => id !== "devices" || devicesOffered).map(({ id, label, icon: Icon }) => {
+    ...RIGHT_TABS.filter(({ id }) => id !== "devices" && id !== "crew" && (id !== "library" || libraryOffered)).map(({ id, label, icon: Icon }) => {
       const key = LAUNCHER_COMMANDS[id] ? commandShortcut(keymap.data?.rules, LAUNCHER_COMMANDS[id]!) : null;
       return { label, icon: <Icon size={14} aria-hidden />, shortcut: key ? formatShortcut(key) : undefined, disabled: gitless && id === "diff", onSelect: () => reopenTab(id) };
-    }),
+    }).flatMap((item) => item.label === "Review and comments" ? [item, ...devicesItem] : [item]),
+    crewViewsItem(crewPreview, () => reopenTab("crew")),
     { label: "Open file…", icon: <File size={14} aria-hidden />, separatorBefore: true, shortcut: formatShortcut(commandShortcut(keymap.data?.rules, "filePicker.toggle") ?? ""), onSelect: () => useUi.getState().setPalette("files") },
     ...(orderChanged(order) ? [{ ...reset, separatorBefore: true }] : []),
   ];
@@ -366,22 +376,22 @@ export function PanelHost({
   // The ⋯ under the strip belongs to the open tab. With one tab, closing it is closing the panel (the ×), so only Maximise shows.
   const maximise: MenuItem[] =
     mode === "sheet" ? [] : [{ label: maximized ? "Restore" : "Maximise panel", icon: maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />, onSelect: onToggleMaximize }];
+  const closeKey = closeTabShortcut(keymap.data?.rules);
   const tabMenuItems: MenuItem[] =
     tab === null
       ? []
       : [
           ...(rowIds.length > 1
             ? [
-                { label: "Close tab", icon: <X size={14} aria-hidden />, onSelect: () => closeWithFocus(tab) },
+                { label: "Close tab", icon: <X size={14} aria-hidden />, shortcut: closeKey, onSelect: () => closeWithFocus(tab) },
                 { label: "Close other tabs", icon: <X size={14} aria-hidden />, onSelect: () => guardClose(rowIds.filter((one) => one !== tab), () => { closeOthers(tab); setSaid("Other tabs closed"); focusTab(tab); }) },
                 { label: "Close all tabs", icon: <X size={14} aria-hidden />, onSelect: () => guardClose(rowIds, () => { closeAll(); setSaid("All tabs closed. Nothing is open."); plusButton.current?.focus(); }) },
               ]
             : []),
           ...maximise.map((item, at) => (at === 0 && rowIds.length > 1 ? { ...item, separatorBefore: true } : item)),
         ];
-
-  // A file's own items come first and the tab's own menu stays whole after them: Close tab, Close other tabs, Close all tabs, Maximise.
-  const fileItems = useFileTabMenu(thread.id, tab, () => tab && closeWithFocus(tab));
+  // A file's own items come first and the tab's own menu stays whole after them; the tab's repository name (its worktree's folder in the task folder) gives the file menu its absolute path.
+  const fileItems = useFileTabMenu(thread.id, tab, () => tab && closeWithFocus(tab), closeKey, target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined);
   const menuItems = withFileItems(fileItems, tabMenuItems);
   const asked = pending?.ids[0];
   const askedSession = asked ? sessionFor(asked) : undefined;
@@ -427,7 +437,7 @@ export function PanelHost({
       <header ref={strip} className="ctx-strip">
         <div ref={list} className="ctx-tabs" role={shown.length > 0 ? "tablist" : undefined} aria-label={shown.length > 0 ? "Panel tabs" : undefined} onKeyDown={onTabKey}>
           {shown.map((id) => {
-            const { label, icon: Icon } = tabOf(id);
+            const { label, icon: Icon } = tabOf(id, repoName);
             return (
               <button
                 key={id}
@@ -511,7 +521,7 @@ export function PanelHost({
       </header>
       {tab === null ? null : (
         <div className="ctx-title">
-          <b>{tabOf(tab).label}</b>
+          <b>{tabOf(tab, repoName).label}</b>
           {subtitle ? <span className="ctx-sub">{subtitle}</span> : null}
           {isFileTab(tab) ? <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionFor(tab); return own ? saveSession(own.key) : undefined; }} /> : null}
           <IconButton
@@ -562,7 +572,7 @@ export function PanelHost({
           </div>
         ) : (
           <div id={`context-${domId(tab)}`} role="tabpanel" aria-labelledby={`${TAB_ID}${domId(tab)}`} className="tabpanel">
-            <PanelBody tab={tab} thread={thread} content={content} />
+            <PanelBody tab={tab} thread={thread} content={content} repoName={target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined} />
           </div>
         )}
       </div>

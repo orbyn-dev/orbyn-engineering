@@ -93,7 +93,7 @@ impl Drop for Leases<'_> {
 impl Core {
     /// Local work only: build the exact rollback in a checkout, bind it and verify it. Nothing is queued, pushed or opened on
     /// the forge. `actor` is `person` for a Revert answer and `watch` for the code's own verification of a broken main.
-    pub(super) async fn prepare_and_verify_forge_correction(
+    pub(in crate::crew) async fn prepare_and_verify_forge_correction(
         self: &Arc<Self>,
         parent: &str,
         target: &MergeTarget,
@@ -422,6 +422,8 @@ impl Core {
             .crew_brief(&task.id)?
             .ok_or_else(|| CoreError::NotFound("corrective brief".into()))?;
         let member = CrewMember::new("core-correction").map_err(CoreError::Invalid)?;
+        // H10: the live-lease check below and the grants it allows are one step with every other grant.
+        let _granting = self.crew_lease_grants.lock().await;
         self.refuse_lease_conflict(&brief, &member, now)
             .map_err(core_error)?;
         let _leases = Leases {
@@ -437,9 +439,9 @@ impl Core {
         .leases()
         .map_err(core_error)?
         {
-            self.store
-                .add_crew_object(&task.id, &CrewObject::Lease(lease))?;
+            self.store.add_crew_lease_grant(&task.id, &lease)?;
         }
+        drop(_granting);
         let flags = crate::crew::index_flags::flagged(Path::new(&correction.checkout))
             .await
             .ok_or_else(|| CoreError::Invalid("the corrective index cannot be read".into()))?;

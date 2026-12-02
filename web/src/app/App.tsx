@@ -1,17 +1,22 @@
-import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
+import { followEnvironmentTheme } from "../api/environmentEvents";
 import { followShell, readShellStatus } from "../api/shell";
-import { SignIn } from "../features/onboarding";
 import { adoptEnvironmentTheme } from "./environmentTheme";
 import { toFailure } from "../lib/useAsync";
 import { useUi, applyTheme } from "../product/state/ui";
 import { ErrorState, Splash } from "../product/ui/states";
-import { onShellEvent, Shell } from "./shell";
+import { onShellEvent, ScreenBoundary, Shell } from "./shell";
 import { useConnection, watchConnection } from "../product/state/connection";
 import { upgradeToast } from "../product/state/healthToasts";
-import { PreviewWindow, previewWindowRoute } from "../features/panels";
+import { AttentionPreview, attentionPreviewRoute, CommandBlocksPreview, commandBlocksPreviewRoute, PreviewWindow, previewWindowRoute } from "../features/panels";
 import { CrewPreview, crewPreviewRoute } from "../features/crew";
 import { PreviewScreen, previewScreenRoute } from "../features/platform";
+import { SnapshotPreview, SnapshotRuntime, snapshotPreviewRoute } from "../features/snapshot";
+import { DevicesPreview, devicesPreviewRoute } from "../features/devices";
+
+/** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
+const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
 
 type Boot =
   | { state: "loading" }
@@ -30,10 +35,40 @@ export function App() {
   const hash = useSyncExternalStore(subscribeHash, readHash);
   const screen = previewScreenRoute(hash);
   const crewScreen = crewPreviewRoute(hash);
+  const snapshotScreen = snapshotPreviewRoute(hash);
+  const devicesScreen = devicesPreviewRoute(hash);
+  if (snapshotScreen && SnapshotPreview) {
+    return (
+      <Suspense fallback={null}>
+        <SnapshotPreview />
+      </Suspense>
+    );
+  }
   if (crewScreen && CrewPreview) {
     return (
       <Suspense fallback={null}>
         <CrewPreview name={crewScreen} />
+      </Suspense>
+    );
+  }
+  if (devicesScreen && DevicesPreview) {
+    return (
+      <Suspense fallback={null}>
+        <DevicesPreview />
+      </Suspense>
+    );
+  }
+  if (commandBlocksPreviewRoute(hash) && CommandBlocksPreview) {
+    return (
+      <Suspense fallback={null}>
+        <CommandBlocksPreview />
+      </Suspense>
+    );
+  }
+  if (attentionPreviewRoute(hash) && AttentionPreview) {
+    return (
+      <Suspense fallback={null}>
+        <AttentionPreview />
       </Suspense>
     );
   }
@@ -88,10 +123,14 @@ function BootedApp() {
   const ready = boot.state === "ready";
   useEffect(() => {
     if (!ready) return;
-    // A theme set from the command line, or Crew Preview switched by a restarted service, reaches an open window when it next takes focus. A re-check that fails turns the flag off.
+    // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
     const recheck = () => void api.info().then((info) => { adoptEnvironmentTheme(info.environment_theme); useConnection.setState({ crewPreview: info.crew_preview === true }); }, () => useConnection.setState({ crewPreview: false }));
+    const stopTheme = followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
     window.addEventListener("focus", recheck);
-    return () => window.removeEventListener("focus", recheck);
+    return () => {
+      window.removeEventListener("focus", recheck);
+      stopTheme();
+    };
   }, [ready]);
   useEffect(() => {
     if (!ready) return;
@@ -122,7 +161,15 @@ function BootedApp() {
         <Splash label="Connecting to Orbyn" />
       );
     case "sign-in":
-      return <SignIn onSignedIn={start} />;
+      // Sign-in is its own chunk, so the boot screen keeps the splash until its code arrives, and a chunk
+      // that does not arrive is answered by the boundary rather than by a blank window.
+      return (
+        <ScreenBoundary>
+          <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
+            <SignIn onSignedIn={start} />
+          </Suspense>
+        </ScreenBoundary>
+      );
     case "failed":
       return (
         <main className="boot">
@@ -131,7 +178,7 @@ function BootedApp() {
       );
     case "ready": {
       const preview = previewWindowRoute(window.location.hash);
-      return preview ? <PreviewWindow {...preview} /> : <Shell />;
+      return <><SnapshotRuntime />{preview ? <PreviewWindow {...preview} /> : <Shell />}</>;
     }
   }
 }

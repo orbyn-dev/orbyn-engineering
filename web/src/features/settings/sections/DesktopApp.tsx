@@ -24,9 +24,10 @@ const PERMISSIONS: Record<string, { title: string; missing: string; open: ShellA
 
 /** What only the desktop app can do. Nothing shows on a plain server. */
 export function DesktopApp() {
-  const status = useAsync("shell-status", (signal) => api.shell(signal), { keep: true });
+  const status = useAsync("shell-status", (signal, how) => api.shell(signal, how.force), { keep: true });
   const pushToast = useUi((state) => state.pushToast);
-  const reload = status.reload;
+  // A shell-changed event reads past any read in flight: that answer may hold the older facts.
+  const reload = status.reloadNow;
   useEffect(() => onShellChange(reload), [reload]);
   if (!status.data?.attached) return null;
   const { cli, permissions } = status.data.facts;
@@ -39,6 +40,11 @@ export function DesktopApp() {
         <SettingRow
           title={settingsLabel("general-command-line-tool")}
           description={cli.installed ? `Installed at ${cli.path}.` : `Not installed. Installs orbyn into ${cli.path}.`}
+          note={
+            cli.installed && cli.on_path === false && cli.folder
+              ? `${cli.folder} isn't on your PATH yet, so a new terminal won't find orbyn. Add it to PATH, then open a new terminal.`
+              : undefined
+          }
         >
           <Button small onClick={() => act(cli.installed ? "remove_cli" : "install_cli")}>
             {cli.installed ? "Remove" : "Install"}
@@ -64,7 +70,9 @@ export function DesktopApp() {
         );
       })}
     </SettingGroup>
-    {permissions.some(({ id }) => Object.hasOwn(PERMISSIONS, id)) && <p className="banner"><Info size={13} aria-hidden />macOS asks the first time a thread needs one. Changes in System Settings can need the app to restart.</p>}
+    {permissions.some((permission) => Object.hasOwn(PERMISSIONS, permission.id)) ? (
+      <p className="banner"><Info size={13} aria-hidden />macOS asks the first time a thread needs one. Changes in System Settings can need the app to restart.</p>
+    ) : null}
     </>
   );
 }

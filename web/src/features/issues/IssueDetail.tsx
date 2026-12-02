@@ -1,5 +1,5 @@
-import { ArrowLeft, ExternalLink as ExternalIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Pencil, Plus } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, ExternalLink as ExternalIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Plus } from "lucide-react";
+import { useRef, useState } from "react";
 import { relativeTime, compactAge } from "../../lib/format";
 import { safeHref } from "../../lib/links";
 import { useWaited } from "../../lib/motion";
@@ -11,22 +11,24 @@ import { PageBar } from "../../product/ui/PageBar";
 import { Button } from "../../ui/controls";
 import { ApiFailure } from "../../api/client";
 import { Markdown } from "../content";
-import { issuesApi, useApiVersion } from "./api";
-import { capText, closedWords, isIssueKey, isTracker, pullWord, stateWord, trackerName } from "./model";
+import { issuesApi, useApiVersion, useEditOffered } from "./api";
+import { activityEventWords, capText, closedWords, isIssueKey, isTracker, linkedChecksWord, pullWord, stateWord, trackerName } from "./model";
 import type { IssueDetail as Detail, LinkedPullRequest } from "./contract";
-import { PlannedControl } from "./Planned";
+import { CommentBox } from "./IssueComment";
+import { IssueTitle, PickerEditor, useDescriptionEditor, type EditProps, type IssueWriter } from "./IssueEdit";
 import { IssueGlyph } from "./IssueGlyph";
+import { Person } from "./IssuePerson";
+import { ReactionBar } from "./IssueReactions";
 import { IssueStateButton } from "./IssueStateMenu";
+import { LinkedThreadsChip } from "./LinkedThreadsChip";
+import { LinkThreadDialog } from "./LinkThreadDialog";
 import { reloadIssueLinks, useIssueThreads } from "./links";
 import { StartThreadDialog } from "./StartThreadDialog";
 
-export function Person({ login }: { login: string }) {
-  return <span className="iss-person"><span className="iss-avatar" aria-hidden>{login.slice(0, 2).toUpperCase()}</span>{login}</span>;
-}
-
-function LinkedThreads({ issue, onStart }: { issue: Detail; onStart(): void }) {
+function LinkedThreads({ issue, onStart, link, onLinked }: { issue: Detail; onStart(): void; link(threadId: string): Promise<boolean>; onLinked(): void }) {
   const { threadIds, loaded, failed, retry } = useIssueThreads(issue);
   const threads = useWorkspace((state) => state.threads);
+  const [linking, setLinking] = useState(false);
   const known = threadIds.flatMap((id) => (threads[id] ? [threads[id]] : []));
   return (
     <section className="iss-card" role="group" aria-label="Linked threads">
@@ -50,17 +52,35 @@ function LinkedThreads({ issue, onStart }: { issue: Detail; onStart(): void }) {
           ))}
         </ul>
       )}
-      <Button icon={<Plus size={14} aria-hidden />} onClick={onStart}>Start a thread from this issue</Button>
+      {failed && known.length > 0 ? (
+        // The read after a link failed while the card still lists what it knew: the header counts the linked threads from
+        // the issue's own read and can already show the new one, so the card says it is behind and Retry reads it again
+        // (the link write itself already succeeded and is not repeated).
+        <div className="iss-start-fail" role="alert">
+          <span className="iss-quiet">Couldn’t refresh the linked threads. The list may be out of date.</span>
+          <Button onClick={() => void retry()}>Retry</Button>
+        </div>
+      ) : null}
+      <div className="iss-thread-acts">
+        <Button icon={<Plus size={14} aria-hidden />} onClick={onStart}>Start a thread from this issue</Button>
+        <Button onClick={() => setLinking(true)}>Link to a thread…</Button>
+      </div>
+      {linking ? <LinkThreadDialog issue={issue} link={link} onClose={() => setLinking(false)} onLinked={onLinked} /> : null}
     </section>
   );
 }
 
 const PULL_ICON = { merged: GitMerge, closed: GitPullRequestClosed, draft: GitPullRequestDraft, open: GitPullRequest } as const;
 
-/** One pull request the tracker reports against the issue. Its words are the tracker's text, capped; only a plain https address is opened. */
+/**
+ * One pull request the tracker reports against the issue. Its words are the tracker's text, capped; only a plain https address is
+ * opened. Its checks are the same counts the pull request list carries, in that list's words; absent checks are unknown and draw
+ * nothing, never "No checks".
+ */
 function PullRow({ pull }: { pull: LinkedPullRequest }) {
   const href = safeHref(pull.url);
   const word = pullWord(pull);
+  const checks = linkedChecksWord(pull.checks);
   const Icon = PULL_ICON[pull.state === "open" && pull.is_draft ? "draft" : pull.state];
   const body = (
     <>
@@ -73,53 +93,97 @@ function PullRow({ pull }: { pull: LinkedPullRequest }) {
         <span>#{pull.number}</span>
         <span>{capText(pull.repository, 80)}</span>
         {pull.closes_issue ? <span>Closes this issue</span> : null}
+        {checks ? (
+          <span className="iss-pr-checks" data-tone={checks.tone}>
+            <span className="sr-only">Checks </span>
+            {checks.label}
+          </span>
+        ) : null}
       </span>
     </>
   );
   return <li>{href ? <a href={href} target="_blank" rel="noopener noreferrer">{body}</a> : <span className="iss-pr-plain">{body}</span>}</li>;
 }
 
-/** What the tracker reports of its own accord, in its order. No CI or checks status: the contract carries none. */
+/** What the tracker reports of its own accord, in its order. A link's checks are drawn when the tracker reported them; unknown draws nothing. */
 function LinkedPullRequests({ pulls }: { pulls: LinkedPullRequest[] }) {
+  // Shown only when the tracker reports a pull request: an empty card on every issue says nothing.
+  if (pulls.length === 0) return null;
   return (
     <section className="iss-card" role="group" aria-label="Linked pull requests">
-      <h2>{pulls.length > 0 ? `Linked pull requests · ${pulls.length}` : "Linked pull requests"}</h2>
-      {pulls.length === 0 ? <p className="iss-quiet">No pull request is linked to this issue.</p> : (
-        <ul className="iss-prs">{pulls.map((pull, at) => <PullRow key={`${at}:${pull.repository}#${pull.number}`} pull={pull} />)}</ul>
-      )}
+      <h2>{`Linked pull requests · ${pulls.length}`}</h2>
+      <ul className="iss-prs">{pulls.map((pull, at) => <PullRow key={`${at}:${pull.repository}#${pull.number}`} pull={pull} />)}</ul>
     </section>
   );
 }
 
-/** `page` is the issue as a page: it adds the Planned description pencil and the linked pull requests after the description; the panel tab does not. */
-export function Body({ issue, page = false }: { issue: Detail; page?: boolean }) {
+function Entry({ issue }: { issue: Detail }) {
+  return (
+    <article className="iss-entry">
+      <header>{issue.author ? <Person login={issue.author.login} /> : <span className="iss-quiet">Unknown author</span>}<span className="iss-quiet">opened {relativeTime(issue.created_at).toLowerCase()}</span></header>
+      {/* Escaped Markdown through the app's safe renderer: no HTML, and remote images stay links. */}
+      <div className="iss-body"><Markdown text={issue.body} remoteImages="link" /></div>
+    </article>
+  );
+}
+
+/** The post with the description editor and the reaction bar: the header's pencil, and the editor in place of the text while it is open. */
+function EditableEntry({ issue, edit }: { issue: Detail; edit: EditProps }) {
+  const { pencil, editor, editing } = useDescriptionEditor(edit);
+  return (
+    <article className="iss-entry">
+      <header>{issue.author ? <Person login={issue.author.login} /> : <span className="iss-quiet">Unknown author</span>}<span className="iss-quiet">opened {relativeTime(issue.created_at).toLowerCase()}</span>{pencil}</header>
+      {editing ? editor : <div className="iss-body"><Markdown text={issue.body} remoteImages="link" /></div>}
+      <ReactionBar issue={issue} write={edit.write} writing={edit.writing} />
+    </article>
+  );
+}
+
+/** The issue's own state changes, oldest first, as one quiet row each: a dot, the sentence, then the time on the right. */
+function Activity({ events }: { events: Detail["activity"] }) {
+  if (!events || events.length === 0) return null;
+  return (
+    <ul className="iss-activity" aria-label="Activity">
+      {events.map((event, at) => (
+        <li key={`${at}:${event.kind}:${event.at}`} className="iss-activity-row">
+          <span className="iss-activity-words">{activityEventWords(event)}</span>
+          <span className="iss-activity-age">{relativeTime(event.at).toLowerCase()}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** `page` is the issue as a page: it adds the description pencil (Planned until the service offers editing) and the linked pull requests after the description; the panel tab does not. */
+export function Body({ issue, page = false, edit }: { issue: Detail; page?: boolean; edit?: EditProps }) {
   return (
     <div className="iss-main">
-      <article className="iss-entry">
-        <header>{issue.author ? <Person login={issue.author.login} /> : <span className="iss-quiet">Unknown author</span>}<span className="iss-quiet">opened {relativeTime(issue.created_at).toLowerCase()}</span>{page ? <PlannedControl label="Edit description" what="Editing the description" className="iss-icb"><Pencil size={13} aria-hidden /></PlannedControl> : null}</header>
-        {/* Escaped Markdown through the app's safe renderer: no HTML, and remote images stay links. */}
-        <div className="iss-body"><Markdown text={issue.body} remoteImages="link" /></div>
-      </article>
+      {page && edit ? <EditableEntry issue={issue} edit={edit} /> : <Entry issue={issue} />}
       {page ? <LinkedPullRequests pulls={issue.linked_pull_requests} /> : null}
+      <Activity events={issue.activity} />
       {issue.comments.map((comment) => (
         <article key={comment.id} className="iss-entry">
           <header>{comment.author ? <Person login={comment.author.login} /> : <span className="iss-quiet">Unknown author</span>}<span className="iss-quiet">{relativeTime(comment.created_at).toLowerCase()}</span></header>
           <div className="iss-body"><Markdown text={comment.body} remoteImages="link" /></div>
         </article>
       ))}
+      {/* The page adds the comment box; the panel tab stays read only. */}
+      {page && edit ? <CommentBox issue={issue} write={edit.write} writing={edit.writing} /> : null}
     </div>
   );
 }
 
-function Facts({ issue, onChanged }: { issue: Detail; onChanged(): Promise<unknown> | void }) {
+/** The issue's facts. `host` is the host the tracker reports for its connection, shown as text only when there is one. */
+function Facts({ issue, edit, host }: { issue: Detail; edit: EditProps; host?: string | null }) {
   return (
     <section className="iss-card" role="group" aria-label="Facts">
       <dl>
-        <dt>State</dt><dd><IssueStateButton issue={issue} onChanged={onChanged} /></dd>
+        <dt>State</dt><dd><IssueStateButton issue={issue} write={edit.write} writing={edit.writing} /></dd>
         <dt>Tracker</dt><dd>{trackerName(issue.tracker)}</dd>
+        {host ? <><dt>Host</dt><dd>{host}</dd></> : null}
         <dt>Author</dt><dd>{issue.author?.login ?? "Unknown"}</dd>
-        <dt>Assignees</dt><dd>{issue.assignees.length === 0 ? <span className="iss-quiet">None</span> : issue.assignees.map((who) => <Person key={who.login} login={who.login} />)}<PlannedControl label="Change assignees" what="Changing assignees"><Plus size={13} aria-hidden /></PlannedControl></dd>
-        <dt>Labels</dt><dd>{issue.labels.length === 0 ? <span className="iss-quiet">None</span> : issue.labels.map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)}<PlannedControl label="Change labels" what="Changing labels"><Plus size={13} aria-hidden /></PlannedControl></dd>
+        <dt>Assignees</dt><dd>{issue.assignees.length === 0 ? <span className="iss-quiet">None</span> : issue.assignees.map((who) => <Person key={who.login} login={who.login} />)}<PickerEditor kind="assignees" {...edit} /></dd>
+        <dt>Labels</dt><dd>{issue.labels.length === 0 ? <span className="iss-quiet">None</span> : issue.labels.map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)}<PickerEditor kind="labels" {...edit} /></dd>
         <dt>Opened</dt><dd>{relativeTime(issue.created_at).toLowerCase()}</dd>
         {closedWords(issue) ? <><dt>Closed</dt><dd>{relativeTime(issue.closed_at!).toLowerCase()}</dd></> : null}
         <dt>Updated</dt><dd>{relativeTime(issue.updated_at).toLowerCase()}</dd>
@@ -128,25 +192,90 @@ function Facts({ issue, onChanged }: { issue: Detail; onChanged(): Promise<unkno
   );
 }
 
-/** One issue as a page, read only: the tracker is where it is written. The one write is Start a thread, from a click. */
-export function IssueDetail({ tracker, scope, issueKey }: { tracker: string; scope: string; issueKey: string }) {
+/** One issue as a page. Start a thread is a click; the state, description, labels and assignees are written only when the service offers them, one write at a time. */
+export function IssueDetail({ tracker, scope, issueKey, host }: { tracker: string; scope: string; issueKey: string; host?: string | null }) {
   const version = useApiVersion();
   const phone = useLayoutWidth() === "phone";
   const [starting, setStarting] = useState(false);
-  const read = useAsync(`issues:detail:${version}:${tracker}:${scope}:${issueKey}`, async (signal) => {
+  const offered = useEditOffered();
+  const detailKey = `issues:detail:${version}:${tracker}:${scope}:${issueKey}`;
+  const activeKey = useRef(detailKey);
+  activeKey.current = detailKey;
+  const metadata = useRef<{ key: string; states: Detail["states"]; reactions: Detail["reactions"] } | null>(null);
+  const metadataRead = useRef(0);
+  const read = useAsync(detailKey, async (signal) => {
     if (!isTracker(tracker) || !isIssueKey(issueKey)) throw new ApiFailure("not_found", "No such tracker.", 404);
-    return issuesApi().get({ tracker, scope, key: issueKey }, signal);
+    const generation = ++metadataRead.current;
+    const next = await issuesApi().get({ tracker, scope, key: issueKey }, signal);
+    const held = metadata.current?.key === detailKey ? metadata.current : null;
+    const merged = { ...next, states: next.states ?? held?.states, reactions: next.reactions ?? held?.reactions };
+    // A stale read or a previous connection must not replace current issue metadata.
+    if (generation === metadataRead.current && activeKey.current === detailKey) {
+      metadata.current = { key: detailKey, states: merged.states, reactions: merged.reactions };
+    }
+    return merged;
   });
   const waited = useWaited(read.status === "loading");
+  // One write at a time on this page, whichever control makes it: a second click, or another control, while one is in flight is
+  // refused and calls nothing. The answer is the updated issue and replaces what is shown; the fields a write leaves out are kept.
+  const [writing, setWriting] = useState(false);
+  const locked = useRef(false);
+  const shown = useRef(read.data);
+  shown.current = read.data;
+  const write: IssueWriter = async (call) => {
+    if (locked.current) return null;
+    locked.current = true;
+    setWriting(true);
+    try {
+      const next = await call();
+      // States and the reaction counts come from some answers only (a plain detail read carries no reactions), so a write must not
+      // empty what the page already showed: the bar would blink off after an unrelated edit.
+      const previous = activeKey.current === detailKey ? shown.current : null;
+      const merged = { ...next, states: next.states ?? previous?.states, reactions: next.reactions ?? previous?.reactions };
+      if (activeKey.current === detailKey && next.tracker === tracker && next.scope === scope && next.key === issueKey) {
+        metadataRead.current += 1;
+        metadata.current = { key: detailKey, states: merged.states, reactions: merged.reactions };
+      }
+      read.setData(merged);
+      void reloadIssueLinks(version);
+      return next;
+    } finally {
+      locked.current = false;
+      setWriting(false);
+    }
+  };
+  // The card's link is a write on this page too: it takes the same guard, then reads the links again from a read that starts
+  // after the write, so the card lists the thread the tracker now holds rather than an answer read before it.
+  const linkThread = async (threadId: string): Promise<boolean> => {
+    const target = read.data;
+    if (!target || locked.current) return false;
+    locked.current = true;
+    setWriting(true);
+    try {
+      await issuesApi().link(threadId, target);
+      // The write confirmed this link even if the later detail read fails. Merge into the current
+      // issue, not the pre-write snapshot, and never copy another issue's fields after navigation.
+      const current = shown.current;
+      if (activeKey.current === detailKey && current && current.tracker === target.tracker && current.scope === target.scope && current.key === target.key) {
+        metadataRead.current += 1;
+        read.setData({ ...current, linked_threads: [...new Set([...current.linked_threads, threadId])] });
+      }
+      await reloadIssueLinks(version, { afterWrite: true });
+      return true;
+    } finally {
+      locked.current = false;
+      setWriting(false);
+    }
+  };
   const back = <a className="iss-back" href={routeHref({ name: "issues" })}><ArrowLeft size={14} aria-hidden />Back to Issues</a>;
   const issue = read.data;
   const href = issue ? safeHref(issue.url) : null;
   const display = issue?.display_key ?? (/^\d+$/.test(issueKey) ? `#${issueKey}` : issueKey);
   return (
     <>
-      <PageBar back={{ name: "issues" }}>
-        <h1 tabIndex={-1} data-page-title>{issue?.title ?? "Issue"}</h1>
-        {issue ? <span className="page-sub"><span className="page-sub-item">{issue.display_key} · {trackerName(issue.tracker)} · {issue.scope}</span><span className="page-sub-item iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}</span></span> : null}
+      <PageBar back={{ name: "issues" }} actions={issue && issue.linked_threads.length > 0 ? <LinkedThreadsChip issue={issue} /> : undefined}>
+        {issue ? <IssueTitle issue={issue} offered={offered} write={write} writing={writing} /> : <h1 tabIndex={-1} data-page-title>Issue</h1>}
+        {issue ? <span className="page-sub"><span className="page-sub-item">{issue.display_key} · {trackerName(issue.tracker)} · {issue.scope}</span><span className="page-sub-item iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}</span>{closedWords(issue) ? <span className="page-sub-item">{closedWords(issue)}</span> : null}</span> : null}
       </PageBar>
       <div className="iss-detail">
         {phone ? null : back}
@@ -164,11 +293,11 @@ export function IssueDetail({ tracker, scope, issueKey }: { tracker: string; sco
                 {href ? <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={14} aria-hidden />Open on {trackerName(read.data.tracker)}</a> : null}
                 <Button tone="primary" onClick={() => setStarting(true)}>Start a thread</Button>
               </div>
-              <Body issue={read.data} page />
+              <Body issue={read.data} page edit={{ issue: read.data, offered, write, writing }} />
             </div>
             <aside className="iss-right">
-              <Facts issue={read.data} onChanged={async () => { await Promise.all([read.reload(), reloadIssueLinks(version)]); }} />
-              <LinkedThreads issue={read.data} onStart={() => setStarting(true)} />
+              <Facts issue={read.data} edit={{ issue: read.data, offered, write, writing }} host={host} />
+              <LinkedThreads issue={read.data} onStart={() => setStarting(true)} link={linkThread} onLinked={() => { void read.refreshQuietly(); }} />
             </aside>
           </div>
         )}

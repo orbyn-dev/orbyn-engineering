@@ -6,15 +6,30 @@ import type { useConnectionKind } from "../../../product/state/connection";
 import { Button } from "../../../ui/controls";
 import type { MenuItem } from "../../../ui/Menu";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import { PageBar } from "../../../product/ui/PageBar";
 import { baseChangeAllowed } from "../model/pullModel";
 import { PullDetailBlocksSkeleton, SignedOutBlock, UnreachableBlock } from "./PullDetailBlocks";
 import { navigate } from "../../../product/state/route";
 
-export type Tab = "summary" | "guide" | "timeline" | "code" | "checks";
+export type Tab = "summary" | "guide" | "timeline" | "code" | "checks" | "run";
 
-export const TAB_LABELS: Record<Tab, string> = { summary: "Summary", guide: "Guide", timeline: "Timeline", code: "Code", checks: "Checks" };
+export const TAB_LABELS: Record<Tab, string> = { summary: "Summary", guide: "Guide", timeline: "Timeline", code: "Code", checks: "Checks", run: "Run" };
 
-export const PAGE_LABELS: Record<Tab, string> = { summary: "Summary", guide: "Guide", timeline: "Conversation", code: "Files changed", checks: "Checks" };
+export const PAGE_LABELS: Record<Tab, string> = { summary: "Summary", guide: "Guide", timeline: "Conversation", code: "Files changed", checks: "Checks", run: "Run" };
+
+/**
+ * The heading line of the pull request page: its title, the Crew run marker when a run made it, and the sub line, as
+ * `pr-detail-cards` and the other pull request frames draw them.
+ */
+export function PullPageHead({ title, sub, mark, actions }: { title: ReactNode; sub: ReactNode; mark?: ReactNode; actions?: ReactNode }) {
+  return (
+    <PageBar back={{ name: "pulls" }} actions={actions}>
+      {title}
+      {mark}
+      <span className="pull-sub">{sub}</span>
+    </PageBar>
+  );
+}
 
 /** The rows of the pull request's More actions menu. */
 export function pullMenuItems({

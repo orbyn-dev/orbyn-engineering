@@ -18,15 +18,17 @@ import type { AcpSessionCapabilities } from "../../generated/AcpSessionCapabilit
 import type { EngineInstalls } from "../../generated/EngineInstalls";
 import type { HistoryScan } from "../../generated/HistoryScan";
 import type { HistorySessionImported } from "../../generated/HistorySessionImported";
+import type { KeybindingReset } from "../../generated/KeybindingReset";
 import type { ProjectScopeCatalog } from "../../generated/ProjectScopeCatalog";
 import type { ProviderList } from "../../generated/ProviderList";
+import type { RecentRequests } from "../../generated/RecentRequests";
 import type { RedactionPatternDetail } from "../../generated/RedactionPatternDetail";
 import type { RedactionPatternInput } from "../../generated/RedactionPatternInput";
 import type { RedactionPatternTest } from "../../generated/RedactionPatternTest";
 import type { RedactionPatternTestInput } from "../../generated/RedactionPatternTestInput";
 import type { RedactionSettings } from "../../generated/RedactionSettings";
 import type { RedactionSurfaceChange } from "../../generated/RedactionSurfaceChange";
-import type { ScopedPreferencesResult } from "../../generated/ScopedPreferencesResult";
+import type { TextGenerators } from "../../generated/TextGenerators";
 import type { TriagePlaybook } from "../../generated/TriagePlaybook";
 
 const q = encodeURIComponent;
@@ -36,13 +38,12 @@ export function listProviders(signal?: AbortSignal) {
   return request<ProviderList>("GET", "/api/providers", undefined, signal);
 }
 
-export function queryPreferences(body: unknown, signal?: AbortSignal) {
-  return request<ScopedPreferencesResult>("POST", "/api/settings/preferences/query", body, signal);
+/** Every enabled engine with its text-generator models and the choice for this scope. */
+export function listTextGenerators(project: string | null, signal?: AbortSignal) {
+  return request<TextGenerators>("GET", project === null ? "/api/text-generators" : `/api/text-generators?project=${q(project)}`, undefined, signal);
 }
 
-export function updatePreferences(body: unknown) {
-  return request<ScopedPreferencesResult>("PUT", "/api/settings/preferences", body);
-}
+export { queryPreferences, updatePreferences } from "../../api/preferences";
 
 export function queryProjectScopes(body: unknown, signal?: AbortSignal) {
   return request<ProjectScopeCatalog>("POST", "/api/settings/project-scopes", body, signal);
@@ -77,6 +78,11 @@ export function saveKeybinding(body: unknown) {
   return request<KeybindingsView>("POST", "/api/keybindings", body);
 }
 
+/** Drops the person's own rule for a command and context, so the built-in key shows again. */
+export function resetKeybinding(body: KeybindingReset) {
+  return request<KeybindingsView>("POST", "/api/keybindings/reset", body);
+}
+
 export function readDiagnostics(signal?: AbortSignal) {
   return request<Diagnostics>("GET", "/api/diagnostics", undefined, signal);
 }
@@ -87,6 +93,21 @@ export function repairDatabase() {
 
 export function stopServiceProcess(pid: number) {
   return request("POST", `/api/diagnostics/processes/${pid}/stop`);
+}
+
+/** Pauses a process this service started; `started` is the row's own start time. */
+export function pauseServiceProcess(pid: number, started: number) {
+  return request("POST", `/api/diagnostics/processes/${pid}/pause`, { started });
+}
+
+/** Resumes a process this service paused; `started` is the row's own start time. */
+export function resumeServiceProcess(pid: number, started: number) {
+  return request("POST", `/api/diagnostics/processes/${pid}/resume`, { started });
+}
+
+/** The service's newest request timings, newest first; read only when the group opens. */
+export function readRecentRequests(signal?: AbortSignal) {
+  return request<RecentRequests>("GET", "/api/diagnostics/trace", undefined, signal);
 }
 
 export function sendOtlp(url: string) {
@@ -138,16 +159,16 @@ export function nativeSessionCapabilities(engineId: string, signal?: AbortSignal
   return request<AcpSessionCapabilities>("GET", `/api/engines/${q(engineId)}/native-sessions/capabilities`, undefined, signal);
 }
 
-export function listNativeSessions(engineId: string, query: string) {
-  return request<AcpNativeSessionPage>("GET", `/api/engines/${q(engineId)}/native-sessions${query}`);
+export function listNativeSessions(engineId: string, query: string, signal?: AbortSignal) {
+  return request<AcpNativeSessionPage>("GET", `/api/engines/${q(engineId)}/native-sessions${query}`, undefined, signal);
 }
 
-export function importNativeSession(engineId: string, body: unknown) {
-  return request<AcpNativeSessionImported>("POST", `/api/engines/${q(engineId)}/native-sessions/import`, body);
+export function importNativeSession(engineId: string, body: unknown, signal?: AbortSignal) {
+  return request<AcpNativeSessionImported>("POST", `/api/engines/${q(engineId)}/native-sessions/import`, body, signal);
 }
 
-export function deleteNativeSession(engineId: string, body: { project_id: string; session_id: string }) {
-  return request("POST", `/api/engines/${q(engineId)}/native-sessions/delete`, body);
+export function deleteNativeSession(engineId: string, body: { project_id: string; session_id: string }, signal?: AbortSignal) {
+  return request("POST", `/api/engines/${q(engineId)}/native-sessions/delete`, body, signal);
 }
 
 export { ApiFailure, NETWORK_ERROR, api, authHeaders } from "../../api/client";
@@ -196,6 +217,11 @@ export function listBrowserProfiles(signal?: AbortSignal) {
 
 export function createBrowserProfile(name: string) {
   return request<BrowserProfile>("POST", "/api/browser-profiles", { name });
+}
+
+/** Changes the stored name only, so a profile open in a tab can be renamed. */
+export function renameBrowserProfile(id: string, name: string) {
+  return request<BrowserProfile>("POST", `/api/browser-profiles/${q(id)}/rename`, { name });
 }
 
 /** Empties cookies, storage and history; the profile and its name stay. */

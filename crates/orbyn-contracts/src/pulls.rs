@@ -37,6 +37,25 @@ pub struct PullRequest {
 }
 
 wire! {
+/// A branch of a project's repository, as its forge sees it: whether the remote already has
+/// it, and the pull request that already comes from it or none. This is the read a pull request
+/// page makes before a pull request exists (issue 506, frame `pr-detail-none`), so `pull_request`
+/// being `None` is an answer, not an error.
+pub struct BranchDetail {
+    /// The repository of the project the branch was read in: the one asked for, else the project's own folder.
+    pub repo_id: String,
+    pub branch: String,
+    /// The `origin` remote-tracking ref that holds the branch, such as `origin/feat/login`. `None`
+    /// means the branch is not pushed; it is as fresh as the last fetch.
+    pub remote_ref: Option<String>,
+    /// The pull request whose head is this branch: the open one with the highest number, else the
+    /// latest of any state. `None` means none was opened from it: a pull request needs a branch the
+    /// remote has, so a branch that is not pushed is answered without asking the forge.
+    pub pull_request: Option<PullRequest>,
+}
+}
+
+wire! {
 pub struct RequestedReviewer {
     /// A login, or a team's slug.
     pub name: String,
@@ -101,10 +120,16 @@ pub struct PullDetails {
     #[ts(optional)]
     pub approval_count: Option<u32>,
     /// The signed-in viewer's latest review: `approved`, `changes_requested`,
-    /// `commented`, `dismissed`, `pending` or `none`.
+    /// `commented`, `dismissed`, `pending` or `none`. Absent when the read could not
+    /// see every review, so the viewer's may be past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub viewer_review_state: Option<String>,
+    /// Whether the forge can merge the pull request: `mergeable`, `conflicting` or
+    /// `unknown`. Absent when the forge does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mergeable: Option<String>,
 }
 }
 
@@ -200,8 +225,14 @@ pub struct PullFile {
     pub additions: u64,
     pub deletions: u64,
     pub patch: Option<String>,
-    /// Marked viewed in Orbyn. Marks are kept by this service, per project.
+    /// Marked viewed. On a GitHub pull request this is GitHub's own `viewerViewedState` for the
+    /// file; on a forge without viewed files, or while GitHub cannot be asked, it is this
+    /// service's mark, kept per project.
     pub viewed: bool,
+    /// The mark is GitHub's own. False when this service keeps the mark itself: on a forge with no
+    /// viewed files, while GitHub's state cannot be read, or when GitHub did not save a mark the
+    /// person made here (the mark is then still shown, never dropped).
+    pub viewed_synced: bool,
 }
 }
 
@@ -413,6 +444,8 @@ pub struct StackAction {
 wire! {
 pub struct PullWatch {
     pub thread_id: String,
+    /// The repository the watch belongs to: the project's id for the primary repository, as every `repo_id` here.
+    pub repo_id: String,
     pub number: u64,
     pub created_at: String,
 }
@@ -524,6 +557,7 @@ pub struct ForgeStatus {
     pub installed: bool,
     pub version: Option<String>,
     pub signed_in: bool,
+    pub enabled: bool,
     pub accounts: Vec<String>,
     /// The login the CLI is signed in as; `None` when signed out or the forge has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -551,6 +585,11 @@ pub struct MergePull {
     /// Removes agent credit lines from the merge commit body.
     #[serde(default)]
     pub strip_credits: bool,
+    /// This merge's own choice to remove agent credit lines. When present it wins over the account setting
+    /// "Remove agent credits on merge", in both directions; absent, the setting (or `strip_credits`) applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remove_agent_credits: Option<bool>,
     /// The head commit the person saw. The forge refuses the merge if the branch has moved on.
     /// Only GitHub and GitLab (not a rebase) are fully guarded: the forge itself refuses a moved head.
     /// For Azure, Forgejo, Bitbucket and a GitLab rebase the service reads the head just before the

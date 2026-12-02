@@ -1,13 +1,14 @@
-//! Engines Orbyn can run with nothing set up, because each speaks ACP from its own
-//! CLI. One is offered only when its program is on this machine, and its own login
-//! stays its own: an agent that is not signed in says so when it runs.
+//! Engines Orbyn can run with nothing set up. Each is offered only when its program is
+//! on this machine, and its own login stays its own: an agent that is not signed in
+//! says so when it runs. Muse Code has no ACP mode, so only the engine host starts it.
 
 use orbyn_contracts::{CustomEngine, EngineTier};
 
 use super::instances::LOCAL_ACP_DRIVER;
 use crate::error::{CoreError, Result};
 
-/// One CLI and how to reach its ACP mode.
+/// One CLI and how to reach it. `args` is its ACP mode; Muse Code has none and runs
+/// only on the engine host.
 pub struct KnownEngine {
     pub id: &'static str,
     pub name: &'static str,
@@ -88,6 +89,16 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         not_from: &[],
     },
     KnownEngine {
+        id: "droid",
+        name: "Factory Droid",
+        programs: &["droid"],
+        args: &["exec", "--output-format", "acp"],
+        env: &[],
+        // UNVERIFIED command: T3 Code's registry data is fetched at run time, so its source has no Droid line; `exec --output-format acp` is from Factory's and Zed's guides, not in Factory's exec reference. A failed start shows. Its autonomy level is unobserved, so it stays labelled until a run shows it asks.
+        asks: false,
+        not_from: &[],
+    },
+    KnownEngine {
         id: "fx",
         name: "fx",
         programs: &["fx"],
@@ -98,6 +109,16 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         asks: false,
         // The `fx` JSON viewer from npm or Homebrew has the same name.
         not_from: &["node_modules/fx", "Cellar/fx"],
+    },
+    KnownEngine {
+        id: "glm",
+        name: "GLM",
+        programs: &["glm-acp-agent"],
+        args: &[],
+        env: &[],
+        // UNVERIFIED command: the registry's `glm-acp-agent` (T3 knows the id, not the command) is the npm package of that name, for the Z.AI GLM Coding Plan. Whether it asks before an edit is unobserved.
+        asks: false,
+        not_from: &[],
     },
     KnownEngine {
         id: "grok",
@@ -144,6 +165,45 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         not_from: &[],
     },
     KnownEngine {
+        id: "kiro",
+        name: "Kiro",
+        programs: &["kiro-cli"],
+        args: &["acp", "--agent-engine=v3", "--auth-method=cli"],
+        env: &[],
+        // Kiro starts a session in autopilot, which acts without asking, until a client turns it off; both Orbyn paths write its supervised value now (the ACP driver at session setup and on a later advert, the host family likewise), so this stays labelled only because Kiro asks nothing through ACP. The arguments are T3 Code's (packages/provider-kiro, commit 9168ca73d). `--auth-method=cli` keeps tokens inside Kiro; V3 is the engine T3 Code speaks.
+        asks: false,
+        not_from: &[],
+    },
+    KnownEngine {
+        id: "mistral-vibe",
+        name: "Mistral Vibe",
+        programs: &["vibe-acp"],
+        args: &[],
+        env: &[],
+        // UNVERIFIED command: `vibe-acp` is what Mistral's and Zed's guides name; installed with the `mistral-vibe` package next to `vibe`. Whether it asks before an edit is unobserved.
+        asks: false,
+        not_from: &[],
+    },
+    KnownEngine {
+        id: "muse",
+        name: "Muse Code",
+        programs: &["muse"],
+        args: &[],
+        env: &[],
+        asks: true,
+        not_from: &[],
+    },
+    KnownEngine {
+        id: "omp",
+        name: "Oh My Pi",
+        programs: &["omp"],
+        args: &["acp"],
+        env: &[],
+        // UNVERIFIED command: `omp acp` is the subcommand the package ships; guides also show `--mode acp`. If the program rejects it the start fails and says so. Unobserved, so it stays labelled.
+        asks: false,
+        not_from: &[],
+    },
+    KnownEngine {
         id: "opencode",
         name: "OpenCode",
         programs: &["opencode"],
@@ -173,6 +233,15 @@ impl KnownEngine {
     /// Found on this machine, and not another CLI that shares the name.
     fn found(&self, program: &str) -> bool {
         crate::host::process::resolve(program).is_some_and(|command| !self.is_other(&command))
+    }
+
+    /// The same check against a given PATH, so a test never changes the process's own.
+    #[cfg(test)]
+    pub(crate) fn found_in(&self, search: &std::ffi::OsStr) -> bool {
+        self.programs.iter().any(|program| {
+            crate::host::process::resolve_in(program, search)
+                .is_some_and(|command| !self.is_other(&command))
+        })
     }
 
     pub(crate) fn is_other(&self, command: &crate::host::process::ResolvedCommand) -> bool {
@@ -293,6 +362,55 @@ mod tests {
     }
 
     #[test]
+    fn a_muse_program_on_path_is_the_muse_engine() {
+        let dir = crate::testing::TempDir::new();
+        let program = dir
+            .path()
+            .join(if cfg!(windows) { "muse.exe" } else { "muse" });
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let search = std::env::join_paths([dir.path()]).unwrap();
+        let muse = known_engine("muse").unwrap();
+        assert_eq!(muse.programs, ["muse"]);
+        assert!(muse.args.is_empty(), "the host family runs `muse serve`");
+        assert!(muse.asks);
+        assert!(muse.found_in(&search));
+    }
+
+    #[test]
+    fn the_acp_agents_added_for_the_host_launch_as_their_own_docs_say() {
+        let launch = |id: &str| {
+            let engine = known_engine(id).unwrap();
+            (engine.programs.to_vec(), engine.args.to_vec())
+        };
+        assert_eq!(
+            launch("kiro"),
+            (
+                vec!["kiro-cli"],
+                vec!["acp", "--agent-engine=v3", "--auth-method=cli"]
+            )
+        );
+        assert_eq!(
+            launch("droid"),
+            (vec!["droid"], vec!["exec", "--output-format", "acp"])
+        );
+        assert_eq!(launch("omp"), (vec!["omp"], vec!["acp"]));
+        assert_eq!(
+            launch("mistral-vibe"),
+            (vec!["vibe-acp"], Vec::<&str>::new())
+        );
+        assert_eq!(launch("glm"), (vec!["glm-acp-agent"], Vec::<&str>::new()));
+        assert_eq!(launch("kimi"), (vec!["kimi"], vec!["acp"]));
+        for id in ["kiro", "droid", "omp", "mistral-vibe", "glm", "kimi"] {
+            assert_eq!(known_engine(id).unwrap().as_custom().tier, EngineTier::Acp);
+        }
+    }
+
+    #[test]
     fn a_same_named_cli_from_another_package_is_not_the_engine() {
         let other = std::path::Path::new("lib")
             .join("node_modules")
@@ -327,7 +445,18 @@ mod tests {
             .filter(|e| !e.asks)
             .map(|e| e.id)
             .collect();
-        assert_eq!(silent, ["deepseek", "fx"]);
+        assert_eq!(
+            silent,
+            [
+                "deepseek",
+                "droid",
+                "fx",
+                "glm",
+                "kiro",
+                "mistral-vibe",
+                "omp"
+            ]
+        );
     }
 }
 

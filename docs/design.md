@@ -66,10 +66,10 @@ weight, never bold. Sizes stay on the scale in `tokens.css`.
 
 The window is a 40px title bar over two columns: the sidebar and the main sheet. Tokens:
 `--titlebar-h` 40px, `--sidebar-w` 224px, `--context-w` 380px, `--rail-w` 300px (Ledger
-details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 12.5px
+details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 13px
 (`--text-nav`), 11.5px (`--text-label`) and 22px (`--text-page`) joined the type scale.
 
-- Title bar (`app/TitleBar.tsx`): 12.5px muted text with the sidebar toggle, "Orbyn"
+- Title bar (`app/TitleBar.tsx`): 13px muted text with the sidebar toggle, "Orbyn"
   (medium weight, ink) and the page label (the thread title on a thread, otherwise the page
   name or the settings section). It carries the build identity at the right and, in Ledger, "N waiting on you" in
   amber. In the desktop app on macOS it leaves `--lights-w` on the left for the traffic
@@ -82,7 +82,7 @@ details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 12.5p
   undo notices above it. The selected row has the `--color-selected` fill.
 - Project folders is the default arrangement ("Group threads by project" in Settings › Threads
   keeps working). A folder row shows the project badge, its name and an amber count of threads
-  waiting on you. Its threads are nested rows (25px, 32px left padding, 12.5px) with the
+  waiting on you. Its threads are nested rows (25px, 32px left padding, 13px) with the
   status at the right: spinner, amber dot, age or "Failed" in red. The flat arrangement
   still has pinned rows, the Working shelf, snoozed and settled groups, and drag and drop.
 - Main sheet: `--color-background`, 12px top-left radius, 1px `--color-border` on the
@@ -101,7 +101,7 @@ details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 12.5p
 ## Thread
 
 - Transcript: your message is a right-aligned `--color-message` bubble; the agent's text is
-  soft ink. Tool calls read as a short trail (a 1px rule at the left, 26px rows, 12.5px
+  soft ink. Tool calls read as a short trail (a 1px rule at the left, 26px rows, 13px
   muted text, ink icons). A failed call is the only red row: a red cross, the command, and
   "Output" at the end. A finished turn folds into one trail row.
 - Needs you: an approval or question is an amber card (`--color-warnSoft`, 16px radius) with
@@ -209,15 +209,20 @@ Threads.
 
 ## Side panel tabs
 
-The side panel starts with no tab in every thread. Its strip is the + launcher (Changes, Browser,
-Activity, Side chat, Tools and, until the left-bar explorer replaces it, Files) and the maximise and
-close buttons; the empty panel offers Changes, Browser and Tools. Tabs are browser-style: the ⋯ under
-the strip closes the tab, the others or all of them, a drag reorders (a line shows where it lands, the other
-slots slide aside over `--m-fast`, Escape cancels) and "Reset tab order" shows only once the order has
-changed. Which tabs are open, their order and the active one are remembered per thread, and closing the
-panel does not forget them. An entry shows the key its command already has (Changes ⌘D, Browser ⌘⇧J, Ctrl on Windows) and the rest show none. Options whose screens do not exist yet (Crew views,
-Open file) stay hidden until they do. Files is the one old destination kept in the launcher while the
-left-bar explorer (shell PR 1b) is built; the explorer removes it, so the two never ship together for long.
+The side panel starts with no tab in every thread. Its strip is the tabs, the + launcher and the
+maximise and close buttons. The launcher lists the panel's surfaces (Changes, Browser, Activity, Side chat, Tools,
+Linked threads, Review and comments, then Devices (Beta) and, when the service offers one, Library),
+then Crew views drawn as Planned and Open file…, which opens the file picker; the empty panel says
+"Add a tab with +, or open a file from the left bar." and offers Changes, Browser and Tools. Tabs are
+browser-style: the ⋯ under the strip closes the tab, the others or all of them, a drag reorders (a line
+shows where it lands, the other slots slide aside over `--m-fast`, Escape cancels) and "Reset tab order"
+shows only once the order has changed. Which tabs are open, their order and the active one are
+remembered per thread, and closing the panel does not forget them. An entry shows the key its command
+already has (Changes ⌘D, Browser ⌘⇧J, Open file… ⌘P, Ctrl on Windows) and the rest show none; the tab
+menu's Close tab follows the person's keymap for `rightPanel.close` and shows no key once they remove
+it. Files is no tab: the left bar's Files view is the explorer, which opens a file as a tab, and a
+Files id saved before it is dropped. Crew views opens nothing until something reads a thread's crew
+views; the Crew Review queue is a screen of its own and stays preview-only.
 
 ## Settings
 

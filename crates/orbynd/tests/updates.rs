@@ -174,7 +174,11 @@ async fn server_compares_a_release_manifest_and_keeps_it_when_it_disappears() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
+        // A service that never asks for the manifest must fail the test, not hang it.
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+            .await
+            .expect("the service never asked for the update manifest")
+            .unwrap();
         let mut buffer = [0u8; 2048];
         let _ = socket.read(&mut buffer).await;
         let body = r#"{"version":"99.0.0","notes":"Big release"}"#;
@@ -191,10 +195,15 @@ async fn server_compares_a_release_manifest_and_keeps_it_when_it_disappears() {
                 "--update-manifest".into(),
                 format!("http://127.0.0.1:{port}/manifest.json"),
             ],
-            ..Options::default()
+            // The harness runs every service offline, and an offline service makes no automatic update
+            // request at all (05324e5b4); this test is about the one request it does make.
+            env: vec![("ORBYN_OFFLINE".into(), "0".into())],
         },
     );
-    server.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("the manifest server never finished")
+        .unwrap();
     for _ in 0..500 {
         if app(&service).await["latest"] == "99.0.0" {
             break;
@@ -240,7 +249,7 @@ async fn update_events_send_the_status_then_each_change() {
     );
     let found = tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(Ok(chunk)) = body.next().await {
-            for frame in parser.push(&chunk) {
+            for frame in parser.push(&chunk).expect("test SSE frames fit the cap") {
                 let status: Value = serde_json::from_str(&frame).unwrap();
                 if status["app"]["latest"] == "99.0.0" {
                     return true;
@@ -290,6 +299,45 @@ async fn a_link_waits_for_the_window_and_arrives_as_a_route() {
 }
 
 #[tokio::test]
+async fn a_link_the_shell_took_is_acknowledged_once() {
+    let dir = TempDir::new();
+    let (mut service, _thread) = setup(&dir, desktop(), "codex").await;
+    let nonce = "0123456789abcdef0123456789abcdef";
+    let route = format!("/api/links/ack/{nonce}");
+    assert_eq!(service.json(&route).await, json!({ "acknowledged": false }));
+
+    let line = json!({ "type": "open_link", "url": format!("orbyn://new/p1?ack={nonce}") });
+    say(&mut service, &line.to_string());
+    let mut acknowledged = false;
+    for _ in 0..500 {
+        if service.json(&route).await["acknowledged"] == true {
+            acknowledged = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(acknowledged, "the shell's link never arrived");
+    assert_eq!(service.json(&route).await, json!({ "acknowledged": false }));
+
+    for bad in ["not-a-nonce", "ABCDEF0123456789ABCDEF0123456789"] {
+        let response = service
+            .get(&format!("/api/links/ack/{bad}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400, "{bad}");
+    }
+    let no_token = service
+        .client
+        .get(format!("{}/api/links/ack/{nonce}", service.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(no_token.status(), 401);
+    service.stop().await;
+}
+
+#[tokio::test]
 async fn a_window_reaches_the_shell_only_through_listed_actions() {
     let dir = TempDir::new();
     let (mut service, _thread) = setup(&dir, desktop(), "codex").await;
@@ -315,7 +363,13 @@ async fn a_window_reaches_the_shell_only_through_listed_actions() {
         .send("/api/shell/actions", json!({ "action": "zoom_in" }))
         .await;
     assert_eq!(code, 422);
-    assert_eq!(server.json("/api/shell").await["attached"], false);
+    let status = server.json("/api/shell").await;
+    assert_eq!(status["attached"], false);
+    // Background work reports its profile and that no rule holds it, with or without a shell.
+    assert_eq!(
+        status["background"],
+        json!({ "paused": false, "rule": null, "profile": "balanced" })
+    );
 }
 
 #[tokio::test]
@@ -390,6 +444,61 @@ async fn the_shell_hears_when_work_starts_and_ends() {
             break;
         }
     }
+}
+
+#[tokio::test]
+async fn the_shell_hears_waiting_runs_and_leaves_archived_unread_out() {
+    async fn activity(service: &mut Service, matches: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..500 {
+            let mut line = String::new();
+            service.stdout.read_line(&mut line).unwrap();
+            assert!(!line.is_empty(), "stdout closed");
+            let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if value["type"] == "activity" && matches(&value) {
+                return value;
+            }
+        }
+        panic!("the activity line never arrived");
+    }
+
+    let dir = TempDir::new();
+    let (mut service, thread) = setup(&dir, desktop(), "codex").await;
+    service.admit(&thread, "[approve]").await;
+    for _ in 0..500 {
+        if service.run_state(&thread).await == "awaiting_approval" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(service.run_state(&thread).await, "awaiting_approval");
+    let seen = activity(&mut service, |line| {
+        line["running"] == 1 && line["waiting"] == 1
+    })
+    .await;
+    assert_eq!(seen["keep_awake"], true);
+
+    let approval = service.pending().await;
+    let (status, decided) = service.decide(approval["id"].as_str().unwrap(), true).await;
+    assert_eq!(status, 200, "{decided}");
+    assert_eq!(service.finished(&thread).await, "completed");
+    let seen = activity(&mut service, |line| {
+        line["running"] == 0 && line["waiting"] == 0
+    })
+    .await;
+    assert_eq!(seen["keep_awake"], false);
+
+    let (status, _) = service.patch(&thread, json!({ "unread": true })).await;
+    assert_eq!(status, 200, "{status}");
+    let seen = activity(&mut service, |line| line["unread"] == 1).await;
+    assert_eq!(seen["unread"], 1);
+    let (status, _) = service.patch(&thread, json!({ "archived": true })).await;
+    assert_eq!(status, 200, "{status}");
+    let seen = activity(&mut service, |line| line["unread"] == 0).await;
+    assert_eq!(seen["unread"], 0);
+    let (status, _) = service.patch(&thread, json!({ "archived": false })).await;
+    assert_eq!(status, 200, "{status}");
 }
 
 #[tokio::test]

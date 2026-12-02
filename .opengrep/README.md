@@ -6,10 +6,26 @@ finding, and **does not replace CodeQL**.
 
 ## What is here
 
-- `rules/rust.yaml`, `rules/web.yaml`: six Rust and six TypeScript or JavaScript rules, written from the project's
-  risk list (process spawning and shells, SQL built with `format!`, TLS verification, `unsafe`, secret-named values in
-  logs, `eval`, unsafe HTML, secrets in browser storage, reflected HTML from a request URL, first-occurrence-only
-  `replace`, incomplete HTML-comment stripping).
+- `rules/rust.yaml`, `rules/web.yaml`: nine Rust and seven TypeScript or JavaScript rules. The starter set was written
+  from the project's risk list (process spawning and shells, SQL built with `format!`, TLS verification, `unsafe`,
+  secret-named values in logs, `eval`, unsafe HTML, secrets in browser storage, reflected HTML from a request URL,
+  first-occurrence-only `replace`, incomplete HTML-comment stripping). Four rules cover a CodeQL query the starter set
+  did not:
+  - `orbyn-rust-request-path-to-fs` for `rust/path-injection`: the request's own URL text reaching a filesystem path,
+    with this repository's `resolve` confinement as the sanitizer.
+  - `orbyn-rust-sql-built-query-reaches-execute` for `rust/sql-injection`: a `format!`-built statement reaching a query
+    call through a variable, which the inline `orbyn-rust-sql-format` rule cannot see.
+  - `orbyn-rust-secret-field-in-log` for `rust/cleartext-logging`: a secret-named field reaching a log call through
+    another value; `redact`, `redacted_tail` and length-only reads are sanitizers.
+  - `orbyn-js-regex-escape-skips-backslash` for `js/incomplete-sanitization`: `replace(/[…]/g, "\\$&")`, in either
+    quote style, whose character class matches no backslash of its own: not negated, and without a `\W`, `\S` or `\D`
+    shorthand, a `\x5c` or `\u005c` escape, an octal `\134`, an escaped backslash, or a range that spans a backslash
+    (`[A-z]`, `[[-^]`). The pattern reads the class as the JavaScript grammar does, token by token from the left with no
+    backtracking into a token: an atom, or an atom, a hyphen and an atom (a range); a hyphen after a completed range, a
+    leading hyphen, an escaped `\-` and a hyphen before `]` are literals, so `[A-Z-a.]`, `[A-Z-a-z]` and `[A-Z---a]` are
+    reported ([#1840](https://github.com/orbyn-dev/orbyn-engineering/issues/1840)). A range with an escaped hex, unicode,
+    octal or control endpoint cannot be classified, so it is skipped rather than guessed. A `\p{…}` property escape is
+    outside the rule.
 - `tests/`: a matching case and a safe look-alike for every rule. A rule is unproven without both. The workflow runs
   them first.
 
@@ -26,14 +42,50 @@ opengrep scan --config .opengrep/rules --exclude .opengrep --exclude node_module
 
 Use only local rules: a `p/...` ruleset or `opengrep validate` downloads from `semgrep.dev`.
 
-## Status against CodeQL (one snapshot, 2026-11-21)
+## Status against CodeQL (record updated 2026-11-27)
 
-On the same commit these rules found 7 of CodeQL's 11 open alerts. The other four are three Rust alerts that are
-false positives on reading (a method named `conflicts`, a JSON field named `trusted`, a fixture string named
-`secret_id`) and one regex-escaping case with no rule. The engine could not parse six Rust files (`&raw const`,
-async closures), among them process and sandbox code. Nothing here covers what CodeQL's Rust queries find in product
-code. Do not turn CodeQL off until the comparison on the `orbyn-opengrep` skill's CI-gate page has been run side by
-side for a stretch chosen in advance.
+Gap 3 of issue #849 is closed for the literal replacement the rule matches: `orbyn-js-regex-escape-skips-backslash`
+covers `js/incomplete-sanitization` written as `"\\$&"` or `'\\$&'` — the same replacement in either quote style — with
+a matching case and a safe look-alike for each, and the one instance it named
+(`web/src/styles/tokens.test.ts:165`) is fixed, so the helper now carries a backslash through instead of eating it.
+
+What the rule does not read, so this record does not claim it: a replacement built another way (a variable, `$1` with a
+capture group, `replaceAll`); a regex flag other than `g`, so `/[…]/gi` and a flagless `/[…]/` are not matched; a negated
+class, which is skipped even where it really does exclude a backslash (`/[^\\]/` is not reported); a class range with an
+escaped endpoint, skipped rather than classified, which can hide a real finding; and a class that matches a backslash of
+its own, including through a range such as `[A-z]` or `[[-^]`, which needs no backslash-specific fix, though other
+regex metacharacters in that class may still need their own escaping.
+
+Gap 4 (a side-by-side run) was done on 2026-12-02: Opengrep v2.0.0 against CodeQL's open alerts over `crates`,
+`desktop` and `web/src`, recorded with raw JSON in [evidence/side-by-side-2026-12-02.md](evidence/side-by-side-2026-12-02.md).
+It found 240 findings in 70 files, **11 files that would not parse** (five more than gap 1's six), and confirmed the two
+misses: Opengrep does not look in test/tooling/script files (where all 11 CodeQL alerts are) and has no rule for
+`cleartext-transmission` or multi-character sanitization, and covers `reflected-xss` only for `req.url` reaching
+`res.end`, `res.send` or `res.write`.
+
+Gaps 1, 2 and 5 stay **open** and need the owner's decision; none is accepted here, and the advisory workflow stays
+non-required. The parser set below is enlarged by the 2026-12-02 run.
+
+- **Gap 1 — parser limits, not rules.** The 2026-12-02 run found **eleven** files Opengrep v2.0.0 could not parse,
+  the six the issue names plus five more: `crates/orbyn-code-sandbox/src/quickjs.rs`,
+  `crates/orbyn-core/src/crew/cancel.rs`, `crates/orbyn-core/src/governance/computer/cdp.rs`,
+  `crates/orbyn-core/src/governance/computer/mod.rs`, `crates/orbyn-core/src/host/process.rs`,
+  `crates/orbyn-core/src/host/process/unix_tree.rs`, `crates/orbynd/src/bin/orbyn_fake_engine/acp.rs`,
+  `desktop/src-tauri/src/snapshot/ax.rs`, `desktop/src-tauri/src/snapshot/macos.rs`, `desktop/src-tauri/src/system.rs`,
+  `web/src/api/client.ts`. Several are process, sandbox, governance and snapshot code; a clean scan says nothing
+  about them. Decision needed: wait for a parser fix, rewrite the constructs, or keep CodeQL's Rust analysis for them.
+- **Gap 2 — no rule for what CodeQL's Rust queries find.** `rust/path-injection`, `rust/sql-injection` and
+  `rust/cleartext-logging` have taint rules with tests. Still missing: cleartext transmission (telling `http` from
+  `https` needs the configured endpoint, which a rule cannot see) and the cross-file flow where request data reaches
+  a filesystem path across the route/core boundary (needs `--enable-interfile` and `taint_interfile: true`, a workflow
+  change neither made nor measured). Decision needed: accept the gap or fund those rules.
+- **Gap 4 — the side-by-side run has not happened.** Decision needed: choose the stretch in advance, then record what
+  each scanner reports and the other misses (the CI-gate method in the `orbyn-opengrep` skill).
+- **Gap 5 — the session-storage question.** Ten test files write the launch token with
+  `sessionStorage.setItem("orbyn.token", ...)` (the issue counted seven). Decision needed: whether the product should
+  keep it there; it is a design decision, not a rule.
+
+Do not turn CodeQL off until gap 4 has run for that stretch and the owner has accepted gaps 1, 2 and 5.
 
 ## Findings are leads
 

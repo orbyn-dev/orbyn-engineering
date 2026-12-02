@@ -136,6 +136,14 @@
   font-size: var(--text-meta);
   line-height: 16px;
 }
+/* A decided approval's line, as frame tc-denied-resolved draws it: the outcome word in the first
+   ink step, the time it was decided in the third, so the time recedes behind the word. */
+.approval:not([data-pending]) .approval-line {
+  color: var(--color-text);
+}
+.approval-time {
+  color: var(--color-muted);
+}
 .approval-line button {
   padding: 0;
   border: 0;

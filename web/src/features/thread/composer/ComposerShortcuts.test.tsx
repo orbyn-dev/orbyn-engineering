@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import "../../../app/routeScreens.test-support";
 import { App } from "../../../app/App";
 import { runHandlers } from "../../../product/shell/shortcuts";
 import { installMockFetch } from "../../../test-support";
@@ -59,6 +60,7 @@ async function openThread(id: string) {
   const box = await screen.findByRole("textbox", { name: /^Message/ });
   await screen.findByRole("button", { name: /^Effort:/ });
   // The dispatcher needs the keymap, which loads asynchronously.
+  // Real wait: the keymap is ready when its request has been answered and applied; nothing on screen shows it, so give it a moment.
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   return box;
 }
@@ -129,6 +131,7 @@ describe("composer menu shortcuts (K41)", () => {
     render(<App />);
     // The key lives on the thread's header, so it works with the Details popover closed.
     await screen.findByRole("button", { name: "Details" });
+    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     await chord(user, "g");
     const dialog = await screen.findByRole("dialog", { name: "Switch branch" });
@@ -142,6 +145,7 @@ describe("composer menu shortcuts (K41)", () => {
     render(<App />);
     // The key lives on the thread's header, so it works with the Details popover closed.
     await screen.findByRole("button", { name: "Details" });
+    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     await chord(user, "g");
     const dialog = await screen.findByRole("dialog", { name: "Switch branch" });
@@ -157,6 +161,7 @@ describe("composer menu shortcuts (K41)", () => {
       render(<App />);
       await screen.findByRole("heading", { name: /What should we build in/ });
       await screen.findByRole("button", { name: "Current checkout" });
+      // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     };
 

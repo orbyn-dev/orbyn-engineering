@@ -37,7 +37,7 @@ export function NeedsRow({ item, rank, handlers }: { item: NeedsItem; rank: numb
     <li className="ny-item" data-kind={item.kind}>
       <span className="ny-rk" aria-hidden>{rank}</span>
       <div className="ny-tt">
-        <b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.title}</b>
+        <b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.kind === "could_not_stop" ? `${KIND_ONE[item.kind]}: ${item.title}` : item.title}</b>
         <div className="ny-m">
           {item.kind === "review" && item.risk ? <span className="ny-tag" data-tone={item.risk === "high" || item.overdue ? "amber" : item.risk === "low" ? "lo" : undefined}>Risk · {RISK_WORD[item.risk]}</span> : null}
           {item.kind === "review" && item.undo ? <span className="ny-tag" data-tone="lo">{UNDO_WORD[item.undo]}</span> : null}
@@ -46,9 +46,11 @@ export function NeedsRow({ item, rank, handlers }: { item: NeedsItem; rank: numb
         {item.cost ? <div className="ny-cost">{item.cost}</div> : null}
         {item.hint ? <div className="ny-m">{item.hint}</div> : null}
       </div>
-      <div className="ny-ac">
-        {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
-      </div>
+      {item.actions.length > 0 ? (
+        <div className="ny-ac">
+          {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -66,9 +68,11 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
       {item.kind === "could_not_start" ? null : <span className="ny-e">{item.engine ?? item.from}</span>}
       {item.cost ? <span className="ny-ln">{item.cost}</span> : null}
       {item.hint ? <span className="ny-k">{item.hint}</span> : null}
-      <div className="ny-ca">
-        {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
-      </div>
+      {item.actions.length > 0 ? (
+        <div className="ny-ca">
+          {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
+        </div>
+      ) : null}
     </li>
   );
 }

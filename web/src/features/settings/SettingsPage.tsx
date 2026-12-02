@@ -1,7 +1,7 @@
 import { SCOPE_LINE_SECTIONS, SettingsScopeProvider } from "./rows/SettingsScopeContext";
 import { ScopeSentence } from "./rows/ScopeSentence";
 import { SettingRowIds } from "./rows/SettingRow";
-import { searchSettings, settingSearchId } from "./settingsSearch";
+import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
 import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
@@ -15,7 +15,7 @@ import { routeHref, type SettingsSection, type SettingsSubPage } from "../../pro
 import { Button, IconButton } from "../../ui/controls";
 import { AppearanceSection } from "./pages/Appearance";
 import { KeybindingsSection } from "./pages/Keybindings";
-import { AccountSection, useAccountAvailable } from "../account";
+import { AccountSection, useAccountGate } from "../account";
 import { CrewSettingsSection, useCrewFlag } from "../crew";
 import { BrowserProfilesSection } from "./browser/BrowserProfiles";
 import { MaintenanceSection } from "./maintenance/Maintenance";
@@ -90,14 +90,17 @@ const views: Record<SettingsSection, () => React.JSX.Element | null> = {
 };
 
 /** Settings fill the main area of the frame: a section list on the left, the open section on the right. */
-export function SettingsPage({ section, sub = null, unknown, onClose }: { section: SettingsSection | null; sub?: SettingsSubPage | null; unknown?: string; onClose(): void }) {
-  return <SettingsScopeProvider section={section ?? "general"}><SettingsPageContent section={section} sub={sub} unknown={unknown} onClose={onClose} /></SettingsScopeProvider>;
+export function SettingsPage({ section, sub = null, unknown, row, onClose }: { section: SettingsSection | null; sub?: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
+  return <SettingsScopeProvider section={section ?? "general"}><SettingsPageContent section={section} sub={sub} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
+
+/** The rows an address can name: `chat/search-engine` is the row `chat-search-engine`. A Map, so a key such as `constructor` finds nothing. */
+const ADDRESS_ROWS = new Map<string, string>(SETTINGS.flatMap((item) => (item.id.startsWith(`${item.section}-`) ? [[`${item.section}/${item.id.slice(item.section.length + 1)}`, item.id] as [string, string]] : [])));
 
 /** A page name from an address, as the note shows it: plain text, shortened. */
 const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : name);
 
-function SettingsPageContent({ section, sub, unknown, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; onClose(): void }) {
+function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
   const sectionRoute = (next: SettingsSection) => ({ name: "settings" as const, section: next, selection: route.name === "settings" ? route.selection : undefined, machine: route.name === "settings" ? route.machine : undefined });
   const ref = useRef<HTMLElement | null>(null);
@@ -105,16 +108,31 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
   const setRef = useCallback((element: HTMLElement | null) => { ref.current = element; return measure(element); }, [measure]);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [target, setTarget] = useState<{ id: string } | null>(null);
-  const shell = useAsync("settings-search-shell", (signal) => api.shell(signal), { keep: true });
-  const info = useAsync("settings-search-info", (signal) => api.info(signal));
-  const platform = shell.status === "ready" && info.status === "ready" ? info.data.platform : undefined;
-  const quitConfirmationAvailable = shell.data?.attached === true && platform === "macos";
+  const [target, setTarget] = useState<{ id: string; anchor?: boolean } | null>(null);
+  const shell = useAsync("settings-search-shell", (signal, how) => api.shell(signal, how.force), { keep: true });
+  // A row that exists only on macOS is left out of search elsewhere, so a result never lands on a missing row.
+  const info = useAsync("environment-identity", (signal) => api.info(signal));
   // The Account category exists only while the sign-in gate is on: no dead entry, nothing disabled-looking.
-  const accountOn = useAccountAvailable();
+  const account = useAccountGate();
+  const accountOn = account.on;
+  // The Account branch's own read answers `available`. Its flag is false until that read answers, so before the answer
+  // that false is not yet a fact and the note waits: a gate that is on would flash an off Account. The same read settles
+  // it; what is drawn stays the flag's to decide. A failed read stays unknown, so it draws no note either.
+  const accountOffKnown = account.known && !accountOn;
   // Crew is Preview: its category exists only while the service says Crew is on.
   const crewOn = useCrewFlag();
-  const current = (section === "account" && !accountOn) || (section === "crew" && !crewOn) ? "general" : (section ?? "general");
+  // This page reads the same connection info the Crew flag comes from. The flag is false until the app's start-time read
+  // answers; before this read answers too, that false is not yet a fact, so the note waits: a Crew that is on would flash it.
+  // Once this read answers it settles the note; what is drawn stays the flag's to decide.
+  const crewOffKnown = info.status === "ready" && info.data.crew_preview !== true;
+  // A page that is off on this device opens General with a note that says so (a page that does not exist has its own note).
+  const off = (section === "account" && !accountOn) || (section === "crew" && !crewOn);
+  const current = off ? "general" : (section ?? "general");
+  // Neither flag is off until its read has answered, so the note waits for that answer rather than flashing a page that is on.
+  const offKnown = section === "crew" ? crewOffKnown : section === "account" ? accountOffKnown : false;
+  const note = unknown !== undefined
+    ? { key: `unknown:${unknown}`, text: `There is no setting called “${shown(unknown)}” in this app. Showing General instead.` }
+    : off && section && offKnown ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
   const View = views[current];
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;
@@ -139,7 +157,8 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
   }, [onClose]);
 
   const sectionResults = groups.flatMap((group) => group.sections).filter((entry) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn) && labels[entry].toLowerCase().includes(query.trim().toLowerCase()));
-  const reloadShell = shell.reload;
+  // A shell-changed event reads past any read in flight: that answer may hold the older facts.
+  const reloadShell = shell.reloadNow;
   useEffect(() => onShellChange(reloadShell), [reloadShell]);
   const results = useMemo(() => {
     const available = new Set<"cli" | "accessibility" | "screen_recording">();
@@ -147,8 +166,15 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
     for (const permission of shell.data?.facts?.permissions ?? []) {
       if (permission.id === "accessibility" || permission.id === "screen_recording") available.add(permission.id);
     }
-    return searchSettings(query, shell.data?.attached === true, available, platform);
-  }, [query, shell.data, platform]);
+    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos");
+  }, [query, shell.data, info.data]);
+
+  // An address that names a row on the open page: reveal it, and ring it until the next click or key.
+  useEffect(() => {
+    const id = section && addressRow !== undefined && section === current ? ADDRESS_ROWS.get(`${section}/${addressRow}`) : undefined;
+    if (id) setTarget({ id, anchor: true });
+    else setTarget((now) => (now?.anchor ? null : now));
+  }, [section, addressRow, current]);
 
   useEffect(() => {
     if (!target) return;
@@ -156,6 +182,14 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
     if (!page) return;
     let frame = 0;
     let finished = false;
+    let ringed: HTMLElement | null = null;
+    const unring = () => {
+      ringed?.removeAttribute("data-anchored");
+      document.removeEventListener("pointerdown", unring, true);
+      document.removeEventListener("keydown", unring, true);
+      ringed?.removeEventListener("blur", unring);
+      ringed = null;
+    };
     const reveal = () => {
       if (finished) return;
       const row = page.querySelector<HTMLElement>(`[id="${target.id}"]`);
@@ -166,6 +200,18 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
         if (row.closest("[hidden]")) return;
         row.scrollIntoView?.({ block: "center" });
         row.focus({ preventScroll: true });
+        // The route's own focus handoff (useRouteFocus) runs when the lazily loaded screen turns ready, which can be after this:
+        // it leaves a focused row that says it was put there on purpose.
+        row.setAttribute("data-focus-kept", "true");
+        row.addEventListener("blur", () => row.removeAttribute("data-focus-kept"), { once: true });
+        if (target.anchor) {
+          // No timer: the ring stays while the row has focus, and goes with the next click or key.
+          ringed = row;
+          row.setAttribute("data-anchored", "true");
+          document.addEventListener("pointerdown", unring, true);
+          document.addEventListener("keydown", unring, true);
+          row.addEventListener("blur", unring);
+        }
         finished = true;
         observer.disconnect();
       });
@@ -173,7 +219,7 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
     const observer = new MutationObserver(reveal);
     observer.observe(page, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
     reveal();
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); unring(); };
   }, [target, current]);
 
   // The section list scrolls (down on a short window, sideways on a narrow one), so the open section is kept in view.
@@ -219,7 +265,15 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
             </> : <p role="status">No settings found</p>}
           </div>
         ) : null}
-        <nav className="settings-nav" aria-label="Settings sections">
+        <nav
+          className="settings-nav"
+          aria-label="Settings sections"
+          onFocus={(event) => {
+            // The browser's focus scroll moves the row part-way, centring the chip it reveals, and can stop short of
+            // the end, so at a phone width the last chip stays clipped under the edge. Reveal the chip the keyboard reached.
+            if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+          }}
+        >
           {groups.map((group) => (
             <div key={group.label ?? group.sections[0]} className="settings-group-list">
               {group.label ? <p className="settings-group">{group.label}</p> : null}
@@ -238,6 +292,8 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
         </nav>
       </div>
       <div className="settings-main">
+        {/* The page owns the only h1; its sections start at h2. */}
+        <h1 className="sr-only" tabIndex={-1} data-page-title>{open ? SUBPAGES[open].label : labels[current]}</h1>
         <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} />
         <header className="settings-head">
           <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
@@ -247,17 +303,17 @@ function SettingsPageContent({ section, sub, unknown, onClose }: { section: Sett
         </header>
         <div className="settings-scroll">
           <div className="settings-body">
-            {unknown !== undefined && dismissed !== unknown ? (
+            {note && dismissed !== note.key ? (
               <div className="settings-note" role="status">
-                <span>There is no setting called “{shown(unknown)}” in this app. Showing General instead.</span>
-                <Button small onClick={() => setDismissed(unknown)}>Dismiss</Button>
+                <span>{note.text}</span>
+                <Button small onClick={() => setDismissed(note.key)}>Dismiss</Button>
               </div>
             ) : null}
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}
             {current === "general" ? <p className="settings-scope"><Info size={13} aria-hidden />{shell.data?.attached ? "Desktop app · applies to this computer" : "Applies to this computer"}</p> : null}
             {current === "maintenance" ? <p className="settings-scope"><Info size={13} aria-hidden />Applies to this computer</p> : null}
             <SettingRowIds.Provider value={(title) => settingSearchId(current, title)}>
-              <SettingsSubPageContext.Provider value={open}>{current === "general" ? <GeneralSection quitConfirmationAvailable={quitConfirmationAvailable} /> : <View key={current} />}</SettingsSubPageContext.Provider>
+              <SettingsSubPageContext.Provider value={open}><View key={current} /></SettingsSubPageContext.Provider>
             </SettingRowIds.Provider>
           </div>
         </div>

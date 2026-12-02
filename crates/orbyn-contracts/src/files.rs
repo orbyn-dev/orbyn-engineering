@@ -61,16 +61,27 @@ pub struct ResolveThreadPath {
     pub basis: ThreadPathBasis,
     // The caller's current thread cwd, fenced against moves during resolution.
     pub cwd: String,
+    /// A multi-repository thread's repository; absent is the primary one (docs/multi-repo.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
 }
 }
 
 wire! {
 pub struct ResolvedThreadPath {
+    /// The thread's stored folder, which the request fenced against.
     pub cwd: String,
-    // An existing safe file inside the selected thread cwd, never a sibling.
+    // An existing safe file inside the selected checkout (a repository's worktree for a
+    // multi-repository thread), never a sibling.
     pub checkout_path: Option<String>,
     // Git-relative metadata can name missing/deleted files and checkout siblings.
     pub repository_path: Option<String>,
+    /// The repository the coordinates are in: the one asked for, or the one a task-folder
+    /// reference names; absent is an ordinary thread (docs/multi-repo.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
 }
 }
 
@@ -80,6 +91,10 @@ pub struct WriteFile {
     pub content: String,
     /// The revision this edit started from; `None` means the file must not exist.
     pub base_revision: Option<String>,
+    /// A multi-repository thread's repository; absent is the primary one (docs/multi-repo.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
 }
 }
 
@@ -115,6 +130,10 @@ pub struct OpenInEditor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub column: Option<u32>,
+    /// A multi-repository thread's repository; absent is the primary one (docs/multi-repo.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
 }
 }
 
@@ -125,6 +144,10 @@ pub struct FileDiff {
     pub additions: u32,
     pub deletions: u32,
     pub patch: String,
+    /// The repository of a multi-repository thread the file is in; absent for an ordinary thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
 }
 }
 

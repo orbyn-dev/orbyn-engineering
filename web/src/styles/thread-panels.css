@@ -7,7 +7,7 @@
   border: 0;
   border-radius: var(--radius-md);
   color: var(--color-textSoft);
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .layout-toggles .topbar-details[aria-pressed="true"] {

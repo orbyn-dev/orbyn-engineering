@@ -2,6 +2,7 @@
 
 mod activity;
 mod app_update;
+mod browser;
 mod chrome;
 mod core_process;
 mod desktop_origin;
@@ -11,12 +12,14 @@ mod image_picker;
 mod links;
 mod menu;
 mod person_key;
+mod power;
 mod presence;
 mod restart_policy;
 mod shell_state;
+mod snapshot;
 mod system;
 mod window_actions;
-mod window_chrome;
+mod window_frame;
 
 use core_process::{CoreProcess, ServiceMessage};
 use links::ServicePort;
@@ -173,6 +176,39 @@ fn launch_core(app: &AppHandle) {
                 }
             }
             ServiceMessage::Activity(now) => activity::apply(&messages, now),
+            ServiceMessage::PageCheck {
+                request_id,
+                url,
+                viewport,
+                screenshot,
+                allowed_ms,
+                console_ms,
+                metrics,
+                probe,
+            } => {
+                // A request from a service this shell no longer runs is answered by nobody: the
+                // next service asks again for the work it still has.
+                if messages
+                    .state::<ServiceGeneration>()
+                    .0
+                    .load(Ordering::SeqCst)
+                    == generation
+                {
+                    browser::on_request(
+                        &messages,
+                        browser::Request {
+                            request_id,
+                            url,
+                            viewport,
+                            screenshot,
+                            allowed_ms,
+                            console_ms,
+                            metrics,
+                            probe,
+                        },
+                    );
+                }
+            }
             ServiceMessage::ChooseProjectImage { request_id } => {
                 image_picker::choose(&messages, request_id)
             }
@@ -388,11 +424,6 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
             links::open_outside(&opening, &url);
             NewWindowResponse::Deny
         });
-    let builder = builder.on_page_load(|window, payload| {
-        if payload.event() == tauri::webview::PageLoadEvent::Started {
-            window_chrome::restore(&window);
-        }
-    });
     // One title bar: the web bar, with the native title bar merged into it and the traffic lights over it.
     #[cfg(target_os = "macos")]
     let builder = match chrome::frame_for(std::env::consts::OS) {
@@ -400,14 +431,26 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
             .traffic_light_position(tauri::LogicalPosition::new(x, y)),
-        chrome::Frame::Native => builder,
+        // Only Windows draws the web controls, but the match must name every frame.
+        chrome::Frame::Native | chrome::Frame::Drawn => builder,
+    };
+    // On Windows the web bar draws Minimize, Maximize and Close too, so the window has no native frame.
+    #[cfg(target_os = "windows")]
+    let builder = match chrome::frame_for(std::env::consts::OS) {
+        chrome::Frame::Drawn => builder.decorations(false).shadow(true),
+        chrome::Frame::Unified { .. } | chrome::Frame::Native => builder,
     };
     let window = builder.build()?;
+    // The Menu button runs its items through `window_frame::window_menu_run`; accelerators with a hidden menu are NOT observed.
+    #[cfg(target_os = "windows")]
+    let _ = window.hide_menu();
     #[cfg(not(target_os = "macos"))]
     sync_tray(app, current_theme(app));
     shell_state::load(app);
     let zoom = *app.state::<Zoom>().0.lock().expect("zoom");
     window.set_zoom(zoom)?;
+    #[cfg(windows)]
+    window_frame::install_hit_test(&window, app.state::<window_frame::MaximizeRect>());
     Ok(())
 }
 
@@ -486,25 +529,39 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // The frame is chosen in `chrome`; a saved decoration state must not bring the native one back.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        - tauri_plugin_window_state::StateFlags::DECORATIONS,
+                )
+                // A page check's window is hidden and belongs to no one: the plugin would restore
+                // it, and a restore ends in `show()` and `set_focus()`, so it is left out entirely.
+                // Application windows keep their state.
+                .with_filter(|label| !browser::is_check_window(label))
+                .build(),
+        )
         .manage(Core(Mutex::new(None)))
         .manage(presence::Presence::default())
+        .manage(snapshot::SnapShot::default())
         .manage(Restarts::default())
         .manage(ServiceGeneration::default())
         .manage(app_update::Updates::default())
         .manage(WaitingLinks(Mutex::new(Vec::new())))
         .manage(ServicePort::default())
         .manage(Zoom::default())
+        .manage(window_frame::MaximizeRect::default())
         .manage(activity::KeepAwake::default())
         .manage(menu::QuitItem::default())
-        .manage(window_chrome::Chrome::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, window_chrome::window_chrome])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, window_frame::window_menu_run, window_frame::window_set_maximize_rect])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();
@@ -518,14 +575,18 @@ fn main() {
                     open_link(&links, url.to_string());
                 }
             });
-            // The installer registers the scheme; a portable copy does it here.
+            // The installer registers the configured schemes; a portable copy does it here.
+            // A check build with no configured schemes must not replace the person's handler.
             #[cfg(windows)]
-            let _ = app.deep_link().register("orbyn");
+            let _ = app.deep_link().register_all();
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 for url in urls {
                     open_link(&handle, url.to_string());
                 }
             }
+            // The shell reports lock, battery and low-power state so the service can
+            // pause background refreshes; it starts before the service it tells.
+            power::start(&handle);
             // Core schedules the app update check (startup, every six hours) and asks the
             // shell for it, so the setting and ORBYN_OFFLINE are honoured in one place.
             std::thread::spawn(move || launch_core(&handle));
@@ -544,11 +605,7 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             WindowEvent::ThemeChanged(theme) if window.label() == "main" => sync_tray(window.app_handle(), *theme),
             // A permission is granted in System Settings, away from this window.
-            WindowEvent::Focused(true) => {
-                window_chrome::notify(window.app_handle());
-                system::report(window.app_handle());
-            },
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } if window.label() == "main" => window_chrome::notify(window.app_handle()),
+            WindowEvent::Focused(true) => system::report(window.app_handle()),
             _ => {}
         })
         .build(tauri::generate_context!())
@@ -556,7 +613,6 @@ fn main() {
 
     app.run(|app, event| match event {
         RunEvent::Exit => {
-            window_chrome::shutdown();
             app_update::shutdown(app);
             app.state::<activity::KeepAwake>().set(false);
             if let Some(core) = app.state::<Core>().0.lock().expect("core slot").take() {

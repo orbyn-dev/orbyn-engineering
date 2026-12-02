@@ -9,7 +9,7 @@ async fn each_catalog_key_outside_the_allowlist_from_a_peer_is_not_applied_and_i
     let core = on(&dir, "a");
     let api = Arc::new(FakeDeviceApi::new());
     let foreign = not_allowlisted();
-    assert_eq!(foreign.len(), 53);
+    assert_eq!(foreign.len(), 59);
     let mut sent = Vec::new();
     let mut valid = 0;
     for key in &foreign {
@@ -46,12 +46,15 @@ async fn each_catalog_key_outside_the_allowlist_from_a_peer_is_not_applied_and_i
         "default_project_scripts",
         "enable_agent_browser_access",
         "enable_agent_device_access",
+        // A source-control host is switched off on this computer only.
+        "disabled_source_control_hosts",
         // Cost and reach: kept out by the rule in docs/account.md, each by name.
         "default_engine",
         "default_model_options",
         "default_model",
         "fallback_model",
         "text_generation_model",
+        "text_generation_models",
         "default_effort",
         "default_thread_env_mode",
         // A peer could turn model calls back on.
@@ -122,12 +125,19 @@ async fn a_peers_keybinding_to_an_approval_command_or_a_dialog_key_is_kept_never
     peer(&api, future(), sent.clone());
     let _worker = start(&core, &api);
     until(&core, |core| {
-        core.keybindings().rules.contains(&good) && online(core)
+        core.keybindings().rules.iter().any(|seen| {
+            seen.key == good.key && seen.command == good.command && seen.when == good.when
+        }) && online(core)
     })
     .await;
     let view = core.keybindings();
     for rule in &bad {
-        assert!(!view.rules.contains(rule), "{rule:?}");
+        assert!(
+            !view.rules.iter().any(|seen| seen.key == rule.key
+                && seen.command == rule.command
+                && seen.when == rule.when),
+            "{rule:?}"
+        );
     }
     assert!(
         !view

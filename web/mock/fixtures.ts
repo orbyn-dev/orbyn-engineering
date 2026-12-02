@@ -23,6 +23,7 @@ import type {
   WorkspaceStatus,
   LimitsOverview,
 } from "../src/api/types.ts";
+import { multiRepoThreadId } from "./multiRepo.ts";
 
 /** Fixed under test. In the dev server, "now" at startup, so ages read realistically. */
 export const T0 = process.env.VITEST ? Date.UTC(2026, 9, 31, 9, 0, 0) : Date.now();
@@ -356,6 +357,12 @@ export function threads(): Thread[] {
       last_run_state: "awaiting_approval",
     }),
     baseThread("t-empty", "p-site", "New thread", "claude", -9000),
+    // A multi-repository thread (docs/multi-repo.md): the one the Repos chip and its dialog draw in the dev mock.
+    baseThread(multiRepoThreadId, "p-app", "Apply the login redirect fix in two repositories", "claude", -2000, {
+      model: "claude-opus-5-5",
+      cwd: "/Users/dev/Library/Application Support/Orbyn/threads/t-multi-repo",
+      last_run_state: "completed",
+    }),
   ];
   manyTitles.forEach((title, at) => {
     list.push(
@@ -478,6 +485,7 @@ export function pendingApprovals(): Approval[] {
       state: "pending",
       decided_by: null,
       decided_at: null,
+      via: null,
       created_at: iso(-320),
     },
     {
@@ -490,6 +498,7 @@ export function pendingApprovals(): Approval[] {
       state: "pending",
       decided_by: null,
       decided_at: null,
+      via: null,
       created_at: iso(-300),
     },
     {
@@ -502,6 +511,7 @@ export function pendingApprovals(): Approval[] {
       state: "pending",
       decided_by: null,
       decided_at: null,
+      via: null,
       created_at: iso(-620),
     },
   ];
@@ -605,6 +615,29 @@ const longToolOutput = Array.from(
   { length: 60 },
   (_, at) => `test approvals::tests::case_${String(at).padStart(3, "0")}_expires_open_approvals_when_the_driver_exits ... ok`,
 ).join("\n");
+
+/** The mock's imported thread, for the transcript-imported scenario and its frame. */
+export function importedThread(): Thread {
+  return baseThread("t-imported", "p-app", "Redirect loop on logout", "claude", -240, {
+    model: "claude-opus-5-5",
+    source: "orbyn-transcript",
+    imported_at: "2026-11-22T10:00:00Z",
+  });
+}
+
+/** The imported history as ordinary log events, with no tool calls or reasoning. */
+export function importedLog(): WireThreadEvent[] {
+  return sequence([
+    ...logOf("t-imported", "r-imported", -240, [
+      { type: "RUN_STARTED", threadId: "t-imported", runId: "r-imported" },
+      ...user("u1", "The logout page redirects back to itself in a loop."),
+      ...assistant("a1", "The cookie is cleared after the redirect has already fired, so the next request still looks signed in. I would clear it first."),
+      ...user("u2", "Do that, then check the sign-in page does the same."),
+      ...assistant("a2", "Done: the cookie is cleared before the redirect, and the sign-in page already did it in that order."),
+      { type: "RUN_FINISHED", threadId: "t-imported", runId: "r-imported", outcome: { type: "success" } },
+    ]),
+  ]);
+}
 
 export function logs(): Record<string, WireThreadEvent[]> {
   const pending = pendingApprovals();
@@ -1093,7 +1126,6 @@ export const lifecycle = (): NonNullable<Thread["lifecycle"]> => ({
   parent_thread_id: null,
   relation: null,
   permission_mode: "supervised",
-  plan_mode: false,
 });
 
 export const usageEngines = (): EngineUsage[] => {
@@ -1227,6 +1259,27 @@ export const pageFiles = () => [
   { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: "@@ -14,4 +14,4 @@\n export function after(req) {\n-  return \"/home\"\n+  return inside(next) ? next : \"/\"\n }", viewed: false },
   { path: "auth/redirect.test.ts", previous_path: null, status: "modified", additions: 2, deletions: 2, patch: "@@ -1,2 +1,2 @@\n-old\n+new", viewed: false },
 ];
+
+/** The linked pull request's forge comments: one unresolved review thread and one resolved. */
+export const pullConversation = () => ({
+  comments: [],
+  threads: [
+    {
+      id: "th-redirect", resolved: false, path: "auth/redirect.ts", line: 15,
+      comments: [{
+        id: "c-redirect", kind: "review", author: "sam-reyes", body: "Does inside() reject //evil.com?",
+        created_at: iso(-420), path: "auth/redirect.ts", line: 15,
+      }],
+    },
+    {
+      id: "th-test", resolved: true, path: "auth/redirect.test.ts", line: 8,
+      comments: [{
+        id: "c-test", kind: "review", author: "riley-chen", body: "Added the case for a protocol-relative next value.",
+        created_at: iso(-360), path: "auth/redirect.test.ts", line: 8,
+      }],
+    },
+  ],
+});
 
 export const pullList = () => [
   listed(142, "Return to the page people came from", {
@@ -1376,9 +1429,9 @@ export function limits(scenario: string, checkedAt: string): LimitsOverview {
 }
 
 /**
- * MOCK ONLY: the "codemode" scenario's thread log (docs/code-mode.md). It replaces the log of t-approval with a search, a
+ * DEV AND TEST ONLY: the "codemode" scenario's thread log (docs/code-mode.md). It replaces the log of t-approval with a search, a
  * describe, a finished run, a run that paused on an approval, and the approval itself with a `via`. The run records behind
- * them are in mock/codemode.ts. Not a contract: the real shapes arrive with the backend.
+ * them are in mock/codemode.ts. The approval's `via` is display-only and not on the wire yet.
  */
 export function codeModeLog(): WireThreadEvent[] {
   const server = "mcp__orbyn_engineering__";

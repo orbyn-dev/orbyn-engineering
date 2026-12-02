@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ApiFailure } from "../../../../api/client";
 import type { FlowFinding } from "../../../../generated/FlowFinding";
 import type { FlowLane } from "../../../../generated/FlowLane";
@@ -6,13 +6,18 @@ import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import { ErrorState, Empty, Loading } from "../../../../product/ui/states";
 import { Button } from "../../../../ui/controls";
 import { DownIcon, RightIcon, StageIcon } from "./glyphs";
-import { cellOf, decidedBy, laneWord, plain, roundView, STAGES, stageWord, when } from "./model";
+import { cellOf, decidedBy, resumedNote, wasResumed, laneWord, plain, roundView, STAGES, stageWord, taskFinal, when } from "./model";
 import { checkWord, findingStatusWord, laneFacts } from "../../map/model";
 import { useTaskWrite, WriteStatus } from "../../writes/TaskWrite";
 import { useFlowTask, useRefresh } from "./useFlow";
 import { ReviewConsent, consentKey } from "./ReviewConsent";
 import { RequiredLanes } from "./RemoveLane";
 import { flowApi } from "./api";
+import { RunPage } from "../../runpage/RunPage";
+import { TaskArtifacts } from "./TaskArtifacts";
+import { TaskGates } from "./TaskGates";
+import { RestartHistory } from "./RestartHistory";
+import { RouteChoose } from "./RouteChoose";
 
 /** The Review queue is not a tab of the Crew view yet, so Review has nowhere to open. */
 const NO_QUEUE = "The Review queue is not in this app yet";
@@ -52,12 +57,28 @@ export function FlowZoom({ id, onBack, onCrew }: { id: string; onBack(): void; o
 function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: React.ReactNode; onChanged(): Promise<void> | void }) {
   const { row } = detail;
   const round = roundView(row);
-  const final = ["passed", "stopped", "cancelled"].includes(row.state);
+  const final = taskFinal(row.state);
   // The zoom has no card flags: Cancel is for a task that has not ended, and Re-run checks for one that passed (the board's card also
   // offers it for some stopped tasks). The service decides and refuses the rest.
   const write = useTaskWrite({ id: row.id, name: row.name, allowCancel: !final, allowRerun: row.state === "passed", onDone: onChanged });
   const cancel = write.can("cancel");
   const rerun = write.can("rerun");
+  // The Run page, the artifacts view and the gates view are this task's records as screens of their own: the Run page and the
+  // artifacts view read their own routes, and the gates view reads this task's detail. None of them writes.
+  const [view, setView] = useState<"task" | "run" | "artifacts" | "gates">("task");
+  if (view === "run") {
+    return (
+      <div className="fv-body fv-zoom">
+        <RunPage detail={detail} onBack={() => setView("task")} />
+      </div>
+    );
+  }
+  if (view === "artifacts") {
+    return <TaskArtifacts id={row.id} name={row.name || "Untitled task"} onBack={() => setView("task")} />;
+  }
+  if (view === "gates") {
+    return <TaskGates id={row.id} name={row.name || "Untitled task"} onBack={() => setView("task")} />;
+  }
   return (
     <div className="fv-body fv-zoom">
       <div className="fv-crumb">
@@ -66,6 +87,15 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
         <span className="fv-badge">{round.text}</span>
         <span className="fv-badge">{plain(row.state)}</span>
         <span className="fv-spacer" />
+        <button type="button" className="fv-off" onClick={() => setView("artifacts")}>
+          Artifacts
+        </button>
+        <button type="button" className="fv-off" onClick={() => setView("gates")}>
+          Gates
+        </button>
+        <button type="button" className="fv-off" onClick={() => setView("run")}>
+          Run page
+        </button>
         <button type="button" className="fv-off" disabled={!cancel.enabled} title={cancel.why ?? undefined} onClick={() => write.ask("cancel")}>
           Cancel
         </button>
@@ -75,6 +105,11 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
       </div>
       <WriteStatus id={row.id} op={write.op} />
       {write.dialog}
+      {wasResumed(row) ? (
+        <p className="fv-note" role="note">
+          {resumedNote(row)}
+        </p>
+      ) : null}
       {detail.truncated ? (
         <p className="fv-note" role="note">
           A list of this task was cut at its cap; the newest are shown.
@@ -111,6 +146,11 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
 
       {detail.same_engine_security_high ? <p className="fv-note">Same-engine Security review raises this task to High risk.</p> : null}
       <RequiredLanes task={row.id} name={row.name || "Untitled task"} onChanged={onChanged} />
+
+      <RestartHistory id={row.id} />
+
+      {/* A task refused at its start: why no engine was picked, and the way to choose another (frame acp-status-crew-start-refused). */}
+      {row.could_not_start ? <RouteChoose row={row} reassign={write.reassign} /> : null}
 
       <div className="fv-two">
         <section className="fv-box" aria-label="Brief">

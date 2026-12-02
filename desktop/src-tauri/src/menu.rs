@@ -9,9 +9,11 @@ use std::sync::Mutex;
 /// The line under the version in the native About panel. The holder matches LICENSE; the text lives here only.
 #[cfg(target_os = "macos")]
 const ABOUT_COPYRIGHT: &str = "© 2026 Anh Dang";
+// The native About panel is built only in the macOS app submenu, so the import is gated with it.
+#[cfg(target_os = "macos")]
+use tauri::menu::AboutMetadata;
 use tauri::menu::{
-    AboutMetadata, Menu, MenuBuilder, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
-    SubmenuBuilder,
+    Menu, MenuBuilder, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, SubmenuBuilder,
 };
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
@@ -45,9 +47,6 @@ fn set_zoom(app: &AppHandle, window: &WebviewWindow, value: f64) {
             .lock()
             .expect("viewer zoom")
             .set(window.label(), value);
-    }
-    if window.label() == "main" {
-        crate::window_chrome::notify(app);
     }
 }
 
@@ -137,6 +136,11 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
         app.exit(0);
         return;
     }
+    run(app, id);
+}
+
+/// Runs one menu item by id, for the native menu and the web Menu button.
+pub fn run(app: &AppHandle, id: &str) {
     let focused = focused_window(app);
     let window = match window_actions::target(id, focused.as_ref().map(|window| window.label())) {
         Target::MainCommand(command) => {
@@ -311,17 +315,6 @@ fn window_submenu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
         .minimize()
         .maximize()
         .build()
-}
-
-/// The installed menu remains registered for accelerators when its main-window menubar is hidden.
-pub fn popup(
-    window: &WebviewWindow,
-    position: tauri::LogicalPosition<f64>,
-) -> Result<(), &'static str> {
-    let menu = window.menu().ok_or("unavailable")?;
-    window
-        .popup_menu_at(&menu, position)
-        .map_err(|_| "unavailable")
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {

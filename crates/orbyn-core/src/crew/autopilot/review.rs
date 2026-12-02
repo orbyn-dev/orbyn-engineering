@@ -97,7 +97,9 @@ impl ActionReview for GateReview {
     async fn review(&self, scope: &RunScope, ask: &ActionAsk) -> Review {
         match self.0.upgrade() {
             Some(core) => core.crew_review_action(scope, ask).await,
-            None => Review::Pass,
+            // The core is gone, so no lease, rule or worktree can be read. This path never passes:
+            // not knowing is a refusal, as everywhere else on the gate.
+            None => Review::Deny("Orbyn could not check this action.".to_owned()),
         }
     }
 }
@@ -225,11 +227,24 @@ impl Core {
         };
         let project = self.store.thread(&run.lead_thread_id)?.project_id;
         let mode = self.crew_autopilot_mode(&project, &task.crew_id);
+        // A relative path resolves where the write scope resolves it, so the lease is read against
+        // the file the engine writes. Without a write scope the worktree is all there is to go on.
+        let lease_base = scope
+            .write_scope
+            .as_ref()
+            .map_or_else(|| worktree.clone(), |scope| scope.engine_cwd.clone());
         let ground = Ground::read(self, &worktree, run.base_commit.as_deref()).await;
         let scene = ground.scene(&key.protected_paths);
         let ctx = context(ask.kind, &ask.target, &ask.paths, &scene);
         let mut action =
             json!({ "kind": wire_name(&ask.kind), "target": ask.target, "paths": ask.paths });
+        // Who asked: the run's engine, and the model its thread runs when the store knows one. Every row this
+        // function writes carries them, so the person reads which engine and model asked, not only which answered.
+        // A metadata read that fails leaves the model out; it never decides anything.
+        action["asker_engine"] = json!(scope.engine);
+        if let Some(model) = self.asker_model(&scope.thread_id) {
+            action["asker_model"] = json!(model);
+        }
 
         // Trip wire: text that reads as injected instructions. A file's own content is not scanned.
         let mut scanned = injection_in(&ask.summary).or_else(|| injection_in(&ask.target));
@@ -269,7 +284,7 @@ impl Core {
         // toward the trip wires (3 in a row, 20 in a run) like any other: a worker cannot retry out-of-lease
         // writes without limit.
         if let Some(words) =
-            self.crew_refuse_lease_write(&task.id, run.member.as_str(), &worktree, ask)
+            self.crew_refuse_lease_write(&task.id, run.member.as_str(), &worktree, &lease_base, ask)
         {
             let body = json!({ "action": action, "decided_by": "lease", "mode": mode.name() });
             return self.autopilot_denied(task, &body, &words, &needles);
@@ -396,6 +411,17 @@ impl Core {
             guard: guard_body.as_ref(),
         };
         self.settle_review(task, &settled, &summary, mode, outcome, &needles)
+    }
+
+    /// The model the asking run's thread is on, for the ledger row. `None` when the thread names none or cannot be
+    /// read: this is what the row says, never what the chain decides, so an unreadable thread never denies.
+    fn asker_model(&self, thread: &str) -> Option<String> {
+        self.store
+            .thread(thread)
+            .ok()?
+            .model
+            .map(|model| model.trim().to_owned())
+            .filter(|model| !model.is_empty())
     }
 
     /// What the blast-radius guard holds in this command, if anything. It reads this device's two lists and, for a push, the

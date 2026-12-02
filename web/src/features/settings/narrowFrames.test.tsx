@@ -1,0 +1,208 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { MockApi } from "../../../mock/api";
+import type { AppUpdateStatus } from "../../generated/AppUpdateStatus";
+import { useWorkspace } from "../../product/state/workspace";
+import { installMockFetch, setViewportWidth } from "../../test-support";
+import { TextGenerators } from "./pages/TextGenerators";
+import { SettingsScopeProvider } from "./rows/SettingsScopeContext";
+import { SettingsPage } from "./SettingsPage";
+
+/**
+ * The Settings frames that change at a narrow window: textgen-narrow,
+ * textgen-project-own-narrow and update-tracks-narrow. The repo has no layout
+ * in jsdom, so each width renders the real screen and the media/container rule
+ * that stacks it is read from the stylesheet source, scoped to its own block.
+ */
+let mock: MockApi;
+
+const PROJECT = "p-app";
+const PROJECT_GROUP = `mock:${PROJECT}`;
+const PROJECT_HASH = `#/settings/threads?project=${PROJECT_GROUP}&checkout=${PROJECT}`;
+
+/** The CSS with its comments stripped, so a rule match cannot land inside one. */
+function stylesheet(path: string): string {
+  return readFileSync(join(process.cwd(), path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+/** No inline width or min-width asks a narrow window for room it does not have. */
+function expectNoInlineWidthPast(root: HTMLElement, width: number) {
+  for (const element of root.querySelectorAll<HTMLElement>("[style]")) {
+    for (const property of ["width", "minWidth"] as const) {
+      const value = element.style[property];
+      const pixels = /^(\d+(?:\.\d+)?)px$/.exec(value);
+      if (pixels) expect(Number(pixels[1]), `${property}: ${value} in a ${width} px window`).toBeLessThanOrEqual(width);
+    }
+  }
+}
+
+/** The body of the first block with this header that names `selector`, braces balanced. */
+function narrowBlock(css: string, header: string, selector: string): string {
+  let from = 0;
+  while (from < css.length) {
+    const at = css.indexOf(header, from);
+    if (at < 0) break;
+    const open = css.indexOf("{", at);
+    if (open < 0) break;
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end++) {
+      if (css[end] === "{") depth++;
+      else if (css[end] === "}") {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    const body = css.slice(open + 1, end);
+    if (body.includes(selector)) return body;
+    from = end + 1;
+  }
+  throw new Error(`No ${header} block names ${selector}`);
+}
+
+/** The project's own map makes the per-engine trigger carry the "Set for this project" layer icon. */
+function storeProjectChoice(map: Record<string, string>) {
+  mock.handle("PUT", `/api/projects/${PROJECT}/preferences`, { values: { text_generation_models: map } });
+}
+
+/** Opens a row's model menu and proves its choices survived the narrow width. */
+async function openModelMenu(row: HTMLElement) {
+  const user = userEvent.setup();
+  const trigger = within(row).getByRole("button", { name: /Automatic|GPT-5\.2 Codex Max/ });
+  await user.click(trigger);
+  const menu = await screen.findByRole("menu", { name: "Text generator model" });
+  expect(within(menu).getByRole("menuitem", { name: "Automatic" })).toBeEnabled();
+  expect(within(menu).getByRole("menuitem", { name: "GPT-5.2 Codex" })).toBeEnabled();
+  await user.keyboard("{Escape}");
+}
+
+beforeEach(() => {
+  mock = installMockFetch();
+  window.location.hash = "";
+});
+
+describe("textgen-narrow", () => {
+  it.each([320, 520, 640])("keeps every engine's model menu reachable at %i px", async (width) => {
+    setViewportWidth(width);
+    const { container } = render(<div className="settings-page"><TextGenerators /></div>);
+
+    // Wait for the list, not the heading: the heading is drawn before the read answers.
+    await screen.findByText("Claude Code");
+    expect(screen.getByRole("heading", { name: "Text generators" })).toBeVisible();
+    for (const name of ["Claude Code", "Codex", "OpenCode"]) {
+      const row = screen.getByText(name).closest(".setting-line") as HTMLElement;
+      expect(row.querySelector(".setting-line-control")).not.toBeNull();
+      expect(within(row).getByRole("button", { name: /Automatic|No models listed/ })).toBeVisible();
+    }
+    const codexRow = screen.getByText("Codex").closest(".setting-line") as HTMLElement;
+    await openModelMenu(codexRow);
+    expect(screen.getByText(/One model per engine writes/)).toBeVisible();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("wraps the row under the settings pane rule, and still declares the 560 px cap", () => {
+    const css = stylesheet("src/features/settings/pages/textGenerators.css");
+    const narrow = narrowBlock(css, "@media (max-width: 560px)", ".text-generators .setting-line");
+    expect(narrow).toMatch(/\.text-generators \.setting-line\s*\{[^}]*flex-wrap: nowrap;[^}]*align-items: flex-start;/s);
+    expect(narrow).toMatch(/\.text-generators \.setting-line-text\s*\{[^}]*flex: 1 1 0;[^}]*min-width: 0;/s);
+    expect(narrow).toMatch(/\.text-generators \.setting-line-control\s*\{[^}]*flex: 0 1 auto;[^}]*max-width: 48%;/s);
+    expect(narrow).toMatch(/\.text-generators \.textgen-trigger\s*\{[^}]*max-width: 100%;/s);
+    // Long model names wrap instead of pushing the row sideways.
+    expect(narrow).toMatch(/\.text-generators \.setting-line-title,\s*\.text-generators \.setting-line-desc\s*\{[^}]*overflow-wrap: anywhere;/s);
+    // The base settings row, which outranks the 560 px cap, is what actually drops the control under the text in a
+    // narrow pane; its 180 px label basis is why the control cannot stay beside it.
+    const settings = stylesheet("src/features/settings/settingsDesign.css");
+    expect(settings).toMatch(/\.settings-page \.setting-line:not\(\.setting-line-stacked\)\s*\{[^}]*flex-wrap: wrap;[^}]*row-gap: 8px;/s);
+    expect(settings).toMatch(/\.settings-page \.setting-line:not\(\.setting-line-stacked\) > \.setting-line-text\s*\{[^}]*flex-basis: 180px;/s);
+    expect(settings).toMatch(/\.settings-page \.setting-line:not\(\.setting-line-stacked\) > \.setting-line-control\s*\{[^}]*max-width: 100%;/s);
+  });
+});
+
+describe("textgen-project-own-narrow", () => {
+  it.each([320, 520, 640])("keeps the project's own choice and model menu reachable at %i px", async (width) => {
+    setViewportWidth(width);
+    storeProjectChoice({ codex: "gpt-5.2-codex-max" });
+    window.location.hash = PROJECT_HASH;
+    const { container } = render(
+      <div className="settings-page">
+        <SettingsScopeProvider section="threads">
+          <TextGenerators />
+        </SettingsScopeProvider>
+      </div>,
+    );
+
+    await screen.findByText("Codex");
+    const codexRow = screen.getByText("Codex").closest(".setting-line") as HTMLElement;
+    expect(within(codexRow).getByLabelText("Set for this project")).toBeVisible();
+    expect(within(codexRow).getByRole("button", { name: "GPT-5.2 Codex Max" })).toBeVisible();
+    await openModelMenu(codexRow);
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("uses the settings pane's wrapping row for a project's inherited trigger", () => {
+    const css = stylesheet("src/features/settings/pages/textGenerators.css");
+    expect(css).toMatch(/\.textgen-trigger\s*\{[^}]*min-width: 0;[^}]*max-width: 240px;/s);
+    const narrow = narrowBlock(css, "@media (max-width: 560px)", ".text-generators .textgen-trigger");
+    expect(narrow).toMatch(/\.text-generators \.textgen-trigger\s*\{[^}]*max-width: 100%;/);
+    const settings = stylesheet("src/features/settings/settingsDesign.css");
+    expect(settings).toMatch(/\.settings-page \.setting-line:not\(\.setting-line-stacked\) > \.setting-line-control\s*\{[^}]*max-width: 100%;/s);
+  });
+});
+
+describe("update-tracks-narrow", () => {
+  it.each([320, 520, 640])("keeps Stable current and Nightly planned at %i px", async (width) => {
+    setViewportWidth(width);
+    const { container } = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
+
+    // The settings shell is the frame's narrow change: the search field and section list move above the page.
+    expect(container.querySelector(".settings-page")).not.toBeNull();
+    expect(container.querySelector(".settings-side")).not.toBeNull();
+    expect(container.querySelector(".settings-main")).not.toBeNull();
+    const tracks = await screen.findByRole("radiogroup", { name: "Update track" });
+    const stable = within(tracks).getByRole("radio", { name: /Stable/ });
+    expect(stable).toBeChecked();
+    expect(within(stable).getByText("Current")).toBeVisible();
+    expect(within(tracks).getByText("Tested releases. Recommended.")).toBeVisible();
+    const nightly = within(tracks).getByRole("radio", { name: /Nightly/ });
+    expect(nightly).not.toBeChecked();
+    expect(nightly).toHaveAttribute("aria-disabled", "true");
+    expect(within(nightly).getByText("Planned")).toBeVisible();
+    expect(within(nightly).getByText("A build every night. Newer, and sometimes broken.")).toBeVisible();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("stacks the settings shell below 599 px and keeps the track rows one line with wrapping text", () => {
+    const pages = stylesheet("src/styles/pages.css");
+    const shell = narrowBlock(pages, "@media (max-width: 599px)", ".settings-page");
+    expect(shell).toMatch(/\.settings-page\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);[^}]*grid-template-rows: auto minmax\(0, 1fr\);/);
+    expect(shell).toMatch(/\.settings-side\s*\{[^}]*max-height: 140px;[^}]*border-bottom: 1px solid var\(--color-border\);/);
+    expect(shell).toMatch(/\.settings-group\s*\{\s*display: none;/);
+    expect(shell).toMatch(/\.settings-nav\s*\{[^}]*flex-direction: row;[^}]*overflow-x: auto;/);
+    // The update track itself is the same as the wide frame: two stacked cards, text wrapping inside its column.
+    const design = stylesheet("src/features/settings/settingsDesign.css");
+    expect(design).toMatch(/\.set-tracks\s*\{[^}]*flex-direction: column;/s);
+    expect(design).toMatch(/\.set-track\s*\{[^}]*display: flex;[^}]*align-items: flex-start;/s);
+    expect(design).toMatch(/\.set-track small\s*\{[^}]*display: block;[^}]*line-height: 1.45;/s);
+  });
+});
+
+describe("updater-signed-refused-narrow", () => {
+  it.each([320, 520, 640])("keeps the refused download's banner and Retry download reachable at %i px", async (width) => {
+    setViewportWidth(width);
+    const app = { current: "0.42.1", latest: "0.43.0", notes: null, mode: "desktop", can_apply: true, blocked_reason: null, unconfigured: false,
+      phase: "available", release_id: "release-1", operation: 1, update_error: "The update signature could not be verified.",
+      failed_phase: "downloading", failed_version: "0.43.0" };
+    mock.patchUpdates({ app: app as unknown as AppUpdateStatus });
+    await useWorkspace.getState().refreshUpdates();
+    const { container } = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
+
+    expect(container.querySelector(".settings-page")).not.toBeNull();
+    expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
+    expect(screen.getByText("0.42.1 · 0.43.0 is available")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry download" })).toBeVisible();
+    expectNoInlineWidthPast(container, width);
+  });
+});

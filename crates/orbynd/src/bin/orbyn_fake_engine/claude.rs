@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use crate::crew_worker;
 use crate::shared::{
     WORKFLOW_SCRIPT, has, mcp_call, record_claude_control, record_launch, send, stdin_lines,
 };
@@ -218,7 +219,11 @@ pub(crate) fn claude(args: &[String]) {
 
     if has(&prompt, "leftover") {
         // A background agent finished while the process was down: the CLI runs a turn for its
-        // notification before it reaches the prompt.
+        // notification before it reaches the prompt, and says so first.
+        send(&json!({
+            "type": "system", "subtype": "task_notification", "task_id": "task-old",
+            "status": "completed",
+        }));
         send(&json!({
 
             "type": "assistant", "parent_tool_use_id": null,
@@ -459,7 +464,8 @@ pub(crate) fn claude(args: &[String]) {
         );
     }
 
-    if has(&prompt, "hang") {
+    // `ORBYN_FAKE_HANG_ALL` makes every turn hang, so a restarted service finds a worker that is still running.
+    if has(&prompt, "hang") || std::env::var_os("ORBYN_FAKE_HANG_ALL").is_some() {
         // Stays alive until stdin closes, like the real CLI between turns.
 
         match lines.next() {
@@ -556,6 +562,22 @@ pub(crate) fn claude(args: &[String]) {
         }));
 
         answer = "launched an agent".to_owned();
+    }
+
+    // `[crew-worker:<file>:<summary>]` is a whole Crew worker turn: write, commit, report,
+    // and answer with the report's reply. It runs only in the core's worker prompt.
+    if prompt.contains("[crew-worker:") {
+        let url = flag("--mcp-config")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|config| {
+                config["mcpServers"]["orbyn_engineering"]["url"]
+                    .as_str()
+                    .map(str::to_owned)
+            });
+        if let Some(reply) = crew_worker::run(&prompt, url.as_deref()) {
+            answer = reply;
+        }
     }
 
     record_launch("claude-prompt", std::slice::from_ref(&prompt));

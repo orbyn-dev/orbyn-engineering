@@ -2,6 +2,8 @@
 .iss-page { display: flex; flex-direction: column; min-height: 100%; }
 .iss-upd { color: var(--color-muted); font-size: var(--text-meta); }
 .iss-quiet { color: var(--color-muted); }
+.iss-state-name { color: var(--color-muted); }
+.iss-noscope { margin: 0; padding: 6px 16px 0; font-size: var(--text-meta); }
 .iss-spin { width: 12px; height: 12px; }
 
 /* The state as a shape: an open ring, or a closed ring with a tick. */
@@ -58,11 +60,28 @@
 .iss-age { color: var(--color-muted); font-size: var(--text-label); text-align: right; }
 .iss-bar { display: block; border-radius: 4px; background: var(--color-rowHover); }
 
+/* A tracker that did not answer while the rest did: one strip per failure above the rows or the empty block, with Retry. */
+.iss-strips { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.iss-strip { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--color-warnSoft); color: var(--color-warnText); font-size: var(--text-meta); }
+.iss-strip > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.iss-strip-quiet { background: var(--color-surface); color: var(--color-muted); border: 1px solid var(--color-borderStrong); }
+
 /* One-block states */
 .iss-block, .iss-nomatch { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 16px; text-align: center; }
 .iss-block h2, .iss-block b, .iss-nomatch b { margin: 0; font-size: var(--text-body); }
 .iss-block p, .iss-nomatch p { max-width: 46ch; margin: 0; color: var(--color-muted); font-size: var(--text-meta); }
 .iss-block-actions { display: flex; gap: 8px; margin-top: 4px; }
+/* The all-failed block on a phone: Retry then Copy details, each the full width of the block. */
+@media (max-width: 599px) {
+  .iss-failed .iss-block-actions { flex-direction: column; align-self: stretch; }
+  .iss-failed .iss-block-actions .btn { width: 100%; }
+}
+
+/* Under 480px a failed tracker's strip lets its words wrap, and Retry drops under them on the left. */
+@media (max-width: 480px) {
+  .iss-strip { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .iss-strip > span { flex: none; width: 100%; }
+}
 .iss-connect { display: flex; flex-direction: column; gap: 8px; width: min(520px, 100%); margin: 40px auto; padding: 0 16px; }
 .iss-connect h2 { margin: 0; font-size: var(--text-body); }
 .iss-connect > p { margin: 0 0 8px; color: var(--color-muted); font-size: var(--text-meta); }
@@ -78,6 +97,12 @@
 .iss-left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .iss-actions { display: flex; gap: 8px; }
 .iss-main { display: flex; flex-direction: column; gap: 12px; }
+/* The issue's state changes as activity rows: a dot, the sentence, and the relative time on the right. */
+.iss-activity { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.iss-activity-row { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--color-muted); font-size: var(--text-body); }
+.iss-activity-row::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.iss-activity-words { min-width: 0; overflow-wrap: anywhere; }
+.iss-activity-age { flex: none; margin-left: auto; font-size: var(--text-label); white-space: nowrap; }
 .iss-entry { padding: 12px 14px; border: 1px solid var(--color-divider); border-radius: 8px; overflow-wrap: anywhere; }
 .iss-body { min-width: 0; font-size: var(--text-body); line-height: 1.5; }
 .iss-entry header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: var(--text-meta); }
@@ -89,6 +114,7 @@
 .iss-card dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; }
 .iss-threads { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding: 0; list-style: none; }
 .iss-threads a { display: flex; flex-direction: column; color: inherit; text-decoration: none; font-size: var(--text-meta); }
+.iss-thread-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .iss-detail-skel { display: flex; flex-direction: column; gap: 10px; }
 .iss-start { display: flex; flex-direction: column; gap: 6px; min-width: min(420px, 80vw); }
 .iss-start textarea, .iss-start select { font: inherit; }
@@ -102,6 +128,8 @@
 .iss-prow { position: relative; display: flex; align-items: center; gap: 4px; }
 .iss-prow-open { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .iss-prow-open:hover { background: var(--color-rowHover); }
+.iss-pop a.iss-prow-open { color: inherit; text-decoration: none; }
+.iss-pop a.iss-prow-open:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .iss-prow-title { display: flex; gap: 6px; font-size: var(--text-meta); min-width: 0; }
 .iss-prow-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .iss-key { color: var(--color-muted); flex: none; }
@@ -184,3 +212,57 @@
 .iss-pr-line b { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .iss-pr-sub { display: flex; flex-wrap: wrap; gap: 6px; color: var(--color-muted); overflow-wrap: anywhere; }
 .iss-pr-state { color: var(--color-muted); }
+/* A linked pull request's checks, in the Pull requests list's words; a tone only colours a known state, never alone. */
+.iss-pr-checks { color: var(--color-muted); }
+.iss-pr-checks[data-tone="fail"] { color: var(--color-danger); }
+.iss-pr-checks[data-tone="running"] { color: var(--color-blue); }
+.iss-pr-checks[data-tone="neutral"] { color: var(--color-textSoft); }
+
+/* Inline editors: the title (issue-write-title), the description (issue-write-description), and the label and assignee pickers (issue-write-labels, -assignees). */
+.iss-title-line { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.iss-title-form { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.iss-title-form input { flex: 1 1 240px; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--color-borderStrong); border-radius: 6px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-body); }
+.iss-title-form input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.iss-title-form .iss-edit-error { flex-basis: 100%; }
+.iss-edit { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+.iss-edit-label { font-size: var(--text-label); color: var(--color-muted); }
+.iss-edit textarea, .iss-edit input[type="search"] { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--color-borderStrong); border-radius: 6px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-meta); }
+.iss-edit textarea { min-height: 160px; resize: vertical; }
+.iss-edit textarea:focus-visible, .iss-edit input[type="search"]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.iss-edit-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.iss-edit-count { margin-right: auto; font-size: var(--text-label); }
+.iss-edit-over, .iss-edit-error { color: var(--color-danger, var(--color-text)); }
+.iss-edit-error { margin: 0; font-size: var(--text-meta); }
+.iss-pick-form { padding: 8px; border: 1px solid var(--color-divider); border-radius: 8px; }
+/* The comment box under an issue's comments: the page's minimal inline form, on the activity column's gap and four rows
+   tall (the description editor's 160px floor belongs to the description, not to a comment). */
+.iss-comment { margin: 0; }
+.iss-comment textarea { min-height: 0; }
+.iss-pick-items { display: flex; flex-direction: column; gap: 2px; max-height: 220px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.iss-pick-items label { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; font-size: var(--text-meta); overflow-wrap: anywhere; }
+.iss-pick-items label:hover { background: var(--color-rowHover); }
+
+/* The create dialog (issue-write-new): the five rows the frame draws, the tracker and template selectors, and its error line. */
+.iss-new { display: flex; flex-direction: column; gap: 12px; }
+.iss-new-label { font-size: var(--text-meta); font-weight: 500; color: var(--color-muted); }
+.iss-new-select { display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--control-h); padding: 0 var(--control-pad-x); border: 1px solid var(--color-borderStrong); border-radius: var(--radius-sm); background: var(--color-raised); color: var(--color-text); font-size: var(--control-fs); text-align: left; cursor: pointer; }
+.iss-new-select:hover:not(:disabled) { background: var(--color-rowHover); }
+.iss-new-select:disabled { opacity: 0.6; cursor: default; }
+.iss-new-select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iss-new-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: var(--control-h); }
+.iss-new-chosen .iss-pick-form { flex-basis: 100%; }
+.iss-new-note { margin: 0; font-size: var(--text-meta); }
+.iss-new-ask { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--text-meta); }
+.iss-new-ask > span { flex: 1; min-width: 180px; color: var(--color-textSoft); }
+.iss-new-opt { display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow: hidden; }
+.iss-new-opt > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iss-new-opt > .iss-quiet { font-size: var(--text-meta); }
+.iss-new-error { margin: 0; color: var(--color-danger); font-size: var(--text-meta); }
+
+/* The reaction bar under the description (issue-write-reactions): the counts as text, then the one control that adds another. */
+.iss-react { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-divider); }
+.iss-react-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid var(--color-divider); border-radius: 12px; font-size: var(--text-label); }
+.iss-react-chip b { font-weight: 500; color: var(--color-text); }
+.iss-react-add { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--color-muted); font: inherit; font-size: var(--text-meta); cursor: pointer; }
+.iss-react-add:hover:not(:disabled) { background: var(--color-rowHover); color: var(--color-text); }
+.iss-react-add:disabled { opacity: 0.6; cursor: default; }

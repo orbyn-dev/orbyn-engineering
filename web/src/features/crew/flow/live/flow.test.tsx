@@ -38,6 +38,7 @@ describe("Flow on the real routes", () => {
     mock.reset("default");
     const { container } = render(<FlowView />);
     await waitFor(() => expect(calls("/api/crew/preview")).toHaveLength(1));
+    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(container).toBeEmptyDOMElement();
     expect(calls("/api/crew/flow")).toHaveLength(0);
@@ -163,8 +164,8 @@ describe("Flow on the real routes", () => {
     expect(document.body.textContent).not.toContain("A reason for a task that is not over");
     await user.click(screen.getByRole("button", { name: "All tasks" }));
     await user.click(within(await screen.findByRole("list", { name: "Tasks" })).getByRole("button", { name: /Update the login docs/ }));
-    // The same service text for a task that is over is shown.
-    expect(await screen.findAllByText("A reason for a task that is not over", { selector: "span" })).toHaveLength(2);
+    // The same service text for a task that is over is shown, once per gate it decided.
+    expect(await screen.findAllByText("A reason for a task that is not over", { selector: "span" })).toHaveLength(4);
   });
 
   it("says how each reviewer lane ran (tier, commit read, same engine) and words a finding by its check", async () => {
@@ -205,6 +206,73 @@ describe("Flow on the real routes", () => {
     expect(writes()).toHaveLength(0);
   });
 
+  it("opens the Run page from the zoomed task, built from the same read, and Save as file sends nothing", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-redirect" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Run page" }));
+    expect(await screen.findByRole("region", { name: "Run page" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save as file" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy PR comment" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Task" }));
+    expect(await screen.findByRole("list", { name: "Stages" })).toBeVisible();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("opens the artifacts view from the zoomed task on its own read, and back", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-redirect" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Artifacts" }));
+    const view = await screen.findByRole("region", { name: "Artifacts" });
+    expect(view).toHaveTextContent("Check 1 of 2");
+    expect(view).toHaveTextContent("test · check-1 · pass");
+    expect(view).toHaveTextContent("2 files · +18 −4");
+    expect(view).toHaveTextContent("0b1e5f0");
+    await user.click(screen.getByRole("button", { name: "Task" }));
+    expect(await screen.findByRole("list", { name: "Stages" })).toBeVisible();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("says the service has no artifacts read, without an error, and keeps its Planned marks", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-queued" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Artifacts" }));
+    expect(await screen.findByText("This service has no artifacts read")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(/stay Planned/)).toBeVisible();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("opens the gates view from the zoomed task on the task's read, with the served decisions and reasons, and back", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-merged" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Gates" }));
+    const view = await screen.findByRole("region", { name: "Gates" });
+    expect(view).toHaveTextContent("Checks → passed");
+    expect(view).toHaveTextContent("Review → passed");
+    expect(view).toHaveTextContent("Decided by");
+    expect(view).toHaveTextContent("2 of 2 checks ran on the commit and passed");
+    expect(view).toHaveTextContent("Merged by Crew <b>docs</b>");
+    expect(view).toHaveTextContent("Docs");
+    await user.click(screen.getByRole("button", { name: "Task" }));
+    expect(await screen.findByRole("list", { name: "Stages" })).toBeVisible();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("hides a gate's reason on the gates view while the task is not over", async () => {
+    mock.reset("crew-flow-leak");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-redirect" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Gates" }));
+    const view = await screen.findByRole("region", { name: "Gates" });
+    expect(view).toHaveTextContent("Checks → passed");
+    expect(view).not.toHaveTextContent("A reason for a task that is not over");
+    expect(writes()).toHaveLength(0);
+  });
+
   it("says there are no crews, and a crew with no tasks", async () => {
     await open("crew-empty");
     expect(await screen.findByText("No crews running")).toBeVisible();
@@ -228,6 +296,7 @@ describe("Flow on the real routes", () => {
     const before = calls("/api/crew/flow/").length;
     await act(async () => { vi.advanceTimersByTime(FLOW_REFRESH_MS); });
     await waitFor(() => expect(calls("/api/crew/flow/").length).toBeGreaterThan(before));
+    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   };
 
@@ -275,23 +344,29 @@ describe("Flow on the real routes", () => {
     const { user } = await open("crew-flow-many");
     await rowsOf();
     // The next page is slow, so the second click arrives while the first is on its way.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      if (String(input).includes("offset=50")) await new Promise((resolve) => setTimeout(resolve, 80));
+      if (String(input).includes("offset=50")) await gate;
       return real(input, init);
     });
     await user.dblClick(screen.getByRole("button", { name: "+10 more" }));
+    release();
     await waitFor(async () => expect(await rowsOf()).toHaveLength(60), { timeout: 8000 });
     expect(urls().filter((url) => url.includes("offset=50"))).toHaveLength(1);
     expect(writes()).toHaveLength(0);
   }, 20_000);
 
-  it("draws Pause crew and Stop crew After the beta, inert", async () => {
+  it("draws Pause crew and Stop crew Planned, inert, and says a task’s Cancel and Re-run checks are built", async () => {
     await open("crew");
     await table();
     for (const name of ["Pause crew", "Stop crew"]) {
       const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
       expect(button).toBeDisabled();
-      expect(button).toHaveTextContent("After the beta");
+      expect(button).toHaveTextContent("Planned");
+      expect(button.getAttribute("title")).toContain("A task’s Cancel and Re-run checks are built");
+      expect(button.getAttribute("aria-description")).toContain("each asks first");
+      expect(button.getAttribute("title")).not.toContain("when it is wired");
     }
   });
 
@@ -390,8 +465,22 @@ describe("the Crew row of the left bar", () => {
     expect(screen.getByRole("link", { name: /Crew/ })).toHaveAttribute("aria-current", "page");
   });
 
+  it("counts what waits for the person, the Inbox's own number, and draws no count at zero", async () => {
+    useConnection.setState({ crewPreview: true });
+    mock.reset("crew-merge-gate-waiting");
+    const first = render(<CrewNavRow route={{ name: "home" }} />);
+    const count = await screen.findByLabelText("1 thing waits for you");
+    expect(count).toHaveTextContent("1");
+    first.unmount();
+    mock.reset("crew-empty");
+    render(<CrewNavRow route={{ name: "home" }} />);
+    await waitFor(() => expect(urls().some((url) => url.includes("/api/crew/needs-you"))).toBe(true));
+    expect(screen.queryByLabelText(/waits? for you|wait for you/)).toBeNull();
+  });
+
   it("draws nothing and asks no route while Crew Preview is off or not known yet", async () => {
     const { container } = render(<CrewNavRow route={{ name: "home" }} />);
+    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(container).toBeEmptyDOMElement();
     expect(urls()).toEqual([]);

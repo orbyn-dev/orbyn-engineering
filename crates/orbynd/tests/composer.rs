@@ -457,7 +457,7 @@ async fn permission_modes_answer_in_the_gate_and_stop_at_the_write_scope() {
 }
 
 #[tokio::test]
-async fn a_saved_plan_mode_never_restricts_a_run() {
+async fn a_run_never_starts_in_plan_mode() {
     let dir = TempDir::new();
     let file = dir.path().join("launches");
     let options = || Options {
@@ -468,7 +468,6 @@ async fn a_saved_plan_mode_never_restricts_a_run() {
         ..Options::default()
     };
     let (service, thread) = setup(&dir, options(), "claude").await;
-    service.patch(&thread, json!({ "plan_mode": true })).await;
     service.admit(&thread, "do it").await;
     assert_eq!(service.finished(&thread).await, "completed");
     let project = service.json("/api/projects").await;
@@ -482,7 +481,6 @@ async fn a_saved_plan_mode_never_restricts_a_run() {
         .unwrap()
         .to_owned();
     let codex = service.thread(&id, "codex").await;
-    service.patch(&codex, json!({ "plan_mode": true })).await;
     service.admit(&codex, "do it").await;
     assert_eq!(service.finished(&codex).await, "completed");
     let log = std::fs::read_to_string(&file).unwrap();

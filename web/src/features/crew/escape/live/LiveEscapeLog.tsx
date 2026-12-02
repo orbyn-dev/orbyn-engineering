@@ -1,3 +1,4 @@
+import { routeHref } from "../../../../product/state/route";
 import type { Project } from "../../../../api/types";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import { Loading } from "../../../../product/ui/states";
@@ -5,7 +6,7 @@ import type { EscapeLog } from "../../../../generated/EscapeLog";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
 import { useNarrow } from "../../board/useWidth";
 import { Frame } from "../../shared/Frame";
-import { Btn, Ic } from "../../shared/parts";
+import { Ic } from "../../shared/parts";
 import { Planned } from "../../capacity/Planned";
 import { useCrewHref } from "../../shared/nav";
 import { asOf, count, dayMoment, ESCAPES_LIMIT, merges, nameOf, sourceLabel, WHY } from "./model";
@@ -220,10 +221,7 @@ function LogEmpty({ log }: { log: EscapeLog }) {
         {merges(log.merges)}, and no possible, confirmed or dismissed escape. A revert appears here at once as a
         possible escape; so can a later fix or a failed check Crew notices. A merge you mark is confirmed at once.
       </p>
-      <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-        <Planned why={WHY.queue} style={{ marginLeft: "0" }} />
-        <Btn className="cx-ghost" style={{ height: "28px" }} reason={`Planned: ${WHY.queue}`}>Open the Review queue</Btn>
-      </span>
+      <a className="cx-ghost" style={{ height: "28px" }} href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
     </div>
   );
 }
@@ -236,7 +234,7 @@ function WhatCounts({ log }: { log: EscapeLog }) {
       <div className="cx-fkv">
         <span>A possible escape</span>
         <b>
-          Found by Crew and never confirmed by itself: a revert (at once), a later fix on a line the merge added, or a
+          Found by Crew and left for you to confirm: a revert (at once), a later fix on a line the merge added, or a
           repository check that failed on this device after the merge. A forge’s CI status is not read{" "}
           <Planned why={WHY.forge} />. It is not counted until you confirm it
         </b>

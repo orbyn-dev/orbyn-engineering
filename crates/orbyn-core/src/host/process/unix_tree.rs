@@ -8,8 +8,11 @@
 //! - Every pid found is **recorded with its start time**, and a later kill signals a recorded pid only if a fresh table still shows
 //!   the same pid with the same start time, never pid 1, this process, or this process's own group. A descendant seen by
 //!   `terminate` is therefore still finished by the `kill` on drop, after its parent exited and it was reparented to `init`.
-//! - Not covered: a process orphaned to `init` before any walk saw it (a double fork whose middle process has already exited), and
-//!   one forked after the last freeze round. Closing those needs a container such as a cgroup or a launchd job.
+//! - Linux also makes the leader a **subreaper** (`super::isolate`), so a process orphaned before any walk saw it — a double fork
+//!   whose middle process has already exited — is adopted back under the leader rather than `init`, and the parent link the walk
+//!   follows is a real one. macOS has no such flag: there an orphan of that shape leaves the tree, though the sandbox still confines
+//!   it. A descendant forked after the last freeze round is out of reach on both. Closing either needs a container such as a cgroup or
+//!   a launchd job.
 
 use std::collections::HashSet;
 
@@ -170,6 +173,40 @@ pub fn terminate(leader: i32, seen: &mut HashSet<Member>) {
         seen.insert(member);
         send(member.pid, libc::SIGTERM);
     }
+}
+
+/// Whether `leader` is still a child of this process that was not waited for: running, or exited and not yet reaped. Reads the
+/// state without reaping it (`WNOWAIT`). A pid that was reaped, or that now belongs to another process, answers no (`ECHILD`).
+pub fn leader_unreaped(leader: i32) -> bool {
+    // SAFETY: `waitid` writes only the `siginfo_t` it is given; with `WNOWAIT` it reaps nothing.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        libc::waitid(
+            libc::P_PID,
+            leader as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        ) == 0
+    }
+}
+
+/// Kills the descendants recorded earlier that a fresh table still shows with their recorded start time, and forgets them. No
+/// group signal: used when the leader was waited for, so its pid is no longer certainly its own.
+pub fn kill_recorded(seen: &mut HashSet<Member>) {
+    if seen.is_empty() {
+        return;
+    }
+    let live: HashSet<Member> = table()
+        .iter()
+        .map(|r| Member {
+            pid: r.pid,
+            start: r.start,
+        })
+        .collect();
+    for member in seen.iter().filter(|m| live.contains(m)) {
+        send(member.pid, libc::SIGKILL);
+    }
+    seen.clear();
 }
 
 /// Kills the group and every descendant. While `leader_unreaped`, the group and the descendants are stopped round after round until

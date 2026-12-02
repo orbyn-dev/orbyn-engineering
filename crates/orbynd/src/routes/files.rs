@@ -32,6 +32,9 @@ pub fn routes() -> Router<AppState> {
 struct PathQuery {
     #[serde(default)]
     path: String,
+    /// A multi-repository thread's repository; absent is the primary one.
+    #[serde(default)]
+    repo_id: Option<String>,
 }
 
 async fn file_tree(
@@ -39,7 +42,13 @@ async fn file_tree(
     Path(id): Path<String>,
     Query(query): Query<PathQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.list_files(&id, &query.path).await?))
+    Ok(Json(
+        orbyn_core::in_repo(
+            query.repo_id.clone(),
+            state.core.list_files(&id, &query.path),
+        )
+        .await?,
+    ))
 }
 
 async fn resolve_thread_path(
@@ -47,7 +56,11 @@ async fn resolve_thread_path(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<ResolveThreadPath>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.resolve_thread_path(&id, &body).await?))
+    // A multi-repository thread resolves coordinates in the repository named, else its primary one.
+    let repo = body.repo_id.clone();
+    Ok(Json(
+        orbyn_core::in_repo(repo, state.core.resolve_thread_path(&id, &body)).await?,
+    ))
 }
 
 async fn ignored_files(
@@ -62,7 +75,13 @@ async fn read_file(
     Path(id): Path<String>,
     Query(query): Query<PathQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.read_file(&id, &query.path).await?))
+    Ok(Json(
+        orbyn_core::in_repo(
+            query.repo_id.clone(),
+            state.core.read_file(&id, &query.path),
+        )
+        .await?,
+    ))
 }
 
 /// One checkout entry's metadata: no bytes, and a final link is described, not followed.
@@ -71,7 +90,12 @@ async fn file_metadata(
     Path(id): Path<String>,
     Query(query): Query<PathQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.file_metadata(&id, &query.path)?))
+    Ok(Json(
+        orbyn_core::in_repo(query.repo_id.clone(), async {
+            state.core.file_metadata(&id, &query.path)
+        })
+        .await?,
+    ))
 }
 
 /// A file outside the checkout, read-only; Core decides what may be shown.
@@ -88,7 +112,10 @@ async fn write_file(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<WriteFile>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.write_file(&id, &body, LOCAL_USER).await?))
+    let repo = body.repo_id.clone();
+    Ok(Json(
+        orbyn_core::in_repo(repo, state.core.write_file(&id, &body, LOCAL_USER)).await?,
+    ))
 }
 
 /// A person's create, rename or delete in the thread's checkout: the R1 `mutate`.
@@ -111,6 +138,9 @@ struct SearchQuery {
     q: String,
     #[serde(default)]
     content: bool,
+    /// A multi-repository thread's repository; absent is the primary one.
+    #[serde(default)]
+    repo_id: Option<String>,
 }
 
 async fn search_files(
@@ -119,10 +149,11 @@ async fn search_files(
     Query(query): Query<SearchQuery>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(
-        state
-            .core
-            .search_files(&id, &query.q, query.content)
-            .await?,
+        orbyn_core::in_repo(
+            query.repo_id.clone(),
+            state.core.search_files(&id, &query.q, query.content),
+        )
+        .await?,
     ))
 }
 
@@ -135,6 +166,9 @@ async fn open_in_editor(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<OpenInEditor>,
 ) -> ApiResult<StatusCode> {
-    state.core.open_in_editor(&id, &body, LOCAL_USER).await?;
+    // Core resolves the file inside the chosen repository's worktree and refuses one that
+    // leaves it; an absent, unknown or ordinary-thread `repo_id` is that resolver's answer.
+    let repo = body.repo_id.clone();
+    orbyn_core::in_repo(repo, state.core.open_in_editor(&id, &body, LOCAL_USER)).await?;
     Ok(StatusCode::ACCEPTED)
 }

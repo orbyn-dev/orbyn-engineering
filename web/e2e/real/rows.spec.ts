@@ -14,6 +14,41 @@ const started = async (page: Page, prompt: string) => {
   return threadIdOf(page);
 };
 
+/** A 1×1 lossless WebP, embedded so the spec generates its fixture without a binary or an encoder. */
+const WEBP = Buffer.from("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64");
+
+/**
+ * The same WebP plus an ignored RIFF chunk, so the file is over the row's 10 MiB image limit while
+ * a decoder still sees a valid 1×1 image. The service's shrink branch is chosen from the file size.
+ */
+function overLimitWebP(webp: Buffer): Buffer {
+  const payload = 10 * 1024 * 1024;
+  const chunk = Buffer.alloc(8 + payload);
+  chunk.write("JUNK", 0, "ascii");
+  chunk.writeUInt32LE(payload, 4);
+  const file = Buffer.concat([webp, chunk]);
+  file.writeUInt32LE(file.length - 8, 4);
+  return file;
+}
+
+/** The bytes the service stored for an attachment, read back with the page's token. */
+async function storedPhoto(id: string): Promise<Buffer> {
+  const token = new URL(service.page).searchParams.get("token");
+  const response = await fetch(`${service.url}/api/attachments/${id}/content`, { headers: { Authorization: `Bearer ${token}` } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("image/webp");
+  return Buffer.from(await response.arrayBuffer());
+}
+
+interface ConvertedPhoto {
+  id: string;
+  name: string;
+  size: number;
+  original_name: string;
+  original_size: number;
+  action: string;
+}
+
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ scenes: true }));
 });
@@ -36,13 +71,18 @@ test("an upload starts on add, a refused one can be removed, and a good one goes
   const id = await started(page, "[scene:usage] hello");
   await settled(service, id);
   const input = page.getByLabel("Attach files").first();
+  // A PNG over the 10 MiB image limit goes to the real conversion route (B8), not the upload route. These bytes are not a
+  // PNG, so the route refuses the photo and the chip says so; the refusal can be retried and removed.
+  const converted = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith(`/threads/${id}/attachments/convert`));
   const tooBig = Buffer.alloc(10 * 1024 * 1024 + 1);
   await input.setInputFiles({ name: "huge.png", mimeType: "image/png", buffer: tooBig });
-  await expect(page.getByRole("alert").filter({ hasText: "Images can be up to 10 MiB." })).toBeVisible();
+  expect((await converted).status()).toBe(422);
+  const refusal = "Couldn’t convert this photo. It may be damaged.";
+  await expect(page.getByRole("alert").filter({ hasText: refusal })).toBeVisible();
   await box(page).fill("look at this");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Retry huge.png" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Images can be up to 10 MiB." })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: refusal })).toBeVisible();
   await page.getByRole("button", { name: "Remove huge.png" }).click();
   await input.setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
   await expect(page.getByRole("list", { name: "Attachments" })).toContainText("note.txt");
@@ -50,6 +90,68 @@ test("an upload starts on add, a refused one can be removed, and a good one goes
   await box(page).press("Enter");
   await expect(page.getByRole("list", { name: "Attachments" })).toBeHidden();
   await settled(service, id);
+});
+
+test("a WebP is decoded and written again, and an oversized WebP is shrunk, through the real convert route", async ({ page }) => {
+  const id = await started(page, "[scene:usage] hello");
+  await settled(service, id);
+  const input = page.getByLabel("Attach files").first();
+  const strip = page.getByRole("list", { name: "Attachments" });
+  const convert = () =>
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${id}/attachments/convert`,
+    );
+
+  // A small WebP goes to convert even under the limit, so the service writes it again from pixels.
+  let converted = convert();
+  await input.setInputFiles({ name: "picked.webp", mimeType: "image/webp", buffer: WEBP });
+  let response = await converted;
+  expect(response.status()).toBe(200);
+  const rewritten = (await response.json()) as ConvertedPhoto;
+  expect(rewritten).toMatchObject({ name: "picked.webp", original_name: "picked.webp", original_size: WEBP.length, action: "none" });
+  expect(typeof rewritten.size).toBe("number");
+  await expect(strip).toContainText("Ready · ");
+  const stored = await storedPhoto(rewritten.id);
+  expect(stored.length).toBe(rewritten.size);
+  expect(stored.subarray(0, 4).toString("ascii")).toBe("RIFF");
+  expect(stored.subarray(8, 12).toString("ascii")).toBe("WEBP");
+
+  // A WebP over 10 MiB is shrunk until it fits, and the stored answer is the smaller WebP.
+  const oversized = overLimitWebP(WEBP);
+  converted = convert();
+  await input.setInputFiles({ name: "huge.webp", mimeType: "image/webp", buffer: oversized });
+  response = await converted;
+  expect(response.status()).toBe(200);
+  const shrunk = (await response.json()) as ConvertedPhoto;
+  expect(shrunk).toMatchObject({ name: "huge.webp", original_name: "huge.webp", original_size: oversized.length, action: "shrunk" });
+  expect(shrunk.size).toBeLessThan(shrunk.original_size);
+  expect(shrunk.size).toBeLessThanOrEqual(10 * 1024 * 1024);
+  await expect(strip.getByText(/^Shrunk from /)).toBeVisible();
+  const storedShrunk = await storedPhoto(shrunk.id);
+  expect(storedShrunk.length).toBe(shrunk.size);
+  expect(storedShrunk.subarray(0, 4).toString("ascii")).toBe("RIFF");
+  expect(storedShrunk.subarray(8, 12).toString("ascii")).toBe("WEBP");
+});
+
+test("a damaged WebP is refused through the real convert route with the damaged-photo sentence", async ({ page }) => {
+  const id = await started(page, "[scene:usage] hello");
+  await settled(service, id);
+  const converted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${id}/attachments/convert`,
+  );
+  await page.getByLabel("Attach files").first().setInputFiles({
+    name: "broken.webp",
+    mimeType: "image/webp",
+    buffer: WEBP.subarray(0, WEBP.length / 2),
+  });
+  const response = await converted;
+  expect(response.status()).toBe(422);
+  expect(await response.json()).toMatchObject({ code: "unreadable_image" });
+  const refusal = "Couldn’t convert this photo. It may be damaged.";
+  await expect(page.getByRole("alert").filter({ hasText: refusal })).toBeVisible();
+  expect(await service.api<unknown[]>("GET", `/api/threads/${id}/attachments`)).toEqual([]);
 });
 
 test("a queued message goes back to the composer, is removed, or waits held after a stop", async ({ page }) => {
@@ -177,7 +279,9 @@ test("another thread's finish reaches you as a toast, a sound and a system alert
         seen.alerts.push(title);
       }
     } as unknown as typeof Notification;
-    Object.defineProperty(document, "hidden", { get: () => true });
+    // The window counts as hidden, except while it is told to come back for one read (below).
+    Object.assign(window, { shown: false });
+    Object.defineProperty(document, "hidden", { get: () => !(window as unknown as { shown: boolean }).shown });
   });
   await page.goto(`${service.page}#/settings/general`);
   await page.getByRole("radiogroup", { name: "Thread notifications" }).getByRole("radio", { name: "Both" }).click();
@@ -193,6 +297,16 @@ test("another thread's finish reaches you as a toast, a sound and a system alert
   await page.goto(`${service.page}#/new/${projectId}`);
   await expect(page.locator("li[data-thread-item]").filter({ hasText: "Busy elsewhere" })).toBeVisible();
   await service.api("POST", `/api/threads/${other.id}/runs`, { prompt: "[scene:usage] elsewhere" });
+  await settled(service, other.id);
+  // A hidden window reads nothing for a run another client started, and this one is over before it could be seen (the
+  // shell's poll, see polling.ts). Coming back to the window makes one read; it is hidden again before the answer lands,
+  // so the system alert still goes out.
+  await page.evaluate(() => {
+    const flag = window as unknown as { shown: boolean };
+    flag.shown = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    flag.shown = false;
+  });
   await expect(page.getByText(/Busy elsewhere (finished|failed)/).first()).toBeVisible({ timeout: 25_000 });
   await expect.poll(() => page.evaluate(() => (window as unknown as { seen: { sounds: number } }).seen.sounds)).toBeGreaterThan(0);
   const alerts = await page.evaluate(() => (window as unknown as { seen: { alerts: string[] } }).seen.alerts);

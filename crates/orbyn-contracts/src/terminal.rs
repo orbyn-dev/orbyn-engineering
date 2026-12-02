@@ -134,6 +134,79 @@ pub struct RunScript {
 }
 }
 
+wire_enum! {
+/// How a waiting engine console reads. `Secret` comes from the pty's no-echo mode,
+/// never from the words.
+pub enum TerminalAttentionKind {
+    Question,
+    YesNo,
+    Secret,
+}
+}
+
+wire_enum! {
+/// Why a waiting item no longer applies.
+pub enum TerminalAttentionClearReason {
+    Input,
+    Output,
+    Closed,
+}
+}
+
+wire! {
+/// The `value` of the thread log's `CUSTOM orbyn.terminal_attention` event, version 1.
+/// A waiting item is redacted by the service before it is appended; a clear names the
+/// item it ends and carries no text.
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TerminalAttentionEvent {
+    Waiting {
+        v: u8,
+        id: String,
+        terminal_id: String,
+        terminal_title: String,
+        engine: String,
+        kind: TerminalAttentionKind,
+        since: String,
+        excerpt: Vec<String>,
+    },
+    Clear {
+        v: u8,
+        id: String,
+        reason: TerminalAttentionClearReason,
+    },
+}
+}
+
+wire! {
+/// `GET /api/threads/{id}/terminal-attention`: the items waiting now, each shaped as the
+/// `waiting` value of the thread log's event. Only `waiting` values appear here.
+pub struct TerminalAttentionOpen {
+    pub items: Vec<TerminalAttentionEvent>,
+}
+}
+
+wire_enum! {
+/// The two answers a yes/no item takes.
+pub enum TerminalAnswerYesNo {
+    Yes,
+    No,
+}
+}
+
+wire! {
+/// `POST /api/threads/{id}/terminals/{terminal}/answer`: the person's answer to one waiting item, typed for them. Exactly one
+/// of `text` and `yes_no`. The service writes the text, or `y` / `n`, and one Enter to the terminal, and keeps neither.
+#[serde(deny_unknown_fields)]
+pub struct TerminalAttentionAnswer {
+    /// The `id` of the waiting item, from `GET .../terminal-attention`.
+    pub item_id: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub yes_no: Option<TerminalAnswerYesNo>,
+}
+}
+
 wire! {
 /// One frame of `GET /api/threads/{id}/terminals/{terminal}/output/events`: a
 /// terminal's output as it is produced. Text is UTF-8, so a character split across

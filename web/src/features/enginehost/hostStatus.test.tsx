@@ -1,13 +1,14 @@
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { EngineStatus } from "../../api/types";
 import type { EngineHostState } from "../../generated/EngineHostState";
 import type { EngineHostStatus } from "../../generated/EngineHostStatus";
 import { EngineHostCard } from "../settings/engineHost/HostCard";
 import { EngineHostGroup } from "../settings/engineHost/HostGroup";
-import { HostProcessRows, useHostProcesses } from "../settings/engineHost/HostProcesses";
-import { engineHostApi, setEngineHostApi, useEngineHosts } from "./index";
+import { engineGap } from "./gaps";
+import { setEngineHostApi, useEngineHosts } from "./index";
 import { hostCrashes, hostRows, toHostRow } from "./hostStatus";
-import { ComposerHostLine } from "./HostUi";
+import { processLine, stateLine } from "./hostText";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const status = (patch: Partial<EngineHostStatus> & { family: string; state: EngineHostState }): EngineHostStatus => ({ restart_count: 0, ...patch });
@@ -45,6 +46,20 @@ it("maps the service names onto the row and writes nothing the service did not s
   expect(row.running_threads).toBeUndefined();
   expect(toHostRow({ state: "running" } as never)).toBeNull();
   expect(toHostRow(null as never)).toBeNull();
+});
+
+it("carries the host's last run error kind, so a real auth failure offers Sign in again", () => {
+  const engine = { id: "claude", name: "Claude Code", installed: true } as EngineStatus;
+  const row = (patch: Partial<EngineHostStatus>) => toHostRow(status({ family: "claude", state: "running", ...patch }))!;
+  // The kind the service ships reaches the gap: the expired sign-in, not a null row.
+  expect(engineGap(engine, row({ last_error_kind: "auth" }))).toMatchObject({
+    kind: "expired", title: "Sign in again", action: "sign_in_again", chip: { label: "Expired", tone: "err" },
+  });
+  expect(row({ last_error_kind: "auth" }).last_error_kind).toBe("auth");
+  // Nothing is invented without the field, and another kind is not an expired sign-in.
+  expect(row({}).last_error_kind).toBeNull();
+  expect(engineGap(engine, row({}))).toBeNull();
+  expect(engineGap(engine, row({ last_error_kind: "rate_limit" }))).toBeNull();
 });
 
 it("says what each slice 1 state says, from the fields the service returns", async () => {
@@ -106,22 +121,6 @@ it("lists each family's last crash for Maintenance", async () => {
   expect(await hostCrashes()).toEqual([{ id: "codex:2026-11-21T09:41:00Z", family: "codex", at: "2026-11-21T09:41:00Z", message: "m", error_kind: "stalled", exit_code: 1, signal: undefined, stderr_tail: "t" }]);
 });
 
-it("draws no Stop, Restart or Try again button: those routes do not exist yet, and nothing is requested for them", async () => {
-  const fetching = answer([status({ family: "claude", state: "running", host_version: "0.1.0" }), status({ family: "acp", state: "cant_start" })]);
-  vi.stubGlobal("fetch", fetching);
-  expect(engineHostApi().writable).toBe(false);
-  function Rows() { const { rows, reload } = useHostProcesses(); return <ul aria-label="Processes"><HostProcessRows rows={rows} reload={reload} /></ul>; }
-  render(<><EngineHostGroup /><Rows /></>);
-  expect(await screen.findAllByRole("listitem")).toHaveLength(2);
-  expect(screen.queryByRole("button")).toBeNull();
-  const host = toHostRow(status({ family: "acp", state: "cant_start" }))!;
-  render(<ComposerHostLine line={{ host, engineName: "ACP", fallback: false }} />);
-  expect(screen.queryByRole("button")).toBeNull();
-  expect(screen.getByRole("alert")).toHaveTextContent("ACP can’t send");
-  expect(fetching.mock.calls.every(([, init]) => init!.method === "GET")).toBe(true);
-  await expect(engineHostApi().stop("claude")).rejects.toThrow();
-});
-
 function Poller() {
   const { hosts } = useEngineHosts();
   return <p>{hosts === null ? "none" : hosts.map((row) => row.state).join(",")}</p>;
@@ -162,4 +161,51 @@ it("keeps the newest answer when an older request lands late", async () => {
   expect(screen.getByText("running")).toBeVisible();
   await act(async () => { pending[1]!(json([status({ family: "claude", state: "starting" })])); await vi.advanceTimersByTimeAsync(0); });
   expect(screen.getByText("running")).toBeVisible();
+});
+
+it("an unknown state is only a chip: no line and no action on the list, only the State row on the card (enginehost-unknown-*)", async () => {
+  vi.stubGlobal("fetch", answer([status({ family: "codex", state: "hibernating" as never, host_version: "0.1.0", protocol_host: 1, restart_count: 4 })]));
+  render(<><EngineHostGroup /><EngineHostCard engineId="codex" /></>);
+  const table = await screen.findByRole("table", { name: "Engine host" });
+  const row = within(table).getByText("Codex", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+  expect(row.querySelector(".eh-sub")?.textContent).toBe("");
+  expect(within(row).queryByRole("button")).toBeNull();
+  const card = screen.getByRole("group", { name: "Engine host" });
+  expect(within(card).getByText("State")).toBeVisible();
+  expect(within(card).getByText("Unknown")).toBeVisible();
+  for (const left of ["Host", "Engine SDK", "It can", "Last error", "Action"]) expect(within(card).queryByText(left)).toBeNull();
+});
+
+it("reads the try, limit and wait the service sends for a restarting host", () => {
+  const one = toHostRow(status({ family: "codex", state: "restarting", restart_count: 1 }))!;
+  const two = toHostRow(status({ family: "codex", state: "restarting", restart_count: 2 }))!;
+  const none = toHostRow(status({ family: "codex", state: "restarting" }))!;
+  expect(two.restart).toBeUndefined();
+  expect(stateLine(one)).toBe("Waiting to start it again. Restarted 1 time since Orbyn started.");
+  expect(stateLine(two)).toBe("Waiting to start it again. Restarted 2 times since Orbyn started.");
+  expect(stateLine(none)).toBe("Waiting to start it again.");
+  expect(processLine(two, Date.now())).toBe("Restarting · restarted 2 times");
+  const sent = toHostRow({ ...status({ family: "codex", state: "restarting", restart_count: 2 }), restart: { attempt: 3, limit: 5, next_try_seconds: 4 } } as never)!;
+  expect(sent.restart).toEqual({ attempt: 3, limit: 5, next_try_seconds: 4 });
+  expect(stateLine(sent)).toBe("Restart 3 of 5 · next try in 4 s");
+  expect(processLine(sent, Date.now())).toBe("Restarting · try 3 of 5 · next try in 4 s");
+});
+
+it("maps the host hello, its wrapped driver and a missing SDK", () => {
+  const local = (hours: number, minutes: number) => new Date(2026, 10, 21, hours, minutes).toISOString();
+  const row = toHostRow(status({
+    family: "claude", state: "running", since: local(9, 12), pooled: true,
+    sdk: { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.321" },
+    capabilities: ["steer", "fork"], has_driver: true,
+  }))!;
+  expect(row).toMatchObject({
+    since: local(9, 12), pooled: true, has_driver: true,
+    sdk: { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.321" },
+    capabilities: ["steer", "fork"],
+  });
+  expect(stateLine(row, new Date(local(10, 0)))).toBe("Since 09:12 today");
+  expect(processLine(row, Date.parse(local(9, 22)))).toBe("Running 10 min · shared by every Claude Code thread");
+  expect(toHostRow(status({ family: "cursor", state: "cant_start", sdk_missing: true, stops_in_window: 5 }))).toMatchObject({
+    sdk_missing: true, stops_in_window: 5,
+  });
 });

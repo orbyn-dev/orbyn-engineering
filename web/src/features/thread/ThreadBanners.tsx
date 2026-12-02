@@ -1,3 +1,4 @@
+import "./ThreadBanners.css";
 import { useNow } from "../../lib/useNow";
 import { CircleAlert, Clock, Gauge, RotateCcw, X } from "lucide-react";
 import { useRef, useState } from "react";
@@ -10,6 +11,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
 import { failureWantsResend } from "./runFailures";
+import { isClaudeEngine } from "../../product/engines/claudePath";
 
 const dismissed = new Set<string>();
 
@@ -47,40 +49,46 @@ export function LimitBanner({ thread }: { thread: Thread }) {
   const minutes = Math.ceil((resetsAt - now) / 60_000);
   return (
     <div className="thread-error thread-limit" role="group" aria-label="Limited">
-      <Gauge size={14} aria-hidden />
-      {/* Only text that does not change each second is announced; the countdown itself is not. */}
-      <span role="status">
-        <span className="limit-label">Rate limited</span> {limit.message}
-        {limit.resets_at ? ` Resets ${resetLabel(limit.resets_at)}.` : ""}
-        {over ? " The wait is over." : ""}
-        {future ? <span className="sr-only">{` Try again in about ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`}</span> : null}
-      </span>
-      {future ? <LimitCountdown limit={limit} now={now} /> : null}
-      <Button
-        small
-        tone="quiet"
-        icon={<RotateCcw size={12} aria-hidden />}
-        aria-disabled={held}
-        onClick={() => once(() => api.startRun(thread.id, CONTINUE).then(() => refreshThread(thread.id), failed))}
-      >
-        Resume
-      </Button>
-      {future ? (
-        <Button small tone="quiet" aria-disabled={held} onClick={() => patch({ resume_at_reset: limit.resume_at === null })}>
-          {limit.resume_at ? "Cancel auto-resume" : "Resume at reset"}
-        </Button>
-      ) : null}
-      {future ? (
-        <Button
-          small
-          tone="quiet"
-          icon={<Clock size={12} aria-hidden />}
-          aria-disabled={held}
-          onClick={() => patch(snoozedUntilReset ? { wake: true } : { snoozed_until: limit.resets_at ?? undefined })}
-        >
-          {snoozedUntilReset ? "Wake now" : "Snooze until reset"}
-        </Button>
-      ) : null}
+      <div className="limit-head">
+        <Gauge size={14} aria-hidden />
+        {/* Only text that does not change each second is announced; the countdown itself is not. */}
+        <span className="thread-limit-status" role="status">
+          <span className="limit-label">Rate limited</span> {limit.message}
+          {limit.resets_at ? ` Resets ${resetLabel(limit.resets_at)}.` : ""}
+          {over ? " The wait is over." : ""}
+          {future ? <span className="sr-only">{` Try again in about ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`}</span> : null}
+        </span>
+      </div>
+      <div className="limit-row">
+        {future ? <LimitCountdown limit={limit} now={now} /> : null}
+        <div className="limit-actions">
+          <Button
+            small
+            tone="quiet"
+            icon={<RotateCcw size={12} aria-hidden />}
+            aria-disabled={held}
+            onClick={() => once(() => api.startRun(thread.id, CONTINUE).then(() => refreshThread(thread.id), failed))}
+          >
+            Resume
+          </Button>
+          {future ? (
+            <Button small tone="quiet" aria-disabled={held} onClick={() => patch({ resume_at_reset: limit.resume_at === null })}>
+              {limit.resume_at ? "Cancel auto-resume" : "Resume at reset"}
+            </Button>
+          ) : null}
+          {future ? (
+            <Button
+              small
+              tone="quiet"
+              icon={<Clock size={12} aria-hidden />}
+              aria-disabled={held}
+              onClick={() => patch(snoozedUntilReset ? { wake: true } : { snoozed_until: limit.resets_at ?? undefined })}
+            >
+              {snoozedUntilReset ? "Wake now" : "Snooze until reset"}
+            </Button>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -91,9 +99,13 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const [, redraw] = useState(0);
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const pushToast = useUi((state) => state.pushToast);
+  const engine = useWorkspace((state) => state.engines.data?.find((entry) => entry.id === thread.engine));
   if (thread.active_run || thread.last_run_state !== "failed" || thread.lifecycle?.limit || !items) return null;
   const failure = items.findLast((item) => item.kind === "notice" && item.tone === "error");
   if (!failure || failure.kind !== "notice" || dismissed.has(failure.key)) return null;
+  // The Claude host failures keep their two actions on the failed run; a second Retry here would send the message.
+  if (isClaudeEngine(thread.engine, engine?.instance_of)
+    && (failure.code === "engine_unavailable" || failure.code === "engine_host_stopped")) return null;
   const prompt = items.findLast((item) => item.kind === "message" && item.role === "user");
   if (failure.code === "workspace_preparation_failed" || failure.code === "workspace_preparation_unavailable") return null;
   // A no-reply or lost-conversation failure keeps only Resend, which sits on the
@@ -204,5 +216,30 @@ function LimitCountdown({ limit, now }: { limit: { stopped_at: string; resets_at
         <i style={{ width: `${Math.round(share * 100)}%` }} />
       </span>
     </span>
+  );
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The import date from the service, drawn as the frame says: 22 Nov. */
+function importedDate(at: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(at);
+  if (!match) return new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1] ?? ""}`.trim();
+}
+
+/** The header's small Imported pill on a thread made from a transcript file. */
+export function ImportedThreadPill({ thread }: { thread: Thread }) {
+  if (thread.source !== "orbyn-transcript") return null;
+  return <span className="page-sub-item transcript-imported-pill">Imported</span>;
+}
+
+/** The one line after imported history: when it came in, and that the next message starts a fresh session. */
+export function ImportedThreadMarker({ thread }: { thread: Thread }) {
+  if (thread.source !== "orbyn-transcript" || !thread.imported_at) return null;
+  return (
+    <p className="imported-marker" role="note">
+      Imported {importedDate(thread.imported_at)} · new messages start a fresh session
+    </p>
   );
 }

@@ -101,7 +101,7 @@ test("there is no Plan button or /plan and /default, and /usage-limits answers i
   await box(page).fill("/defa");
   await expect(page.getByRole("option", { name: /^default/ })).toHaveCount(0);
   await box(page).fill("");
-  expect((await service.api<{ lifecycle: { plan_mode: boolean } }>("GET", `/api/threads/${id}`)).lifecycle.plan_mode).toBe(false);
+  expect((await service.api<{ lifecycle: { plan_mode?: boolean } }>("GET", `/api/threads/${id}`)).lifecycle.plan_mode).toBeUndefined();
 
   await send(page, "/usage-limits");
   const limits = page.getByRole("region", { name: "Usage limits" });

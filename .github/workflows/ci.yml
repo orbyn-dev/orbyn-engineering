@@ -6,7 +6,9 @@ name: CI
 # all in parallel. Measured before this change: 10.8 minute median over 30 pull request runs,
 # with changes, Cheap checks and Rust in series (about 9.1 minutes on the critical path).
 # Expect about 8.3 minutes now (estimate). A run over the budget is a defect to fix at its
-# slowest step, not drift to accept.
+# slowest step, not drift to accept. Each Rust shard also installs the E2E headless shell for
+# the browser tests (#1575), about a minute more per shard (estimate): `npm ci` in web is
+# cached and the shell download is the E2E one.
 #
 # On a pull request: Cheap checks, Web and Rust on Linux (clippy and tests as two parallel jobs), each scoped by
 # the changes job to what the diff can affect. Nothing else builds: no browser suite, no
@@ -62,6 +64,7 @@ jobs:
       rust_macos: ${{ steps.scope.outputs.rust_macos }}
       full: ${{ steps.scope.outputs.full }}
       desktop_matrix: ${{ steps.scope.outputs.desktop_matrix }}
+      desktop_lint: ${{ steps.scope.outputs.desktop_lint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +79,7 @@ jobs:
         run: |
           mac='{"os":"macos-15","bundles":"app","codex":"codex"}'
           win='{"os":"windows-2022","bundles":"nsis","codex":"codex.cmd"}'
-          all() { for k in rust web e2e desktop windows windows_rust rust_macos full; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; echo "desktop_matrix={\"include\":[$mac,$win]}" >> "$GITHUB_OUTPUT"; echo "Running every check: $1"; }
+          all() { for k in rust web e2e desktop windows windows_rust rust_macos full; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; echo "desktop_matrix={\"include\":[$mac,$win]}" >> "$GITHUB_OUTPUT"; echo "desktop_lint=false" >> "$GITHUB_OUTPUT"; echo "Running every check: $1"; }
           if [ "$EVENT" != "pull_request" ]; then all "not a pull request"; exit 0; fi
           if [ "$FULL_LABEL" = true ]; then all "the full-ci label"; exit 0; fi
           if ! files=$(git diff --no-renames --name-only "$BASE"...HEAD); then all "could not compare with the base"; exit 0; fi
@@ -93,12 +96,15 @@ jobs:
           if [ -n "$unknown" ]; then all "unrecognised paths: $(echo $unknown)"; exit 0; fi
           has() { printf '%s\n' "$code" | grep -Eq "$1" && echo true || echo false; }
           r=$(has "$rust"); w=$(has "$web")
+          # The shell crate is outside the Cargo workspace, so the Linux clippy job never sees it (#1966). A pull request that
+          # changes it gets the macOS lint alone; the full runs lint it inside the desktop build.
+          l=$(has '^desktop/src-tauri/')
           # A pull request without the full-ci label runs the light set only: Cheap checks, Web
           # and Rust on Linux. The browser suite, the desktop build, Windows and macOS Rust are
           # left to main, the nightly run, manual runs and the label. The matrix keeps its macOS
           # leg so it stays a valid matrix; its job is skipped.
           e=false; k=false; x=false; y=false; m="[$mac]"
-          printf 'rust=%s\nweb=%s\ne2e=%s\ndesktop=%s\nwindows=%s\nwindows_rust=%s\nrust_macos=false\nfull=false\ndesktop_matrix={"include":%s}\n' "$r" "$w" "$e" "$k" "$x" "$y" "$m" >> "$GITHUB_OUTPUT"
+          printf 'rust=%s\nweb=%s\ne2e=%s\ndesktop=%s\nwindows=%s\nwindows_rust=%s\nrust_macos=false\nfull=false\ndesktop_matrix={"include":%s}\ndesktop_lint=%s\n' "$r" "$w" "$e" "$k" "$x" "$y" "$m" "$l" >> "$GITHUB_OUTPUT"
           echo "light pull request: rust=$r web=$w (add the full-ci label for the full suite)"
           printf '%s\n' "$files"
 
@@ -133,12 +139,17 @@ jobs:
       # The parity counter's own tests: scripts/ is Rust scope, so this runs whenever the counter changes.
       - if: env.RUST == 'true'
         run: python3 scripts/test_count_parity.py
-      - if: env.WEB == 'true'
+      - if: env.RUST == 'true' || env.WEB == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # The macOS signing config read at rest: only the engine host is signed with an entitlements file.
+      # The desktop build's macOS leg proves it against real ad hoc codesign, but that job is skipped on a
+      # light pull request, so this guard runs here too, wherever scripts/ changes.
+      - if: env.RUST == 'true'
+        run: node --test scripts/macos-signing-config.test.mjs
       - if: env.WEB == 'true'
         run: npm ci
         working-directory: web
@@ -180,11 +191,42 @@ jobs:
         with:
           shared-key: rust-linux
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
-      # The scripted-engine regressions launch the browser suite's Node fixtures.
+      # The scripted-engine regressions launch the browser suite's Node fixtures, and the
+      # browser tests need the headless shell `npm run test:e2e:install` puts in
+      # web/node_modules, so this job installs the web dependencies for that command.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run test:e2e:install
+        working-directory: web
+      # The nine browser tests in crates/orbynd (preview, service, web_links) need a browser.
+      # This is the only Rust job that gets one: it runs on every Rust change, and its Linux
+      # flags are the ones the browser suite already uses. ubuntu-24.04 restricts unprivileged
+      # user namespaces, which the shell's sandbox needs, so ORBYN_BROWSER names a wrapper that
+      # drops the sandbox and keeps the GPU in-process, like `previewBrowser` in
+      # web/e2e/real/service.ts (which drops it the way Playwright does). ORBYN_REQUIRE_BROWSER=1
+      # fails a shard whose browser is missing or unusable, so a broken install cannot pass
+      # behind the skip. Both shards install it because nextest splits the nine across them.
+      - name: Give the browser tests a browser
+        shell: bash
+        run: |
+          shell=$(find web/node_modules/playwright-core/.local-browsers \
+            -type f -name chrome-headless-shell | sort | tail -n 1)
+          if [ -z "$shell" ]; then echo "npm run test:e2e:install installed no headless shell"; exit 1; fi
+          wrapper="$RUNNER_TEMP/orbyn-browser"
+          printf '#!/bin/sh\nexec "%s" --no-sandbox --in-process-gpu "$@"\n' "$(realpath "$shell")" > "$wrapper"
+          chmod +x "$wrapper"
+          cat "$wrapper"
+          {
+            echo "ORBYN_BROWSER=$wrapper"
+            echo "ORBYN_BROWSER_HEADLESS=1"
+            echo "ORBYN_REQUIRE_BROWSER=1"
+          } >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-nextest
       - run: cargo nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}/2
@@ -267,7 +309,7 @@ jobs:
         with:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-nextest
       # nextest runs the 61 test binaries in parallel; cargo test ran them one at
@@ -336,7 +378,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-nextest
       - run: cargo nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}/3
@@ -434,7 +476,7 @@ jobs:
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
           [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE"
 
-  # The browser suite's service, built once. Every shard downloads these two binaries
+  # The browser suite's service and engine host, built once. Every shard downloads these
   # instead of compiling them again (about a minute each, six times over).
   e2e-build:
     name: E2E service build
@@ -452,12 +494,32 @@ jobs:
           shared-key: e2e-shard
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build -p orbynd --bin orbynd --bin orbyn-fake-engine
+      # The host-actions spec runs a real `orbyn-engine-host` (web/e2e/real/engine-host.spec.ts), so the
+      # one-file host is built here too. Node 22 is the runtime scripts/build-sea.mjs targets (its own
+      # postject and esbuild devDependencies, its own lockfile for the npm cache).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine-host/package-lock.json
+      - run: npm ci
+        working-directory: engine-host
+      - run: npm run build:sea
+        working-directory: engine-host
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-service
           path: |
             target/debug/orbynd
             target/debug/orbyn-fake-engine
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 7
+      # A second artifact because the shards unpack it somewhere other than target/debug.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-engine-host
+          path: engine-host/dist/orbyn-engine-host
           compression-level: 1
           if-no-files-found: error
           retention-days: 7
@@ -485,8 +547,13 @@ jobs:
         with:
           name: e2e-service
           path: target/debug
-      # The artifact does not keep the executable bit; the specs find both binaries here.
-      - run: chmod +x target/debug/orbynd target/debug/orbyn-fake-engine
+      # The engine host the e2e-build job made, at the path the host-actions spec reads.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-engine-host
+          path: engine-host/dist
+      # The artifacts do not keep the executable bit; the specs find the binaries here.
+      - run: chmod +x target/debug/orbynd target/debug/orbyn-fake-engine engine-host/dist/orbyn-engine-host
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -499,8 +566,11 @@ jobs:
       # No apt step: the runner image already carries Chrome's libraries, and
       # `playwright install-deps` took from 10 seconds to over 8 minutes on the apt
       # mirrors. If the headless shell ever lacks a library, it fails at launch.
+      # The host is downloaded above, so it is here: the host-actions spec reads
+      # ORBYN_REQUIRE_SEA_HOST and fails, never skips, when the binary is missing (#1588).
       - shell: bash
         env:
+          ORBYN_REQUIRE_SEA_HOST: "1"
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/e2e-timing/shard-${{ matrix.shard }}.json
         run: |
           files=$(node scripts/e2e-shards.mjs ${{ matrix.shard }} 6)
@@ -570,6 +640,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The ci-release cache is shared with desktop-cache-warm; the release job keeps its own.
@@ -625,7 +697,7 @@ jobs:
           done
       - name: Release script tests
         shell: bash
-        run: node --test scripts/release-evidence.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs
+        run: node --test scripts/release-evidence.test.mjs scripts/installer-scan.test.mjs scripts/smoke-service.test.mjs scripts/smoke-app-diagnostics.test.mjs scripts/smoke-app-environment.test.mjs scripts/smoke-app-providers.test.mjs scripts/smoke-app-usage.test.mjs scripts/verify-macos-release.test.mjs scripts/install.test.mjs scripts/check-desktop-assets.test.mjs scripts/sign-macos-release.test.mjs scripts/check-macos-entitlements.test.mjs scripts/updater-e2e-lib.test.mjs
       - name: Load the packaged service
         shell: bash
         run: node scripts/smoke-package.mjs
@@ -633,6 +705,17 @@ jobs:
         shell: bash
         working-directory: desktop/src-tauri
         run: cargo test
+      # The shell crate is outside the Cargo workspace, so the Rust clippy job never sees it (#1966).
+      # prepare-bundle above staged the sidecars and resources its build script needs. The Windows leg
+      # is not linted yet: its Windows-only modules have not been run through clippy, so a lint there
+      # would turn a required check red without anyone having seen it first.
+      - name: Lint the shell (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
       - name: Install and start the app
         shell: bash
         run: node scripts/smoke-app.mjs
@@ -647,11 +730,45 @@ jobs:
           path: bundle.tar
           retention-days: 1
 
+  # Lints the desktop shell crate on a light pull request that changes it (#1966). The crate is outside the Cargo
+  # workspace, and it has macOS-only modules, so this runs on macOS with empty stand-ins for the sidecars and resources
+  # its build script requires; nothing is built or run. Not a required check: branch protection is the owner's.
+  desktop-lint:
+    name: Desktop lint (macos-15)
+    needs: [changes]
+    if: needs.changes.outputs.desktop_lint == 'true'
+    timeout-minutes: 30
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: desktop-lint
+          workspaces: desktop/src-tauri
+      - name: Stand in for the sidecars and resources
+        shell: bash
+        run: |
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          mkdir -p desktop/src-tauri/binaries build/ui build/library build/sdk
+          for name in orbynd orbyn orbyn-engine-host; do : > "desktop/src-tauri/binaries/$name-$triple"; done
+          echo '<!doctype html>' > build/ui/index.html
+      - name: Lint the shell
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+
   # The required "Unsigned desktop build" checks, one per OS. They read the whole matrix, so a
   # failed leg on one OS turns both red; a leg the scope left out passes.
   desktop-macos:
     name: Unsigned desktop build (macos-15)
-    needs: [changes, lint, desktop-build]
+    needs: [changes, lint, desktop-build, desktop-lint]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -662,15 +779,17 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.desktop }}
           BUILD: ${{ needs.desktop-build.result }}
+          SHELL_LINT: ${{ needs.desktop-lint.result }}
+          SHELL_LINT_SCOPE: ${{ needs.changes.outputs.desktop_lint }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
 
   desktop-windows:
     name: Unsigned desktop build (windows-2022)
-    needs: [changes, lint, desktop-build]
+    needs: [changes, lint, desktop-build, desktop-lint]
     if: always()
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
     runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
@@ -681,11 +800,13 @@ jobs:
           LINT: ${{ needs.lint.result }}
           SCOPE: ${{ needs.changes.outputs.desktop }}
           BUILD: ${{ needs.desktop-build.result }}
+          SHELL_LINT: ${{ needs.desktop-lint.result }}
+          SHELL_LINT_SCOPE: ${{ needs.changes.outputs.desktop_lint }}
         run: |
-          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD"
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE build=$BUILD shell_lint=$SHELL_LINT scope=$SHELL_LINT_SCOPE"
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
-          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHELL_LINT" "$SHELL_LINT_SCOPE"
 
   # Pull requests restore this cache (a cache saved on the default branch is readable from
   # every branch), so their first desktop build is warm. Pushes to main only; not required, and

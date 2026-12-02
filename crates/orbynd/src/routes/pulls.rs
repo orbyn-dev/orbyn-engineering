@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{MatchedPath, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use orbyn_contracts::{
@@ -32,6 +32,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/pulls", get(all))
         .route("/api/pulls/details", post(details))
         .route("/api/projects/{id}/pulls", get(list))
+        .route("/api/projects/{id}/branches/detail", get(branch_detail))
         .route("/api/projects/{id}/pulls/close", post(close_many))
         .route(
             "/api/projects/{id}/pulls/reviewers",
@@ -157,6 +158,30 @@ pub async fn list(
         state
             .core
             .project_pulls(&id, &filter_of(query), refresh)
+            .await?,
+    ))
+}
+
+/// One branch of a project's repository: whether its `origin` remote already holds it, and the
+/// pull request that already comes from it or none. This is the read a pull request page makes
+/// before a pull request exists (issue 506, frame `pr-detail-none`). A branch name holds `/`, so
+/// it travels as the query `branch`, and `repo_id` names a repository of a multi-repository project.
+#[derive(serde::Deserialize)]
+struct BranchQuery {
+    branch: String,
+    #[serde(default)]
+    repo_id: Option<String>,
+}
+
+async fn branch_detail(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<BranchQuery>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .branch_detail(&id, query.repo_id.as_deref(), &query.branch)
             .await?,
     ))
 }
@@ -296,7 +321,8 @@ pub async fn set_viewed(
 ) -> ApiResult<StatusCode> {
     state
         .core
-        .set_files_viewed(&id, number, &body.paths, body.viewed)?;
+        .set_files_viewed(&id, number, &body.paths, body.viewed, LOCAL_USER)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -467,6 +493,7 @@ pub async fn stack_action(
 
 pub async fn checkout(
     State(state): State<AppState>,
+    matched: MatchedPath,
     Path((id, number)): Path<(String, u64)>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<CheckoutPull>,
@@ -475,7 +502,9 @@ pub async fn checkout(
     // the branch routes), so it needs the person key, and it is refused before the fetch. `worktree: true` adds a worktree
     // and leaves that checkout alone, so it stays `Local`.
     if !body.worktree {
-        state.access.person_check(&headers)?;
+        state
+            .access
+            .person_check_field(&headers, "POST", matched.as_str(), "worktree")?;
     }
     Ok(Json(
         state
@@ -533,28 +562,40 @@ pub async fn ask_about_stop(
     ))
 }
 
+/// The watches of one repository of the thread, the primary one when none is named.
 pub async fn watches(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.thread_watches(&id)?))
+    Ok(Json(
+        orbyn_core::in_repo(query.repo_id, async { state.core.thread_watches(&id) }).await?,
+    ))
 }
 
 pub async fn watch(
     State(state): State<AppState>,
     Path((id, number)): Path<(String, u64)>,
+    Query(query): Query<RepoQuery>,
 ) -> ApiResult<impl IntoResponse> {
     Ok((
         StatusCode::CREATED,
-        Json(state.core.watch_pull(&id, number)?),
+        Json(
+            orbyn_core::in_repo(query.repo_id, async { state.core.watch_pull(&id, number) })
+                .await?,
+        ),
     ))
 }
 
 pub async fn unwatch(
     State(state): State<AppState>,
     Path((id, number)): Path<(String, u64)>,
+    Query(query): Query<RepoQuery>,
 ) -> ApiResult<StatusCode> {
-    state.core.store.unwatch_pull(&id, number)?;
+    orbyn_core::in_repo(query.repo_id, async {
+        state.core.unwatch_pull(&id, number)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -572,67 +613,92 @@ pub async fn forges(
     Json(state.core.forges(rescan).await)
 }
 
+/// A multi-repository thread's repository for a pull request call, as `?repo_id=`; absent is the primary one.
+#[derive(serde::Deserialize)]
+pub(super) struct RepoQuery {
+    #[serde(default)]
+    repo_id: Option<String>,
+}
+
 async fn linked_pulls(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
 ) -> ApiResult<impl IntoResponse> {
     state.core.store.thread(&id)?;
-    Ok(Json(state.core.store.linked_pulls(&id)?))
+    let reply = orbyn_core::in_repo(query.repo_id, async {
+        let repo = state.core.pull_repo(&id)?;
+        state.core.store.linked_pulls(&id, &repo)
+    })
+    .await?;
+    Ok(Json(reply))
 }
 
 async fn link_pull(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
     ApiJson(body): ApiJson<LinkPull>,
 ) -> ApiResult<impl IntoResponse> {
     Ok((
         StatusCode::CREATED,
-        Json(state.core.link_pull(&id, body.number).await?),
+        Json(orbyn_core::in_repo(query.repo_id, state.core.link_pull(&id, body.number)).await?),
     ))
 }
 
 async fn unlink_pull(
     State(state): State<AppState>,
     Path((id, number)): Path<(String, u64)>,
+    Query(query): Query<RepoQuery>,
 ) -> ApiResult<StatusCode> {
-    state.core.store.unlink_pull(&id, number)?;
+    orbyn_core::in_repo(query.repo_id, async { state.core.unlink_pull(&id, number) }).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn refresh_pulls(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.refresh_pulls(&id).await?))
+    Ok(Json(
+        orbyn_core::in_repo(query.repo_id, state.core.refresh_pulls(&id)).await?,
+    ))
 }
 
 async fn pull_detail(
     State(state): State<AppState>,
     Path((id, number)): Path<(String, u64)>,
+    Query(query): Query<RepoQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.pull_detail(&id, number).await?))
+    Ok(Json(
+        orbyn_core::in_repo(query.repo_id, state.core.pull_detail(&id, number)).await?,
+    ))
 }
 
 async fn review_pull(
     State(state): State<AppState>,
     Path((id, number)): Path<(String, u64)>,
+    Query(query): Query<RepoQuery>,
     ApiJson(body): ApiJson<SubmitReview>,
 ) -> ApiResult<StatusCode> {
-    state
-        .core
-        .review_pull(&id, number, &body, LOCAL_USER)
-        .await?;
+    orbyn_core::in_repo(
+        query.repo_id,
+        state.core.review_pull(&id, number, &body, LOCAL_USER),
+    )
+    .await?;
     Ok(StatusCode::ACCEPTED)
 }
 
 async fn merge_pull(
     State(state): State<AppState>,
     Path((id, number)): Path<(String, u64)>,
+    Query(query): Query<RepoQuery>,
     ApiJson(body): ApiJson<MergePull>,
 ) -> ApiResult<StatusCode> {
-    state
-        .core
-        .merge_pull(&id, number, &body, LOCAL_USER)
-        .await?;
+    orbyn_core::in_repo(
+        query.repo_id,
+        state.core.merge_pull(&id, number, &body, LOCAL_USER),
+    )
+    .await?;
     Ok(StatusCode::ACCEPTED)
 }

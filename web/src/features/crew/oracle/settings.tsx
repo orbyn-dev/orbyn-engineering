@@ -10,7 +10,7 @@ export function OracleSettings() {
           Crew › Independent oracle
           <span className="cx-cwpv">Preview</span>
         </h3>
-        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>
+        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           A check written by the engine that built the change can pass because both made the same mistake. An independent key is written by a different engine, and a mutation gate shows whether its checks can catch a break at all.
         </p>
         <div>
@@ -27,7 +27,7 @@ export function OracleSettings() {
             <div>
               <b>What the author is given</b>
               <small>
-                The brief and the contract facts. Not given to the author: the diff, the builder’s notes and messages, its worktree. The builder is never given the key, as in every Crew task.
+                The brief and the contract facts. Not given to the author: the diff, the builder’s notes and messages, its worktree. The builder is not given the key, as in every Crew task.
               </small>
             </div>
             <span className="cx-sv cx-ro">Brief and contract facts</span>

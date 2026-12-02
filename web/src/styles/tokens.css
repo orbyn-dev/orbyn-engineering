@@ -103,15 +103,15 @@
   --radius-14: 14px;
   --radius-20: 20px;
 
-  --text-micro: 8px;
-  --text-caption: 11px;
+  --text-micro: 10px;
+  --text-caption: 11.5px;
   --text-meta: 12px;
   --text-small: 13px;
-  --text-body: 14px;
+  --text-body: 13px;
   --text-title: 16px;
   --text-heading: 20px;
   --text-hero: 30px;
-  --text-nav: 12.5px;
+  --text-nav: 13px;
   --text-label: 11.5px;
   --text-page: 22px;
   --text-section: 18px;
@@ -120,7 +120,7 @@
   /* Further sizes the internal designs use, at their exact values. */
   --text-kbd: 10.5px;
   --text-lead: 15px;
-  --text-read: 13.5px;
+  --text-read: 13px;
   --text-thread: 14.5px;
 
   --control-h: 36px;
@@ -170,7 +170,7 @@
   --lights-w: 64px;
   --reading-w: 736px;
   --color-warnText: #8f5004;
-  --color-green: #047857;
+  --color-green: #046c4e;
   --color-greenSoft: rgb(16 185 129 / 9%);
   --color-blue: #1d4ed8;
   --color-blueSoft: rgb(59 130 246 / 9%);
@@ -187,6 +187,10 @@
   --color-dangerFillHover: #b91c1c;
   --color-dangerFillPress: #991b1b;
   --color-onDangerFill: #ffffff;
+  /* Windows window controls (Engineer Designs, windows-controls-states): Close keeps the system's
+     own red in every theme, because a solid white glyph holds 5.7:1 on both fills. */
+  --color-windowCloseHover: #c42b1c;
+  --color-windowClosePress: #a82417;
 }
 
 @media (max-width: 640px), (pointer: coarse) {

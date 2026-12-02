@@ -23,14 +23,19 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("orbyn-engine-host-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("orbyn-engine-host-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     fn file_name() -> &'static str {
-        if cfg!(windows) { "orbyn-engine-host.exe" } else { "orbyn-engine-host" }
+        if cfg!(windows) {
+            "orbyn-engine-host.exe"
+        } else {
+            "orbyn-engine-host"
+        }
     }
 
     #[test]

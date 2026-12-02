@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { request } from "./client";
-import { forgetPersonKey, PENDING_PERSON_ROUTES, PERSON_HEADER, PERSON_ROUTES, personKeyHeaders, personKeyProtocols, sendsPersonKey } from "./personKey";
+import { terminalUrl } from "../features/panels/terminal/terminalSocket";
+import { ApiFailure, request } from "./client";
+import { canSendPersonKey, forgetPersonKey, PENDING_PERSON_ROUTES, PERSON_HEADER, PERSON_ROUTES, personKeyHeaders, personKeyProtocols, sendsPersonKey } from "./personKey";
 
 const ok = () => vi.fn(async () => new Response(null, { status: 204 }));
 const sentHeaders = (fetchMock: ReturnType<typeof ok>) => new Headers((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].headers);
@@ -12,6 +13,8 @@ function shell(invoke: (command: string) => unknown) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.stubGlobal("__ORBYN_PREVIEWS__", true);
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   forgetPersonKey();
 });
@@ -42,6 +45,21 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("POST", "/api/crew/escapes/esc_1/check/retry")).toBe(true);
     expect(sendsPersonKey("POST", "/api/crew/escapes/esc_1/check/withdraw")).toBe(true);
     expect(sendsPersonKey("GET", "/api/crew/escapes/esc_1")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/crew/lessons")).toBe(true);
+    expect(sendsPersonKey("PATCH", "/api/crew/lessons/les_1")).toBe(true);
+    expect(sendsPersonKey("DELETE", "/api/crew/lessons/les_1")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/lessons/les_1/disable")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/lessons/les_1/enable")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/lessons/les_1/undo")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/lessons/les_1/promote")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/lessons/les_1/demote")).toBe(true);
+    expect(sendsPersonKey("PUT", "/api/crew/lessons/settings")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/crew/lessons?repo=p1")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/crew/lessons/les_1?repo=p1")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1/approve")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1/dismiss")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/crew/skill-proposals?repo=p1")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1")).toBe(false);
     expect(sendsPersonKey("GET", "/api/crew/projects/p1/worker-provider")).toBe(false);
     expect(sendsPersonKey("POST", "/api/threads/t1/runs")).toBe(true);
     // The routes that move a checkout (ruling F3).
@@ -50,6 +68,9 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("POST", "/api/threads/t1/branches/switch")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/vcs/refs")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/vcs/refs/switch")).toBe(true);
+    expect(sendsPersonKey("DELETE", "/api/threads/t1/terminals/main/blocks")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/terminals/main/blocks")).toBe(false);
+    expect(sendsPersonKey("DELETE", "/api/threads/t1/terminals/main/blocks/extra")).toBe(false);
     expect(sendsPersonKey("GET", "/api/threads/t1/branches")).toBe(false);
     // A pull checkout carries the key for both modes; the service reads it only for `worktree: false`.
     expect(sendsPersonKey("POST", "/api/projects/p1/pulls/12/checkout")).toBe(true);
@@ -71,6 +92,11 @@ describe("which requests carry the person key", () => {
     }
   });
 
+  it("sends the key on the keybinding reset and not on the plain keybindings write", () => {
+    expect(sendsPersonKey("POST", "/api/keybindings/reset")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/keybindings")).toBe(false);
+  });
+
   it("is exactly the service's person rows plus its field-level rows", () => {
     const table = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../crates/orbynd/tests/routes.json"), "utf8")) as {
       protected: [string, string, string][];
@@ -87,7 +113,29 @@ describe("which requests carry the person key", () => {
   });
 });
 
-describe("the Cursor thread routes, which are not on the service yet", () => {
+describe("the Crew and Code Mode cancel routes", () => {
+  it("send the key on the exact cancel route, whatever the method or the trailing path says", async () => {
+    shell(vi.fn(async () => "shell-key"));
+    const cases = [
+      ["POST", "/api/crew/tasks/t1/cancel", "shell-key"],
+      ["POST", "/api/code-runs/r1/cancel", "shell-key"],
+      ["POST", "/api/crew/tasks/t1/cancelled", null],
+      ["POST", "/api/code-runs/r1/cancel/extra", null],
+      ["GET", "/api/crew/tasks/t1/cancel", null],
+    ] as const;
+    for (const [method, path, expected] of cases) {
+      const sent = ok();
+      vi.stubGlobal("fetch", sent);
+      await request(method, path);
+      const [url, init] = sent.mock.calls[0] as unknown as [string, RequestInit];
+      expect(sent, `${method} ${path} is one request`).toHaveBeenCalledTimes(1);
+      expect(String(url), `${method} ${path}`).toBe(path);
+      expect(new Headers(init.headers).get(PERSON_HEADER), `${method} ${path}`).toBe(expected);
+    }
+  });
+});
+
+describe("the Cursor thread routes", () => {
   it("send the key on the override and the acknowledgement, and on no read of the notice", () => {
     expect(sendsPersonKey("POST", "/api/threads/t1/send-without-approvals")).toBe(true);
     expect(sendsPersonKey("POST", "/api/projects/p1/engines/cursor/notice/acknowledge")).toBe(true);
@@ -98,14 +146,13 @@ describe("the Cursor thread routes, which are not on the service yet", () => {
     expect(sendsPersonKey("POST", "/api/projects/p1/engines/cursor/notice")).toBe(false);
   });
 
-  it("stay out of PERSON_ROUTES until routes.json lists them, and leave once it does", () => {
-    const table = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../crates/orbynd/tests/routes.json"), "utf8")) as {
-      protected: [string, string, string][];
-    };
-    for (const [method, pattern] of PENDING_PERSON_ROUTES) {
-      const landed = table.protected.some(([m, p]) => m === method && p === pattern);
-      expect(landed, `${method} ${pattern} is in routes.json now: move it into PERSON_ROUTES and delete it from PENDING_PERSON_ROUTES`).toBe(false);
-      expect(PERSON_ROUTES.some(([m, p]) => m === method && p === pattern)).toBe(false);
+  it("are Person routes on the service, and no longer pending", () => {
+    for (const route of [
+      ["POST", "/api/threads/{id}/send-without-approvals"],
+      ["POST", "/api/projects/{project_id}/engines/{engine}/notice/acknowledge"],
+    ]) {
+      expect(PERSON_ROUTES.some(([m, p]) => m === route[0] && p === route[1])).toBe(true);
+      expect(PENDING_PERSON_ROUTES.some(([m, p]) => m === route[0] && p === route[1])).toBe(false);
     }
   });
 
@@ -122,16 +169,32 @@ describe("the Cursor thread routes, which are not on the service yet", () => {
   });
 });
 
+describe("the Issues writes", () => {
+  it("send the key on every write, the seven in the route table, and on no read", () => {
+    for (const path of ["/api/issues/trackers/github/connect", "/api/issues/trackers/github/disconnect", "/api/issues/start-thread", "/api/threads/t1/issue-links", "/api/threads/t1/issue-links/remove", "/api/issues/item/update", "/api/issues/item/state"]) {
+      expect(sendsPersonKey("POST", path), path).toBe(true);
+    }
+    for (const path of ["/api/issues", "/api/issues/item", "/api/issues/candidates", "/api/issues/links"]) expect(sendsPersonKey("GET", path), path).toBe(false);
+    // The two edits of the tracker's own data landed in the service's route table, so they are Person routes now.
+    for (const pattern of ["/api/issues/item/update", "/api/issues/item/state"]) {
+      expect(PERSON_ROUTES.map(([, p]) => p), pattern).toContain(pattern);
+      expect(PENDING_PERSON_ROUTES.map(([, p]) => p), pattern).not.toContain(pattern);
+    }
+    for (const pattern of ["/api/issues/start-thread", "/api/issues/trackers/{tracker}/connect", "/api/threads/{id}/issue-links"]) expect(PENDING_PERSON_ROUTES.map(([, p]) => p)).not.toContain(pattern);
+  });
+});
+
 describe("the multi-repository writes of docs/multi-repo.md", () => {
   const writes = [
     "/api/projects/p1/repos/add-folder", "/api/projects/p1/repos/create", "/api/projects/p1/repos/clone", "/api/projects/p1/repos/r1/publish",
     "/api/projects/p1/repos/r1/trust", "/api/projects/p1/repos/r1/setup-git", "/api/projects/p1/repos/r1/remove", "/api/projects/p1/repos/r1/clone/cancel",
-    "/api/projects/p1/repo-threads", "/api/threads/t1/repos",
+    "/api/projects/p1/repo-threads", "/api/threads/t1/repos", "/api/projects/p1/repos/scan",
   ];
   it("send the key on every write and on no read", () => {
     for (const path of writes) expect(sendsPersonKey("POST", path), path).toBe(true);
     expect(sendsPersonKey("GET", "/api/projects/p1/repos")).toBe(false);
     expect(sendsPersonKey("GET", "/api/threads/t1/repos")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/threads/t1/task-folder")).toBe(false);
     expect(sendsPersonKey("POST", "/api/projects/p1/repos")).toBe(false);
     expect(sendsPersonKey("POST", "/api/projects/p1/repos/r1")).toBe(false);
   });
@@ -146,6 +209,24 @@ describe("the terminal sockets", () => {
   it("offers only orbyn.v1 where there is no key", async () => {
     shell(vi.fn(async () => ""));
     expect(await personKeyProtocols()).toEqual(["orbyn.v1"]);
+  });
+
+  it("puts the key in the socket's subprotocols, never in the URL it opens", async () => {
+    const key = "KEY-SENTINEL-123";
+    shell(vi.fn(async () => key));
+    expect(await personKeyProtocols()).toContain(`orbyn.person.${key}`);
+    // The socket-opening effect is not exercised here: it would need the xterm renderer and a browser WebSocket stand-in, and it
+    // composes exactly these two helpers, `terminalUrl(...)` and `personKeyProtocols()`. So this pins the helpers only.
+    sessionStorage.clear();
+    const url = terminalUrl("t1", { protocol: "https:", host: "desk.local" });
+    expect(url).toBe("wss://desk.local/ws/terminal/t1");
+    expect(url).not.toContain(key);
+  });
+
+  it("offers an empty list of person-key subprotocols where the page has no key", async () => {
+    shell(vi.fn(async () => ""));
+    // `orbyn.v1` still goes so the service selects it; the list of person-key subprotocols is empty.
+    expect((await personKeyProtocols()).filter((protocol) => protocol.startsWith("orbyn.person."))).toEqual([]);
   });
 });
 
@@ -188,6 +269,58 @@ describe("the key, from the shell", () => {
     expect(sentHeaders(next).get(PERSON_HEADER)).toBe("second");
   });
 
+  it("makes one request for a write refused as person_required, names its ApiFailure, and asks the shell again for the next write", async () => {
+    const invoke = vi.fn(async () => "first");
+    shell(invoke);
+    const refused = vi.fn(async () => new Response(JSON.stringify({ code: "person_required", message: "No." }), { status: 403 }));
+    vi.stubGlobal("fetch", refused);
+    const failure = await request("POST", "/api/crew/tasks/t1/cancel").catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ApiFailure);
+    expect(failure).toMatchObject({ name: "ApiFailure", code: "person_required", status: 403 });
+    expect(refused, "no automatic retry and no second send for the refused write").toHaveBeenCalledTimes(1);
+    expect(String((refused.mock.calls[0] as unknown as [string, RequestInit])[0])).toBe("/api/crew/tasks/t1/cancel");
+
+    invoke.mockImplementation(async () => "second");
+    const next = ok();
+    vi.stubGlobal("fetch", next);
+    await request("POST", "/api/crew/tasks/t1/cancel");
+    expect(sentHeaders(next).get(PERSON_HEADER)).toBe("second");
+    expect(invoke, "the next write asks the shell's person_key again").toHaveBeenCalledTimes(2);
+  });
+
+  it("never puts the person key in a URL, storage, a console argument or an ApiFailure message", async () => {
+    const key = "KEY-SENTINEL-123";
+    shell(vi.fn(async () => key));
+    localStorage.clear();
+    sessionStorage.clear();
+    const consoleSpies = (["log", "info", "warn", "error"] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => undefined));
+
+    const succeeded = ok();
+    vi.stubGlobal("fetch", succeeded);
+    await request("POST", "/api/crew/tasks/t1/cancel");
+    expect(sentHeaders(succeeded).get(PERSON_HEADER)).toBe(key);
+
+    const refused = vi.fn(async () => new Response(JSON.stringify({ code: "person_required", message: "No." }), { status: 403 }));
+    vi.stubGlobal("fetch", refused);
+    const failure = await request("POST", "/api/crew/tasks/t1/cancel").catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ApiFailure);
+    expect(new Headers((refused.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get(PERSON_HEADER)).toBe(key);
+
+    for (const [url] of [...succeeded.mock.calls, ...refused.mock.calls] as unknown as [string, RequestInit][]) {
+      expect(String(url)).not.toContain(key);
+    }
+    for (const storage of [localStorage, sessionStorage]) {
+      for (let at = 0; at < storage.length; at += 1) {
+        const name = storage.key(at) ?? "";
+        expect(`${name}=${storage.getItem(name) ?? ""}`).not.toContain(key);
+      }
+    }
+    for (const spy of consoleSpies) {
+      for (const args of spy.mock.calls) expect(`${args.map((arg) => String(arg)).join(" ")} ${JSON.stringify(args)}`).not.toContain(key);
+    }
+    expect((failure as ApiFailure).message).not.toContain(key);
+  });
+
   it("sends the fixed fake key where there is no shell, which only a dev or test build does", async () => {
     const fetchMock = ok();
     vi.stubGlobal("fetch", fetchMock);
@@ -204,6 +337,17 @@ describe("the device actions of docs/devices.md", () => {
   it("send the key for every action type through one route, and not for the reads", async () => {
     expect(sendsPersonKey("POST", "/api/devices/android%3APixel_Fold/actions")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/ios%3AUDID/actions")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/tools/agent-device/install")).toBe(true);
+    expect(sendsPersonKey("PUT", "/api/devices/android%3Aa/tools")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/ios%3Au1/push")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/devices/ios%3Au1/tools")).toBe(false);
+    expect(sendsPersonKey("PUT", "/api/devices/agent-access")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/agent-access/requests/req-1/answer")).toBe(true);
+    expect(sendsPersonKey("DELETE", "/api/devices/agent-access/grant")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/devices/agent-access/requests/req-1")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/devices/agent-access/requests")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/devices/tools")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/devices/agent-access")).toBe(false);
     expect(sendsPersonKey("GET", "/api/devices")).toBe(false);
     expect(sendsPersonKey("GET", "/api/devices/android%3Aa")).toBe(false);
     shell(vi.fn(async () => "shell-key"));
@@ -211,5 +355,66 @@ describe("the device actions of docs/devices.md", () => {
     vi.stubGlobal("fetch", posted);
     await request("POST", "/api/devices/android%3Aa/actions", { type: "screenshot" });
     expect(sentHeaders(posted).get(PERSON_HEADER)).toBe("shell-key");
+  });
+});
+
+describe("browser profile renames", () => {
+  it("classifies only the POST rename route with a concrete profile ID", () => {
+    expect(sendsPersonKey("POST", "/api/browser-profiles/profile-1/rename")).toBe(true);
+    for (const [method, path] of [
+      ["GET", "/api/browser-profiles/profile-1/rename"],
+      ["POST", "/api/browser-profiles//rename"],
+      ["POST", "/api/browser-profiles/profile-1/rename/extra"],
+      ["GET", "/api/browser-profiles"],
+      ["POST", "/api/browser-profiles"],
+      ["DELETE", "/api/browser-profiles/profile-1"],
+      ["POST", "/api/browser-profiles/profile-1/clear"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("sends the shell key with the rename request", async () => {
+    shell(vi.fn(async () => "shell-key"));
+    const posted = ok();
+    vi.stubGlobal("fetch", posted);
+    await request("POST", "/api/browser-profiles/profile-1/rename", { name: "Research" });
+    expect(sentHeaders(posted).get(PERSON_HEADER)).toBe("shell-key");
+  });
+});
+
+describe("the profile writes of docs/execution-profiles-and-library.md", () => {
+  it("send the key on every write, and on the reads and the check", () => {
+    expect(sendsPersonKey("POST", "/api/profiles")).toBe(true);
+    expect(sendsPersonKey("PATCH", "/api/profiles/01j0")).toBe(true);
+    expect(sendsPersonKey("DELETE", "/api/profiles/01j0")).toBe(true);
+    expect(sendsPersonKey("PUT", "/api/threads/t1/profile")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/profile/apply")).toBe(true);
+    for (const [method, path] of [["GET", "/api/profiles"], ["GET", "/api/profiles/01j0"], ["POST", "/api/profiles/check"]] as const) expect(sendsPersonKey(method, path), path).toBe(false);
+  });
+});
+
+describe("which pages may send the key", () => {
+  it("is true in the desktop app, whose shell has the bridge to ask", () => {
+    shell(vi.fn(async () => "shell-key"));
+    expect(canSendPersonKey()).toBe(true);
+  });
+
+  it("stays true in a dev preview, which sends the mock's fixed key, so the designed frames stay reachable there", () => {
+    // No bridge: a browser tab. The preview build compiles `__ORBYN_PREVIEWS__` true (vite.config.ts), which is what the
+    // prompt and the mock both rely on; a production build has it false and this answers false.
+    expect(window as unknown as { __TAURI_INTERNALS__?: unknown }).not.toHaveProperty("__TAURI_INTERNALS__");
+    expect(canSendPersonKey()).toBe(__ORBYN_PREVIEWS__);
+  });
+
+  it("sends no person key from a browser tab, where the page cannot send one", async () => {
+    vi.stubGlobal("__ORBYN_PREVIEWS__", false);
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    expect(canSendPersonKey()).toBe(false);
+    const sent = ok();
+    vi.stubGlobal("fetch", sent);
+    await request("POST", "/api/crew/tasks/t1/cancel");
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(sentHeaders(sent).get(PERSON_HEADER)).toBeNull();
   });
 });

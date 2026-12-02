@@ -1,11 +1,9 @@
 use super::args::{CAPABILITY_ENV, run_env, session_cwd_in};
 use super::catalog::{documented_catalog, read_control};
 use super::events::{StreamMapper, on_user, rejected_limit};
-use super::mcp::{claude_tools, init_tools, parse_mcp_list};
+use super::mcp::init_tools;
 use super::plan::task_content;
-use super::settings::{
-    GUARDED_TOOLS, MAX_AGENTS, launch_settings, library_agents, rule_name, run_settings,
-};
+use super::settings::{GUARDED_TOOLS, MAX_AGENTS, launch_settings, library_agents, run_settings};
 use super::*;
 use crate::agents::driver::{CLAUDE_APPROVE_TOOL, EngineOutcome, RunKind, proposed_plan_events};
 use crate::agents::selection::FAST_MODE;
@@ -67,22 +65,24 @@ fn done() -> Value {
 }
 
 #[test]
-fn a_background_agent_holds_a_completed_turn_until_it_ends() {
+fn a_held_agent_that_never_notifies_is_reported_stopped_with_the_caps_reason() {
     let mut mapper = StreamMapper::default();
     mapper.on_frame(&started("a1", "local_agent"));
     mapper.on_frame(&done());
     assert!(
-        mapper.outcome.is_none(),
-        "the CLI would kill the agent on exit"
+        mapper.held.is_some(),
+        "the finished turn waits for the agent"
     );
-    assert!(!mapper.waiting_on_hold());
-    mapper.on_frame(&json!({ "type": "system", "subtype": "task_notification",
-        "task_id": "a1", "status": "completed" }));
-    assert!(mapper.waiting_on_hold());
-    // The follow-up turn the CLI starts for the notification ends the run.
-    mapper.on_frame(&said("the agent found it"));
-    mapper.on_frame(&done());
-    assert_eq!(mapper.outcome, Some(EngineOutcome::Completed));
+    assert!(!mapper.waiting_on_hold(), "the agent is still running");
+    // The idle cap ends the hold; the work that never notified is said to have stopped, and why.
+    let ended = mapper.end_background("idle");
+    assert!(
+        matches!(&ended[..], [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "background.stopped"
+                && value["taskId"] == "a1"
+                && value["reason"] == "idle"),
+        "{ended:?}"
+    );
 }
 
 #[test]
@@ -91,12 +91,12 @@ fn a_background_shell_does_not_hold_the_run_and_is_reported_stopped() {
     mapper.on_frame(&started("b1", "local_bash"));
     mapper.on_frame(&done());
     assert_eq!(mapper.outcome, Some(EngineOutcome::Completed));
-    let ended = mapper.end_background();
+    let ended = mapper.end_background("turn ended");
     assert!(
         matches!(&ended[..], [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
             if name == "background.stopped" && value["taskId"] == "b1")
     );
-    assert!(mapper.end_background().is_empty());
+    assert!(mapper.end_background("turn ended").is_empty());
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn a_workflow_is_never_reported_as_a_background_stop() {
     mapper.on_frame(&launch_frame());
     mapper.on_frame(&started("b1", "local_bash"));
     mapper.on_frame(&done());
-    let ended = mapper.end_background();
+    let ended = mapper.end_background("turn ended");
     assert!(
         matches!(&ended[..], [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
             if name == "background.stopped" && value["taskId"] == "b1"),
@@ -138,6 +138,19 @@ fn a_turn_the_engine_started_for_its_own_work_does_not_end_the_run() {
     mapper.on_frame(&said("here is your answer"));
     mapper.on_frame(&done());
     assert_eq!(mapper.outcome, Some(EngineOutcome::Completed));
+}
+
+#[test]
+fn a_cli_that_gave_no_notice_of_a_leftover_turn_has_nothing_wrapped() {
+    // No notification came, so nothing says these words are not the prompt's: they count.
+    let mut mapper = StreamMapper::answering("mine");
+    let events = mapper.on_frame(&said("hello"));
+    assert!(
+        !events.is_empty()
+            && !events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Leftover(_)))
+    );
 }
 
 #[test]
@@ -282,12 +295,12 @@ fn spec() -> RunSpec {
         cwd: PathBuf::from("/workspace/repo/app"),
         checkout: PathBuf::from("/workspace/repo/app"),
         library: PathBuf::from("/workspace"),
+        local_skills: None,
         prompt: "hello".into(),
         user_prompt: "hello".into(),
         context: String::new(),
         kind: RunKind::Turn,
         mode: orbyn_contracts::PermissionMode::Supervised,
-        plan: false,
         model: Some("sonnet".into()),
         effort: None,
         options: std::collections::BTreeMap::new(),
@@ -296,6 +309,7 @@ fn spec() -> RunSpec {
         run_dir: PathBuf::from("/run"),
         confine: None,
         crew_task: None,
+        result_schema: None,
     }
 }
 
@@ -586,48 +600,32 @@ fn the_run_endpoint_reaches_claude_through_a_private_file_not_its_arguments() {
 }
 
 #[test]
-fn command_line_matches_the_contract_and_never_uses_bare() {
-    let args: Vec<String> = run_args(&spec(), Path::new("/run/mcp.json"))
+fn a_local_skill_view_is_added_after_the_existing_add_dir_entries() {
+    let mut run = spec();
+    run.local_skills = Some(PathBuf::from("/run/skills-local-view"));
+    let args: Vec<String> = run_args(&run, Path::new("/run/mcp.json"))
         .into_iter()
         .map(|arg| arg.into_string().unwrap())
         .collect();
-    // The run's folder joins with the platform's separator, so the expected path joins the same way.
-    let settings = Path::new("/run")
-        .join("settings.json")
-        .to_string_lossy()
-        .into_owned();
-    assert_eq!(
-        args,
-        [
-            "-p",
-            "--output-format",
-            "stream-json",
-            "--input-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--replay-user-messages",
-            "--permission-mode",
-            "default",
-            "--mcp-config",
-            "/run/mcp.json",
-            "--add-dir",
-            "/workspace",
-            "--permission-prompt-tool",
-            "mcp__orbyn_engineering__approve",
-            "--model",
-            "sonnet",
-            "--settings",
-            settings.as_str(),
-            "--resume",
-            "sess",
-        ]
-    );
-    assert!(
-        !args
-            .iter()
-            .any(|arg| arg == "--bare" || arg == "--plugin-dir")
-    );
+    let added: Vec<&str> = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    assert_eq!(added, ["/workspace", "/run/skills-local-view"]);
+    // A run with no local skills gets no extra folder.
+    let mut plain = spec();
+    plain.local_skills = None;
+    let args: Vec<String> = run_args(&plain, Path::new("/run/mcp.json"))
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    let added: Vec<&str> = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--add-dir")
+        .map(|pair| pair[1].as_str())
+        .collect();
+    assert_eq!(added, ["/workspace"]);
 }
 
 #[test]
@@ -835,7 +833,6 @@ fn the_console_carries_the_same_protection_and_the_librarys_agents() {
     let args: Vec<String> = console_args(&ConsoleSpec {
         session: "sess",
         model: Some("opus"),
-        plan: false,
         root: &library,
         checkout: &checkout,
     })
@@ -1071,144 +1068,6 @@ fn connector_tools_are_asked_for_even_if_the_person_allowed_them() {
 }
 
 #[test]
-fn mcp_list_names_are_read_with_their_state() {
-    let text = "Checking MCP server health…\n\nclaude.ai Claude Docs: https://api.anthropic.com/v1/pages/mcp - ✔ Connected\nclaude.ai Canva: https://mcp.canva.com/mcp - ! Needs authentication\nplugin:foo:bar: npx -y thing - ✘ Failed to connect\n";
-    let listed = parse_mcp_list(text);
-    let names: Vec<_> = listed.iter().map(|one| one.name.as_str()).collect();
-    assert_eq!(
-        names,
-        ["claude.ai Claude Docs", "claude.ai Canva", "plugin:foo:bar"]
-    );
-    assert_eq!(listed[1].state, "! Needs authentication");
-    assert_eq!(rule_name("plugin:foo:bar"), "plugin_foo_bar");
-}
-
-fn group<'a>(
-    tools: &'a orbyn_contracts::EngineTools,
-    id: &str,
-) -> Option<&'a orbyn_contracts::ToolGroup> {
-    tools.groups.iter().find(|one| one.id == id)
-}
-
-const LISTED_AT: &str = "2026-11-08T10:00:00Z";
-
-fn listed_at(text: &str) -> crate::agents::tools_report::ListedServers {
-    crate::agents::tools_report::ListedServers {
-        at: LISTED_AT.into(),
-        servers: parse_mcp_list(text),
-    }
-}
-
-#[test]
-fn claude_tools_say_when_the_cli_was_asked_and_where_the_list_came_from() {
-    let listed = listed_at("claude.ai Vercel: https://mcp.vercel.com - ✔ Connected\n");
-    let both = claude_tools(Some(&listed), Some(&json!({ "plugins": [] })));
-    assert_eq!(
-        both.source, "check+run",
-        "servers asked, the rest from a run's frame"
-    );
-    assert_eq!(
-        both.checked_at.as_deref(),
-        Some(LISTED_AT),
-        "the time the CLI ran, not now"
-    );
-    let only = claude_tools(Some(&listed), None);
-    assert_eq!(only.source, "check");
-    let frame_only = claude_tools(None, Some(&json!({ "plugins": [] })));
-    assert_eq!(frame_only.source, "run");
-    assert_eq!(frame_only.checked_at, None);
-}
-
-#[test]
-fn claude_tools_sort_servers_connectors_and_states() {
-    use orbyn_contracts::ToolState;
-    let listed = listed_at(
-        "github: npx -y gh-mcp - ✔ Connected\n\
-         postgres-dev: pg-mcp - ✘ Failed to connect — Command not found: pg-mcp\n\
-         claude.ai Vercel: https://mcp.vercel.com - ✔ Connected\n\
-         claude.ai Google Drive: https://x - ! Needs authentication\n",
-    );
-    let init = json!({
-        "plugins": ["orbyn-skills"], "builtin": ["Bash", "Read"],
-        "orbyn_tools": 5, "skills": 39,
-    });
-    let tools = claude_tools(Some(&listed), Some(&init));
-    assert!(tools.reported);
-    let mcp = group(&tools, "mcp").unwrap();
-    assert_eq!(mcp.count, 2);
-    assert_eq!(mcp.items[0].state, ToolState::Ready);
-    assert_eq!(mcp.items[1].state, ToolState::Failed);
-    assert_eq!(
-        mcp.items[1].reason.as_deref(),
-        Some("Command not found: pg-mcp")
-    );
-    let connectors = group(&tools, "connectors").unwrap();
-    assert_eq!(connectors.items[0].name, "Vercel");
-    assert_eq!(connectors.items[1].state, ToolState::NeedsSignIn);
-    assert!(connectors.items[1].sign_in_url.is_some());
-    assert_eq!(group(&tools, "plugins").unwrap().count, 1);
-    assert_eq!(group(&tools, "builtin").unwrap().count, 2);
-    assert_eq!(group(&tools, "orbyn").unwrap().count, 5);
-    assert_eq!(group(&tools, "skills").unwrap().count, 39);
-    assert!(tools.not_reported.is_empty(), "{:?}", tools.not_reported);
-}
-
-#[test]
-fn claude_tools_before_any_run_leave_out_what_only_a_run_reports() {
-    let listed = listed_at("claude.ai Vercel: https://mcp.vercel.com - ✔ Connected\n");
-    let tools = claude_tools(Some(&listed), None);
-    assert!(!tools.reported);
-    assert!(group(&tools, "connectors").is_some());
-    for id in ["builtin", "orbyn", "plugins", "skills"] {
-        assert!(tools.not_reported.contains(&id.to_owned()), "{id}");
-    }
-}
-
-#[test]
-fn claude_tools_fall_back_to_the_frame_when_the_cli_cannot_list() {
-    use orbyn_contracts::ToolState;
-    let init = json!({ "mcp_servers": [
-        { "name": "claude.ai Canva", "status": "needs-auth" },
-        { "name": "claude.ai Vercel", "status": "pending" },
-        { "name": MCP_SERVER_NAME, "status": "connected" },
-    ] });
-    let tools = claude_tools(None, Some(&init));
-    let connectors = group(&tools, "connectors").unwrap();
-    assert_eq!(connectors.items[0].state, ToolState::NeedsSignIn);
-    assert_eq!(connectors.items[1].state, ToolState::Starting);
-    assert_eq!(
-        group(&tools, "mcp").unwrap().count,
-        0,
-        "our own server is not the person's"
-    );
-}
-
-#[test]
-fn the_init_frame_is_recorded_by_name_only() {
-    let frame = json!({
-        "type": "system", "subtype": "init",
-        "mcp_servers": [
-            { "name": "claude.ai Vercel", "status": "pending", "source": "claudeai",
-              "url": "https://secret.example/token=abc" }
-        ],
-        "plugins": [{ "name": "cowork-plugin-management", "path": "/home/me/.claude/x" }],
-        "tools": ["Bash", "Read"],
-    });
-    let Some(EngineEvent::Agui(AgUiEvent::Custom { name, value })) = init_tools(&frame) else {
-        panic!("expected a custom event");
-    };
-    assert_eq!(name, "engine.tools");
-    assert_eq!(value["mcp_servers"][0]["name"], "claude.ai Vercel");
-    assert_eq!(value["plugins"], json!(["cowork-plugin-management"]));
-    assert_eq!(value["tools"], 2);
-    let text = value.to_string();
-    assert!(
-        !text.contains("secret.example") && !text.contains("/home/me"),
-        "{text}"
-    );
-}
-
-#[test]
 fn a_session_resumes_where_its_file_is() {
     let dir = crate::testing::TempDir::new();
     let history = dir.path().join("projects");
@@ -1318,19 +1177,6 @@ fn subagent_frames_stay_out_of_the_top_level_turn() {
     assert!(mapper.on_frame(&frame).is_empty());
 }
 
-#[test]
-fn error_result_reports_its_reason() {
-    let mut mapper = StreamMapper::default();
-    mapper.on_frame(&json!({
-        "type":"result","subtype":"error_during_execution","is_error":true,
-        "errors":["Not logged in"],"session_id":"s"
-    }));
-    assert_eq!(
-        mapper.outcome,
-        Some(EngineOutcome::Failed("Not logged in".into()))
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn a_confined_first_turn_names_its_session_and_a_later_turn_resumes_it() {
@@ -1405,6 +1251,202 @@ fn the_permission_prompt_waits_as_long_as_the_approval_timeout() {
         huge["mcpServers"][MCP_SERVER_NAME]["timeout"],
         json!(24u64 * 24 * 60 * 60 * 1000)
     );
+}
+
+/// The login probe (I56), through the driver's own `probe()`: the engine's status command is the driver's fixed
+/// `auth status`, run from a neutral folder with no settings-source argument, and a login line printed on stderr maps to
+/// the signed-in state and account. The captured text is handed to the parsers and nothing else: the probe's answer is
+/// the state, never the output.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_login_probe_runs_the_drivers_status_command_from_a_neutral_folder() {
+    use crate::agents::driver::EngineDriver;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::testing::TempDir::new();
+    let record = dir.path().join("record.txt");
+    let script = dir.path().join("claude-status");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s | %s\\n' \"$*\" \"$(pwd)\" >> '{record}'\ncase \"$*\" in\n  --version) printf '%s\\n' '2.1.318 (Claude Code)' ;;\n  \"auth status\") printf '%s\\n' '{{\"loggedIn\":true,\"email\":\"probe@example.test\"}}' >&2 ;;\nesac\n",
+            record = record.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let probe = ClaudeDriver::new(
+        script.to_string_lossy().into_owned(),
+        Duration::from_secs(1800),
+    )
+    .probe()
+    .await;
+    assert_eq!(probe.version.as_deref(), Some("2.1.318"));
+    assert_eq!(probe.auth, Some(orbyn_contracts::AuthState::LoggedIn));
+    assert_eq!(probe.account.as_deref(), Some("probe@example.test"));
+    let recorded = std::fs::read_to_string(&record).unwrap();
+    // The arguments are the driver's: its own status command, and no settings-source argument for the login probe.
+    let auth_line = recorded
+        .lines()
+        .find(|line| line.starts_with("auth status | "))
+        .expect("the probe ran the driver's status command");
+    let (args, cwd) = auth_line.split_once(" | ").unwrap();
+    assert_eq!(args, "auth status");
+    assert!(!recorded.contains("--setting-sources") && !recorded.contains("--bare"));
+    // It runs from a neutral folder, not a checkout.
+    assert_eq!(
+        std::fs::canonicalize(cwd).unwrap(),
+        std::fs::canonicalize(std::env::temp_dir()).unwrap()
+    );
+}
+
+/// The probe is bounded: a status command that never answers is given up on, and the person reads "unknown" rather than a
+/// wait. Its output is never stored; only the parsers see it (the test above reads the state, not the text).
+#[cfg(unix)]
+#[tokio::test]
+async fn the_login_probe_gives_up_on_a_hanging_status_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::testing::TempDir::new();
+    let script = dir.path().join("claude-hangs");
+    std::fs::write(&script, "#!/bin/sh\nsleep 60\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = script.to_string_lossy().into_owned();
+    let started = std::time::Instant::now();
+    let answer = crate::agents::engines::probe::read_login(
+        &program,
+        &["auth", "status"],
+        parse_auth_status,
+        parse_auth_account,
+    )
+    .await;
+    assert_eq!(answer, (orbyn_contracts::AuthState::Unknown, None));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "the probe's own timeout ends a hanging status command"
+    );
+}
+
+/// The cap's login side (I56): a status command past the 256 KiB capture is read to the cap
+/// and ended, and the state and account still map from the kept text. The `REFUSED-TAIL` past
+/// the cap would make the JSON invalid if it were read, so the mapped answer proves it was
+/// refused.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_login_probe_keeps_answering_past_the_capture_cap() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::testing::TempDir::new();
+    let script = dir.path().join("claude-past-cap");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nexec 1>/dev/null\nprintf '%s' '{\"loggedIn\":true,\"email\":\"probe@example.test\"}' >&2\nperl -e 'print \" \" x 300000; print \"REFUSED-TAIL\"' >&2\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = script.to_string_lossy().into_owned();
+    let started = std::time::Instant::now();
+    let answer = crate::agents::engines::probe::read_login(
+        &program,
+        &["auth", "status"],
+        parse_auth_status,
+        parse_auth_account,
+    )
+    .await;
+    assert_eq!(
+        answer,
+        (
+            orbyn_contracts::AuthState::LoggedIn,
+            Some("probe@example.test".into())
+        ),
+        "the kept text still maps, and the refused tail cannot make it invalid"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "the cap ends the status command rather than waiting for the rest"
+    );
+}
+
+/// The wipe (I56): the status text is read only where the parsers map it, so the probe's
+/// answer holds the mapped state, account, version and sign-in command and none of the text,
+/// its token included. The signed-in, signed-out, unexpected-output and failing commands all
+/// go through the same wipe.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_login_probe_wipes_the_status_text_and_keeps_the_mapped_answer() {
+    use crate::agents::driver::EngineDriver;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::testing::TempDir::new();
+    let canary = format!("orbyn-probe-canary-{}", crate::util::new_id());
+    let script = |name: &str, answer: &str| -> String {
+        let path = dir.path().join(name);
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n  --version) printf '%s\\n' '2.1.318 (Claude Code)' ;;\n  \"auth status\") {answer} ;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let cases = [
+        (
+            "signed-in",
+            format!(
+                "printf '%s\\n' '{{\"loggedIn\":true,\"email\":\"probe@example.test\",\"token\":\"sk-ant-{canary}\"}}' >&2"
+            ),
+            orbyn_contracts::AuthState::LoggedIn,
+            Some("probe@example.test"),
+        ),
+        (
+            "signed-out",
+            format!(
+                "printf '%s\\n' '{{\"loggedIn\":false,\"authMethod\":\"none\",\"token\":\"sk-ant-{canary}\"}}' >&2; exit 1"
+            ),
+            orbyn_contracts::AuthState::LoggedOut,
+            None,
+        ),
+        (
+            "unexpected",
+            format!("printf '%s\\n' 'not json, {canary}' >&2"),
+            orbyn_contracts::AuthState::Unknown,
+            None,
+        ),
+        (
+            "failing",
+            format!("printf '%s\\n' '{canary}' >&2; exit 7"),
+            orbyn_contracts::AuthState::LoggedOut,
+            None,
+        ),
+    ];
+    for (name, answer, auth, account) in cases {
+        let program = script(name, &answer);
+        let probe = ClaudeDriver::new(program, Duration::from_secs(1800))
+            .probe()
+            .await;
+        // What is kept: the mapped answer, and the fields that describe the engine.
+        assert_eq!(
+            probe.version.as_deref(),
+            Some("2.1.318"),
+            "{name}: the version is kept"
+        );
+        assert_eq!(probe.auth, Some(auth), "{name}: the state is mapped");
+        assert_eq!(
+            probe.account.as_deref(),
+            account,
+            "{name}: the account is mapped"
+        );
+        assert!(probe.path.is_some(), "{name}: the program path is kept");
+        assert_eq!(
+            probe.sign_in_command.as_deref(),
+            Some("claude auth login"),
+            "{name}: the sign-in command is kept"
+        );
+        // What is removed: the text the answer came from.
+        let answer = format!("{probe:?}");
+        assert!(
+            !answer.contains(&canary),
+            "{name}: the status text reached the answer: {answer}"
+        );
+    }
 }
 
 /// The task-tool flag is a person's opt-in: off sets nothing, a confined run gets

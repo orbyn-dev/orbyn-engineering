@@ -12,7 +12,7 @@ import { ProposeAction, type Proposal } from "./propose";
 const QUEUED_NOTE = "Queued for merge like any change.";
 
 export const short = (commit: string) => commit.slice(0, 7);
-const mono = { fontFamily: "var(--font-mono)", fontSize: "11px", wordBreak: "break-all", lineHeight: 1.5 } as const;
+const mono = { fontFamily: "var(--font-mono)", fontSize: "11.5px", wordBreak: "break-all", lineHeight: 1.5 } as const;
 
 /** The design draws seven hex of a commit id; the whole id stays one hover away. */
 export const Commit = ({ id }: { id: string }) => <span style={mono} title={id}>{short(id)}</span>;

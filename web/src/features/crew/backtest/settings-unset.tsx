@@ -10,7 +10,7 @@ export function BacktestSettingsUnset() {
           Crew › Reviewer backtest
           <span className="cx-cwpv">Preview</span>
         </h3>
-        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>
+        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           Which of your review lanes, and which engines, would have caught the changes that later turned out wrong in this repo? A backtest replays them on your own history and shows the counts.
         </p>
         <div className="cx-cwbn" style={{ margin: "0" }}>
@@ -50,7 +50,7 @@ export function BacktestSettingsUnset() {
             <div>
               <b>Run budget</b>
               <small>
-                A backtest uses engines the way a real run does, so each engine needs a budget, in its own unit. Without one the backtest doesn’t start, and Crew never goes past a budget.
+                A backtest uses engines the way a real run does, so each engine needs a budget, in its own unit. Without one the backtest doesn’t start, and Crew stops at the budget.
               </small>
             </div>
             <span className="cx-sv">Not set</span>

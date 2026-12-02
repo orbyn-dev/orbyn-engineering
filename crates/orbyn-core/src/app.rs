@@ -9,6 +9,7 @@ use std::time::Duration;
 use orbyn_contracts::Thread;
 use orbyn_contracts::{PermissionMode, UpdateThread};
 
+use crate::agents::driver::EngineDriver;
 use crate::agents::engines::{EngineConfig, EngineManager};
 use crate::agents::usage::UsageCenter;
 use crate::browser::preview::PreviewManager;
@@ -17,20 +18,25 @@ use crate::conversation::runs::{RunManager, RunServices};
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::ApprovalGate;
 use crate::governance::computer::{ComputerBackend, ComputerConfig, ComputerGateway, LocalBackend};
+use crate::host::blocks::BlockStore;
 use crate::host::shell::ShellBridge;
 use crate::host::terminal::TerminalManager;
 use crate::operations::updates::UpdateCenter;
 use crate::project::project_setup::SetupManager;
 use crate::project::projects::ClonePool;
 use crate::project::workspace::Workspace;
+use crate::source_control::branch_names::{Naming, NamingMode};
 use crate::source_control::git;
-use crate::store::{NewSetup, NewThread, Recovery, Store};
+use crate::store::{AuditRecord, NewSetup, NewThread, Recovery, Store};
 use crate::tools::mcp::McpService;
 use crate::tools::skills::SkillService;
 use crate::util::new_id;
 
 /// A wait of this length covers an unattended person without a run hanging forever.
 pub const DEFAULT_APPROVAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How long a new worktree's custom branch name waits for the engine. Thread creation does
+/// not wait past it: the worktree's purpose is used as the complete name instead.
+const BRANCH_NAME_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Where the service keeps its data unless told otherwise, so the CLI finds it too.
 pub fn default_data_dir() -> Option<PathBuf> {
@@ -84,8 +90,20 @@ pub struct CoreConfig {
     pub account_backend: crate::account::AccountBackendKind,
     /// Whether the Crew tools exist. Ships `false`: Crew is Preview, with no screen yet.
     pub crew_preview: bool,
+    /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
+    /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
+    #[cfg(debug_assertions)]
+    pub dev_seed_proposals: bool,
+    /// Debug builds only: a local listener that the optional agent-device install downloads from,
+    /// so a route test can hold one install open. A release build has no field and no flag.
+    #[cfg(debug_assertions)]
+    pub dev_agent_device_install_url: Option<String>,
     /// Whether the Code Mode tools (`orbyn_code_search`, `orbyn_code_describe`, `orbyn_code_run`) exist. Ships `false`.
     pub code_mode: bool,
+    /// Whether the issue routes exist (docs/issues.md). Ships `false`: every issue route answers 404.
+    pub issues: bool,
+    /// Whether the multi-repository routes exist (docs/multi-repo.md). Ships `false`: every one answers 404.
+    pub multi_repo: bool,
     /// How engines map to tiers for the Crew router. `None` is the built-in map (Claude and Codex); an engine
     /// outside the map is a builder only. Settings will fill this in a later slice; tests use it for fake engines.
     pub crew_tiers: Option<crate::crew::RouterConfig>,
@@ -93,12 +111,17 @@ pub struct CoreConfig {
     pub crew_merge_required_checks: Vec<String>,
     /// Explicit in-service watch schedule, never publication/merging. None is off; 60s..24h only.
     pub crew_merge_watch_interval: Option<Duration>,
-    /// The background listeners' periodic pass (schedule buckets due and CI heads watched), behind the Crew Preview
+    /// The background listeners' periodic pass (schedule windows due and CI heads watched), behind the Crew Preview
     /// flag. None is off: no pass runs, not even at startup; 60s..24h only.
     pub crew_background_watch_interval: Option<Duration>,
     /// Whether a crew worker's process starts under the restriction (and is refused where
     /// none exists). Ships `true`; only tests of crew logic with fake engines turn it off.
     pub crew_confine_workers: bool,
+    /// Whether a writing crew worker runs in its own worktree instead of the lead's checkout
+    /// (issue #436). Ships `false`: the worktree, its recorded checkout and the protected-file and
+    /// index-flag baselines a start records from it are built, and turning it on for everyone waits
+    /// for the rest of #436 — the worker's process group, and stopping it when its turn ends.
+    pub crew_writer_worktrees: bool,
 }
 
 impl CoreConfig {
@@ -119,12 +142,19 @@ impl CoreConfig {
             account_gate: crate::account::AccountGate::default(),
             account_backend: crate::account::AccountBackendKind::default(),
             crew_preview: false,
+            #[cfg(debug_assertions)]
+            dev_seed_proposals: false,
+            #[cfg(debug_assertions)]
+            dev_agent_device_install_url: None,
             code_mode: false,
+            issues: false,
+            multi_repo: false,
             crew_tiers: None,
             crew_merge_required_checks: Vec::new(),
             crew_merge_watch_interval: None,
             crew_background_watch_interval: None,
             crew_confine_workers: true,
+            crew_writer_worktrees: false,
         }
     }
 }
@@ -144,12 +174,17 @@ pub struct Core {
     pub terminals: Arc<TerminalManager>,
     pub(crate) setups: Arc<SetupManager>,
     pub updates: Arc<UpdateCenter>,
-    pub shell: ShellBridge,
+    pub shell: Arc<ShellBridge>,
+    /// W10: one active waiting item per terminal, with the per-thread and
+    /// per-service caps, so a clear can name an item another watcher dropped.
+    pub(crate) attention: Arc<crate::agents::attention::AttentionHub>,
     /// A person's approvals given in the desktop app, in memory only.
     pub(crate) presence: crate::host::presence::PresenceBook,
     pub usage: Arc<UsageCenter>,
     pub clones: ClonePool,
     pub previews: PreviewManager,
+    /// Local AVDs and simulators, their actions and one writer per device (`devices`).
+    pub devices: Arc<crate::devices::Devices>,
     /// For requests a person asked for, such as reading the ACP registry.
     pub http: reqwest::Client,
     pub recovery: Recovery,
@@ -164,21 +199,46 @@ pub struct Core {
     /// The last lists of tools and connectors each engine reported.
     /// What each engine's tools check last said, served at once while it is asked again.
     pub(crate) health_reads: crate::util::swr::Swr<orbyn_contracts::DependencyHealth>,
+    /// The project scope catalog's observations, shared by the settings reads that
+    /// ask together. No answer is kept between calls (`project_scopes`).
+    pub(crate) project_scope_reads: crate::util::swr::Swr<orbyn_contracts::ProjectScopeCatalog>,
     /// The explorer's worktree lists and Git statuses, served from the last known value.
     pub explorer: Arc<crate::project::explorer::ExplorerReads>,
+    /// What the scope catalog last observed of each project folder's Git identity, kept
+    /// while the files that decided it hold (`project_scopes::git_facts`).
+    pub(crate) scope_git: Arc<crate::project::project_scopes::git_facts::ScopeGitFacts>,
     pub(crate) tool_reads: crate::util::swr::Swr<Option<orbyn_contracts::EngineTools>>,
     pub(crate) tool_lists: Mutex<crate::agents::engine_tools::ToolsCache>,
     /// What each engine id's tools check keeps between calls: one per id, because an engine
     /// instance is a new driver on every lookup.
     pub(crate) tool_probes:
         Mutex<std::collections::HashMap<String, Arc<crate::agents::tools_report::ToolsProbe>>>,
+    /// Fences a cleanup pass (write) from thread creation that makes a worktree (read).
+    /// Lock order: creation takes the read side and never awaits the write side; a pass
+    /// takes the write side for its whole pass and never creates a thread.
     pub(crate) cleanup_policy_gate: tokio::sync::RwLock<()>,
+    /// One workspace restore at a time: a second one could snapshot the folders the first has already moved and not
+    /// the rest, recording half a restore as the point to come back to.
+    pub(crate) workspace_restores: tokio::sync::Mutex<()>,
     /// Crew Preview: one `crew_start` at a time, so two briefs cannot both be granted a path.
     pub(crate) crew_starts: tokio::sync::Mutex<()>,
+    /// Crew Preview: the last unix second a person started a task from a brief in a project, for the five second gap. In memory
+    /// only: it is a guard against a double click, not a record.
+    pub(crate) crew_brief_starts: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+    /// Crew Preview: one lease step at a time, so the live-lease read and the grant or terminal
+    /// objects it allows are one step, whether a member's request, a start, a correction or a
+    /// release writes it.
+    pub(crate) crew_lease_grants: tokio::sync::Mutex<()>,
+    /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
+    pub(crate) browser_host: std::sync::Mutex<Option<std::sync::Arc<dyn crate::crew::BrowserHost>>>,
     /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
     pub(crate) crew_bus: crate::crew::Bus,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
+    /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
+    pub(crate) issues: crate::issues::IssueDesk,
+    /// Project repositories: the clones in flight (`repos`).
+    pub(crate) repos: crate::repos::RepoDesk,
     /// Crew Preview: who approves for the lead and who may be a second key (Autopilot).
     pub(crate) crew_autopilot: crate::crew::Autopilot,
     /// Crew Preview: one merge or revert at a time, so the queue moves a branch in order.
@@ -189,7 +249,18 @@ pub struct Core {
     pub(crate) crew_backtest: crate::crew::backtest::Slot,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
+    /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
+    pub(crate) env_sets: crate::credentials::EnvSets,
     _lock: OwnerLock,
+}
+
+/// A title a caller or person set, as opposed to the default the store fills in. Semantic
+/// branch naming uses it; a default title names nothing, so the purpose is the seed instead.
+fn real_title(title: Option<&str>) -> Option<String> {
+    title
+        .map(str::trim)
+        .filter(|title| !title.is_empty() && *title != crate::agents::titles::NEW_THREAD_TITLE)
+        .map(str::to_owned)
 }
 
 impl Core {
@@ -207,6 +278,7 @@ impl Core {
 
     pub fn open_with(config: CoreConfig, backend: Arc<dyn ComputerBackend>) -> Result<Self> {
         std::fs::create_dir_all(&config.data_dir)?;
+        restrict_data_dir(&config.data_dir);
         let lock = take_owner_lock(&config.data_dir)?;
         let timings = crate::operations::local_trace::LocalTrace::open(&config.data_dir)?;
         // A preview outlives no process, so any profile here is a leftover.
@@ -220,7 +292,9 @@ impl Core {
         }
         let gate = Arc::new(ApprovalGate::new(store.clone(), config.approval_timeout));
         let questions = Arc::new(QuestionDesk::new(store.clone(), config.approval_timeout));
-        let terminals = Arc::new(TerminalManager::default());
+        let terminals = Arc::new(TerminalManager::with_blocks(Arc::new(BlockStore::new(
+            store.clone(),
+        ))));
         let setups = Arc::new(SetupManager::new(store.clone())?);
         let http = reqwest::Client::builder()
             .user_agent(concat!("orbyn/", env!("CARGO_PKG_VERSION")))
@@ -241,7 +315,11 @@ impl Core {
             config.workspace_url.clone(),
             config.library_bundle.clone(),
         )?);
-        let skills = Arc::new(SkillService::new(store.clone(), workspace.clone()));
+        let skills = Arc::new(SkillService::new(
+            store.clone(),
+            workspace.clone(),
+            config.data_dir.clone(),
+        ));
         let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
         let mcp = Arc::new(McpService::new(
             gate.clone(),
@@ -262,6 +340,7 @@ impl Core {
             base_url: config.base_url.clone(),
             scm_reads: scm_reads.clone(),
             explorer: explorer.clone(),
+            data_dir: config.data_dir.clone(),
             runs_dir: config.data_dir.join("runs"),
             renders_dir: crate::conversation::renders::renders_root(&config.data_dir),
             setups: setups.clone(),
@@ -278,6 +357,13 @@ impl Core {
             !config.engines.lookup_latest,
         ));
         let keybinding_writer = Arc::new(Mutex::new(()));
+        #[cfg(debug_assertions)]
+        let devices = Arc::new(
+            crate::devices::Devices::new(config.data_dir.clone())
+                .with_install_base_url(config.dev_agent_device_install_url.clone()),
+        );
+        #[cfg(not(debug_assertions))]
+        let devices = Arc::new(crate::devices::Devices::new(config.data_dir.clone()));
         let account = Arc::new(crate::account::AccountCenter::new(
             config.account_gate,
             config.account_backend.clone(),
@@ -300,11 +386,13 @@ impl Core {
             terminals,
             setups,
             updates,
-            shell: ShellBridge::default(),
+            shell: Arc::new(ShellBridge::default()),
+            attention: Arc::default(),
             presence: crate::host::presence::PresenceBook::default(),
             usage,
             clones: ClonePool::default(),
             previews: PreviewManager::default(),
+            devices,
             http,
             recovery,
             keybinding_writer,
@@ -312,12 +400,24 @@ impl Core {
             pull_details: Mutex::new(Default::default()),
             scm_reads,
             explorer,
+            scope_git: Arc::new(
+                crate::project::project_scopes::git_facts::ScopeGitFacts::default(),
+            ),
             health_reads: crate::util::swr::Swr::<orbyn_contracts::DependencyHealth>::new(
                 crate::operations::health::HEALTH_FRESH,
                 crate::operations::health::HEALTH_MAX_AGE,
                 2,
             )
             .same_as(crate::operations::health::same_health),
+            // Concurrent identical scope reads share one observation; a completed one is
+            // never served, so every settings read still observes the workspace now.
+            project_scope_reads:
+                crate::util::swr::Swr::<orbyn_contracts::ProjectScopeCatalog>::new(
+                    Duration::ZERO,
+                    Duration::ZERO,
+                    8,
+                )
+                .keeping(|_| false),
             tool_reads: crate::util::swr::Swr::<Option<orbyn_contracts::EngineTools>>::new(
                 crate::agents::engine_tools::TOOLS_FRESH,
                 crate::agents::engine_tools::TOOLS_MAX_AGE,
@@ -335,20 +435,32 @@ impl Core {
             tool_lists: Mutex::new(Default::default()),
             tool_probes: Mutex::new(Default::default()),
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
+            workspace_restores: tokio::sync::Mutex::new(()),
             crew_starts: tokio::sync::Mutex::new(()),
+            crew_brief_starts: std::sync::Mutex::new(std::collections::HashMap::new()),
+            crew_lease_grants: tokio::sync::Mutex::new(()),
+            browser_host: std::sync::Mutex::new(None),
             crew_bus: crate::crew::Bus::default(),
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
+            issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
+            repos: crate::repos::RepoDesk::default(),
             crew_autopilot: crate::crew::Autopilot::default(),
             crew_merges: tokio::sync::Mutex::new(()),
             crew_bisect: std::sync::Mutex::new(None),
             crew_backtest: Default::default(),
             credentials: Self::system_credentials(),
+            env_sets: crate::credentials::EnvSets::system(crate::credentials::default_env_service()),
             _lock: lock,
         };
         // No verification is alive yet, so a Crew claim found now is from one that died. Cleared
         // here, before any run can end and claim another.
         core.store.clear_crew_claims()?;
+        // A Codex worker's home outlives no task. Anything left from the last process whose
+        // task is not live is removed before a new worker can use the folder.
+        core.sweep_crew_codex_homes();
         core.crew_backtest_recover();
+        core.code_runs_recover();
+        core.repos_recover();
         // Settled here, with nothing left in this function that can fail before the held tasks get their results: a failed open after
         // this commit would leave them with no result and their leases granted, since the next open finds no run to recover.
         let background_starts = core.store.recover_background_starts()?;
@@ -402,9 +514,52 @@ impl Core {
         })
     }
 
+    /// Records a refused request to a person-only route. The row names the route pattern (and, for a handler-level refusal, the name of the field) and the caller class, and holds
+    /// no body, header or token. `thread_id` is empty: a refusal belongs to no thread.
+    pub fn record_person_route_refusal(
+        &self,
+        method: &str,
+        route: &str,
+        field: Option<&str>,
+        caller: &str,
+        code: &str,
+    ) -> Result<i64> {
+        let target = match field {
+            Some(field) => format!("{method} {route} [{field}]"),
+            None => format!("{method} {route}"),
+        };
+        self.store.append_audit(&crate::store::AuditRecord {
+            actor: caller.to_owned(),
+            action: "person_route.refused".to_owned(),
+            target,
+            decision: Some(orbyn_contracts::PolicyEffect::Deny),
+            source: "access".to_owned(),
+            thread_id: None,
+            run_id: None,
+            detail: serde_json::json!({
+                "route": route,
+                "method": method,
+                "field": field,
+                "caller": caller,
+                "code": code,
+                "note": "A person-only route was refused. Repeats inside a minute write no new row.",
+            }),
+        })
+    }
+
     /// Creates a thread, with a worktree when asked. `git worktree add` runs repo
     /// hooks, so it needs a trusted folder like an engine does.
     pub async fn create_thread(&self, request: orbyn_contracts::CreateThread) -> Result<Thread> {
+        self.create_thread_in(request, None).await
+    }
+
+    /// `create_thread`, optionally in a folder the caller made and under an id it chose: a multi-repository
+    /// thread's task folder, which is not a repository.
+    pub(crate) async fn create_thread_in(
+        &self,
+        request: orbyn_contracts::CreateThread,
+        task_folder: Option<(String, String)>,
+    ) -> Result<Thread> {
         self.workspace.root()?;
         let project = match self.scratch_request(&request)? {
             Some(scratch) => scratch,
@@ -412,7 +567,7 @@ impl Core {
                 .store
                 .project(request.project_id.as_deref().unwrap_or_default())?,
         };
-        self.engines.driver(&request.engine)?;
+        let driver = self.engines.driver(&request.engine)?;
         self.check_engine_enabled(&request.engine, &project.id)?;
         if let Some(profile) = request.skill_profile.as_deref()
             && profile != crate::tools::skills::DEFAULT_PROFILE
@@ -420,6 +575,10 @@ impl Core {
         {
             return Err(CoreError::NotFound("skill profile".into()));
         }
+        // Taken at the last moment before `git worktree add`: naming can wait on an
+        // engine, and a cleanup pass need not wait for that. It is held through thread
+        // registration so a pass either misses the new worktree or sees its thread.
+        let mut admission: Option<tokio::sync::RwLockReadGuard<'_, ()>> = None;
         let worktree = match &request.worktree {
             Some(purpose) => {
                 if !project.trusted {
@@ -430,14 +589,36 @@ impl Core {
                         "Worktrees need a Git repository.".into(),
                     ));
                 }
-                let options = self.worktree_options(&project.id, &request)?;
+                let mut options = self.worktree_options(&project.id, &request)?;
+                // A reused worktree keeps the branch it already has, so its name is not
+                // written. The purpose is checked first, so a purpose Git would refuse
+                // never spends an engine call.
+                let named = options.naming.mode == NamingMode::Custom
+                    && !git::reuses_worktree(Path::new(&project.path), purpose).await?;
+                if named {
+                    if !git::valid_purpose(purpose) {
+                        return Err(CoreError::Invalid(git::PURPOSE_RULE.into()));
+                    }
+                    options.naming.custom = self
+                        .custom_branch_name(&project.id, purpose, &request, driver.as_ref())
+                        .await?;
+                }
+                // Lock order: this read side never awaits the write side, and a cleanup
+                // pass never creates a thread, so neither can wait on the other.
+                admission = Some(self.cleanup_policy_gate.read().await);
                 Some(git::create_worktree(Path::new(&project.path), purpose, &options).await?)
             }
             None => None,
         };
-        let cwd = worktree
-            .as_ref()
-            .map_or_else(|| project.path.clone(), |worktree| worktree.path.clone());
+        let (thread_id_chosen, cwd) = match task_folder {
+            Some((id, folder)) => (Some(id), folder),
+            None => (
+                None,
+                worktree
+                    .as_ref()
+                    .map_or_else(|| project.path.clone(), |worktree| worktree.path.clone()),
+            ),
+        };
         let project_id = project.id.clone();
         let remembered = self.store.remembered_selection(&request.engine)?;
         let default = self.project_default_selection(&request.engine, &project_id)?;
@@ -478,7 +659,7 @@ impl Core {
             wait_for_exit: !script.asynchronous,
             script: Some(script.clone()),
         });
-        let thread_id = new_id();
+        let thread_id = thread_id_chosen.unwrap_or_else(new_id);
         let registration = setup.as_ref().map(|_| self.setups.registration(&thread_id));
         let thread = self.store.create_registered_thread(
             &thread_id,
@@ -498,6 +679,8 @@ impl Core {
             },
             setup.as_ref(),
         )?;
+        // The worktree now belongs to a stored thread, which a pass can see and keep.
+        drop(admission);
         let mode = self.preference("default_permission_mode", Some(&project_id))?;
         let mode: PermissionMode = serde_json::from_value(mode)?;
         let patch = UpdateThread {
@@ -526,6 +709,23 @@ impl Core {
         project_id: &str,
         request: &orbyn_contracts::CreateThread,
     ) -> Result<git::WorktreeOptions> {
+        self.worktree_options_for(
+            project_id,
+            request.base_branch.as_deref(),
+            real_title(request.branch_name_seed.as_deref())
+                .or_else(|| real_title(request.title.as_deref())),
+        )
+    }
+
+    /// [`Self::worktree_options`] from the commit to start at and the title naming may read,
+    /// shared by a thread's worktree and a crew writer's (issue #436): one resolver, no second
+    /// copy of the preference reads.
+    pub(crate) fn worktree_options_for(
+        &self,
+        project_id: &str,
+        base: Option<&str>,
+        seed: Option<String>,
+    ) -> Result<git::WorktreeOptions> {
         let text = |key: &str| -> Result<String> {
             Ok(self
                 .preference(key, Some(project_id))?
@@ -534,16 +734,105 @@ impl Core {
                 .to_owned())
         };
         Ok(git::WorktreeOptions {
-            prefix: text("branch_name_prefix")?,
-            base: request.base_branch.clone(),
+            naming: Naming {
+                mode: NamingMode::parse(&text("branch_naming_mode")?),
+                prefix: text("branch_name_prefix")?,
+                custom: None,
+            },
+            base: base.map(str::to_owned),
             from_origin: self.preference("new_worktrees_start_from_origin", Some(project_id))?
                 == serde_json::json!(true),
             submodules: text("worktree_submodules")?,
+            seed,
         })
     }
 
+    /// The name an engine writes for custom branch naming, from the request's
+    /// `branch_name_seed` (or its title, then the worktree's purpose) and the project's
+    /// `branch_name_instructions`. `None` keeps the purpose as the complete name: no
+    /// instruction is set, the engine has no one-shot path, its one-shot path refuses
+    /// or fails, its reply is not one valid ref, or the wait runs out. A model that
+    /// cannot answer never fails the thread. The name is still checked against the
+    /// project's branches when it is used.
+    async fn custom_branch_name(
+        &self,
+        project_id: &str,
+        purpose: &str,
+        request: &orbyn_contracts::CreateThread,
+        driver: &dyn EngineDriver,
+    ) -> Result<Option<String>> {
+        let engine = request.engine.as_str();
+        let instructions = self
+            .preference("branch_name_instructions", Some(project_id))?
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if instructions.is_empty() {
+            return Ok(None);
+        }
+        if !driver.supports_one_shot() {
+            return Ok(None);
+        }
+        let message = real_title(request.branch_name_seed.as_deref())
+            .or_else(|| real_title(request.title.as_deref()))
+            .unwrap_or_else(|| purpose.to_owned());
+        let model = crate::agents::text_models::text_model_for(
+            &self.store,
+            &self.engines,
+            engine,
+            Some(project_id),
+            request.model.as_deref(),
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(|choice| choice.model);
+        // The attempt is audited before it is tried, as the title call's is, so an engine
+        // that refuses the one-shot still leaves the row that says usage was asked for.
+        self.store.append_audit(&AuditRecord {
+            actor: "system:branch_name".into(),
+            action: "engine.one_shot".into(),
+            target: engine.to_owned(),
+            decision: None,
+            source: "system".into(),
+            thread_id: None,
+            run_id: None,
+            detail: serde_json::json!({
+                "purpose": "branch_name",
+                "model": model,
+                "project_id": project_id,
+            }),
+        })?;
+        let prompt =
+            crate::source_control::branch_names::generation_prompt(&instructions, &message);
+        let reply = match tokio::time::timeout(
+            BRANCH_NAME_TIMEOUT,
+            driver.one_shot(&prompt, model.as_deref()),
+        )
+        .await
+        {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the engine could not write a branch name");
+                return Ok(None);
+            }
+            Err(_) => {
+                tracing::warn!("the engine did not answer the branch-name prompt in time");
+                return Ok(None);
+            }
+        };
+        match crate::source_control::branch_names::generated_name(&reply) {
+            Some(name) => Ok(Some(name)),
+            None => {
+                tracing::warn!("the engine's branch name was not one valid ref");
+                Ok(None)
+            }
+        }
+    }
+
     pub async fn thread_diff(&self, thread_id: &str) -> Result<Vec<orbyn_contracts::FileDiff>> {
-        let thread = self.store.thread(thread_id)?;
+        let thread = self.scoped_thread(thread_id)?;
         let project = self.store.project(&thread.project_id)?;
         if !project.is_git {
             let Some(root) =
@@ -572,7 +861,7 @@ impl Core {
         &self,
         thread_id: &str,
     ) -> Result<Option<orbyn_contracts::JjStatus>> {
-        let thread = self.store.thread(thread_id)?;
+        let thread = self.scoped_thread(thread_id)?;
         let project = self.store.project(&thread.project_id)?;
         if project.is_git {
             return Ok(None);
@@ -609,6 +898,22 @@ impl Drop for OwnerLock {
         }
     }
 }
+
+/// Keeps the data folder owner-only: the account files and `service.json` sit
+/// directly in it. Windows keeps the per-user app-data ACL.
+#[cfg(unix)]
+fn restrict_data_dir(data_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = std::fs::metadata(data_dir) else {
+        return;
+    };
+    if meta.permissions().mode() & 0o777 != 0o700 {
+        let _ = std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+#[cfg(not(unix))]
+fn restrict_data_dir(_: &Path) {}
 
 /// One live owner per data directory: a second process must not fence the first.
 fn take_owner_lock(data_dir: &Path) -> Result<OwnerLock> {
@@ -676,6 +981,35 @@ fn clean_stale_run_dirs(runs_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_data_directory_is_created_private_and_tightened_when_it_exists() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = crate::testing::TempDir::new();
+        let fresh = dir.path().join("fresh");
+        let mut config = CoreConfig::new(fresh.clone(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        assert_eq!(
+            std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        drop(core);
+
+        let existing = dir.path().join("existing");
+        std::fs::create_dir(&existing).unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = CoreConfig::new(existing.clone(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        assert_eq!(
+            std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        drop(core);
+    }
 
     #[test]
     fn the_data_directory_has_one_owner_until_its_guard_is_dropped() {
@@ -897,6 +1231,222 @@ mod preference_consumer_tests {
         )
         .unwrap();
         assert_eq!(current(), "none");
+        core.shutdown().await;
+    }
+
+    /// A real `Core` with one trusted Git project, for worktree naming through `create_thread`.
+    async fn naming_core(dir: &TempDir) -> (Core, String) {
+        let library = crate::testing::library(&dir.path().join("library"));
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec![
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "Initial",
+            ],
+        ] {
+            git::git(&root, &args).await.unwrap();
+        }
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(library.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: root.to_str().unwrap(),
+                name: "Project",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "t").unwrap();
+        (core, project.id)
+    }
+
+    fn set_naming(core: &Core, mode: &str) {
+        core.set_preferences(None, &[("branch_naming_mode".into(), json!(mode))].into())
+            .unwrap();
+    }
+
+    async fn make_worktree_thread(
+        core: &Core,
+        project_id: &str,
+        purpose: &str,
+        title: Option<&str>,
+    ) -> orbyn_contracts::Thread {
+        let request: orbyn_contracts::CreateThread = serde_json::from_value(json!({
+            "project_id": project_id,
+            "engine": "codex",
+            "title": title,
+            "worktree": purpose,
+        }))
+        .unwrap();
+        core.create_thread(request).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn static_naming_keeps_the_prefix_and_the_purpose() {
+        let dir = TempDir::new();
+        let (core, project) = naming_core(&dir).await;
+        core.set_preferences(
+            None,
+            &[("branch_name_prefix".into(), json!("team/feat"))].into(),
+        )
+        .unwrap();
+        let thread = make_worktree_thread(&core, &project, "fix-login", Some("Add login")).await;
+        assert_eq!(thread.worktree.unwrap().branch, "team/feat/fix-login");
+        core.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn semantic_naming_slugs_the_title_and_numbers_collisions() {
+        let dir = TempDir::new();
+        let (core, project) = naming_core(&dir).await;
+        set_naming(&core, "semantic");
+
+        let thread =
+            make_worktree_thread(&core, &project, "signup-one", Some("Add sign-up screen")).await;
+        assert_eq!(thread.worktree.unwrap().branch, "feat/add-sign-up-screen");
+        // The same title twice makes two branches rather than reusing one.
+        let thread =
+            make_worktree_thread(&core, &project, "signup-two", Some("Add sign-up screen")).await;
+        assert_eq!(thread.worktree.unwrap().branch, "feat/add-sign-up-screen-2");
+
+        // A default title names nothing, so the purpose is the seed.
+        let thread = make_worktree_thread(&core, &project, "wire-login", Some("New thread")).await;
+        assert_eq!(thread.worktree.unwrap().branch, "feat/wire-login");
+        // A real title no slug can keep falls back to the purpose too.
+        let thread = make_worktree_thread(&core, &project, "fix-parser", Some("!!! ???")).await;
+        assert_eq!(thread.worktree.unwrap().branch, "feat/fix-parser");
+        core.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn semantic_naming_uses_the_branch_name_seed_and_the_title_stays_default() {
+        let dir = TempDir::new();
+        let (core, project) = naming_core(&dir).await;
+        set_naming(&core, "semantic");
+        let request: orbyn_contracts::CreateThread = serde_json::from_value(json!({
+            "project_id": project,
+            "engine": "codex",
+            "branch_name_seed": "Add sign-up screen",
+            "worktree": "wire-login",
+        }))
+        .unwrap();
+        let thread = core.create_thread(request).await.unwrap();
+        assert_eq!(thread.title, "New thread");
+        assert_eq!(thread.worktree.unwrap().branch, "feat/add-sign-up-screen");
+        core.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn custom_naming_uses_the_purpose_as_the_complete_branch_name() {
+        let dir = TempDir::new();
+        let (core, project) = naming_core(&dir).await;
+        set_naming(&core, "custom");
+
+        // The title is not involved, and the name carries no prefix.
+        let thread =
+            make_worktree_thread(&core, &project, "fix-signup", Some("Add sign-up screen")).await;
+        assert_eq!(thread.worktree.unwrap().branch, "fix-signup");
+
+        // A purpose at the worktree-name limit is still the whole branch name.
+        let longest = "b".repeat(64);
+        let thread = make_worktree_thread(&core, &project, longest.as_str(), None).await;
+        assert_eq!(thread.worktree.unwrap().branch, longest);
+        core.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn an_unusable_branch_prefix_is_refused_rather_than_replaced() {
+        let dir = TempDir::new();
+        let (core, project) = naming_core(&dir).await;
+        core.set_preferences(
+            None,
+            &[("branch_name_prefix".into(), json!("feat..x"))].into(),
+        )
+        .unwrap();
+        let request: orbyn_contracts::CreateThread = serde_json::from_value(json!({
+            "project_id": project,
+            "engine": "codex",
+            "worktree": "fix-login",
+        }))
+        .unwrap();
+        let error = core.create_thread(request).await.unwrap_err();
+        assert_eq!(error.code(), "invalid_input");
+        assert!(error.to_string().contains("branch name"), "{error}");
+        core.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_worktree_thread_waits_for_a_cleanup_pass_and_the_next_pass_keeps_it() {
+        let dir = TempDir::new();
+        let (core, project) = naming_core(&dir).await;
+        let request: orbyn_contracts::CreateThread = serde_json::from_value(json!({
+            "project_id": project,
+            "engine": "codex",
+            "worktree": "admitted",
+        }))
+        .unwrap();
+
+        let held = core.cleanup_policy_gate.write().await;
+        let waited = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            core.create_thread(request.clone()),
+        )
+        .await;
+        assert!(
+            waited.is_err(),
+            "thread creation must wait while a cleanup pass holds the gate"
+        );
+        drop(held);
+
+        let thread = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            core.create_thread(request),
+        )
+        .await
+        .expect("creation finishes once the pass releases the gate")
+        .unwrap();
+        let worktree = thread.worktree.expect("the thread made a worktree");
+        assert!(Path::new(&worktree.path).exists());
+
+        core.set_preferences(
+            None,
+            &[(
+                "storage_cleanup".into(),
+                json!({"worktree_settled_after_days": 0}),
+            )]
+            .into(),
+        )
+        .unwrap();
+        let report = core.storage_cleanup(false).await.unwrap();
+        assert!(
+            Path::new(&worktree.path).exists(),
+            "a pass keeps an unsettled thread's worktree"
+        );
+        assert!(
+            !report
+                .entries
+                .iter()
+                .any(|entry| entry.path == worktree.path),
+            "the pass sees the new thread, not an orphan"
+        );
         core.shutdown().await;
     }
 }

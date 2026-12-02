@@ -3,6 +3,7 @@ import {
   CircleCheck,
   Clock,
   Copy,
+  Download,
   Folder,
   FolderInput,
   FolderTree,
@@ -20,7 +21,7 @@ import {
   SquarePen,
   Trash2,
 } from "lucide-react";
-import { runHandlers } from "../../../product/shell/shortcuts";
+import { runHandlersOrQueue } from "../../../product/shell/shortcuts";
 import { useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { SnoozePreset } from "../../../generated/SnoozePreset";
@@ -30,6 +31,7 @@ import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import type { MenuItem } from "../../../ui/Menu";
 import { copyText } from "../../../product/ui/copyText";
+import { exportThreadTranscript } from "../../../product/state/transcriptExport";
 import {
   archiveThreads,
   copyReference,
@@ -126,7 +128,8 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
       separatorBefore: true,
       onSelect: () => {
         navigate({ name: "thread", id: thread.id });
-        setTimeout(() => runHandlers("chat.find"));
+        // The thread screen is a lazy chunk: if it has not registered chat.find yet, the command waits for it.
+        setTimeout(() => runHandlersOrQueue("chat.find"));
       },
     },
     { label: "Rename thread", icon: icon(Pencil), separatorBefore: true, onSelect: input.onRename },
@@ -177,6 +180,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
         { label: "Thread ID", icon: icon(Hash), onSelect: () => void copyText(thread.id, "Copied thread ID") },
       ],
     },
+    { label: "Export transcript", icon: icon(Download), onSelect: () => exportThreadTranscript(thread) },
     ...(thread.scratch
       ? []
       : [

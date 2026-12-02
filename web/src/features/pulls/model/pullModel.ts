@@ -1,5 +1,5 @@
 import type { PullDetailsResponse, PullListEntry, PullRequest } from "../../../api/types";
-import { checksOf } from "../../../product/pulls/labels";
+import { checksOf, checksWord, type ChecksWord } from "../../../product/pulls/labels";
 
 export { checksOf };
 
@@ -228,35 +228,9 @@ export function visiblePulls(
 }
 
 /** What the Checks cell says for a pull request, from the counts the list carries. `null` when it carries none. */
-export interface ChecksView {
-  tone: "fail" | "running" | "pass" | "neutral" | "none";
-  label: string;
-  /** The tooltip's lines, when there is one. */
-  tip?: { title: string; lines: string[] };
-}
+export type ChecksView = ChecksWord;
 
-export function checksView(pull: PullRequest): ChecksView | null {
-  const counts = pull.checks;
-  if (!counts) return null;
-  if (counts.total === 0) return { tone: "none", label: "No checks" };
-  if (counts.failing > 0) {
-    const first = counts.failing_names[0];
-    const more = counts.failing - 1;
-    const hidden = counts.failing - counts.failing_names.length;
-    return {
-      tone: "fail",
-      label: `Failing${first ? ` \u00b7 ${first}` : ""}${more > 0 && first ? ` +${more}` : ""}`,
-      tip:
-        counts.failing > 1 || hidden > 0
-          ? { title: "Failing", lines: [...counts.failing_names, ...(hidden > 0 ? [`and ${hidden} more`] : [])] }
-          : undefined,
-    };
-  }
-  if (counts.running > 0) return { tone: "running", label: `Running \u00b7 ${counts.total - counts.running} of ${counts.total}` };
-  if (counts.passing === 0) return { tone: "neutral", label: "No checks ran" };
-  const skipped = counts.total - counts.passing;
-  return { tone: "pass", label: skipped > 0 ? `Passing \u00b7 ${skipped} skipped` : "Passing" };
-}
+export const checksView = (pull: PullRequest): ChecksView | null => (pull.checks ? checksWord(pull.checks) : null);
 
 /** The Your review cell. `null` leaves it empty: no review of yours, and nobody asked you. */
 export interface YourReview {
@@ -345,6 +319,13 @@ export const approvalWords = (count: number): string => `${count} ${count === 1 
 
 /** The Conflicts line of the status card: what the service says, and nothing it does not (which file, how many). */
 export const conflictWords = (mergeable: string | null): string => (mergeable === "conflicting" ? "Yes" : mergeable === "mergeable" ? "None" : "\u2014");
+
+/**
+ * The line under Merge when the person's own latest review asked for changes: it names them, and the
+ * approval still owed when that is what blocks the merge. Null when the person did not ask.
+ */
+export const requestedByMeHint = (gateHint: string, askedByMe: boolean): string | null =>
+  !askedByMe ? null : gateHint === "Merge needs an approval." ? "You requested changes. Merge needs an approval." : "You requested changes.";
 
 /** The word a review leaves in the list's Reviewers cell, after the avatars. Null while no review has ruled. */
 export function reviewersWord(pull: Pick<PullRequest, "author" | "review_state" | "draft">, viewers: readonly string[]): { label: string; tone: "act" | "quiet" } | null {

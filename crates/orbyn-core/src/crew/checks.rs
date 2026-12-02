@@ -3,9 +3,14 @@
 //! model, and it never decides pass or fail for the whole key: `verify` does that.
 //!
 //! This version runs the command kinds (`command`, `test`, `lint`, `typecheck`,
-//! `custom_script`), `file_scope`, `diff_size`, `schema`, `secret_scan` and `repo_required`.
-//! Any other kind reports `skipped`, so the result lists it as not verified rather than passing
-//! or failing on a guess; `manual` is one of those until a person's Gate exists to wait for.
+//! `custom_script`), `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required`,
+//! `http_probe` and the page kinds (`preview`, `visual_compare`, `screenshot_only`,
+//! `performance_budget`, `accessibility_audit`) where the desktop app registers its page host;
+//! `manual` is a person's decision, taken in the verifier itself. Without that host a page kind
+//! reports `skipped` with the accepted limit it records (#793), as does `licence_scan`, which this
+//! version does not run at all: the limit names what the kind needs and the decision that has to
+//! come first, so the result lists it as not verified and says why rather than passing or
+//! failing on a guess.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -21,6 +26,12 @@ use crate::redaction::Redactor;
 
 /// No check runs longer than this.
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// The reason a command that hit its deadline carries; a watch reads it to say `timed out`.
+pub const RAN_OUT_OF_TIME: &str = "The check ran out of time and was stopped.";
+/// The reason a command that printed more than a check may buffer carries; a watch reads it to say `printed too much`.
+pub const TOO_MUCH_OUTPUT: &str = "The check printed too much output and was stopped.";
+/// The first words of the reason a command that could not start carries; a watch reads them to say `could not start`.
+pub const COULD_NOT_START: &str = "The check could not start:";
 /// The most a diff-size count reads of an untracked file.
 const COUNTED_BYTES: u64 = 2 * 1024 * 1024;
 /// The most a secret scan reads of one changed file: a larger one fails as an error, never as a
@@ -46,6 +57,8 @@ pub struct Ran {
     /// What failed, by name: the failing tests, or the files outside the lease. The loop guard
     /// compares these, not the output, which changes between runs.
     pub names: Vec<String>,
+    /// What a page check observed, before the core caps it for storage. None for every other check.
+    pub page: Option<orbyn_contracts::PageDetail>,
 }
 
 /// Where the checks run.
@@ -57,7 +70,7 @@ pub struct Site<'a> {
     pub base: Option<&'a str>,
 }
 
-fn ran(outcome: CheckOutcome, command: String, log: String, started: Instant) -> Ran {
+pub(super) fn ran(outcome: CheckOutcome, command: String, log: String, started: Instant) -> Ran {
     Ran {
         outcome,
         exit_code: None,
@@ -66,6 +79,7 @@ fn ran(outcome: CheckOutcome, command: String, log: String, started: Instant) ->
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         reason: None,
         names: Vec::new(),
+        page: None,
     }
 }
 
@@ -135,11 +149,28 @@ pub(super) fn fix_touched(path: &str, digest: &str, site: &Site<'_>) -> Ran {
 
 /// Runs one check.
 pub async fn run_check(check: &CrewCheck, site: &Site<'_>) -> Ran {
+    run_check_with(check, site, None).await
+}
+
+/// Runs one check, with the desktop browser for the page kinds when this device has one. Without it a page kind reports
+/// `skipped` with its recorded limit, as before.
+pub(super) async fn run_check_with(
+    check: &CrewCheck,
+    site: &Site<'_>,
+    page: Option<&super::browser::PageHost>,
+) -> Ran {
     let started = Instant::now();
     let description = format!("{}: {}", kind_name(check), check.id);
     match check.typed_params() {
         Ok(CheckParams::Run(params)) => {
-            run_command(&params.run, params.expect_exit.unwrap_or(0), site, started).await
+            run_command(
+                &params.run,
+                params.expect_exit.unwrap_or(0),
+                site,
+                started,
+                None,
+            )
+            .await
         }
         Ok(CheckParams::FileScope(params)) => {
             file_scope(&params.only, site, description, started).await
@@ -155,6 +186,10 @@ pub async fn run_check(check: &CrewCheck, site: &Site<'_>) -> Ran {
             .await
         }
         Ok(CheckParams::Schema(params)) => schema(&params, site, description, started),
+        Ok(CheckParams::HttpProbe(params)) => {
+            let allowed = TIMEOUT.min(site.deadline.saturating_duration_since(Instant::now()));
+            super::http_probe::probe(&params, allowed, description, started).await
+        }
         Ok(CheckParams::Named(params)) => {
             if check.kind == CheckKind::RepoRequired {
                 repo_required(&params, site, description, started).await
@@ -169,19 +204,131 @@ pub async fn run_check(check: &CrewCheck, site: &Site<'_>) -> Ran {
                 skipped(check, started)
             }
         }
-        Ok(_) => skipped(check, started),
+        Ok(CheckParams::Visual(params)) => match page {
+            Some(page) => {
+                super::visual::visual(check.id.as_str(), &params, page, site, description, started)
+                    .await
+            }
+            None => skipped(check, started),
+        },
+        Ok(CheckParams::Budget(params)) => match page {
+            Some(page) => super::budget::budget(&params, page, site, description, started).await,
+            None => skipped(check, started),
+        },
+        Ok(CheckParams::Preview(params)) => match page {
+            Some(page) => {
+                super::preview::preview(check, &params, page, site, description, started).await
+            }
+            None => skipped(check, started),
+        },
+        Ok(CheckParams::Page(params)) => match (&check.kind, page) {
+            (CheckKind::ScreenshotOnly, Some(page)) => {
+                super::browser::screenshot_only(
+                    check,
+                    &params,
+                    page,
+                    site.deadline,
+                    description,
+                    started,
+                )
+                .await
+            }
+            (CheckKind::AccessibilityAudit, Some(page)) => {
+                super::accessibility::audit(&params, page, site.deadline, description, started)
+                    .await
+            }
+            _ => skipped(check, started),
+        },
         Err(why) => error(description, &why.message, started),
     }
 }
 
-/// The result of a kind this version does not run: it says so, and it passes and fails nothing.
+/// The result of a kind this version does not run: it says so, says what it needs, and it passes
+/// and fails nothing. A skip is never silent: the limit travels as the reason, the log (the
+/// Evidence excerpt) and the result's not-verified line, which comes from `command`.
 fn skipped(check: &CrewCheck, started: Instant) -> Ran {
-    ran(
+    let why = skip_reason(&check.kind);
+    let mut result = ran(
         CheckOutcome::Skipped,
-        format!("{}: not run by this version", kind_name(check)),
-        String::new(),
+        format!("{}: not run by this version. {why}", kind_name(check)),
+        why.to_owned(),
         started,
-    )
+    );
+    result.reason = Some(why.to_owned());
+    result
+}
+
+/// The kinds that still have an accepted limit where their host or decision is absent, each with
+/// what the kind needs and the decision that has to come before it can run (#793). A page kind runs
+/// where the desktop host can make it and falls back to this sentence without one. The sentence is
+/// also the result's not-verified line, which the run page cuts at 200 characters, so each one stays
+/// well under that. The same sentences are recorded in docs/crew.md, "Check kinds this version does
+/// not run", and a test compares the two.
+const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
+    (
+        CheckKind::Preview,
+        "A preview needs the desktop app's browser engine, and this device offers none. The decision is made: the key's serve command serves the page, and an error-level console message fails it.",
+    ),
+    (
+        CheckKind::VisualCompare,
+        "A visual compare needs the desktop app's browser engine, and this device offers none. The decision is made: a protected baseline, 0.1% of pixels, images kept in the run's evidence.",
+    ),
+    (
+        CheckKind::ScreenshotOnly,
+        "A screenshot needs the desktop app's browser engine, and this device offers none. The decision on storage is made: the image stays in the run's evidence.",
+    ),
+    (
+        CheckKind::AccessibilityAudit,
+        "An accessibility audit needs the desktop app's browser engine and a rendered page. The decision is made: our own probe set, no axe, no third-party script. Colour contrast is not checked.",
+    ),
+    (
+        CheckKind::PerformanceBudget,
+        "A performance budget needs the desktop app's browser engine, and this device offers none. The decision is made: the key names the metric and its maximum.",
+    ),
+    (
+        CheckKind::LicenceScan,
+        "A licence scan needs a decision on allowed licences as data the owner signs off, and an offline dependency licence source.",
+    ),
+];
+
+/// A kind whose limit is in [`ACCEPTED_LIMITS`] but whose sentence was not found there: the list is
+/// the record, so this is only reachable if the two disagree.
+const NO_LIMIT_RECORDED: &str =
+    "This kind has no runner in this version and no accepted limit recorded for it.";
+
+/// A kind that does have a runner reached `skipped`, which is a bug here rather than a limit.
+const HAS_A_RUNNER: &str =
+    "This kind has a runner in this version, so a skip is a bug and not a limit.";
+
+/// Why one kind without its host or decision stays skipped, in one sentence: its accepted limit, or
+/// `manual`'s own answer (a person decides it in the verifier). Every kind is listed, so a kind
+/// added later has to be classified here rather than skipping without a word.
+fn skip_reason(kind: &CheckKind) -> &'static str {
+    match kind {
+        CheckKind::Preview
+        | CheckKind::VisualCompare
+        | CheckKind::ScreenshotOnly
+        | CheckKind::AccessibilityAudit
+        | CheckKind::PerformanceBudget
+        | CheckKind::LicenceScan => ACCEPTED_LIMITS
+            .iter()
+            .find(|(listed, _)| listed == kind)
+            .map_or(NO_LIMIT_RECORDED, |(_, why)| *why),
+        CheckKind::Manual => {
+            "A manual check is decided by a person in the verifier, so no runner runs it."
+        }
+        CheckKind::Command
+        | CheckKind::Test
+        | CheckKind::Lint
+        | CheckKind::Typecheck
+        | CheckKind::CustomScript
+        | CheckKind::FileScope
+        | CheckKind::DiffSize
+        | CheckKind::Schema
+        | CheckKind::HttpProbe
+        | CheckKind::RepoRequired
+        | CheckKind::SecretScan => HAS_A_RUNNER,
+    }
 }
 
 /// Runs one command line in `worktree`, as the answer key's command checks run: it passes on exit 0.
@@ -191,10 +338,32 @@ pub(crate) async fn run_line(run: &str, worktree: &Path, deadline: Instant) -> R
         deadline,
         base: None,
     };
-    run_command(run, 0, &site, Instant::now()).await
+    run_command(run, 0, &site, Instant::now(), None).await
 }
 
-async fn run_command(run: &str, expect: u32, site: &Site<'_>, started: Instant) -> Ran {
+/// [`run_line`] with a bound on what the command may print on each stream: a command over it is stopped with its whole process
+/// tree and answers an error whose reason is [`TOO_MUCH_OUTPUT`], so a periodic check cannot make the service buffer without limit.
+pub(crate) async fn run_line_capped(
+    run: &str,
+    worktree: &Path,
+    deadline: Instant,
+    cap: usize,
+) -> Ran {
+    let site = Site {
+        worktree,
+        deadline,
+        base: None,
+    };
+    run_command(run, 0, &site, Instant::now(), Some(cap)).await
+}
+
+async fn run_command(
+    run: &str,
+    expect: u32,
+    site: &Site<'_>,
+    started: Instant,
+    cap: Option<usize>,
+) -> Ran {
     let cwd = site.worktree;
     let allowed = TIMEOUT.min(site.deadline.saturating_duration_since(Instant::now()));
     if allowed.is_zero() {
@@ -215,25 +384,35 @@ async fn run_command(run: &str, expect: u32, site: &Site<'_>, started: Instant) 
         .kill_on_drop(true);
     crate::host::child_env::for_tool(command.as_std_mut());
     let output = async {
-        crate::host::process::ManagedChild::spawn(command)?
-            .output()
-            .await
+        let child = crate::host::process::ManagedChild::spawn(command)
+            .map_err(|why| format!("{COULD_NOT_START} {}", why.public_message()))?;
+        match cap {
+            None => child
+                .output()
+                .await
+                .map_err(|why| format!("{COULD_NOT_START} {}", why.public_message())),
+            Some(cap) => match child.output_capped(cap, cap).await {
+                Ok(done) => Ok(std::process::Output {
+                    status: done.status,
+                    stdout: done.stdout,
+                    stderr: done.stderr,
+                }),
+                Err(crate::host::process::CappedOutputError::TooLarge) => {
+                    Err(TOO_MUCH_OUTPUT.to_owned())
+                }
+                Err(crate::host::process::CappedOutputError::Io(why)) => {
+                    Err(format!("{COULD_NOT_START} {why}"))
+                }
+            },
+        }
     };
     let output = match tokio::time::timeout(allowed, output).await {
         Ok(Ok(output)) => output,
-        Ok(Err(why)) => {
-            return error(
-                run.to_owned(),
-                &format!("The check could not start: {}", why.public_message()),
-                started,
-            );
+        Ok(Err(reason)) => {
+            return error(run.to_owned(), &reason, started);
         }
         Err(_) => {
-            return error(
-                run.to_owned(),
-                "The check ran out of time and was stopped.",
-                started,
-            );
+            return error(run.to_owned(), RAN_OUT_OF_TIME, started);
         }
     };
     let mut log = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -293,6 +472,27 @@ pub fn failing_names(log: &str) -> Vec<String> {
     names
 }
 
+/// The last `max_lines` lines of `text`, then at most `max_bytes` of UTF-8, never splitting a character: the watch's kept
+/// output. A cut inside a line drops that line; the last line is kept whole when it is longer than the byte cap. The result is
+/// trimmed at its end.
+pub fn tail_lines_bytes(text: &str, max_lines: usize, max_bytes: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    let mut kept = lines[start..].join("\n");
+    if kept.len() > max_bytes {
+        let mut cut = kept.len() - max_bytes;
+        while cut < kept.len() && !kept.is_char_boundary(cut) {
+            cut += 1;
+        }
+        let cut = kept.split_off(cut);
+        kept = match cut.split_once('\n') {
+            Some((_, rest)) => rest.to_owned(),
+            None => cut,
+        };
+    }
+    kept.trim_end().to_owned()
+}
+
 /// The last `max` characters of `text`, cut at a line.
 pub fn tail(text: &str, max: usize) -> String {
     let count = text.chars().count();
@@ -312,6 +512,14 @@ pub fn covers(pattern: &CrewPathPattern, path: &str) -> bool {
 /// Every path that differs from the starting commit: changed tracked files and new ones.
 pub(super) async fn changed(site: &Site<'_>) -> Result<Vec<String>, CoreError> {
     use crate::source_control::git::git_byte_exact as git;
+    // GIT_ATTR_SOURCE keeps the checkout's own .gitattributes out of the read. Git before 2.40 ignores it, and there
+    // a text attribute could normalize a byte change away, so an old Git is an error, never a pass.
+    if !crate::source_control::git::reads_attributes_from_source(site.worktree).await {
+        return Err(CoreError::Git(
+            "The checkout needs Git 2.40 or later: older Git could let its own attributes hide a byte change from this check."
+                .into(),
+        ));
+    }
     // GIT_ATTR_SOURCE does not replace info/attributes. Do not read its contents:
     // encoding and eol attributes there could normalize a byte change away.
     let location = git(
@@ -840,7 +1048,8 @@ async fn repo_required(
                 started,
             );
         }
-        let one = run_line(line, site.worktree, site.deadline).await;
+        // run_line holds a whole command run; boxed to keep it off this check chain's stack.
+        let one = Box::pin(run_line(line, site.worktree, site.deadline)).await;
         match one.outcome {
             CheckOutcome::Pass => log.push_str(&format!("pass: {line}\n")),
             CheckOutcome::Fail => {

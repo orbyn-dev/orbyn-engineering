@@ -40,13 +40,25 @@ it("through the real client: shows the service's state, and Remove… shows how 
   expect(sent.filter((entry) => entry.startsWith("DELETE"))).toHaveLength(1);
 });
 
+it("draws the Behind a setting pill beside the API key title once, with the caption's own words left in place", async () => {
+  setEngineHostApi(createEngineHostMock());
+  render(<KeyStorageRow engineId="cursor" />);
+  const title = await screen.findByText("API key", { selector: ".setting-line-title" });
+  const heading = title.closest(".setting-line-heading") as HTMLElement;
+  expect(heading).not.toBeNull();
+  expect(within(heading).getByText("Behind a setting")).toBeVisible();
+  // The title carries the pill; the caption keeps its sentence and draws no second one.
+  expect(screen.getAllByText("Behind a setting")).toHaveLength(1);
+  expect(screen.getByText("Built behind a setting, off until you turn it on.")).toBeVisible();
+});
+
 it("lists each engine with its state and the one action that fits it", async () => {
   setEngineHostApi(createEngineHostMock());
   render(<KeyStorageGroup />);
   await table();
-  expect(screen.getByText(/Orbyn only ever uses the system keychain: never a file, never shown again, never in a log/)).toBeVisible();
+  expect(screen.getByText(/Orbyn keeps an API key in the system keychain and does not show it again\. It goes to the engine’s own service\./)).toBeVisible();
   expect(screen.getByText("Behind a setting")).toBeVisible();
-  expect(within(rowOf("Cursor")).getByText("Saved in your keychain. It goes only to Cursor.")).toBeVisible();
+  expect(within(rowOf("Cursor")).getByText("Saved in your keychain. It goes to Cursor.")).toBeVisible();
   expect(within(rowOf("Cursor")).getByText("Saved")).toBeVisible();
   expect(within(rowOf("Cursor")).getByRole("button", { name: "Replace…" })).toBeVisible();
   expect(within(rowOf("Cursor")).queryByRole("button", { name: "Remove…" })).toBeNull();
@@ -63,7 +75,7 @@ it("asks first, and Not now writes nothing", async () => {
   render(<KeyStorageGroup />);
   await user.click(await within(await table()).findByRole("button", { name: "Choose…" }));
   const dialog = await screen.findByRole("dialog", { name: "Let Orbyn keep Antigravity’s API key in your keychain?" });
-  expect(within(dialog).getByText(/never in a file, never shown again and never written to a log\. It goes only to Antigravity\./)).toBeVisible();
+  expect(within(dialog).getByText(/Orbyn would keep the key in the system keychain and would not show it again\. It goes to Antigravity\./)).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Not now" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mock.writes).toEqual([]);
@@ -118,23 +130,34 @@ it("Save key is one write, empties the field first and leaves the key nowhere in
   expect(mock.writes).toEqual(["save:antigravity"]);
   expect(seen).toHaveBeenCalledTimes(1);
   expect(seen).toHaveBeenCalledWith("antigravity", KEY);
-  expect(within(rowOf("Antigravity")).getByText("Saved in your keychain. It goes only to Antigravity.")).toBeVisible();
+  expect(within(rowOf("Antigravity")).getByText("Saved in your keychain. It goes to Antigravity.")).toBeVisible();
   expect(baseElement.innerHTML).not.toContain(KEY);
   expect(location.href).not.toContain(KEY);
 });
 
 it("Enter in the field saves once, and Escape is blocked while the write runs", async () => {
-  const mock = createEngineHostMock({ delayMs: 60 });
+  const mock = createEngineHostMock();
+  const saveKey = mock.saveKey;
+  let finishWrite!: () => void;
+  const pendingWrite = new Promise<void>((resolve) => { finishWrite = resolve; });
+  const seen = vi.spyOn(mock, "saveKey").mockImplementation(async (id, key) => {
+    await pendingWrite;
+    return saveKey(id, key);
+  });
   setEngineHostApi(mock);
   const user = userEvent.setup();
   render(<KeyStorageGroup />);
   await user.click(await within(await table()).findByRole("button", { name: "Choose…" }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Continue" }));
   await user.type(within(await screen.findByRole("dialog")).getByLabelText("API key"), `${KEY}{Enter}`);
+  expect(seen).toHaveBeenCalledTimes(1);
+  expect(seen).toHaveBeenCalledWith("antigravity", KEY);
   await user.keyboard("{Escape}");
   expect(screen.getByRole("dialog")).toBeVisible();
+  await act(async () => { finishWrite(); });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mock.writes).toEqual(["save:antigravity"]);
+  expect(seen).toHaveBeenCalledTimes(1);
 });
 
 it("Cancel on the key dialog writes nothing and keeps no key", async () => {
@@ -421,4 +444,32 @@ it("Remove opt-in sends one PUT with opted_in false and returns the row to not a
   expect(out).toHaveLength(1);
   expect(out[0]?.person).toBe(true);
   expect(out[0]).toMatchObject({ method: "PUT", url: "/api/settings/engine-credentials/cursor", body: JSON.stringify({ opted_in: false }) });
+});
+
+it("a refused Remove opt-in changes nothing, says so, and Retry sends the same request and never asks for a key", async () => {
+  let fail = true;
+  const sent: { method: string; url: string; body?: string }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    sent.push({ method: init.method ?? "GET", url, body: init.body as string | undefined });
+    if (init.method === "PUT") {
+      if (fail) return new Response(JSON.stringify({ code: "keychain_failed", message: "no" }), { status: 500 });
+      return new Response(JSON.stringify({ engine: "cursor", opted_in: false, present: false, state: "off" }), { status: 200 });
+    }
+    return new Response(JSON.stringify(NO_KEY), { status: 200 });
+  }));
+  const user = userEvent.setup();
+  render(<KeyStorageRow engineId="cursor" />);
+  await user.click(await screen.findByRole("button", { name: "Remove opt-in" }));
+  expect(await screen.findByText("Orbyn couldn’t remove the opt-in. Try again.")).toBeVisible();
+  expect(screen.getByText("Opted in, no key saved. Orbyn stores nothing yet.")).toBeVisible();
+  expect(screen.getByText("Opted in, no key")).toBeVisible();
+  fail = false;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Orbyn stores nothing until you choose.")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const puts = sent.filter((entry) => entry.method === "PUT");
+  expect(puts.map((entry) => `${entry.url} ${entry.body}`)).toEqual([
+    `/api/settings/engine-credentials/cursor ${JSON.stringify({ opted_in: false })}`,
+    `/api/settings/engine-credentials/cursor ${JSON.stringify({ opted_in: false })}`,
+  ]);
 });

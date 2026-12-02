@@ -1,6 +1,8 @@
 //! Crew Flow over HTTP (Preview): what the Flow screens read. Every type is a view the core builds from what it already
-//! stores; none can hold an answer key, a check, a repro, a path outside the repository, a thread id or a bus message
-//! (H1). Free text is redacted and capped before it is put in one. Times are RFC 3339.
+//! stores; no field the core fills from the store can hold an answer key, a check's text, a repro, a thread id or a bus
+//! message (H1). Free text is a looser thing and is treated as such: a claim, a finding's evidence and a gate's reason are
+//! the reviewer's or the core's own words, so they are redacted and capped with the crew's keys withheld, but a path or a
+//! command shorter than the eight characters `withhold` matches is not stripped from them. Times are RFC 3339.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -83,6 +85,14 @@ pub struct FlowCrewList {
 }
 }
 
+wire_enum! {
+/// The typed detail of a stop whose `stop_reason` stays `engine_error`, so every old reader still sees the stop it
+/// always saw (KC8). `worker_stopped_twice` is a worker that died again after its one resume after a restart.
+pub enum StopDetail {
+    WorkerStoppedTwice,
+}
+}
+
 wire! {
 /// One task of the Flow list: the line of ten stages and the round.
 pub struct FlowTaskRow {
@@ -96,9 +106,15 @@ pub struct FlowTaskRow {
     /// The lead's member name.
     pub owner: String,
     pub state: String,
+    /// The typed detail of an `engine_error` stop; absent for every other stop.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub stop_detail: Option<StopDetail>,
     /// The worker never ran because the task was refused at its start; the Build stage is `failed`, not `needs_you`.
     pub could_not_start: bool,
     pub round: u32,
+    /// The task resumed once after a restart (KC8).
+    pub resumed: bool,
     pub cells: Vec<FlowCell>,
     pub created_at: String,
     pub updated_at: String,
@@ -196,6 +212,10 @@ pub struct FlowFinding {
     pub path: String,
     pub line: u32,
     pub claim: String,
+    /// What the reviewer quoted for it: a snippet, an output or the reasoning behind the claim. The reviewer's own words,
+    /// scrubbed like a claim (see the module doc): redacted and capped, the crew's keys withheld, but no path stripped.
+    #[serde(default)]
+    pub evidence: String,
     /// `confirmed`, `unconfirmed`, `pending` or `unchecked`.
     pub check: String,
     /// `open`, `fixed`, `regressed`, `superseded` or `unreported`.
@@ -288,6 +308,75 @@ pub struct FlowTaskDetail {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub you: Option<FlowYou>,
+    // A list was cut at its cap.
+    pub truncated: bool,
+}
+}
+
+wire! {
+/// What one reviewer lane was given: the work's purpose, the commit it read, the checks its brief named and the change it read.
+pub struct FlowLaneGiven {
+    pub purpose: String,
+    /// The commit the lane read, when its latest round recorded one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub commit: Option<String>,
+    /// Checks that passed out of those that ran in the work's final verification; `None` when it has none.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub checks_passed: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub checks_of: Option<u32>,
+    /// The change the lane read, from the commit the work started from to the commit it read: files and counts, never a
+    /// patch, pinned at the commit the lane read rather than at the checkout's head. Absent when it cannot be read, and
+    /// `diff_absent` says why.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub diff: Option<crate::FlowTaskDiff>,
+    /// Why there is no diff: `no_commit`, `no_checkout`, `no_base` or `unreadable`. Absent when `diff` is there.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub diff_absent: Option<String>,
+}
+}
+
+wire! {
+/// The repository rule that asked for a lane, read at the commit the work started from (`.orbyn/crew.json`'s `lanes`),
+/// the same file the review that started the lane read.
+pub struct FlowLaneRule {
+    /// A rule of the repository names this lane, so it runs without being named in a review call.
+    pub by_rule: bool,
+    /// A rule locks the lane: it cannot be removed, including by a person, and it keeps the lead tier.
+    pub locked: bool,
+    /// The paths a rule names for the lane, when it names any: the lane runs only when the change touches one. Absent when
+    /// a rule always asks for the lane, and when no rule names it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub when_paths: Option<Vec<String>>,
+}
+}
+
+wire! {
+/// One reviewer lane in full: the row the task zoom shows, what it was given, the repository rule that asked for it and the
+/// findings it filed.
+pub struct FlowLaneDetail {
+    // Stored crew identity, including for a task outside the bounded crew list.
+    pub crew: String,
+    /// The work task the lane reviewed.
+    pub task: String,
+    pub lane: FlowLane,
+    pub given: FlowLaneGiven,
+    /// The rule that asked for this lane, read at the commit the work started from.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub rule: Option<FlowLaneRule>,
+    /// Why there is no rule: `no_checkout`, `no_base` or `unreadable`. Absent when `rule` is there.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub rule_absent: Option<String>,
+    /// Every finding this lane filed, in every round.
+    pub findings: Vec<FlowFinding>,
     // A list was cut at its cap.
     pub truncated: bool,
 }

@@ -57,7 +57,7 @@ async fn audit(
     State(state): State<AppState>,
     Query(query): Query<AuditQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.list_audit(
+    Ok(Json(state.core.audit_events(
         query.thread_id.as_deref(),
         query.limit.unwrap_or(200),
     )?))
@@ -80,11 +80,11 @@ async fn computer_action(
             let scope = orbyn_core::governance::approvals::RunScope {
                 run_id: run.id.clone(),
                 thread_id: thread.id.clone(),
+                project_id: thread.project_id.clone(),
                 engine: thread.engine.clone(),
                 family: state.core.engines.driver(&thread.engine)?.family(),
                 write_scope: None,
                 mode: orbyn_contracts::PermissionMode::Supervised,
-                plan: false,
             };
             state.core.computer.act(Caller::Run(&scope), action).await?
         }

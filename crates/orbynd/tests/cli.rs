@@ -5,9 +5,7 @@ mod support;
 use std::process::{Command, Output};
 
 use serde_json::Value;
-#[cfg(unix)]
-use support::Service;
-use support::{Options, TempDir, setup};
+use support::{Options, Service, TempDir, setup};
 
 const ORBYN: &str = env!("CARGO_BIN_EXE_orbyn");
 
@@ -119,6 +117,71 @@ async fn projects_and_the_theme_change_from_the_command_line() {
     service.stop().await;
 }
 
+/// The theme write is `PUT /api/preferences`, an enforced `Person` route, so a program holding only the
+/// service token never reaches it. The refusal names the desktop app, where the theme is changed (#984),
+/// and nothing is written; `theme show` still reads. No development override here, so this is the shipped
+/// answer of a service `orbyn start` started: `403 desktop_required`.
+#[tokio::test]
+async fn theme_writes_are_refused_with_the_desktop_app_named() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let service = Service::start(
+        &data,
+        Options {
+            env: vec![("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into())],
+            ..Options::default()
+        },
+    );
+    assert_eq!(stdout(&run(&data, &["theme", "show"]).await).trim(), "");
+
+    let refused = run(&data, &["theme", "set", "light"]).await;
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr).trim(),
+        "Only the desktop app can set the theme: the write is a `Person` route, and this program holds \
+         only the service token. Change it in the desktop app's Appearance settings."
+    );
+    let cleared = run(&data, &["theme", "clear"]).await;
+    assert_eq!(cleared.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&cleared.stderr).trim(),
+        "Only the desktop app can clear the theme: the write is a `Person` route, and this program holds \
+         only the service token. Change it in the desktop app's Appearance settings."
+    );
+    assert_eq!(
+        stdout(&run(&data, &["theme", "show"]).await).trim(),
+        "",
+        "a refused write stores nothing"
+    );
+    service.stop().await;
+}
+
+/// The other launch mode: a service the desktop shell started holds the person key, so the same route
+/// answers `403 person_required` instead. The CLI cannot present that key either, and says the same thing.
+#[tokio::test]
+async fn theme_writes_name_the_desktop_app_against_a_desktop_owned_service() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let service = Service::start(
+        &data,
+        Options {
+            args: vec!["--parent-stdin".into()],
+            env: vec![("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into())],
+        },
+    );
+    assert!(service.person_key.is_some(), "the shell holds the key");
+    assert_eq!(stdout(&run(&data, &["theme", "show"]).await).trim(), "");
+    let refused = run(&data, &["theme", "set", "light"]).await;
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr).trim(),
+        "Only the desktop app can set the theme: the write is a `Person` route, and this program holds \
+         only the service token. Change it in the desktop app's Appearance settings."
+    );
+    assert_eq!(stdout(&run(&data, &["theme", "show"]).await).trim(), "");
+    service.stop().await;
+}
+
 #[tokio::test]
 async fn with_no_service_the_command_says_so_with_its_own_code() {
     let dir = TempDir::new();
@@ -158,8 +221,21 @@ async fn the_service_file_is_private_and_goes_when_the_service_does() {
 }
 
 fn orbyn_with(data: &std::path::Path, args: &[&str], env: &[(&str, &std::path::Path)]) -> Output {
+    orbyn_in(data, None, args, env)
+}
+
+/// The same, run in `cwd` so a command that reads the current folder sees it.
+fn orbyn_in(
+    data: &std::path::Path,
+    cwd: Option<&std::path::Path>,
+    args: &[&str],
+    env: &[(&str, &std::path::Path)],
+) -> Output {
     let mut command = Command::new(ORBYN);
     command.arg("--data-dir").arg(data).args(args);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
     for (name, value) in env {
         command.env(name, value);
     }
@@ -420,6 +496,215 @@ fn app_goes_through_the_link_and_the_shell_keeps_the_rest() {
         &[("ORBYN_OPENER", &opener)],
     );
     assert_eq!(stdout(&output).trim(), "orbyn://");
+}
+
+/// A real repository, with Git's own settings kept away from the test machine.
+fn git_init(folder: &std::path::Path) {
+    let home = folder.parent().unwrap().join("git-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let output = Command::new("git")
+        .args(["init", "--quiet", "--template=", "--initial-branch=main"])
+        .current_dir(folder)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("GIT_CONFIG_GLOBAL", home.join("git-config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git init: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The opener's target without the acknowledgement `orbyn app` adds for a service.
+fn without_ack(link: &str) -> &str {
+    let Some((head, ack)) = link.split_once("?ack=") else {
+        return link;
+    };
+    if ack.len() == 32 && ack.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        head
+    } else {
+        link
+    }
+}
+
+#[test]
+fn app_without_a_path_stays_on_the_bare_link_outside_a_repository() {
+    let dir = TempDir::new();
+    let folder = dir.path().join("plain");
+    std::fs::create_dir_all(&folder).unwrap();
+    let opener = std::path::PathBuf::from("-");
+    let output = orbyn_in(
+        &dir.path().join("data"),
+        Some(&folder),
+        &["app"],
+        &[("ORBYN_OPENER", &opener)],
+    );
+    assert_eq!(stdout(&output).trim(), "orbyn://");
+}
+
+#[test]
+fn app_without_a_path_stays_on_the_bare_link_in_a_repository_with_no_service() {
+    let dir = TempDir::new();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_init(&repo);
+    let opener = std::path::PathBuf::from("-");
+    let output = orbyn_in(
+        &dir.path().join("data"),
+        Some(&repo),
+        &["app"],
+        &[("ORBYN_OPENER", &opener)],
+    );
+    assert_eq!(stdout(&output).trim(), "orbyn://");
+}
+
+#[tokio::test]
+async fn app_without_a_path_opens_the_current_folder_in_a_repository_with_a_service() {
+    let dir = TempDir::new();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_init(&repo);
+    let data = dir.path().join("data");
+    let service = Service::start(&data, Options::default());
+
+    let opener = std::path::PathBuf::from("-");
+    let wait = std::path::PathBuf::from("0");
+    let (data_arg, repo_arg) = (data.clone(), repo.clone());
+    let output = tokio::task::spawn_blocking(move || {
+        orbyn_in(
+            &data_arg,
+            Some(&repo_arg),
+            &["app"],
+            &[
+                ("ORBYN_OPENER", opener.as_path()),
+                ("ORBYN_APP_ACK_WAIT_MS", wait.as_path()),
+            ],
+        )
+    })
+    .await
+    .unwrap();
+    let text = stdout(&output);
+    let link = without_ack(text.trim());
+    let id = link
+        .strip_prefix("orbyn://new/")
+        .unwrap_or_else(|| panic!("the current folder's project route: {link}"));
+    assert!(!text.contains(repo.to_string_lossy().as_ref()), "{text}");
+
+    let projects = service.json("/api/projects").await;
+    let project = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|project| project["id"].as_str() == Some(id))
+        .unwrap_or_else(|| panic!("the current folder is registered: {projects}"));
+    assert_eq!(
+        project["path"],
+        support::canonical(&repo).to_string_lossy().as_ref()
+    );
+    assert_eq!(project["trusted"], false);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn app_says_when_no_desktop_app_confirms_the_link() {
+    let dir = TempDir::new();
+    let folder = dir.path().join("project");
+    std::fs::create_dir_all(&folder).unwrap();
+    let data = dir.path().join("data");
+    let service = Service::start(&data, Options::default());
+    let opener = std::path::PathBuf::from("-");
+    let wait = std::path::PathBuf::from("400");
+    let output = tokio::task::spawn_blocking(move || {
+        orbyn_with(
+            &data,
+            &["app", folder.to_str().unwrap()],
+            &[
+                ("ORBYN_OPENER", opener.as_path()),
+                ("ORBYN_APP_ACK_WAIT_MS", wait.as_path()),
+            ],
+        )
+    })
+    .await
+    .unwrap();
+    let text = stdout(&output);
+    let mut lines = text.lines();
+    let link = lines.next().unwrap_or_default();
+    assert!(link.starts_with("orbyn://new/"), "{text}");
+    assert!(link.contains("?ack="), "{text}");
+    assert_eq!(
+        lines.next(),
+        Some("Sent the link; no desktop app confirmed it. Is the app installed and running?")
+    );
+    assert_eq!(lines.next(), None, "{text}");
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn app_reports_when_the_desktop_app_takes_the_link() {
+    use serde_json::json;
+    use std::io::Write;
+    use std::process::Stdio;
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+    let dir = TempDir::new();
+    let folder = dir.path().join("project");
+    std::fs::create_dir_all(&folder).unwrap();
+    let data = dir.path().join("data");
+    let mut service = Service::start(
+        &data,
+        Options {
+            args: vec!["--parent-stdin".into()],
+            ..Options::default()
+        },
+    );
+    let opener = std::path::PathBuf::from("-");
+    let mut child = tokio::process::Command::new(ORBYN)
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["app", folder.to_str().unwrap()])
+        .env("ORBYN_OPENER", &opener)
+        .env_remove("ORBYN_APP_ACK_WAIT_MS")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    tokio::time::timeout(Duration::from_secs(10), stdout.read_line(&mut first))
+        .await
+        .expect("the CLI prints the link before it waits")
+        .unwrap();
+    let link = first.trim();
+    let (_, ack) = link
+        .split_once("?ack=")
+        .unwrap_or_else(|| panic!("the link carries an acknowledgement: {link}"));
+    assert_eq!(ack.len(), 32, "{link}");
+    assert!(
+        ack.bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+        "{link}"
+    );
+
+    let stdin = service.child.stdin.as_mut().unwrap();
+    writeln!(stdin, "{}", json!({ "type": "open_link", "url": link })).unwrap();
+    stdin.flush().unwrap();
+
+    let mut rest = String::new();
+    tokio::time::timeout(Duration::from_secs(10), stdout.read_to_string(&mut rest))
+        .await
+        .expect("the CLI reports the acknowledgement before its wait ends")
+        .unwrap();
+    assert_eq!(rest.trim(), "Opened in the desktop app.");
+    let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .expect("the CLI exits after the acknowledgement")
+        .unwrap();
+    assert!(status.success());
+    service.stop().await;
 }
 
 #[test]

@@ -180,6 +180,156 @@ async fn file_mutate_refuses_paths_outside_the_checkout_and_git_metadata() {
     assert!(!f.dir.path().join("stolen").exists());
 }
 
+#[tokio::test]
+async fn file_mutate_never_overwrites_an_existing_file_by_move() {
+    let f = git_fixture().await;
+    let route = format!("/api/threads/{}/files/mutate", f.thread);
+    std::fs::write(f.checkout.join("b.txt"), "keep me\n").unwrap();
+    let response = f
+        .service
+        .post(&route)
+        .json(&json!({"action": "move", "path": "a.txt", "destination": "b.txt"}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let text = response.text().await.unwrap();
+    assert_eq!(status, 400, "a move onto an existing file: {text}");
+    assert_eq!(
+        std::fs::read_to_string(f.checkout.join("a.txt")).unwrap(),
+        "one\n",
+        "the source is kept"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.checkout.join("b.txt")).unwrap(),
+        "keep me\n",
+        "the destination is not overwritten"
+    );
+}
+
+/// A folder outside the checkout, holding the file no mutation through `link` may reach.
+fn outside_the_checkout(dir: &TempDir) -> PathBuf {
+    let outside = dir.path().join("outside-dir");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("x"), "outside\n").unwrap();
+    outside
+}
+
+/// The case both link tests share, once `link` points at `outside` from inside the checkout: no action may
+/// reach through the link. The link itself resolves outside, so the service refuses to delete it too: the
+/// refusal is the safe side, and the folder it points at is untouched either way.
+async fn link_escape_is_refused(f: &Fixture, outside: &Path) {
+    let route = format!("/api/threads/{}/files/mutate", f.thread);
+    for action in [
+        json!({"action": "delete", "path": "link/x"}),
+        json!({"action": "move", "path": "a.txt", "destination": "link/a"}),
+        json!({"action": "move", "path": "link/x", "destination": "moved"}),
+        json!({"action": "create_file", "path": "link/new"}),
+    ] {
+        let response = f.service.post(&route).json(&action).send().await.unwrap();
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, 400, "{action}: {text}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(outside.join("x")).unwrap(),
+        "outside\n"
+    );
+    assert!(!outside.join("a").exists());
+    assert!(!outside.join("new").exists());
+    assert_eq!(
+        std::fs::read_to_string(f.checkout.join("a.txt")).unwrap(),
+        "one\n"
+    );
+
+    // The link itself resolves outside the checkout, so the service refuses to delete it too: the refusal is the safe
+    // side, and the file it points at is untouched either way.
+    let response = f
+        .service
+        .post(&route)
+        .json(&json!({"action": "delete", "path": "link"}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let text = response.text().await.unwrap();
+    assert_eq!(status, 400, "deleting the link itself: {text}");
+    assert!(
+        std::fs::symlink_metadata(f.checkout.join("link")).is_ok(),
+        "the refused delete left the link"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.join("x")).unwrap(),
+        "outside\n",
+        "the file it pointed at survives"
+    );
+}
+
+/// A link inside the checkout that points outside it: a delete or move through the link must not reach the
+/// outside file.
+#[cfg(unix)]
+#[tokio::test]
+async fn file_mutate_through_a_link_that_leaves_the_checkout_touches_nothing_outside() {
+    let f = git_fixture().await;
+    let outside = outside_the_checkout(&f.dir);
+    std::os::unix::fs::symlink(&outside, f.checkout.join("link")).unwrap();
+    link_escape_is_refused(&f, &outside).await;
+}
+
+/// The Windows twin: a folder junction leaves the checkout the same way a linked folder does, and it needs no
+/// developer mode or symbolic-link privilege to make.
+#[cfg(windows)]
+#[tokio::test]
+async fn file_mutate_through_a_junction_that_leaves_the_checkout_touches_nothing_outside() {
+    let f = git_fixture().await;
+    let outside = outside_the_checkout(&f.dir);
+    junction(&f.checkout.join("link"), &outside);
+    // The link really does leave the checkout, so the refusals below are about the escape and not
+    // about a path that was never there.
+    let real_link = std::fs::canonicalize(f.checkout.join("link")).unwrap();
+    let real_checkout = std::fs::canonicalize(&f.checkout).unwrap();
+    assert_eq!(
+        real_link,
+        std::fs::canonicalize(&outside).unwrap(),
+        "the junction points outside the checkout"
+    );
+    assert!(!real_link.starts_with(&real_checkout));
+    link_escape_is_refused(&f, &outside).await;
+    // A plain action in the same checkout still succeeds, so the refusals above are about the link and not a
+    // write path that refuses everything.
+    let response = f
+        .service
+        .post(&format!("/api/threads/{}/files/mutate", f.thread))
+        .json(&json!({"action": "create_file", "path": "inside.txt"}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let text = response.text().await.unwrap();
+    assert_eq!(status, 204, "an action inside the checkout: {text}");
+    assert!(f.checkout.join("inside.txt").is_file());
+}
+
+/// `mklink /J` makes a directory junction, which needs no elevation on supported Windows, unlike a symbolic
+/// link, which needs developer mode or the privilege. Both paths come only from this disposable fixture.
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let status = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("cmd.exe runs");
+    assert!(
+        status.success(),
+        "no junction at {} pointing at {}",
+        link.display(),
+        target.display()
+    );
+}
+
 // ------------------------------------------------ person class for both writes
 
 #[tokio::test]

@@ -3,6 +3,7 @@
  * Answers the `gh` calls the service makes, from a JSON file, so forge routes run with
  * no network. ORBYN_GH_STATE names the file; ORBYN_GH_LOG collects each call.
  */
+import { Buffer } from "node:buffer";
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import process from "node:process";
 import { acquireForgeLock } from "./forge-lock.mjs";
@@ -25,6 +26,9 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
 
 const state = JSON.parse(readFileSync(statePath, "utf8"));
 appendFileSync(process.env.ORBYN_GH_LOG, `${JSON.stringify(args)}\n`);
+// A spec can make the forge slow, as a real one is: the app's reading state then stays observable for a moment.
+// Off by default; `{ delayMs }` is set through the service's `ghEdit(0, …)` test helper.
+if (typeof state.delayMs === "number" && state.delayMs > 0) await new Promise((done) => globalThis.setTimeout(done, state.delayMs));
 
 const save = () => {
   // A rename, so the spec's own reads never catch it half done.
@@ -63,8 +67,70 @@ const threads = (number) => ({
 });
 
 const allThreads = () => state.pulls.flatMap((entry) => entry.threads ?? []);
+/** The issues the stand-in holds, and one as `gh issue list` and `gh issue view --json` print it. */
+const issues = () => state.issues ?? [];
+const issue = (number) => issues().find((entry) => entry.number === Number(number)) ?? fail("GraphQL: Could not resolve to an Issue with the number of " + number + ". (repository.issue)");
+/** The fields `gh issue list` and `gh issue view --json` know, as this fixture holds them. */
+const ISSUE_FIELDS = ["number", "title", "url", "author", "state", "stateReason", "createdAt", "updatedAt", "closedAt", "assignees", "labels", "comments", "body", "closedByPullRequestsReferences", "reactionGroups"];
+/** One issue as gh prints it: only the fields the call asked for. A name gh does not know fails the call, as real gh does. */
+const issueView = (entry, requested) => {
+  const fields = requested.length > 0 ? requested : ISSUE_FIELDS;
+  const unknown = fields.find((name) => !ISSUE_FIELDS.includes(name));
+  if (unknown) fail("Unknown JSON field: " + unknown);
+  const out = {};
+  const list = ["comments", "assignees", "labels", "closedByPullRequestsReferences", "reactionGroups"];
+  for (const name of fields) out[name] = entry[name] === undefined ? (list.includes(name) ? [] : null) : entry[name];
+  return out;
+};
 const commentById = (id) =>
   state.pulls.flatMap((entry) => [...(entry.issueComments ?? []), ...(entry.threads ?? []).flatMap((thread) => thread.comments.nodes)]).find((comment) => String(comment.id ?? comment.databaseId) === id);
+
+/** One connection page as GitHub answers it: the nodes after the cursor and the pageInfo beside them. */
+const connection = (name, nodes, body) => {
+  // A connection may name further arguments (`writersOnly:true`), so only `first` and `after` are read.
+  const call = new RegExp(`${name}\\(first:(\\d+)([^)]*)\\)`).exec(body);
+  if (!call) return undefined;
+  // The cursor is opaque to the service; this stand-in numbers its pages, so a fixture that
+  // outgrows one page is read to the end instead of being reported as the whole list.
+  const after = /after:"([^"]*)"/.exec(call[2]);
+  const start = after ? Number(after[1]) : 0;
+  const page = nodes.slice(start, start + Number(call[1]));
+  const end = start + page.length;
+  const more = end < nodes.length;
+  return { pageInfo: { hasNextPage: more, endCursor: more ? String(end) : null }, nodes: page };
+};
+
+/** The reviews a fixture pull request holds: each review thread stands in for the review that left its comments. */
+const reviewsOf = (entry) =>
+  (entry.threads ?? []).map((thread) => ({
+    state: "COMMENTED",
+    author: thread.comments?.nodes?.[0]?.author ?? null,
+    comments: { totalCount: thread.comments?.nodes?.length ?? 0 },
+  }));
+
+/** The fields of one pull request's batched GraphQL answer, before its review connections are paged. */
+const detailsOf = (entry) => {
+  const reviews = reviewsOf(entry);
+  const latest = entry.latestReviews ?? reviews.filter((review) => review.author !== null).map(({ author, state }) => ({ author, state }));
+  const requestedReviewers = (entry.reviewers ?? []).map((name) => ({
+    requestedReviewer: name.startsWith("team/") ? { __typename: "Team", slug: name.slice(5) } : { __typename: "User", login: name },
+  }));
+  return {
+    createdAt: entry.createdAt ?? "2026-09-01T00:00:00Z",
+    // A draft has no merge state yet; every other fixture pull request merges cleanly.
+    mergeable: entry.mergeable ?? (entry.isDraft ? "UNKNOWN" : "MERGEABLE"),
+    comments: { totalCount: (entry.issueComments ?? []).length },
+    reviews: {
+      totalCount: reviews.length,
+      pageInfo: { hasNextPage: false },
+      nodes: reviews.map((review) => ({ comments: review.comments })),
+    },
+    // The opinionated reviews are paged at the asked limit, so a count above it is incomplete.
+    approvals: latest.map(({ state }) => ({ state })),
+    latest,
+    requestedReviewers,
+  };
+};
 
 /** REST and GraphQL through `gh api`. Field flags are `key=value` strings. */
 function apiCall() {
@@ -76,31 +142,93 @@ function apiCall() {
   };
   if (args[1] === "user") return out({ login: state.viewer ?? "me" });
   const method = flag("-X") ?? "GET";
-  const path = args.find((arg, at) => at > 0 && /^(repos|graphql|user\/starred\/)/.test(arg)) ?? "";
+  const path = args.find((arg, at) => at > 0 && /^(repos|graphql|search\/|user\/starred\/)/.test(arg)) ?? "";
   if (path === "user/starred/orbyn-dev/orbyn-engineering") process.exit(state.starred ? 0 : 1);
+  // The open and closed totals behind a listing (\`gh api -X GET search/issues --jq .total_count\`).
+  if (path.startsWith("search/issues")) {
+    const q = field("q") ?? "";
+    const wanted = /is:(open|closed)\b/.exec(q)?.[1] ?? "";
+    const total = (state.issues ?? []).filter((entry) => !wanted || (entry.state ?? "OPEN").toLowerCase() === wanted).length;
+    return out(args.includes("--jq") ? String(total) : { total_count: total, incomplete_results: false, items: [] });
+  }
   if (path === "graphql") {
     const query = field("query") ?? "";
-    if (query.includes("reviewRequests")) {
-      // The batched details query: one alias `p<number>` per pull request.
+    // GitHub's own viewed state: the files connection reads each changed file's
+    // `viewerViewedState`, and the mark mutations set or clear one path. The fixture holds it as
+    // `viewed: string[]`, the paths the viewer marked viewed.
+    if (query.includes("ViewedFiles")) {
       if (state.rateLimited) return fail("GraphQL: API rate limit already exceeded");
-      const repository = {};
-      for (const [, number] of query.matchAll(/p(\d+):pullRequest/g)) {
-        const entry = state.pulls.find((candidate) => candidate.number === Number(number));
-        if (!entry) continue;
-        const inline = (entry.threads ?? []).flatMap((thread) => thread.comments.nodes).length;
-        repository[`p${number}`] = {
-          createdAt: entry.createdAt ?? "2026-09-01T00:00:00Z",
-          reviewRequests: {
-            nodes: (entry.reviewers ?? []).map((name) => ({
-              requestedReviewer: name.startsWith("team/") ? { __typename: "Team", slug: name.slice(5) } : { __typename: "User", login: name },
-            })),
+      const entry = pull(field("number"));
+      return out({
+        data: {
+          repository: {
+            pullRequest: {
+              id: `PR_${entry.number}`,
+              files: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: (entry.files ?? []).map((file) => ({
+                  path: file.filename,
+                  viewerViewedState: (entry.viewed ?? []).includes(file.filename) ? "VIEWED" : "UNVIEWED",
+                })),
+              },
+            },
           },
-          latestReviews: { nodes: entry.latestReviews ?? [] },
-          comments: { totalCount: (entry.issueComments ?? []).length },
-          reviews: { nodes: [{ comments: { totalCount: inline } }] },
-        };
+        },
+      });
+    }
+    if (query.includes("ViewedId")) {
+      if (state.rateLimited) return fail("GraphQL: API rate limit already exceeded");
+      const entry = pull(field("number"));
+      return out({ data: { repository: { pullRequest: { id: `PR_${entry.number}` } } } });
+    }
+    if (query.includes("MarkFileAsViewed") || query.includes("UnmarkFileAsViewed")) {
+      if (state.rateLimited) return fail("GraphQL: API rate limit already exceeded");
+      const entry = pull(String(field("id")).replace("PR_", ""));
+      const path = field("path");
+      const viewed = (entry.viewed ?? []).filter((name) => name !== path);
+      if (query.includes("MarkFileAsViewed")) viewed.push(path);
+      entry.viewed = viewed;
+      save();
+      return out({ data: { [query.includes("MarkFileAsViewed") ? "markFileAsViewed" : "unmarkFileAsViewed"]: { pullRequest: { id: `PR_${entry.number}` } } } });
+    }
+    if (query.includes("reviewRequests") || query.includes("latestReviews")) {
+      // The batched details query and its review-connection follow-ups (#1544): one alias
+      // `p<number>` per pull request, each connection carrying the pageInfo and counts GitHub
+      // sends. A follow-up names only the connection it pages, reviewRequests or latestReviews.
+      // The service reads a connection without pageInfo as an unknown one, so an answer
+      // missing them leaves the row without a comment count, reviewers or merge state.
+      if (state.rateLimited) return fail("GraphQL: API rate limit already exceeded");
+      const aliases = [...query.matchAll(/p(\d+):pullRequest\(number:\d+\)\{/g)].map((match, at, all) => ({
+        number: Number(match[1]),
+        body: query.slice((match.index ?? 0) + match[0].length, all[at + 1]?.index),
+      }));
+      const repository = {};
+      for (const { number, body } of aliases) {
+        const entry = state.pulls.find((candidate) => candidate.number === number);
+        if (!entry) continue;
+        const { approvals, latest, requestedReviewers, ...answer } = detailsOf(entry);
+        const requests = connection("reviewRequests", requestedReviewers, body);
+        if (requests) answer.reviewRequests = requests;
+        const reviews = connection("latestReviews", latest, body);
+        if (reviews) answer.latestReviews = reviews;
+        const opinionated = connection("latestOpinionatedReviews", approvals, body);
+        if (opinionated) answer.latestOpinionatedReviews = { totalCount: approvals.length, ...opinionated };
+        repository[`p${number}`] = answer;
       }
       return out({ data: { viewer: { login: state.viewer ?? "me" }, repository } });
+    }
+    // The Issues client's own reaction queries: the issue's node id, then one add or remove of a reaction on it. The
+    // fixture keeps `reactionGroups` as gh prints them (content and the count of people), which the next view reads.
+    if (query.includes("OrbynIssueNode")) return out({ data: { repository: { issue: { id: `I_${issue(field("number")).number}` } } } });
+    if (query.includes("OrbynAddReaction") || query.includes("OrbynRemoveReaction")) {
+      const entry = issue(String(field("subject")).replace("I_", ""));
+      const content = field("content");
+      const groups = (entry.reactionGroups ?? []).filter((group) => group.content !== content);
+      const before = (entry.reactionGroups ?? []).find((group) => group.content === content)?.users.totalCount ?? 0;
+      const count = Math.max(0, before + (query.includes("OrbynAddReaction") ? 1 : -1));
+      entry.reactionGroups = count > 0 ? [...groups, { content, users: { totalCount: count } }] : groups;
+      save();
+      return out({ data: { [query.includes("OrbynAddReaction") ? "addReaction" : "removeReaction"]: { reaction: { content } } } });
     }
     if (query.includes("reviewThreads")) return out(threads(field("number")));
     const thread = allThreads().find((entry) => entry.id === field("id"));
@@ -112,6 +240,73 @@ function apiCall() {
   }
   const local = path.replace("repos/{owner}/{repo}/", "");
   let match;
+  // The Issues client names the repository's own scope in the endpoint (`repos/o/r/…`) rather than the pull requests'
+  // `{owner}/{repo}` placeholders, so the candidates read and the three edit writes (#1593) are answered here from the
+  // same fixture: the assignable people, one PATCH of the issue's own fields or state, and one comment POST.
+  const named = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(path)?.[1] ?? "";
+  const [namedRoute] = named.split("?");
+  if (namedRoute === "assignees") return out(state.people.map((login) => ({ login })));
+  // A create: one REST POST of the person's text as a JSON body. The new issue is stored as `gh issue view` reads it back and
+  // answered with the REST shape the service parses.
+  if (namedRoute === "issues" && method === "POST") {
+    const body = JSON.parse(readFileSync(0, "utf8"));
+    const number = Math.max(0, ...issues().map((entry) => entry.number)) + 1;
+    const now = new Date().toISOString();
+    const entry = {
+      number, title: body.title, url: `https://github.com/o/r/issues/${number}`, author: { login: state.viewer ?? "me" }, state: "OPEN", stateReason: "",
+      createdAt: now, updatedAt: now, closedAt: "", assignees: (body.assignees ?? []).map((login) => ({ login })),
+      labels: (body.labels ?? []).map((name) => ({ name })), comments: [], body: body.body ?? "",
+    };
+    state.issues = [...issues(), entry];
+    state.creates = [...(state.creates ?? []), body];
+    save();
+    return out({
+      number, html_url: entry.url, title: entry.title, body: entry.body, state: "open", user: { login: state.viewer ?? "me" },
+      created_at: now, updated_at: now, closed_at: null, assignees: entry.assignees, labels: entry.labels, comments: 0,
+    });
+  }
+  // The repository's issue templates are files: a listing of `.github/ISSUE_TEMPLATE` and one base64 body per file. A
+  // fixture with no `templates` has no such folder, which gh answers with its 404.
+  if (namedRoute.startsWith("contents/.github/ISSUE_TEMPLATE")) {
+    const templates = state.templates;
+    if (!Array.isArray(templates)) return fail("gh: Not Found (HTTP 404)");
+    const file = decodeURIComponent(namedRoute.slice("contents/.github/ISSUE_TEMPLATE".length).replace(/^\//, ""));
+    if (file === "") return out(templates.map((one) => ({ name: one.name, path: `.github/ISSUE_TEMPLATE/${one.name}`, type: "file" })));
+    const one = templates.find((entry) => entry.name === file) ?? fail("gh: Not Found (HTTP 404)");
+    return out({ name: one.name, path: `.github/ISSUE_TEMPLATE/${one.name}`, type: "file", encoding: "base64", content: Buffer.from(one.content).toString("base64") });
+  }
+  if ((match = /^issues\/(\d+)$/.exec(namedRoute)) && method === "PATCH") {
+    const entry = issue(match[1]);
+    const patch = JSON.parse(readFileSync(0, "utf8"));
+    // A write that fails the way real gh does while the state says so (set and cleared through `ghEdit(0, …)`, like
+    // `issueListError`); nothing is stored and nothing is recorded.
+    if (state.issueEditError) fail(state.issueEditError);
+    // Each stored PATCH body, so a spec can tell which fields one write carried.
+    state.issueEdits = [...(state.issueEdits ?? []), { number: entry.number, patch }];
+    if (typeof patch.title === "string") entry.title = patch.title;
+    if (typeof patch.body === "string") entry.body = patch.body;
+    if (Array.isArray(patch.labels)) entry.labels = patch.labels.map((name) => ({ name }));
+    if (Array.isArray(patch.assignees)) entry.assignees = patch.assignees.map((login) => ({ login }));
+    if (patch.state === "open" || patch.state === "closed") {
+      entry.state = patch.state.toUpperCase();
+      entry.stateReason = patch.state === "closed" ? String(patch.state_reason ?? "").toUpperCase() : "";
+      entry.closedAt = patch.state === "closed" ? new Date().toISOString() : "";
+    }
+    // GitHub moves `updatedAt` on every write, as the Issues list sorts on.
+    entry.updatedAt = new Date().toISOString();
+    save();
+    return out({});
+  }
+  if ((match = /^issues\/(\d+)\/comments$/.exec(namedRoute)) && method === "POST") {
+    const entry = issue(match[1]);
+    const body = JSON.parse(readFileSync(0, "utf8")).body;
+    const id = state.next++;
+    const createdAt = new Date().toISOString();
+    // Stored as `gh issue view` reads a comment back, answered with the REST shape the service parses.
+    entry.comments = [...(entry.comments ?? []), { id: `IC_${id}`, author: { login: state.viewer ?? "me" }, body, createdAt }];
+    save();
+    return out({ id, node_id: `IC_${id}`, user: { login: state.viewer ?? "me" }, body, created_at: createdAt });
+  }
   if (local.startsWith("assignees")) return out(state.people.map((login) => ({ login })));
   if ((match = /^issues\/(\d+)\/comments/.exec(local))) return out(pull(match[1]).issueComments ?? []);
   if ((match = /^issues\/(\d+)\/timeline/.exec(local))) return out(pull(match[1]).timeline ?? []);
@@ -167,10 +362,55 @@ switch (route) {
     save();
     out(`https://github.com/o/${args[2]}`);
     break;
-  case "label list":
-    out(state.labels.map((name) => ({ name, description: `About ${name}` })));
+  // The labels as the fixture holds them: a name, a real GitHub colour and a description, narrowed to the fields the
+  // call asked for, as `gh label list --json` does (the Issues candidates read asks name,color; a pull request asks
+  // name,description).
+  case "label list": {
+    const asked = (flag("--json") ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+    out(state.labels.map((entry) => {
+      const label = typeof entry === "string" ? { name: entry } : entry;
+      return asked.length === 0 ? label : Object.fromEntries(asked.filter((name) => name in label).map((name) => [name, label[name]]));
+    }));
     break;
+  }
+  // The issue reads the service makes through `gh`: a listing with its four filters, and one issue as a detail.
+  case "issue list": {
+    // A listing that fails the way real gh does (its message on stderr, a non-zero exit), while the state says so.
+    if (state.issueListError) fail(state.issueListError);
+    const labels = args.reduce((all, arg, at) => (arg === "--label" && at + 1 < args.length ? [...all, args[at + 1]] : all), []);
+    const wanted = flag("--state") ?? "open";
+    const assignee = flag("--assignee");
+    const search = (flag("--search") ?? "").trim();
+    const words = search.split(/\s+/).filter((word) => word && !word.includes(":"));
+    const unassigned = search.split(/\s+/).includes("no:assignee");
+    const limit = Number(flag("--limit") ?? 30);
+    const requested = (flag("--json") ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+    const rows = issues()
+      .filter((entry) => wanted === "all" || (entry.state ?? "OPEN").toLowerCase() === wanted)
+      .filter((entry) => labels.every((name) => (entry.labels ?? []).some((label) => label.name === name)))
+      .filter((entry) => {
+        if (!assignee) return true;
+        const login = assignee === "@me" ? state.viewer ?? "me" : assignee;
+        return (entry.assignees ?? []).some((who) => who.login === login);
+      })
+      .filter((entry) => !unassigned || (entry.assignees ?? []).length === 0)
+      .filter((entry) => words.every((word) => (entry.title + " " + (entry.body ?? "")).toLowerCase().includes(word.toLowerCase())))
+      .slice(0, Number.isFinite(limit) && limit > 0 ? limit : 30)
+      .map((entry) => issueView(entry, requested));
+    out(rows);
+    break;
+  }
+  case "issue view": {
+    const entry = issue(args[2]);
+    const requested = (flag("--json") ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+    out(issueView(entry, requested));
+    break;
+  }
   case "pr list":
+    // A project whose repository cannot be read fails the call the way real gh does: its own message on stderr and a
+    // non-zero exit. The service reports that in the list's per-project `failed` rows instead of failing the whole
+    // read. Off by default; set and cleared through the service's `ghEdit(0, …)` helper, like `delayMs`.
+    if (state.pullListError) fail(state.pullListError);
     out(state.pulls.filter((entry) => (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
     break;
   case "pr view":
@@ -241,6 +481,22 @@ switch (route) {
     break;
   case "pr revert":
   case "pr update-branch":
+    break;
+  // The failed jobs' log of one run, as `gh run view --log-failed` prints it: the spec seeds
+  // `runLogs` by run id through the service's `ghEdit(0, …)` helper, then reads it through ci_logs.
+  case "run view": {
+    if (!args.includes("--log-failed")) fail(`stand-in gh has no answer for: ${args.join(" ")}`);
+    const log = state.runLogs?.[args[2]];
+    if (typeof log !== "string") fail(`stand-in gh has no log for run ${args[2]}`);
+    process.stdout.write(log);
+    break;
+  }
+  // A re-run of only the failed jobs: the tool always sends `--failed`, and the fixture records
+  // which run it was asked about so the state shows the write happened.
+  case "run rerun":
+    if (!args.includes("--failed")) fail(`stand-in gh has no answer for: ${args.join(" ")}`);
+    state.reruns = [...(state.reruns ?? []), { run: Number(args[2]) }];
+    save();
     break;
   default:
     fail(`stand-in gh has no answer for: ${args.join(" ")}`);

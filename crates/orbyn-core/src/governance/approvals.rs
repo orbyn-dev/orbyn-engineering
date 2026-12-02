@@ -1,19 +1,41 @@
 //! The single gate every engine action passes: policy first, then a person.
 //! Any failure on this path is a denial.
 
+#[path = "approvals_device.rs"]
+mod device;
+
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use orbyn_contracts::{ActionKind, Approval, ApprovalState, PermissionMode, PolicyEffect};
+use orbyn_contracts::{
+    ActionKind, AgentDeviceStatus, Approval, ApprovalState, ApprovalVia, PermissionMode,
+    PolicyDecision, PolicyEffect,
+};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::error::Result;
 use crate::governance::policy;
+use crate::governance::protected_files::{is_protected, names_protected};
 use crate::store::{AuditRecord, NewApproval, Store};
 use crate::util::new_id;
+
+tokio::task_local! {
+    /// The Code Mode call running on this task. The gate copies it onto an approval it creates, so the card
+    /// can show where the ask came from. It is never read for a decision.
+    static VIA: ApprovalVia;
+}
+
+/// Runs `work` so an approval it creates names `via` as its origin.
+pub async fn with_via<F: std::future::Future>(via: ApprovalVia, work: F) -> F::Output {
+    VIA.scope(via, work).await
+}
+
+fn current_via() -> Option<ApprovalVia> {
+    VIA.try_with(Clone::clone).ok()
+}
 
 /// Where a run may write.
 #[derive(Clone, Debug)]
@@ -24,6 +46,10 @@ pub struct WriteScope {
     pub engine_cwd: PathBuf,
     /// Inside `checkout` but still off limits: a library thread's `repo/`.
     pub excluded: Vec<PathBuf>,
+    /// The core's data folder, when this scope belongs to a live core. Its
+    /// protected account files are never writable, even through a checkout
+    /// that is a parent of the folder. `None` only in tests.
+    pub data_dir: Option<PathBuf>,
 }
 
 impl WriteScope {
@@ -39,8 +65,16 @@ impl WriteScope {
     }
 
     /// True when `path` lands inside the checkout after resolving `..` and any
-    /// symlink in the part of the path that exists.
+    /// symlink in the part of the path that exists, and is not one of the data
+    /// folder's protected files.
     pub fn permits(&self, path: &str) -> bool {
+        if self
+            .data_dir
+            .as_deref()
+            .is_some_and(|data_dir| is_protected(data_dir, &self.engine_cwd.join(path)))
+        {
+            return false;
+        }
         let Some(resolved) = self.resolved(path) else {
             return false;
         };
@@ -87,20 +121,22 @@ pub(crate) fn resolve_existing(path: &Path) -> Option<PathBuf> {
 pub struct RunScope {
     pub run_id: String,
     pub thread_id: String,
+    /// The thread's project, for callers that resolve a per-project setting.
+    pub project_id: String,
     pub engine: String,
     /// The engine an instance is a setup of, which is what a rule names.
     pub family: String,
     /// `None` only for callers with no file access at all.
     pub write_scope: Option<WriteScope>,
     pub mode: PermissionMode,
-    pub plan: bool,
 }
 
 /// True when the thread's mode answers an action nobody wrote a rule for.
-/// Computer and browser actions always reach a person or a rule.
+/// Computer, browser and device actions always reach a person; no mode allows them.
 fn mode_accepts(mode: PermissionMode, kind: ActionKind) -> bool {
     match (mode, kind) {
-        (_, ActionKind::Computer | ActionKind::Browser) | (PermissionMode::Supervised, _) => false,
+        (_, ActionKind::Computer | ActionKind::Browser | ActionKind::Device)
+        | (PermissionMode::Supervised, _) => false,
         (PermissionMode::FullAccess, _) => true,
         (PermissionMode::Auto, ActionKind::Command | ActionKind::FileChange) => true,
         (PermissionMode::AutoEdits, ActionKind::FileChange) => true,
@@ -117,6 +153,44 @@ pub struct ActionAsk {
     pub detail: Value,
     /// Files a write touches; empty means `target` names the file.
     pub paths: Vec<String>,
+}
+
+/// An agent asking to drive one connected device. A device request never reads a
+/// rule or the thread's permission mode: it always reaches a person unless this
+/// thread already holds a grant for this device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceAsk {
+    pub device_id: String,
+    pub agent: String,
+}
+
+/// What the live device list said about a request's device. A thread grant is
+/// compared with this every time, so an id reused by a new device asks again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceFacts {
+    pub platform: String,
+    pub name: String,
+}
+
+/// One request as a shim opens it: the id to poll and the state it starts in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceOpened {
+    pub id: String,
+    pub status: AgentDeviceStatus,
+}
+
+/// A person's answer to a device request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceDecision {
+    /// This request only; the approval row is the whole grant.
+    Once,
+    /// Also store a grant for this thread and this device.
+    Thread,
+    /// Answer from the grant this thread already holds for the device, leaving
+    /// that grant as it is.
+    Reuse,
+    /// Deny, keeping the words for the agent.
+    Deny,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,10 +224,25 @@ pub trait ActionReview: Send + Sync {
     async fn review(&self, scope: &RunScope, ask: &ActionAsk) -> Review;
 }
 
+/// The check a Crew worker's file lease installs on the gate (H10), asked when no [`ActionReview`]
+/// is bound, so a lease refusal never depends on Autopilot having been wired. A check that cannot
+/// be made is a `Deny`, never a `Pass`.
+#[async_trait::async_trait]
+pub trait ActionLease: Send + Sync {
+    async fn lease(&self, scope: &RunScope, ask: &ActionAsk) -> Review;
+}
+
+/// How many approvals one run may have waiting at once. A stalled or hostile engine gets a plain denial past
+/// this instead of growing the gate and the store's pending list without bound.
+const MAX_WAITING_APPROVALS: usize = 32;
+
 pub struct ApprovalGate {
     store: Arc<Store>,
     review: std::sync::OnceLock<Arc<dyn ActionReview>>,
+    lease: std::sync::OnceLock<Arc<dyn ActionLease>>,
     waiters: Mutex<HashMap<String, oneshot::Sender<ApprovalState>>>,
+    /// Approvals currently waiting, counted per run.
+    waiting_runs: Mutex<HashMap<String, usize>>,
     /// Words for the engine, between a denial and its waiter reading them.
     feedback: Mutex<HashMap<String, String>>,
     timeout: Duration,
@@ -164,7 +253,9 @@ impl ApprovalGate {
         Self {
             store,
             review: std::sync::OnceLock::new(),
+            lease: std::sync::OnceLock::new(),
             waiters: Mutex::new(HashMap::new()),
+            waiting_runs: Mutex::new(HashMap::new()),
             feedback: Mutex::new(HashMap::new()),
             timeout,
         }
@@ -173,6 +264,12 @@ impl ApprovalGate {
     /// Installs Autopilot's check. It can be set once.
     pub fn bind_review(&self, review: Arc<dyn ActionReview>) {
         let _ = self.review.set(review);
+    }
+
+    /// Installs the Crew lease check. It can be set once. It is not tied to the Preview flag that
+    /// gates Autopilot's binding: a worker's lease holds whether or not that check was wired.
+    pub fn bind_lease(&self, lease: Arc<dyn ActionLease>) {
+        let _ = self.lease.set(lease);
     }
 
     /// Decides an action, waiting for a person when policy says ask. The audit
@@ -215,6 +312,15 @@ impl ApprovalGate {
         let Some(refused) = paths.iter().find(|path| !write_scope.permits(path)) else {
             return Ok(None);
         };
+        // A protected file belongs to the protected-files check that follows this
+        // one, which writes its own audit source and message.
+        if write_scope
+            .data_dir
+            .as_deref()
+            .is_some_and(|data_dir| is_protected(data_dir, &write_scope.engine_cwd.join(refused)))
+        {
+            return Ok(Some(self.deny_protected(scope, &ask.target, ask.kind)?));
+        }
         self.store.append_audit(&AuditRecord {
             actor: format!("engine:{}", scope.engine),
             action: "action.deny".into(),
@@ -231,6 +337,47 @@ impl ApprovalGate {
         ))))
     }
 
+    /// Denies a protected action and writes its audit row: the action kind only,
+    /// never the text that matched.
+    fn deny_protected(&self, scope: &RunScope, target: &str, kind: ActionKind) -> Result<Verdict> {
+        self.store.append_audit(&AuditRecord {
+            actor: format!("engine:{}", scope.engine),
+            action: "action.deny".into(),
+            target: target.to_owned(),
+            decision: Some(PolicyEffect::Deny),
+            source: "protected_files".into(),
+            thread_id: Some(scope.thread_id.clone()),
+            run_id: Some(scope.run_id.clone()),
+            detail: json!({ "kind": kind }),
+        })?;
+        Ok(Verdict::Deny(
+            "Orbyn keeps its account files private.".to_owned(),
+        ))
+    }
+
+    /// An action whose target, paths, summary or serialized detail names one of
+    /// the data folder's protected files is denied after the scope check and
+    /// before policy and review, so no rule, permission mode or person can
+    /// allow it. The audit row keeps the action kind only, never the text that
+    /// matched.
+    fn protects_account_files(&self, scope: &RunScope, ask: &ActionAsk) -> Result<Option<Verdict>> {
+        let Some(write_scope) = &scope.write_scope else {
+            return Ok(None);
+        };
+        let Some(data_dir) = &write_scope.data_dir else {
+            return Ok(None);
+        };
+        let detail = serde_json::to_string(&ask.detail).unwrap_or_default();
+        let named = names_protected(data_dir, &ask.target)
+            || names_protected(data_dir, &ask.summary)
+            || names_protected(data_dir, &detail)
+            || ask.paths.iter().any(|path| names_protected(data_dir, path));
+        if !named {
+            return Ok(None);
+        }
+        Ok(Some(self.deny_protected(scope, &ask.target, ask.kind)?))
+    }
+
     async fn request_inner(&self, scope: &RunScope, mut ask: ActionAsk) -> Result<Verdict> {
         if let (ActionKind::FileChange, Some(write_scope)) = (ask.kind, &scope.write_scope)
             && Path::new(&ask.target).is_relative()
@@ -242,12 +389,18 @@ impl ApprovalGate {
         if let Some(denied) = self.outside_scope(scope, &ask)? {
             return Ok(denied);
         }
-        if scope.plan && ask.kind == ActionKind::FileChange {
-            return Ok(Verdict::Deny("Plan mode changes nothing.".to_owned()));
+        if let Some(denied) = self.protects_account_files(scope, &ask)? {
+            return Ok(denied);
         }
-        let review = match self.review.get() {
-            Some(review) => review.review(scope, &ask).await,
-            None => Review::Pass,
+        // Autopilot's chain answers first when it was bound, so its own ledger and trip wires see the
+        // request. When nothing bound it, the lease still holds: the gate asks its own lease check
+        // rather than let a Crew worker's write through unchecked.
+        let (review, source) = match self.review.get() {
+            Some(review) => (review.review(scope, &ask).await, "autopilot"),
+            None => match self.lease.get() {
+                Some(lease) => (lease.lease(scope, &ask).await, "crew_lease"),
+                None => (Review::Pass, "autopilot"),
+            },
         };
         if let Review::Deny(words) = review {
             self.store.append_audit(&AuditRecord {
@@ -255,7 +408,7 @@ impl ApprovalGate {
                 action: "action.deny".into(),
                 target: ask.target.clone(),
                 decision: Some(PolicyEffect::Deny),
-                source: "autopilot".into(),
+                source: source.into(),
                 thread_id: Some(scope.thread_id.clone()),
                 run_id: Some(scope.run_id.clone()),
                 detail: json!({ "kind": ask.kind }),
@@ -301,6 +454,14 @@ impl ApprovalGate {
             });
         }
 
+        // A run cannot heap approvals without bound: past the cap the engine gets a plain denial and the gate (and
+        // the store's pending list) stays bounded. The guard counts this run's waiting approvals.
+        let Some(_waiting) = self.waiting_slot(&scope.run_id) else {
+            return Ok(Verdict::Deny(
+                "Too many approvals are waiting for this run. Decide them or stop the run first."
+                    .to_owned(),
+            ));
+        };
         // The waiter must exist before the row does, or a fast decision is lost.
         let id = new_id();
         let (sender, receiver) = oneshot::channel();
@@ -310,6 +471,8 @@ impl ApprovalGate {
             id: id.clone(),
             settled: false,
         };
+        // The person's wait can be long, so the ask is kept for the lease to be asked again once they answer.
+        let after_wait = ask.clone();
         self.store.create_approval(NewApproval {
             id: id.clone(),
             run_id: scope.run_id.clone(),
@@ -319,6 +482,7 @@ impl ApprovalGate {
             summary: ask.summary,
             detail: ask.detail,
             decision,
+            via: current_via(),
         })?;
         let outcome = tokio::time::timeout(self.timeout, receiver).await;
         pending.settled = true;
@@ -331,7 +495,31 @@ impl ApprovalGate {
             }
         };
         Ok(match state {
-            ApprovalState::Allowed => Verdict::Allow,
+            // The lease was asked before the wait, and a lease past its `expires_at` stops blocking another
+            // member, so an allow can outlive the lease that justified it: the same lease is asked again and
+            // its refusal wins. This narrows the window to the gap between this answer and the write the engine
+            // makes itself, which reaches no Orbyn route and so cannot be fenced from here.
+            ApprovalState::Allowed => match self.lease.get() {
+                Some(lease) => match lease.lease(scope, &after_wait).await {
+                    Review::Deny(words) => {
+                        // This refusal is this request's outcome, so it is recorded like the one asked before the
+                        // wait; the person's approval stays its own decision in the approval row.
+                        self.store.append_audit(&AuditRecord {
+                            actor: format!("engine:{}", scope.engine),
+                            action: "action.deny".into(),
+                            target: after_wait.target.clone(),
+                            decision: Some(PolicyEffect::Deny),
+                            source: "crew_lease".into(),
+                            thread_id: Some(scope.thread_id.clone()),
+                            run_id: Some(scope.run_id.clone()),
+                            detail: json!({ "kind": after_wait.kind }),
+                        })?;
+                        Verdict::Deny(words)
+                    }
+                    _ => Verdict::Allow,
+                },
+                None => Verdict::Allow,
+            },
             ApprovalState::Denied => Verdict::Deny(
                 self.take_feedback(&id)
                     .unwrap_or_else(|| "Denied in Orbyn.".to_owned()),
@@ -355,14 +543,86 @@ impl ApprovalGate {
         actor: &str,
     ) -> Result<Approval> {
         let approval = self.store.decide_approval(id, allow, remember, actor)?;
+        self.keep_feedback(id, allow, feedback);
+        self.wake(&approval.id, approval.state);
+        Ok(approval)
+    }
+
+    /// Records a person's answer to a device request. `Once` allows only this
+    /// request; `Thread` also stores the grant in the same transaction; `Deny`
+    /// keeps the words for the agent. `remember` is never used here, because it
+    /// writes a global policy rule and a device grant is thread-scoped.
+    pub fn decide_device(
+        &self,
+        id: &str,
+        decision: DeviceDecision,
+        reply: Option<String>,
+        actor: &str,
+    ) -> Result<Approval> {
+        let (allow, thread, reuse) = match decision {
+            DeviceDecision::Once => (true, false, false),
+            DeviceDecision::Thread => (true, true, false),
+            DeviceDecision::Reuse => (true, true, true),
+            DeviceDecision::Deny => (false, false, false),
+        };
+        // The words go in before the denial commits, so a poll that sees the denied
+        // row can already read them. A refused decision puts back what was there.
+        let previous = self.swap_feedback(id, allow, reply);
+        let approval = match self
+            .store
+            .decide_device_approval(id, allow, thread, reuse, actor)
+        {
+            Ok(approval) => approval,
+            Err(error) => {
+                if let Some(previous) = previous {
+                    self.restore_feedback(id, previous);
+                }
+                return Err(error);
+            }
+        };
+        self.wake(&approval.id, approval.state);
+        Ok(approval)
+    }
+
+    /// Stores a denial's words and returns what was stored before, or `None` when
+    /// there were no words to store.
+    fn swap_feedback(
+        &self,
+        id: &str,
+        allow: bool,
+        feedback: Option<String>,
+    ) -> Option<Option<String>> {
+        let words = feedback.filter(|words| !allow && !words.trim().is_empty())?;
+        Some(
+            self.feedback
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.to_owned(), words),
+        )
+    }
+
+    fn restore_feedback(&self, id: &str, previous: Option<String>) {
+        let mut kept = self
+            .feedback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match previous {
+            Some(words) => {
+                kept.insert(id.to_owned(), words);
+            }
+            None => {
+                kept.remove(id);
+            }
+        }
+    }
+
+    fn keep_feedback(&self, id: &str, allow: bool, feedback: Option<String>) {
         if let Some(words) = feedback.filter(|words| !allow && !words.trim().is_empty()) {
             self.feedback
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(id.to_owned(), words);
         }
-        self.wake(&approval.id, approval.state);
-        Ok(approval)
     }
 
     /// Expires every open approval of a run so a blocked engine hears a denial.
@@ -381,6 +641,24 @@ impl ApprovalGate {
         for approval in approvals {
             self.wake(&approval.id, approval.state);
         }
+    }
+
+    /// Takes one of this run's waiting slots, or `None` past the cap. The guard
+    /// gives it back when the request ends, however it ends.
+    fn waiting_slot(&self, run: &str) -> Option<WaitingGuard<'_>> {
+        let mut waiting = self
+            .waiting_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = waiting.entry(run.to_owned()).or_insert(0);
+        if *count >= MAX_WAITING_APPROVALS {
+            return None;
+        }
+        *count += 1;
+        Some(WaitingGuard {
+            gate: self,
+            run: run.to_owned(),
+        })
     }
 
     fn take_feedback(&self, id: &str) -> Option<String> {
@@ -411,6 +689,28 @@ fn policy_verb(effect: PolicyEffect) -> &'static str {
     }
 }
 
+/// Holds this run's waiting-approval count for as long as one request is in flight.
+struct WaitingGuard<'a> {
+    gate: &'a ApprovalGate,
+    run: String,
+}
+
+impl Drop for WaitingGuard<'_> {
+    fn drop(&mut self) {
+        let mut waiting = self
+            .gate
+            .waiting_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = waiting.get_mut(&self.run) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                waiting.remove(&self.run);
+            }
+        }
+    }
+}
+
 /// Expires the approval if `request` is dropped before an outcome, for example
 /// when an MCP client disconnects during its long poll.
 struct PendingGuard<'a> {
@@ -437,19 +737,23 @@ impl Drop for PendingGuard<'_> {
 }
 
 #[cfg(test)]
+#[path = "approvals_device_tests.rs"]
+mod device_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::{Admission, NewThread};
     use crate::testing::TempDir;
     use orbyn_contracts::{CreatePolicyRule, RunState};
 
-    struct Fixture {
+    pub(super) struct Fixture {
+        pub(super) store: Arc<Store>,
+        pub(super) scope: RunScope,
         _dir: TempDir,
-        store: Arc<Store>,
-        scope: RunScope,
     }
 
-    fn fixture() -> Fixture {
+    pub(super) fn fixture() -> Fixture {
         let dir = TempDir::new();
         let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
         let project = store
@@ -491,11 +795,11 @@ mod tests {
             scope: RunScope {
                 run_id: run.id,
                 thread_id: thread.id,
+                project_id: thread.project_id,
                 engine: "fake".into(),
                 family: "fake".into(),
                 write_scope: None,
                 mode: PermissionMode::Supervised,
-                plan: false,
             },
         }
     }
@@ -525,7 +829,18 @@ mod tests {
             .unwrap();
     }
 
-    async fn next_pending(store: &Store, thread: &str) -> Approval {
+    /// The data folder's parent as the checkout, as a project added there would be.
+    fn scope_over(data_dir: &Path) -> WriteScope {
+        let parent = data_dir.parent().unwrap().to_path_buf();
+        WriteScope {
+            checkout: parent.clone(),
+            engine_cwd: parent,
+            excluded: Vec::new(),
+            data_dir: Some(data_dir.to_path_buf()),
+        }
+    }
+
+    pub(super) async fn next_pending(store: &Store, thread: &str) -> Approval {
         loop {
             if let Some(approval) = store.pending_for_thread(thread).unwrap().pop() {
                 return approval;
@@ -536,7 +851,7 @@ mod tests {
 
     #[test]
     fn modes_widen_only_what_they_name() {
-        use ActionKind::{Browser, Command, Computer, FileChange, Network};
+        use ActionKind::{Browser, Command, Computer, Device, FileChange, Network};
         use PermissionMode::{Auto, AutoEdits, FullAccess, Supervised};
         assert!(!mode_accepts(Supervised, FileChange));
         assert!(mode_accepts(AutoEdits, FileChange));
@@ -544,8 +859,9 @@ mod tests {
         assert!(mode_accepts(Auto, Command));
         assert!(!mode_accepts(Auto, Network));
         assert!(mode_accepts(FullAccess, Network));
-        for kind in [Computer, Browser] {
+        for kind in [Computer, Browser, Device] {
             assert!(!mode_accepts(FullAccess, kind), "{kind:?}");
+            assert!(!mode_accepts(Auto, kind), "{kind:?}");
         }
     }
 
@@ -559,6 +875,7 @@ mod tests {
             checkout: dir.path().join("checkout"),
             engine_cwd: dir.path().to_path_buf(),
             excluded: Vec::new(),
+            data_dir: None,
         });
         let gate = ApprovalGate::new(f.store.clone(), Duration::from_secs(1));
         assert!(gate.request(&f.scope, ask()).await.is_allowed());
@@ -574,25 +891,160 @@ mod tests {
         assert!(!gate.request(&f.scope, ask()).await.is_allowed());
     }
 
+    #[test]
+    fn a_checkout_above_the_data_folder_cannot_touch_its_protected_files() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("workspace/repo/p")).unwrap();
+        let scope = scope_over(&data);
+        for name in [
+            "account-keys-default.store",
+            "account-snapshot-default.sealed",
+            "service.json",
+        ] {
+            assert!(!scope.permits(&data.join(name).to_string_lossy()), "{name}");
+        }
+        assert!(scope.permits(&data.join("workspace/repo/p/file.txt").to_string_lossy()));
+        assert!(
+            scope.permits(
+                &data
+                    .join("workspace/repo/p/account-keys-x.store")
+                    .to_string_lossy()
+            )
+        );
+    }
+
     #[tokio::test]
-    async fn plan_mode_refuses_edits_without_asking() {
+    async fn a_file_change_to_a_protected_file_is_denied_before_an_allow_rule() {
         let mut f = fixture();
-        f.scope.plan = true;
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        f.scope.write_scope = Some(scope_over(&data));
+        f.scope.mode = PermissionMode::FullAccess;
+        f.store
+            .add_rule(
+                &CreatePolicyRule {
+                    effect: PolicyEffect::Allow,
+                    kind: ActionKind::FileChange,
+                    pattern: "*".into(),
+                    engine: None,
+                    note: None,
+                },
+                "t",
+            )
+            .unwrap();
         let gate = ApprovalGate::new(f.store.clone(), Duration::from_secs(1));
-        let edit = ActionAsk {
-            kind: ActionKind::FileChange,
-            target: "a".into(),
-            summary: "w".into(),
-            detail: Value::Null,
-            paths: Vec::new(),
-        };
-        assert!(!gate.request(&f.scope, edit).await.is_allowed());
+        let target = data.join("account-keys-default.store");
+        let target = target.to_string_lossy().into_owned();
+        let verdict = gate
+            .request(
+                &f.scope,
+                ActionAsk {
+                    kind: ActionKind::FileChange,
+                    target: target.clone(),
+                    summary: "write the key store".into(),
+                    detail: Value::Null,
+                    paths: Vec::new(),
+                },
+            )
+            .await;
+        assert_eq!(
+            verdict,
+            Verdict::Deny("Orbyn keeps its account files private.".into())
+        );
+        let audit = f.store.list_audit(Some(&f.scope.thread_id), 10).unwrap();
+        assert!(!audit.iter().any(|row| row.source == "write_scope"));
+        assert_eq!(
+            audit
+                .iter()
+                .filter(|row| row.source == "protected_files")
+                .count(),
+            1
+        );
+        let row = audit
+            .iter()
+            .find(|row| row.source == "protected_files")
+            .expect("the protected-files audit row");
+        assert_eq!(row.action, "action.deny");
+        assert_eq!(row.decision, Some(PolicyEffect::Deny));
+        assert_eq!(row.target, target);
+        assert_eq!(row.detail, json!({ "kind": ActionKind::FileChange }));
         assert!(
             f.store
                 .pending_for_thread(&f.scope.thread_id)
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn an_action_detail_that_names_a_protected_file_is_denied_without_keeping_it() {
+        let mut f = fixture();
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        f.scope.write_scope = Some(scope_over(&data));
+        f.scope.mode = PermissionMode::FullAccess;
+        f.store
+            .add_rule(
+                &CreatePolicyRule {
+                    effect: PolicyEffect::Allow,
+                    kind: ActionKind::Command,
+                    pattern: "*".into(),
+                    engine: None,
+                    note: None,
+                },
+                "t",
+            )
+            .unwrap();
+        let gate = ApprovalGate::new(f.store.clone(), Duration::from_secs(1));
+        let path = data.join("account-keys-default.store");
+        let path_text = path.to_string_lossy().into_owned();
+        let verdict = gate
+            .request(
+                &f.scope,
+                ActionAsk {
+                    kind: ActionKind::Command,
+                    target: "cat".into(),
+                    summary: "read a file".into(),
+                    detail: json!({ "command": format!("cat {path_text}") }),
+                    paths: Vec::new(),
+                },
+            )
+            .await;
+        assert_eq!(
+            verdict,
+            Verdict::Deny("Orbyn keeps its account files private.".into())
+        );
+        let audit = f.store.list_audit(Some(&f.scope.thread_id), 10).unwrap();
+        assert_eq!(
+            audit
+                .iter()
+                .filter(|row| row.source == "protected_files")
+                .count(),
+            1
+        );
+        let row = audit
+            .iter()
+            .find(|row| row.source == "protected_files")
+            .expect("the protected-files audit row");
+        assert_eq!(row.target, "cat");
+        assert_eq!(row.detail, json!({ "kind": ActionKind::Command }));
+        assert!(!row.detail.to_string().contains(&path_text));
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_action_is_not_affected_by_the_protected_files_check() {
+        let mut f = fixture();
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        f.scope.write_scope = Some(scope_over(&data));
+        f.scope.mode = PermissionMode::FullAccess;
+        rule(&f.store, PolicyEffect::Allow);
+        let gate = ApprovalGate::new(f.store.clone(), Duration::from_secs(1));
+        assert_eq!(gate.request(&f.scope, ask()).await, Verdict::Allow);
     }
 
     #[test]
@@ -607,6 +1059,7 @@ mod tests {
             checkout: checkout.clone(),
             engine_cwd: root.clone(),
             excluded: Vec::new(),
+            data_dir: None,
         };
         assert!(scope.permits(checkout.join("src/new.rs").to_str().unwrap()));
         assert!(scope.permits("repo/app/deep/new/file.rs"));
@@ -630,6 +1083,7 @@ mod tests {
             checkout: dir.path().join("checkout"),
             engine_cwd: dir.path().to_path_buf(),
             excluded: Vec::new(),
+            data_dir: None,
         });
         f.store
             .add_rule(
@@ -712,6 +1166,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_cannot_heap_up_approvals_past_the_cap() {
+        let f = fixture();
+        let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(30)));
+        let mut waiting = Vec::new();
+        for _ in 0..MAX_WAITING_APPROVALS {
+            let (gate, scope) = (gate.clone(), f.scope.clone());
+            waiting.push(tokio::spawn(
+                async move { gate.request(&scope, ask()).await },
+            ));
+        }
+        for _ in 0..500 {
+            if f.store
+                .pending_for_thread(&f.scope.thread_id)
+                .unwrap()
+                .len()
+                == MAX_WAITING_APPROVALS
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        assert_eq!(
+            f.store
+                .pending_for_thread(&f.scope.thread_id)
+                .unwrap()
+                .len(),
+            MAX_WAITING_APPROVALS,
+            "the cap is reached"
+        );
+        let refused = gate.request(&f.scope, ask()).await;
+        assert!(
+            matches!(&refused, Verdict::Deny(why) if why.contains("Too many approvals")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            f.store
+                .pending_for_thread(&f.scope.thread_id)
+                .unwrap()
+                .len(),
+            MAX_WAITING_APPROVALS,
+            "the refused request writes no row"
+        );
+        for task in waiting {
+            task.abort();
+        }
+    }
+
+    #[tokio::test]
     async fn timeout_denies_and_expires() {
         let f = fixture();
         let gate = ApprovalGate::new(f.store.clone(), Duration::from_millis(20));
@@ -782,11 +1284,13 @@ mod tests {
             checkout: checkout.clone(),
             engine_cwd: library.clone(),
             excluded: Vec::new(),
+            data_dir: None,
         };
         let codex = WriteScope {
             checkout: checkout.clone(),
             engine_cwd: checkout.clone(),
             excluded: Vec::new(),
+            data_dir: None,
         };
         assert!(!claude.permits("a.txt"), "that is the library's a.txt");
         assert!(codex.permits("a.txt"));
@@ -803,5 +1307,76 @@ mod tests {
             assert!(!codex.permits("escape/a.txt"));
             assert!(!claude.permits(checkout.join("escape/a.txt").to_str().unwrap()));
         }
+    }
+
+    /// What an approval asked by a script carries, and that it changes nothing about the decision.
+    async fn asked_and_allowed(f: &Fixture, via: Option<ApprovalVia>) -> Approval {
+        let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(30)));
+        let scope = f.scope.clone();
+        let asking = gate.clone();
+        let waiting = tokio::spawn(async move {
+            match via {
+                Some(via) => with_via(via, asking.request(&scope, ask())).await,
+                None => asking.request(&scope, ask()).await,
+            }
+        });
+        let id = loop {
+            if let Some(found) = f
+                .store
+                .list_approvals(Some(ApprovalState::Pending))
+                .unwrap()
+                .pop()
+            {
+                break found.id;
+            }
+            tokio::task::yield_now().await;
+        };
+        let stored = f
+            .store
+            .list_approvals(Some(ApprovalState::Pending))
+            .unwrap()
+            .remove(0);
+        gate.decide(&id, true, false, "test").unwrap();
+        assert_eq!(waiting.await.unwrap(), Verdict::Allow);
+        stored
+    }
+
+    #[tokio::test]
+    async fn an_approval_asked_by_a_script_names_the_run_and_call_and_others_do_not() {
+        let f = fixture();
+        let via = ApprovalVia {
+            code_run: "run_1".into(),
+            call: 3,
+            script_sha256: "ab".repeat(32),
+        };
+        let from_script = asked_and_allowed(&f, Some(via.clone())).await;
+        assert_eq!(from_script.via, Some(via.clone()));
+        let direct = asked_and_allowed(&f, None).await;
+        assert_eq!(direct.via, None);
+        let stored = f.store.approval(&from_script.id).unwrap();
+        assert_eq!(stored.via, Some(via), "it survives a reload");
+    }
+
+    #[tokio::test]
+    async fn a_rule_and_a_decision_never_read_via() {
+        let f = fixture();
+        rule(&f.store, PolicyEffect::Deny);
+        let gate = ApprovalGate::new(f.store.clone(), Duration::from_secs(30));
+        let via = ApprovalVia {
+            code_run: "run_1".into(),
+            call: 1,
+            script_sha256: "00".repeat(32),
+        };
+        let verdict = with_via(via, gate.request(&f.scope, ask())).await;
+        assert!(
+            matches!(verdict, Verdict::Deny(_)),
+            "a deny rule still denies"
+        );
+        assert!(
+            f.store
+                .list_approvals(Some(ApprovalState::Pending))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

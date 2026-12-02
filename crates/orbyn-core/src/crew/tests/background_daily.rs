@@ -19,8 +19,18 @@ fn project(w: &World) -> String {
     w.core.store.thread(&w.lead).unwrap().project_id
 }
 
+/// The one row a read returned, unpacked by pattern so a test never reads a place in the list: a read that returns
+/// none or several fails here with the rows attached.
+fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
+    match rows {
+        [row] => row,
+        [] => panic!("no {what}: {rows:?}"),
+        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
+    }
+}
+
 /// A stored crew with a daily budget, on. The run budget is wide enough that only the daily one can stop a run here.
-fn crew_daily(w: &World, name: &str, runs: u32, turns: u32) -> String {
+async fn crew_daily(w: &World, name: &str, runs: u32, turns: u32) -> String {
     let body: wire::BackgroundCrewCreate = serde_json::from_value(json!({
         "project_id": project(w), "name": name, "template": "fix_failing_ci",
         "trigger": { "kind": "ci_failure", "branch": "main" },
@@ -29,7 +39,7 @@ fn crew_daily(w: &World, name: &str, runs: u32, turns: u32) -> String {
         "utc_offset_minutes": OFFSET,
     }))
     .unwrap();
-    let crew = w.core.background_create(&body).unwrap();
+    let crew = w.core.background_create(&body).await.unwrap();
     w.core.background_set_enabled(&crew.id, true).unwrap();
     crew.id
 }
@@ -75,9 +85,12 @@ fn good() -> Script {
     })
 }
 
+/// The crew's one run, unpacked after a count of one: the read is newest first, and a test that starts a run waits
+/// on that one, so no place in the list is read.
 fn run_of(w: &World, crew: &str) -> wire::BackgroundRun {
     let page = crate::crew::Page::new(None, None).unwrap();
-    w.core.background_runs(crew, page).unwrap().runs.remove(0)
+    let runs = w.core.background_runs(crew, page).unwrap().runs;
+    one(&runs, "run of the crew").clone()
 }
 
 async fn until_run(w: &World, crew: &str, state: wire::BackgroundRunState) -> wire::BackgroundRun {
@@ -111,7 +124,7 @@ fn audits(w: &World, action: &str) -> Vec<Value> {
 #[tokio::test]
 async fn a_run_is_cancelled_at_the_daily_cap_and_shows_what_it_spent() {
     let w = world(true, outside()).await;
-    let id = crew_daily(&w, "One turn a day", 5, 1);
+    let id = crew_daily(&w, "One turn a day", 5, 1).await;
     let run = w.core.crew_background_run_now(&id, "user").await.unwrap();
 
     // The engine's one turn is counted as it happens, and the run is cancelled at the cap: stopped
@@ -134,7 +147,8 @@ async fn a_run_is_cancelled_at_the_daily_cap_and_shows_what_it_spent() {
 
     // The task stopped with it, and the ledger holds one row: this run, today, one turn of alpha.
     let tasks = w.core.store.crew_tasks_in_crew(&run.id).unwrap();
-    assert_eq!(w.task(&tasks[0].0.id).state, "stopped");
+    let (task, _) = one(&tasks, "task of the stopped run");
+    assert_eq!(w.task(&task.id).state, "stopped");
     let rows: i64 = w
         .core
         .store
@@ -146,6 +160,7 @@ async fn a_run_is_cancelled_at_the_daily_cap_and_shows_what_it_spent() {
         )
         .unwrap();
     assert_eq!(rows, 1, "the turn is on the engine's day");
+    // The audits read is oldest first, so the last spend row is the newest: the turn just counted.
     assert!(
         audits(&w, "crew.background.daily.spend")
             .last()
@@ -157,7 +172,7 @@ async fn a_run_is_cancelled_at_the_daily_cap_and_shows_what_it_spent() {
 #[tokio::test]
 async fn a_new_event_is_refused_with_the_reset_time_and_never_queued() {
     let w = world(true, outside()).await;
-    let id = crew_daily(&w, "Spent", 5, 1);
+    let id = crew_daily(&w, "Spent", 5, 1).await;
     w.core.crew_background_run_now(&id, "user").await.unwrap();
     until_run(&w, &id, wire::BackgroundRunState::Stopped).await;
 
@@ -192,14 +207,12 @@ async fn a_new_event_is_refused_with_the_reset_time_and_never_queued() {
 
     // The audit row reads the same and names the engine.
     let refused = audits(&w, "crew.background.daily.refused");
-    assert_eq!(refused.len(), 1, "{refused:?}");
+    let refused = one(&refused, "refused event's audit row");
     assert!(
-        refused[0]["reason"]
+        refused["reason"]
             .as_str()
             .is_some_and(|reason| reason == "daily budget spent: alpha")
-            && refused[0]["resets_at"]
-                .as_str()
-                .is_some_and(|at| at == reset),
+            && refused["resets_at"].as_str().is_some_and(|at| at == reset),
         "{refused:?}"
     );
 
@@ -220,7 +233,7 @@ async fn a_new_event_is_refused_with_the_reset_time_and_never_queued() {
 #[tokio::test]
 async fn an_engine_out_of_daily_runs_is_refused_even_with_turns_left() {
     let w = world(true, good()).await;
-    let id = crew_daily(&w, "One run a day", 1, 100);
+    let id = crew_daily(&w, "One run a day", 1, 100).await;
     w.core.crew_background_run_now(&id, "user").await.unwrap();
     until_run(&w, &id, wire::BackgroundRunState::NeedsReview).await;
 
@@ -258,7 +271,7 @@ async fn a_crew_from_before_the_daily_budget_has_none() {
 #[tokio::test]
 async fn a_turn_that_reaches_the_cap_but_passes_ends_the_run_needs_review() {
     let w = world(true, good()).await;
-    let id = crew_daily(&w, "Pass at the cap", 5, 1);
+    let id = crew_daily(&w, "Pass at the cap", 5, 1).await;
     let run = w.core.crew_background_run_now(&id, "user").await.unwrap();
 
     // The engine's only turn is its last allowed one for the day, and it passes: the run ends
@@ -268,7 +281,8 @@ async fn a_turn_that_reaches_the_cap_but_passes_ends_the_run_needs_review() {
     assert_eq!(done.stop_reason, None, "{done:?}");
     assert!(done.review_waiting);
     let tasks = w.core.store.crew_tasks_in_crew(&run.id).unwrap();
-    assert_eq!(w.task(&tasks[0].0.id).state, "passed");
+    let (task, _) = one(&tasks, "task of the passed run");
+    assert_eq!(w.task(&task.id).state, "passed");
 
     // The next event is the one the daily budget refuses.
     let error = w
@@ -285,7 +299,7 @@ async fn a_turn_that_reaches_the_cap_but_passes_ends_the_run_needs_review() {
 #[tokio::test]
 async fn the_daily_budget_is_set_at_creation_only() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
-    let refused = |daily: Value, offset: Value| {
+    let refused = async |daily: Value, offset: Value| {
         let body: wire::BackgroundCrewCreate = serde_json::from_value(json!({
             "project_id": project(&w), "name": "Crew", "template": "fix_failing_ci",
             "trigger": { "kind": "ci_failure" },
@@ -294,16 +308,16 @@ async fn the_daily_budget_is_set_at_creation_only() {
         }))
         .unwrap();
         matches!(
-            w.core.background_create(&body).unwrap_err(),
+            w.core.background_create(&body).await.unwrap_err(),
             CoreError::Invalid(_)
         )
     };
-    assert!(refused(json!({ "runs": 0, "turns": 1 }), json!(0)));
-    assert!(refused(json!({ "runs": 1001, "turns": 1 }), json!(0)));
-    assert!(refused(json!({ "runs": 1, "turns": 0 }), json!(0)));
-    assert!(refused(json!({ "runs": 1, "turns": 10_001 }), json!(0)));
-    assert!(refused(json!({ "runs": 1, "turns": 1 }), json!(841)));
-    assert!(refused(json!({ "runs": 1, "turns": 1 }), json!(-841)));
+    assert!(refused(json!({ "runs": 0, "turns": 1 }), json!(0)).await);
+    assert!(refused(json!({ "runs": 1001, "turns": 1 }), json!(0)).await);
+    assert!(refused(json!({ "runs": 1, "turns": 0 }), json!(0)).await);
+    assert!(refused(json!({ "runs": 1, "turns": 10_001 }), json!(0)).await);
+    assert!(refused(json!({ "runs": 1, "turns": 1 }), json!(841)).await);
+    assert!(refused(json!({ "runs": 1, "turns": 1 }), json!(-841)).await);
     // The bounds themselves are accepted, and the crew answers with its daily budget.
     let edge: wire::BackgroundCrewCreate = serde_json::from_value(json!({
         "project_id": project(&w), "name": "Edge", "template": "fix_failing_ci",
@@ -312,7 +326,7 @@ async fn the_daily_budget_is_set_at_creation_only() {
         "daily": { "runs": 1000, "turns": 10_000 }, "utc_offset_minutes": -840,
     }))
     .unwrap();
-    let crew = w.core.background_create(&edge).unwrap();
+    let crew = w.core.background_create(&edge).await.unwrap();
     assert_eq!(
         crew.daily,
         wire::BackgroundDailyBudget {
@@ -321,21 +335,28 @@ async fn the_daily_budget_is_set_at_creation_only() {
         }
     );
     // The wire refuses what the core would have to: a missing or foreign daily field.
-    for bad in [
-        json!({ "project_id": project(&w), "name": "No daily", "template": "fix_failing_ci",
-                "trigger": { "kind": "ci_failure" }, "budget": { "turns": 5, "minutes": 5 } }),
-        json!({ "project_id": project(&w), "name": "Tokens", "template": "fix_failing_ci",
-                "trigger": { "kind": "ci_failure" }, "budget": { "turns": 5, "minutes": 5 },
-                "daily": { "runs": 1, "turns": 1, "tokens": 9 }, "utc_offset_minutes": 0 }),
+    for (bad, why) in [
+        (
+            json!({ "project_id": project(&w), "name": "No daily", "template": "fix_failing_ci",
+                    "trigger": { "kind": "ci_failure" }, "budget": { "turns": 5, "minutes": 5 } }),
+            "missing field `daily`",
+        ),
+        (
+            json!({ "project_id": project(&w), "name": "Tokens", "template": "fix_failing_ci",
+                    "trigger": { "kind": "ci_failure" }, "budget": { "turns": 5, "minutes": 5 },
+                    "daily": { "runs": 1, "turns": 1, "tokens": 9 }, "utc_offset_minutes": 0 }),
+            "unknown field `tokens`",
+        ),
     ] {
-        assert!(serde_json::from_value::<wire::BackgroundCrewCreate>(bad).is_err());
+        let error = serde_json::from_value::<wire::BackgroundCrewCreate>(bad).unwrap_err();
+        assert!(error.to_string().contains(why), "{error}");
     }
 }
 
 #[tokio::test]
 async fn a_daily_budget_that_cannot_be_read_refuses_the_start_instead_of_allowing_it() {
     let w = world(true, good()).await;
-    let id = crew_daily(&w, "Unreadable", 5, 100);
+    let id = crew_daily(&w, "Unreadable", 5, 100).await;
     w.core
         .store
         .reader()
@@ -360,7 +381,7 @@ async fn a_daily_budget_that_cannot_be_read_refuses_the_start_instead_of_allowin
 #[tokio::test]
 async fn a_turn_that_cannot_be_counted_stops_the_run_instead_of_letting_it_go_on() {
     let w = world(true, outside()).await;
-    let id = crew_daily(&w, "Uncountable", 5, 100);
+    let id = crew_daily(&w, "Uncountable", 5, 100).await;
     // The write that counts a daily turn fails (it is audited in the same transaction), as under a brief database lock.
     w.core
         .store
@@ -386,16 +407,11 @@ async fn a_turn_that_cannot_be_counted_stops_the_run_instead_of_letting_it_go_on
 #[tokio::test]
 async fn a_late_turn_that_cannot_be_counted_leaves_the_ended_run_and_its_task_alone() {
     let w = world(true, good()).await;
-    let id = crew_daily(&w, "Late and uncountable", 5, 100);
+    let id = crew_daily(&w, "Late and uncountable", 5, 100).await;
     let run = w.core.crew_background_run_now(&id, "user").await.unwrap();
     until_run(&w, &id, wire::BackgroundRunState::NeedsReview).await;
-    let task = w
-        .core
-        .store
-        .crew_tasks_in_crew(&run.id)
-        .unwrap()
-        .remove(0)
-        .0;
+    let tasks = w.core.store.crew_tasks_in_crew(&run.id).unwrap();
+    let (task, _) = one(&tasks, "task of the ended run");
     let worker = w
         .core
         .store
@@ -415,7 +431,7 @@ async fn a_late_turn_that_cannot_be_counted_leaves_the_ended_run_and_its_task_al
         )
         .unwrap();
     // The count fails, but the run is over: best effort, nothing stops and nothing changes.
-    assert!(w.core.crew_background_turn_ended(&task, &worker).is_ok());
+    assert!(w.core.crew_background_turn_ended(task, &worker).is_ok());
     assert_eq!(
         (w.task(&task.id).state, results(&w), run_of(&w, &id)),
         before
@@ -425,16 +441,11 @@ async fn a_late_turn_that_cannot_be_counted_leaves_the_ended_run_and_its_task_al
 #[tokio::test]
 async fn a_turn_that_ends_after_its_run_still_counts_for_the_engines_day() {
     let w = world(true, good()).await;
-    let id = crew_daily(&w, "Late turn", 5, 100);
+    let id = crew_daily(&w, "Late turn", 5, 100).await;
     let run = w.core.crew_background_run_now(&id, "user").await.unwrap();
     let done = until_run(&w, &id, wire::BackgroundRunState::NeedsReview).await;
-    let task = w
-        .core
-        .store
-        .crew_tasks_in_crew(&run.id)
-        .unwrap()
-        .remove(0)
-        .0;
+    let tasks = w.core.store.crew_tasks_in_crew(&run.id).unwrap();
+    let (task, _) = one(&tasks, "task of the run");
     let worker = w
         .core
         .store
@@ -455,7 +466,7 @@ async fn a_turn_that_ends_after_its_run_still_counts_for_the_engines_day() {
             .unwrap()
     };
     let counted = day_turns(&w);
-    w.core.crew_background_turn_ended(&task, &worker).unwrap();
+    w.core.crew_background_turn_ended(task, &worker).unwrap();
     // The run is over, so its own total stays; the engine's day still grows by the turn.
     assert_eq!(day_turns(&w), counted + 1);
     assert_eq!(run_of(&w, &id).turns_spent, done.turns_spent);

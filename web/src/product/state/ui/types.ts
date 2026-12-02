@@ -7,23 +7,31 @@ export type ThemeChoice = "system" | "light" | "dark";
 export type ToastKind = "needs" | "done" | "failed" | "copied";
 /** A button on a toast, such as View. Using it closes the toast. */
 export interface ToastAction { label: string; run(): void }
+/** A toast that is still working shows a spinner and has no timer; the caller dismisses it. */
+export interface ToastOptions { busy?: boolean; /** How long it stays, for a message with more to read. */ durationMs?: number }
+
+/** A Snap Shot shortcut chord (docs/snapshots.md): one key with at least one modifier. `mod` is Cmd on macOS, Ctrl on Windows. */
+export interface SnapShotShortcutPref { kind: "chord"; key: string; mod: boolean; shift: boolean; alt: boolean; ctrl: boolean }
+
+export type SnapShotSound = "soft-pop" | "camera-shutter";
 
 export type LayoutChoice = "console" | "ledger" | "reading";
 export const LAYOUT_CHOICES: readonly LayoutChoice[] = ["console", "ledger", "reading"];
 /** The panel's own surfaces. A file opened from the left bar is a tab too (`FileTabId`). */
-export type BuiltinTab = "diff" | "activity" | "browser" | "side" | "linked" | "tools" | "review" | "devices";
+export type BuiltinTab = "diff" | "activity" | "browser" | "side" | "crew" | "linked" | "tools" | "review" | "devices" | "library";
 /** A file tab's id: `file:` and an encoded target (see `features/panels/files/fileTab.ts`). */
 export type FileTabId = `file:${string}`;
 export type RightTab = BuiltinTab | FileTabId;
 /** The panel's surfaces in their default order, the launcher's order. Terminal is the header button and the drawer, never a tab. */
-export const RIGHT_TAB_IDS: readonly BuiltinTab[] = ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices"];
+export const RIGHT_TAB_IDS: readonly BuiltinTab[] = ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library"];
 
 export const isFileTab = (id: unknown): id is FileTabId => typeof id === "string" && id.length > 5 && id.startsWith("file:");
 export const isPanelTab = (id: unknown): id is RightTab => isFileTab(id) || RIGHT_TAB_IDS.includes(id as BuiltinTab);
 
 /**
  * A saved order or closed set may be stale: unknown and repeated ids go (a Files tab saved before the left-bar
- * explorer goes with them), and missing surfaces return at the end, closed. A file tab in the order is open:
+ * explorer goes with them), and missing surfaces return at the end, closed, except Crew, which a row saved before
+ * it existed gets after Side chat where the designs put it. A file tab in the order is open:
  * only a surface of the panel's own is ever "closed", a closed file tab is simply gone.
  */
 export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[]; closed: BuiltinTab[] } {
@@ -33,7 +41,11 @@ export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[];
   const shut = valid(closed).filter((id): id is BuiltinTab => !isFileTab(id));
   // Every tab starts closed, so a thread's side panel starts with none; a saved row from before a tab existed has not seen it, so it starts closed too.
   for (const id of RIGHT_TAB_IDS) if (!saved.includes(id) && !shut.includes(id)) shut.push(id);
-  return { order: [...saved, ...RIGHT_TAB_IDS.filter((id) => !saved.includes(id))], closed: shut };
+  // A saved row from before Crew existed keeps it after Side chat, where the designs put it; the rest join at the end.
+  const merged = [...saved];
+  if (!merged.includes("crew") && merged.includes("side")) merged.splice(merged.indexOf("side") + 1, 0, "crew");
+  for (const id of RIGHT_TAB_IDS) if (!merged.includes(id)) merged.push(id);
+  return { order: merged, closed: shut };
 }
 export type LeftBarView = "threads" | "files";
 /** The order with `tab` in it: a file tab not yet open joins the end. */
@@ -41,6 +53,18 @@ export const withTab = (order: readonly RightTab[], tab: RightTab): RightTab[] =
 
 /** The default order: the panel's own surfaces as listed, then the open files as they were. */
 export const defaultOrder = (order: readonly RightTab[]): RightTab[] => [...RIGHT_TAB_IDS, ...order.filter(isFileTab)];
+
+/** Per-person Devices state: the open per-device tabs, the last device, the person's labels and one floating window. */
+export interface DevicesPrefs {
+  /** Device ids the person opened, in tab order. Ids come only from the service list. */
+  open: string[];
+  /** The last device shown; the launcher opens it again. */
+  active: string | null;
+  /** The person's own tab label, by device id. An empty map means every tab keeps the device name. */
+  names: Record<string, string>;
+  /** The one device floating over the chat, with its last place and width. */
+  float: { id: string; x: number; y: number; width: number } | null;
+}
 
 export type ContextTab = RightTab | "terminal";
 export interface ThreadNavigationOrigin { threadId: string; cwd: string }
@@ -65,6 +89,8 @@ export interface Prefs {
   panelWidth: number | null;
   /** The side chat the panel shows. */
   sideChat: string | null;
+  /** Devices tabs, labels, last device and float (per-person UI state, never a service route). */
+  devices: DevicesPrefs;
   /** The current thread's layout is the fields above; others wait here. */
   layouts: Record<string, ThreadLayout>;
   layoutKey: string;
@@ -142,6 +168,8 @@ export interface Prefs {
   inAppNotifications: boolean;
   /** Tells you when a scheduled task's run finishes or fails. The service keeps no such setting, so it lives here. */
   taskRunNotifications: boolean;
+  /** Tells you when a Crew item first needs you, once per wait (KC10). Client-only, like the row above. */
+  crewNotifications: boolean;
   confirmUnpin: boolean;
   confirmArchive: boolean;
   confirmDelete: boolean;
@@ -162,6 +190,15 @@ export interface Prefs {
   environmentIdentification: EnvironmentIdentification;
   /** The welcome steps were finished or skipped on this device. */
   welcomeDone: boolean;
+  /** Snap Shot (K49, docs/snapshots.md), with the rest of the client settings. */
+  snapshotEnabled: boolean;
+  snapshotShortcut: SnapShotShortcutPref;
+  snapshotIncludeAccessibility: boolean;
+  snapshotPlaySound: boolean;
+  snapshotSound: SnapShotSound;
+  snapshotFlash: boolean;
+  snapshotAnimations: boolean;
+  snapshotExcludedApps: string[];
 }
 
 export type EnvironmentIdentification = "artwork" | "pill" | "none";

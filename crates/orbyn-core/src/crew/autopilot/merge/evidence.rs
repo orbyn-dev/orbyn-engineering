@@ -57,6 +57,7 @@ impl Core {
                 "Coverage, future branch state, or checks that were not observed.",
             )
             .map_err(invalid)?,
+            page: ran.page.clone().map(crate::crew::page_detail::capped),
         };
         evidence.id = CrewObject::Evidence(evidence.clone())
             .computed_id()

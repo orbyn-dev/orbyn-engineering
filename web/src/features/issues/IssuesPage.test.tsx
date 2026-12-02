@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createIssuesMock, trackerFixtures } from "../../../mock/issues";
+import { ApiFailure } from "../../api/client";
 import { useUi } from "../../product/state/ui";
 import { MOTION } from "../../lib/motion";
 import { setViewportWidth } from "../../test-support";
@@ -127,6 +128,17 @@ it("says which tracker is empty and where to make an issue, with no create butto
   expect(screen.queryByRole("button", { name: /new issue|create/i })).toBeNull();
 });
 
+it("draws the New issue control with a list and not in the no-issues block, which no frame draws it for", async () => {
+  setIssuesApi(createIssuesMock());
+  const listed = render(<IssuesPage />);
+  expect(await screen.findByRole("button", { name: "New issue" })).toBeVisible();
+  listed.unmount();
+  setIssuesApi(createIssuesMock({ issues: [] }));
+  render(<IssuesPage />);
+  expect(await screen.findByText("No open issues")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
+});
+
 it("says what failed, that nothing changed, and retries and copies the details", async () => {
   const mock = createIssuesMock();
   mock.failNext("list");
@@ -211,13 +223,28 @@ it("has no Load more row when the answer has no next_cursors", async () => {
 });
 
 it("one click is one request while a page is loading, and the row says it is busy", async () => {
-  const mock = createIssuesMock({ pageSize: 4, delayMs: 30 });
+  const mock = createIssuesMock({ pageSize: 4 });
   setIssuesApi(mock);
+  // The test holds the page's answer open, so the row stays busy for as long as the two clicks take however slow the
+  // runner is. A real 30 ms delay made "still loading" a race the runner's own speed decided.
+  const answer = mock.list;
+  let release!: () => void;
+  const settled = new Promise<void>((resolve) => { release = resolve; });
+  let reads = 0;
+  mock.list = async (...args: Parameters<typeof answer>) => {
+    reads += 1;
+    const page = await answer(...args);
+    if (reads === 2) await settled;
+    return page;
+  };
   const user = userEvent.setup();
   render(<IssuesPage />);
   await screen.findByRole("button", { name: "Login sends people back to /home" });
   await user.dblClick(loadMore()!);
   expect(screen.getByRole("button", { name: "Load more" })).toHaveAttribute("aria-busy", "true");
+  // Two clicks, one request: the second click is on the same busy row and asks for nothing.
+  expect(mock.listed).toHaveLength(2);
+  release();
   await waitFor(() => expect(rows()).toHaveLength(6));
   expect(mock.listed).toHaveLength(2);
 });
@@ -231,6 +258,7 @@ it("drops a page that lands after the filter changed: the latest request wins", 
   await user.click(loadMore()!);
   await user.click(screen.getByRole("button", { name: /^Closed/ }));
   await waitFor(() => expect(screen.getByText("Closed as not planned")).toBeVisible());
+  // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
   await new Promise((resolve) => setTimeout(resolve, 120));
   expect(rows()).toHaveLength(2);
   expect(loadMore()).toBeNull();
@@ -249,11 +277,10 @@ it("says so when a page cannot be loaded, keeps what is shown and keeps the row"
   expect(loadMore()).toBeEnabled();
 });
 
-// ---- state change is Planned ----
+// ---- state change: offered by `states`, Planned without it ----
 
-it("in a production build the State control is Planned text, and no choice is offered or sent even when the answer carries transitions", async () => {
-  vi.stubGlobal("__ORBYN_PREVIEWS__", false);
-  const mock = createIssuesMock();
+it("the State control is Planned text when the answer carries no states, and nothing is offered or sent", async () => {
+  const mock = createIssuesMock({ noStates: true });
   setIssuesApi(mock);
   window.location.hash = "#/issues/github/orbyn-dev%2Forbyn-engineering/412";
   render(<IssuesPage />);
@@ -262,6 +289,14 @@ it("in a production build the State control is Planned text, and no choice is of
   expect(within(facts).getByText("Open")).toBeVisible();
   expect(screen.queryByRole("button", { name: /^State:/ })).toBeNull();
   expect(mock.writes).toEqual([]);
+});
+
+it("a production build offers the State menu all the same when the answer carries states", async () => {
+  vi.stubGlobal("__ORBYN_PREVIEWS__", false);
+  setIssuesApi(createIssuesMock());
+  window.location.hash = "#/issues/github/orbyn-dev%2Forbyn-engineering/412";
+  render(<IssuesPage />);
+  expect(await screen.findByRole("button", { name: "State: Open" })).toBeEnabled();
 });
 
 // ---- paging: the failure line, the retry and the closed date ----
@@ -333,8 +368,8 @@ it("never says an open issue was closed, even when a tracker sends a closed_at f
   expect(document.querySelector(".iss-sub")!.textContent).not.toMatch(/closed/);
 });
 
-it("shows Sort: Updated as a Planned control that opens nothing", async () => {
-  setIssuesApi(createIssuesMock());
+it("shows Sort: Updated as a Planned control that opens nothing while the service does not offer it", async () => {
+  setIssuesApi(createIssuesMock({ edits: false }));
   const user = userEvent.setup();
   render(<IssuesPage />);
   await screen.findByRole("button", { name: "Login sends people back to /home" });
@@ -344,4 +379,71 @@ it("shows Sort: Updated as a Planned control that opens nothing", async () => {
   await user.click(sort);
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("sorts by created date when the service offers it: the query carries `sort`, newest first, and the order changes", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Login sends people back to /home" });
+  const sort = await screen.findByRole("button", { name: "Sort: Updated" });
+  await waitFor(() => expect(sort).toBeEnabled());
+  expect(sort.parentElement).not.toHaveTextContent("Planned");
+  await user.click(sort);
+  const menu = await screen.findByRole("menu", { name: "Sort issues" });
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Updated", "Created"]);
+  await user.click(within(menu).getByRole("menuitem", { name: "Created" }));
+  expect(await screen.findByRole("button", { name: "Sort: Created" })).toBeVisible();
+  await waitFor(() => expect(mock.listed.at(-1)!.query.sort).toBe("created"));
+  // Sort is not a filter: no chip, and Clear filters keeps it.
+  expect(document.querySelector(".iss-chips")).toBeNull();
+});
+
+
+it("a sorted list that the service turns down puts Sort back to Planned and asks again in the service's own order", async () => {
+  const mock = createIssuesMock();
+  const real = mock.list;
+  mock.list = async (query, ...rest) => {
+    if (query.sort !== undefined) throw new ApiFailure("invalid", "Unknown query parameter sort.", 400);
+    return real(query, ...rest);
+  };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Login sends people back to /home" });
+  const sort = await screen.findByRole("button", { name: "Sort: Updated" });
+  await waitFor(() => expect(sort).toBeEnabled());
+  await user.click(sort);
+  await user.click(within(await screen.findByRole("menu", { name: "Sort issues" })).getByRole("menuitem", { name: "Created" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sort: Updated" }).parentElement).toHaveTextContent("Planned"));
+  expect(await screen.findByRole("button", { name: "Login sends people back to /home" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("a page the service answers with the tracker in failed keeps the rows, says why, and Load more is the retry with the same cursor", async () => {
+  const mock = createIssuesMock({ pageSize: 4 });
+  const read = mock.list;
+  let broken = true;
+  const sent: Array<Record<string, string> | undefined> = [];
+  mock.list = async (query, signal, cursors) => {
+    const answer = await read(query, signal, cursors);
+    if (!cursors) return answer;
+    sent.push(cursors);
+    return broken ? { ...answer, issues: [], next_cursors: {}, failed: [{ tracker: "github", message: "GitHub did not answer." }] } : answer;
+  };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Login sends people back to /home" });
+  await user.click(loadMore()!);
+  expect(await screen.findByRole("alert")).toHaveTextContent("GitHub can’t be reached: GitHub did not answer.");
+  expect(rows()).toHaveLength(4);
+  expect(loadMore()).not.toBeNull();
+  broken = false;
+  await user.click(loadMore()!);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  expect(screen.queryByText(/can’t be reached/)).toBeNull();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
 });

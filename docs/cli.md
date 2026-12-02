@@ -45,7 +45,7 @@ becomes 1; Unix process status exposes its usual low eight exit bits.
 | --- | --- |
 | `orbyn [FOLDER]` | Start or reuse a responding service and open its browser UI; register the folder if needed. |
 | `orbyn start [FOLDER] [--no-open]` | Same start behavior; optionally leave the browser alone. |
-| `orbyn app [FOLDER]` | Open the desktop app through `orbyn://`; a folder uses its project route and requires service discovery. |
+| `orbyn app [FOLDER]` | Open the desktop app through `orbyn://`; with no folder it uses the current folder only when it is inside a Git repository and a service is running, otherwise the bare link, while a folder uses its project route and requires service discovery. |
 | `orbyn serve [OPTIONS...]` | Run sibling `orbynd serve` in this terminal, forwarding its options. |
 | `orbyn status` | Report service URL/version, active runs, terminals and workspace configuration. |
 
@@ -53,6 +53,8 @@ New folder registrations start untrusted. Opening one does not authorize a run.
 `ORBYN_OPENER=-` prints the target that would open; another value names the opener
 program. Printed opener targets can contain the local session token: keep them
 private. A detached service writes `service.log` in its data folder.
+`orbyn app` reports whether the desktop app took the link, waiting up to 5 s by
+default (`ORBYN_APP_ACK_WAIT_MS`, in milliseconds; `0` skips the wait and the report).
 
 `orbynd serve --help` is the service-options reference. Common options include
 `--port`, `--data-dir`, `--ui-dir`, `--library-bundle`, `--update-manifest` and
@@ -94,7 +96,17 @@ These commands use the same service APIs and rules as the UI.
 | `orbyn project add PATH` | Register an existing folder, initially untrusted. |
 | `orbyn project remove PROJECT` | Unregister and archive its threads; keep the folder and the threads. |
 | `orbyn project rename PROJECT NAME` | Change the displayed name; keep the folder. |
-| `orbyn theme show`, `set NAME`, `clear` | Read/change/reset the stored `default_theme` preference. Each viewer applies a newly set theme once, at start or when its window takes focus. |
+| `orbyn theme show` | Read the stored `default_theme` preference; works against any running service. Each viewer applies a newly set theme once, at start or when its window takes focus. |
+| `orbyn theme set NAME`, `orbyn theme clear` | Refused with exit 1: the write is a `Person` route and this command holds only the service token. Set or clear the theme in the desktop app, which can write it only when it runs the service itself; for a service started by `orbyn start` the write is refused there too. |
+
+`orbyn theme set` and `orbyn theme clear` write `PUT /api/preferences`, an enforced
+`Person` route. Against a service that `orbyn start` started, the service answers
+`403 desktop_required`, `This action is only available in the desktop app.`; against
+a desktop-owned service it answers `403 person_required`, `This action needs the
+person at the desktop app.` A debug build of the service with
+`ORBYN_DEV_DISABLE_PERSON_KEY=1` opens `Person` routes without the key, as in the CLI
+test's service; a release build has no override. See
+[#984](https://github.com/orbyn-dev/orbyn-engineering/issues/984).
 
 ## Local maintenance
 

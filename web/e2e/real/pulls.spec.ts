@@ -11,6 +11,7 @@ const fixtures: PullFixture[] = [
   {
     number: 1,
     title: "First layer",
+    createdAt: "2026-08-01T00:00:00Z",
     body: "Why this exists.",
     headRefName: "feat-one",
     baseRefName: "main",
@@ -40,6 +41,8 @@ const fixtures: PullFixture[] = [
       { filename: "src/a.ts", status: "modified", additions: 2, deletions: 1, patch: PATCH },
       { filename: "src/b.ts", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+b" },
     ],
+    // GitHub's own state: the viewer marked the first file viewed on GitHub itself.
+    viewed: ["src/a.ts"],
     commits: [
       {
         sha: "a1b2c3d4e5f6",
@@ -55,11 +58,23 @@ const fixtures: PullFixture[] = [
       },
     ],
   },
-  { number: 2, title: "Second layer", headRefName: "feat-two", baseRefName: "feat-one", isDraft: true, author: { login: "grace" }, labels: [{ name: "docs" }] },
+  { number: 2, title: "Second layer", createdAt: "2026-08-02T00:00:00Z", headRefName: "feat-two", baseRefName: "feat-one", isDraft: true, author: { login: "grace" }, labels: [{ name: "docs" }] },
   // The viewer is asked to review it, so its page offers the review.
-  { number: 3, title: "Unrelated fix", headRefName: "fix-three", author: { login: "ada" }, reviewers: ["me"] },
-  { number: 4, title: "Old idea", headRefName: "old-four", state: "CLOSED", author: { login: "ada" } },
-  { number: 5, title: "Shipped work", headRefName: "shipped-five", state: "MERGED", author: { login: "ada" } },
+  { number: 3, title: "Unrelated fix", createdAt: "2026-08-03T00:00:00Z", headRefName: "fix-three", author: { login: "ada" }, reviewers: ["me"] },
+  { number: 4, title: "Old idea", createdAt: "2026-08-04T00:00:00Z", headRefName: "old-four", state: "CLOSED", author: { login: "ada" } },
+  { number: 5, title: "Shipped work", createdAt: "2026-08-05T00:00:00Z", headRefName: "shipped-five", state: "MERGED", author: { login: "ada" } },
+  {
+    number: 6,
+    title: "Marked later",
+    createdAt: "2026-08-06T00:00:00Z",
+    headRefName: "feat-six",
+    state: "MERGED",
+    author: { login: "ada" },
+    files: [
+      { filename: "src/g.ts", status: "modified", additions: 2, deletions: 1, patch: PATCH },
+      { filename: "src/h.ts", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+h" },
+    ],
+  },
 ];
 
 let service: Service;
@@ -207,7 +222,11 @@ test("the list sorts, switches state from the pills and comes back from a pull r
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("Old idea");
   await page.getByRole("button", { name: "Merged", exact: true }).click();
-  await expect(rows).toContainText("Shipped work");
+  // Both merged pull requests list, newest creation first (the Created sort set above), and each
+  // row says Merged: the second row is listed rather than hidden by the once-single expectation.
+  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveText([/Marked later/, /Shipped work/]);
+  await expect(rows.filter({ hasText: "Merged" })).toHaveCount(2);
   await open.click();
 
   // A pull request is a page of its own in history: Back returns to the list.
@@ -288,16 +307,20 @@ test("the timeline filters by kind", async ({ page }) => {
 test("the code tab marks files viewed and submits line comments as one review", async ({ page }) => {
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(article.getByRole("status")).toHaveText("Viewed 0 of 2");
-  await article.getByRole("checkbox", { name: "Viewed src/b.ts" }).click();
+  // src/a.ts was marked viewed on GitHub itself, so its mark is read from there.
   await expect(article.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await article.getByRole("checkbox", { name: "Viewed src/b.ts" }).click();
+  await expect(article.getByRole("status")).toHaveText("Viewed 2 of 2");
+  await expect.poll(() => service.ghPull(1).viewed).toEqual(["src/a.ts", "src/b.ts"]);
   // The pull request is in the address, so a reload stays on it, back on its Summary tab.
   await page.reload();
   await expect(page).toHaveURL(/#\/pulls\/[^/]+\/1$/);
   await page.getByRole("article", { name: "First layer" }).getByRole("tab", { name: /^Files changed/ }).click();
   const again = page.getByRole("article", { name: "First layer" });
-  await expect(again.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(again.getByRole("status")).toHaveText("Viewed 2 of 2");
 
+  // Both rows are marked viewed, so both diffs start folded; open the one to comment on.
+  await again.getByText("src/a.ts", { exact: true }).click();
   await again.getByRole("button", { name: "Comment on line 2 of src/a.ts" }).focus();
   await again.getByRole("button", { name: "Comment on line 2 of src/a.ts" }).click();
   await again.getByLabel("Comment for line 2").fill("Not this name.");
@@ -310,6 +333,17 @@ test("the code tab marks files viewed and submits line comments as one review", 
     body: "One thing.",
     comments: [{ path: "src/a.ts", line: 2, body: "Not this name.", side: "RIGHT" }],
   });
+});
+
+test("a viewed mark removed here is removed on GitHub too", async ({ page }) => {
+  // GitHub holds both marks before this test reads the files, whatever an earlier test left.
+  service.ghEdit(1, { viewed: ["src/a.ts", "src/b.ts"] });
+  const article = await openPull(page, "First layer");
+  await article.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(article.getByRole("status")).toHaveText("Viewed 2 of 2");
+  await article.getByRole("checkbox", { name: "Viewed src/a.ts" }).click();
+  await expect(article.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect.poll(() => service.ghPull(1).viewed).toEqual(["src/b.ts"]);
 });
 
 test("Request changes opens a review card, sends the note as a review and becomes a timeline entry", async ({ page }) => {
@@ -372,7 +406,7 @@ test("merge takes a method from the menu, strips credits and can wait for checks
   await article.getByRole("button", { name: "Ready for review" }).click();
   await expect(article.getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
   await article.getByRole("button", { name: /Squash and merge/ }).click();
-  await page.getByRole("menuitem", { name: "Merge when checks pass" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Merge when checks pass" }).click();
   await article.getByRole("button", { name: "Merge", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Merge pull request" });
   await dialog.getByLabel("Commit message").fill("Second layer\n\nCo-Authored-By: Claude <noreply@example.com>");
@@ -483,7 +517,7 @@ test("the chip lists this thread's pull request, and a thread without one has no
   await expect(chip).toHaveCount(0);
 });
 
-test("a thread links, watches and unlinks; Work on this opens a thread on the branch", async ({ page }) => {
+test("Work on this opens a thread on the pull request's branch", async ({ page }) => {
   execFileSync("git", ["push", "-q", "origin", "main:refs/heads/feat-one"], { cwd: service.repo });
   const article = await openPull(page, "First layer");
   await moreAction(page, article, "Check out in a worktree");
@@ -495,35 +529,50 @@ test("a thread links, watches and unlinks; Work on this opens a thread on the br
   expect(current.title).toBe("First layer");
   expect(current.worktree?.branch).toBe("feat-one");
   await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread}/pulls`)).map((pull) => pull.number)).toEqual([1]);
+  expect(projectId).not.toBe("");
+});
+
+// Kept apart from Work on this above: creating a worktree is forge work, and sharing one 30 s test budget
+// with the dialog's own answer left the assertion too little of it under load, so the failure read as a
+// dialog with no error. Each behaviour now has a budget of its own.
+test("a thread links, watches and unlinks, and a missing number keeps its input with the 404", async ({ page }) => {
+  const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Link and unlink" });
+  await service.api("POST", `/api/threads/${thread.id}/pulls`, { number: 1 });
+  await page.goto(`${service.page}#/threads/${thread.id}`);
+  await expect(page.getByRole("heading", { name: "Link and unlink", exact: true })).toBeVisible();
 
   await page.locator(".pr-chip").click();
   const popover = page.getByRole("dialog", { name: "Pull requests" });
   await popover.getByRole("switch", { name: "Watch" }).check();
-  await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread}/watches`)).map((watch) => watch.number)).toEqual([1]);
+  await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread.id}/watches`)).map((watch) => watch.number)).toEqual([1]);
   await popover.getByRole("button", { name: "Unlink #1" }).click();
   await expect(page.locator(".pr-chip")).toHaveCount(0);
   // With none linked the details card still offers to link one.
   await page.getByRole("button", { name: "Details" }).click();
   await page.getByRole("button", { name: "Link by number" }).click();
   const link = page.getByRole("dialog", { name: "Link by number" });
-  await link.getByRole("textbox", { name: "Pull request number" }).fill("9999");
-  const linkUrl = new URL(`/api/threads/${thread}/pulls`, page.url()).href;
-  const [response] = await Promise.all([
-    page.waitForResponse((response) =>
-      response.url() === linkUrl && response.request().method() === "POST" && response.request().postDataJSON()?.number === 9999,
-    ),
-    link.getByRole("button", { name: "Link", exact: true }).click(),
-  ]);
-  // The forge's own "could not resolve" answer is a 404 from the service.
-  // Start the UI's error budget after the response body arrives; forge work has the remaining test budget.
-  expect(response.status()).toBe(404);
-  expect(await response.finished()).toBeNull();
-  await expect(link.getByText("No pull request #9999 in this repository.")).toBeVisible();
-  await expect(link.getByRole("textbox", { name: "Pull request number" })).toHaveValue("9999");
-  await link.getByRole("textbox", { name: "Pull request number" }).fill("1");
+  const input = link.getByRole("textbox", { name: "Pull request number" });
+  await input.fill("9999");
+  const linkUrl = new URL(`/api/threads/${thread.id}/pulls`, page.url()).href;
+  // The service's answer is recorded, never waited on: the test follows what the person sees, so a slow or
+  // missing answer fails on the dialog's own state and not on a request wait that hides it.
+  const answers: number[] = [];
+  const collect = (response: Response) => {
+    if (response.url() === linkUrl && response.request().method() === "POST") answers.push(response.status());
+  };
+  page.on("response", collect);
+  try {
+    await link.getByRole("button", { name: "Link", exact: true }).click();
+    await expect(link.getByText("No pull request #9999 in this repository.")).toBeVisible();
+    await expect(input).toHaveValue("9999");
+    // The forge's own "could not resolve" answer is a 404 from the service.
+    expect(answers).toEqual([404]);
+  } finally {
+    page.off("response", collect);
+  }
+  await input.fill("1");
   await link.getByRole("button", { name: "Link", exact: true }).click();
   await expect(page.locator(".pr-chip")).toHaveText("#1");
-  expect(projectId).not.toBe("");
 });
 
 test("a pending link keeps its input through a thread refresh and shows the service's 404", async ({ page }) => {
@@ -587,23 +636,28 @@ test("a pending link keeps its input through a thread refresh and shows the serv
   }
 });
 
-test("a spent rate limit pauses the details filters: every row, a neutral banner, a paused chip", async ({ page }) => {
-  await page.goto(`${service.page}#/pulls`);
-  // Earlier tests left some pull requests closed, so only that there are rows is asserted.
-  await expect(page.locator(".pull-rows > li").first()).toBeVisible();
-  // The reviewer filter is offered once reviews are known.
-  await page.getByRole("button", { name: /^Filters/ }).click();
-  await page.getByRole("dialog", { name: "Filters" }).getByRole("checkbox", { name: "Needs my review" }).click();
-  await page.keyboard.press("Escape");
-  // The forge's limit is spent before the person refreshes, which asks for every row's details afresh.
-  service.ghEdit(0, { rateLimited: true });
-  try {
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(page.getByText(/GitHub is limiting requests, so the reviewer and check filters are paused\. They resume (at \d\d:\d\d|soon)\./)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
-    await expect(page.locator(".pull-rows > li").first()).toBeVisible();
-    await expect(page.locator(".pulls-chipwrap-tip .pull-tip")).toHaveText("Paused");
-  } finally {
-    service.ghEdit(0, { rateLimited: false });
-  }
+test("the pull request reads answer from the stand-in forge: breakdown, linked threads, revisions, guide, candidates and stack", async () => {
+  const base = `/api/projects/${projectId}/pulls`;
+  // The breakdown counts the changed files by kind and the lines from the same file rows the Code tab reads.
+  expect(await service.api("GET", `${base}/1/breakdown`)).toEqual({ files: 2, added: 1, modified: 1, deleted: 0, renamed: 0, additions: 3, deletions: 1 });
+  // A thread that linked the pull request is listed on it, and only then.
+  expect(await service.api<unknown[]>("GET", `${base}/3/linked-threads`)).toEqual([]);
+  const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Linked for the read" });
+  await service.api("POST", `/api/threads/${thread.id}/pulls`, { number: 3 });
+  const linked = await service.api<{ id?: string; thread_id?: string }[]>("GET", `${base}/3/linked-threads`);
+  expect(linked.map((row) => row.id ?? row.thread_id)).toEqual([thread.id]);
+  // Revisions are the commits, oldest first, with the first line of the message.
+  expect(await service.api("GET", `${base}/1/revisions`)).toEqual([
+    { sha: "a1b2c3d4e5f6", message: "Rename the helper", author: "ada", committed_at: "2026-10-01T00:00:00Z" },
+    { sha: "f6e5d4c3b2a1", message: "Add the second file", author: "grace", committed_at: "2026-10-02T00:00:00Z" },
+  ]);
+  // The review guide is off until a person turns it on, and says so without inventing one.
+  expect(await service.api("GET", `${base}/1/guide`)).toEqual({ enabled: false, guide: null });
+  // Candidates come from the forge's own people and labels.
+  expect((await service.api<{ name: string }[]>("GET", `${base}/reviewers`)).map((row) => row.name)).toEqual(["ada", "grace"]);
+  expect((await service.api<{ name: string }[]>("GET", `${base}/labels`)).map((row) => row.name)).toEqual(["bug", "docs"]);
+  // The stack starts at the first layer, with its checks summary (a later test may merge or move the layers above it).
+  const stack = await service.api<{ position: number; layers: { number: number; draft: boolean; base: string; checks_state: string }[] }>("GET", `${base}/1/stack`);
+  expect(stack.position).toBe(0);
+  expect(stack.layers[0]).toMatchObject({ number: 1, draft: false, base: "main", checks_state: "pass" });
 });

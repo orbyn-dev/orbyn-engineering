@@ -5,10 +5,35 @@ use super::harness::{Turn, report};
 use super::review_support::commit_all;
 use crate::crew::{MergeTarget, ReviewAnswer};
 use crate::source_control::forge::with_crew_fixture;
-use crate::store::ForgePhase;
+use crate::store::{AutopilotEvent, ForgePhase};
 use crate::testing::run_git;
 use serde_json::json;
 use std::sync::Arc;
+
+/// The lane row called `lane` in a review answer, found by name: the answer lists its lanes in start order, so a
+/// place in the list is not the lane the test asked for.
+fn lane_row<'a>(answer: &'a serde_json::Value, lane: &str) -> &'a serde_json::Value {
+    answer["lanes"]
+        .as_array()
+        .expect("the review answer lists its lanes")
+        .iter()
+        .find(|row| row["lane"].as_str() == Some(lane))
+        .unwrap_or_else(|| panic!("the review answer has the {lane} lane"))
+}
+
+/// The one audit event of `kind` on a task, found by the kind it names: the store records it once, so the test
+/// never reads its place in the task's list.
+fn one_event<'a>(events: &'a [AutopilotEvent], kind: &str) -> &'a AutopilotEvent {
+    let mut matching = events.iter().filter(|event| event.kind == kind);
+    let event = matching
+        .next()
+        .unwrap_or_else(|| panic!("no {kind} audit event: {events:?}"));
+    assert!(
+        matching.next().is_none(),
+        "more than one {kind} audit event: {events:?}"
+    );
+    event
+}
 
 #[tokio::test]
 async fn a_person_can_prepare_a_distinct_core_correction_without_moving_their_checkout() {
@@ -86,16 +111,8 @@ async fn a_person_can_prepare_a_distinct_core_correction_without_moving_their_ch
                 .crew_forge_correction(&s.task)
                 .unwrap()
                 .unwrap();
-        let requested: Vec<_> =
-            s.w.core
-                .store
-                .crew_autopilot_events(&s.task)
-                .unwrap()
-                .into_iter()
-                .filter(|event| event.kind == "correction_requested")
-                .collect();
-        assert_eq!(requested.len(), 1, "{requested:?}");
-        let body = &requested[0].body;
+        let events = s.w.core.store.crew_autopilot_events(&s.task).unwrap();
+        let body = &one_event(&events, "correction_requested").body;
         assert_eq!(body["actor"], "person");
         assert_eq!(body["parent"], s.task.as_str());
         assert_eq!(body["parent_commit"], original.merge_commit.as_str());
@@ -180,7 +197,7 @@ async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr
             )
             .await;
         assert!(!error, "{review}");
-        let reviewer = review["lanes"][0]["task"]
+        let reviewer = lane_row(&review, "correctness")["task"]
             .as_str()
             .expect("the normal reviewer starts");
         s.w.until_state(reviewer, "passed").await;
@@ -230,6 +247,7 @@ async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr
         );
         // The forge text is fixed by code and names the original PR; no agent text and no mention.
         let create = state.lock().unwrap().create_args.clone();
+        // A flag's value is the next argument: the pair read is the command line's own order, not a fixture's.
         let title = create
             .windows(2)
             .find(|pair| pair[0] == "--title")
@@ -567,11 +585,14 @@ async fn seed_broken_forge_merge(
             .await
             .unwrap();
     let mut intent = s.w.core.store.crew_forge_merge(&s.task).unwrap().unwrap();
-    let tree = gitq(
+    // The candidate's tree with the rules the repository holds at the merge's base: a merge keeps the repository's own
+    // checks, and a rollback to the base then touches only what the merge changed.
+    let rules = gitq(
         &s.w.repo,
-        &["rev-parse", &format!("{}^{{tree}}", entry.candidate)],
+        &["rev-parse", &format!("{}:.orbyn/crew.json", intent.base)],
     )
     .await;
+    let tree = tree_with_rules(s, &entry.candidate, &rules);
     let merge = gitq(
         &s.w.repo,
         &[
@@ -670,10 +691,77 @@ async fn broken_world() -> Setup {
     }))
     .await;
     let good = gitq(&w.repo, &["rev-parse", "HEAD"]).await;
+    // The task starts under a check it passes: a task that writes inherits the repository's checks (issue #795), so a
+    // check that rejected the regression would fail the task itself. The stricter rules arrive on the forge's branch
+    // after the task passed, as a commit on the commit the task started from, which is the base the merge is watched
+    // from. The accepted merge is the fixture of a regression the repository's check can now see.
+    let s = setup_world(r#"{"checks":[{"run":"echo repository-check"}]}"#, w).await;
     // No quote characters: the check runs under `cmd /C` on Windows, where `'` is a literal and a `"` is re-escaped.
     let rules =
         json!({"checks":[{"run":format!("git diff --exit-code {good} HEAD -- . :!.orbyn")}]});
-    setup_world(&rules.to_string(), w).await
+    let started_from = gitq(
+        s.remote.path(),
+        &["rev-parse", &format!("refs/heads/{}", s.target.branch)],
+    )
+    .await;
+    let file = s.remote.path().join("strict.json");
+    std::fs::write(&file, rules.to_string()).unwrap();
+    let blob = git_plumbing(&s, &["hash-object", "-w", &file.to_string_lossy()], None);
+    let tree = tree_with_rules(&s, &started_from, &blob);
+    let strict = git_plumbing(
+        &s,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            &started_from,
+            "-m",
+            "stricter repository checks",
+        ],
+        None,
+    );
+    run_git(
+        &s.w.repo,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{strict}:refs/heads/{}", s.target.branch),
+        ],
+    );
+    s
+}
+
+/// Runs plumbing in the repository, on a throwaway index when one is given so the checkout's own index is untouched.
+fn git_plumbing(s: &Setup, args: &[&str], index: Option<&std::path::Path>) -> String {
+    let mut command = std::process::Command::new("git");
+    command.args(args).current_dir(&s.w.repo);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// The tree of `from` with `.orbyn/crew.json` replaced by `blob`.
+fn tree_with_rules(s: &Setup, from: &str, blob: &str) -> String {
+    let index = s.remote.path().join("scratch.index");
+    git_plumbing(s, &["read-tree", from], Some(&index));
+    git_plumbing(
+        s,
+        &[
+            "update-index",
+            "--cacheinfo",
+            &format!("100644,{blob},.orbyn/crew.json"),
+        ],
+        Some(&index),
+    );
+    git_plumbing(s, &["write-tree"], Some(&index))
 }
 
 const READY: &str = "A verified corrective PR is ready. Choose Revert to publish it.";
@@ -745,6 +833,19 @@ async fn a_certain_forge_watch_prepares_but_only_a_persons_revert_publishes() {
                 .as_deref(),
             Some(READY)
         );
+        // The forge watch writes the same `main_broken` row the local watch does, with the run that made the
+        // cause certain, so the review read can show it on a real service.
+        let (events, total) =
+            s.w.core
+                .store
+                .crew_autopilot_events_page(Some(&s.task), &["main_broken"], 10, 0)
+                .unwrap();
+        assert_eq!(total, 1, "{events:?}");
+        assert_eq!(events[0].body["certain"], json!(true), "{events:?}");
+        assert!(
+            events[0].body["certain_run"]["run"].is_number(),
+            "{events:?}"
+        );
         let (answer, error) =
             s.w.call(
                 &s.w.lead_token,
@@ -776,11 +877,16 @@ async fn a_certain_forge_watch_prepares_but_only_a_persons_revert_publishes() {
         );
         assert_eq!(gitq(&s.w.repo, &["rev-parse", "HEAD"]).await, local);
         let events = s.w.core.store.crew_autopilot_events(&s.task).unwrap();
-        let kind =
-            |kind: &str| -> Vec<_> { events.iter().filter(|event| event.kind == kind).collect() };
-        assert_eq!(kind("correction_prepared").len(), 1, "{events:?}");
-        assert_eq!(kind("correction_prepared")[0].body["actor"], "watch");
-        assert!(kind("correction_requested").is_empty(), "{events:?}");
+        assert_eq!(
+            one_event(&events, "correction_prepared").body["actor"],
+            "watch"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| event.kind != "correction_requested"),
+            "{events:?}"
+        );
 
         // Nothing but a person's Revert can queue it: not the lead's tool, not the plain Queue route.
         let (answer, error) =
@@ -826,17 +932,10 @@ async fn a_certain_forge_watch_prepares_but_only_a_persons_revert_publishes() {
             .await
             .unwrap();
         let events = s.w.core.store.crew_autopilot_events(&s.task).unwrap();
-        let requested: Vec<_> = events
-            .iter()
-            .filter(|event| event.kind == "correction_requested")
-            .collect();
-        assert_eq!(requested.len(), 1, "{events:?}");
-        assert_eq!(requested[0].body["actor"], "person");
-        assert_eq!(
-            requested[0].body["candidate"],
-            correction.candidate.as_str()
-        );
-        assert_eq!(requested[0].body["base"], correction.base.as_str());
+        let requested = one_event(&events, "correction_requested");
+        assert_eq!(requested.body["actor"], "person");
+        assert_eq!(requested.body["candidate"], correction.candidate.as_str());
+        assert_eq!(requested.body["base"], correction.base.as_str());
         assert!(
             s.w.core
                 .store
@@ -856,8 +955,10 @@ async fn a_certain_forge_watch_prepares_but_only_a_persons_revert_publishes() {
             )
             .await;
         assert!(!error, "{review}");
-        s.w.until_state(review["lanes"][0]["task"].as_str().unwrap(), "passed")
-            .await;
+        let lane_task = lane_row(&review, "correctness")["task"]
+            .as_str()
+            .expect("the correctness lane's review task");
+        s.w.until_state(lane_task, "passed").await;
         s.w.until("a watched correction earns normal review", |w| {
             w.core
                 .review_lane_gate(&correction.task_id, "correctness", &correction.candidate)

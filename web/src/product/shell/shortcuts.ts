@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { KeybindingRule } from "../../api/types";
 import { inDesktopApp } from "../../api/shell";
+import { clientPlatform, isMacClient, isMacPlatform } from "../../lib/platform";
 import { actionIdFromCommand } from "../composer/actionCommand";
 
 /** Handlers live with what they act on, and register while mounted. */
@@ -18,6 +19,21 @@ export function runHandlers(command: string, argument?: string): boolean {
   return handled;
 }
 
+/**
+ * A command sent to a screen that is not mounted yet: a route is a lazy chunk, so `navigate()` and a timer can finish before the
+ * screen has registered its handler. Only the caller that asks for it queues (a key press on the wrong route must not run later,
+ * when some other screen opens), one slot per command, and it is dropped after `PENDING_MS` if nothing takes it.
+ */
+const PENDING_MS = 5000;
+const pending = new Map<string, { argument?: string; at: number }>();
+
+/** Runs the handlers now; when none takes it, keeps it for the next handler of that command to register. */
+export function runHandlersOrQueue(command: string, argument?: string): boolean {
+  if (runHandlers(command, argument)) return true;
+  pending.set(command, { argument, at: Date.now() });
+  return false;
+}
+
 export function useCommand(command: string, handler: (argument?: string) => boolean | void, available: (argument?: string) => boolean = () => true) {
   const latest = useRef({ handler, available });
   useEffect(() => {
@@ -28,13 +44,18 @@ export function useCommand(command: string, handler: (argument?: string) => bool
     const set = handlers.get(command) ?? new Set();
     handlers.set(command, set);
     set.add(call);
+    const waiting = pending.get(command);
+    if (waiting) {
+      pending.delete(command);
+      if (Date.now() - waiting.at <= PENDING_MS && call.available(waiting.argument)) call.run(waiting.argument);
+    }
     return () => {
       set.delete(call);
     };
   }, [command]);
 }
 
-const mac = () => /mac/i.test(navigator.platform);
+const mac = () => isMacClient();
 const SHIFTED_CODE = /^(Digit|Bracket)/;
 
 type ShortcutEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
@@ -166,11 +187,11 @@ const KEY_LABELS: Record<string, string> = {
 };
 
 /** A rule's key as people write it: mod+o is ⌘O on macOS and Ctrl+O elsewhere. */
-export function formatShortcut(rule: string, platform = navigator.platform): string {
+export function formatShortcut(rule: string, platform = clientPlatform()): string {
   const parts = rule.toLowerCase().split(/\+(?=.)/);
   const key = parts.pop() ?? "";
   const has = (name: string) => parts.includes(name);
-  const onMac = /mac/i.test(platform);
+  const onMac = isMacPlatform(platform);
   const modifiers: string[] = [];
   const add = (label: string) => {
     if (!modifiers.includes(label)) modifiers.push(label);
@@ -193,12 +214,27 @@ export function commandShortcut(rules: KeybindingRule[] | null | undefined, comm
   return chosen?.key ?? null;
 }
 
+/**
+ * What the Close tab items write for their key: the person's own rule for closing the open tab, else the built-in `mod+w`
+ * (a rule list without the command, as before it loads). A removed rule leaves no key. A browser closes its own tab on
+ * `mod+w`, so there the label is the alternate the rule also answers to.
+ */
+export function closeTabShortcut(rules: KeybindingRule[] | null | undefined, desktop = inDesktopApp()): string | undefined {
+  const known = rules?.some((rule) => rule.command === "rightPanel.close") ?? false;
+  const key = known ? commandShortcut(rules, "rightPanel.close") : "mod+w";
+  if (!key) return undefined;
+  return formatShortcut((desktop ? null : browserAlternate(key)) ?? key);
+}
+
 /** What applies before the service's list arrives, or if it can't be read. */
 export const FALLBACK_RULES: KeybindingRule[] = (
   [
     ["mod+b", "sidebar.toggle", null],
     ["mod+j", "terminal.toggle", null],
     ["mod+alt+b", "rightPanel.toggle", null],
+    ["mod+t", "rightPanel.new", "rightPanelOpen && !terminalFocus"],
+    // Maximise is the shift variant of the panel toggle, as appearance.cycle is of theme.select.
+    ["mod+alt+shift+b", "rightPanel.maximize", "rightPanelOpen && !terminalFocus"],
     ["mod+shift+b", "threadPanel.toggle", "!terminalFocus"],
     ["mod+d", "diff.toggle", "!terminalFocus"],
     ["mod+k", "commandPalette.toggle", "!terminalFocus"],

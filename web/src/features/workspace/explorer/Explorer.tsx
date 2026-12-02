@@ -1,12 +1,14 @@
-import { Minus, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Minus, Plus, RefreshCw } from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { api } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
 import { registerRefresh, under, EVERYTHING } from "../../../lib/dataRefresh";
 import { useNow } from "../../../lib/useNow";
 import { chipId, languageForPath } from "../../../product/composer/composerContext";
 import { primaryEditor } from "../../../product/composer/editorPreferences";
+import { formatShortcut } from "../../../product/shell/shortcuts";
 import { useComposerChips } from "../../../product/state/composerChipStore";
+import { useThreadLogs } from "../../../product/state/threadLogs";
 import { navigate, type Route } from "../../../product/state/route";
 import { fileTabId, useUi, type FileTarget } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
@@ -15,13 +17,19 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
+import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
 import { arrangeThreads, attentionRank } from "../sidebar/groups";
 import { ExplorerRow, type RowHandlers } from "./ExplorerRow";
 import { useExplorerWatch } from "./watch";
 import { LeftBarSwitch } from "./LeftBarSwitch";
-import { buildRows, threadPathOf, type Row } from "./model";
+import { buildRows, checkoutFileTarget, fileMention, threadPathOf, type Row, type ThreadCheckout } from "./model";
+import { RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { canStartThreadIn, startThreadIn } from "./startThread";
-import { levelKey, useExplorer } from "./store";
+import { levelKey, repoLevelKey, useExplorer } from "./store";
+import { useFileOps } from "./useFileOps";
+import { useFileDrag } from "./useFileDrag";
+import { DROP_RING_MS } from "./fileDragModel";
+import "./fileOps.css";
 
 /** A row's height with the 1px gap under it; rows of a long list are placed by it. */
 const PITCH = 25;
@@ -71,23 +79,38 @@ export function Explorer({ route }: { route: Route }) {
   const currentThreadId = route.name === "thread" ? route.id : null;
   const current = currentThreadId ? threads[currentThreadId] : undefined;
   const currentProjectId = current?.project_id ?? (route.name === "project" || route.name === "new" ? route.projectId : null);
+  // A multi-repository thread's repositories, and which one its tree shows: the primary until the person picks another. The
+  // choice is read again when the thread's Changes are (a run ended, a repository added or trusted), as the header Git menu does.
+  const version = useThreadLogs((state) => (currentThreadId ? (state.diffVersion[currentThreadId] ?? 0) : 0));
+  const threadRepos = useThreadRepos(currentThreadId ?? "", version, currentThreadId !== null);
+  const repoChoice = usePickedRepo(currentThreadId ?? "", threadRepos.repos, threadRepos.reload);
+  const threadCheckout = useMemo<ThreadCheckout | null>(() => {
+    const picked = repoChoice.selected;
+    if (!currentThreadId || !repoChoice.multi || !picked) return null;
+    // Every file of the chosen repository opens as its repository's tab, named with it: the primary one's tab still reads
+    // and writes as the thread's own, another repository's carries its id. A message that names another repository's file
+    // names the repository's real name, which is its worktree's folder in the task folder.
+    return { threadId: currentThreadId, readRepoId: repoChoice.repoId, repoId: picked.repo_id, primary: repoChoice.primary?.repo_id === picked.repo_id, name: repoLabel(picked.name), repoName: picked.name, branch: picked.branch };
+  }, [currentThreadId, repoChoice.multi, repoChoice.repoId, repoChoice.primary, repoChoice.selected]);
 
   const now = useNow(true, 30_000);
+  const waitingTerminals = useWaitingThreadIds();
   const { byProject, needs } = useMemo(() => {
     const sections = arrangeThreads(Object.values(threads), now, false, false);
     const byProject: Record<string, typeof sections.active> = {};
     const needs: Record<string, number> = {};
     for (const thread of [...sections.pinned, ...sections.active]) {
       (byProject[thread.project_id] ??= []).push(thread);
-      if (attentionRank(thread) === 0) needs[thread.project_id] = (needs[thread.project_id] ?? 0) + 1;
+      if (attentionRank(thread, waitingTerminals.has(thread.id)) === 0) needs[thread.project_id] = (needs[thread.project_id] ?? 0) + 1;
     }
     return { byProject, needs };
-  }, [threads, now]);
+  }, [threads, now, waitingTerminals]);
 
+  const repoLevels = useExplorer((state) => state.repoLevels);
   const rows = useMemo(
     () =>
-      buildRows({ projects, threads: byProject, currentThreadId, currentProjectId, worktrees, levels, shown, explorerOpen, needs }),
-    [projects, byProject, currentThreadId, currentProjectId, worktrees, levels, shown, explorerOpen, needs],
+      buildRows({ projects, threads: byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs }),
+    [projects, byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs],
   );
 
   useExplorerWatch(rows);
@@ -97,8 +120,11 @@ export function Explorer({ route }: { route: Route }) {
     const store = useExplorer.getState();
     for (const row of rows) {
       if (row.kind !== "loading") continue;
-      if (row.level) void store.loadLevel(row.projectId, row.level.worktreeId, row.level.path);
-      else void store.loadWorktrees(row.projectId, { thread: currentThreadId });
+      if (row.level) {
+        const level = row.level;
+        if ("threadId" in level) void store.loadRepoLevel(row.projectId, level.threadId, level.repoId, level.path);
+        else void store.loadLevel(row.projectId, level.worktreeId, level.path);
+      } else void store.loadWorktrees(row.projectId, { thread: currentThreadId });
     }
   }, [rows, currentThreadId]);
 
@@ -117,10 +143,13 @@ export function Explorer({ route }: { route: Route }) {
       again([...new Set(named)].filter((id) => id in useExplorer.getState().worktrees));
     });
   }, []);
-  // Which worktrees are read-only for a thread depends on the thread asking.
+  // Which worktrees are read-only for a thread depends on the thread asking, and its repository folders are read again on
+  // entering it, since another thread's files may have changed while it was away.
   useEffect(() => {
     const store = useExplorer.getState();
     for (const id of Object.keys(store.worktrees)) void store.loadWorktrees(id, { thread: currentThreadId, quiet: true });
+    const projectId = currentThreadId ? useWorkspace.getState().threads[currentThreadId]?.project_id : undefined;
+    if (currentThreadId && projectId) void store.reloadRepo(projectId, currentThreadId, { quiet: true });
   }, [currentThreadId]);
 
   // The long list draws only what is on screen.
@@ -164,6 +193,11 @@ export function Explorer({ route }: { route: Route }) {
       measure();
     }
   };
+  /** Focus a row by key, even when the read that draws it is still on its way. */
+  const focusByKey = (key: string) => {
+    wantFocus.current = true;
+    setFocusKey(key);
+  };
   useLayoutEffect(() => {
     if (!wantFocus.current) return;
     const element = scroller.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey ?? "")}"]`);
@@ -183,11 +217,24 @@ export function Explorer({ route }: { route: Route }) {
     return { kind: "explorer", projectId: row.projectId, worktreeId: row.worktree.id, path: row.path };
   };
   const openFile = (row: Row) => {
+    // A file of the open thread's chosen repository opens as the thread's file of that repository, named with it: the
+    // repository's tab is the only way the service resolves the path in that repository's worktree, and the primary's tab
+    // still reads and writes as the thread's own.
+    if (row.checkout && row.path !== undefined) {
+      useUi.getState().openFileTab(checkoutFileTarget(row.checkout, row.path));
+      return;
+    }
     const target = targetOf(row);
     if (target) useUi.getState().openFileTab(target);
   };
+  // Create, rename and delete belong to the open thread's own checkout only; the hook says which rows are its own.
+  const ops = useFileOps({ rows, thread: current ?? null, checkout: threadCheckout, focusKey, focusByKey, openFile: (target) => useUi.getState().openFileTab(target) });
+  // A file or folder of the open thread's own checkout moves by drag onto a folder of that checkout or its root row.
+  const drag = useFileDrag({ rows, thread: current ?? null, focusByKey });
   /** The file as the open thread names it (relative to its own folder), or null when its routes cannot reach the file. */
   const threadPath = (row: Row) => (current && row.worktree && row.path !== undefined ? threadPathOf(row.worktree.path, current.cwd, row.path) : null);
+  /** The file as the open thread's message names it: its checkout path, or another repository's path with that repository's client-only identity. */
+  const mentioned = (row: Row) => fileMention(row, current);
   /** The file is one the open thread's own actions apply to. */
   const ownsFile = (row: Row) => threadPath(row) !== null;
   const outsideEditor = (row: Row) => {
@@ -199,9 +246,18 @@ export function Explorer({ route }: { route: Route }) {
     });
   };
   const addToThread = (row: Row) => {
-    const path = threadPath(row);
-    if (!current || path === null) return;
-    useComposerChips.getState().add(current.id, { id: chipId(), kind: "file", path, line: null, excerpt: null, language: languageForPath(path) });
+    const file = mentioned(row);
+    if (!current || file === null) return;
+    useComposerChips.getState().add(current.id, {
+      id: chipId(),
+      kind: "file",
+      path: file.path,
+      line: null,
+      excerpt: null,
+      language: languageForPath(file.path),
+      ...(file.repoId === undefined ? {} : { repoId: file.repoId }),
+      ...(file.repoName === undefined ? {} : { repoName: file.repoName }),
+    });
     useUi.getState().pushToast("File added to your message");
   };
 
@@ -214,17 +270,36 @@ export function Explorer({ route }: { route: Route }) {
         label: "Worktree actions",
         row,
         items: [
+          ...ops.menuFor(row),
           ...(canStartThreadIn(worktree, Object.values(threads))
-            ? [{ label: "New thread here", onSelect: () => startThreadIn(row.projectId, worktree) }]
+            ? [{ label: "New thread here", separatorBefore: true, onSelect: () => startThreadIn(row.projectId, worktree) }]
             : []),
           { label: "Copy path", onSelect: () => void copyText(worktree.path, "Path copied") },
         ],
       });
       return;
     }
+    if (row.kind === "dir" && row.path !== undefined && (row.worktree || row.checkout)) {
+      setMenu({ x, y, label: "Folder actions", row, items: ops.menuFor(row) });
+      return;
+    }
+    if (row.kind === "file" && row.checkout && row.path !== undefined) {
+      const path = row.path;
+      // Another repository's file is added to the message from here too, naming its repository; the primary repository's is
+      // still named by the thread's own actions and is offered none, as before.
+      const file = mentioned(row);
+      setMenu({ x, y, label: "File actions", row, items: [
+        { label: "Open", shortcut: "↵", onSelect: () => openFile(row) },
+        ...(file ? [{ label: "Add to this thread", shortcut: "@", onSelect: () => addToThread(row) }] : []),
+        { label: "Copy path", onSelect: () => void copyText(path, "Path copied") },
+        ...ops.menuFor(row),
+      ] });
+      return;
+    }
     if (row.kind !== "file" || !row.worktree || row.path === undefined) return;
     const { worktree, path } = row;
     const owned = ownsFile(row);
+    const file = mentioned(row);
     const editor = owned ? primaryEditor(editors.data ?? [], preferred) : null;
     const manager = owned ? (editors.data ?? []).find((one) => one.file_manager) : undefined;
     const separator = worktree.path.includes("\\") ? "\\" : "/";
@@ -235,13 +310,14 @@ export function Explorer({ route }: { route: Route }) {
       row,
       items: [
         { label: "Open", shortcut: "↵", onSelect: () => openFile(row) },
-        ...(editor ? [{ label: "Open in an outside editor", shortcut: "⌥↵", onSelect: () => outsideEditor(row) }] : []),
-        ...(owned ? [{ label: "Add to this thread", shortcut: "@", onSelect: () => addToThread(row) }] : []),
+        ...(editor ? [{ label: "Open in an outside editor", shortcut: formatShortcut("alt+↵"), onSelect: () => outsideEditor(row) }] : []),
+        ...(file ? [{ label: "Add to this thread", shortcut: "@", onSelect: () => addToThread(row) }] : []),
         { label: "Copy path", separatorBefore: true, onSelect: () => void copyText(`${worktree.path.replace(/[\\/]+$/, "")}${separator}${path.split("/").join(separator)}`, "Path copied") },
         { label: "Copy relative path", onSelect: () => void copyText(path, "Path copied") },
         ...(manager && current
           ? [{ label: `Reveal in ${manager.name}`, onSelect: () => void api.openInEditor(current.id, { path: threadPath(row) ?? path, editor: manager.id }).catch(() => undefined) }]
           : []),
+        ...ops.menuFor(row),
       ],
     });
   };
@@ -253,24 +329,37 @@ export function Explorer({ route }: { route: Route }) {
       return useUi.getState().openFileTab({ kind: "worktree", projectId: row.projectId, worktreeId: row.worktree.id });
     }
     if (row.kind === "thread" && row.thread) return navigate({ name: "thread", id: row.thread.id });
-    if (row.kind === "more" && row.level) return useExplorer.getState().showMore(levelKey(row.projectId, row.level.worktreeId, row.level.path));
+    if (row.kind === "more" && row.level) {
+      const level = row.level;
+      return useExplorer.getState().showMore("threadId" in level ? repoLevelKey(row.projectId, level.threadId, level.repoId, level.path) : levelKey(row.projectId, level.worktreeId, level.path));
+    }
     if (row.kind === "error") {
       const store = useExplorer.getState();
-      if (row.retry === "level" && row.level) void store.loadLevel(row.projectId, row.level.worktreeId, row.level.path);
-      else void store.loadWorktrees(row.projectId, { thread: currentThreadId });
+      if (row.retry === "level" && row.level) {
+        const level = row.level;
+        if ("threadId" in level) void store.loadRepoLevel(row.projectId, level.threadId, level.repoId, level.path);
+        else void store.loadLevel(row.projectId, level.worktreeId, level.path);
+      } else void store.loadWorktrees(row.projectId, { thread: currentThreadId });
       return;
     }
     if (event.type === "click" || event.type === "keydown") toggle(row);
   };
-  const handlers: RowHandlers = { onActivate: activate, onMenu: openMenu, onFocus: (row) => setFocusKey(row.key) };
+  const handlers: RowHandlers = {
+    onActivate: activate,
+    onMenu: openMenu,
+    onFocus: (row) => setFocusKey(row.key),
+    onMoveStart: drag.start,
+    onMoveEnd: drag.end,
+    onPointerType: (_rowKey, type) => drag.pointerType(type),
+  };
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const element = (event.target as HTMLElement).closest<HTMLElement>("[data-key]");
     const nav = rows.filter(navigable);
     const row = rows.find((one) => one.key === element?.dataset.key);
-    if (!row || (event.target as HTMLElement).closest("button")) return;
+    if (!row || (event.target as HTMLElement).closest("button, input, textarea, select, [contenteditable]")) return;
     const at = nav.indexOf(row);
-    const expandable = row.kind === "project" || row.kind === "group" || row.kind === "worktree" || row.kind === "dir";
+    const expandable = row.kind === "project" || row.kind === "group" || row.kind === "worktree" || row.kind === "repo" || row.kind === "dir";
     const move = (to: Row | undefined) => {
       event.preventDefault();
       focusRow(to);
@@ -307,11 +396,17 @@ export function Explorer({ route }: { route: Route }) {
           return;
         }
         return activate(row, event);
+      case "F2":
+        if (ops.startRename(row)) event.preventDefault();
+        return;
+      case "Delete":
+        if (ops.requestDelete(row)) event.preventDefault();
+        return;
       case " ":
         event.preventDefault();
         return row.kind === "file" ? openFile(row) : activate(row, event);
       case "@":
-        if (row.kind === "file" && ownsFile(row)) {
+        if (row.kind === "file" && mentioned(row)) {
           event.preventDefault();
           addToThread(row);
         }
@@ -341,8 +436,15 @@ export function Explorer({ route }: { route: Route }) {
     if (row.kind === "thread") return row.thread?.id === currentThreadId;
     if (row.kind === "worktree" && row.missing && row.worktree) return selectedTab === fileTabId({ kind: "worktree", projectId: row.projectId, worktreeId: row.worktree.id });
     if (row.kind !== "file") return false;
+    if (row.checkout && row.path !== undefined) return selectedTab === fileTabId(checkoutFileTarget(row.checkout, row.path));
     const target = targetOf(row);
-    return target !== null && selectedTab === fileTabId(target);
+    if (target !== null && selectedTab === fileTabId(target)) return true;
+    // A file opened from a message, or just created, is the thread's own tab of the row.
+    if (current && row.worktree && row.path !== undefined) {
+      const path = threadPath(row);
+      return path !== null && selectedTab === fileTabId({ kind: "thread", path });
+    }
+    return false;
   };
 
   return (
@@ -350,6 +452,17 @@ export function Explorer({ route }: { route: Route }) {
       <div className="side-label">
         <LeftBarSwitch />
         <span className="side-label-tools">
+          {ops.offered ? (
+            <IconButton
+              label="New"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                ops.openNewMenu(rect.left, rect.bottom + 4);
+              }}
+            >
+              <Plus size={14} aria-hidden />
+            </IconButton>
+          ) : null}
           <IconButton label="Collapse all" onClick={collapseAll}>
             <Minus size={14} aria-hidden />
           </IconButton>
@@ -358,26 +471,49 @@ export function Explorer({ route }: { route: Route }) {
           </IconButton>
         </span>
       </div>
+      {threadCheckout ? (
+        // The repository the checkout row below shows, and the file tabs it opens. A thread in one repository has none.
+        <div className="x2repo-bar">
+          <RepoChooser choice={repoChoice} />
+        </div>
+      ) : null}
       <div className="sidebar-scroll x2scroll" ref={scroller} onScroll={measure}>
         {projectsState.error && !projectsState.data ? (
           <ErrorState compact title="Couldn't load projects" failure={projectsState.error} onRetry={() => void refreshAll()} />
         ) : !projectsState.data ? (
           <Loading label="Loading projects" rows={5} />
         ) : (
-          <div className="x2tree" role="tree" aria-label="Projects, worktrees and files" onKeyDown={onKey}>
+          <div
+            className="x2tree"
+            role="tree"
+            aria-label="Projects, worktrees and files"
+            onKeyDown={onKey}
+            onDragOver={drag.over}
+            onDragLeave={drag.leave}
+            onDrop={drag.drop}
+            data-motion={drag.reduced ? "still" : undefined}
+            style={{ "--x2-drop-ms": `${DROP_RING_MS}ms` } as CSSProperties}
+          >
             {start > 0 ? <div style={{ height: start * PITCH }} aria-hidden /> : null}
-            {drawn.map((row) => (
-              <ExplorerRow
-                key={row.key}
-                row={row}
-                selected={isSelected(row)}
-                focusable={row.key === stop?.key}
-                menuOpen={menu?.row.key === row.key}
-                dragPath={row.kind === "file" ? threadPath(row) : null}
-                place={places.get(row.key)}
-                handlers={handlers}
-              />
+            {drawn.map((row, at) => (
+              <Fragment key={row.key}>
+                {ops.createIndex === start + at ? ops.createRow : null}
+                <ExplorerRow
+                  row={row}
+                  selected={isSelected(row)}
+                  focusable={row.key === stop?.key}
+                  menuOpen={menu?.row.key === row.key}
+                  drag={drag.movingKey === null && row.kind === "file" ? mentioned(row) : null}
+                  move={drag.moveFor(row)}
+                  moving={drag.movingKey === row.key}
+                  dropTarget={drag.dropKey === row.key}
+                  place={places.get(row.key)}
+                  rename={ops.renameFor(row)}
+                  handlers={handlers}
+                />
+              </Fragment>
             ))}
+            {ops.createIndex === rows.length && end === rows.length ? ops.createRow : null}
             {end < rows.length ? <div style={{ height: (rows.length - end) * PITCH }} aria-hidden /> : null}
           </div>
         )}
@@ -393,6 +529,7 @@ export function Explorer({ route }: { route: Route }) {
           />
         ) : null}
       </Presence>
+      {ops.layer}
     </>
   );
 }

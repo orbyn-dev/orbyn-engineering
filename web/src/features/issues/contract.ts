@@ -1,15 +1,37 @@
 /**
  * The issues the tracker screens read and the writes they make, as docs/issues.md defines them (Eng 4, PR #922).
  *
- * Hand-written from that doc: the Rust types in `orbyn-contracts` and the generated types are not on main yet. When they land,
- * replace these types with the generated ones in the same commit that checks the client against the service. Field names follow
- * the T3 Code issue schema (MIT, 9168ca73d, names only, no code copied) in snake_case.
+ * Hand-written from that doc. The Rust types in `orbyn-contracts` and their generated types are committed; this client keeps
+ * the shapes it reads by hand so `http.ts` can keep only the fields the screens use, and takes `PullChecks` from the generated
+ * wire type. Field names follow the T3 Code issue schema (MIT, 9168ca73d, names only, no code copied) in snake_case.
  *
  * Nothing here can carry a secret on the way in except `TrackerConnectInput.token`, which goes outward once, in the JSON body of
  * the connect route. No shape has a field for a token on the way out. Titles, bodies, labels and names are the tracker's text and
  * are untrusted: render them as text only.
  */
+import type { IssueActivity } from "../../generated/IssueActivity";
+import type { TrackerRow } from "../../generated/TrackerRow";
+import type { IssueState } from "../../generated/IssueState";
+import type { IssueActor } from "../../generated/IssueActor";
+import type { IssueLabel } from "../../generated/IssueLabel";
+import type { IssueSummary } from "../../generated/IssueSummary";
+import type { IssueComment } from "../../generated/IssueComment";
+import type { IssueReactionCount } from "../../generated/IssueReactionCount";
+import type { IssueReaction } from "../../generated/IssueReaction";
+import type { IssueTemplate } from "../../generated/IssueTemplate";
+import type { IssueLinkedPull as LinkedPullRequest } from "../../generated/IssueLinkedPull";
+import type { IssueRef } from "../../generated/IssueRef";
+import type { IssueCandidates } from "../../generated/IssueCandidates";
+import type { IssueDraft as ThreadDraft } from "../../generated/IssueDraft";
+import type { IssueList } from "../../generated/IssueList";
+import type { IssueFind } from "../../generated/IssueFind";
+import type { IssueListFailure } from "../../generated/IssueListFailure";
+import type { ProjectIssueBinding } from "../../generated/ProjectIssueBinding";
+import type { TrackerScopes } from "../../generated/TrackerScopes";
 
+// Where the generated type is the same type (the drift test keeps it so), the contract re-exports it rather than declaring it again.
+export type { IssueActor, IssueCandidates, IssueComment, IssueLabel, IssueList, IssueReaction, IssueReactionCount, IssueRef, IssueState, IssueSummary, IssueTemplate, TrackerRow, LinkedPullRequest, ThreadDraft };
+export type { IssueFind, IssueListFailure };
 export const TRACKER_KINDS = ["github", "gitlab", "azure_devops", "forgejo", "linear"] as const;
 export type TrackerKind = (typeof TRACKER_KINDS)[number];
 
@@ -19,18 +41,6 @@ export type TrackerKind = (typeof TRACKER_KINDS)[number];
  * (the row says why in `detail`), `not_connected` is the rest. The service sends none of these words.
  */
 export type TrackerStatus = "signed_in" | "saved" | "attention" | "not_connected";
-
-/** One tracker as the picker lists it. A tracker the service does not know of is simply not in the list. */
-export interface TrackerRow {
-  tracker: TrackerKind;
-  connected: boolean;
-  /** What it is connected to: a repository, a project, a team. */
-  scope?: string | null;
-  /** The host the connection uses: the GitLab or Forgejo address, or the Azure DevOps organisation URL. Not secret; never a token. */
-  host?: string | null;
-  /** Why it is not connected, in the service's words ("gh is not installed"). */
-  detail?: string | null;
-}
 
 /**
  * The body of the connect route: the host where the tracker needs one (`https://` only: the service refuses anything else), a scope
@@ -42,85 +52,54 @@ export interface TrackerConnectInput {
   token?: string;
 }
 
-/** `open` or `closed`, plus the tracker's own word, and how it closed when the tracker says so (`not_planned`). */
-export interface IssueState {
-  category: "open" | "closed";
-  name: string;
-  close_reason?: "completed" | "not_planned" | null;
-}
-
-export interface IssueActor { login: string }
-export interface IssueLabel { name: string }
-
-export interface IssueSummary {
-  tracker: TrackerKind;
-  scope: string;
-  /** The tracker's own key: `412`, `ORB-87`. Unique with `tracker` and `scope`. */
-  key: string;
-  /** How it is written: `#412`, `ORB-87`. */
-  display_key: string;
-  title: string;
-  /** Where the tracker shows it. Only ever opened by a click on "Open on <tracker>". */
-  url: string;
-  author: IssueActor | null;
-  state: IssueState;
-  created_at: string;
-  updated_at: string;
-  closed_at?: string | null;
-  assignees: IssueActor[];
-  labels: IssueLabel[];
-  comment_count: number;
-}
-
-export interface IssueComment {
-  id: string;
-  author: IssueActor | null;
-  body: string;
-  created_at: string;
-}
-
-/** A pull request the tracker reports against an issue, of its own accord. Read only. */
-export interface LinkedPullRequest {
-  repository: string;
-  number: number;
-  title: string;
-  url: string;
-  state: "open" | "closed" | "merged";
-  is_draft: boolean;
-  closes_issue: boolean;
-}
-
 export interface IssueDetail extends IssueSummary {
   body: string;
   /** The first 50, oldest first; never more in the beta. */
   comments: IssueComment[];
+  /**
+   * The issue's own state changes as its tracker's timeline reports them, oldest first (docs/issues.md). Absent when the
+   * tracker reports no timeline or the read did not answer: unknown, never "nothing happened".
+   */
+  activity?: IssueActivity[];
   /** What the tracker reports of its own accord; `[]` for a tracker that does not report them. */
   linked_pull_requests: LinkedPullRequest[];
   /** The ids of the threads that link this issue. */
   linked_threads: string[];
   /**
-   * NOT IN THE BETA CONTRACT (docs/issues.md, "What T3 has that this does not": moving an issue to another state is Planned). Only
-   * the mock sends it, so the State menu can be seen in the preview; the real client drops it, so the menu never draws against a
-   * real service. Delete it with `setState` when the doc names a state-change route.
+   * The states this issue can move to, in the tracker's own words and order (docs/issues.md, "Issue writes and list controls").
+   * Absent: the service does not offer a state change, and the State row shows the state with a Planned note. `[]`: it does, but
+   * this tracker has no state to offer. The real client keeps only well-formed entries.
    */
-  transitions?: IssueState[];
+  states?: IssueState[];
+  /**
+   * The reactions on the issue in the tracker's own words, absent or `null` when the tracker does not report them. A plain detail
+   * read carries none, so the bar is only as fresh as the last write; a write answer carries the counts the tracker reports.
+   */
+  reactions?: IssueReactionCount[] | null;
 }
 
-/** What a thread's link keeps of an issue: enough for the chip, the list and the row marker. */
-export interface IssueRef {
+/**
+ * The body of `POST /api/issues/item/create` (docs/issues.md, "Create, comment, react, templates and project binding").
+ * `title` is one line of 1 to 256 characters and `body` at most 64 KiB, both the person's own text; `labels` are names (at most
+ * 50), `assignees` the `id`s a candidate gives (at most 25), and `template` the id of one template the templates read answered.
+ */
+export interface CreateIssueInput {
   tracker: TrackerKind;
   scope: string;
-  key: string;
-  display_key: string;
   title: string;
-  state: IssueState;
-  labels: IssueLabel[];
+  body?: string;
+  labels?: string[];
+  assignees?: string[];
+  template?: string;
 }
 
 /** The three fields that name one issue: a key is unique only within a tracker's scope. */
 export type IssueTarget = Pick<IssueRef, "tracker" | "scope" | "key">;
 
-/** The filters are state, label, assignee and search, and nothing else. */
+/** The newest first by that date; `updated` is the service's default. */
+export type IssueSort = "updated" | "created";
+
+/** The filters are state, label, assignee and search, and nothing else; `sort` is how the list is ordered, not a filter. */
 export interface IssueQuery {
   /** `null` is every connected tracker. */
   tracker: TrackerKind | null;
@@ -128,16 +107,21 @@ export interface IssueQuery {
   labels: string[];
   assignee: "any" | "me" | "none";
   text: string;
+  /** Absent: the service's own order (`updated`). Sent only when the person chose one. */
+  sort?: IssueSort;
 }
 
-export interface IssueList {
-  issues: IssueSummary[];
-  /** Counts for the tabs, before any label, assignee or search filter. `null` when the tracker cannot say. */
-  counts: { open: number; closed: number } | null;
-  /** A tracker that did not answer while others did: its name and the service's own message. */
-  failed: { tracker: TrackerKind; message: string }[];
-  /** Where each tracker and scope left off, `"<tracker> <scope>"` to an opaque cursor; only those with more are listed. Send it back as `cursors` for the next page. */
-  next_cursors: Record<string, string>;
+/**
+ * The body of `POST /api/issues/item/update`: only the fields present are written; `labels` and `assignees` are the whole new set.
+ * `labels` are names; `assignees` are the candidates' `id`s (docs/issues.md: "`id` is how the tracker addresses the person on a write").
+ * The client refuses a title over 256 characters or with a line break, a body over 64 KiB, more than 50 labels, more than 25
+ * assignees, and a body with none of the four, before anything is sent.
+ */
+export interface IssueUpdateInput {
+  title?: string;
+  body?: string;
+  labels?: string[];
+  assignees?: string[];
 }
 
 export interface StartThreadInput {
@@ -149,12 +133,9 @@ export interface StartThreadInput {
 /** The thread the service created and linked; the same `Thread` the rest of the app holds. */
 export type StartedThread = import("../../api/types").Thread;
 
-/** What the draft route answers: the framed first message, for the person to read and edit before it is sent. */
-export interface ThreadDraft { message: string }
-
 /**
- * Every call is a route in docs/issues.md. Every write is Person-class: its route is in `PENDING_PERSON_ROUTES` in
- * `web/src/api/personKey.ts` until the service lists it, so the key goes with it.
+ * Every call is a route in docs/issues.md. Every write is Person-class: its route is in `PERSON_ROUTES` or, until `routes.json`
+ * lists it (`update`, `setState`), `PENDING_PERSON_ROUTES` in `web/src/api/personKey.ts`, so the key goes with it.
  */
 export interface IssuesApi {
   /** `null` is "this service does not report issues" (the Issues flag is off, a 404): the screens hide and no other call is made. */
@@ -170,6 +151,8 @@ export interface IssuesApi {
   links(signal?: AbortSignal): Promise<Record<string, IssueRef[]>>;
   /** A number, words or a pasted issue link, searched over the connected trackers. Empty when nothing matches; empty input lists the latest. */
   find(input: string, signal?: AbortSignal): Promise<IssueRef[]>;
+  /** `find`, with each tracker that did not answer while others did (`detail=1`). A service that answers the plain list has none failed. */
+  search(input: string, signal?: AbortSignal): Promise<IssueFind>;
   /** The first message for a thread started from this issue, framed so the issue's text is data. The person sees and edits it; nothing is written. */
   draft(issue: IssueTarget, signal?: AbortSignal): Promise<ThreadDraft>;
   /** One write per call: adds the link. An issue the tracker does not have is a 404 `not_found`. */
@@ -187,13 +170,45 @@ export interface IssuesApi {
   /** One write per call: creates the thread, links it to the issue and queues `message`, and answers with the thread. */
   startThread(issue: IssueTarget, input: StartThreadInput): Promise<StartedThread>;
   /**
-   * NOT IN THE BETA: state changes are Planned (docs/issues.md). The real client refuses it and sends nothing; the State control
-   * shows Planned and no production path reaches this call. When it lands it is a Person-class write,
-   * `POST /api/issues/item/state` with `{ tracker, scope, key, state }` where `state` is the name of one of the issue's `states`:
-   * add it to `PENDING_PERSON_ROUTES` then, and not before.
+   * Whether the service offers the Issue writes and the sort (docs/issues.md, "Issue writes and list controls"): `update`,
+   * `candidates` and `sort`. The live client asks once with a read that changes nothing, and a 404 or 405 is "not offered"; until it
+   * is known the answer is `false`, and the controls stay Planned. A State change is discovered per issue, by `IssueDetail.states`.
    */
-  setState(issue: IssueTarget, state: IssueState): Promise<void>;
+  offers(signal?: AbortSignal): Promise<boolean>;
+  /** The labels and people a picker can offer for this tracker and scope. Read when a picker opens, never with the issue. */
+  candidates(target: Pick<IssueTarget, "tracker" | "scope">, signal?: AbortSignal): Promise<IssueCandidates>;
+  /** One write per call, Person-class: `POST /api/issues/item/update`. Answers the updated issue. */
+  update(issue: IssueTarget, input: IssueUpdateInput): Promise<IssueDetail>;
+  /** One write per call, Person-class: `POST /api/issues/item/state`, `state` (plus `close_reason` when the entry has one) one of the issue's `states`. Answers the updated issue. */
+  setState(issue: IssueTarget, state: IssueState): Promise<IssueDetail>;
+  /**
+   * One write per call, Person-class: `POST /api/issues/item/comment` with `{ tracker, scope, key, body }`. `body` is the
+   * person's own text, 1 to 64 KiB and not blank; the client refuses anything else before sending. Answers the comment the
+   * tracker stored, which the issue page appends to its comments.
+   */
+  comment(issue: IssueTarget, body: string): Promise<IssueComment>;
+  /** The tracker's own issue templates for this scope, a read (no person key). A tracker with none answers `[]`, never a 404. */
+  templates(target: Pick<IssueTarget, "tracker" | "scope">, signal?: AbortSignal): Promise<IssueTemplate[]>;
+  /**
+   * One write per call, Person-class: `POST /api/issues/item/create`. One call creates one issue, and nothing here retries it:
+   * a timeout answers `tracker_unavailable` with the issue possibly created, and the caller re-reads the list instead. Answers
+   * the stored issue.
+   */
+  create(input: CreateIssueInput): Promise<IssueDetail>;
+  /**
+   * One write per call, Person-class: `POST /api/issues/item/react`, adding (`on: true`) or taking back (`on: false`) one of
+   * the eight reactions on the issue itself. Answers the issue with the counts the tracker reports.
+   */
+  react(issue: IssueTarget, reaction: IssueReaction, on: boolean): Promise<IssueDetail>;
+  /** The tracker and scope a project's issues come from, or `null` when none is bound (`GET /api/projects/{id}/issue-tracker`, stored state only). */
+  binding(projectId: string, signal?: AbortSignal): Promise<ProjectIssueBinding | null>;
+  /** The scopes a binding may name for this connection, at most 100, narrowed by `search` (`GET /api/issues/trackers/{tracker}/scopes`). `can_list: false` means type it. */
+  scopesOf(tracker: TrackerKind, search?: string, signal?: AbortSignal): Promise<TrackerScopes>;
+  /** One write per call, Person-class: binds the project to one scope of a connected tracker, or unbinds it with `scope: null`. A scope outside the connection is a 400 `That scope is not part of this connection.` */
+  bind(projectId: string, tracker: TrackerKind | null, scope?: string): Promise<void>;
 }
+
+export type { ProjectIssueBinding, TrackerScopes };
 
 export const TRACKER_NAMES: Record<TrackerKind, string> = {
   github: "GitHub",

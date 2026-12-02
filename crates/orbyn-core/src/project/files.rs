@@ -20,6 +20,7 @@ use crate::governance::approvals::WriteScope;
 use crate::host::process::resolve;
 use crate::source_control::git::{git, git_raw};
 use crate::store::AuditRecord;
+use crate::store::thread_repos::ThreadRepoRecord;
 use crate::util::{new_id, sha256_hex};
 
 #[cfg(target_os = "macos")]
@@ -281,7 +282,7 @@ fn reveal_command(file: &Path) -> (&'static str, Vec<OsString>) {
     }
 }
 
-fn scope_of(root: &Path, thread: &Thread) -> WriteScope {
+fn scope_of(data_dir: &Path, root: &Path, thread: &Thread) -> WriteScope {
     let checkout = PathBuf::from(&thread.cwd);
     WriteScope {
         excluded: if checkout == root {
@@ -291,6 +292,7 @@ fn scope_of(root: &Path, thread: &Thread) -> WriteScope {
         },
         engine_cwd: checkout.clone(),
         checkout,
+        data_dir: Some(data_dir.to_path_buf()),
     }
 }
 
@@ -474,6 +476,15 @@ fn link_lands_inside(scope: &WriteScope, full: &Path) -> bool {
         })
 }
 
+/// Whether two path segments name the same entry, as the platform compares them.
+fn same_name(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
+    if cfg!(windows) {
+        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+    } else {
+        left == right
+    }
+}
+
 /// A model can repeat the selected workspace suffix in a relative link. Prefer
 /// the longest matching suffix, but only when its stripped target is a real file.
 fn repeated_workspace_path(cwd: &Path, path: &Path) -> Option<PathBuf> {
@@ -495,19 +506,37 @@ fn repeated_workspace_path(cwd: &Path, path: &Path) -> Option<PathBuf> {
         let matches = cwd[cwd.len() - count..]
             .iter()
             .zip(&parts[..count])
-            .all(|(left, right)| {
-                let right = right.as_os_str();
-                if cfg!(windows) {
-                    left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
-                } else {
-                    *left == right
-                }
-            });
+            .all(|(left, right)| same_name(left, right.as_os_str()));
         if matches {
             return Some(parts[count..].iter().collect());
         }
     }
     None
+}
+
+/// The repository a task-folder reference names with its first segment: a thread's worktrees sit in the
+/// task folder, so `planner/src/x.ts` is the `planner` repository's `src/x.ts`. Answers that repository and
+/// the path inside its worktree; a path whose first segment is no repository's folder is no reference to one.
+fn task_folder_repository<'a>(
+    repos: &'a [ThreadRepoRecord],
+    path: &Path,
+) -> Option<(&'a ThreadRepoRecord, PathBuf)> {
+    let mut parts = path.components();
+    // A reference may spell out the folder it is already relative to (`./planner/src/x.ts`); the leading `.` is
+    // not a segment of it. An absolute path and a `..` stay what they are and name no repository.
+    let first = match parts.next() {
+        Some(Component::CurDir) => parts.next(),
+        other => other,
+    };
+    let Some(Component::Normal(first)) = first else {
+        return None;
+    };
+    let repository = repos.iter().find(|repo| {
+        Path::new(&repo.worktree_path)
+            .file_name()
+            .is_some_and(|folder| same_name(folder, first))
+    })?;
+    Some((repository, parts.as_path().to_path_buf()))
 }
 
 fn navigation_file(scope: &WriteScope, target: &Path) -> Option<String> {
@@ -523,45 +552,110 @@ fn navigation_file(scope: &WriteScope, target: &Path) -> Option<String> {
 }
 
 impl Core {
-    /// Resolve navigation coordinates without granting a new filesystem root.
+    /// Resolve navigation coordinates without granting a new filesystem root. A multi-repository
+    /// thread resolves them in the repository asked for (its primary one when none is named), and in
+    /// the repository a task-folder reference names by its first segment, never in the task folder: its
+    /// worktrees are the checkouts. `cwd` stays the folder the caller knows, so a thread that moved
+    /// meanwhile is `StaleOwner`, and the answer names the repository its coordinates are in.
     pub async fn resolve_thread_path(
         &self,
         id: &str,
         request: &ResolveThreadPath,
     ) -> Result<ResolvedThreadPath> {
-        let (thread, scope) = self.file_scope(id)?;
-        if thread.cwd != request.cwd {
+        // The fence is the thread's own stored folder, which is what the caller names. Which checkout
+        // the path is resolved in is the repository scope's question.
+        let stored = self.store.thread(id)?;
+        if stored.cwd != request.cwd {
             return Err(CoreError::StaleOwner);
         }
+        let (thread, scope) = self.file_scope(id)?;
         if request.path.len() > 4096 || request.path.is_empty() {
             return Err(CoreError::Invalid(
                 "That path is outside this checkout.".into(),
             ));
         }
+        let input = Path::new(&request.path);
+        // A thread-basis reference is written relative to the task folder, whose children are the
+        // repositories' worktrees, so its first segment can name one of them: that repository's worktree
+        // is the checkout then, and the answer says which repository it is (docs/multi-repo.md,
+        // "Navigation coordinates are one repository's too").
+        let repos = if self.config.multi_repo {
+            self.store.thread_repos(id)?
+        } else {
+            Vec::new()
+        };
+        // The repository this call's checkout is: the one the route named, else the thread's primary one.
+        let asked = repos
+            .iter()
+            .find(|repo| Path::new(&repo.worktree_path) == Path::new(&thread.cwd))
+            .or_else(|| repos.first());
+        let owner = match request.basis {
+            ThreadPathBasis::Thread if !input.is_absolute() => {
+                task_folder_repository(&repos, input)
+            }
+            _ => None,
+        };
+        // A matched repository prefix already leaves the path relative to that repository's worktree, so its first
+        // segment is a real folder there (`planner/planner/note.txt` is the `planner` folder inside the `planner`
+        // checkout); only a reference under no repository's folder gets the repeated-workspace strip.
+        let task_folder_matched = owner.is_some();
+        let (scope, input, repo_id) = match owner {
+            Some((repository, inside))
+                if asked.is_some_and(|repo| repo.repo_id == repository.repo_id) =>
+            {
+                (scope, inside, Some(repository.repo_id.clone()))
+            }
+            Some((repository, inside)) => {
+                // Another repository of the thread: its worktree is the checkout, and it is refused here
+                // when untrusted, as every other call on it is.
+                if repository.repo_id != thread.project_id
+                    && self
+                        .store
+                        .repo(&thread.project_id, &repository.repo_id)?
+                        .is_some_and(|row| !row.trusted)
+                {
+                    return Err(CoreError::RepoUntrusted(
+                        "Trust this repository before using it.".into(),
+                    ));
+                }
+                let mut scoped = thread.clone();
+                scoped.cwd.clone_from(&repository.worktree_path);
+                let scope = scope_of(&self.config.data_dir, &self.workspace.root()?, &scoped);
+                (scope, inside, Some(repository.repo_id.clone()))
+            }
+            None => (
+                scope,
+                input.to_path_buf(),
+                asked.map(|repo| repo.repo_id.clone()),
+            ),
+        };
         let project = self.store.project(&thread.project_id)?;
         let repository = match crate::source_control::git::checkout_root(&scope.checkout).await {
             Ok(root) => Some(root),
             Err(error) if project.is_git => return Err(error),
             Err(_) => None,
         };
-        let input = Path::new(&request.path);
         let target = if input.is_absolute() {
-            input.to_path_buf()
+            input
         } else {
             match request.basis {
                 ThreadPathBasis::Repository => repository
                     .as_ref()
                     .ok_or_else(|| CoreError::Git("This folder is not a Git checkout.".into()))?
-                    .join(input),
+                    .join(&input),
                 ThreadPathBasis::Thread => {
-                    let stripped = repeated_workspace_path(&scope.checkout, input)
-                        .map(|path| scope.checkout.join(path));
+                    let stripped = if task_folder_matched {
+                        None
+                    } else {
+                        repeated_workspace_path(&scope.checkout, &input)
+                            .map(|path| scope.checkout.join(path))
+                    };
                     stripped
                         .filter(|path| {
                             !crate::project::outside_files::reaches_remote(path)
                                 && navigation_file(&scope, path).is_some()
                         })
-                        .unwrap_or_else(|| scope.checkout.join(input))
+                        .unwrap_or_else(|| scope.checkout.join(&input))
                 }
             }
         };
@@ -569,9 +663,10 @@ impl Core {
         // resolve it.
         if crate::project::outside_files::reaches_remote(&target) {
             return Ok(ResolvedThreadPath {
-                cwd: thread.cwd,
+                cwd: stored.cwd,
                 checkout_path: None,
                 repository_path: None,
+                repo_id,
             });
         }
         let target = crate::governance::approvals::resolve_existing(&target);
@@ -599,23 +694,27 @@ impl Core {
                 .filter(|path| !path.as_os_str().is_empty())
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
         };
-        if self.store.thread(id)?.cwd != request.cwd {
+        // The thread may have moved while the path was resolved; the answer is only good for the
+        // folder the caller named, which stays the thread's even when the checkout is a repository's.
+        let current = self.store.thread(id)?;
+        if current.cwd != request.cwd {
             return Err(CoreError::StaleOwner);
         }
         Ok(ResolvedThreadPath {
-            cwd: thread.cwd,
+            cwd: current.cwd,
             checkout_path,
             repository_path,
+            repo_id,
         })
     }
 
     /// A thread's checkout, gated on trust like any other work in the folder.
     pub(crate) fn file_scope(&self, thread_id: &str) -> Result<(Thread, WriteScope)> {
-        let thread = self.store.thread(thread_id)?;
+        let thread = self.scoped_thread(thread_id)?;
         if !self.store.project(&thread.project_id)?.trusted {
             return Err(CoreError::FolderUntrusted);
         }
-        let scope = scope_of(&self.workspace.root()?, &thread);
+        let scope = scope_of(&self.config.data_dir, &self.workspace.root()?, &thread);
         Ok((thread, scope))
     }
 
@@ -936,6 +1035,7 @@ mod tests {
             checkout: root.clone(),
             engine_cwd: root,
             excluded: Vec::new(),
+            data_dir: None,
         };
         assert!(open_inside(&scope, "image.png", &fifo).is_err());
     }
@@ -956,6 +1056,7 @@ mod tests {
             checkout: dir.path().to_path_buf(),
             engine_cwd: dir.path().to_path_buf(),
             excluded: Vec::new(),
+            data_dir: None,
         };
         for bad in [
             ".git/config",
@@ -967,6 +1068,25 @@ mod tests {
             assert!(inside(&scope, bad).is_err(), "{bad}");
         }
         assert!(inside(&scope, "src/a.rs").is_ok());
+    }
+
+    #[test]
+    fn protected_account_files_are_refused_by_checkout_reads() {
+        let dir = crate::testing::TempDir::new();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("workspace/repo/p")).unwrap();
+        let protected = data.join("account-keys-default.store");
+        std::fs::write(&protected, "secret").unwrap();
+        let scope = WriteScope {
+            checkout: crate::util::canonicalize(dir.path()).unwrap(),
+            engine_cwd: crate::util::canonicalize(dir.path()).unwrap(),
+            excluded: Vec::new(),
+            data_dir: Some(data.clone()),
+        };
+        let relative = "data/account-keys-default.store";
+        assert!(inside(&scope, relative).is_err());
+        assert!(open_inside(&scope, relative, &protected).is_err());
+        assert!(inside(&scope, "data/workspace/repo/p/file.txt").is_ok());
     }
 
     #[cfg(unix)]
@@ -982,6 +1102,7 @@ mod tests {
             checkout: root.clone(),
             engine_cwd: root,
             excluded: Vec::new(),
+            data_dir: None,
         };
         assert!(inside(&scope, "meta/config").is_err());
         assert!(inside(&scope, "cfg").is_err());
@@ -1004,6 +1125,7 @@ mod tests {
             checkout: checkout.clone(),
             engine_cwd: checkout.clone(),
             excluded: vec![checkout.join("repo")],
+            data_dir: None,
         };
         use std::os::unix::fs::symlink;
         // A link out of the checkout, absolute or relative to its own folder.

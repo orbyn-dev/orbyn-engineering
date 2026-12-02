@@ -2,18 +2,26 @@
 //! This group holds the router, the task lifecycle, the verifier, the bus and the tools; the protocol's objects are in
 //! `orbyn-contracts` and their tables in `store`.
 
+mod accessibility;
 mod autopilot;
 mod background;
 mod background_daily;
 mod background_listeners;
 mod background_start;
 pub mod backtest;
+mod browser;
+mod budget;
 mod bus;
 mod cancel;
 pub(crate) mod capacity;
 pub mod changes;
 mod checks;
 mod classes;
+mod close_lead;
+mod codex_homes;
+mod dashboard;
+#[cfg(debug_assertions)]
+pub mod dev_seed;
 mod draft;
 pub mod escapes;
 mod filters;
@@ -22,14 +30,26 @@ pub mod fixtures;
 mod flow;
 mod gather;
 mod guard;
+mod http_probe;
 mod index_flags;
 mod leases;
+pub mod lessons;
+mod lessons_person;
+pub mod lessons_view;
 pub(crate) mod lifecycle;
+mod needs_you;
+pub mod oracle;
+mod page_detail;
 mod persist;
+mod person_check;
+mod person_start;
+mod preview;
+pub mod proposals;
 mod protect;
 mod recover;
 mod report;
 pub mod rerun;
+mod resume;
 mod retry_start;
 mod review;
 mod router;
@@ -37,16 +57,25 @@ mod score;
 mod settle;
 mod stamp;
 mod start;
+mod stop;
+mod task_ledger;
 mod tier_settings;
 mod tiers;
 mod tool;
 pub mod triggers;
 mod verify;
 mod view;
+mod visual;
+mod watch;
+pub(crate) mod worker_process;
 mod workers;
+mod working;
+mod worktree;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) use workers::worker_refusal;
 
 pub(crate) use autopilot::GateReview;
 pub use autopilot::{
@@ -54,12 +83,16 @@ pub use autopilot::{
     DIGEST_HOURS_MAX, DiffFacts, Grants, HELD_LIFETIME_SECS, IN_A_ROW, IN_A_RUN, MERGE_TOOLS,
     MergeOperation, MergeOutcome, MergeRequest, MergeTarget, Mode, ModeScope, Need, OFFSET_MAX,
     Outcome, PAGE_DEFAULT, PAGE_MAX, Page, RULES, Rate, RecentTotals, Refusal, ReviewAnswer,
-    ReviewItem, Risk, SHOWN_MAX, Scene, Scored, Summary, WatchOutcome, area_of, areas_of,
-    check_words, injection_in, lane_ran, owed_lanes, refuse, review_window, score, sensitive,
-    tier_of, valid_id,
+    ReviewItem, ReviewQueue, Risk, SHOWN_MAX, Scene, Scored, Summary, WatchOutcome, area_of,
+    areas_of, check_words, injection_in, lane_ran, owed_lanes, refuse, review_window, score,
+    sensitive, tier_of, valid_id,
 };
 pub use background::{
     BackgroundEnd, EVERY_HOURS_MAX, MINUTES_MAX, NAME_MAX, SETTING_MAX, TURNS_MAX,
+    WATCH_COMMAND_MAX,
+};
+pub use browser::{
+    BrowserHost, HostFailure, PageMetrics, PageReport, PageRequest, ShellBrowserHost, VIEWPORT,
 };
 pub use bus::{ASK_TOOL, BOARD_READ_TOOL, BOARD_WRITE_TOOL, BUS_TOOLS, Bus, Limits, POST_TOOL};
 pub use classes::{
@@ -68,7 +101,9 @@ pub use classes::{
 };
 pub use gather::{LeftOut, Machine};
 pub use guard::{find_secret, key_needles, redact, refuse_leak, refuse_secret, withhold};
-pub use leases::refuse_protected;
+pub(crate) use leases::LeaseGuard;
+pub use leases::{LEASE_RELEASE_TOOL, LEASE_REQUEST_TOOL, LEASE_TOOLS, refuse_protected};
+pub use needs_you::WORKER_STOPPED_TWICE;
 pub use protect::protected_changes;
 pub use review::{
     CHECK_FINDING_TOOL, CODE_LANE, FINDING_TOOL, FindingStatus, REVIEW_TOOL, REVIEW_TOOLS,
@@ -77,8 +112,8 @@ pub use review::{
 pub use router::{RouteFailure, RouteInput, RouteRefusal, route};
 pub use score::{EvalHistory, SEED_PASS_PERMILLE};
 pub use stamp::Stamper;
-pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider};
-pub use tool::{REPORT_TOOL, ROUTE_TOOL, START_TOOL, is_tool, tool_specs};
+pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider, tier_model};
+pub use tool::{REPORT_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs};
 pub use verify::Judgement;
 pub use view::EngineView;
 

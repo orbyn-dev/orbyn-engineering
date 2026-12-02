@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use orbyn_contracts as wire;
 use serde_json::Value;
 
 use super::classes::{commit_crew, file, pin_origin_here, rule, two};
@@ -10,6 +11,15 @@ use super::harness::{Turn, World, world_with};
 
 fn project_of(w: &World) -> String {
     w.core.store.thread(&w.lead).unwrap().project_id
+}
+
+/// The read's row for `path`: the read lists the paths the caller asked for, so a test finds the path it asked about
+/// rather than reading a place in that list.
+fn path_row<'a>(test: &'a wire::CrewClassTest, path: &str) -> &'a wire::CrewClassTestPath {
+    test.paths
+        .iter()
+        .find(|row| row.path == path)
+        .unwrap_or_else(|| panic!("the read has no {path} row: {:?}", test.paths))
 }
 
 #[tokio::test]
@@ -115,7 +125,8 @@ async fn a_project_read_equals_the_thread_read_of_the_same_checkout() {
         .unwrap();
     assert_eq!(by_thread.thread.as_deref(), Some(w.lead.as_str()));
     assert!(by_thread.worktree.is_some());
-    assert!(by_project.thread.is_none() && by_project.worktree.is_none());
+    assert!(by_project.thread.is_none() && by_project.worktree.is_some());
+    assert!(!by_project.linked_worktree && !by_thread.linked_worktree);
     assert!(by_project.working_copy_differs && by_project.commit.is_some());
     assert_eq!(asked_neutrally(&by_thread), asked_neutrally(&by_project));
     let paths = vec!["src/auth/x.rs".to_owned(), "docs/a.md".to_owned()];
@@ -132,7 +143,17 @@ async fn a_project_read_equals_the_thread_read_of_the_same_checkout() {
     assert_eq!(by_thread.thread.as_deref(), Some(w.lead.as_str()));
     assert!(by_project.thread.is_none());
     assert_eq!(asked_neutrally(&by_thread), asked_neutrally(&by_project));
-    assert_eq!(by_project.paths[0].classes[0].name, "auth");
+    let auth = path_row(&by_project, "src/auth/x.rs");
+    let classes: Vec<&str> = auth
+        .classes
+        .iter()
+        .map(|class| class.name.as_str())
+        .collect();
+    assert_eq!(
+        classes,
+        ["auth"],
+        "the auth rule is the one class the path matches"
+    );
 }
 
 #[tokio::test]
@@ -162,10 +183,11 @@ async fn a_project_read_keeps_the_default_branch_pin() {
         .crew_class_test(None, Some(&project), &paths)
         .await
         .unwrap();
-    let card = &test.paths[0].route_card;
+    let hit = path_row(&test, "src/a.rs");
+    let card = &hit.route_card;
     assert!(card.contains("The rules differ"), "{card}");
     // The stricter side applies: only what both allow.
-    let engines: Vec<&str> = test.paths[0]
+    let engines: Vec<&str> = hit
         .allowed_engines
         .as_ref()
         .unwrap()
@@ -207,4 +229,55 @@ async fn a_project_read_refuses_an_untrusted_or_removed_project() {
         test,
         Err(crate::error::CoreError::ProjectRemoved(_))
     ));
+}
+
+/// A project registered at a linked worktree reads that checkout: its label is the folder, `linked_worktree` is true, and the
+/// repository's own checkout is not linked. A page with a thread open compares the label with the thread's worktree.
+#[tokio::test]
+async fn a_project_read_names_its_checkout_and_says_when_it_is_a_linked_worktree() {
+    let w = two().await;
+    commit_crew(
+        &w.repo,
+        &file(vec![rule("auth", &["src/auth/**"], &["bravo"])]),
+    );
+    let own = w
+        .core
+        .crew_classes_view(None, Some(&project_of(&w)))
+        .await
+        .unwrap();
+    assert!(!own.linked_worktree);
+    assert!(own.worktree.is_some());
+
+    let linked = w.repo.with_file_name("feat-crew-map");
+    let made = std::process::Command::new("git")
+        .current_dir(&w.repo)
+        .args(["worktree", "add", "-q", "-b", "feat/crew-map"])
+        .arg(&linked)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let project = w
+        .core
+        .store
+        .add_project(crate::store::NewProject {
+            path: &linked.to_string_lossy(),
+            name: "linked",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    w.core.store.trust_project(&project.id, "t").unwrap();
+    let there = w
+        .core
+        .crew_classes_view(None, Some(&project.id))
+        .await
+        .unwrap();
+    assert!(there.linked_worktree);
+    assert_eq!(there.worktree.as_deref(), Some("feat-crew-map"));
+    assert_ne!(there.worktree, own.worktree);
+    assert_eq!(
+        there.rules, own.rules,
+        "the committed rules are the same file"
+    );
 }

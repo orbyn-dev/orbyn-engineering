@@ -48,7 +48,8 @@ describe("the log's own words", () => {
   it("says suggested when Crew set the gap", async () => {
     answers.log = { status: 200, body: log({ rows: [row({ id: "e", state: "confirmed", gap: "test_gap", gap_by: "core", decided_by: "person", decided_unix: 1 })] }) };
     render(<LiveEscapes view="log" />);
-    expect(await screen.findByText(/Test gap · suggested/)).toBeInTheDocument();
+    // The table's stacked cells repeat the gap too, in a label the wide layout hides: the chip is the row's own words.
+    expect(await screen.findByText(/Test gap · suggested/, { selector: ".cx-apchip" })).toBeInTheDocument();
   });
 });
 

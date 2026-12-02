@@ -2,6 +2,7 @@ import { serviceUrl } from "./origin";
 import { bridge } from "./bridge";
 import { api, authHeaders } from "./client";
 import { SseParser } from "./sse";
+import { followTopic } from "./streamHub";
 import type { ShellAction, ShellEvent } from "./types";
 
 const RETRY_MS = 3000;
@@ -15,8 +16,9 @@ let attached = false;
 /** True in the desktop app, once the service has said so. */
 export const inDesktopApp = () => attached;
 
-export async function readShellStatus(signal?: AbortSignal) {
-  const status = await api.shell(signal);
+/** `fresh`: a shell-changed event asked, so join no read sent before it, which may hold the older facts. */
+export async function readShellStatus(signal?: AbortSignal, fresh = false) {
+  const status = await api.shell(signal, fresh);
   attached = status.attached;
   return status;
 }
@@ -87,6 +89,21 @@ export function onDataChanged(listener: (what: string) => void): () => void {
 
 export const dataChanged = (what: string) => dataListeners.forEach((listener) => listener(what));
 
+const threadListeners = new Set<(threadId: string, seq: number) => void>();
+
+/**
+ * Calls back when the service appended an event to a thread's log that a window may want to follow (a terminal waiting for the
+ * person): the thread and the event's `seq`, with no payload. The event itself is only in the thread's log. Returns a stop function.
+ */
+export function onThreadNotice(listener: (threadId: string, seq: number) => void): () => void {
+  threadListeners.add(listener);
+  return () => {
+    threadListeners.delete(listener);
+  };
+}
+
+export const threadNotice = (threadId: string, seq: number) => threadListeners.forEach((listener) => listener(threadId, seq));
+
 /** Not a service topic: the event stream came back after a gap, so anything may have changed unheard. */
 export const ALL_DATA = "*";
 
@@ -104,6 +121,28 @@ export function zoomKeyAction(event: KeyboardEvent): ShellAction | null {
  * arrives, and the open stream costs one idle connection. Returns a stop function.
  */
 export function followShell(onEvent: (event: ShellEvent) => void): () => void {
+  let downSince: number | null = null;
+  return followTopic(
+    "shell",
+    {
+      frames: (events) => events.forEach((event) => onEvent(event as ShellEvent)),
+      status: (status) => {
+        if (status === "down") {
+          downSince ??= Date.now();
+        } else if (status === "live") {
+          // Same rule as the old stream: a stream back after a real gap says anything may have changed unheard.
+          if (downSince !== null && Date.now() - downSince >= REAL_GAP_MS) dataChanged(ALL_DATA);
+          downSince = null;
+        }
+      },
+      closed: () => undefined,
+    },
+    () => followShellOnItsOwn(onEvent),
+  );
+}
+
+/** The shell stream of a service that has no shared stream: one connection of its own. */
+function followShellOnItsOwn(onEvent: (event: ShellEvent) => void): () => void {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A menu command sent while the stream is down is lost, and Settings (Cmd+, ) is such a command, so a stream that

@@ -1,7 +1,7 @@
 import { recordUserPrompt } from "../../workspace";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftCheckout } from "../useDraftCheckout";
-import { ArrowUp, Bot, Folder, GitBranch, Paperclip, X } from "lucide-react";
+import { ArrowUp, Bot, ChevronDown, Folder, GitBranch, Paperclip, ShieldOff, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useCommand } from "../../../product/shell/shortcuts";
@@ -20,12 +20,16 @@ import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
+import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
+import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger } from "../../thread";
 import { DraftProjectPicker } from "../DraftProjectPicker";
-import { DRAFT_KEY, SCRATCH, useDraftStore, worktreePurpose } from "../../../product/state/draftStore";
+import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { DraftModelControls } from "./DraftModelControls";
+import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, sourceBodyToSend, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
-import { MAX_PREVIOUS_WORKTREES, uniquePurpose, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { NamingBranch, useNamingWait } from "./NamingBranch";
+import { branchNameSeed, recentWorktreePurposes, uniquePurpose, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 import { SUGGESTIONS } from "./suggestions";
 
 export { SCRATCH } from "../../../product/state/draftStore";
@@ -50,10 +54,38 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setPalette = useUi((state) => state.setPalette);
   const files = useDraftStore((state) => state.files);
   const setFiles = useDraftStore((state) => state.setFiles);
+  const snapShots = useDraftStore((state) => state.snapShots);
+  const setSnapShots = useDraftStore((state) => state.setSnapShots);
   const reused = useDraftStore((state) => state.reuseWorktree);
   const setReused = useDraftStore((state) => state.setReuseWorktree);
   const currentCheckout = useDraftStore((state) => state.currentCheckout);
   const fileInput = useRef<HTMLInputElement>(null);
+  const snapshot = useSnapshotDraftFlow({
+    kind: "draft",
+    threadId: null,
+    label: "new-thread composer",
+    receive: async (draft) => {
+      setSnapShots([...useDraftStore.getState().snapShots, {
+        key: draft.captureId,
+        file: draft.file,
+        name: draft.name,
+        preview: draft.preview,
+        source: draft.source,
+        captureId: draft.captureId,
+      }]);
+    },
+  });
+  const removeSnapshotText = (key: string) => {
+    setSnapShots(useDraftStore.getState().snapShots.map((entry) => entry.key === key
+      ? { ...entry, source: isSnapShotSource(entry.source) ? withoutAccessibleText(entry.source) : entry.source }
+      : entry));
+  };
+  const dropSnapshot = (key: string, captureId: string) => {
+    const shot = useDraftStore.getState().snapShots.find((entry) => entry.key === key);
+    if (shot) URL.revokeObjectURL(shot.preview);
+    void useSnapshot.getState().discard(captureId);
+    setSnapShots(useDraftStore.getState().snapShots.filter((entry) => entry.key !== key));
+  };
   const adoptLayout = useUi((state) => state.adoptDraftLayout);
   const [picker, setPicker] = useState<DOMRect | null>(null);
   const [openTraits, setOpenTraits] = useState<((element: HTMLElement) => void) | null>(null);
@@ -85,17 +117,21 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
 
-  // The frame is mounted before projects and engines arrive, so the composer takes focus once it shows.
+  // The frame is mounted before projects and engines arrive, so the composer takes focus once it shows. Only when nothing else
+  // holds it: a person who put focus on a sidebar row meanwhile (and is about to press F2 there) keeps it.
   const pending = !projects || !engines;
   useLayoutEffect(() => {
-    if (!pending) field.current?.focus();
+    if (pending) return;
+    const held = document.activeElement;
+    if (!held || held === document.body || held.tagName === "MAIN" || held.closest(".draft-layout")) field.current?.focus();
   }, [pending]);
   useEffect(() => {
     setPrefs({ draftProject: chosenProject });
   }, [chosenProject, setPrefs]);
 
-  const unmanaged = engine !== null && !engine.capabilities.managed;
+  const unmanaged = isUnmanaged(engine);
   // A mode the chosen engine does not offer would run Supervised, so it starts that way.
   const access = shownAccess(engine, chosenAccess);
 
@@ -105,14 +141,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setPrompt = (text: string) => setDraft(DRAFT_KEY, text);
   const AccessIcon = ACCESS[access].icon;
 
-  const earlier = [
-    ...new Set(
-      threads
-        .filter((thread) => thread.project_id === project?.id && thread.worktree)
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-        .map((thread) => worktreePurpose(thread.worktree?.path ?? "")),
-    ),
-  ].slice(0, MAX_PREVIOUS_WORKTREES);
+  const earlier = recentWorktreePurposes(threads, project?.id ?? null);
   previousWorktrees.current = earlier;
 
   const open = (kind: OpenMenu["kind"], element: HTMLElement) => {
@@ -128,21 +157,33 @@ export function DraftView({ projectId }: { projectId: string | null }) {
 
   /** Creates and starts one thread, leaving the draft and the route alone. */
   const launch = async (choice: ModelChoice, purpose: string | null, text: string) => {
+    const newWorktree = purpose !== null && purpose !== reused;
     const thread = await api.createThread({
       ...(project ? { project_id: project.id } : {}),
       engine: choice.engine,
       model: choice.model,
       title: null,
       worktree: purpose,
-      ...(purpose !== null && purpose !== reused && baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
+      ...(newWorktree ? { branch_name_seed: branchNameSeed(text) } : {}),
+      ...(newWorktree && baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
       skill_profile: null,
     });
     putThread(thread);
     const attached = await Promise.all(files.map((file) => api.uploadAttachment(thread.id, file)));
+    const shots = await Promise.all(snapShots.map(async (shot) => {
+      try {
+        const kept = await api.uploadAttachment(thread.id, shot.file);
+        if (isSnapShotSource(shot.source)) await api.attachmentSource(kept.id, sourceBodyToSend(shot.source, useUi.getState().snapshotIncludeAccessibility));
+        return kept;
+      } catch (failure) {
+        await useSnapshot.getState().discard(shot.captureId);
+        throw failure;
+      }
+    }));
     const run = await api.startRun(
       thread.id,
       text,
-      attached.map((file) => file.id),
+      [...attached, ...shots].map((file) => file.id),
       {
         ...(pickedEffort ? { effort: pickedEffort } : {}),
         ...(Object.keys(extras).length > 0 ? { options: extras } : {}),
@@ -174,6 +215,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       adoptLayout(thread.id);
       setPrompt("");
       setFiles([]);
+      setSnapShots([]);
       setReused(null);
       navigate({ name: "thread", id: thread.id });
     } catch (failure) {
@@ -194,6 +236,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
       setPrompt("");
       setFiles([]);
+      setSnapShots([]);
       useUi.getState().pushToast(`Started ${thread.title}`);
       recordUserPrompt();
     } catch (failure) {
@@ -246,6 +289,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       onClick={(event) => setPicker(event.currentTarget.getBoundingClientRect())}
                     >
                       {project.name}
+                      <ChevronDown size={14} aria-hidden />
                     </button>
                     ?
                   </>
@@ -267,11 +311,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     onClick={(event) => setPicker(event.currentTarget.getBoundingClientRect())}
                   >
                     No project
+                    <ChevronDown size={14} aria-hidden />
                   </button>
                 )}
               </p>
               <SkillsNotice />
-              {(project || pending) && !prompt ? (
+              {(project || pending) && !prompt && !naming ? (
                 <div className="draft-suggestions" role="group" aria-label="Suggestions">
                   {SUGGESTIONS.map(({ icon: Icon, label, text }) => (
                     <button
@@ -291,6 +336,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
             </div>
             <form
               className="composer"
+              aria-busy={naming || undefined}
               onSubmit={(event) => {
                 event.preventDefault();
                 void send();
@@ -304,6 +350,17 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   </p>
                 ) : null}
                 <div className="composer-box">
+                  {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
+                  {snapShots.map((shot) => (
+                    <SnapshotDraftChip
+                      key={shot.key}
+                      name={shot.name}
+                      preview={shot.preview}
+                      source={shot.source as SnapShotSource}
+                      onRemove={() => dropSnapshot(shot.key, shot.captureId)}
+                      onRemoveText={() => removeSnapshotText(shot.key)}
+                    />
+                  ))}
                   {files.length > 0 ? (
                     <ul className="attachment-strip" aria-label="Attachments">
                       {files.map((file, at) => (
@@ -355,6 +412,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       <IconButton label="Attach files" onClick={() => fileInput.current?.click()}>
                         <Paperclip size={16} aria-hidden />
                       </IconButton>
+                      {snapshot.button}
                     </span>
                     {engine ? (
                       <DraftModelControls
@@ -391,6 +449,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     </button>
                   </div>
                 </div>
+                {naming ? <NamingBranch /> : null}
                 <div className="composer-context">
                   {project ? (
                   <dl>
@@ -467,7 +526,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     <span />
                   )}
                   {unmanaged ? (
-                    <span>Unmanaged</span>
+                    <UnmanagedLabel engine={engine} variant="text" icon={<ShieldOff size={12} aria-hidden />} note />
                   ) : (
                     <button
                       type="button"

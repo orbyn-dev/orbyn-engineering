@@ -1,6 +1,8 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { highlight, type Token } from "../../content";
+import { CommentPeek, type PeekComment } from "./CommentPeek";
 import { lineCount, piecesOf, positionOf } from "./editorModel";
+import { rememberTabScroll, tabScrollOf } from "../../../product/state/fileTabMoves";
 
 /** Past this many lines the colour is off, so typing stays quick. */
 const COLOUR_LINES = 20_000;
@@ -25,6 +27,8 @@ export interface Mark {
 export const CodeEditor = forwardRef<
   CodeEditorHandle,
   {
+    /** The tab that shows this text: a moved tab restores the scroll its old tab had. */
+    viewKey?: string;
     text: string;
     label: string;
     grammar: string | null;
@@ -38,16 +42,53 @@ export const CodeEditor = forwardRef<
     /** The lines a comment is being written for, and the lines that already have one. */
     selected?: { from: number; to: number } | null;
     commented?: readonly number[];
+    /** The comments on the file, grouped here by line; a line with several opens one stacked card. */
+    comments?: readonly PeekComment[];
+    /** Removes one of those comments, exactly as the list under the editor does. */
+    onRemoveComment?(id: string): void;
     onChange(text: string): void;
     onCursor(position: { line: number; col: number }, offset: number): void;
   }
->(function CodeEditor({ text, label, grammar, readOnly, matches = [], current = -1, onComment, commentBlocked, selected = null, commented = [], onChange, onCursor }, ref) {
+>(function CodeEditor({ viewKey, text, label, grammar, readOnly, matches = [], current = -1, onComment, commentBlocked, selected = null, commented = [], comments, onRemoveComment, onChange, onCursor }, ref) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const latestScroll = useRef(scroll);
+  latestScroll.current = scroll;
+  // A moved or renamed file's new tab opens where the old tab was scrolled.
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (!viewKey || restored.current) return;
+    restored.current = true;
+    const kept = tabScrollOf(viewKey);
+    const element = area.current;
+    if (!kept || !element) return;
+    element.scrollTop = kept.top;
+    element.scrollLeft = kept.left;
+    setScroll(kept);
+  }, [viewKey]);
+  useEffect(() => {
+    if (!viewKey) return;
+    return () => rememberTabScroll(viewKey, latestScroll.current);
+  }, [viewKey]);
   const [cursor, setCursor] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
+  const [open, setOpen] = useState<number | null>(null);
   const lines = useMemo(() => text.split("\n"), [text]);
+  const commentsByLine = useMemo(() => {
+    const out = new Map<number, PeekComment[]>();
+    for (const comment of comments ?? []) {
+      const list = out.get(comment.line);
+      if (list) list.push(comment);
+      else out.set(comment.line, [comment]);
+    }
+    return out;
+  }, [comments]);
+  const commentedLines = useMemo(
+    () => (comments ? [...commentsByLine.keys()].sort((a, b) => a - b) : [...new Set(commented)].sort((a, b) => a - b)),
+    [comments, commentsByLine, commented],
+  );
   const coloured = grammar !== null && lines.length <= COLOUR_LINES;
   // Tokens follow the text a moment late; a line whose text changed shows plain until they catch up.
   const [tokens, setTokens] = useState<Token[][] | null>(null);
@@ -73,6 +114,22 @@ export const CodeEditor = forwardRef<
     },
     [onCursor],
   );
+  // A card whose line stops being commented (a removal, or an edit that hides comments) goes with it.
+  useEffect(() => {
+    if (open !== null && !commentsByLine.has(open)) setOpen(null);
+  }, [commentsByLine, open]);
+  const closePeek = useCallback(
+    (returnFocus: boolean) => {
+      if (returnFocus && open !== null) body.current?.querySelector<HTMLButtonElement>(`.ed-dot[data-line="${open}"]`)?.focus();
+      setOpen(null);
+    },
+    [open],
+  );
+  const removePeek = (id: string) => {
+    onRemoveComment?.(id);
+    setOpen(null);
+    area.current?.focus();
+  };
   useImperativeHandle(
     ref,
     () => ({
@@ -85,10 +142,11 @@ export const CodeEditor = forwardRef<
         const top = row * LINE;
         if (top < element.scrollTop || top + LINE * 2 > element.scrollTop + element.clientHeight) element.scrollTop = Math.max(0, top - element.clientHeight / 2);
         setScroll({ top: element.scrollTop, left: element.scrollLeft });
+        if (viewKey) rememberTabScroll(viewKey, { top: element.scrollTop, left: element.scrollLeft });
         report(element);
       },
     }),
-    [report],
+    [report, viewKey],
   );
 
   const offsets = useMemo(() => {
@@ -120,6 +178,7 @@ export const CodeEditor = forwardRef<
 
   return (
     <div
+      ref={body}
       className="ed-body"
       onFocusCapture={() => setFocused(true)}
       onBlurCapture={(event) => {
@@ -130,8 +189,8 @@ export const CodeEditor = forwardRef<
       <div
         className="ed-gutw"
         onMouseMove={(event) => {
-          // Over the + itself the line stays the one it marks.
-          if (!onComment || (event.target as HTMLElement).closest(".ed-plus")) return;
+          // Over the + or a dot the line stays the one it marks.
+          if (!onComment || (event.target as HTMLElement).closest(".ed-plus, .ed-dot")) return;
           const box = event.currentTarget.getBoundingClientRect();
           setHover(Math.min(Math.max(1, Math.floor((event.clientY - box.top - TOP + scroll.top) / LINE) + 1), total));
         }}
@@ -140,8 +199,23 @@ export const CodeEditor = forwardRef<
         <pre className="ed-gut" aria-hidden>
           <span style={{ transform: `translateY(${-scroll.top}px)` }}>{lines.map((_, at) => at + 1).join("\n")}</span>
         </pre>
-        {commented.map((line) => (
-          <i key={line} className="ed-dot" aria-hidden style={{ transform: `translateY(${TOP + (line - 1) * LINE - scroll.top}px)` }} />
+        {commentedLines.map((line) => (
+          <button
+            key={line}
+            type="button"
+            className="ed-dot"
+            data-line={line}
+            aria-label={`Comment on line ${line}`}
+            aria-haspopup="dialog"
+            aria-expanded={open === line}
+            style={{ transform: `translateY(${TOP + (line - 1) * LINE - scroll.top}px)` }}
+            onClick={() => setOpen(line)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              setOpen(line);
+            }}
+          />
         ))}
         {onComment && (hover ?? (focused ? row : null)) !== null ? (
           <button
@@ -203,12 +277,28 @@ export const CodeEditor = forwardRef<
             onChange(event.target.value);
             report(event.target);
           }}
-          onScroll={(event) => setScroll({ top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft })}
+          onScroll={(event) => {
+            const next = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
+            setScroll(next);
+            if (viewKey) rememberTabScroll(viewKey, next);
+          }}
           onSelect={(event) => report(event.currentTarget)}
           onKeyUp={(event) => report(event.currentTarget)}
           onClick={(event) => report(event.currentTarget)}
         />
       </div>
+      {open !== null && commentsByLine.has(open) ? (
+        <CommentPeek
+          key={open}
+          line={open}
+          lineTop={TOP + (open - 1) * LINE - scroll.top}
+          lineHeight={LINE}
+          body={body}
+          comments={commentsByLine.get(open) ?? []}
+          onClose={closePeek}
+          onRemove={removePeek}
+        />
+      ) : null}
     </div>
   );
 });

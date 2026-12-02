@@ -7,7 +7,42 @@ use crate::source_control::git::git;
 use orbyn_contracts::{ForgeStatus, PublishProject};
 use std::path::Path;
 
+/// Whether a host id is not in the person's turned-off list.
+fn host_enabled(disabled: &[String], id: &str) -> bool {
+    !disabled.iter().any(|host| host.as_str() == id)
+}
+
+/// Refuses work through a host the person turned off.
+pub(crate) fn ensure_host_enabled_for(disabled: &[String], forge: Forge) -> Result<()> {
+    if !host_enabled(disabled, forge.id()) {
+        return Err(CoreError::Invalid(format!(
+            "{} is turned off in Settings > Source control.",
+            forge.name()
+        )));
+    }
+    Ok(())
+}
+
 impl Core {
+    /// The hosts turned off for this computer, as the global setting holds them.
+    pub(crate) fn disabled_source_control_hosts(&self) -> Result<Vec<String>> {
+        Ok(self
+            .preference("disabled_source_control_hosts", None)?
+            .as_array()
+            .map(|hosts| {
+                hosts
+                    .iter()
+                    .filter_map(|host| host.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Refuses forge work when the person turned this host off in Settings.
+    pub(crate) fn ensure_host_enabled(&self, forge: Forge) -> Result<()> {
+        ensure_host_enabled_for(&self.disabled_source_control_hosts()?, forge)
+    }
+
     /// Creates the remote and pushes, through the origin-less project's chosen forge.
     pub async fn publish_project(
         &self,
@@ -40,6 +75,7 @@ impl Core {
                 ));
             }
         };
+        self.ensure_host_enabled(forge)?;
         self.scm_audit(actor, "git.publish", name, None)?;
         forge::publish(forge, cwd, name, request.private).await
     }
@@ -58,10 +94,16 @@ impl Core {
             let reads: Vec<_> = ALL_FORGES.into_iter().map(forge::forge_status).collect();
             Ok(futures_util::future::join_all(reads).await)
         };
-        self.scm_reads
+        let mut forges = self
+            .scm_reads
             .forges
             .get(&crate::util::swr::key(&["forges"]), "forges", rescan, read)
             .await
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let disabled = self.disabled_source_control_hosts().unwrap_or_default();
+        for status in &mut forges {
+            status.enabled = host_enabled(&disabled, &status.id);
+        }
+        forges
     }
 }

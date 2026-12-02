@@ -56,6 +56,53 @@ pub enum EngineHostErrorKind {
 }
 }
 
+wire_enum! {
+/// What a family's host last failed a run with, from the closed set of the protocol's error kinds, so a
+/// screen can word it ("Sign in again") without reading a message. Separate from how the host process failed.
+pub enum EngineHostRunError {
+    Auth,
+    RateLimit,
+    Network,
+    InvalidRequest,
+    Unsupported,
+    Cancelled,
+    Engine,
+    Host,
+    /// The engine no longer holds the conversation.
+    SessionLost,
+}
+}
+
+wire_enum! {
+/// Where one thread's work on a host is.
+pub enum EngineHostThreadState {
+    Starting,
+    Running,
+    Restarting,
+    Unavailable,
+}
+}
+
+wire! {
+/// A thread the host serves.
+pub struct EngineHostThread {
+    pub thread_id: String,
+    pub family: String,
+    pub state: EngineHostThreadState,
+}
+}
+
+wire! {
+/// The body of the person's stop or restart of a family's host (`POST /api/engine-host/{family}/stop` and
+/// `/restart`). A host that still has a background task open (a shell, a subagent, a workflow) is left
+/// running unless `stop_background` is true, because stopping it ends that work.
+pub struct EngineHostControl {
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub stop_background: bool,
+}
+}
+
 wire! {
 /// The last time a family's host failed.
 pub struct EngineHostCrash {
@@ -72,6 +119,28 @@ pub struct EngineHostCrash {
     pub message: String,
     /// The host's last words on stderr, credential-looking lines dropped, at most 1024 characters.
     pub stderr_tail: String,
+}
+}
+
+wire! {
+/// The SDK a family's engine host runs, as its `hello` names it.
+pub struct EngineHostSdk {
+    pub name: String,
+    pub version: String,
+}
+}
+
+wire! {
+/// The automatic restart a family's host waits for.
+pub struct EngineHostRestart {
+    /// The restart being waited for, counting from one inside the window.
+    pub attempt: u32,
+    /// The most restarts allowed inside the window.
+    pub limit: u32,
+    /// Whole seconds until the next try; absent when there is no deadline to report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub next_try_seconds: Option<u32>,
 }
 }
 
@@ -106,5 +175,46 @@ pub struct EngineHostStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub action: Option<String>,
+    /// The threads with a run open on the host now, so a screen can say which are working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub threads: Option<Vec<EngineHostThread>>,
+    /// What the family's latest finished run failed with; absent after a run that completed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_error_kind: Option<EngineHostRunError>,
+    /// RFC 3339, when the live host started running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub since: Option<String>,
+    /// The SDK package and version the live host's `hello` named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sdk: Option<EngineHostSdk>,
+    /// The requests the live host's `hello` says it implements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub capabilities: Option<Vec<String>>,
+    /// One host process serves every thread of the family.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub pooled: bool,
+    /// Present only while the family waits to restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restart: Option<EngineHostRestart>,
+    /// How many times the host stopped inside the restart window, for a family that gave up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stops_in_window: Option<u32>,
+    /// A Rust driver wraps the host for this family, so the person can run it by choosing the CLI path. Nothing
+    /// switches to it on its own: a down host under the SDK path still fails the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub has_driver: bool,
+    /// This build carries no SDK for the family; the host refused a run saying so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub sdk_missing: bool,
 }
 }

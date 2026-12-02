@@ -53,8 +53,8 @@ describe("the escape constants on the real thresholds read", () => {
   it("sends no write to draw: only the read ran", async () => {
     render(<LiveEscapeSettings />);
     await screen.findByText("Crew › Escapes");
+    await waitFor(() => expect(calls.filter(({ url }) => url === "/api/crew/escapes/thresholds")).toHaveLength(1));
     expect(posts(calls)).toHaveLength(0);
-    expect(calls.filter(({ url }) => url === "/api/crew/escapes/thresholds")).toHaveLength(1);
   });
 
   it("fails closed on an unreadable document: no constants, and a retry reads again", async () => {
@@ -87,6 +87,7 @@ describe("the escape constants on the real thresholds read", () => {
     await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     // The preview call was answered 404: let its response settle and the screen react before asserting, so a screen that drew anyway fails here.
     await act(async () => {
+      // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(container).toBeEmptyDOMElement();

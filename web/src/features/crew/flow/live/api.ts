@@ -1,9 +1,15 @@
-// The three reads Flow has: the crews that have work, a crew's tasks with the ten cells of each, and one task zoomed.
-// Review consent is an explicit local-person write; every Crew route is hidden with Preview off.
+// The reads Flow has: the crews that have work, a crew's tasks with the ten cells of each, one task zoomed, and the task
+// reads of its Run page and of its checks, artifacts and diff. Review consent is an explicit local-person write; every Crew
+// route is hidden with Preview off.
 import { ApiFailure, request } from "../../../../api/client";
 import type { FlowCrewList } from "../../../../generated/FlowCrewList";
 import type { FlowCrewRow } from "../../../../generated/FlowCrewRow";
 import type { FlowFilter } from "../../../../generated/FlowFilter";
+import type { FlowRunLink } from "../../../../generated/FlowRunLink";
+import type { FlowRunPage } from "../../../../generated/FlowRunPage";
+import type { CrewTaskLedger } from "../../../../generated/CrewTaskLedger";
+import type { CrewTaskLedgerLine } from "../../../../generated/CrewTaskLedgerLine";
+import type { FlowTaskArtifacts } from "../../../../generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import type { FlowTaskList } from "../../../../generated/FlowTaskList";
 import type { CrewReviewConsentInput } from "../../../../generated/CrewReviewConsentInput";
@@ -36,6 +42,37 @@ export function tasksPath(query: TaskQuery): string {
   return `/api/crew/flow/tasks?${params.toString()}`;
 }
 
+/** One work task's Run page: the prompt, the checks, what was not verified, the commit and the pull request. */
+export const readRun = (id: string, signal?: AbortSignal): Promise<FlowRunPage> =>
+  get<FlowRunPage>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/run`, signal);
+
+/**
+ * The Crew task whose run published one project's pull request: what the pull request page's Run tab reads. A `404` means
+ * no Crew task made it (or this service has no such read), and there is no Run tab.
+ */
+export const readRunLink = (project: string, number: number, signal?: AbortSignal): Promise<FlowRunLink> =>
+  get<FlowRunLink>(`/api/crew/flow/run-link?project=${encodeURIComponent(project)}&number=${number}`, signal);
+
+/** One task's checks, the artifacts they named and the change they read, pinned to the commit the task started from. */
+export const readTaskArtifacts = (id: string, signal?: AbortSignal): Promise<FlowTaskArtifacts> =>
+  get<FlowTaskArtifacts>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/artifacts`, signal);
+
+/** The most ledger pages one task read follows. */
+const LEDGER_PAGES = 5;
+const LEDGER_PAGE = 100;
+
+/** One task's restart history: the service's own fixed lines, oldest first, following `next_offset` for a few pages. */
+export async function readTaskLedger(id: string, signal?: AbortSignal): Promise<CrewTaskLedgerLine[]> {
+  const all: CrewTaskLedgerLine[] = [];
+  let next: number | null = 0;
+  for (let count = 0; next !== null && count < LEDGER_PAGES; count += 1) {
+    const page: CrewTaskLedger = await get<CrewTaskLedger>(`/api/crew/tasks/${encodeURIComponent(id)}/ledger?limit=${LEDGER_PAGE}&offset=${next}`, signal);
+    all.push(...page.lines);
+    next = page.next_offset ?? null;
+  }
+  return all;
+}
+
 export const flowApi = {
   consent: (task: string, input: CrewReviewConsentInput): Promise<CrewReviewConsentAnswer> => {
     if (!validTaskId(task)) throw new ApiFailure("invalid", "That task’s id is not valid.", 0);
@@ -54,4 +91,8 @@ export const flowApi = {
   },
   tasks: (query: TaskQuery, signal?: AbortSignal): Promise<FlowTaskList> => get<FlowTaskList>(tasksPath(query), signal),
   task: (id: string, signal?: AbortSignal): Promise<FlowTaskDetail> => get<FlowTaskDetail>(`/api/crew/flow/tasks/${encodeURIComponent(id)}`, signal),
+  run: readRun,
+  runLink: readRunLink,
+  artifacts: readTaskArtifacts,
+  ledger: readTaskLedger,
 };

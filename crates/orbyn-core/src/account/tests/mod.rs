@@ -130,6 +130,9 @@ fn globals(core: &Core) -> BTreeMap<String, String> {
 
 /// A valid value for `key` that differs from its current one, as a peer could send.
 fn foreign_value(core: &Core, key: &str) -> (Value, bool) {
+    if key == "disabled_source_control_hosts" {
+        return (json!(["github"]), true);
+    }
     let candidates = [
         json!(true),
         json!(false),
@@ -340,8 +343,7 @@ async fn rebinding_a_command_leaves_a_removal_marker_so_no_device_keeps_the_old_
     a.save_keybinding(&rule("mod+e", "sidebar.toggle")).unwrap();
     until(&b, |b| {
         let rules = b.keybindings().rules;
-        rules.iter().any(|r| r.key == "mod+e")
-            && !rules.iter().any(|r| r.key == "mod+y" && !r.remove)
+        rules.iter().any(|r| r.key == "mod+e") && !rules.iter().any(|r| r.key == "mod+y")
     })
     .await;
     let (old, _) = rule_field(&rule("mod+y", "sidebar.toggle"));

@@ -1,5 +1,9 @@
 //! Timeline data and file operations through the real service.
 
+#[path = "files/raw.rs"]
+mod raw;
+#[path = "files/repos.rs"]
+mod repos;
 mod support;
 
 use serde_json::{Value, json};
@@ -321,6 +325,108 @@ async fn metadata_needs_a_trusted_folder() {
     assert_eq!(code, 403);
 }
 
+/// A Git repository on `main` at `root`, with one commit holding `files`.
+fn repository(root: &std::path::Path, files: &[(&str, &str)]) -> std::path::PathBuf {
+    std::fs::create_dir_all(root).unwrap();
+    run_git(root, &["init", "-q", "-b", "main"]);
+    run_git(root, &["config", "user.email", "t@example.com"]);
+    run_git(root, &["config", "user.name", "T"]);
+    for (name, content) in files {
+        std::fs::write(root.join(name), content).unwrap();
+    }
+    run_git(root, &["add", "."]);
+    run_git(root, &["commit", "-q", "-m", "first"]);
+    root.to_path_buf()
+}
+
+/// The entries of a thread's file tree, for `repo`: absent is the primary repository.
+async fn tree(service: &Service, thread: &str, repo: Option<&str>) -> (u16, Value) {
+    let mut request = service.get(&format!("/api/threads/{thread}/files"));
+    if let Some(repo) = repo {
+        request = request.query(&[("repo_id", repo)]);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+/// One path's metadata, for `repo`: absent is the primary repository.
+async fn metadata_in(
+    service: &Service,
+    thread: &str,
+    path: &str,
+    repo: Option<&str>,
+) -> (u16, Value) {
+    let mut request = service
+        .get(&format!("/api/threads/{thread}/files/metadata"))
+        .query(&[("path", path)]);
+    if let Some(repo) = repo {
+        request = request.query(&[("repo_id", repo)]);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+/// One file's content, for `repo`: absent is the primary repository.
+async fn content_in(
+    service: &Service,
+    thread: &str,
+    path: &str,
+    repo: Option<&str>,
+) -> (u16, Value) {
+    let mut request = service
+        .get(&format!("/api/threads/{thread}/files/content"))
+        .query(&[("path", path)]);
+    if let Some(repo) = repo {
+        request = request.query(&[("repo_id", repo)]);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+/// One file search of a thread's checkout, for `repo`: absent is the primary repository.
+async fn search_in(
+    service: &Service,
+    thread: &str,
+    query: &str,
+    content: bool,
+    repo: Option<&str>,
+) -> (u16, Value) {
+    let mut request = service
+        .get(&format!("/api/threads/{thread}/files/search"))
+        .query(&[
+            ("q", query),
+            ("content", if content { "true" } else { "false" }),
+        ]);
+    if let Some(repo) = repo {
+        request = request.query(&[("repo_id", repo)]);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+/// The paths of a search answer, in order.
+fn paths(body: Value) -> Vec<String> {
+    body.as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["path"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The file names of a tree answer, in order; anything but `200` fails here.
+fn names((status, body): (u16, Value)) -> Vec<String> {
+    assert_eq!(status, 200, "{body}");
+    body.as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn metadata_reports_permission_bits_and_a_link_as_itself() {
@@ -505,227 +611,6 @@ async fn checkout(service: &Service, thread: &str) -> std::path::PathBuf {
     body["cwd"].as_str().unwrap().into()
 }
 
-#[tokio::test]
-async fn raw_bytes_serve_ranges_and_never_run_a_page_in_this_origin() {
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let root = checkout(&service, &thread).await;
-    let bytes: Vec<u8> = (0..=255).collect();
-    std::fs::write(root.join("clip.mp4"), &bytes).unwrap();
-    std::fs::write(root.join("page.html"), "<script>1</script>").unwrap();
-    std::fs::write(root.join("mark.svg"), "<svg/>").unwrap();
-    std::fs::write(root.join("doc.pdf"), "%PDF").unwrap();
-
-    let whole = raw(&service, &thread, "clip.mp4")
-        .await
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(whole.status(), 200);
-    assert_eq!(header(&whole, "content-type"), "video/mp4");
-    assert_eq!(header(&whole, "accept-ranges"), "bytes");
-    assert_eq!(header(&whole, "x-content-type-options"), "nosniff");
-    assert!(header(&whole, "content-disposition").starts_with("inline"));
-    let tag = header(&whole, "etag").to_owned();
-    assert_eq!(whole.bytes().await.unwrap().as_ref(), &bytes[..]);
-
-    let part = raw(&service, &thread, "clip.mp4")
-        .await
-        .header("Range", "bytes=10-19")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(part.status(), 206);
-    assert_eq!(header(&part, "content-range"), "bytes 10-19/256");
-    assert_eq!(header(&part, "content-length"), "10");
-    assert_eq!(part.bytes().await.unwrap().as_ref(), &bytes[10..20]);
-
-    let tail = raw(&service, &thread, "clip.mp4")
-        .await
-        .header("Range", "bytes=-6")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(tail.bytes().await.unwrap().as_ref(), &bytes[250..]);
-
-    let past = raw(&service, &thread, "clip.mp4")
-        .await
-        .header("Range", "bytes=256-")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(past.status(), 416);
-    assert_eq!(header(&past, "content-range"), "bytes */256");
-
-    // A file that changed answers in full, so two versions are never stitched.
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(root.join("clip.mp4"), b"newer").unwrap();
-    let stale = raw(&service, &thread, "clip.mp4")
-        .await
-        .header("Range", "bytes=0-1")
-        .header("If-Range", &tag)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(stale.status(), 200);
-    assert_eq!(stale.bytes().await.unwrap().as_ref(), b"newer");
-
-    let fresh = raw(&service, &thread, "clip.mp4")
-        .await
-        .send()
-        .await
-        .unwrap();
-    let tag = header(&fresh, "etag").to_owned();
-    let same = raw(&service, &thread, "clip.mp4")
-        .await
-        .header("If-None-Match", &tag)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(same.status(), 304);
-
-    let page = raw(&service, &thread, "page.html")
-        .await
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(header(&page, "content-type"), "application/octet-stream");
-    assert!(header(&page, "content-disposition").starts_with("attachment"));
-
-    let svg = raw(&service, &thread, "mark.svg")
-        .await
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(header(&svg, "content-type"), "image/svg+xml");
-    assert!(header(&svg, "content-security-policy").contains("sandbox"));
-
-    let pdf = raw(&service, &thread, "doc.pdf")
-        .await
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(header(&pdf, "content-type"), "application/pdf");
-    assert_eq!(header(&pdf, "content-security-policy"), "");
-
-    let forced = service
-        .get(&format!("/api/threads/{thread}/files/raw"))
-        .query(&[("path", "mark.svg"), ("download", "true")])
-        .send()
-        .await
-        .unwrap();
-    assert!(header(&forced, "content-disposition").starts_with("attachment"));
-}
-
-#[tokio::test]
-async fn raw_bytes_stay_inside_the_checkout_and_behind_the_token() {
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let root = checkout(&service, &thread).await;
-    std::fs::write(dir.path().join("outside.png"), "secret").unwrap();
-    std::fs::write(root.join("in.png"), "ok").unwrap();
-    std::fs::create_dir_all(root.join("sub")).unwrap();
-
-    for path in [
-        "../outside.png",
-        "sub/../../outside.png",
-        "/etc/hosts",
-        ".git/config",
-        ".GIT/config",
-    ] {
-        let response = raw(&service, &thread, path).await.send().await.unwrap();
-        assert_eq!(response.status(), 400, "{path}");
-    }
-    let folder = raw(&service, &thread, "sub").await.send().await.unwrap();
-    assert_eq!(folder.status(), 400);
-    let missing = raw(&service, &thread, "none.png")
-        .await
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(missing.status(), 404);
-
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(dir.path().join("outside.png"), root.join("link.png")).unwrap();
-        std::os::unix::fs::symlink(".git/config", root.join("cfg.png")).unwrap();
-        for path in ["link.png", "cfg.png"] {
-            let linked = raw(&service, &thread, path).await.send().await.unwrap();
-            assert_eq!(linked.status(), 400, "{path}");
-        }
-    }
-
-    // An image element cannot set a header, so this route takes the token in the URL,
-    // and no other route gains that.
-    let url = format!("{}/api/threads/{thread}/files/raw", service.url);
-    let anonymous = service
-        .client
-        .get(&url)
-        .query(&[("path", "in.png")])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(anonymous.status(), 401);
-    let wrong = service
-        .client
-        .get(&url)
-        .query(&[("path", "in.png"), ("token", "wrong")])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(wrong.status(), 401);
-    let good = service
-        .client
-        .get(&url)
-        .query(&[("path", "in.png"), ("token", service.token.as_str())])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(good.status(), 200);
-    let other = service
-        .client
-        .get(format!(
-            "{}/api/threads/{thread}/files/content",
-            service.url
-        ))
-        .query(&[("path", "in.png"), ("token", service.token.as_str())])
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(other.status(), 401);
-}
-
-#[tokio::test]
-async fn raw_bytes_need_a_trusted_folder() {
-    let dir = TempDir::new();
-    let service = Service::start(&dir.path().join("data"), Options::default());
-    let folder = dir.path().join("project");
-    std::fs::create_dir_all(&folder).unwrap();
-    let project = service.project(&folder, false).await;
-    let thread = service.thread(&project, "codex").await;
-    let response = raw(&service, &thread, "a.png").await.send().await.unwrap();
-    assert_eq!(response.status(), 403);
-}
-
-#[tokio::test]
-async fn raw_bytes_refuse_a_file_past_the_limit() {
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let root = checkout(&service, &thread).await;
-    // A sparse file, so this takes no disk.
-    let huge = std::fs::File::create(root.join("huge.mp4")).unwrap();
-    huge.set_len(orbyn_core::project::file_bytes::MAX_RAW_BYTES + 1)
-        .unwrap();
-    let response = raw(&service, &thread, "huge.mp4")
-        .await
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 413);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["code"], "file_too_large");
-}
-
 async fn outside(service: &Service, thread: &str, path: &str) -> (u16, Value) {
     let response = service
         .get(&format!("/api/threads/{thread}/files/outside"))
@@ -741,172 +626,132 @@ fn full(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-#[tokio::test]
-async fn an_outside_file_is_shown_read_only_and_never_written() {
+fn repository_with_file(path: &std::path::Path, file: &str, content: &str) {
+    std::fs::create_dir_all(path).unwrap();
+    run_git(path, &["init", "-q", "-b", "main"]);
+    run_git(path, &["config", "user.email", "t@example.com"]);
+    run_git(path, &["config", "user.name", "T"]);
+    run_git(path, &["config", "maintenance.auto", "false"]);
+    std::fs::write(path.join(file), content).unwrap();
+    run_git(path, &["add", "."]);
+    run_git(path, &["commit", "-q", "-m", "first"]);
+}
+
+/// A service with the multi-repository beta on and a thread in two repositories, each on
+/// its own worktree of the thread's folder. Both worktrees hold `same.png` with different
+/// bytes: the primary's is `primary` and the other repository's is `other`.
+struct RepoThread {
+    // The service stops before the folder it holds is removed: fields drop in this order.
+    service: Service,
+    project: String,
+    other: String,
+    thread: String,
+    cwd: std::path::PathBuf,
+    primary_root: std::path::PathBuf,
+    other_root: std::path::PathBuf,
+    _dir: TempDir,
+}
+
+async fn repo_thread() -> RepoThread {
+    repo_thread_with(Vec::new()).await
+}
+
+/// The same fixture with extra service environment, for a route that needs something the raw
+/// tests do not (a browser path, or a PATH holding a fake editor).
+async fn repo_thread_with(extra_env: Vec<(String, String)>) -> RepoThread {
     let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let root = checkout(&service, &thread).await;
-    let elsewhere = dir.path().join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    let page = elsewhere.join("report.html");
-    std::fs::write(&page, "<script>parent.x=1</script><p>hi</p>").unwrap();
-
-    let (code, body) = outside(&service, &thread, &full(&page)).await;
-    assert_eq!(code, 200, "{body}");
-    assert_eq!(body["outside"], true);
-    assert_eq!(body["read_only"], true);
-    assert_eq!(body["content"], "<script>parent.x=1</script><p>hi</p>");
-    assert!(body.get("revision").is_none(), "nothing to save against");
-
-    // No route writes it: the checkout save refuses a full path, and the outside
-    // route has no write method.
-    let (code, _) = write(
-        &service,
-        &thread,
-        json!({ "path": full(&page), "content": "pwned", "base_revision": null }),
-    )
-    .await;
-    assert_eq!(code, 400);
-    let put = service
-        .client
-        .put(format!(
-            "{}/api/threads/{thread}/files/outside",
-            service.url
-        ))
-        .query(&[("path", full(&page))])
-        .bearer_auth(&service.token)
-        .json(&json!({ "content": "pwned" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(put.status(), 405);
-    assert_eq!(
-        std::fs::read_to_string(&page).unwrap(),
-        "<script>parent.x=1</script><p>hi</p>"
+    let mut env = vec![("ORBYN_MULTI_REPO".into(), "1".into())];
+    env.extend(extra_env);
+    let service = Service::start(
+        &dir.path().join("data"),
+        Options {
+            env,
+            ..Options::default()
+        },
     );
+    let main = dir.path().join("main");
+    repository_with_file(&main, "same.png", "primary");
+    let project = service.project(&main, true).await;
+    let other = dir.path().join("other");
+    repository_with_file(&other, "same.png", "other");
+    let (status, row) = service
+        .send(
+            &format!("/api/projects/{project}/repos/add-folder"),
+            json!({ "path": full(&other) }),
+        )
+        .await;
+    assert_eq!(status, 200, "{row}");
+    let other_repo = row["id"].as_str().unwrap().to_owned();
+    let (status, body) = service
+        .send(
+            &format!("/api/projects/{project}/repos/{other_repo}/trust"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, thread) = service
+        .send(
+            &format!("/api/projects/{project}/repo-threads"),
+            json!({
+                "repos": [
+                    { "repo_id": project, "base_branch": "main" },
+                    { "repo_id": other_repo, "base_branch": "main" },
+                ],
+                "engine": "codex",
+                "model": null,
+                "permission_mode": "full_access",
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{thread}");
+    let thread = thread["id"].as_str().unwrap().to_owned();
+    let held = service.json(&format!("/api/threads/{thread}")).await;
+    let cwd = std::path::PathBuf::from(held["cwd"].as_str().unwrap());
+    let listed = service.json(&format!("/api/threads/{thread}/repos")).await;
+    let worktree = |repo_id: &str| {
+        let name = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["repo_id"] == repo_id)
+            .unwrap_or_else(|| panic!("no row for {repo_id}: {listed}"))["name"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        cwd.join(name)
+    };
+    RepoThread {
+        primary_root: worktree(&project),
+        other_root: worktree(&other_repo),
+        service,
+        project,
+        other: other_repo,
+        thread,
+        cwd,
+        _dir: dir,
+    }
+}
 
-    // A folder outside is neither read nor listed, by either route.
-    let (code, _) = outside(&service, &thread, &full(&elsewhere)).await;
-    assert_eq!(code, 400);
-    let listing = service
-        .get(&format!("/api/threads/{thread}/files"))
-        .query(&[("path", full(&elsewhere))])
+/// `GET .../files/raw` for one path, with the repository the caller names (absent is the
+/// primary) and, when asked, the download flag.
+async fn raw_of(
+    service: &Service,
+    thread: &str,
+    path: &str,
+    repo: Option<&str>,
+    download: bool,
+) -> reqwest::Response {
+    let mut query = vec![("path".to_owned(), path.to_owned())];
+    if let Some(repo) = repo {
+        query.push(("repo_id".to_owned(), repo.to_owned()));
+    }
+    if download {
+        query.push(("download".to_owned(), "true".to_owned()));
+    }
+    service
+        .get(&format!("/api/threads/{thread}/files/raw"))
+        .query(&query)
         .send()
         .await
-        .unwrap();
-    assert_eq!(listing.status(), 400);
-
-    // A relative path names nothing here; `..` lands where it lands.
-    let (code, _) = outside(&service, &thread, "../elsewhere/report.html").await;
-    assert_eq!(code, 400);
-    std::fs::write(root.join("inside.txt"), "in").unwrap();
-    let dotted = root
-        .join("..")
-        .join(root.file_name().unwrap())
-        .join("inside.txt");
-    let (code, body) = outside(&service, &thread, &full(&dotted)).await;
-    assert_eq!(code, 400, "{body}");
-
-    // Orbyn's own data, which holds the token, is never shown.
-    let data = dir.path().join("data");
-    let any = std::fs::read_dir(&data)
         .unwrap()
-        .flatten()
-        .find(|entry| entry.path().is_file())
-        .unwrap()
-        .path();
-    let (code, _) = outside(&service, &thread, &full(&any)).await;
-    assert_eq!(code, 400);
-
-    // Missing is a 404 and the cap is the checkout read's 4 MiB.
-    let (code, _) = outside(&service, &thread, &full(&elsewhere.join("gone.txt"))).await;
-    assert_eq!(code, 404);
-    let big = elsewhere.join("big.log");
-    std::fs::File::create(&big)
-        .unwrap()
-        .set_len(4 * 1024 * 1024 + 1)
-        .unwrap();
-    let (code, body) = outside(&service, &thread, &full(&big)).await;
-    assert_eq!(code, 200);
-    assert_eq!(body["truncated"], true);
-    assert_eq!(body["content"], "");
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_link_outside_is_judged_where_it_lands() {
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let root = checkout(&service, &thread).await;
-    std::fs::write(root.join("secret.txt"), "in").unwrap();
-    let elsewhere = dir.path().join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    std::fs::write(elsewhere.join("real.txt"), "out").unwrap();
-    std::os::unix::fs::symlink(root.join("secret.txt"), elsewhere.join("into")).unwrap();
-    std::os::unix::fs::symlink(dir.path().join("data"), elsewhere.join("data")).unwrap();
-    std::os::unix::fs::symlink(elsewhere.join("real.txt"), elsewhere.join("ok")).unwrap();
-    let (code, _) = outside(&service, &thread, &full(&elsewhere.join("into"))).await;
-    assert_eq!(code, 400);
-    let token = std::fs::read_dir(dir.path().join("data"))
-        .unwrap()
-        .flatten()
-        .find(|entry| entry.path().is_file())
-        .unwrap()
-        .file_name();
-    let through = elsewhere.join("data").join(token);
-    let (code, _) = outside(&service, &thread, &full(&through)).await;
-    assert_eq!(code, 400);
-    let (code, body) = outside(&service, &thread, &full(&elsewhere.join("ok"))).await;
-    assert_eq!(code, 200);
-    assert_eq!(body["content"], "out");
-    assert_eq!(body["path"], full(&elsewhere.join("real.txt")));
-}
-
-#[cfg(windows)]
-#[tokio::test]
-async fn windows_path_forms_reach_an_outside_file() {
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let root = checkout(&service, &thread).await;
-    std::fs::write(root.join("inside.txt"), "in").unwrap();
-    let elsewhere = dir.path().join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    std::fs::write(elsewhere.join("Notes.txt"), "out").unwrap();
-    let native = full(&elsewhere.join("Notes.txt"));
-    for spelling in [
-        native.clone(),
-        native.replace('\\', "/"),
-        native.to_lowercase(),
-        format!(r"\\?\{native}"),
-    ] {
-        let (code, body) = outside(&service, &thread, &spelling).await;
-        assert_eq!(code, 200, "{spelling}: {body}");
-        assert_eq!(body["content"], "out");
-    }
-    // The checkout in another case is still the checkout.
-    let shouted = full(&root.join("inside.txt")).to_uppercase();
-    let (code, _) = outside(&service, &thread, &shouted).await;
-    assert_eq!(code, 400);
-    // Another machine is refused before it is contacted.
-    for remote in [
-        r"\\server.invalid\share\a.txt",
-        r"\\?\UNC\server.invalid\share\a.txt",
-    ] {
-        let (code, body) = outside(&service, &thread, remote).await;
-        assert_eq!(code, 400, "{remote}: {body}");
-    }
-}
-
-#[tokio::test]
-async fn an_untrusted_folder_shows_nothing_outside_either() {
-    let dir = TempDir::new();
-    let service = Service::start(&dir.path().join("data"), Options::default());
-    let folder = dir.path().join("project");
-    std::fs::create_dir_all(&folder).unwrap();
-    let project = service.project(&folder, false).await;
-    let thread = service.thread(&project, "codex").await;
-    let file = dir.path().join("note.txt");
-    std::fs::write(&file, "x").unwrap();
-    let (code, _) = outside(&service, &thread, &full(&file)).await;
-    assert_eq!(code, 403);
 }

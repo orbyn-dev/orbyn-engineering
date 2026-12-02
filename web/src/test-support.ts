@@ -1,17 +1,23 @@
 /** Serves the mock API through a stubbed fetch, including a live SSE stream. */
 import { vi } from "vitest";
+import { withoutSharedStream } from "./api/streamHub";
 import { createMockApi, type MockApi } from "../mock/api";
 
 export function installMockFetch(options: { stepMs?: number } = {}): MockApi {
   const mock = createMockApi({ stepMs: options.stepMs ?? 0 });
   const encoder = new TextEncoder();
+  // The mock offers no shared stream, so every follow runs on its own old one.
+  withoutSharedStream();
 
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      if (input.startsWith("/api/engines/update-events")) {
-        // No engine update runs in the mock, so the stream stays open and quiet.
+      if (
+        input.startsWith("/api/engines/update-events") ||
+        input.startsWith("/api/environment/events")
+      ) {
+        // The mock pushes neither engine updates nor environment themes, so the stream stays open and quiet.
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             init?.signal?.addEventListener("abort", () =>

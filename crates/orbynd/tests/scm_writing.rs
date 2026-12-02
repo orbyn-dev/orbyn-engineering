@@ -110,7 +110,7 @@ async fn explicit_blank_uses_strict_selected_provider_and_real_diff() {
         .collect();
     let after = |flag| args[args.iter().position(|arg| *arg == flag).unwrap() + 1];
     assert_eq!(after("--tools"), "");
-    assert_eq!(after("--model"), "chosen-model");
+    assert_eq!(after("--model"), "haiku");
     assert_eq!(after("--permission-mode"), "dontAsk");
     for flag in [
         "--strict-mcp-config",
@@ -125,6 +125,35 @@ async fn explicit_blank_uses_strict_selected_provider_and_real_diff() {
     assert_eq!(boundary["ide"], "0");
     let private = boundary["cwd"].as_str().unwrap();
     assert!(!Path::new(private).exists(), "request directory retired");
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_per_engine_text_model_is_used_for_writing() {
+    let (dir, service, thread, record) = fixture("claude").await;
+    let cwd = dir.path().join("project");
+    let response = service
+        .client
+        .put(format!("{}/api/preferences", service.url))
+        .bearer_auth(&service.token)
+        .json(&json!({"values": {"text_generation_models": {
+            "codex": "fake-big", "claude": "fable"
+        }}}))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+    std::fs::write(cwd.join("tracked.txt"), "changed\n").unwrap();
+    let (status, result) = service
+        .send(
+            &format!("/api/threads/{thread}/git/action"),
+            json!({"commit_message":""}),
+        )
+        .await;
+    assert_eq!(status, 200, "{result}");
+    let args = std::fs::read_to_string(record.with_extension("args")).unwrap();
+    assert!(args.contains("fable"), "{args}");
+    assert!(!args.contains("fake-big"), "{args}");
     service.stop().await;
 }
 
@@ -222,7 +251,7 @@ async fn project_style_overrides_global_and_reset_restores_inheritance() {
             .json(&body)
             .send()
     };
-    assert!(put("/api/preferences".into(), json!({"values":{"source_control_writing_style":{"mode":"custom","custom_instructions":"Global sentence"},"text_generation_model":"explicit-writer"}})).await.unwrap().status().is_success());
+    assert!(put("/api/preferences".into(), json!({"values":{"source_control_writing_style":{"mode":"custom","custom_instructions":"Global sentence"},"text_generation_model":"fable"}})).await.unwrap().status().is_success());
     let path = format!("/api/projects/{project}/preferences");
     assert!(put(path.clone(), json!({"values":{"source_control_writing_style":{"mode":"custom","custom_instructions":"Project sentence"}}})).await.unwrap().status().is_success());
     std::fs::write(cwd.join("tracked.txt"), "[bad-scm-text]\n").unwrap();
@@ -238,7 +267,7 @@ async fn project_style_overrides_global_and_reset_restores_inheritance() {
     assert!(
         std::fs::read_to_string(record.with_extension("args"))
             .unwrap()
-            .contains("explicit-writer")
+            .contains("fable")
     );
     assert!(
         put(
@@ -643,19 +672,58 @@ async fn git_older_than_2_40_never_reads_the_change_for_generation() {
     )
     .unwrap();
     std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let record = dir.path().join("one-shot.txt");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let options = Options {
+    old_git_refuses_generation(&dir, stand_in_options(&dir, &bin)).await;
+}
+
+/// The Windows twin of [`git_older_than_2_40_never_reads_the_change_for_generation`]. Windows
+/// resolves the bare name `git` to `git.exe` only, so a `.cmd` shim is never reached here: the
+/// stand-in is this repository's test double copied under that name, which answers `version` with
+/// an old Git and forwards every other call to the real one.
+#[cfg(windows)]
+#[tokio::test]
+async fn git_older_than_2_40_never_reads_the_change_for_generation_on_windows() {
+    let dir = TempDir::new();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_orbyn-fake-engine"), bin.join("git.exe")).unwrap();
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|folder| folder.join("git.exe"))
+        .find(|candidate| candidate.is_file())
+        .expect("Git is installed");
+    let mut options = stand_in_options(&dir, &bin);
+    options
+        .env
+        .push(("ORBYN_FAKE_GIT_REAL".into(), real.to_string_lossy().into()));
+    options
+        .env
+        .push(("USERPROFILE".into(), dir.path().to_str().unwrap().into()));
+    old_git_refuses_generation(&dir, options).await;
+}
+
+/// The service's environment for the old-Git cases: the stand-in's folder first on `PATH`, the
+/// engine's one-shot record, and a home outside the developer's.
+fn stand_in_options(dir: &TempDir, bin: &Path) -> Options {
+    let path = std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    Options {
         env: vec![
-            ("PATH".into(), path),
+            ("PATH".into(), path.to_string_lossy().into_owned()),
             (
                 "ORBYN_FAKE_ONE_SHOT_FILE".into(),
-                record.to_str().unwrap().into(),
+                dir.path().join("one-shot.txt").to_str().unwrap().into(),
             ),
             ("HOME".into(), dir.path().to_str().unwrap().into()),
         ],
         ..Default::default()
-    };
+    }
+}
+
+/// What both stand-ins share once an old `git` answers first on `PATH`: generation is refused, the
+/// engine is asked for nothing, and the commit falls back to the thread title.
+async fn old_git_refuses_generation(dir: &TempDir, options: Options) {
+    let record = dir.path().join("one-shot.txt");
     let cwd = dir.path().join("project");
     std::fs::create_dir_all(&cwd).unwrap();
     run_git(&cwd, &["init", "-q", "-b", "main"]);

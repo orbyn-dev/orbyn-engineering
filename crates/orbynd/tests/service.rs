@@ -1,11 +1,16 @@
 //! Service-level contracts through real HTTP against the real binary.
 
+#[path = "service/host_tools.rs"]
+mod host_tools;
+#[path = "service/static_ui.rs"]
+mod static_ui;
 mod support;
 
 use std::time::Duration;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use serde_json::{Value, json};
-use support::{Options, Service, TempDir, setup, text_of, types_of};
+use support::{Options, Service, TempDir, setup, setup_adopted, text_of, types_of};
 
 #[tokio::test]
 async fn token_is_required_on_api_agui_and_ws() {
@@ -461,7 +466,7 @@ async fn replay_then_live_has_no_gap_or_duplicate() {
             let mut events: Vec<Value> = Vec::new();
             use futures_util::StreamExt;
             while let Some(Ok(chunk)) = body.next().await {
-                for frame in parser.push(&chunk) {
+                for frame in parser.push(&chunk).expect("test SSE frames fit the cap") {
                     events.push(serde_json::from_str(&frame).unwrap());
                 }
                 if events
@@ -620,6 +625,89 @@ async fn crash_recovery_interrupts_runs_and_expires_approvals() {
 }
 
 #[tokio::test]
+async fn a_crash_while_an_approval_is_open_closes_the_tool_call_and_interrupts_the_run() {
+    let dir = TempDir::new();
+    let launches = dir.path().join("launches");
+    let options = || Options {
+        env: vec![(
+            "ORBYN_FAKE_LAUNCH_FILE".into(),
+            launches.to_string_lossy().into_owned(),
+        )],
+        ..Options::default()
+    };
+    let (service, thread) = setup_adopted(&dir, options(), "codex").await;
+    // The interrupted thread must not continue by itself, or the recovered state is a new run. The
+    // PUT is checked, not fired and forgotten: a preference that silently failed to save would
+    // surface later as "recovery must not start an engine turn" and hide the real cause.
+    let off = json!({ "values": { "continue_threads_after_update": false } });
+    let response = service
+        .client
+        .put(format!("{}/api/preferences", service.url))
+        .bearer_auth(&service.token)
+        .json(&off)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        200,
+        "the preference is saved before the crash"
+    );
+    let saved: Value = response.json().await.unwrap();
+    let stored = saved
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["key"] == "continue_threads_after_update")
+        .unwrap_or_else(|| panic!("the preference was not written: {saved}"));
+    assert_eq!(stored["value"], false, "{saved}");
+    service.admit(&thread, "[approve]").await;
+    // The kill point is the fake engine's own record that it started the turn, not a sleep: the
+    // approval then proves the tool call is open and the service has written it down.
+    service.wait_for_launch("codex-turn").await;
+    let approval = service.pending().await;
+    assert_eq!(service.run_state(&thread).await, "awaiting_approval");
+    let launches_before = service.launches().len();
+
+    let reopened = service.restart();
+
+    // The dead process left the tool call open and its approval undecided; recovery closes both,
+    // ends the run interrupted, and starts no engine turn for it.
+    assert_eq!(reopened.run_state(&thread).await, "interrupted");
+    let expired = reopened.json("/api/approvals?state=expired").await;
+    assert!(
+        expired
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == approval["id"]),
+        "the approval is not expired: {expired}"
+    );
+    let events = reopened.all_events(&thread).await;
+    let open = events
+        .iter()
+        .find(|event| event["event"]["type"] == "TOOL_CALL_START")
+        .expect("the crash caught a tool call open");
+    let tool_call = open["event"]["toolCallId"].clone();
+    let note = events
+        .iter()
+        .find(|event| {
+            event["event"]["type"] == "TOOL_CALL_RESULT"
+                && event["event"]["toolCallId"] == tool_call
+        })
+        .unwrap_or_else(|| panic!("the open tool call {tool_call} was not closed: {events:?}"));
+    assert_eq!(note["event"]["content"], "Interrupted before a result.");
+    let last = events.last().unwrap();
+    assert_eq!(last["event"]["type"], "RUN_ERROR");
+    assert_eq!(last["event"]["code"], "interrupted");
+    assert_eq!(
+        reopened.launches().len(),
+        launches_before,
+        "a recovery must not start an engine turn"
+    );
+}
+
+#[tokio::test]
 async fn second_service_on_a_data_dir_is_refused() {
     let dir = TempDir::new();
     let data = dir.path().join("data");
@@ -716,568 +804,7 @@ fn write(path: &std::path::Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-#[tokio::test]
-async fn profiles_keep_the_builtin_default_and_skills_show_the_revision() {
-    let dir = TempDir::new();
-    let (service, _) = setup(&dir, Options::default(), "codex").await;
-    let status = service.json("/api/skills").await;
-    assert_eq!(status["digest"].as_str().unwrap().len(), 40);
-    assert_eq!(status["skills"][0]["name"], "how");
-    let (status, created) = service
-        .send(
-            "/api/skills/profiles",
-            json!({ "id": "", "name": "Backend", "skills": ["how"] }),
-        )
-        .await;
-    assert_eq!(status, 201);
-    let profiles = service.json("/api/skills/profiles").await;
-    assert_eq!(profiles[0]["id"], "default");
-    assert_eq!(profiles.as_array().unwrap().len(), 2);
-    let client = reqwest::Client::new();
-    let refused = client
-        .delete(format!("{}/api/skills/profiles/default", service.url))
-        .bearer_auth(&service.token)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(refused.status(), 400);
-    let deleted = client
-        .delete(format!(
-            "{}/api/skills/profiles/{}",
-            service.url,
-            created["id"].as_str().unwrap()
-        ))
-        .bearer_auth(&service.token)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(deleted.status(), 204);
-}
-
-#[tokio::test]
-async fn folder_browser_lists_directories_only() {
-    let dir = TempDir::new();
-    let service = Service::start(&dir.path().join("data"), Options::default());
-    std::fs::create_dir_all(dir.path().join("root/repo/.git")).unwrap();
-    std::fs::create_dir_all(dir.path().join("root/plain")).unwrap();
-    std::fs::write(dir.path().join("root/file.txt"), "x").unwrap();
-    let path = dir.path().join("root");
-    let listing = service
-        .get("/api/fs/browse")
-        .query(&[("path", path.to_str().unwrap())])
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    let names: Vec<_> = listing["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| {
-            (
-                entry["name"].as_str().unwrap(),
-                entry["is_git"].as_bool().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(names, [("plain", false), ("repo", true)]);
-    assert_eq!(listing["parent"], dir.path().to_str().unwrap());
-}
-
-#[tokio::test]
-async fn external_agui_projects_a_pause_and_resumes_the_same_process() {
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let input = json!({
-        "threadId": thread, "runId": "external-1",
-        "messages": [{ "id": "m", "role": "user", "content": "[approve]" }],
-    });
-    let (frames, _) = agui_stream(&service, &thread, input).await;
-    let first = frames.first().unwrap();
-    assert_eq!(first["type"], "RUN_STARTED");
-    assert_eq!(first["runId"], "external-1");
-    let last = frames.last().unwrap();
-    assert_eq!(last["type"], "RUN_FINISHED");
-    assert_eq!(last["outcome"]["type"], "interrupt");
-    let interrupt = &last["outcome"]["interrupts"][0];
-    let interrupt_id = interrupt["id"].as_str().unwrap().to_owned();
-    assert_eq!(service.run_state(&thread).await, "awaiting_approval");
-
-    // New input while paused is refused by the interrupt contract.
-    let blocked = json!({
-        "threadId": thread, "runId": "external-x",
-        "messages": [{ "id": "m", "role": "user", "content": "other" }],
-    });
-    let (frames, _) = agui_stream(&service, &thread, blocked).await;
-    assert_eq!(frames.last().unwrap()["type"], "RUN_ERROR");
-
-    let resume = json!({
-        "threadId": thread, "runId": "external-2", "messages": [],
-        "resume": [{ "interruptId": interrupt_id, "status": "resolved",
-                     "payload": { "approved": true } }],
-    });
-    let (frames, _) = agui_stream(&service, &thread, resume.clone()).await;
-    assert_eq!(frames.first().unwrap()["runId"], "external-2");
-    let last = frames.last().unwrap();
-    assert_eq!(last["type"], "RUN_FINISHED");
-    assert_eq!(last["outcome"]["type"], "success");
-    assert_eq!(last["runId"], "external-2");
-    let text: String = frames
-        .iter()
-        .filter(|frame| frame["type"] == "TEXT_MESSAGE_CONTENT")
-        .filter_map(|frame| frame["delta"].as_str())
-        .collect();
-    assert_eq!(text, "decision accept");
-    assert_eq!(service.finished(&thread).await, "completed");
-
-    // Replaying the same resume is harmless.
-    let (frames, _) = agui_stream(&service, &thread, resume).await;
-    assert_eq!(frames.last().unwrap()["type"], "RUN_FINISHED");
-}
-
-#[tokio::test]
-async fn external_agui_rejects_a_mismatched_thread() {
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let (status, _) = service
-        .send(
-            &format!("/agui/threads/{thread}"),
-            json!({ "threadId": "other", "runId": "r", "messages": [] }),
-        )
-        .await;
-    assert_eq!(status, 400);
-}
-
-async fn agui_stream(service: &Service, thread: &str, input: Value) -> (Vec<Value>, u16) {
-    let response = service
-        .post(&format!("/agui/threads/{thread}"))
-        .header("Accept", "text/event-stream")
-        .json(&input)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    let mut body = response.bytes_stream();
-    let mut parser = orbyn_core::agents::sse::SseParser::default();
-    let mut frames = Vec::new();
-    use futures_util::StreamExt;
-    loop {
-        let chunk = tokio::time::timeout(Duration::from_secs(15), body.next())
-            .await
-            .expect("stream stalled");
-        let Some(chunk) = chunk else { break };
-        for frame in parser.push(&chunk.unwrap()) {
-            frames.push(serde_json::from_str(&frame).unwrap());
-        }
-    }
-    (frames, status)
-}
-
-#[tokio::test]
-async fn static_ui_has_csp_and_spa_fallback() {
-    let dir = TempDir::new();
-    let ui = dir.path().join("ui");
-    write(&ui.join("index.html"), "<!doctype html><title>app</title>");
-    write(&ui.join("assets/app.js"), "console.log(1)");
-    let service = Service::start(
-        &dir.path().join("data"),
-        Options {
-            args: vec!["--ui-dir".into(), ui.to_string_lossy().into_owned()],
-            ..Options::default()
-        },
-    );
-    let client = reqwest::Client::new();
-    let page = client
-        .get(format!("{}/threads/abc", service.url))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(page.status(), 200);
-    let csp = page
-        .headers()
-        .get("content-security-policy")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_owned();
-    assert!(csp.contains("default-src 'self'"));
-    assert!(csp.contains("frame-ancestors 'none'"));
-    let directive = |name: &str| {
-        csp.split(';')
-            .map(str::trim)
-            .find(|value| value.starts_with(&format!("{name} ")))
-            .unwrap()
-    };
-    assert_eq!(directive("img-src"), "img-src 'self' data:");
-    assert_eq!(directive("connect-src"), "connect-src 'self'");
-    assert_eq!(directive("script-src"), "script-src 'self'");
-    assert_eq!(page.headers()["referrer-policy"], "no-referrer");
-    assert!(page.text().await.unwrap().contains("<title>app</title>"));
-    let script = client
-        .get(format!("{}/assets/app.js", service.url))
-        .send()
-        .await
-        .unwrap();
-    assert!(
-        script.headers()["content-type"]
-            .to_str()
-            .unwrap()
-            .contains("javascript")
-    );
-    let missing_api = service.get("/api/nothing").send().await.unwrap();
-    assert_eq!(missing_api.status(), 404);
-    let body: Value = missing_api.json().await.unwrap();
-    assert_eq!(body["code"], "not_found");
-}
-
-#[tokio::test]
-async fn remote_images_require_auth_and_refuse_local_destinations() {
-    let dir = TempDir::new();
-    let service = Service::start(&dir.path().join("data"), Options::default());
-    let client = reqwest::Client::new();
-    let path = "/api/media/image?url=https%3A%2F%2F127.0.0.1%2Fsecret";
-    let url = format!("{}{path}", service.url);
-    assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
-    let refused = service.get(path).send().await.unwrap();
-    assert_eq!(refused.status(), 502);
-    assert_eq!(
-        refused.json::<Value>().await.unwrap()["code"],
-        "image_unavailable"
-    );
-    let query_url = format!("{url}&token={}", service.token);
-    assert_eq!(client.get(&query_url).send().await.unwrap().status(), 502);
-    assert_eq!(client.head(&query_url).send().await.unwrap().status(), 502);
-    assert_eq!(client.post(&query_url).send().await.unwrap().status(), 401);
-    assert_eq!(
-        client
-            .get(format!(
-                "{}/api/media/image/extra?token={}",
-                service.url, service.token
-            ))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        404
-    );
-    assert_eq!(
-        client
-            .get(&query_url)
-            .header("Origin", "https://evil.example")
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        403
-    );
-}
-
-#[tokio::test]
-async fn git_worktree_and_diff_through_the_api() {
-    let dir = TempDir::new();
-    let service = Service::start(&dir.path().join("data"), Options::default());
-    let repo = dir.path().join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    let git = |args: &[&str]| {
-        assert!(
-            std::process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["config", "user.email", "t@example.com"]);
-    git(&["config", "user.name", "T"]);
-    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-q", "-m", "first"]);
-    let project = service.project(&repo, true).await;
-    let (status, thread) = service
-        .send(
-            "/api/threads",
-            json!({ "project_id": project, "engine": "codex", "model": null, "title": "T",
-                    "worktree": "feature-x", "skill_profile": null }),
-        )
-        .await;
-    assert_eq!(status, 201, "{thread}");
-    let path = dir.path().join("repo-wt").join("feature-x");
-    assert_eq!(thread["cwd"], path.to_str().unwrap());
-    assert_eq!(thread["worktree"]["branch"], "feat/feature-x");
-    std::fs::write(path.join("b.txt"), "new\n").unwrap();
-    let diff = service
-        .json(&format!(
-            "/api/threads/{}/diff",
-            thread["id"].as_str().unwrap()
-        ))
-        .await;
-    assert_eq!(diff[0]["path"], "b.txt");
-    assert_eq!(diff[0]["status"], "added");
-    assert!(repo.join(".git").exists());
-    assert!(!repo.join("b.txt").exists());
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn terminal_websocket_echoes_and_resizes() {
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::connect_async;
-    use tokio_tungstenite::tungstenite::Message;
-
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let url = format!(
-        "{}/ws/terminal/{thread}?token={}",
-        service.url.replacen("http", "ws", 1),
-        service.token
-    );
-    let (mut socket, _) = connect_async(url).await.unwrap();
-    socket
-        .send(Message::text(r#"{"cols":100,"rows":30}"#))
-        .await
-        .unwrap();
-    socket
-        .send(Message::binary(b"echo orbyn-terminal-$((40+2))\r".to_vec()))
-        .await
-        .unwrap();
-    let mut seen = String::new();
-    let found = tokio::time::timeout(Duration::from_secs(10), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            if let Message::Binary(bytes) = frame {
-                seen.push_str(&String::from_utf8_lossy(&bytes));
-                if seen.contains("orbyn-terminal-42") {
-                    return true;
-                }
-            }
-        }
-        false
-    })
-    .await
-    .unwrap_or(false);
-    assert!(found, "terminal output: {seen}");
-    let audit = service.audit(&thread).await;
-    assert!(audit.iter().any(|row| row["action"] == "terminal.open"));
-}
-
-#[tokio::test]
-async fn terminal_needs_a_trusted_folder() {
-    let dir = TempDir::new();
-    let service = Service::start(&dir.path().join("data"), Options::default());
-    let folder = dir.path().join("project");
-    std::fs::create_dir_all(&folder).unwrap();
-    let project = service.project(&folder, false).await;
-    let thread = service.thread(&project, "codex").await;
-    let url = format!(
-        "{}/ws/terminal/{thread}?token={}",
-        service.url.replacen("http", "ws", 1),
-        service.token
-    );
-    let refused = tokio_tungstenite::connect_async(url.clone()).await;
-    match refused {
-        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
-            assert_eq!(response.status(), 403, "{response:?}");
-            let body: Value = serde_json::from_slice(response.body().as_deref().unwrap_or(b"null"))
-                .expect("the refusal body is JSON");
-            assert_eq!(body["code"], "folder_untrusted", "{body}");
-        }
-        other => panic!("expected an HTTP 403 refusal, got {other:?}"),
-    }
-    let (status, body) = service
-        .send(&format!("/api/projects/{project}/trust"), json!({}))
-        .await;
-    assert_eq!(status, 200, "{body}");
-    let (mut socket, response) = tokio_tungstenite::connect_async(url)
-        .await
-        .expect("a trusted folder opens the terminal socket");
-    assert_eq!(response.status(), 101);
-    let _ = socket.close(None).await;
-}
-
-#[tokio::test]
-async fn computer_action_without_a_run_needs_an_allow_rule() {
-    let dir = TempDir::new();
-    let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    let (status, body) = service
-        .send(
-            &format!("/api/threads/{thread}/computer"),
-            json!({ "action": "browser.navigate", "target": "https://example.com", "args": null }),
-        )
-        .await;
-    assert_eq!(status, 403, "{body}");
-    assert_eq!(body["code"], "policy_denied");
-    let audit = service.audit(&thread).await;
-    assert_eq!(audit[0]["action"], "action.deny");
-    assert_eq!(audit[0]["target"], "https://example.com/");
-}
-
-#[tokio::test]
-async fn update_without_provable_ownership_is_refused() {
-    let dir = TempDir::new();
-    let (service, _) = setup(&dir, Options::default(), "codex").await;
-    let (status, body) = service.send("/api/engines/codex/update", json!({})).await;
-    assert_eq!(status, 422);
-    assert_eq!(body["code"], "update_unavailable");
-}
-
-#[tokio::test]
-async fn update_all_skips_an_engine_no_installer_owns() {
-    let dir = TempDir::new();
-    let (service, _) = setup(&dir, Options::default(), "codex").await;
-    let (status, body) = service.send("/api/engines/update-all", json!({})).await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(body, json!([]));
-}
-
-#[tokio::test]
-async fn engine_update_progress_is_an_event_stream() {
-    let dir = TempDir::new();
-    let (service, _) = setup(&dir, Options::default(), "codex").await;
-    let response = service
-        .get("/api/engines/update-events")
-        .header("Accept", "text/event-stream")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.headers()["content-type"], "text/event-stream");
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn desktop_action_passes_through_the_sidecar_envelope() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = TempDir::new();
-    let sidecar = dir.path().join("agent-desktop");
-    let log = dir.path().join("sidecar-log");
-    write(
-        &sidecar,
-        &format!(
-            "#!/bin/sh\necho \"$@\" >> '{}'\necho '{{\"version\":\"2.5\",\"ok\":true,\"command\":\"click\",\"data\":{{\"action\":\"click\"}}}}'\n",
-            log.display()
-        ),
-    );
-    std::fs::set_permissions(&sidecar, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            env: vec![(
-                "ORBYN_AGENT_DESKTOP".into(),
-                sidecar.to_string_lossy().into_owned(),
-            )],
-            ..Options::default()
-        },
-        "codex",
-    )
-    .await;
-    let status = service.json("/api/computer").await;
-    assert_eq!(status["desktop_control"], true);
-
-    let action = json!({ "action": "desktop.click", "target": "@s1:e2", "args": null });
-    let path = format!("/api/threads/{thread}/computer");
-    let (code, _) = service.send(&path, action.clone()).await;
-    assert_eq!(code, 403);
-    assert!(!log.exists(), "a denied action must not reach the sidecar");
-
-    let (code, _) = service
-        .send(
-            "/api/policy/rules",
-            json!({ "effect": "allow", "kind": "computer", "pattern": "click *",
-                    "engine": null, "note": null }),
-        )
-        .await;
-    assert_eq!(code, 201);
-    let (code, result) = service.send(&path, action).await;
-    assert_eq!(code, 200, "{result}");
-    assert_eq!(result["data"]["action"], "click");
-    assert_eq!(
-        std::fs::read_to_string(&log).unwrap().trim(),
-        "click @s1:e2"
-    );
-    let audit = service.audit(&thread).await;
-    let actions: Vec<_> = audit
-        .iter()
-        .filter_map(|row| row["action"].as_str())
-        .collect();
-    assert_eq!(
-        actions[..3],
-        ["computer.result", "computer.act", "action.allow"]
-    );
-}
-
-/// Drives an installed Chrome or Edge. Run with `--ignored` where one exists.
-#[tokio::test]
-#[ignore = "needs an installed browser"]
-async fn real_browser_navigates_reads_clicks_and_captures() {
-    let dir = TempDir::new();
-    let ui = dir.path().join("ui");
-    write(
-        &ui.join("index.html"),
-        "<!doctype html><title>t</title><button id=go>go</button><p>hello-browser</p><script src=/app.js></script>",
-    );
-    // An external file, because this service's CSP refuses inline handlers.
-    write(
-        &ui.join("app.js"),
-        "document.getElementById('go').addEventListener('click', () => document.body.append('clicked-ok'));",
-    );
-    let (service, thread) = setup(
-        &dir,
-        Options {
-            args: vec!["--ui-dir".into(), ui.to_string_lossy().into_owned()],
-            env: vec![("ORBYN_BROWSER_HEADLESS".into(), "1".into())],
-        },
-        "codex",
-    )
-    .await;
-    assert_eq!(service.json("/api/computer").await["browser_control"], true);
-    service
-        .send(
-            "/api/policy/rules",
-            json!({ "effect": "allow", "kind": "browser", "pattern": "*",
-                    "engine": null, "note": null }),
-        )
-        .await;
-    let path = format!("/api/threads/{thread}/computer");
-    let act = |action: &'static str, target: String| {
-        let (service, path) = (&service, path.clone());
-        async move {
-            let (code, body) = service
-                .send(
-                    &path,
-                    json!({ "action": action, "target": target, "args": null }),
-                )
-                .await;
-            assert_eq!(code, 200, "{action}: {body}");
-            body
-        }
-    };
-    let opened = act("browser.navigate", format!("{}/", service.url)).await;
-    assert!(
-        opened["data"]["url"]
-            .as_str()
-            .unwrap()
-            .starts_with(&service.url)
-    );
-    let text = act("browser.text", String::new()).await;
-    assert!(
-        text["data"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("hello-browser")
-    );
-    assert!(text["target"].as_str().unwrap().starts_with(&service.url));
-    act("browser.click", "#go".to_owned()).await;
-    let after = act("browser.text", String::new()).await;
-    assert!(
-        after["data"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("clicked-ok")
-    );
-    let shot = act("browser.screenshot", String::new()).await;
-    assert!(shot["data"]["data"].as_str().unwrap().len() > 100);
-    service.stop().await;
+fn write_bytes(path: &std::path::Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
 }

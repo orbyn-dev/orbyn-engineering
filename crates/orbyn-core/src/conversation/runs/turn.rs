@@ -72,8 +72,22 @@ impl RunManager {
             thread.skill_profile.as_deref(),
         )?;
         std::fs::create_dir_all(run_dir)?;
+        // A native engine discovers the library's skills through its own route; the
+        // approved device-local ones are laid out for it in the run's private folder,
+        // and never exposed from `skills-local` itself. A failure leaves them out and
+        // never fails the run.
+        let local_skills_dir = run_dir.join("skills-local-view");
+        let local_skills = match self.skills.local_view(&route, &local_skills_dir) {
+            Ok(true) => Some(local_skills_dir),
+            Ok(false) => None,
+            Err(error) => {
+                tracing::warn!(%error, "could not build this run's copy of the device-local skills");
+                None
+            }
+        };
         if !retry {
-            self.checkpoint_start(scope, &checkout, run_dir).await;
+            self.checkpoint_start(thread, scope, &checkout, run_dir)
+                .await;
         }
         if let Some(token) = token.take() {
             self.mcp.revoke(&token);
@@ -87,7 +101,7 @@ impl RunManager {
             let binding = McpBinding {
                 scope: scope.clone(),
                 permission_prompt: driver.family() == "claude",
-                skills: route.selection.clone(),
+                skills: self.skills.tool_selection(&route)?,
             };
             // A warm process already holds its token, which now answers for this run.
             let reused = warm
@@ -151,6 +165,18 @@ impl RunManager {
         } else {
             warm
         };
+        // Only a process Orbyn starts for an engine path is gated: a confined
+        // worker keeps no token file or shim and gets none of these names. Both
+        // are removed with the run folder at the end.
+        if confine.is_none()
+            && let Some(token) = token.as_deref()
+        {
+            crate::agents::agent_access::write_token(run_dir, token)?;
+            crate::agents::agent_access::write_shim(run_dir)?;
+        }
+        // The engine reads an attached text file itself, so it is given a masked copy in the run's
+        // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
+        let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
         let mut context = run_context(&RunContext {
             library: &root,
             revision: &revision,
@@ -163,11 +189,25 @@ impl RunManager {
             library_thread,
             route: &route,
             skill_tools: descriptor.capabilities.mcp,
-            plan: scope.plan,
             files: &files,
             handoff: handoff.as_deref(),
         });
         let kind = RunKind::parse(&prompt);
+        // What the engine reads is masked once, here, for every engine; the person's own
+        // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
+        let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
+        let sent_kind = if sent_prompt == prompt {
+            kind.clone()
+        } else {
+            RunKind::parse(&sent_prompt)
+        };
+        // An engine that enforces a result schema itself is given it with the turn (M20); `execute` then left the prompt
+        // instruction out.
+        let result_schema = if sent_kind == RunKind::Turn {
+            self.native_result_schema(&scope.run_id, driver.native_result_schema())
+        } else {
+            None
+        };
         // An app's note rides with the next ordinary turn only, and the timeline
         // records exactly what was sent before the engine sees it.
         if kind == RunKind::Turn
@@ -220,13 +260,13 @@ impl RunManager {
             thread_id: thread.id.clone(),
             cwd: start,
             library: root,
+            local_skills,
             checkout,
-            prompt: format!("{context}\n\n{prompt}"),
+            prompt: format!("{context}\n\n{sent_prompt}"),
             context,
-            kind,
+            kind: sent_kind,
             mode: scope.mode,
-            plan: scope.plan,
-            user_prompt: prompt,
+            user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),
             options: chosen.options.clone(),
@@ -235,6 +275,7 @@ impl RunManager {
             run_dir: run_dir.to_path_buf(),
             confine,
             crew_task,
+            result_schema,
         };
         let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
         let mut warm = warm;
@@ -377,6 +418,14 @@ impl RunManager {
         )
         .is_ok_and(|mode| mode == "turn");
         let mut shaper = EventShaper::new(whole);
+        // What this run was asked to return (M20), and the assistant's words as they go by.
+        let request = self
+            .results
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&scope.run_id)
+            .cloned();
+        let mut answer = result::AnswerText::default();
         // A note taken for this turn is on the timeline before anything the engine says.
         let sent = self
             .notes_sent
@@ -447,21 +496,32 @@ impl RunManager {
                             EngineOutcome::Failed("The engine stopped without finishing.".into())
                         };
                     };
+                    // A leftover turn's events are shown like any other, but are not the engine answering.
+                    let (event, own_turn) = split_leftover(event);
                     // Anything else keeps its place after the text before it.
                     if !matches!(event, EngineEvent::Agui(_))
                         && let Some(outcome) = self.write_events(scope, shaper.flush())
                     {
                         break outcome;
                     }
-                    replied |= shows_work(&event, &mut user_messages);
+                    replied |= shows_work(&event, &mut user_messages) && own_turn;
                     match event {
                         EngineEvent::Agui(event) => {
+                            if own_turn && request.is_some() {
+                                answer.observe(&event);
+                            }
                             if let Some(outcome) = self.write_events(scope, shaper.push(event)) {
                                 break outcome;
                             }
                         }
                         EngineEvent::SteerFailed(steer) => {
                             self.requeue_steer(scope, &steer);
+                            // If the crew bus handed this text live, its record is corrected now:
+                            // the text really goes with the next turn. A steer the bus did not hand
+                            // over writes no delivery row.
+                            if let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade) {
+                                core.crew_steer_failed(&scope.thread_id, &steer);
+                            }
                         }
                         EngineEvent::Limited { resets_at } => {
                             self.limit_signals().insert(scope.run_id.clone(), resets_at);
@@ -522,6 +582,7 @@ impl RunManager {
                                 break outcome;
                             }
                         }
+                        EngineEvent::Leftover(_) => {}
                         EngineEvent::Finished(EngineOutcome::Completed)
                             if expects_reply && !replied =>
                         {
@@ -533,6 +594,18 @@ impl RunManager {
             }
         };
         let _ = self.write_events(scope, shaper.flush());
+        if let Some(request) = &request
+            && matches!(outcome, EngineOutcome::Completed)
+            && !cancelling
+        {
+            let text = answer.finish().unwrap_or_default();
+            let events = request.events(&text);
+            if self.write_events(scope, events).is_none() {
+                tracing::debug!(run = %scope.run_id, bytes = text.len(), "recorded a typed turn result");
+            } else {
+                tracing::warn!(run = %scope.run_id, "could not record a typed turn result");
+            }
+        }
         // Blocked engines hear a denial even when the engine ended on its own.
         if let Err(error) = self
             .gate
@@ -604,6 +677,14 @@ impl RunManager {
     }
 }
 
+/// A leftover turn's event as itself, and whether it is the prompt's own: only the prompt's own counts as the engine answering.
+fn split_leftover(event: EngineEvent) -> (EngineEvent, bool) {
+    match event {
+        EngineEvent::Leftover(inner) => (*inner, false),
+        event => (event, true),
+    }
+}
+
 /// How a run reads when the engine ended an ordinary turn without saying or doing anything.
 pub(super) const NO_REPLY: &str =
     "No reply: the engine finished without answering. Send your message again.";
@@ -649,6 +730,24 @@ mod reply_tests {
 
     fn agui(event: AgUiEvent) -> EngineEvent {
         EngineEvent::Agui(event)
+    }
+
+    #[test]
+    fn a_leftover_turns_words_are_shown_but_are_not_the_engine_answering() {
+        let said = || {
+            agui(AgUiEvent::TextMessageContent {
+                message_id: "a".into(),
+                delta: "the old agent finished".into(),
+            })
+        };
+        let (shown, own) = split_leftover(EngineEvent::Leftover(Box::new(said())));
+        assert!(!own, "a leftover turn is not the prompt's");
+        assert!(
+            matches!(shown, EngineEvent::Agui(_)),
+            "it is still shown as itself"
+        );
+        let (_, own) = split_leftover(said());
+        assert!(own, "an ordinary event is the prompt's");
     }
 
     #[test]

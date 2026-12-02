@@ -1,26 +1,51 @@
 //! Reading and linking pull requests for a thread or a project: lists, details, checks, conversation and files.
 
 use super::check_state;
+use super::forges::ensure_host_enabled_for;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use crate::redaction::Redactor;
+use crate::source_control::branch_names;
 use crate::source_control::forge::{
     self, DETAIL_FIELDS, DETAILS_ROW_LIMIT, DetailsOutcome, Forge, PullFilter, fetch_pull,
     forge_of, no_such_pull,
 };
 use crate::source_control::git::{git, text};
 use orbyn_contracts::{
-    MergePull, Project, PullChangeBreakdown, PullCheck, PullConversation, PullDetails,
-    PullDetailsRequest, PullDetailsResponse, PullFile, PullList, PullListEntry, PullListFailure,
-    PullRequest, PullRequestDetail, PullRevision, PullTimelineEvent, SubmitReview, Thread,
+    BranchDetail, MergePull, Project, PullChangeBreakdown, PullCheck, PullConversation,
+    PullDetails, PullDetailsRequest, PullDetailsResponse, PullFile, PullList, PullListEntry,
+    PullListFailure, PullRequest, PullRequestDetail, PullRevision, PullTimelineEvent, SubmitReview,
+    Thread,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+/// A check log answers with its last at most this many bytes: a failure ends a log.
+const CHECK_LOG_BYTES: usize = 32 * 1024;
+
+/// What one `git for-each-ref --format=%(refname) refs/heads refs/remotes/origin` listing says about
+/// a branch: whether the checkout has it as a local branch, and the `origin` ref that already holds
+/// it. A local branch that happens to be named `origin/main` is not a remote ref.
+pub(super) fn branch_refs(listing: &str, branch: &str) -> (bool, Option<String>) {
+    let mut local = false;
+    let mut remote = None;
+    for name in listing.lines() {
+        if name.strip_prefix("refs/heads/") == Some(branch) {
+            local = true;
+        } else if name.strip_prefix("refs/remotes/origin/") == Some(branch) {
+            remote = Some(format!("origin/{branch}"));
+        }
+    }
+    (local, remote)
+}
+
 impl Core {
     pub async fn link_pull(&self, id: &str, number: u64) -> Result<PullRequest> {
         let thread = self.scm_thread(id)?;
+        let repo = self.pull_repo(id)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         // The forge's own "no such pull request" answer is a 404; every other failure stays as it is.
         let pull = fetch_pull(forge, cwd, number)
             .await
@@ -30,19 +55,32 @@ impl Core {
                 }
                 other => other,
             })?;
-        self.store.link_pull(id, &pull)?;
+        self.store.link_pull(id, &repo, &pull)?;
+        self.scm_reads.pull_changed(&thread.project_id, number);
         Ok(pull)
+    }
+
+    /// Deletes a thread's link to a pull request, and tells the windows so every list and
+    /// screen that shows it reads again.
+    pub fn unlink_pull(&self, id: &str, number: u64) -> Result<()> {
+        let thread = self.scoped_thread(id)?;
+        let repo = self.pull_repo(id)?;
+        self.store.unlink_pull(id, &repo, number)?;
+        self.scm_reads.pull_changed(&thread.project_id, number);
+        Ok(())
     }
 
     /// Reads each linked pull request again. A merge settles the thread when the
     /// rules say so; a thread still running or opted out stays as it is.
     pub async fn refresh_pulls(&self, id: &str) -> Result<Vec<PullRequest>> {
         let thread = self.scm_thread(id)?;
+        let repo = self.pull_repo(id)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
-        self.link_branch_pull(id, forge, cwd).await;
+        self.ensure_host_enabled(forge)?;
+        self.link_branch_pull(id, &repo, forge, cwd).await;
         let mut merged = false;
-        for pull in self.store.linked_pulls(id)? {
+        for pull in self.store.linked_pulls(id, &repo)? {
             if pull.state != "open" {
                 continue;
             }
@@ -62,7 +100,7 @@ impl Core {
                 self.scm_reads.pull_dropped(&thread.project_id, pull.number);
             }
             merged |= fresh.state == "merged";
-            self.store.link_pull(id, &fresh)?;
+            self.store.link_pull(id, &repo, &fresh)?;
         }
         let on_merge = self.preference("auto_settle_on_merge", Some(&thread.project_id))?
             == serde_json::json!(true);
@@ -74,11 +112,11 @@ impl Core {
             };
             self.update_thread(id, &settle, "system:auto-settle")?;
         }
-        self.store.linked_pulls(id)
+        self.store.linked_pulls(id, &repo)
     }
 
     /// Links the open pull request of the checkout's branch, if there is one.
-    pub(super) async fn link_branch_pull(&self, id: &str, forge: Forge, cwd: &Path) {
+    pub(super) async fn link_branch_pull(&self, id: &str, repo: &str, forge: Forge, cwd: &Path) {
         let Ok(branch) = git(cwd, &["branch", "--show-current"]).await else {
             return;
         };
@@ -91,15 +129,94 @@ impl Core {
             head: Some(branch),
             ..PullFilter::default()
         };
-        let linked = self.store.linked_pulls(id).unwrap_or_default();
+        let linked = self.store.linked_pulls(id, repo).unwrap_or_default();
         if let Ok(pulls) = forge::list_pulls(forge, cwd, &filter).await
             && let Some(pull) = pulls.first()
             && pull.state == "open"
             && !linked.iter().any(|known| known.number == pull.number)
-            && let Err(error) = self.store.link_pull(id, pull)
+            && let Err(error) = self.store.link_pull(id, repo, pull)
         {
             tracing::debug!(%error, "could not link the branch's pull request");
         }
+    }
+
+    /// A branch of a project's repository as its forge sees it: whether the `origin` remote
+    /// already has it, and the pull request it already comes from or none (issue 506, frame
+    /// `pr-detail-none`). The forge is asked only for a branch the remote holds, because a pull
+    /// request comes from such a branch: a branch that is not pushed is answered without one, so
+    /// the frame's own case needs no forge and no network.
+    pub async fn branch_detail(
+        &self,
+        project_id: &str,
+        repo_id: Option<&str>,
+        branch: &str,
+    ) -> Result<BranchDetail> {
+        if !branch_names::is_valid_branch_name(branch) {
+            return Err(CoreError::Invalid(
+                "That is not a valid branch name.".into(),
+            ));
+        }
+        let project = self.trusted_project(project_id)?;
+        // The repository asked for, else the project's own folder, which is its primary repository.
+        let (repo_id, path, is_git) = match repo_id {
+            Some(id) if id != project.id => {
+                let record = self
+                    .store
+                    .repo(&project.id, id)?
+                    .ok_or_else(|| CoreError::NotFound("repository".into()))?;
+                if !record.trusted {
+                    return Err(CoreError::RepoUntrusted(
+                        "Trust this repository before reading its branches.".into(),
+                    ));
+                }
+                (record.id, PathBuf::from(record.path), record.is_git)
+            }
+            _ => (
+                project.id.clone(),
+                PathBuf::from(&project.path),
+                project.is_git,
+            ),
+        };
+        if !is_git {
+            return Err(CoreError::NotFound("branch".into()));
+        }
+        let cwd = path.as_path();
+        let listing = git(
+            cwd,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/heads",
+                "refs/remotes/origin",
+            ],
+        )
+        .await?;
+        let (local, remote_ref) = branch_refs(&text(&listing), branch);
+        if !local && remote_ref.is_none() {
+            return Err(CoreError::NotFound("branch".into()));
+        }
+        let pull_request = match remote_ref.is_some() {
+            false => None,
+            true => {
+                let forge = forge_of(cwd).await?;
+                self.ensure_host_enabled(forge)?;
+                let filter = PullFilter {
+                    state: "all".into(),
+                    head: Some(branch.to_owned()),
+                    ..PullFilter::default()
+                };
+                forge::list_pulls(forge, cwd, &filter)
+                    .await?
+                    .into_iter()
+                    .max_by_key(|pull| (pull.state == "open", pull.number))
+            }
+        };
+        Ok(BranchDetail {
+            repo_id,
+            branch: branch.to_owned(),
+            remote_ref,
+            pull_request,
+        })
     }
 
     /// The project's threads that linked this pull request, most recently changed
@@ -113,7 +230,9 @@ impl Core {
     pub async fn pull_detail(&self, id: &str, number: u64) -> Result<PullRequestDetail> {
         let thread = self.scm_thread(id)?;
         let cwd = Path::new(&thread.cwd);
-        forge::pull_detail(forge_of(cwd).await?, cwd, number).await
+        let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
+        forge::pull_detail(forge, cwd, number).await
     }
 
     pub async fn review_pull(
@@ -126,6 +245,7 @@ impl Core {
         let thread = self.scm_thread(id)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         self.scm_audit(actor, "git.review", &number.to_string(), Some(id))?;
         let outcome = forge::submit_review(forge, cwd, number, review).await;
         self.scm_reads.pull_changed(&thread.project_id, number);
@@ -142,6 +262,7 @@ impl Core {
         let thread = self.scm_thread(id)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
         self.scm_audit(actor, "git.merge", &number.to_string(), Some(id))?;
         let outcome = forge::merge(forge, cwd, number, options).await;
         self.scm_reads.pull_changed(&thread.project_id, number);
@@ -156,6 +277,7 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         let forge = forge_of(Path::new(&project.path)).await?;
+        self.ensure_host_enabled(forge)?;
         Ok((project, forge))
     }
 
@@ -169,12 +291,18 @@ impl Core {
     ) -> Result<Vec<PullRequest>> {
         check_state(&filter.state)?;
         let project = self.trusted_project(project_id)?;
-        let key = crate::util::swr::key(&[&project.id, &format!("{filter:?}"), &project.path]);
+        let disabled = self.disabled_source_control_hosts()?;
+        let key = crate::util::swr::key(&[
+            &project.id,
+            &format!("{filter:?}"),
+            &project.path,
+            &disabled.join(","),
+        ]);
         let filter = filter.clone();
         self.scm_reads
             .project_list
             .get(&key, "pulls", refresh, move || async move {
-                list_one(Path::new(&project.path), &filter).await
+                list_one(Path::new(&project.path), &filter, &disabled).await
             })
             .await
     }
@@ -195,11 +323,19 @@ impl Core {
             .iter()
             .map(|project| format!("{}={}", project.id, project.path))
             .collect();
-        let key = crate::util::swr::key(&["all", &format!("{filter:?}"), &covered.join(",")]);
+        let disabled = self.disabled_source_control_hosts()?;
+        let key = crate::util::swr::key(&[
+            "all",
+            &format!("{filter:?}"),
+            &covered.join(","),
+            &disabled.join(","),
+        ]);
         let filter = filter.clone();
         self.scm_reads
             .list
-            .get(&key, "pulls", refresh, move || read_all(projects, filter))
+            .get(&key, "pulls", refresh, move || {
+                read_all(projects, filter, disabled)
+            })
             .await
     }
 
@@ -342,6 +478,58 @@ impl Core {
         outcome
     }
 
+    /// The failed jobs' log of one named check, redacted and then cut to its last
+    /// 32 KiB. The scan runs over the whole log first, so the cut cannot leave the
+    /// front of a secret that the shortened text no longer matches.
+    pub async fn pull_check_log(
+        &self,
+        project_id: &str,
+        number: u64,
+        check: &str,
+    ) -> Result<String> {
+        let (project, forge) = self.pull_site(project_id).await?;
+        if forge != Forge::GitHub {
+            return Err(forge.unsupported("read a check log"));
+        }
+        let run = self.check_run(project_id, number, check).await?;
+        let log = forge::check_log(forge, Path::new(&project.path), run).await?;
+        let redacted = Redactor::locked().labelled(&log);
+        Ok(tail_safely(&redacted, CHECK_LOG_BYTES))
+    }
+
+    /// Re-runs the failed jobs of one named check, and drops what was kept for the
+    /// pull request so its next read sees the run again.
+    pub async fn rerun_pull_checks(
+        &self,
+        project_id: &str,
+        number: u64,
+        check: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let (project, forge) = self.pull_site(project_id).await?;
+        if forge != Forge::GitHub {
+            return Err(forge.unsupported("re-run a check"));
+        }
+        let run = self.check_run(project_id, number, check).await?;
+        self.scm_audit(actor, "git.ci_rerun", &number.to_string(), None)?;
+        let outcome = forge::rerun_failed(forge, Path::new(&project.path), run).await;
+        self.scm_reads.pull_changed(project_id, number);
+        outcome
+    }
+
+    /// The run of one named check, from a fresh read of the pull request's checks.
+    async fn check_run(&self, project_id: &str, number: u64, check: &str) -> Result<u64> {
+        let checks = self.pull_checks(project_id, number, true).await?;
+        let found = checks.iter().find(|row| row.name == check).ok_or_else(|| {
+            CoreError::Invalid("No check of that name on this pull request.".into())
+        })?;
+        found
+            .url
+            .as_deref()
+            .and_then(forge::run_id_of)
+            .ok_or_else(|| CoreError::Invalid("That check has no workflow run to read.".into()))
+    }
+
     pub async fn pull_conversation(
         &self,
         project_id: &str,
@@ -360,7 +548,8 @@ impl Core {
         self.cached_timeline(project_id, number, refresh).await
     }
 
-    /// Changed files, with this service's viewed marks.
+    /// Changed files. On GitHub a mark is GitHub's own viewed state; elsewhere, and while GitHub
+    /// cannot be read, it is this service's mark.
     pub async fn pull_files(
         &self,
         project_id: &str,
@@ -398,6 +587,19 @@ impl Core {
     }
 }
 
+/// The last at most `max` bytes of `text`, starting on a character boundary. Not
+/// `redactor::cut_safely`, which keeps the head: a failed job's own end is what matters.
+fn tail_safely(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut start = text.len() - max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].to_owned()
+}
+
 /// Counts one pull request's changed files by the kind of change. A status none of
 /// these four names counts only in `files`; the line totals cover every file.
 pub(super) fn change_breakdown(files: &[PullFile]) -> PullChangeBreakdown {
@@ -425,11 +627,21 @@ pub(super) fn change_breakdown(files: &[PullFile]) -> PullChangeBreakdown {
 }
 
 /// One project's list, read from its forge.
-async fn list_one(cwd: &Path, filter: &PullFilter) -> Result<Vec<PullRequest>> {
-    forge::list_pulls(forge_of(cwd).await?, cwd, filter).await
+async fn list_one(
+    cwd: &Path,
+    filter: &PullFilter,
+    disabled: &[String],
+) -> Result<Vec<PullRequest>> {
+    let forge = forge_of(cwd).await?;
+    ensure_host_enabled_for(disabled, forge)?;
+    forge::list_pulls(forge, cwd, filter).await
 }
 
-async fn read_all(projects: Vec<Project>, filter: PullFilter) -> Result<PullList> {
+async fn read_all(
+    projects: Vec<Project>,
+    filter: PullFilter,
+    disabled: Vec<String>,
+) -> Result<PullList> {
     let mut list = PullList {
         pulls: Vec::new(),
         failed: Vec::new(),
@@ -439,7 +651,7 @@ async fn read_all(projects: Vec<Project>, filter: PullFilter) -> Result<PullList
         if git(&cwd, &["remote", "get-url", "origin"]).await.is_err() {
             continue;
         }
-        match list_one(&cwd, &filter).await {
+        match list_one(&cwd, &filter, &disabled).await {
             Ok(pulls) => list
                 .pulls
                 .extend(pulls.into_iter().map(|pull| PullListEntry {

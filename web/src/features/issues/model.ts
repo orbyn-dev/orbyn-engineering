@@ -1,12 +1,24 @@
+import type { IssueActivity } from "../../generated/IssueActivity";
+import type { PullChecks } from "../../generated/PullChecks";
 import type { IssueQuery, IssueRef, IssueState, IssueSummary, LinkedPullRequest, TrackerKind, TrackerRow, TrackerStatus } from "./contract";
 import { TRACKER_KINDS, TRACKER_NAMES } from "./contract";
 import { relativeTime } from "../../lib/format";
+import { checksWord } from "../../product/pulls/labels";
 
 /** The word the state shows: Open, Closed, or Closed as not planned when the tracker says so. Never colour alone. */
 export function stateWord(state: IssueState): string {
   if (state.category === "open") return "Open";
   return state.close_reason === "not_planned" ? "Closed as not planned" : "Closed";
 }
+
+/** The tracker's own state name (Linear's "In Progress", Azure's "Active") when it says more than the Open or Closed word; otherwise nothing. */
+export function ownStateName(state: IssueState): string | null {
+  const name = state.name.trim();
+  return name === "" || name === "Open" || name === "Closed" || name === stateWord(state) ? null : name;
+}
+
+/** The two-letter badge of each tracker in the tracker menu, the toolbar button and the Connect rows: fixed, so no two draw the same. */
+export const TRACKER_BADGES: Record<TrackerKind, string> = { github: "GH", gitlab: "GL", forgejo: "FJ", azure_devops: "AZ", linear: "LN" };
 
 export const trackerName = (tracker: TrackerKind): string => TRACKER_NAMES[tracker];
 
@@ -56,8 +68,11 @@ export function applyQuery(issues: readonly IssueSummary[], query: IssueQuery, v
       const hay = `${issue.display_key} ${issue.title}`.toLowerCase();
       return words.every((word) => hay.includes(word));
     })
-    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+    .sort((a, b) => (query.sort === "created" ? Date.parse(b.created_at) - Date.parse(a.created_at) : Date.parse(b.updated_at) - Date.parse(a.updated_at)));
 }
+
+/** What the sort control says: `Sort: Updated` or `Sort: Created`. */
+export const sortWord = (sort: IssueQuery["sort"]): string => (sort === "created" ? "Created" : "Updated");
 
 /** The labels in a list with how many issues carry each, most used first. */
 export function labelCounts(issues: readonly IssueSummary[]): { name: string; count: number }[] {
@@ -202,11 +217,38 @@ export function closedWords(issue: Pick<IssueSummary, "state" | "closed_at">): s
   return when ? `closed ${when}` : null;
 }
 
+/**
+ * One state change as its activity row's sentence: the tracker's own login, or "Someone" when it names no actor. A reopen
+ * never carries a close reason.
+ */
+export function activityEventWords(event: IssueActivity): string {
+  const actor = event.actor?.login || "Someone";
+  if (event.kind === "reopened") return `${actor} reopened this`;
+  const reason = event.close_reason === "not_planned" ? " as not planned" : "";
+  return `${actor} closed this${reason}`;
+}
+
 /** The state of a linked pull request as a word: an open one has none (it is the plain case), a draft is Draft. */
 export function pullWord(pull: Pick<LinkedPullRequest, "state" | "is_draft">): string | null {
   if (pull.state === "merged") return "Merged";
   if (pull.state === "closed") return "Closed";
   return pull.is_draft ? "Draft" : null;
 }
+
+/** Where a linked pull request's checks stand, in the Pull requests list's own words: the same `PullChecks` counts. */
+export interface LinkedChecksWord {
+  tone: "fail" | "running" | "pass" | "neutral" | "none";
+  label: string;
+}
+
+/**
+ * The checks word for a linked pull request, from the counts the tracker reported. `null` when it reported none: absent is
+ * unknown, never "no checks" (docs/issues.md), so the row says nothing rather than claiming there are no checks.
+ */
+export const linkedChecksWord = (checks: PullChecks | null | undefined): LinkedChecksWord | null => {
+  if (!checks) return null;
+  const { tone, label } = checksWord(checks, 60);
+  return { tone, label };
+};
 
 export const capText = capped;

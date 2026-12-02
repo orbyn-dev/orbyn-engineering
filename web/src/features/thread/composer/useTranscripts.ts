@@ -5,19 +5,24 @@ import { looksLikeTranscript, MAX_TRANSCRIPT_BYTES, transcriptsApi } from "./tra
 /** A transcript file dropped on the composer, from being read to being kept or refused. */
 export type TranscriptEntry =
   | { key: string; file: File; state: "reading" }
-  | { key: string; file: File; state: "ready"; id: string; title: string; messageCount: number }
+  | { key: string; file: File; state: "ready"; id: string; title: string; messageCount: number; leftOut: number }
   | { key: string; file: File; state: "refused"; reason: string; canAddAsFile: boolean };
 
-const TOO_BIG = "Files can be up to 50 MiB.";
+const DESKTOP_ONLY = "This action is only available in the desktop app.";
+const TOO_BIG = "Transcripts can be up to 2 MiB.";
 const REASONS: Record<string, { reason: string; canAddAsFile: boolean }> = {
   transcript_too_new: { reason: "Made by a newer Orbyn. Update Orbyn to read it.", canAddAsFile: false },
   transcript_unreadable: { reason: "This isn’t a transcript Orbyn can read.", canAddAsFile: true },
   file_too_large: { reason: TOO_BIG, canAddAsFile: false },
+  // A request that carries no person key at all (a browser): the import sheet's sentence.
+  desktop_required: { reason: DESKTOP_ONLY, canAddAsFile: false },
+  // The person is in the desktop app but the service refused the key (a stale key after a restart): signing in again fixes it.
+  person_required: { reason: "Sign in on this computer to add a transcript.", canAddAsFile: false },
 };
 
 /**
- * The transcripts waiting above one composer (B43, hidden until core can export one). With no client installed `take` keeps nothing
- * and every file goes to the attachment strip, as before.
+ * The transcripts waiting above one composer (B43). With no client installed `take` keeps nothing and every file goes to the
+ * attachment strip, as before.
  */
 export function useTranscripts(thread: { id: string }) {
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
@@ -46,7 +51,7 @@ export function useTranscripts(thread: { id: string }) {
       running.current.set(entry.key, control);
       client.read(thread.id, entry.file, control.signal).then(
         (kept) => {
-          if (!control.signal.aborted) settle(entry.key, { key: entry.key, file: entry.file, state: "ready", id: kept.id, title: kept.title, messageCount: kept.message_count });
+          if (!control.signal.aborted) settle(entry.key, { key: entry.key, file: entry.file, state: "ready", id: kept.id, title: kept.title, messageCount: kept.message_count, leftOut: kept.dropped ?? 0 });
         },
         (failure: unknown) => {
           if (control.signal.aborted) return;

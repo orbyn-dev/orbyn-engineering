@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::flow_board::FlowWorking;
+
 wire_enum! {
 pub enum FlowRole {
     Lead,
@@ -72,6 +74,11 @@ pub struct FlowNode {
     #[ts(optional = nullable)]
     pub state: Option<String>,
     pub quiet: FlowQuiet,
+    /// Why the worker owns live work now (KC3), from the one `working` function; `null` when it owns none or is the lead.
+    /// Quiet and Working are separate words: a silent worker is still working.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub working: Option<FlowWorking>,
     pub engine_status: FlowEngineStatus,
     pub subagents: FlowSubagents,
     /// The brief's outcome, in place of a live step.
@@ -119,6 +126,11 @@ pub struct FlowEngineRow {
 wire! {
 pub struct FlowMap {
     pub crew: String,
+    /// Nothing waits and nothing is working (M23): the crew has run work, none of it owns live work now (the one
+    /// `working` function) and the one needs-you field names nothing for it. A crew that never ran a task is not idle,
+    /// it has no workers yet. A crew-level state: a worker's own word stays Working, Quiet or its task state.
+    #[serde(default)]
+    pub idle: bool,
     pub nodes: Vec<FlowNode>,
     pub edges: Vec<FlowEdge>,
     pub engines: Vec<FlowEngineRow>,

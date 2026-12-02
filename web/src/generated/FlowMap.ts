@@ -3,7 +3,13 @@ import type { FlowEdge } from "./FlowEdge";
 import type { FlowEngineRow } from "./FlowEngineRow";
 import type { FlowNode } from "./FlowNode";
 
-export type FlowMap = { crew: string, nodes: Array<FlowNode>, edges: Array<FlowEdge>, engines: Array<FlowEngineRow>, 
+export type FlowMap = { crew: string, 
+/**
+ * Nothing waits and nothing is working (M23): the crew has run work, none of it owns live work now (the one
+ * `working` function) and the one needs-you field names nothing for it. A crew that never ran a task is not idle,
+ * it has no workers yet. A crew-level state: a worker's own word stays Working, Quiet or its task state.
+ */
+idle: boolean, nodes: Array<FlowNode>, edges: Array<FlowEdge>, engines: Array<FlowEngineRow>, 
 /**
  * A list was cut at its cap, or the crew's newest-message or newest-delivery window cut older traffic, so an edge's count and a
  * node's unread cover recent traffic only.

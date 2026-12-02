@@ -140,10 +140,12 @@ pub(crate) fn spawn_engine_confined(
         None => command,
     };
     let mut builder = engine_command(command, args, cwd);
+    builder.envs(env.iter().copied());
     if let Some(confinement) = confine {
+        // After the run's own variables, so none of them can put a route to the data folder or
+        // the command line back.
         confinement.scrub_env(builder.as_std_mut());
     }
-    builder.envs(env.iter().copied());
     let mut child = ManagedChild::spawn(builder).map_err(|error| {
         CoreError::EngineUnavailable(format!("Could not start engine: {error}"))
     })?;
@@ -158,6 +160,18 @@ pub(crate) fn spawn_engine_confined(
         stdout,
         stderr: StderrTail::default().start(stderr),
     })
+}
+
+/// Hands a run's process tree to the Crew group when the run is a crew worker's, so the turn's end can kill everything
+/// the turn started before the checks run (#436, box 4). A run of a person's own thread is left alone: its background
+/// processes are its own, as a terminal tab's are.
+pub(crate) fn track_worker_tree(spec: &super::RunSpec, process: &EngineProcess) {
+    crate::crew::worker_process::track(
+        &spec.thread_id,
+        &spec.run_id,
+        spec.crew_task.is_some(),
+        process.child.tree(),
+    );
 }
 
 /// Runs a CLI once from a fresh neutral folder with the prompt on stdin.
@@ -234,7 +248,7 @@ pub(crate) async fn exit_message(
                 .map_or("a signal".to_owned(), |c| format!("code {c}"))
         },
     );
-    let detail = super::diagnostics::clean(&stderr.text());
+    let detail = super::diagnostics::outward(&stderr.text());
     if detail.is_empty() {
         format!("The engine exited with {code} before finishing.")
     } else {

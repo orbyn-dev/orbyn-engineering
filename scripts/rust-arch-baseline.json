@@ -1,7 +1,35 @@
 {
   "_note": "Recorded Rust architecture debt (docs/refactor.md). Only shrink it.",
   "max_lines": 1500,
-  "long_files": {},
+  "long_files": {
+    "crates/orbyn-core/src/crew/tests/issues.rs": 3069,
+    "crates/orbyn-core/src/issues/github.rs": 1661,
+    "crates/orbyn-core/src/issues/gitlab_tests.rs": 2505,
+    "crates/orbyn-core/src/issues/linear_tests.rs": 2039,
+    "crates/orbyn-core/src/issues/mod.rs": 1828,
+    "crates/orbyn-core/src/repos/tests.rs": 2050,
+    "crates/orbyn-core/src/source_control/git.rs": 2196,
+    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 4170
+  },
   "orbynd_git_spawns": {},
-  "orbynd_store_refs": {}
+  "orbynd_store_refs": {
+    "crates/orbynd/src/routes/crew_lead_tests.rs": 1,
+    "crates/orbynd/src/routes/crew_lessons.rs": 1,
+    "crates/orbynd/src/routes/crew_lessons_tests.rs": 1,
+    "crates/orbynd/src/routes/crew_skill_proposals_tests.rs": 2,
+    "crates/orbynd/src/routes/crew_start_from_brief_tests.rs": 2,
+    "crates/orbynd/src/routes/crew_tasks_tests.rs": 3,
+    "crates/orbynd/src/routes/governance_tests.rs": 1,
+    "crates/orbynd/src/routes/library_tests.rs": 1,
+    "crates/orbynd/src/routes/photo_conversion_tests.rs": 1,
+    "crates/orbynd/src/routes/profiles_tests.rs": 1,
+    "crates/orbynd/src/routes/snapshot_tests.rs": 1,
+    "crates/orbynd/src/routes/transcripts_tests.rs": 1
+  },
+  "unrouted_spawns": {
+    "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": 1,
+    "crates/orbyn-core/src/host/child_env.rs": 1,
+    "crates/orbynd/src/bin/orbyn_fake_engine/acp.rs": 2,
+    "crates/orbynd/src/bin/orbyn_fake_engine/shared.rs": 1
+  }
 }

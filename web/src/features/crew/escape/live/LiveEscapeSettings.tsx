@@ -42,7 +42,7 @@ function SettingsBody() {
           Crew › Escapes
           <span className="cx-cwpv">Preview</span>
         </h3>
-        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12.5px", lineHeight: 1.5 }}>
+        <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           Every revert, and every bug found after a merge that you don’t revert, is a possible escape. You confirm it, and
           from a confirmed escape you can ask Crew to propose a check: one new test file, never a policy file. The check is
           a normal task: it goes through review and the merge queue like any change, and nothing reaches your repo before
@@ -140,7 +140,7 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
         </div>
       </div>
       <div className="cx-fbx">
-        <h6>What counts</h6>
+        <h6 aria-level={4}>What counts</h6>
         <div className="cx-fkv">
           <span>A possible escape</span>
           <b>A revert, at once; a later fix on a line the merge added; or a repository check that failed on this device after the merge. Crew finds it, you decide. Counted apart</b>

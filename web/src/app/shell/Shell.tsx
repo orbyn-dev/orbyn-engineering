@@ -1,26 +1,50 @@
 import { useClearSelectionOnLeave } from "../../lib/clearSelection";
+import { CloseLeadDialog, NeedsYouShared, useCrewDigestNotification, useCrewNotifications } from "../../features/crew";
 import { CloneJobs, CommandPalette, FoldersNotice, GitHubStarPrompt, QuitConfirmation, Sidebar } from "../../features/workspace";
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
-import { SettingsPage } from "../../features/settings";
+import { ChevronLeft } from "lucide-react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { TranscriptImportHost } from "../../features/thread";
+import { Loading } from "../../product/ui/states";
 import { Toasts } from "../../product/ui/Toasts";
 import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
 import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth } from "../../lib/useLayout";
-import { navigate, routeHref, useRoute } from "../../product/state/route";
+import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { DRAFT_LAYOUT, useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { TitleBar } from "../TitleBar";
 import { useReadingNav } from "../readingNav";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
+import { tabbables } from "../../ui/focusReturn";
+import { Button } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
-import { PreviewFloat } from "../../features/panels";
+import { PreviewFloat, useTerminalAttention } from "../../features/panels";
+import { DevicesFloat } from "../../features/devices";
 import { startAppDataRefresh } from "./dataRefresh";
-import { HIDDEN_POLL_EVERY, lastFull, loadAll, loadEngines } from "./loading";
-import { POLL_MS, quickFocus, quickTick } from "../pollSchedule";
+import { lastFull, loadAll, loadEngines } from "./loading";
+import { startShellPolling } from "./polling";
+import { quickFocus } from "../pollSchedule";
 import { useGlobalKeys } from "./keys";
 import { BackgroundAnnouncer, useThreadNotifications } from "./notifications";
 import { useRouteFocus, useToastClearance } from "./focus";
-import { RouteView, type PageRoute } from "./routes";
+import { RouteView, ScreenPainted, type PageRoute } from "./routes";
+import { ScreenBoundary } from "./ScreenBoundary";
+import { useCloseOnEscape } from "./closeOnEscape";
+
+/** Settings is a route screen too, drawn by the shell over the page it covers. */
+const SettingsPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.SettingsPage })));
+
+/**
+ * What the Settings chunk draws while it arrives. Nothing of Settings is mounted yet, so the page's own
+ * Escape-to-close listener is not there either, and a chunk slow to arrive would hold a person on Settings
+ * with no way back: this answers Escape itself, with the page's own guard for a dialog, which owns the key
+ * even when its focused button has just been disabled. The page takes over the moment it is on the page.
+ * Exported for its test, which presses the key.
+ */
+export function SettingsLoading({ onClose }: { onClose(): void }) {
+  useCloseOnEscape(onClose);
+  return <Loading label="Opening Settings" />;
+}
 
 export function Shell() {
   const route = useRoute();
@@ -31,7 +55,14 @@ export function Shell() {
   const behindSettings = useRef<PageRoute>({ name: "home" });
   const main = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);
+  // The address whose screen is on the page: the routed page's, and Settings' own. Focus waits for the
+  // screen itself, never for the chunk it loads from; two slots, so Settings never stands in for the
+  // page it covers and closing it needs no second report from a page that never left.
+  const [screenOnPage, setScreenOnPage] = useState<string | null>(null);
+  const [settingsOnPage, setSettingsOnPage] = useState<string | null>(null);
   const threadReady = useWorkspace((state) => route.name !== "thread" || state.threads[route.id] !== undefined);
+  const phone = layout === "phone";
+  const drawerOpen = useSidebarDrawer((state) => state.open);
 
   const layoutKey =
     route.name === "thread" ? route.id : route.name === "new" || route.name === "home" ? DRAFT_LAYOUT : null;
@@ -43,8 +74,10 @@ export function Shell() {
   useGlobalKeys(route);
   useThreadNotifications(route.name === "thread" ? route.id : null);
   useTaskRunNotifications();
+  useCrewNotifications();
+  useCrewDigestNotification();
+  useTerminalAttention(route.name === "thread" ? route.id : null);
   usePanelMotionRoot(routeKey);
-  useRouteFocus(routeKey, route.name, threadReady, main);
   useClearSelectionOnLeave(routeKey);
   useToastClearance(`${routeKey}:${threadReady}`);
 
@@ -52,20 +85,13 @@ export function Shell() {
     void loadAll();
     void loadEngines();
     const stopRefresh = startAppDataRefresh();
-    let ticks = 0;
-    const timer = setInterval(() => {
-      ticks += 1;
-      // A hidden window keeps up while work runs, or its alerts would never fire, and
-      // looks in now and then so it hears of work started elsewhere.
-      const running = Object.values(useWorkspace.getState().threads).some((thread) => thread.active_run);
-      if (!document.hidden || running || ticks % HIDDEN_POLL_EVERY === 0) void loadAll(quickTick(ticks));
-    }, POLL_MS);
+    const stopPolling = startShellPolling();
     // Coming back to the window: what changed while it was away, Git state included.
     const onFocus = () => void loadAll(quickFocus(Date.now(), lastFull));
     window.addEventListener("focus", onFocus);
     return () => {
-      clearInterval(timer);
       stopRefresh();
+      stopPolling();
       window.removeEventListener("focus", onFocus);
     };
   }, []);
@@ -74,32 +100,76 @@ export function Shell() {
   const overlay = route.name === "settings";
   const underneath = overlay ? behindSettings.current : route;
   if (!overlay) behindSettings.current = route;
-  const onHome = underneath.name === "home" && !needsProject;
   const reading = useUi((state) => state.workspaceLayout === "reading");
   const readingNav = useReadingNav((state) => state.open);
-  // Small windows (600 to 899 px) fold the sidebar into a drawer over the thread.
+  // The sidebar is never docked under 900 px. A small window folds it into a drawer over the thread;
+  // the phone (under 600 px, see `phone` above) draws it as its home page, and as a full-screen sheet
+  // over any page that is not home (Engineer Designs, "Phone layout (under 600 px)": the sidebar is a
+  // full-screen sheet, never docked or overlaid beside the page).
   const small = layout === "small";
-  const drawerOpen = useSidebarDrawer((state) => state.open);
   const closeDrawer = useSidebarDrawer((state) => state.close);
-  const showNav = layout === "phone" ? onHome && route.name !== "settings" : small ? drawerOpen : reading ? readingNav : !collapsed;
+  const home = underneath.name === "home" && !needsProject && !overlay;
+  // The phone's sheet takes the page's place (it is `hidden` under it), so the new screen only takes
+  // focus once the sheet is out of the way: a chosen destination's title, never a node the sheet took
+  // with it, and never the page while it is still hidden. A screen whose chunk is still arriving is
+  // not the page yet either — only its chrome is drawn — so focus waits for the screen itself. The
+  // phone's home page (the sidebar is the page there) draws no routed screen, so it waits for nothing.
+  const screenKey = overlay ? routeKey : routeHref(underneath);
+  const painted = overlay ? settingsOnPage : screenOnPage;
+  const waitsForScreen = overlay || !(phone && home);
+  // The address of the page actually on the page, which Settings covers rather than stands in for: what
+  // opened Settings belongs to that page, whether or not focus has caught up with it yet.
+  const coveredKey = routeHref(underneath);
+  useRouteFocus(routeKey, route.name, threadReady && !(phone && drawerOpen) && (!waitsForScreen || painted === screenKey), main, coveredKey);
+  const showNav = phone ? home || drawerOpen : small ? drawerOpen : reading ? readingNav : !collapsed;
   // A docked sidebar stays mounted while collapsed: showing it again must not rebuild every row.
-  const docked = !small && layout !== "phone" && !reading;
+  const docked = !small && !phone && !reading;
   const navMounted = showNav || docked;
-  // Choosing something closes it, and a window that grows past small leaves nothing open behind.
+  // The overlay form of the sidebar: the drawer on a small window, the sheet on a page that is not
+  // the phone's home. Choosing something closes it, the Esc key closes it, and a window that changes
+  // layout leaves nothing open behind.
+  const overlaid = drawerOpen && (small || phone);
   useEffect(() => {
     closeDrawer();
-  }, [routeKey, small, closeDrawer]);
-  useEscapeClose(small && drawerOpen, closeDrawer, () => document.querySelector<HTMLElement>("[data-sidebar-toggle]"));
+  }, [routeKey, small, phone, closeDrawer]);
+  // Settings links are plain addresses, and a browser navigation would push an entry for each one. Sending
+  // them through the router keeps Settings on the single entry it holds, so Close goes back to the page
+  // instead of leaving entries behind to back out of.
+  useEffect(() => {
+    const intercept = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="#/settings"]');
+      const href = anchor?.getAttribute("href");
+      if (!href) return;
+      event.preventDefault();
+      goToHash(href.slice(1));
+    };
+    document.addEventListener("click", intercept);
+    return () => document.removeEventListener("click", intercept);
+  }, []);
+  useEscapeClose(overlaid, closeDrawer, () => document.querySelector<HTMLElement>("[data-sidebar-toggle]"));
   const dismissDrawer = () => {
     closeDrawer();
     document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus();
   };
+  // The phone's sheet takes the page's place, so keyboard focus moves into it; Escape and the Close
+  // link give it back to the title bar button, which never leaves the screen.
+  const sheetNav = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (phone && drawerOpen && sheetNav.current) tabbables(sheetNav.current)[0]?.focus();
+  }, [phone, drawerOpen]);
+  // A link in the sidebar is a choice: it closes the drawer or the sheet as well as changing the page.
+  const chooseInNav = (event: React.MouseEvent) => {
+    if ((event.target as Element).closest("a[href]")) dismissDrawer();
+  };
 
   return (
+    <NeedsYouShared>
     <div
       className="shell"
-      data-nav={showNav && !small ? "shown" : "hidden"}
-      data-drawer={small && drawerOpen ? "open" : undefined}
+      data-nav={showNav && !small && !phone ? "shown" : "hidden"}
+      data-drawer={overlaid ? "open" : undefined}
       data-layout={layout}
       data-reading-nav={readingNav ? "open" : undefined}
       data-page={underneath.name}
@@ -111,12 +181,21 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} />
+      <TitleBar layout={layout} navShown={showNav} />
       {small && drawerOpen ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
       {navMounted ? (
         small ? (
           // Choosing a thread or page closes the drawer, even one already open.
-          <div className="sidebar-drawer" onClick={(event) => (event.target as Element).closest("a[href]") && dismissDrawer()}>
+          <div className="sidebar-drawer" onClick={chooseInNav}>
+            <Sidebar route={route} />
+          </div>
+        ) : phone && drawerOpen ? (
+          <div ref={sheetNav} className="sidebar-sheet" onClick={chooseInNav}>
+            <div className="sidebar-sheet-head">
+              <Button small tone="quiet" icon={<ChevronLeft size={14} aria-hidden />} onClick={dismissDrawer}>
+                Close
+              </Button>
+            </div>
             <Sidebar route={route} />
           </div>
         ) : (
@@ -125,28 +204,46 @@ export function Shell() {
       ) : null}
       <BackgroundAnnouncer />
       <QuitConfirmation />
+      <CloseLeadDialog />
+      <TranscriptImportHost />
       <PreviewFloat threadId={route.name === "thread" ? route.id : null} />
+      <DevicesFloat threadId={route.name === "thread" ? route.id : null} />
       <Toasts
         lead={
           <>
+            <CloneJobs />
             <FoldersNotice />
             <GitHubStarPrompt />
           </>
         }
       />
-      <CloneJobs />
       {palette ? <CommandPalette start={palette} onClose={() => setPalette(null)} /> : null}
-      {layout === "phone" && onHome && !overlay ? (
+      {phone && home ? (
+        // The sidebar is this page, so nothing is drawn under it.
         <main id="main" ref={main} tabIndex={-1} hidden />
       ) : (
-        <main id="main" ref={main} tabIndex={-1} className="main">
-          {route.name === "settings" ? <SettingsPage section={route.section} sub={route.sub} unknown={route.unknown} onClose={() => navigate(underneath)} /> : null}
-          {/* The page behind settings stays mounted, so a terminal, preview or scroll position survives. */}
+        // The page under the phone's sheet stays mounted, so its scroll and its terminal survive.
+        <main id="main" ref={main} tabIndex={-1} className="main" hidden={phone && drawerOpen}>
+          {route.name === "settings" ? (
+            // Both boundaries hand the answer back to this page: the failure reports Settings' own address,
+            // so focus follows the error state as it follows the page, and both the loading state and the
+            // failure answer Escape, because the page that owns the key is not up in either.
+            <ScreenBoundary screenKey={routeKey} onScreen={setSettingsOnPage} onClose={() => closeSettings(underneath)}>
+              <Suspense fallback={<SettingsLoading onClose={() => closeSettings(underneath)} />}>
+                <SettingsPage section={route.section} sub={route.sub} unknown={route.unknown} row={route.row} onClose={() => closeSettings(underneath)} />
+                <ScreenPainted screenKey={routeKey} onScreen={setSettingsOnPage} />
+              </Suspense>
+            </ScreenBoundary>
+          ) : null}
+          {/* The page behind settings stays mounted, so a terminal, preview or scroll position survives. `hidden` takes it out of the
+              accessibility tree and the tab order while Settings is open, so the open page owns the only h1. Not `inert`: the theme
+              editor's element picker shows this page again (`html[data-inspecting]`) and inert content cannot be pointed at. */}
           <div className="main-view" hidden={route.name === "settings"}>
-            <RouteView route={underneath} needsProject={needsProject} />
+            <RouteView route={underneath} needsProject={needsProject} onScreen={setScreenOnPage} />
           </div>
         </main>
       )}
     </div>
+    </NeedsYouShared>
   );
 }

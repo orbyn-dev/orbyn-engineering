@@ -6,9 +6,11 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use orbyn_contracts::{RunState, ShellAction, ShellEvent, ShellFacts, ShellStatus};
+use orbyn_contracts::{
+    BackgroundPause, RunState, ShellAction, ShellEvent, ShellFacts, ShellStatus,
+};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -29,11 +31,24 @@ const LINK_ACTOR: &str = "desktop_link";
 const ACTIVITY_EVERY: Duration = Duration::from_secs(2);
 /// How long a native file dialog may stay open before the request gives up.
 const PICK_WAIT: Duration = Duration::from_secs(15 * 60);
+/// How long the desktop app's acknowledgement of a link stays valid.
+const ACK_TTL: Duration = Duration::from_secs(60);
+/// Acknowledgements kept at once. The oldest drops first.
+const ACK_LIMIT: usize = 32;
 
 /// The one native image dialog that may be open, and where its answer goes.
 struct Pick {
     id: String,
     answer: oneshot::Sender<Option<std::path::PathBuf>>,
+}
+
+/// What the shell last reported about the machine's power, so background work can
+/// step aside while the person is away or the battery is low.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerState {
+    pub locked: bool,
+    pub on_battery: bool,
+    pub low_power: bool,
 }
 
 pub struct ShellBridge {
@@ -42,9 +57,15 @@ pub struct ShellBridge {
     held: Mutex<VecDeque<ShellEvent>>,
     windows: Arc<AtomicUsize>,
     facts: Mutex<ShellFacts>,
+    power: Mutex<PowerState>,
     pick: Mutex<Option<Pick>>,
+    /// Page jobs the shell is working on, by request id, and where each answer goes.
+    /// More than one can be in flight, so they are kept apart by id.
+    pages: Mutex<std::collections::HashMap<String, oneshot::Sender<Value>>>,
     web_links: mpsc::Sender<String>,
     waiting_web_links: Mutex<Option<mpsc::Receiver<String>>>,
+    /// Links the desktop shell reported taking, by nonce, with when each arrived.
+    acks: Mutex<VecDeque<(String, Instant)>>,
 }
 
 /// One window following events. Dropping it stops counting that window.
@@ -72,7 +93,10 @@ impl Default for ShellBridge {
             held: Mutex::new(VecDeque::new()),
             windows: Arc::default(),
             facts: Mutex::default(),
+            power: Mutex::default(),
             pick: Mutex::new(None),
+            pages: Mutex::new(std::collections::HashMap::new()),
+            acks: Mutex::default(),
         }
     }
 }
@@ -164,14 +188,46 @@ impl ShellBridge {
         }
     }
 
+    /// Sends one page job to the shell and hands back the line it answers with. The request
+    /// names itself, so several can be in flight and an answer nobody waits for is dropped.
+    pub fn ask_page(&self, line: Value, id: &str) -> Result<oneshot::Receiver<Value>> {
+        let (answer, heard) = oneshot::channel();
+        lock(&self.pages).insert(id.to_owned(), answer);
+        if !self.send(line) {
+            lock(&self.pages).remove(id);
+            return Err(CoreError::Unsupported(
+                "This needs the desktop app.".to_owned(),
+            ));
+        }
+        Ok(heard)
+    }
+
+    /// Gives up on a page job, so an answer that arrives late is dropped.
+    pub fn forget_page(&self, id: &str) {
+        lock(&self.pages).remove(id);
+    }
+
+    /// How many page jobs are still waiting for an answer. Tests read it to prove a wait
+    /// gives its registration back however it ends.
+    #[cfg(test)]
+    pub(crate) fn pending_pages(&self) -> usize {
+        lock(&self.pages).len()
+    }
+
     pub fn status(&self) -> ShellStatus {
         ShellStatus {
             attached: lock(&self.lines).is_some(),
             windows: self.windows.load(Ordering::SeqCst),
             facts: lock(&self.facts).clone(),
+            background: BackgroundPause::default(),
         }
     }
 
+    /// The last power state the shell reported. An older shell reports none, which
+    /// reads as unlocked, on AC and not in low power.
+    pub fn power(&self) -> PowerState {
+        *lock(&self.power)
+    }
     pub fn watch(&self) -> ShellWatch {
         // Under the same lock as `publish`, so an event is either held or received.
         let mut held = lock(&self.held);
@@ -194,6 +250,15 @@ impl ShellBridge {
         })
     }
 
+    /// Tells the windows that a thread's log grew at `seq`, so a window that follows
+    /// that thread can read it. The event itself stays in the log.
+    pub(crate) fn thread_event(&self, thread_id: &str, seq: i64) {
+        self.publish(ShellEvent::ThreadEvent {
+            thread_id: thread_id.to_owned(),
+            seq,
+        });
+    }
+
     fn publish(&self, event: ShellEvent) {
         let mut held = lock(&self.held);
         if self.events.send(event.clone()).is_err() {
@@ -209,11 +274,24 @@ impl ShellBridge {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             return false;
         };
+        // A page answer goes whole to the job that asked: what a report holds is the
+        // browser's business, not this bridge's.
+        if message.get("type").and_then(Value::as_str) == Some("page_check_answer") {
+            if let Some(id) = message.get("request_id").and_then(Value::as_str)
+                && let Some(answer) = lock(&self.pages).remove(id)
+            {
+                let _ = answer.send(message);
+            }
+            return true;
+        }
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         match text("type") {
             Some("open_link") => {
                 let url = text("url").unwrap_or_default();
                 if let Some(href) = link_route(url) {
+                    if let Some(nonce) = link_ack(url) {
+                        self.record_ack(nonce, Instant::now());
+                    }
                     self.publish(ShellEvent::Navigate { href });
                 } else if let Some(link) = web_link(url) {
                     // Core decides whether and where it opens; see `Core::open_web_link`.
@@ -244,6 +322,16 @@ impl ShellBridge {
                 }
                 true
             }
+            Some("power") => {
+                // A missing or non-boolean field is unknown, and unknown never pauses.
+                let flag = |key: &str| message.get(key).and_then(Value::as_bool).unwrap_or(false);
+                *lock(&self.power) = PowerState {
+                    locked: flag("locked"),
+                    on_battery: flag("on_battery"),
+                    low_power: flag("low_power"),
+                };
+                true
+            }
             Some("project_image_chosen") => {
                 let mut pick = lock(&self.pick);
                 if pick
@@ -269,6 +357,31 @@ impl ShellBridge {
             }
             _ => false,
         }
+    }
+
+    fn record_ack(&self, nonce: String, now: Instant) {
+        let mut acks = lock(&self.acks);
+        acks.retain(|(kept, at)| kept != &nonce && now.saturating_duration_since(*at) < ACK_TTL);
+        acks.push_back((nonce, now));
+        if acks.len() > ACK_LIMIT {
+            acks.pop_front();
+        }
+    }
+
+    /// Whether the desktop app took a link, once: a recorded nonce is removed when read and
+    /// stops counting after its 60-second life. Expired entries are pruned on every call.
+    pub fn take_ack(&self, nonce: &str) -> bool {
+        self.take_ack_at(nonce, Instant::now())
+    }
+
+    fn take_ack_at(&self, nonce: &str, now: Instant) -> bool {
+        let mut acks = lock(&self.acks);
+        acks.retain(|(_, at)| now.saturating_duration_since(*at) < ACK_TTL);
+        let Some(index) = acks.iter().position(|(kept, _)| kept.as_str() == nonce) else {
+            return false;
+        };
+        acks.remove(index);
+        true
     }
 }
 
@@ -414,6 +527,26 @@ pub fn web_link(url: &str) -> Option<String> {
     crate::governance::computer::cdp::normalize_url(url).ok()
 }
 
+/// The acknowledgement an `orbyn://` link carries, if it is one: an `ack` query parameter of
+/// exactly 32 lowercase hex characters. It proves the desktop shell, not a web page, handled it.
+pub fn link_ack(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("orbyn://")?;
+    let rest = rest.split('#').next().unwrap_or_default();
+    let query = rest.split_once('?')?.1;
+    let value = query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == "ack").then_some(value)
+    })?;
+    if value.len() != 32
+        || !value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
 /// The route an `orbyn://` link names. A link comes from outside the app, so it can
 /// only move the window, and only to a place spelled exactly as a route.
 pub fn link_route(url: &str) -> Option<String> {
@@ -527,6 +660,79 @@ mod tests {
         assert_eq!(route("orbyn://thread/a/b").as_deref(), None);
         assert_eq!(route("orbyn://run/start").as_deref(), None);
         assert_eq!(route("https://example.com/thread/a").as_deref(), None);
+    }
+
+    fn ack_link(nonce: &str) -> String {
+        format!("orbyn://new/p1?ack={nonce}")
+    }
+
+    fn open(shell: &ShellBridge, link: &str) {
+        assert!(shell.on_line(&json!({ "type": "open_link", "url": link }).to_string()));
+    }
+
+    #[test]
+    fn a_valid_link_is_acknowledged_exactly_once() {
+        let shell = ShellBridge::default();
+        let nonce = "0123456789abcdef0123456789abcdef";
+        open(&shell, &ack_link(nonce));
+        assert!(shell.take_ack(nonce));
+        assert!(!shell.take_ack(nonce));
+    }
+
+    #[test]
+    fn an_expired_acknowledgement_is_not_taken() {
+        let shell = ShellBridge::default();
+        let nonce = "0123456789abcdef0123456789abcdef";
+        open(&shell, &ack_link(nonce));
+        let late = Instant::now() + ACK_TTL + Duration::from_millis(1);
+        assert!(!shell.take_ack_at(nonce, late));
+        assert!(!shell.take_ack(nonce));
+    }
+
+    #[test]
+    fn an_invalid_route_nonce_or_web_link_is_not_acknowledged() {
+        let shell = ShellBridge::default();
+        let nonce = "0123456789abcdef0123456789abcdef";
+        open(&shell, &format!("orbyn://run/start?ack={nonce}"));
+        open(&shell, &format!("https://example.com/?ack={nonce}"));
+        assert!(!shell.take_ack(nonce));
+        for bad in [
+            "a".repeat(31),
+            "a".repeat(33),
+            "A".repeat(32),
+            format!("{}g", "a".repeat(31)),
+        ] {
+            open(&shell, &ack_link(&bad));
+            assert!(!shell.take_ack(&bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_the_newest_acknowledgements_are_kept() {
+        let shell = ShellBridge::default();
+        let nonces: Vec<String> = (0..ACK_LIMIT + 8)
+            .map(|index| format!("{index:032x}"))
+            .collect();
+        for nonce in &nonces {
+            open(&shell, &ack_link(nonce));
+        }
+        assert_eq!(lock(&shell.acks).len(), ACK_LIMIT);
+        for nonce in &nonces[..8] {
+            assert!(!shell.take_ack(nonce), "{nonce}");
+        }
+        for nonce in &nonces[8..] {
+            assert!(shell.take_ack(nonce), "{nonce}");
+        }
+    }
+
+    #[test]
+    fn an_acknowledgement_does_not_change_the_route() {
+        let nonce = "0123456789abcdef0123456789abcdef";
+        assert_eq!(link_route(&ack_link(nonce)).as_deref(), Some("#/new/p1"));
+        assert_eq!(
+            link_route(&format!("orbyn://?ack={nonce}")).as_deref(),
+            Some("#/")
+        );
     }
 
     #[test]
@@ -703,6 +909,89 @@ mod tests {
     }
 
     #[test]
+    fn the_command_folder_and_path_hint_parse_and_an_older_line_without_them_still_does() {
+        let shell = ShellBridge::default();
+        let line = r#"{"type":"shell_facts","cli":{"path":"/x/orbyn","installed":true,
+            "folder":"/x","on_path":false},"permissions":[]}"#;
+        assert!(shell.on_line(&line.replace('\n', "")));
+        let cli = shell.status().facts.cli.unwrap();
+        assert_eq!(cli.folder.as_deref(), Some("/x"));
+        assert_eq!(cli.on_path, Some(false));
+        let old =
+            r#"{"type":"shell_facts","cli":{"path":"/x/orbyn","installed":true},"permissions":[]}"#;
+        assert!(shell.on_line(old));
+        let cli = shell.status().facts.cli.unwrap();
+        assert!(cli.folder.is_none());
+        assert!(cli.on_path.is_none());
+    }
+
+    #[test]
+    fn a_power_line_updates_the_whole_state() {
+        let shell = ShellBridge::default();
+        assert_eq!(shell.power(), PowerState::default());
+        assert!(
+            shell.on_line(r#"{"type":"power","locked":true,"on_battery":true,"low_power":true}"#)
+        );
+        assert_eq!(
+            shell.power(),
+            PowerState {
+                locked: true,
+                on_battery: true,
+                low_power: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_partial_power_line_reads_missing_fields_as_false() {
+        let shell = ShellBridge::default();
+        assert!(shell.on_line(r#"{"type":"power","locked":true}"#));
+        assert_eq!(
+            shell.power(),
+            PowerState {
+                locked: true,
+                on_battery: false,
+                low_power: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_later_power_line_replaces_the_earlier_one() {
+        let shell = ShellBridge::default();
+        assert!(
+            shell.on_line(r#"{"type":"power","locked":true,"on_battery":true,"low_power":true}"#)
+        );
+        assert!(
+            shell.on_line(r#"{"type":"power","locked":false,"on_battery":false,"low_power":true}"#)
+        );
+        assert_eq!(
+            shell.power(),
+            PowerState {
+                locked: false,
+                on_battery: false,
+                low_power: true
+            }
+        );
+        // A line with no fields at all clears what was known.
+        assert!(shell.on_line(r#"{"type":"power"}"#));
+        assert_eq!(shell.power(), PowerState::default());
+    }
+
+    #[test]
+    fn garbage_power_fields_read_as_false_and_do_not_panic() {
+        let shell = ShellBridge::default();
+        for line in [
+            r#"{"type":"power","locked":"yes","on_battery":1,"low_power":null}"#,
+            r#"{"type":"power","locked":{},"on_battery":[],"low_power":"true"}"#,
+            r#"{"type":"power","locked":-1,"on_battery":1.5,"low_power":0}"#,
+        ] {
+            assert!(shell.on_line(line));
+            assert_eq!(shell.power(), PowerState::default(), "{line}");
+        }
+    }
+
+    #[test]
     fn a_long_wait_keeps_the_newest_events() {
         let shell = ShellBridge::default();
         for _ in 0..HELD_EVENTS + 3 {
@@ -717,5 +1006,32 @@ mod tests {
                 command: "last".into()
             })
         );
+    }
+
+    #[tokio::test]
+    async fn a_page_job_takes_only_its_own_answer_and_a_late_one_is_dropped() {
+        let bridge = Arc::new(ShellBridge::default());
+        // No shell: the job is refused rather than left waiting.
+        let refused = bridge.ask_page(json!({ "type": "page_check" }), "a");
+        assert!(matches!(refused, Err(CoreError::Unsupported(_))));
+        assert!(lock(&bridge.pages).is_empty());
+
+        let (lines, mut sent) = mpsc::unbounded_channel();
+        bridge.attach(lines);
+        let asked = bridge
+            .ask_page(
+                json!({ "type": "page_check", "url": "http://127.0.0.1:1/" }),
+                "a",
+            )
+            .expect("the shell is attached");
+        assert_eq!(sent.recv().await.unwrap()["type"], "page_check");
+        // Another job's answer changes nothing.
+        assert!(bridge.on_line(r#"{"type":"page_check_answer","request_id":"b","status":200}"#));
+        assert!(lock(&bridge.pages).contains_key("a"));
+        assert!(bridge.on_line(r#"{"type":"page_check_answer","request_id":"a","status":204}"#));
+        assert_eq!(asked.await.unwrap()["status"], 204);
+        assert!(lock(&bridge.pages).is_empty());
+        // An answer for a job that gave up is accepted and dropped.
+        assert!(bridge.on_line(r#"{"type":"page_check_answer","request_id":"a","status":200}"#));
     }
 }

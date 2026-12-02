@@ -14,11 +14,12 @@ import { Planned } from "../../capacity/Planned";
 import { againstOf, checkStateLabel, eventMoment, gapLabel, gapText, nameOf, refusalOf, sourceLabel, stateLabel, WHY } from "./model";
 import { escapeApi } from "./api";
 import { CheckCard, CheckChip, Commit, short, type CheckAct } from "./check";
+import "./escape-live.css";
 import { StateChip } from "./parts";
 import { ProposeAction, type Proposal } from "./propose";
 import { useEscapeDetail, useEscapeLog } from "./useEscapes";
 
-const mono = { fontFamily: "var(--font-mono)", fontSize: "11px", wordBreak: "break-all", lineHeight: 1.5 } as const;
+const mono = { fontFamily: "var(--font-mono)", fontSize: "11.5px", wordBreak: "break-all", lineHeight: 1.5 } as const;
 
 /** The trail of one escape, oldest first. An event's time is the time alone on the day the escape was found. */
 function Timeline({ detail: one }: { detail: EscapeDetail }) {
@@ -404,7 +405,7 @@ function NamedEscape({ id }: { id: string }) {
           <Ic n="right" sm />
           <b>{nameOf(escape)}</b>
         </div>
-        <div className="cx-t14pg">
+        <div className="cx-t14pg cx-esc-detail">
           <div className="cx-t10hd">
             <b>{nameOf(escape)}</b>
             <StateChip row={escape} />

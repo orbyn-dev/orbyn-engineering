@@ -6,11 +6,14 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use orbyn_contracts::{KeybindingRule, OtlpCheck, ServerInfo, ServerSettings, SetPreferences};
+use orbyn_contracts::{
+    KeybindingReset, KeybindingRule, OtlpCheck, ServerInfo, ServerSettings, SetPreferences,
+};
+use serde::Deserialize;
 
-use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
+use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -25,13 +28,23 @@ pub fn routes() -> Router<AppState> {
             put(set_project_preferences),
         )
         .route("/api/keybindings", get(keybindings).post(save_keybinding))
+        .route("/api/keybindings/reset", post(reset_keybinding))
         .route("/api/diagnostics", get(diagnostics))
         .route("/api/diagnostics/host", get(host_resources))
         .route("/api/diagnostics/processes/history", get(process_history))
         .route("/api/diagnostics/telemetry", get(telemetry_history))
+        .route("/api/diagnostics/telemetry/retry", post(telemetry_retry))
         .route("/api/diagnostics/trace", get(trace_diagnostics))
         .route("/api/diagnostics/repair", post(repair_database))
         .route("/api/diagnostics/processes/{pid}/stop", post(stop_process))
+        .route(
+            "/api/diagnostics/processes/{pid}/pause",
+            post(pause_process),
+        )
+        .route(
+            "/api/diagnostics/processes/{pid}/resume",
+            post(resume_process),
+        )
         .route("/api/diagnostics/otlp", post(check_otlp))
         .route(
             "/api/storage/cleanup",
@@ -53,6 +66,7 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         environment_icon: state.core.environment_icon().ok().flatten(),
         database_upgrade: state.core.store.upgrade(),
         crew_preview: state.core.config.crew_preview.then_some(true),
+        stream: Some(super::stream_mux::VERSION),
     })
 }
 
@@ -124,6 +138,17 @@ async fn save_keybinding(
     Ok(Json(state.core.save_keybinding(&body)?))
 }
 
+async fn reset_keybinding(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<KeybindingReset>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .reset_keybinding(&body.command, body.when.as_deref())?,
+    ))
+}
+
 async fn diagnostics(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.diagnostics()?))
 }
@@ -140,11 +165,32 @@ async fn telemetry_history() -> impl IntoResponse {
     Json(orbyn_core::operations::telemetry_export::export_history())
 }
 
-/// `?since_minutes=` bounds the window; without it every kept span counts.
+/// Sends the queued telemetry to the saved collector now and answers the history, the same body as the read above.
+async fn telemetry_retry() -> impl IntoResponse {
+    Json(orbyn_core::operations::telemetry_export::retry_now().await)
+}
+
+/// Without `since_minutes`, the newest request timings, newest first: `limit` defaults to 100 and
+/// is capped there. With `since_minutes`, the window's summary instead.
 async fn trace_diagnostics(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<Response> {
+    if !query.contains_key("since_minutes") {
+        let limit = query
+            .get("limit")
+            .and_then(|limit| limit.parse::<usize>().ok())
+            .filter(|limit| *limit > 0)
+            .unwrap_or(100)
+            .min(100);
+        let core = state.core.clone();
+        let report = tokio::task::spawn_blocking(move || core.recent_requests(limit))
+            .await
+            .map_err(|error| {
+                orbyn_core::CoreError::Internal(format!("The trace read stopped: {error}."))
+            })??;
+        return Ok(Json(report).into_response());
+    }
     let since = match query.get("since_minutes") {
         None => None,
         Some(minutes) => match minutes.parse::<u64>() {
@@ -165,11 +211,44 @@ async fn trace_diagnostics(
         .map_err(|error| {
             orbyn_core::CoreError::Internal(format!("The trace read stopped: {error}."))
         })??;
-    Ok(Json(report))
+    Ok(Json(report).into_response())
 }
 
 async fn stop_process(Path(pid): Path<u32>) -> ApiResult<StatusCode> {
     orbyn_core::operations::diagnostics::stop_process(pid)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ProcessStarted {
+    started: u64,
+}
+
+fn process_started(body: Result<ApiJson<ProcessStarted>, ApiFailure>) -> ApiResult<ProcessStarted> {
+    body.map(|ApiJson(body)| body).map_err(|_| {
+        ApiFailure::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_input",
+            "The request body is not valid: the field `started` must be whole seconds.",
+        )
+    })
+}
+
+async fn pause_process(
+    Path(pid): Path<u32>,
+    body: Result<ApiJson<ProcessStarted>, ApiFailure>,
+) -> ApiResult<StatusCode> {
+    let body = process_started(body)?;
+    orbyn_core::operations::diagnostics::pause_process(pid, body.started)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn resume_process(
+    Path(pid): Path<u32>,
+    body: Result<ApiJson<ProcessStarted>, ApiFailure>,
+) -> ApiResult<StatusCode> {
+    let body = process_started(body)?;
+    orbyn_core::operations::diagnostics::resume_process(pid, body.started)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

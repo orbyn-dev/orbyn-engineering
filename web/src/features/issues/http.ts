@@ -1,7 +1,8 @@
 import { ApiFailure, request } from "../../api/client";
 import type {
-  IssueDetail, IssueList, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow,
+  CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ProjectIssueBinding, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
 } from "./contract";
+import { commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./edit";
 
 /**
  * The HTTP client behind `IssuesApi`: one function per route in docs/issues.md, through the app's own `request`, which adds the
@@ -12,7 +13,9 @@ import type {
  *   copy of it and puts none in an error.
  * - A `404` from `GET /api/issues/trackers` means the Issues flag is off: that read answers `null`, and the caller hides Issues.
  *
- * The service is not built against these routes yet, so none of this has run against a real service.
+ * The Issue writes (`update`, `state`) and `candidates` are specified in docs/issues.md and not built in the service yet: the
+ * client calls them only when the service has said it offers them (`offers`, and `IssueDetail.states` for a state change), and a
+ * 404 or 405 from one of them is "not offered", never a success. None of this has run against a real service.
  */
 
 const segment = encodeURIComponent;
@@ -44,6 +47,7 @@ function listQuery(query: IssueQuery, cursors?: Record<string, string>): string 
   for (const label of query.labels) params.append("label", label);
   if (query.assignee !== "any") params.set("assignee", query.assignee);
   if (query.text !== "") params.set("q", query.text);
+  if (query.sort !== undefined) params.set("sort", query.sort);
   const paged = cursorsValue(cursors);
   return paged === null ? params.toString() : `${params.toString()}&cursors=${paged}`;
 }
@@ -64,24 +68,77 @@ export function createHttpIssuesApi(): IssuesApi {
       const body = await request<Partial<IssueList>>("GET", `/api/issues?${listQuery(query, cursors)}`, undefined, signal);
       return { issues: asArray(body?.issues), counts: body?.counts ?? null, failed: asArray(body?.failed), next_cursors: body?.next_cursors ?? {} };
     },
-    get: async (issue, signal): Promise<IssueDetail> => {
-      const body = await request<IssueDetail>("GET", `/api/issues/item?${target(issue)}`, undefined, signal);
-      // `transitions` is not in the contract: whatever sent it, no State menu may call a route that does not exist.
-      const { transitions: _unused, ...detail } = body;
-      void _unused;
-      return { ...detail, comments: asArray(body.comments), linked_pull_requests: asArray(body.linked_pull_requests), linked_threads: asArray(body.linked_threads) };
-    },
+    get: async (issue, signal): Promise<IssueDetail> => readDetail(await request<IssueDetail>("GET", `/api/issues/item?${target(issue)}`, undefined, signal)),
     links: async (signal) => (await request<Record<string, IssueRef[]> | undefined>("GET", "/api/issues/links", undefined, signal)) ?? {},
     find: async (input, signal) => asArray<IssueRef>(await request<unknown>("GET", `/api/issues/find?${new URLSearchParams({ q: input })}`, undefined, signal)),
+    search: async (input, signal) => {
+      const body = await request<unknown>("GET", `/api/issues/find?${new URLSearchParams({ q: input, detail: "1" })}`, undefined, signal);
+      if (Array.isArray(body)) return { issues: body as IssueRef[], failed: [] };
+      const answer = (body ?? {}) as Partial<IssueFind>;
+      return { issues: asArray<IssueRef>(answer.issues), failed: asArray<IssueListFailure>(answer.failed) };
+    },
     draft: (issue, signal) => request<ThreadDraft>("GET", `/api/issues/draft?${target(issue)}`, undefined, signal),
     link: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links`, named(issue)),
     unlink: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links/remove`, named(issue)),
     connect: (tracker: TrackerKind, input) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/connect`, input),
     disconnect: (tracker: TrackerKind) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/disconnect`),
+    binding: async (projectId, signal) => {
+      const body = await request<{ binding?: ProjectIssueBinding | null } | undefined>("GET", `/api/projects/${segment(projectId)}/issue-tracker`, undefined, signal);
+      return body?.binding ?? null;
+    },
+    scopesOf: async (tracker, search, signal) => {
+      const query = search ? `?${new URLSearchParams({ search })}` : "";
+      const body = await request<Partial<TrackerScopes> | undefined>("GET", `/api/issues/trackers/${segment(tracker)}/scopes${query}`, undefined, signal);
+      return { tracker, scopes: asArray<string>(body?.scopes), can_list: body?.can_list === true, truncated: body?.truncated === true };
+    },
+    bind: async (projectId, tracker, scope) => {
+      await request<unknown>("POST", `/api/projects/${segment(projectId)}/issue-tracker`, tracker === null ? { tracker: null } : { tracker, scope });
+    },
     startThread: (issue, input) => request("POST", "/api/issues/start-thread", { ...named(issue), message: input.message, project_id: input.project_id }),
-    // Not in the beta (docs/issues.md): nothing is sent. When it lands it is Person-class, `POST /api/issues/item/state` with
-    // `{ tracker, scope, key, state }`; add it to `PENDING_PERSON_ROUTES` with the call, not before.
-    setState: async () => { throw new Error("This service cannot change an issue's state from here."); },
+    // A read that changes nothing: with no query the route can only answer 400 or 409 when it exists, and a 405, a 404 whose code
+    // is not `not_found`, or the SPA fallback's own 404 `not_found` (its message is `NO_SUCH_ROUTE`) says it does not (#1530).
+    offers: async (signal) => {
+      try {
+        await request<unknown>("GET", "/api/issues/candidates", undefined, signal);
+        return true;
+      } catch (failure) {
+        if (failure instanceof ApiFailure && failure.status > 0) return !routeAbsent(failure.status, failure.code, failure.message);
+        throw failure;
+      }
+    },
+    candidates: async (issue, signal) => {
+      const body = await request<unknown>("GET", `/api/issues/candidates?${new URLSearchParams({ tracker: issue.tracker, scope: issue.scope })}`, undefined, signal);
+      return readCandidates(body);
+    },
+    update: async (issue, input) => {
+      // Over a limit, or empty: refused here, before anything is sent. Only the fields present are written.
+      const problem = updateProblem(input);
+      if (problem) throw new Error(problem);
+      const fields: Record<string, unknown> = {};
+      for (const name of ["title", "body", "labels", "assignees"] as const) if (input[name] !== undefined) fields[name] = input[name];
+      return readDetail(await request<IssueDetail>("POST", "/api/issues/item/update", { ...named(issue), ...fields }));
+    },
+    setState: async (issue, state) => readDetail(await request<IssueDetail>("POST", "/api/issues/item/state", { ...named(issue), state: state.name, ...(state.close_reason ? { close_reason: state.close_reason } : {}) })),
+    comment: async (issue, body) => {
+      // Blank or over a limit: refused here, before anything is sent.
+      const problem = commentProblem(body);
+      if (problem) throw new Error(problem);
+      return readComment(await request<unknown>("POST", "/api/issues/item/comment", { ...named(issue), body }));
+    },
+    templates: async (target, signal) => {
+      const query = new URLSearchParams({ tracker: target.tracker, scope: target.scope });
+      return readTemplates(await request<unknown>("GET", `/api/issues/templates?${query}`, undefined, signal));
+    },
+    create: async (input: CreateIssueInput) => {
+      // Over a limit, or a title that is not one line: refused here, before anything is sent. One call creates one issue.
+      const problem = createProblem(input);
+      if (problem) throw new Error(problem);
+      const body: Record<string, unknown> = { tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [] };
+      if (input.body !== undefined) body.body = input.body;
+      if (input.template !== undefined) body.template = input.template;
+      return readDetail(await request<IssueDetail>("POST", "/api/issues/item/create", body));
+    },
+    react: async (issue, reaction, on) => readDetail(await request<IssueDetail>("POST", "/api/issues/item/react", { ...named(issue), reaction, on })),
   };
 }
 
@@ -94,6 +151,7 @@ export function createHttpIssuesApi(): IssuesApi {
 export function createLiveIssuesApi(http: IssuesApi = createHttpIssuesApi()): IssuesApi {
   let seen: "unknown" | "absent" | "present" = "unknown";
   let probe: Promise<void> | null = null;
+  let offered: boolean | null = null;
   const trackers: IssuesApi["trackers"] = async (signal) => {
     if (seen === "absent") return null;
     const rows = await http.trackers(signal);
@@ -121,12 +179,33 @@ export function createLiveIssuesApi(http: IssuesApi = createHttpIssuesApi()): Is
     get: strict(http.get),
     links: quiet(http.links, {}),
     find: quiet(http.find, []),
+    search: quiet(http.search, { issues: [], failed: [] }),
     draft: strict(http.draft),
     link: strict(http.link),
     unlink: strict(http.unlink),
     connect: strict(http.connect),
     disconnect: strict(http.disconnect),
     startThread: strict(http.startThread),
+    binding: quiet(http.binding, null),
+    scopesOf: strict(http.scopesOf),
+    bind: strict(http.bind),
+    // A 404 or 405 from the first probe is cached as "not offered" for the life of the page; a network failure asks again next time.
+    offers: async (signal) => {
+      if (offered !== null) return offered;
+      if (!(await present())) return false;
+      try {
+        offered = await http.offers(signal);
+      } catch {
+        return false;
+      }
+      return offered;
+    },
+    candidates: strict(http.candidates),
+    update: strict(http.update),
     setState: strict(http.setState),
+    comment: strict(http.comment),
+    templates: quiet(http.templates, []),
+    create: strict(http.create),
+    react: strict(http.react),
   };
 }

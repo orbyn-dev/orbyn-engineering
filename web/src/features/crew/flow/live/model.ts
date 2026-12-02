@@ -121,6 +121,29 @@ export function decidedBy(gate: FlowGate): string {
 /** A service word such as `needs_person` or `looks_good` as plain text. */
 export const plain = (word: string): string => word.replaceAll("_", " ");
 
+/** A gate's stage as the first word of its card's title: the wire word, spaced and capital ("finding_check" → "Finding check"). */
+export function gateStageWord(stage: string): string {
+  const word = plain(stage);
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** A gate's decision in the design's words: a pass and a fail read in the past tense, a finding check keeps its own word. */
+export const gateDecisionWord = (decision: string): string =>
+  decision === "pass" ? "passed" : decision === "fail" ? "failed" : plain(decision);
+
+/** The design's red card: a failed check or a confirmed finding is a gate that blocks the task. */
+export const gateBlocks = (decision: string): boolean => decision === "fail" || decision === "confirmed";
+
+/** A task that is over: only then does the service serve a gate's reason, and only then may it be shown. */
+export const taskFinal = (state: string): boolean => state === "passed" || state === "stopped" || state === "cancelled";
+
+/** A check's row word: its kind, when the task's key names one, and its id. Never the key's own text for the check. */
+export const checkName = (check: { id: string; kind?: string | null }): string =>
+  check.kind ? `${plain(check.kind)} · ${check.id}` : check.id;
+
+/** The first seven characters of a commit, as the designs show a hash. */
+export const shortCommit = (commit: string): string => commit.slice(0, 7);
+
 /** A moment as the person's own clock reads it, for example "Sat 7 Nov, 15:02". An unreadable one is shown as sent. */
 export function when(iso: string): string {
   const at = new Date(iso);
@@ -128,5 +151,58 @@ export function when(iso: string): string {
   return at.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** The time of a restart-history line: the short local time, as the rest of the zoom writes it. */
+export function ledgerTime(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+const STOPPED_AFTER_RESTART: Record<string, string> = {
+  already_resumed: "Stopped after a second restart. A task resumes once.",
+  reviewer: "Stopped after a restart. A review does not resume.",
+  not_resumable: "Stopped after a restart. This task cannot be resumed.",
+  send_failed: "Stopped after a restart. The resume could not be sent.",
+};
+
+/** The words of one restart-history line, or null for a kind or reason this build does not know (nothing is drawn). */
+export function ledgerWords(line: { kind: string; round?: number | null; secs?: number | null; why?: string | null }): string | null {
+  switch (line.kind) {
+    case "resumed":
+      return typeof line.round === "number" ? `Resumed after a restart from round ${line.round}.` : "Resumed after a restart.";
+    case "restart_stopped":
+      return (line.why ? STOPPED_AFTER_RESTART[line.why] : undefined) ?? "Stopped after a restart.";
+    case "downtime_excused": {
+      if (typeof line.secs !== "number") return null;
+      const minutes = Math.round(line.secs / 60);
+      return minutes < 1 ? "Under a minute of downtime not counted." : `${minutes} min of downtime not counted.`;
+    }
+    case "cancelled":
+      return "Cancelled.";
+    case "rerun_checks_done":
+      return "Checks re-run.";
+    case "stop_retried":
+      return "Stop retried.";
+    default:
+      return null;
+  }
+}
+
 /** "8 of 31 shown": how many rows are drawn of those that match. */
 export const shown = (rows: number, total: number): string => `${rows} of ${total} shown`;
+
+/**
+ * A task that resumed once after Orbyn restarted. The core adds `resumed` (and the attempt `round`) to the task read
+ * with KC8; the generated types do not carry them yet, so they are read here and only when the service sends them.
+ */
+export type MaybeResumed = { resumed?: boolean | null; round?: number | null };
+
+export const RESUMED_CARD = "Resumed after a restart from its last verified round.";
+
+export const wasResumed = (task: object): boolean => (task as MaybeResumed).resumed === true;
+
+/** The zoom's note: the round it resumed from is the one before the attempt now running. */
+export function resumedNote(task: MaybeResumed): string {
+  const from = typeof task.round === "number" && task.round > 1 ? `round ${task.round - 1}` : "its last verified round";
+  return `Resumed after a restart from ${from}. Same key and budget. Nothing new is added.`;
+}

@@ -5,21 +5,22 @@
 use std::path::PathBuf;
 
 use orbyn_contracts::{
-    EngineStatus, EngineTier, ProviderEntry, ProviderGroup, ProviderLabel, ProviderList,
+    EngineStartIssueKind, EngineStatus, EngineTier, ProviderEntry, ProviderGroup, ProviderLabel,
+    ProviderList,
 };
 
 use super::engines::known::known_engine;
 use super::provider_facts::ProviderFacts;
 
-/// Known ACP engines Orbyn has run on a real install, which is all the others lack. Only
+/// Known engines Orbyn has run on a real install, which is all the others lack. Only
 /// OpenCode 2.2.5 ran real turns through `orbynd` (docs/architecture.md, engines).
 const SEEN_ON_REAL_INSTALL: &[&str] = &["opencode"];
 
 /// Only these families have provider detail pages in the beta.
 const BETA_DETAIL: &[&str] = &["claude", "codex", "opencode"];
 
-/// Known ACP engines with a frame of their own. The other unverified ones are listed together.
-const OWN_ROW: &[&str] = &["cursor", "fx"];
+/// Known engines with a frame of their own. The other unverified ones are listed together.
+const OWN_ROW: &[&str] = &["cursor", "fx", "muse"];
 
 /// What is not built of an engine that otherwise starts, by engine id.
 const PARTLY_NOT_BUILT: &[(&str, &str)] = &[("cline", "its effort flag is not built")];
@@ -36,11 +37,6 @@ const PLANNED: &[Planned] = &[
         id: "pi",
         name: "Pi",
         note: "Pi speaks its own protocol, not ACP. Orbyn has no driver for it yet.",
-    },
-    Planned {
-        id: "muse",
-        name: "Muse Code",
-        note: "Muse Code speaks its own protocol, not ACP. Orbyn has no driver for it yet.",
     },
     Planned {
         id: "zcode",
@@ -106,7 +102,7 @@ fn family(status: &EngineStatus) -> &str {
     status.instance_of.as_deref().unwrap_or(&status.id)
 }
 
-/// Starts over ACP from a CLI of its own and was only tried with a test agent.
+/// A known engine only tried with a test agent, not on a real install.
 fn not_verified(status: &EngineStatus) -> bool {
     let family = family(status);
     status.tier == EngineTier::Acp
@@ -114,7 +110,22 @@ fn not_verified(status: &EngineStatus) -> bool {
         && !SEEN_ON_REAL_INSTALL.contains(&family)
 }
 
+/// The label the last start issue adds, for an engine that can otherwise start.
+fn start_issue_label(status: &EngineStatus) -> Option<ProviderLabel> {
+    match status.start_issue.as_ref()?.kind {
+        EngineStartIssueKind::SignedOut => Some(ProviderLabel::SignedOut),
+        EngineStartIssueKind::Failed => Some(ProviderLabel::StartFailed),
+    }
+}
+
 fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) -> Option<String> {
+    // The last start is the most useful line, and it replaces the program-name note.
+    if facts.installed()
+        && !labels.contains(&ProviderLabel::CantStart)
+        && let Some(issue) = &status.start_issue
+    {
+        return Some(issue.message.clone());
+    }
     if labels.contains(&ProviderLabel::CantStart) || labels.contains(&ProviderLabel::LimitedSupport)
     {
         return facts
@@ -127,11 +138,14 @@ fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) 
     }
     let family = family(status);
     if OWN_ROW.contains(&family) {
-        return Some(if family == "fx" {
-            "Starts over ACP. Its Auto mode is described as writing without asking.".to_owned()
-        } else {
-            "Starts over ACP. Not verified on a real install.".to_owned()
-        });
+        return Some(
+            match family {
+                "fx" => "Starts over ACP. Its Auto mode is described as writing without asking.",
+                "muse" => "Starts through the engine host. Only tried with a test agent.",
+                _ => "Starts over ACP. Not verified on a real install.",
+            }
+            .to_owned(),
+        );
     }
     // The rest read as their program, and what is not built of it.
     let program = known_engine(family).map_or(family, |known| known.programs[0]);
@@ -148,6 +162,9 @@ fn entry_of(status: &EngineStatus) -> ProviderEntry {
     let mut labels = facts.labels();
     // Only an engine that can start is verified or not; a missing or broken one says that alone.
     if facts.installed() && !labels.contains(&ProviderLabel::CantStart) {
+        if let Some(label) = start_issue_label(status) {
+            labels.push(label);
+        }
         if not_verified(status) {
             labels.push(ProviderLabel::NotVerified);
         }

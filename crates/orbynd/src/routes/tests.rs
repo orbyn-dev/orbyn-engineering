@@ -6,7 +6,8 @@
 //! of `Router`. Protection is observed, not read from the code: the router is served
 //! on a loopback port and every route gets one request with no credential. A
 //! protected route answers 401 from `require_auth`; the routes that are public on
-//! purpose (`/auth`, `/hooks`, `/mcp`, and the UI fallback) record their status.
+//! purpose (`/auth`, `/hooks`, `/mcp`, the agent token routes, and the UI fallback)
+//! record their status.
 //!
 //! Limit: `note_activity` sits inside `require_auth` and cannot be seen without a
 //! credential, so it is pinned only by both layers being applied to the same
@@ -34,6 +35,13 @@ use crate::http::access::Access;
 
 const TABLE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/routes.json");
 const PUBLIC_PREFIXES: [&str; 3] = ["/auth/", "/hooks/", "/mcp/"];
+/// The shim's own token routes sit outside the service credential and are public
+/// in the table too. They are exact routes: the person routes under the same
+/// prefix stay protected.
+const PUBLIC_ROUTES: [(&str, &str); 2] = [
+    ("POST", "/api/devices/agent-access/requests"),
+    ("GET", "/api/devices/agent-access/requests/{id}"),
+];
 const METHODS: [&str; 9] = [
     "get", "head", "delete", "options", "patch", "post", "put", "trace", "connect",
 ];
@@ -72,12 +80,10 @@ pub(super) fn registered(router: &Router) -> BTreeSet<(String, String)> {
     found
 }
 
-/// The table as it is today: protected routes, and public ones with their status.
-async fn observed() -> Value {
-    let dir = std::env::temp_dir().join(format!("orbynd-routes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+/// The real router, on one temporary data directory, with the Crew routes on and no UI directory.
+fn test_app(dir: &std::path::Path) -> Router {
     // The Crew routes hide behind the Preview flag; with it on they are protected routes like the rest.
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
+    let mut config = CoreConfig::new(dir.to_owned(), "http://127.0.0.1:1".into());
     let absent = dir.join("absent-native");
     assert!(absent.is_absolute() && !absent.exists());
     config.engines.claude_program = absent.join("claude.exe").to_string_lossy().into_owned();
@@ -88,13 +94,20 @@ async fn observed() -> Value {
     config.crew_confine_workers = false;
     let core = Arc::new(Core::open(config).unwrap());
     let access = Arc::new(Access::new("token", vec![], None));
-    let app = router(AppState {
+    router(AppState {
         core,
         access,
         remote: false,
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
+    })
+}
+
+/// The table as it is today: protected routes, and public ones with their status.
+async fn observed() -> Value {
+    let dir = std::env::temp_dir().join(format!("orbynd-routes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = test_app(&dir);
     let listed = registered(&app);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -112,6 +125,7 @@ async fn observed() -> Value {
         if PUBLIC_PREFIXES
             .iter()
             .any(|prefix| path.starts_with(prefix))
+            || PUBLIC_ROUTES.contains(&(method.as_str(), path.as_str()))
         {
             public.push(json!([method, path, status]));
         } else {
@@ -208,6 +222,40 @@ async fn route_table_is_unchanged() {
     );
 }
 
+/// A path under a service prefix that no route claimed is answered by the transport gate, not by the SPA file: `404`, code
+/// `not_found` and exactly `No such route.` The web app reads that sentence as "this service has no such route" and every other
+/// `not_found` as the route's own answer about the thing it asked for (`web/src/features/issues/edit.ts`, where `NO_SUCH_ROUTE`
+/// is the web's one copy of it). The two are different facts and only the sentence tells them apart, so a reworded sentence
+/// would quietly turn an absent route back into an offered one (#1530): change both sides in the same diff.
+#[tokio::test]
+async fn a_service_prefix_miss_answers_no_such_route() {
+    let dir = std::env::temp_dir().join(format!("orbynd-routes-gate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = test_app(&dir);
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    // `/api/issues/candidates` is the read the Issues page probes with, so a path below it is the shape it meets on a
+    // service that does not have the route; any unclaimed path under a service prefix answers the same.
+    for path in [
+        "/api/not-a-route",
+        "/api/issues/candidates/not-a-route",
+        "/ws/not-a-route",
+    ] {
+        let answer = reqwest::get(format!("http://127.0.0.1:{port}{path}"))
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), 404, "{path}");
+        let body: Value = answer.json().await.unwrap();
+        assert_eq!(
+            (body["code"].as_str(), body["message"].as_str()),
+            (Some("not_found"), Some("No such route.")),
+            "{path} must answer the sentence the web app reads as no such route"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A route nobody classified (a new one is written `unclassified` by the regenerate) fails here, and the
 /// `person` rows are exactly the reviewed table in `classes.rs`.
 #[test]
@@ -246,9 +294,24 @@ fn every_route_has_a_class() {
 }
 
 /// Enforcement is a one-line allowlist, and each line must name a `Person` route that exists: a typo, or a route that was
-/// renamed or reclassified `local`, would otherwise leave a route unguarded without a failure.
+/// renamed or reclassified `local`, would otherwise leave a route unguarded without a failure. `PERSON`, `ENFORCED` and
+/// `tests/routes.json` are all written from the same decision, so dropping a route from all three would read as a plain
+/// table edit: the routes below cannot be dropped, and a real reclassification has to delete its line here in the same
+/// diff.
 #[test]
 fn every_enforced_route_is_a_person_route_in_the_table() {
+    // The routes a service-token agent must never reach: each approves, answers, trusts or acts as the person.
+    const MUST_STAY_PERSON: &[(&str, &str)] = &[
+        ("POST", "/api/approvals/{id}/decide"),
+        ("POST", "/api/questions/{id}/answer"),
+        ("POST", "/api/projects/{id}/trust"),
+        ("DELETE", "/api/acp/registry/{id}"),
+        ("DELETE", "/api/engines/custom/{id}"),
+        ("POST", "/api/engines/{id}/native-sessions/delete"),
+        ("POST", "/api/shell/actions"),
+        ("GET", "/api/settings/secrets/patterns/{id}"),
+        ("POST", "/api/crew/tasks/{id}/merge"),
+    ];
     let table = pinned();
     let rows = table["protected"].as_array().unwrap();
     assert!(!ENFORCED.is_empty());
@@ -266,6 +329,17 @@ fn every_enforced_route_is_a_person_route_in_the_table() {
             rows.iter()
                 .any(|row| row[0] == *method && row[1] == *path && row[2] == "person"),
             "{method} {path} is enforced but is not a person row of tests/routes.json"
+        );
+    }
+    for (method, path) in MUST_STAY_PERSON {
+        assert!(
+            ENFORCED.iter().any(|(m, p)| (m, p) == (method, path)),
+            "{method} {path} must stay enforced: it decides or grants something for the person"
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row[0] == *method && row[1] == *path && row[2] == "person"),
+            "{method} {path} must stay a person row of tests/routes.json"
         );
     }
 }

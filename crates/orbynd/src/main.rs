@@ -13,6 +13,7 @@ use clap::{Args, Parser, Subcommand};
 use http::AppState;
 use http::access::Access;
 use orbyn_core::agents::engines::EngineConfig;
+use orbyn_core::crew::ShellBrowserHost;
 use orbyn_core::util::{random_token, sha256_hex};
 use orbyn_core::{Core, CoreConfig, CoreError};
 use serde_json::json;
@@ -77,6 +78,10 @@ struct ServeArgs {
     /// Exit when stdin closes, so a parent shell cannot orphan this service.
     #[arg(long)]
     parent_stdin: bool,
+    /// Debug builds only: point the optional agent-device install at a local listener.
+    #[cfg(debug_assertions)]
+    #[arg(long, hide = true)]
+    dev_agent_device_install_url: Option<String>,
 }
 
 fn env_flag(name: &str) -> bool {
@@ -186,7 +191,11 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
         engine_host: orbyn_core::agents::driver::host::HostConfig::from_env(
             std::env::var_os("ORBYN_ENGINE_HOST"),
             std::env::var("ORBYN_ENGINE_HOST_CLAUDE").ok().as_deref(),
-        ),
+        )
+        .map(|host| {
+            host.with_acp(std::env::var("ORBYN_ENGINE_HOST_ACP").ok().as_deref())
+                .with_cursor(std::env::var("ORBYN_ENGINE_HOST_CURSOR").ok().as_deref())
+        }),
     };
     if let Ok(seconds) = std::env::var("ORBYN_APPROVAL_TIMEOUT_SECS") {
         let seconds: u64 = seconds
@@ -204,7 +213,18 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     development_account(&mut config);
     // Crew is Preview and has no screen yet: a developer turns its tools on here.
     config.crew_preview = env_flag("ORBYN_CREW_PREVIEW");
+    // Debug builds only: the web real-service specs seed a skill proposal through this test seam. A release build
+    // has neither the flag nor the route.
+    #[cfg(debug_assertions)]
+    {
+        config.dev_seed_proposals = env_flag("ORBYN_DEV_SEED_PROPOSALS");
+        config
+            .dev_agent_device_install_url
+            .clone_from(&args.dev_agent_device_install_url);
+    }
     config.code_mode = env_flag("ORBYN_CODE_MODE");
+    config.issues = env_flag("ORBYN_ISSUES");
+    config.multi_repo = env_flag("ORBYN_MULTI_REPO");
     (
         config.crew_merge_required_checks,
         config.crew_merge_watch_interval,
@@ -336,10 +356,12 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .port();
     let base_url = format!("http://127.0.0.1:{port}");
-    let core = Arc::new(
-        Core::open(core_config(&args, base_url.clone())?).map_err(|error| error.to_string())?,
-    );
+    let config = core_config(&args, base_url.clone())?;
+    // The login shell can take its time; ask it once without holding up start-up.
+    std::thread::spawn(orbyn_core::host::child_env::warm_login_path);
+    let core = Arc::new(Core::open(config).map_err(|error| error.to_string())?);
     core.mcp.bind_host(&core);
+    core.engines.bind_host_core(&core);
     core.set_crew_engine_approvers();
     orbyn_core::operations::diagnostics::start_sampling();
     core.start_telemetry_export(telemetry_interval()?)
@@ -405,6 +427,20 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let access = Arc::new(
         access
             .with_desktop(args.parent_stdin)
+            .with_refusal_audit({
+                let core = core.clone();
+                Arc::new(move |refusal: &http::access::PersonRefusal| {
+                    core.record_person_route_refusal(
+                        &refusal.method,
+                        &refusal.route,
+                        refusal.field,
+                        refusal.caller.as_str(),
+                        refusal.code,
+                    )
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+                })
+            })
             // A frame URL carries a capability for one published page instead of the
             // service token, and only core knows which render a token belongs to.
             .with_frames({
@@ -432,6 +468,12 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         }
         lines
     });
+    // The desktop app's webview is the only browser a page check may use, and only this
+    // target has one. Everywhere else no host is registered, so those checks stay
+    // `skipped` with their recorded reason instead of erroring.
+    if page_host_browser(args.parent_stdin) {
+        core.set_browser_host(Some(Arc::new(ShellBrowserHost::new(core.shell.clone()))));
+    }
     let mut start = json!({ "url": base_url, "token": token });
     if let Some(key) = new_key {
         start["access_key"] = json!(key);
@@ -496,6 +538,8 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     if args.parent_stdin {
         let (activity, quit) = (core.clone(), stop.clone());
         tokio::spawn(async move { activity.run_shell_activity(quit).await });
+        let (background, quit) = (core.clone(), stop.clone());
+        tokio::spawn(async move { background.run_background_refresh(quit).await });
         let (links, quit) = (core.clone(), stop.clone());
         tokio::spawn(async move { links.run_web_links(quit).await });
         // The first usage read would otherwise scan all history while a person waits.
@@ -595,6 +639,29 @@ async fn main() -> std::process::ExitCode {
     }
 }
 
+/// Whether this device offers Crew's page checks a browser: the desktop shell is attached to
+/// this service and this target carries a capture path. A headless service, CI and the Linux
+/// build offer none, so those checks stay `skipped` rather than erroring.
+fn page_host_browser(shell_attached: bool) -> bool {
+    shell_attached && cfg!(any(windows, target_os = "macos"))
+}
+
+#[cfg(test)]
+mod page_host_browser_tests {
+    use super::page_host_browser;
+
+    #[test]
+    fn a_page_check_gets_a_browser_only_from_an_attached_shell_on_a_target_that_has_one() {
+        // Started by hand there is no shell to ask, so no host is registered.
+        assert!(!page_host_browser(false));
+        // Linux registers none even under the shell, so its checks stay `skipped`.
+        assert_eq!(
+            page_host_browser(true),
+            cfg!(any(windows, target_os = "macos"))
+        );
+    }
+}
+
 #[cfg(test)]
 mod known_engine_config_tests {
     use super::known_engine_ids;
@@ -610,8 +677,9 @@ mod known_engine_config_tests {
             Some(vec!["opencode".into()])
         );
         for value in ["", "broken", "null", "{}", "[1]", r#""opencode""#] {
-            assert!(
-                known_engine_ids(Some(std::ffi::OsStr::new(value))).is_err(),
+            assert_eq!(
+                known_engine_ids(Some(std::ffi::OsStr::new(value))).unwrap_err(),
+                "ORBYN_KNOWN_ENGINE_IDS must be a JSON array of strings.",
                 "{value}"
             );
         }
@@ -641,11 +709,26 @@ mod crew_merge_config_tests {
         .unwrap();
         assert_eq!(checks, ["Rust (windows-2022)", "Web"]);
         assert_eq!(interval, Some(std::time::Duration::from_secs(60)));
-        for bad in ["null", "{}", r#"[""]"#, r#"["ci","ci"]"#, r#"[" ci"]"#] {
-            assert!(crew_merge_config(true, Some(OsStr::new(bad)), None).is_err());
+        for bad in ["null", "{}"] {
+            assert_eq!(
+                crew_merge_config(true, Some(OsStr::new(bad)), None).unwrap_err(),
+                "ORBYN_CREW_REQUIRED_CHECKS must be a JSON array of check names.",
+                "{bad}"
+            );
+        }
+        for bad in [r#"[""]"#, r#"["ci","ci"]"#, r#"[" ci"]"#] {
+            assert_eq!(
+                crew_merge_config(true, Some(OsStr::new(bad)), None).unwrap_err(),
+                "ORBYN_CREW_REQUIRED_CHECKS accepts at most 128 unique nonempty check names of at most 200 bytes.",
+                "{bad}"
+            );
         }
         for bad in ["0", "59", "86401", "invalid", "-1"] {
-            assert!(crew_merge_config(true, None, Some(OsStr::new(bad))).is_err());
+            assert_eq!(
+                crew_merge_config(true, None, Some(OsStr::new(bad))).unwrap_err(),
+                "ORBYN_CREW_WATCH_INTERVAL_SECS must be 60 to 86400, or unset to disable.",
+                "{bad}"
+            );
         }
     }
 }
@@ -667,7 +750,11 @@ mod background_watch_interval_tests {
             Some(std::time::Duration::from_secs(86400))
         );
         for bad in ["0", "59", "86401", "invalid", "-1"] {
-            assert!(background_watch_interval(Some(OsStr::new(bad))).is_err());
+            assert_eq!(
+                background_watch_interval(Some(OsStr::new(bad))).unwrap_err(),
+                "ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS must be 60 to 86400, or unset for off.",
+                "{bad}"
+            );
         }
     }
 }

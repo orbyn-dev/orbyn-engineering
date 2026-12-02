@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain modules shared with the render script
 import { FRAMES } from "./catalog.mjs";
 // @ts-expect-error plain modules shared with the render script
@@ -13,7 +14,7 @@ const built = framesBuilt as (body: string) => Built;
 const pick = selectFrames as (ids: string[], known: Record<string, unknown>, max?: number) => { use: string[]; unknown: string[]; over: string[] };
 const comment = buildComment as (p: Record<string, unknown>) => string;
 const ask = askForFrames as (reason: string) => string;
-const catalog = FRAMES as Record<string, { route: string; scenario?: string; pre?: unknown[]; steps?: { do: string }[] }>;
+const catalog = FRAMES as Record<string, { route: string; scenario?: string; width?: number; pre?: unknown[]; steps?: { do: string }[] }>;
 
 const web = process.cwd();
 const repo = join(web, "..");
@@ -69,7 +70,7 @@ describe("which frames are drawn", () => {
 
 describe("the catalog", () => {
   it("only names routes the app has, and steps the shooter can run", () => {
-    const verbs = ["click", "fill", "press", "route", "offline", "wait"];
+    const verbs = ["click", "hover", "fill", "press", "route", "offline", "wait", "contextmenu", "file", "drag", "drop"];
     for (const [id, frame] of Object.entries(catalog)) {
       expect(frame.route, id).toMatch(/^#\/(pulls|threads|settings|new)?/);
       for (const step of frame.steps ?? []) expect(verbs, id).toContain(step.do);
@@ -87,6 +88,19 @@ describe("the catalog", () => {
   it("is documented: every id is listed in docs/match-kit.md", () => {
     const doc = readFileSync(join(repo, "docs/match-kit.md"), "utf8");
     for (const id of Object.keys(catalog)) expect(doc, id).toContain(`\`${id}\``);
+  });
+
+  it("draws the narrow usage Limits tab at 640 px, as the frame asks", () => {
+    expect(catalog["usage-claude-windows-narrow"]?.width).toBe(640);
+    for (const [id, frame] of Object.entries(catalog)) {
+      if (frame.width === undefined) continue;
+      expect(Number.isInteger(frame.width) && frame.width > 0, id).toBe(true);
+    }
+  });
+
+  it("takes each frame's width from the catalog, and the wide window otherwise", () => {
+    const shoot = readFileSync(join(web, "tools/pr-preview/shoot.mjs"), "utf8");
+    expect(shoot).toMatch(/viewport:\s*\{\s*\.\.\.VIEWPORT,\s*width:\s*frame\.width\s*\?\?/);
   });
 });
 
@@ -184,9 +198,25 @@ describe("dev only", () => {
   const walk = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]));
 
+  // Reading every source file in `src` (2,614 .ts/.tsx files, 10.4 MB) is disk throughput, not an assertion: cold on a
+  // loaded machine it took 21.1 s and warm 0.2 s. It is fixture setup, so it runs once in a hook with 16 reads in
+  // flight under a budget measured against that cold read, and the assertion keeps the 5 s per-test deadline.
+  const SCAN_BUDGET = 120_000;
+  const IN_FLIGHT = 16;
+  let importers: string[] = [];
+
+  beforeAll(async () => {
+    const queue = walk(join(web, "src")).filter((file) => /\.(ts|tsx)$/.test(file));
+    importers = [];
+    await Promise.all(Array.from({ length: IN_FLIGHT }, async () => {
+      for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+        if (/tools\/pr-preview/.test(await readFile(file, "utf8"))) importers.push(file);
+      }
+    }));
+    importers.sort();
+  }, SCAN_BUDGET);
+
   it("nothing in the app imports the preview tools", () => {
-    for (const file of walk(join(web, "src")).filter((f) => /\.(ts|tsx)$/.test(f))) {
-      expect(readFileSync(file, "utf8"), file).not.toMatch(/tools\/pr-preview/);
-    }
+    expect(importers).toEqual([]);
   });
 });

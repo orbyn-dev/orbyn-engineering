@@ -1,5 +1,7 @@
+use crate::app::{Core, CoreConfig};
 use crate::browser::preview_bridge::Bridge;
 use crate::governance::computer::cdp::{BrowserSession, LaunchOptions};
+use crate::testing::TempDir;
 use crate::util::new_id;
 use orbyn_contracts::PreviewRecordingOptions;
 use serde_json::{Value, json};
@@ -34,6 +36,63 @@ mod capture_tests;
 #[path = "recording_capture_tests.rs"]
 mod recording_capture_tests;
 
+#[test]
+fn browser_profile_rename_counts_unicode_characters_after_trimming() {
+    let dir = TempDir::new();
+    let core = Core::open(CoreConfig::new(
+        dir.path().join("data"),
+        "http://127.0.0.1:1".into(),
+    ))
+    .unwrap();
+    let profile = core.create_browser_profile("Work").unwrap();
+    let boundary = "🦀".repeat(64);
+    let padded = format!("\u{2003}{boundary}\u{3000}");
+    assert_eq!(
+        core.rename_browser_profile(&profile.id, &padded)
+            .unwrap()
+            .name,
+        boundary
+    );
+
+    let too_long = format!("{boundary}🦀");
+    for invalid in [too_long.as_str(), "\u{2003}\u{3000}"] {
+        assert!(
+            matches!(
+                core.rename_browser_profile(&profile.id, invalid),
+                Err(CoreError::Invalid(_))
+            ),
+            "accepted {invalid:?}"
+        );
+        assert_eq!(core.browser_profiles().unwrap()[0].name, boundary);
+    }
+}
+
+#[test]
+fn browser_profile_rename_persists_the_selected_id_after_reopening_core() {
+    let dir = TempDir::new();
+    let open = || {
+        Core::open(CoreConfig::new(
+            dir.path().join("data"),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap()
+    };
+    let core = open();
+    let first = core.create_browser_profile("Work").unwrap();
+    let second = core.create_browser_profile("Work").unwrap();
+    core.rename_browser_profile(&second.id, "R").unwrap();
+    drop(core);
+
+    let profiles = open().browser_profiles().unwrap();
+    assert_eq!(
+        profiles
+            .iter()
+            .map(|profile| (profile.id.as_str(), profile.name.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(first.id.as_str(), "Work"), (second.id.as_str(), "R")]
+    );
+}
+
 fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
     let (frames, _) = broadcast::channel(8);
     let (pointers, _) = broadcast::channel(16);
@@ -64,6 +123,15 @@ fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
         bridge: Mutex::new(Bridge::default()),
         files: PathBuf::new(),
     })
+}
+
+/// A tab holding `profile`, for a test that needs a profile in use without launching a browser.
+pub(super) async fn fixture_profile_tab(profile: &str) -> Arc<Tab> {
+    let (session, server) = fixture_session(true).await;
+    let tab = fixture_tab(session, "none");
+    lock(&tab.info).profile = Some(profile.to_owned());
+    drop(server);
+    tab
 }
 
 async fn fixture_session(
@@ -924,4 +992,108 @@ fn the_page_expressions_quote_what_they_carry() {
         scroll_expression(None).contains("const selector = null;"),
         "the page is the target when no selector is named"
     );
+}
+
+/// Creates, renames and deletes that overlap each save the whole profile list; none may save a stale one over another's change.
+#[test]
+fn overlapping_profile_changes_lose_no_update() {
+    use crate::testing::TempDir;
+    let dir = TempDir::new();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Arc::new(crate::app::Core::open(config).unwrap());
+    let first = core.create_browser_profile("Seed").unwrap();
+    let workers: Vec<_> = (0..8)
+        .map(|n| {
+            let core = core.clone();
+            let seed = first.id.clone();
+            std::thread::spawn(move || {
+                for round in 0..10 {
+                    core.create_browser_profile(&format!("p{n}-{round}"))
+                        .unwrap();
+                    core.rename_browser_profile(&seed, &format!("Seed {n}-{round}"))
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let all = core.browser_profiles().unwrap();
+    assert_eq!(all.len(), 1 + 8 * 10, "a create was lost: {all:?}");
+}
+
+/// A closed tab whose browser has already let go of its folder ends without one.
+#[tokio::test]
+async fn a_closed_tab_profile_is_removed() {
+    let dir = TempDir::new();
+    let profile = dir.path().join("preview-profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(profile.join("Default"), b"cookies").unwrap();
+    super::pump::remove_profile(&profile).await.unwrap();
+    assert!(!profile.exists(), "the profile outlived its tab");
+}
+
+/// A profile that is already gone is not an error: two owners of the same close both
+/// get to report success.
+#[tokio::test]
+async fn a_profile_that_is_already_gone_is_not_an_error() {
+    let dir = TempDir::new();
+    let profile = dir.path().join("missing-profile");
+    super::pump::remove_profile(&profile).await.unwrap();
+}
+
+/// A browser stopped a moment ago can still hold its profile's files. The removal is
+/// retried, so the profile still goes instead of leaking the folder.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_held_profile_is_removed_once_its_files_are_released() {
+    let dir = TempDir::new();
+    let profile = dir.path().join("held-profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let held = hold_against_deletion(&profile.join("DevToolsActivePort"));
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(held);
+    });
+    super::pump::remove_profile(&profile)
+        .await
+        .expect("the retry must wait for the browser to release its files");
+    release.await.unwrap();
+    assert!(!profile.exists(), "the profile outlived its tab");
+}
+
+/// A profile that never stops being held is reported, so the caller logs its path and
+/// OS error instead of a folder leaking unmentioned.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_profile_that_stays_held_is_reported() {
+    let dir = TempDir::new();
+    let profile = dir.path().join("stuck-profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let held = hold_against_deletion(&profile.join("DevToolsActivePort"));
+    let error = super::pump::remove_profile(&profile)
+        .await
+        .expect_err("a folder that cannot be removed must not report success");
+    assert!(
+        profile.exists(),
+        "the reported failure still must not claim the folder went: {error}"
+    );
+    drop(held);
+}
+
+/// Opens a file the way a running browser holds its profile: shared for reading and
+/// writing, but not for deletion, so the system refuses to remove its folder.
+#[cfg(windows)]
+fn hold_against_deletion(path: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ_AND_WRITE: u32 = 0x1 | 0x2;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .share_mode(FILE_SHARE_READ_AND_WRITE)
+        .open(path)
+        .unwrap()
 }

@@ -6,11 +6,11 @@ import type { EscapeSource } from "../../../../generated/EscapeSource";
 /** Why each Planned pill on these screens is not built, in the words its pill gives. The design source names each one. */
 export const WHY = {
   report: "GET /api/crew/escapes/report (per week, engine, area and lane, rates, gap and check counts) is not built",
+  queue: "the app has no page for one merge and no merge queue tab, so there is no button to open them",
   forge: "v1 reads this device’s own repository checks only; a forge’s CI status is not read",
   undo: "there is no undo in v1; confirmed and dismissed are final",
   model: "the merge does not record a model or a lane yet, so a row names the engine and the area only",
   counts: "GET /api/crew/escapes/counts (per engine for a task’s area) is not built",
-  queue: "the Review queue is not in the beta, so there is no button to open it",
   tooling: "a created check only adds test files in v1; a tooling gap is logged with no proposal",
   retention: "the log read does not say how many escapes are kept or whether room was made",
   openItself: "a choice to open the check task by itself is not built",

@@ -9,6 +9,19 @@ const command = (id, line, output, exitCode) => [
   completed(item(id, "commandExecution", { command: line, cwd: "/repo", commandActions: [], status: "completed", aggregatedOutput: output, exitCode })),
 ];
 
+/** A command the engine starts and never finishes: the turn ends with the call still open, so it reports no result. */
+const unanswered = (id, line, output) => [
+  started(item(id, "commandExecution", { command: line, cwd: "/repo", commandActions: [], status: "inProgress" })),
+  { method: "item/commandExecution/outputDelta", params: { itemId: id, delta: output } },
+];
+
+/** A command whose finished item carries no status and no exit code: the engine ended it with no outcome. */
+const noOutcome = (id, line, output) => [
+  started(item(id, "commandExecution", { command: line, cwd: "/repo", commandActions: [], status: "inProgress" })),
+  { method: "item/commandExecution/outputDelta", params: { itemId: id, delta: output } },
+  completed(item(id, "commandExecution", { command: line, cwd: "/repo", commandActions: [], aggregatedOutput: output })),
+];
+
 const fileChange = (id, paths) => [
   started(item(id, "fileChange", { status: "inProgress", changes: paths.map((path) => ({ path, kind: { type: "update" }, diff: "" })) })),
   completed(item(id, "fileChange", { status: "completed", changes: paths.map((path) => ({ path, kind: { type: "update" }, diff: "" })) })),
@@ -132,6 +145,41 @@ export const scenes = {
     started(item("failed", "mcpToolCall", { server: "files", tool: "Write", arguments: { path: "refused.ts" }, status: "inProgress" })),
     completed(item("failed", "mcpToolCall", { server: "files", tool: "Write", arguments: { path: "refused.ts" }, status: "failed", error: "Write refused" })),
     ...message("outcome-final", "Only the successful edit is counted."),
+  ],
+  // The four outcomes in one turn: a pass with exit 0, a failure with exit 1, a call the engine never
+  // answered, and a call it finished without an outcome.
+  "tool-rows": [
+    ...command("row1", "npm test auth", "ok 3 tests\n", 0),
+    ...command("row2", "npm run lint", "2 problems (1 error)\n", 1),
+    ...unanswered("row3", "git fetch origin", "Fetching origin\n"),
+    ...noOutcome("row4", "npm run build", "built in 2s\n"),
+    ...message("row-final", "The lint failed and the fetch never came back."),
+  ],
+  // Two commands, the second never answered: the group's own line counts it apart from the one that passed.
+  "tool-no-result": [
+    ...command("nr1", "ls -la", "README.md\n", 0),
+    ...unanswered("nr2", "git fetch origin", "Fetching origin\n"),
+    ...message("nr-final", "The fetch ended without a result."),
+  ],
+  // Two commands, the second finished with neither status nor exit code: an item with no outcome.
+  "tool-unknown": [
+    ...command("un1", "ls -la", "README.md\n", 0),
+    ...noOutcome("un2", "npm run build", "built in 2s\n"),
+    ...message("un-final", "The build reported no outcome."),
+  ],
+  // Two commands, the second still open when the person stops: an interrupted run makes it unknown, not unanswered.
+  "tool-stopped": [
+    ...command("st1", "ls -la", "README.md\n", 0),
+    ...unanswered("st2", "npm run build", "building\n"),
+    { hold: true },
+  ],
+  // Two commands, the second never answered, and the turn then ends failed (not stopped): the run's own
+  // outcome is failed, so the page reads the open call as unanswered, not as interrupted.
+  "tool-failed": [
+    ...command("tf1", "ls -la", "README.md\n", 0),
+    ...unanswered("tf2", "git fetch origin", "Fetching origin\n"),
+    ...message("tf-partial", "Fetching the remote."),
+    { end: "failed", error: { message: "The engine stopped: disk full" } },
   ],
   deaf: [...command("d1", "sleep 100", "tick\n", 0), { deaf: true }],
   edit: [

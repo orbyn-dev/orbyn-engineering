@@ -1,5 +1,6 @@
 use orbyn_contracts::{
-    EngineCapabilities, EngineStatus, PermissionMode, ProviderGroup, ProviderLabel,
+    EngineCapabilities, EngineStartIssue, EngineStatus, PermissionMode, ProviderGroup,
+    ProviderLabel,
 };
 use serde_json::json;
 
@@ -45,6 +46,13 @@ fn status(
     .unwrap()
 }
 
+fn issue(kind: &str, message: &str) -> EngineStartIssue {
+    serde_json::from_value(json!({
+        "kind": kind, "message": message, "at": "2026-01-01T00:00:00Z"
+    }))
+    .unwrap()
+}
+
 fn row<'a>(
     list: &'a orbyn_contracts::ProviderList,
     id: &str,
@@ -75,6 +83,20 @@ fn a_known_acp_engine_is_found_and_not_verified_until_a_real_install_ran() {
         assert_eq!(row(&found, id).group, ProviderGroup::InUse, "{id}");
         assert!(row(&found, id).labels.is_empty(), "{id}");
     }
+}
+
+#[test]
+fn muse_is_a_found_engine_only_tried_with_a_test_agent() {
+    let found = list(&[status("muse", "Muse Code", "acp", true, None)], &[]);
+    let muse = row(&found, "muse");
+    assert_eq!(muse.group, ProviderGroup::Found);
+    assert_eq!(muse.labels, [ProviderLabel::NotVerified]);
+    assert_eq!(
+        muse.note.as_deref(),
+        Some("Starts through the engine host. Only tried with a test agent.")
+    );
+    assert!(muse.registered);
+    assert!(!muse.openable);
 }
 
 #[test]
@@ -131,6 +153,45 @@ fn an_engine_that_is_not_found_stays_listed_so_it_can_be_edited_or_removed() {
     assert_eq!(mine.group, ProviderGroup::NotFound);
     assert_eq!(mine.labels, [ProviderLabel::NotFound]);
     assert!(mine.registered && !mine.openable);
+}
+
+#[test]
+fn a_signed_out_start_adds_its_label_and_note_without_moving_the_group() {
+    let mut cursor = status("cursor", "Cursor", "acp", true, None);
+    let message = "Cursor isn't signed in. Run cursor-agent login, then try again.";
+    cursor.start_issue = Some(issue("signed_out", message));
+    let found = list(&[cursor], &[]);
+    let cursor = row(&found, "cursor");
+    assert_eq!(
+        cursor.labels,
+        [ProviderLabel::SignedOut, ProviderLabel::NotVerified]
+    );
+    assert_eq!(cursor.note.as_deref(), Some(message));
+    assert_eq!(cursor.group, ProviderGroup::Found);
+}
+
+#[test]
+fn a_failed_start_adds_its_label_and_note() {
+    let mut codex = status("codex", "Codex", "native", true, None);
+    let message = "Codex did not start: the agent did not answer its handshake.";
+    codex.start_issue = Some(issue("failed", message));
+    let found = list(&[codex], &[]);
+    let codex = row(&found, "codex");
+    assert_eq!(codex.labels, [ProviderLabel::StartFailed]);
+    assert_eq!(codex.note.as_deref(), Some(message));
+    assert_eq!(codex.group, ProviderGroup::InUse);
+}
+
+#[test]
+fn a_not_found_engine_keeps_saying_only_that_even_with_a_leftover_issue() {
+    let mut gone = status("mine", "Mine", "acp", true, None);
+    gone.installed = false;
+    gone.start_issue = Some(issue("failed", "Mine did not start: it is gone."));
+    let found = list(&[gone], &[]);
+    let mine = row(&found, "mine");
+    assert_eq!(mine.labels, [ProviderLabel::NotFound]);
+    assert_eq!(mine.note, None);
+    assert_eq!(mine.group, ProviderGroup::NotFound);
 }
 
 #[test]
@@ -258,10 +319,10 @@ fn engines_with_no_driver_are_planned_and_last() {
         .iter()
         .map(|entry| entry.id.as_str())
         .collect();
-    assert_eq!(tail, ["claude", "antigravity", "pi", "muse", "zcode"]);
+    assert_eq!(tail, ["claude", "antigravity", "pi", "zcode"]);
     let pi = row(&found, "pi");
     assert_eq!(pi.group, ProviderGroup::Planned);
     assert_eq!(pi.labels, [ProviderLabel::Planned]);
     assert!(!pi.registered);
-    assert_eq!(row(&found, "muse").name, "Muse Code");
+    assert_eq!(row(&found, "zcode").name, "ZCode");
 }

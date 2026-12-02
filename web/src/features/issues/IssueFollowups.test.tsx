@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createIssuesMock, issueFixtures } from "../../../mock/issues";
+import { ApiFailure } from "../../api/client";
 import type { Project, Thread } from "../../api/types";
 import { fileTabId, parseFileTab, useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -45,6 +46,31 @@ it("lists the states GitHub offers, marks the current one, and one choice is one
   expect(items.map((item) => item.textContent)).toEqual(["Open", "Closed", "Closed as not planned"]);
   expect(items[0]).toHaveAttribute("aria-current", "true");
   await user.dblClick(items[1]!);
+  await waitFor(() => expect(screen.getByRole("button", { name: "State: Closed" })).toBeVisible());
+  expect(mock.writes).toEqual(["state:412:Closed:completed"]);
+});
+
+it("a second choice after the first answer, before the screen draws it, is not a second write", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  window.location.hash = "#/issues/github/orbyn-dev%2Forbyn-engineering/412";
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  await user.click(await stateButton());
+  const items = within(await screen.findByRole("menu", { name: "Change the state" })).getAllByRole("menuitem");
+  // Hold the first answer so the second click lands after it and before the screen draws it: a delayed frame under load once let
+  // the item that was leaving the screen start a second write.
+  const answering = mock.setState.bind(mock);
+  let answer = () => {};
+  vi.spyOn(mock, "setState").mockImplementationOnce((ref, state) => new Promise((resolve) => {
+    answer = () => void answering(ref, state).then(resolve);
+  }));
+  await user.click(items[1]!);
+  await act(async () => {
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    items[1]!.click();
+  });
   await waitFor(() => expect(screen.getByRole("button", { name: "State: Closed" })).toBeVisible());
   expect(mock.writes).toEqual(["state:412:Closed:completed"]);
 });
@@ -236,7 +262,8 @@ it("a refused link says so, links nothing and leaves the dialog open", async () 
   render(<IssuesRow thread={thread} />);
   const dialog = await openPicker(user);
   await user.click((await within(dialog).findAllByRole("option"))[0]!);
-  vi.spyOn(mock, "link").mockRejectedValueOnce(new Error("The tracker said no."));
+  // A refusal carries the service's own status: a 404 here would read as "No issue …" instead (LinkIssueDialog).
+  vi.spyOn(mock, "link").mockRejectedValueOnce(new ApiFailure("tracker_unavailable", "The tracker said no.", 502));
   await user.click(within(dialog).getByRole("button", { name: "Link" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn’t link it. Nothing changed. The tracker said no.");
   expect(screen.getByRole("dialog")).toBeVisible();

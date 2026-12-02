@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
 import { engineTools } from "../../../mock/fixtures";
+import "../../app/routeScreens.test-support";
 import { App } from "../../app/App";
 import { installMockFetch } from "../../test-support";
 import { useUi } from "../../product/state/ui";
@@ -35,7 +36,7 @@ it("the Details popover's Tools row counts what is ready, names what is not, and
   expect(await screen.findByRole("region", { name: "Your MCP servers" })).toBeInTheDocument();
   // It closes like any other tab.
   await user.click(screen.getByRole("button", { name: "Tab menu" }));
-  await user.click(screen.getByRole("menuitem", { name: "Close tab" }));
+  await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
   expect(screen.queryByRole("tab", { name: "Tools" })).toBeNull();
 });
 

@@ -85,9 +85,11 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/autopilot/review/{task_id}/looks-good"),
     ("POST", "/api/crew/autopilot/review/{task_id}/revert"),
     ("POST", "/api/crew/background/create"),
+    ("POST", "/api/crew/background/runs/{id}/acknowledge"),
     ("POST", "/api/crew/background/{id}/delete"),
     ("POST", "/api/crew/background/{id}/disable"),
     ("POST", "/api/crew/background/{id}/enable"),
+    ("POST", "/api/crew/background/{id}/run-now"),
     ("POST", "/api/crew/background/{id}/update"),
     ("POST", "/api/crew/guard/targets/add"),
     ("POST", "/api/crew/guard/targets/{id}/remove"),
@@ -100,23 +102,62 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/escapes/{id}/check/retry"),
     ("POST", "/api/crew/escapes/{id}/check/withdraw"),
     ("POST", "/api/crew/escapes/{id}/check/approve"),
+    ("POST", "/api/crew/lessons"),
+    ("PATCH", "/api/crew/lessons/{id}"),
+    ("DELETE", "/api/crew/lessons/{id}"),
+    ("POST", "/api/crew/lessons/{id}/disable"),
+    ("POST", "/api/crew/lessons/{id}/enable"),
+    ("POST", "/api/crew/lessons/{id}/undo"),
+    ("POST", "/api/crew/lessons/{id}/promote"),
+    ("POST", "/api/crew/lessons/{id}/demote"),
+    ("PUT", "/api/crew/lessons/settings"),
+    ("POST", "/api/crew/skill-proposals/{id}/approve"),
+    ("POST", "/api/crew/skill-proposals/{id}/dismiss"),
     ("POST", "/api/crew/projects/{id}/pinned-ref/confirm"),
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("POST", "/api/crew/review/{task_id}/consent"),
     ("POST", "/api/crew/review/{task_id}/remove-lane"),
     ("POST", "/api/crew/settings/engine-tiers/save"),
+    ("POST", "/api/crew/tasks"),
     ("POST", "/api/crew/tasks/{id}/cancel"),
     ("POST", "/api/crew/tasks/{id}/merge"),
     ("POST", "/api/crew/tasks/{id}/rerun-checks"),
+    ("POST", "/api/crew/tasks/{id}/checks/{check}/decide"),
     ("POST", "/api/crew/tasks/{id}/retry-elsewhere"),
+    ("POST", "/api/crew/tasks/{id}/reassign"),
+    ("POST", "/api/crew/lead/{thread_id}/close"),
+    // Code Mode: stopping a live script run is the person's own stop button (docs/code-mode.md).
+    ("POST", "/api/code-runs/{id}/cancel"),
+    // Devices: every action is a Person write, and only the person's click installs agent-device
+    // or answers an agent's device request (docs/devices.md).
+    ("DELETE", "/api/devices/agent-access/grant"),
+    ("POST", "/api/devices/agent-access/requests/{id}/answer"),
+    ("POST", "/api/devices/tools/agent-device/install"),
+    ("POST", "/api/devices/{id}/actions"),
+    ("POST", "/api/devices/{id}/push"),
+    ("POST", "/api/devices/{id}/restart"),
+    ("POST", "/api/devices/{id}/start"),
+    ("PUT", "/api/devices/agent-access"),
+    ("PUT", "/api/devices/agent-access/grant/paused"),
+    ("PUT", "/api/devices/{id}/tools"),
     // Engines, updates, workspace and the shell.
     ("POST", "/api/acp/registry/{id}"),
+    ("DELETE", "/api/acp/registry/{id}"),
+    ("POST", "/api/engine-host/{family}/restart"),
+    ("POST", "/api/engine-host/{family}/stop"),
     ("POST", "/api/engines/custom"),
+    ("DELETE", "/api/engines/custom/{id}"),
     ("POST", "/api/engines/probe-binary"),
     ("POST", "/api/engines/update-all"),
     ("POST", "/api/engines/{id}/install-recommended"),
+    ("POST", "/api/engines/{id}/native-sessions/delete"),
     ("POST", "/api/engines/{id}/update"),
+    (
+        "POST",
+        "/api/projects/{project_id}/engines/{engine}/notice/acknowledge",
+    ),
+    ("POST", "/api/threads/{id}/send-without-approvals"),
     ("POST", "/api/shell/actions"),
     ("POST", "/api/updates/app/apply"),
     ("POST", "/api/updates/app/download"),
@@ -124,7 +165,10 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/workspace/rollback"),
     ("POST", "/api/workspace/setup"),
     ("POST", "/api/workspace/update"),
+    // Browser profiles: a rename is the person's own action; the other profile routes stay Local.
+    ("POST", "/api/browser-profiles/{id}/rename"),
     // Preferences, policy and redaction.
+    ("POST", "/api/keybindings/reset"),
     ("POST", "/api/policy/rules"),
     ("DELETE", "/api/policy/rules/{id}"),
     ("PUT", "/api/preferences"),
@@ -144,6 +188,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     // Projects, approvals and questions.
     ("POST", "/api/approvals/{id}/decide"),
     ("POST", "/api/projects/{id}/git/init"),
+    ("POST", "/api/projects/{id}/issue-tracker"),
     ("POST", "/api/projects/{id}/publish"),
     ("POST", "/api/projects/{id}/pulls/close"),
     ("PATCH", "/api/projects/{id}/pulls/{number}"),
@@ -166,6 +211,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ),
     ("POST", "/api/projects/{id}/pulls/{number}/merge"),
     ("POST", "/api/projects/{id}/pulls/{number}/review"),
+    ("POST", "/api/projects/{id}/pulls/{number}/viewed"),
     ("POST", "/api/projects/{id}/trust"),
     ("POST", "/api/projects/{id}/workflows/{run}/approve"),
     ("DELETE", "/api/projects/{id}/worktrees/{worktree}"),
@@ -188,14 +234,63 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/threads/{id}/branches/switch"),
     ("POST", "/api/threads/{id}/computer"),
     ("POST", "/api/threads/{id}/console"),
+    ("POST", "/api/threads/{id}/terminals/{terminal}/answer"),
     ("PUT", "/api/threads/{id}/files/content"),
     ("POST", "/api/threads/{id}/files/mutate"),
     ("POST", "/api/threads/{id}/pulls/{number}/merge"),
     ("POST", "/api/threads/{id}/pulls/{number}/review"),
     ("POST", "/api/threads/{id}/scripts"),
+    ("DELETE", "/api/threads/{id}/terminals/{terminal}/blocks"),
     ("POST", "/api/threads/{id}/terminals"),
     ("POST", "/api/threads/{id}/vcs/refs"),
     ("POST", "/api/threads/{id}/vcs/refs/switch"),
+    ("POST", "/api/threads/import"),
+    ("POST", "/api/threads/{id}/transcripts"),
+    ("PUT", "/api/attachments/{id}/source"),
+    ("POST", "/api/issues/trackers/{tracker}/connect"),
+    ("POST", "/api/issues/trackers/{tracker}/disconnect"),
+    ("POST", "/api/issues/item/create"),
+    ("POST", "/api/issues/item/comment"),
+    ("POST", "/api/issues/item/react"),
+    ("POST", "/api/issues/item/update"),
+    ("POST", "/api/issues/item/state"),
+    ("POST", "/api/issues/start-thread"),
+    ("POST", "/api/threads/{id}/issue-links"),
+    ("POST", "/api/threads/{id}/issue-links/remove"),
+    // Execution profiles (docs/execution-profiles-and-library.md, Part 1).
+    ("POST", "/api/profiles"),
+    ("PATCH", "/api/profiles/{id}"),
+    ("DELETE", "/api/profiles/{id}"),
+    ("PUT", "/api/threads/{id}/profile"),
+    ("POST", "/api/crew/profile/apply"),
+    ("PUT", "/api/engines/{id}/code-mode"),
+    ("POST", "/api/projects/{id}/repos/add-folder"),
+    ("POST", "/api/projects/{id}/repos/create"),
+    ("POST", "/api/projects/{id}/repos/clone"),
+    ("POST", "/api/projects/{id}/repos/scan"),
+    ("POST", "/api/projects/{id}/repos/{repo_id}/publish"),
+    ("POST", "/api/projects/{id}/repos/{repo_id}/trust"),
+    ("POST", "/api/projects/{id}/repos/{repo_id}/setup-git"),
+    ("POST", "/api/projects/{id}/repos/{repo_id}/remove"),
+    ("POST", "/api/projects/{id}/repos/{repo_id}/clone/cancel"),
+    // The personal library (docs/execution-profiles-and-library.md, Part 2).
+    ("POST", "/api/library/workflows"),
+    ("PATCH", "/api/library/workflows/{id}"),
+    ("DELETE", "/api/library/workflows/{id}"),
+    ("POST", "/api/library/workflows/{id}/run"),
+    ("POST", "/api/library/prompts"),
+    ("PATCH", "/api/library/prompts/{id}"),
+    ("DELETE", "/api/library/prompts/{id}"),
+    ("POST", "/api/library/env-sets"),
+    ("PATCH", "/api/library/env-sets/{id}"),
+    ("DELETE", "/api/library/env-sets/{id}"),
+    ("PUT", "/api/library/env-sets/{id}/keys/{key}"),
+    ("DELETE", "/api/library/env-sets/{id}/keys/{key}"),
+    ("POST", "/api/library/import"),
+    ("POST", "/api/projects/{id}/library/suggestions/copy"),
+    ("POST", "/api/projects/{id}/repo-threads"),
+    ("POST", "/api/threads/{id}/repos"),
+    ("DELETE", "/api/threads/{id}/repos/{repo_id}"),
 ];
 
 /// Routes that stay `Local` as a whole but check the key in their handler for part of the request body (docs/worker-token-isolation.md,
@@ -221,7 +316,10 @@ pub const FIELD_LEVEL: &[(&str, &str, &str)] = &[
 ];
 
 /// Whether a request for this method and matched route pattern needs the person key.
+/// A `HEAD` is answered by the route's `GET` handler (status and headers, no body), so it takes the `GET` row: otherwise a
+/// service-token agent could ask `HEAD` whether a protected pattern exists.
 fn needs_key(method: &str, pattern: &str) -> bool {
+    let method = if method == "HEAD" { "GET" } else { method };
     ENFORCED.iter().any(|(m, p)| (*m, *p) == (method, pattern))
         && PERSON.iter().any(|(m, p, _)| (*m, *p) == (method, pattern))
 }
@@ -233,12 +331,22 @@ pub async fn require_person(
     request: Request<Body>,
     next: Next,
 ) -> Result<Response, ApiFailure> {
-    let enforced = request
+    let route = request
         .extensions()
         .get::<MatchedPath>()
-        .is_some_and(|path| needs_key(request.method().as_str(), path.as_str()));
-    if enforced {
-        access.person_check(request.headers())?;
+        .map(|path| path.as_str().to_owned())
+        .filter(|path| needs_key(request.method().as_str(), path));
+    if let Some(route) = route
+        && let Err(refusal) = access.person_check(request.headers())
+    {
+        // The row names the method and the matched pattern, never the URL, a header or a body.
+        access.audit_person_refusal(
+            request.method().as_str(),
+            &route,
+            None,
+            access.caller_class(request.headers()),
+        );
+        return Err(refusal);
     }
     Ok(next.run(request).await)
 }
@@ -376,6 +484,31 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "installs an agent from the registry",
     ),
     (
+        "DELETE",
+        "/api/acp/registry/{id}",
+        "removes an agent the person installed from the registry",
+    ),
+    (
+        "DELETE",
+        "/api/devices/agent-access/grant",
+        "revokes a thread's permission for an agent to drive a device",
+    ),
+    (
+        "POST",
+        "/api/devices/agent-access/requests/{id}/answer",
+        "the person's once, thread or deny answer to an agent's device request",
+    ),
+    (
+        "PUT",
+        "/api/devices/agent-access",
+        "turns the person's agent-device access switch on or off",
+    ),
+    (
+        "PUT",
+        "/api/devices/agent-access/grant/paused",
+        "the person takes a device over from the agent that holds a grant for it, or hands it back",
+    ),
+    (
         "POST",
         "/api/approvals/{id}/decide",
         "the person's yes or no on an engine's request; a worker must not approve itself (owner ruling)",
@@ -462,6 +595,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/background/runs/{id}/acknowledge",
+        "Crew write behind local_only: the person settles one background review that waits; the wait clears and the run keeps its reason, state, stop reason and spend",
+    ),
+    (
+        "POST",
         "/api/crew/background/{id}/delete",
         "Crew write behind local_only: deletes a background worker",
     ),
@@ -474,6 +612,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/background/{id}/enable",
         "Crew write behind local_only: enables a background worker",
+    ),
+    (
+        "POST",
+        "/api/crew/background/{id}/run-now",
+        "Crew write behind local_only: the person starts one run of a background worker",
     ),
     (
         "POST",
@@ -537,6 +680,61 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/lessons",
+        "Crew write behind local_only: the person adds a lesson by hand, for one repository or every one",
+    ),
+    (
+        "PATCH",
+        "/api/crew/lessons/{id}",
+        "Crew write behind local_only: the person edits a lesson's text; the path scan and the version as seen apply",
+    ),
+    (
+        "DELETE",
+        "/api/crew/lessons/{id}",
+        "Crew write behind local_only: the person deletes a lesson, which stays undoable for 10 s",
+    ),
+    (
+        "POST",
+        "/api/crew/lessons/{id}/disable",
+        "Crew write behind local_only: the person turns one lesson off",
+    ),
+    (
+        "POST",
+        "/api/crew/lessons/{id}/enable",
+        "Crew write behind local_only: the person turns one lesson back on",
+    ),
+    (
+        "POST",
+        "/api/crew/lessons/{id}/undo",
+        "Crew write behind local_only: the person restores a lesson inside its 10 s Undo",
+    ),
+    (
+        "POST",
+        "/api/crew/lessons/{id}/promote",
+        "Crew write behind local_only: the person promotes a repository lesson to global; a path-naming one is refused",
+    ),
+    (
+        "POST",
+        "/api/crew/lessons/{id}/demote",
+        "Crew write behind local_only: the person moves a global lesson back to one repository",
+    ),
+    (
+        "PUT",
+        "/api/crew/lessons/settings",
+        "Crew write behind local_only: the person's per-repository use-lessons switch",
+    ),
+    (
+        "POST",
+        "/api/crew/skill-proposals/{id}/approve",
+        "Crew write behind local_only: the person approves an open skill proposal and writes the local skill",
+    ),
+    (
+        "POST",
+        "/api/crew/skill-proposals/{id}/dismiss",
+        "Crew write behind local_only: the person dismisses an open skill proposal",
+    ),
+    (
+        "POST",
         "/api/crew/guard/targets/add",
         "Crew write behind local_only: adds a protected target to the guard",
     ),
@@ -577,6 +775,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/lead/{thread_id}/close",
+        "Crew write behind local_only: closing a lead thread stops the live tasks it leads",
+    ),
+    (
+        "POST",
+        "/api/crew/tasks",
+        "Crew write behind local_only: the person starts a task from their own brief, with optional terminal-block evidence",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/cancel",
         "Crew write behind local_only: the person stops a task",
     ),
@@ -592,13 +800,48 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/checks/{check}/decide",
+        "Crew write behind local_only: the person passes or denies a manual check that holds the task",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/retry-elsewhere",
         "Crew write behind local_only: the person's retry of a task that could not start, on another engine",
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/reassign",
+        "Crew write behind local_only: the person's drop of a task that could not start onto an engine chip, which starts it again on that engine",
+    ),
+    (
+        "POST",
+        "/api/engine-host/{family}/restart",
+        "restarts an engine host, which ends the runs on it and resets its crash history",
+    ),
+    (
+        "POST",
+        "/api/engine-host/{family}/stop",
+        "stops an engine host, which ends the runs on it",
+    ),
+    (
+        "POST",
+        "/api/projects/{project_id}/engines/{engine}/notice/acknowledge",
+        "the person's acknowledgement of an engine's one-time notice, which lets runs without approvals start in the project",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/send-without-approvals",
+        "runs one turn on an engine that never asks, without the mode the thread saved",
+    ),
+    (
+        "POST",
         "/api/engines/custom",
         "registers a program to run as an engine",
+    ),
+    (
+        "DELETE",
+        "/api/engines/custom/{id}",
+        "removes an engine the person registered",
     ),
     (
         "POST",
@@ -617,8 +860,23 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/engines/{id}/native-sessions/delete",
+        "deletes a native session stored for the person's engine",
+    ),
+    (
+        "POST",
         "/api/engines/{id}/update",
         "updates engine software",
+    ),
+    (
+        "POST",
+        "/api/browser-profiles/{id}/rename",
+        "the person renames their own browser profile; only the stored name changes, so a profile open in a tab can be renamed",
+    ),
+    (
+        "POST",
+        "/api/keybindings/reset",
+        "the person resets one of their own keybindings to its built-in default",
     ),
     (
         "POST",
@@ -644,6 +902,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/projects/{id}/git/init",
         "turns the person's folder into a repository (writes .git in it)",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/issue-tracker",
+        "the person chooses the tracker and scope the project's issues come from",
     ),
     (
         "POST",
@@ -709,6 +972,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/projects/{id}/pulls/{number}/review",
         "submits a review, which can approve, as the person",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/pulls/{number}/viewed",
+        "marks a file viewed or unviewed on the forge as the person",
     ),
     (
         "POST",
@@ -827,6 +1095,21 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/threads/import",
+        "creates a thread from a file the person picked: untrusted content that becomes history in their project",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/transcripts",
+        "attaches a file the person picked as untrusted context for the thread's next message",
+    ),
+    (
+        "PUT",
+        "/api/attachments/{id}/source",
+        "sets the app name, title and window text that go into the next prompt as untrusted text, so a service-token agent cannot rewrite a Snap Shot the person has already reviewed",
+    ),
+    (
+        "POST",
         "/api/threads/{id}/branches",
         "creates a branch and switches the person's checkout to it",
     ),
@@ -844,6 +1127,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/threads/{id}/console",
         "runs a command as the person in the thread's checkout",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/terminals/{terminal}/answer",
+        "types an answer into a terminal as the person",
     ),
     (
         "POST",
@@ -869,6 +1157,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/threads/{id}/scripts",
         "runs a project script as the person",
+    ),
+    (
+        "DELETE",
+        "/api/threads/{id}/terminals/{terminal}/blocks",
+        "clears the person's own terminal history: the recorded blocks and their output, never the terminal",
     ),
     (
         "POST",
@@ -925,47 +1218,252 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "/ws/terminal/{thread_id}/{terminal}",
         "attaches to a person's shell, which takes keystrokes",
     ),
+    (
+        "POST",
+        "/api/issues/trackers/{tracker}/connect",
+        "the person connects an issue tracker: a token goes to the keychain and a host is stored",
+    ),
+    (
+        "POST",
+        "/api/issues/trackers/{tracker}/disconnect",
+        "the person disconnects an issue tracker: its token and host are removed",
+    ),
+    (
+        "POST",
+        "/api/issues/start-thread",
+        "the person starts a thread from an issue, which creates and links it and queues a message",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/issue-links",
+        "the person links a thread to an issue",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/issue-links/remove",
+        "the person removes a thread's link to an issue",
+    ),
+    (
+        "POST",
+        "/api/issues/item/create",
+        "the person creates an issue in their own tracker account",
+    ),
+    (
+        "POST",
+        "/api/issues/item/comment",
+        "the person writes a comment on an issue in their own tracker account",
+    ),
+    (
+        "POST",
+        "/api/issues/item/react",
+        "the person adds or takes back a reaction in their own tracker account",
+    ),
+    (
+        "POST",
+        "/api/issues/item/update",
+        "the person edits an issue's title, body, labels and assignees in their own tracker account",
+    ),
+    (
+        "POST",
+        "/api/issues/item/state",
+        "the person moves an issue to another of its states in their own tracker account",
+    ),
+    (
+        "POST",
+        "/api/profiles",
+        "the person saves an execution profile, which can name full access or Autopilot Full",
+    ),
+    (
+        "PATCH",
+        "/api/profiles/{id}",
+        "the person changes an execution profile, which can name full access or Autopilot Full",
+    ),
+    (
+        "DELETE",
+        "/api/profiles/{id}",
+        "the person deletes an execution profile",
+    ),
+    (
+        "PUT",
+        "/api/threads/{id}/profile",
+        "applies a profile to a thread, which can raise its permission mode, or forgets the applied profile",
+    ),
+    (
+        "POST",
+        "/api/crew/profile/apply",
+        "applies a profile to a crew, which can raise its permission mode and Autopilot mode",
+    ),
+    (
+        "PUT",
+        "/api/engines/{id}/code-mode",
+        "the person turns Code Mode on or off for an engine, which changes what the engine may call",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/add-folder",
+        "the person adds a folder to a project in place; nothing is copied and it starts untrusted",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/create",
+        "the person creates a new repository under Orbyn's data",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/clone",
+        "the person clones a repository from a remote into Orbyn's data",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/scan",
+        "reads a folder or workspace file the person picked, which may be anywhere on disk",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/{repo_id}/publish",
+        "the person publishes a repository to a host",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/{repo_id}/trust",
+        "the person trusts a folder, which lets Orbyn run things in it",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/{repo_id}/setup-git",
+        "the person starts Git in a folder that has none",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/{repo_id}/remove",
+        "the person stops tracking a repository",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repos/{repo_id}/clone/cancel",
+        "the person stops a running clone",
+    ),
+    (
+        "POST",
+        "/api/library/workflows",
+        "the person saves a library workflow, a command that can later run in their shell",
+    ),
+    (
+        "PATCH",
+        "/api/library/workflows/{id}",
+        "the person changes a library workflow, a command that can later run in their shell",
+    ),
+    (
+        "DELETE",
+        "/api/library/workflows/{id}",
+        "the person deletes a library workflow",
+    ),
+    (
+        "POST",
+        "/api/library/workflows/{id}/run",
+        "starts a library workflow in the person's shell, with the values of its environment sets",
+    ),
+    (
+        "POST",
+        "/api/library/prompts",
+        "the person saves a library prompt",
+    ),
+    (
+        "PATCH",
+        "/api/library/prompts/{id}",
+        "the person changes a library prompt",
+    ),
+    (
+        "DELETE",
+        "/api/library/prompts/{id}",
+        "the person deletes a library prompt",
+    ),
+    (
+        "POST",
+        "/api/library/env-sets",
+        "the person creates an environment set",
+    ),
+    (
+        "PATCH",
+        "/api/library/env-sets/{id}",
+        "the person renames an environment set or changes its key names, which deletes the keychain item of a removed key",
+    ),
+    (
+        "DELETE",
+        "/api/library/env-sets/{id}",
+        "the person deletes an environment set and every keychain value in it",
+    ),
+    (
+        "PUT",
+        "/api/library/env-sets/{id}/keys/{key}",
+        "the person stores a secret value in the OS keychain",
+    ),
+    (
+        "DELETE",
+        "/api/library/env-sets/{id}/keys/{key}",
+        "the person removes a secret value from the OS keychain",
+    ),
+    (
+        "POST",
+        "/api/library/import",
+        "imports an untrusted document into the personal library",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/library/suggestions/copy",
+        "the person copies an entry from a repository's committed .orbyn/ file into the device library",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/repo-threads",
+        "the person starts a thread in several repositories, which creates a worktree and a branch in each",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/repos",
+        "the person adds a repository to a thread, which creates a worktree and a branch in it",
+    ),
+    (
+        "DELETE",
+        "/api/threads/{id}/repos/{repo_id}",
+        "the person removes a repository from a thread, which removes its worktree",
+    ),
+    (
+        "POST",
+        "/api/devices/tools/agent-device/install",
+        "the person's explicit click installs the optional agent-device beside Orbyn and never on PATH (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/actions",
+        "controls a local device and can expose its screen; every action is a Person write (docs/devices.md)",
+    ),
+    (
+        "PUT",
+        "/api/devices/{id}/tools",
+        "changes a device's own appearance, text size, location or app permissions; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/push",
+        "sends a notification payload to an iOS simulator; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/start",
+        "boots a local simulator from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/restart",
+        "shuts a local simulator down and boots it again from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/code-runs/{id}/cancel",
+        "the person stops a live Code Mode run and denies the approval it waits on; no engine or worker stops another's work (docs/code-mode.md)",
+    ),
 ];
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::Router;
-    use axum::http::StatusCode;
-    use axum::middleware::from_fn_with_state;
-    use axum::routing::any;
-
-    /// Every enforced route behind a stub handler that does nothing: the layer refuses a request with no key or a wrong one and
-    /// lets the right key through, for routes that must never be called for real in a test (updates, workspace, engines).
-    #[tokio::test]
-    async fn the_layer_guards_every_enforced_route() {
-        let access =
-            Arc::new(Access::new("secret", Vec::new(), None).with_person_key(Some("the-key")));
-        let mut router = Router::new();
-        // One route per path: a path with several enforced methods would merge two `any` fallbacks.
-        let paths: std::collections::BTreeSet<&str> =
-            ENFORCED.iter().map(|(_, path)| *path).collect();
-        for path in paths {
-            router = router.route(path, any(|| async { StatusCode::NO_CONTENT }));
-        }
-        let router = router.route_layer(from_fn_with_state(access, require_person));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, router).await });
-        let client = reqwest::Client::new();
-        for (method, path) in ENFORCED {
-            let uri = format!("{base}{}", path.replace(['{', '}'], ""));
-            for (key, want) in [(None, 403), (Some("wrong"), 403), (Some("the-key"), 204)] {
-                let mut request = client.request(
-                    reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
-                    &uri,
-                );
-                if let Some(key) = key {
-                    request = request.header("x-orbyn-person", key);
-                }
-                let status = request.send().await.unwrap().status().as_u16();
-                assert_eq!(status, want, "{method} {path} with {key:?}");
-            }
-        }
-    }
-}
+mod tests;

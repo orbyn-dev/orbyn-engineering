@@ -24,6 +24,62 @@ const SESSION_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 /// so the middleware asks rather than reads.
 pub type FrameCheck = Arc<dyn Fn(&str, &str, &str) -> bool + Send + Sync>;
 
+/// Who made a refused `Person` call, as far as the credential tells. A process that holds the service token (the CLI, or an engine
+/// that read `service.json`) is not told apart from another: there is no per-worker token yet
+/// (`docs/worker-token-isolation.md`, rollout 4), so a worker shows up here as `service_token`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CallerClass {
+    /// The per-launch service token with no browser origin.
+    ServiceToken,
+    /// A remote session cookie, or a request that carries a browser `Origin`.
+    Browser,
+}
+
+impl CallerClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ServiceToken => "service_token",
+            Self::Browser => "browser",
+        }
+    }
+}
+
+/// One refused `Person` call, for the audit log. Only the method, the matched route pattern (never the URL, so no ids or
+/// queries), the caller class and the answer's code: no body, header or token.
+#[derive(Clone, Debug)]
+pub struct PersonRefusal {
+    pub method: String,
+    pub route: String,
+    /// The name of the one request field a handler refused (`FIELD_LEVEL`), a fixed label and never a value. `None` for a
+    /// route that is `Person` as a whole.
+    pub field: Option<&'static str>,
+    pub caller: CallerClass,
+    pub code: &'static str,
+}
+
+/// Writes one refusal to the audit log. An error is logged by the caller and never changes the refusal.
+pub type RefusalSink = Arc<dyn Fn(&PersonRefusal) -> Result<(), String> + Send + Sync>;
+
+/// A repeat of the same route by the same class inside this window writes no second row.
+pub const REFUSAL_WINDOW: Duration = Duration::from_secs(60);
+/// Most `(route, caller)` pairs remembered. Routes come from the matched-pattern table, so the real count is far below
+/// this; the bound keeps the map small whatever a caller sends.
+const REFUSAL_KEYS: usize = 1024;
+
+/// The audit target: `METHOD route`, plus ` [field]` for a handler-level refusal.
+pub fn refusal_target(method: &str, route: &str, field: Option<&str>) -> String {
+    match field {
+        Some(field) => format!("{method} {route} [{field}]"),
+        None => format!("{method} {route}"),
+    }
+}
+
+struct Refusals {
+    sink: RefusalSink,
+    clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+    seen: Mutex<HashMap<(String, CallerClass), Instant>>,
+}
+
 pub struct Access {
     token_sha256: String,
     allowed_hosts: Vec<String>,
@@ -32,9 +88,13 @@ pub struct Access {
     /// `None` until the service hands core's check in, and then no frame token opens
     /// anything.
     frames: Option<FrameCheck>,
+    /// The multiplexed streams this service holds open (`GET /api/stream`).
+    pub streams: Arc<super::mux::Hub>,
     /// SHA-256 of this launch's person key. `None` unless a desktop shell owns the service, and then no
     /// request can present a valid key. The key itself is never stored here.
     person_key_sha256: Option<String>,
+    /// Where a refused `Person` call is audited. `None` until the service hands core's writer in.
+    refusals: Option<Refusals>,
     /// Development builds only: a `Person` route needs no key (`ORBYN_DEV_DISABLE_PERSON_KEY`).
     #[cfg(debug_assertions)]
     dev_person_open: bool,
@@ -93,9 +153,108 @@ impl Access {
                 sessions: Mutex::new(HashMap::new()),
             }),
             frames: None,
+            streams: Arc::default(),
             person_key_sha256: None,
+            refusals: None,
             #[cfg(debug_assertions)]
             dev_person_open: false,
+        }
+    }
+
+    /// Audits each refused `Person` call through `sink`, once per route and caller class a minute.
+    pub fn with_refusal_audit(self, sink: RefusalSink) -> Self {
+        self.with_refusal_audit_clock(sink, Arc::new(Instant::now))
+    }
+
+    /// As [`Self::with_refusal_audit`] with the clock the window reads, so a test needs no minute of waiting.
+    pub fn with_refusal_audit_clock(
+        mut self,
+        sink: RefusalSink,
+        clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+    ) -> Self {
+        self.refusals = Some(Refusals {
+            sink,
+            clock,
+            seen: Mutex::new(HashMap::new()),
+        });
+        self
+    }
+
+    /// The answer's code, which `person_check` gives for a refusal: a service with no shell has no key.
+    fn refusal_code(&self) -> &'static str {
+        if self.person_key_sha256.is_some() {
+            "person_required"
+        } else {
+            "desktop_required"
+        }
+    }
+
+    /// Who is calling, from the credential and the origin. `require_auth` has already passed.
+    pub fn caller_class(&self, headers: &HeaderMap) -> CallerClass {
+        if self.cookie_valid(headers) || headers.contains_key(header::ORIGIN) {
+            CallerClass::Browser
+        } else {
+            CallerClass::ServiceToken
+        }
+    }
+
+    /// `person_check` for a handler that checks the key for part of its request (`FIELD_LEVEL`). A refusal is audited
+    /// through the same path as the route-level one, under `field`, and returned unchanged. `route` is the matched route
+    /// pattern (`MatchedPath`), never the URL.
+    pub fn person_check_field(
+        &self,
+        headers: &HeaderMap,
+        method: &str,
+        route: &str,
+        field: &'static str,
+    ) -> Result<(), ApiFailure> {
+        self.person_check(headers).inspect_err(|_| {
+            self.audit_person_refusal(method, route, Some(field), self.caller_class(headers));
+        })
+    }
+
+    /// Writes one audit row for a refused `Person` call unless the same route, field and class already wrote one this
+    /// minute. A failed write is logged and nothing more: the caller still gets its refusal.
+    pub fn audit_person_refusal(
+        &self,
+        method: &str,
+        route: &str,
+        field: Option<&'static str>,
+        caller: CallerClass,
+    ) {
+        let Some(refusals) = &self.refusals else {
+            return;
+        };
+        let now = (refusals.clock)();
+        {
+            let mut seen = refusals
+                .seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let key = (refusal_target(method, route, field), caller);
+            if seen
+                .get(&key)
+                .is_some_and(|last| now.saturating_duration_since(*last) < REFUSAL_WINDOW)
+            {
+                return;
+            }
+            if seen.len() >= REFUSAL_KEYS {
+                seen.retain(|_, last| now.saturating_duration_since(*last) < REFUSAL_WINDOW);
+                if seen.len() >= REFUSAL_KEYS {
+                    return;
+                }
+            }
+            seen.insert(key, now);
+        }
+        let refusal = PersonRefusal {
+            method: method.to_owned(),
+            route: route.to_owned(),
+            field,
+            caller,
+            code: self.refusal_code(),
+        };
+        if let Err(error) = (refusals.sink)(&refusal) {
+            tracing::warn!(%error, "could not audit a refused person route");
         }
     }
 
@@ -161,6 +320,24 @@ impl Access {
 
     fn token_valid(&self, candidate: &str) -> bool {
         secrets_match(candidate, &self.token_sha256)
+    }
+
+    /// Who holds this request: a digest of the credential that `authorized` accepted (the bearer token, else the remote session),
+    /// never of a header the request merely carries. A stream is bound to this, so a caller cannot take a new identity, and with
+    /// it a new stream allowance, by adding a made-up header beside a valid cookie. `None` when no credential of these two holds.
+    pub fn credential_id(&self, headers: &HeaderMap) -> Option<String> {
+        let bearer = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "));
+        if bearer.is_some_and(|token| self.token_valid(token)) {
+            return Some("bearer".to_owned());
+        }
+        if self.cookie_valid(headers) {
+            return cookie_value(headers)
+                .map(|value| format!("session:{}", sha256_hex(value.as_bytes())));
+        }
+        None
     }
 
     fn cookie_valid(&self, headers: &HeaderMap) -> bool {
@@ -697,6 +874,39 @@ mod tests {
         assert!(!access.cookie_valid(&headers));
     }
 
+    #[test]
+    fn a_credential_is_identified_by_what_was_accepted_not_by_what_the_request_carries() {
+        let access = access();
+        let (first, second) = (
+            access.open_session("key").unwrap(),
+            access.open_session("key").unwrap(),
+        );
+        let cookie = |session: &str, extra: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::COOKIE,
+                format!("orbyn_session={session}").parse().unwrap(),
+            );
+            if let Some(extra) = extra {
+                headers.insert(header::AUTHORIZATION, extra.parse().unwrap());
+            }
+            headers
+        };
+        let plain = access.credential_id(&cookie(&first, None)).unwrap();
+        // A made-up Authorization header beside a valid cookie does not make a new identity.
+        assert_eq!(
+            access.credential_id(&cookie(&first, Some("junk-1"))),
+            Some(plain.clone())
+        );
+        assert_eq!(
+            access.credential_id(&cookie(&first, Some("Bearer not-the-token"))),
+            Some(plain.clone())
+        );
+        assert_ne!(access.credential_id(&cookie(&second, None)), Some(plain));
+        assert_eq!(access.credential_id(&cookie("forged", None)), None);
+        assert_eq!(access.credential_id(&HeaderMap::new()), None);
+    }
+
     fn with_person(value: Option<&str>) -> HeaderMap {
         let mut headers = HeaderMap::new();
         if let Some(value) = value {
@@ -781,11 +991,17 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn the_development_override_is_the_only_way_through_without_a_key() {
-        assert!(access().person_check(&with_person(None)).is_err());
+        assert_eq!(
+            code(access().person_check(&with_person(None))).as_deref(),
+            Some("desktop_required")
+        );
         let open = access().with_dev_person_override(true);
         assert!(open.person_check(&with_person(None)).is_ok());
         let off = access().with_dev_person_override(false);
-        assert!(off.person_check(&with_person(None)).is_err());
+        assert_eq!(
+            code(off.person_check(&with_person(None))).as_deref(),
+            Some("desktop_required")
+        );
     }
 
     #[test]

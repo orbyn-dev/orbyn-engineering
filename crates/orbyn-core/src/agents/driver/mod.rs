@@ -93,6 +93,9 @@ pub struct RunSpec {
     /// The shared skills library. An engine that does not start there may add it as an
     /// extra folder, for its skills and reference only.
     pub library: PathBuf,
+    /// A per-run read-only copy of the device-local skills, laid out as a
+    /// `.claude/skills` root, for an engine that discovers skills natively.
+    pub local_skills: Option<PathBuf>,
     /// The prompt, with its workspace context already in front of it.
     pub prompt: String,
     /// The prompt alone, for engines that cannot take context.
@@ -101,8 +104,6 @@ pub struct RunSpec {
     pub context: String,
     pub kind: RunKind,
     pub mode: orbyn_contracts::PermissionMode,
-    /// Plan mode: the engine may read and propose, not change anything.
-    pub plan: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Choices beyond model and effort, by `ModelOption` id.
@@ -119,6 +120,9 @@ pub struct RunSpec {
     /// Set for a crew worker: the task it works. Its engine process carries a git identity that names the task
     /// (`worker_identity`), so a commit it makes can be told from a person's.
     pub crew_task: Option<String>,
+    /// A JSON Schema the engine enforces on this turn's final message itself (M20), for an engine that takes one natively
+    /// (`EngineDriver::native_result_schema`). The core still validates the message it gets; this only constrains it.
+    pub result_schema: Option<serde_json::Value>,
 }
 
 /// A separate, ephemeral approval turn. It has no checkout, session, attachments,
@@ -245,6 +249,10 @@ pub enum EngineEvent {
     Goal(Option<orbyn_contracts::ThreadGoal>),
     /// An MCP App page for a finished tool call, read while the engine was alive.
     McpApp(crate::tools::mcp_apps::McpAppSnapshot),
+    /// An event from a turn the engine ran for its own leftovers (a background agent that finished while
+    /// the process was down) ahead of the prompt's. The run shows it as it shows any event, but it never
+    /// counts as the engine answering the prompt (docs/engine-run-contract.md, rule 3).
+    Leftover(Box<EngineEvent>),
     Finished(EngineOutcome),
 }
 
@@ -539,8 +547,10 @@ pub trait EngineDriver: Send + Sync {
     }
 
     /// Drops `before_turn` and every later turn from `session`'s own history, for a
-    /// rewind that keeps the session. Files are not touched. The default says this
-    /// engine has no native rollback, and the rewind leaves a handoff instead.
+    /// rewind that keeps the session. Files are not touched. For the Claude host,
+    /// `before_turn` is the run's prompt message id: the host's own turn id is a counter
+    /// and never appears in the session file. The default says this engine has no native
+    /// rollback, and the rewind leaves a handoff instead.
     async fn revert_session(
         &self,
         _cwd: &std::path::Path,
@@ -551,6 +561,10 @@ pub trait EngineDriver: Send + Sync {
             "This engine has no native rollback.".into(),
         ))
     }
+
+    /// Drops a rewind point this driver noted for `session`, when the rewind that noted
+    /// it could not finish. Files are not touched. The default has nothing to drop.
+    async fn forget_revert(&self, _cwd: &std::path::Path, _session: &str) {}
 
     /// What a cached list depends on. An engine with a key keeps its list until the
     /// key changes; without one the list simply ages out.
@@ -585,6 +599,12 @@ pub trait EngineDriver: Send + Sync {
 
     /// Every input this engine's run process is launched with, for an engine that can
     /// start the next turn's process ahead of time. `None` means it cannot.
+    /// Whether this engine enforces a result schema on a turn itself. An engine that does not gets Orbyn's fixed prompt
+    /// instruction instead.
+    fn native_result_schema(&self) -> bool {
+        false
+    }
+
     fn warm_key(&self, _spec: &RunSpec) -> Option<String> {
         None
     }
@@ -609,6 +629,13 @@ pub trait EngineDriver: Send + Sync {
     /// Whether repository-derived text may enter this driver's strict tool-free
     /// one-shot path. Unsupported drivers retain manual source control text.
     fn supports_writing(&self) -> bool {
+        false
+    }
+
+    /// True only for a driver that overrides `one_shot`, so a caller can skip an
+    /// engine that cannot answer a one-off before it looks up a model or audits
+    /// usage it would not spend.
+    fn supports_one_shot(&self) -> bool {
         false
     }
 
@@ -704,19 +731,40 @@ impl ProbeDir {
     /// A private folder at `path`, for a process that holds a run's token before the run
     /// exists. `path` is under Orbyn's runs folder, never a shared temporary one: the
     /// worker profile denies the data folder, and a start-up sweep removes what is left.
+    /// A folder the caller already made there (it holds the token file) is taken over
+    /// and set to owner-only; a symlink or a file at `path` is refused.
     pub(crate) fn create(path: PathBuf) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        let builder = {
-            use std::os::unix::fs::DirBuilderExt;
-            let mut builder = builder;
-            builder.mode(0o700);
-            builder
-        };
-        builder.create(&path)?;
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+                }
+            }
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "the private folder's path is taken by something that is not a folder",
+                )
+                .into());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let builder = std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                let builder = {
+                    use std::os::unix::fs::DirBuilderExt;
+                    let mut builder = builder;
+                    builder.mode(0o700);
+                    builder
+                };
+                builder.create(&path)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
         Ok(Self(path))
     }
 
@@ -810,6 +858,57 @@ pub(crate) fn diff_activity(diff: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_dir_is_created_private_and_removed_on_drop() {
+        let root = crate::testing::TempDir::new();
+        let path = root.path().join("runs").join("warm-1");
+        let dir = ProbeDir::create(path.clone()).unwrap();
+        assert!(path.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        drop(dir);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_probe_dir_takes_over_a_folder_that_already_holds_the_token() {
+        let root = crate::testing::TempDir::new();
+        let path = root.path().join("warm-2");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("agent-device-token"), "t").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let dir = ProbeDir::create(path.clone()).unwrap();
+        assert!(path.join("agent-device-token").is_file(), "the token stays");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        drop(dir);
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_dir_refuses_a_symlink_at_its_path() {
+        let root = crate::testing::TempDir::new();
+        let target = root.path().join("elsewhere");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = root.path().join("warm-3");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(ProbeDir::create(link).is_err());
+        assert!(target.is_dir(), "the link's target is left alone");
+    }
 
     #[test]
     fn slash_commands_are_recognized_only_when_exact() {

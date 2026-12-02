@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::check::CrewCheck;
-use super::common::{Verdict, count, envelope};
+use super::check::{CheckParams, CrewCheck};
+use super::common::{CrewError, Verdict, count, envelope};
 use super::text::{CrewHash, CrewPathPattern};
 
 crew_object! {
@@ -24,6 +24,24 @@ impl AnswerKey {
         envelope(self.v, &self.author)?;
         count("checks", self.checks.len(), 1, usize::MAX)?;
         count("protected_paths", self.protected_paths.len(), 0, 256)?;
-        self.checks.iter().try_for_each(CrewCheck::validate)
+        self.checks.iter().try_for_each(CrewCheck::validate)?;
+        // A baseline the worker could rewrite would let it pass its own comparison: it has to be a protected file.
+        for check in &self.checks {
+            if let Ok(CheckParams::Visual(p)) = check.typed_params() {
+                let baseline =
+                    CrewPathPattern::new(p.baseline.as_str()).map_err(CrewError::invalid)?;
+                if !self
+                    .protected_paths
+                    .iter()
+                    .any(|pattern| pattern.overlaps(&baseline))
+                {
+                    return Err(CrewError::invalid(format!(
+                        "checks: the baseline {} of a visual_compare is listed in protected_paths",
+                        p.baseline.as_str()
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 }

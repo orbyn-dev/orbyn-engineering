@@ -33,6 +33,15 @@ pub struct CrewTaskCancelled {
 }
 
 wire! {
+/// `POST /api/crew/tasks/{id}/reassign`: the engine a card was dropped on.
+#[serde(deny_unknown_fields)]
+pub struct CrewReassignBody {
+    /// The engine's id as the board's chips name it.
+    pub engine: String,
+}
+}
+
+wire! {
 /// The answer to `POST /api/crew/tasks/{id}/retry-elsewhere`: the task that could not start is cancelled and its lead is asked to
 /// start it again. The body is empty.
 pub struct CrewTaskRetried {

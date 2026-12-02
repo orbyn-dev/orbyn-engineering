@@ -1,15 +1,17 @@
 import type { EngineHostCrash } from "../../generated/EngineHostCrash";
 import type { EngineHostErrorKind } from "../../generated/EngineHostErrorKind";
 import type { EngineHostNotUsed } from "../../generated/EngineHostNotUsed";
+import type { EngineHostRunError } from "../../generated/EngineHostRunError";
 import type { EngineHostState } from "../../generated/EngineHostState";
 
 /**
  * The engine host's status and the API key storage choice, as the settings screens read them.
  *
- * The host status is REAL: `GET /api/engine-host` (Local read, Eng 2's HostDriver slice 1) answers one `EngineHostStatus` per family, and
- * `hostStatus.ts` turns each into the `HostRow` below. Stop, restart and retry-host are not routes yet (slice 2, Person-class): the real
- * client reports `writable: false` and the screens draw no button for them. Fields marked PLANNED are in docs/engine-host-protocol.md
- * (Host status, Planned) or guessed; the real client never fills them, and a screen draws one only when it is there. The mock fills them.
+ * The host status is REAL: `GET /api/engine-host` (Local read) answers one `EngineHostStatus` per family, and
+ * `hostStatus.ts` turns each into the `HostRow` below. Stop and restart are Person routes
+ * (`POST /api/engine-host/{family}/stop` and `/restart`); Try again is the restart. A host with a background task open answers 409
+ * `background_open`, and only a second request with `stopBackground: true`, sent after the person confirmed, goes through.
+ * A field marked GUESSED is one the real client does not fill; a screen draws one only when it is there. The mock fills them.
  *
  * Nothing a screen reads can carry a secret: the API key storage choice is a word and a date. The key goes outward once, as the argument of `saveKey`.
  */
@@ -17,9 +19,11 @@ import type { EngineHostState } from "../../generated/EngineHostState";
 /** The nine labels a host row can carry: the generated `EngineHostState`. A word the service adds later is shown as Unknown. */
 export type HostState = EngineHostState;
 
-/** PLANNED (not in slice 1): the closed set of run error kinds the host sends (protocol, Errors). Absent means unknown. */
-export type HostErrorKind =
-  | "auth" | "rate_limit" | "network" | "invalid_request" | "unsupported" | "cancelled" | "engine" | "host" | "session_lost";
+/**
+ * The closed set of run error kinds the host sends (protocol, Errors), the generated `EngineHostRunError`, carried on the wire as
+ * `last_error_kind`. Absent means unknown: no finished run of the family failed.
+ */
+export type HostErrorKind = EngineHostRunError;
 
 /** PLANNED: one link of an error's cause chain, outermost first. The stack is deliberately not here. */
 export interface HostCause {
@@ -29,7 +33,7 @@ export interface HostCause {
 }
 
 export interface HostError {
-  /** PLANNED: the run error kind, not the crash's `error_kind`. */
+  /** PLANNED: the run error kind, not the crash's `error_kind`. Only the mock fills it: a real row carries the kind as `HostRow.last_error_kind`. */
   kind?: HostErrorKind | null;
   /** The short, already redacted sentence. */
   message: string;
@@ -66,25 +70,31 @@ export interface HostRow {
   stopped_at?: string | null;
   /** The crash as a sentence plus (PLANNED) a cause chain; derived from `last_crash` for a real row. */
   last_error?: HostError | null;
-  /** Only a family marked unavailable waits for the person. Always false from the real client: retry is slice 2. */
+  /**
+   * What the family's latest finished run failed with (`last_error_kind`), from the closed set: `auth` is an expired sign-in.
+   * Separate from the crash's `error_kind`. Null after a run that completed, or when the service reports no run.
+   */
+  last_error_kind?: HostErrorKind | null;
+  /** Only a family marked unavailable (`cant_start`) waits for the person: the real client sets it for that state. */
   can_retry: boolean;
-  /** PLANNED: one host serves every thread of the family (Cursor). */
+  /** One host process serves every thread of the family. */
   pooled?: boolean;
-  /** PLANNED: ISO time the host started running. */
+  /** ISO time the live host started running. */
   since?: string | null;
-  /** PLANNED: the host's own `hello` details. */
+  /** The SDK package and version the live host's hello named. */
   sdk?: { name: string; version: string } | null;
+  /** The requests the live host's hello says it implements. */
   capabilities?: string[];
-  /** PLANNED: the try and the next try. Slice 1 gives only `restart_count`. */
+  /** The automatic restart the family waits for, when it is restarting. */
   restart?: { attempt: number; limit: number; next_try_seconds: number | null } | null;
   failed_threads?: number | null;
-  /** PLANNED: for can't start, how many times it stopped inside the window. The protocol fixes it at five in five minutes. */
+  /** For can't start, how many times the host stopped inside the window. */
   stops_in_window?: number | null;
   /** GUESSED SHAPE: threads running on this host now, for the Stop question in Maintenance. */
   running_threads?: number;
-  /** GUESSED SHAPE (not in docs/engine-host-protocol.md): the app has a Rust driver the run can fall back to when the host is unavailable. */
+  /** A CLI driver is wrapped for this family. Nothing switches to it on its own: a run on a wrapped family whose host can't start fails. */
   has_driver?: boolean;
-  /** GUESSED SHAPE: this build does not carry the engine's SDK. */
+  /** The host answered that this build carries no SDK for the family. */
   sdk_missing?: boolean;
 }
 
@@ -122,6 +132,12 @@ export interface KeyStorage {
   stopped?: number | null;
 }
 
+/** The service's code for a stop or restart refused because the host has a background task open. */
+export const BACKGROUND_OPEN = "background_open";
+
+/** What a stop or restart asks beyond the host: `stopBackground` is sent only after the person was told background work would end. */
+export interface HostControlOptions { stopBackground?: boolean }
+
 /** A refused keychain write: the service answers with one of these codes and nothing else about why. */
 export const KEYCHAIN_LOCKED = "keychain_locked";
 export const KEYCHAIN_DENIED = "keychain_denied";
@@ -131,7 +147,7 @@ export const KEYCHAIN_DENIED = "keychain_denied";
  * screens then draw nothing. Every write is one request for one click.
  */
 export interface EngineHostApi {
-  /** False when the service has no stop, restart or retry-host route: the screens then draw no button for them. Absent means true (the mock). */
+  /** False when the service has no stop or restart route: the screens then draw no button for them. Absent means true (the real client and the mock). */
   writable?: boolean;
   hosts(signal?: AbortSignal): Promise<HostRow[] | null>;
   crashes(signal?: AbortSignal): Promise<HostCrash[]>;
@@ -141,9 +157,9 @@ export interface EngineHostApi {
    * Start a family that is marked unavailable, or restart a running one (which ends its threads like `stop`).
    * The real route must be Person-class (ENFORCED in `web/src/api/personKey.ts` and the route class table in `crates/orbynd`): it changes what runs.
    */
-  retry(hostId: string): Promise<void>;
+  retry(hostId: string, options?: HostControlOptions): Promise<void>;
   /** Stop a running or restarting host; the threads on it end with the host's own sentence. The real route must be Person-class (ENFORCED). */
-  stop(hostId: string): Promise<void>;
+  stop(hostId: string, options?: HostControlOptions): Promise<void>;
   /** Never keep this engine's API key (a decision, kept). The real route must be Person-class (ENFORCED). */
   decline(engineId: string): Promise<KeyStorage>;
   /**

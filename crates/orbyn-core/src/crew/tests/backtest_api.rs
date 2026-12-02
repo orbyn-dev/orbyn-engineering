@@ -17,7 +17,7 @@ use crate::crew::backtest::{
     Escape, FixtureEscapes, ReplayedFinding, STOPPED_BY_PERSON, ScriptedRunner,
 };
 use crate::error::CoreError;
-use crate::store::{BacktestLaneRow, BacktestState, LaneState};
+use crate::store::{BacktestLaneRow, BacktestState, LaneState, NewLane};
 use crate::testing::TempDir;
 use crate::util::unix_now;
 
@@ -72,6 +72,21 @@ fn found(fingerprint: &str, file: &str) -> ReplayedFinding {
     }
 }
 
+/// The report's lane named `lane`: the run owns its lane order, so a test does not, and a report
+/// with any other number of lanes fails here with the lanes attached.
+fn lane_named<'a>(run: &'a wire::BacktestRun, lane: &str) -> &'a wire::BacktestLaneRun {
+    assert_eq!(
+        run.lanes.len(),
+        1,
+        "the run replayed one lane: {:?}",
+        run.lanes
+    );
+    run.lanes
+        .iter()
+        .find(|replayed| replayed.lane == lane)
+        .unwrap_or_else(|| panic!("the run replayed the {lane} lane: {:?}", run.lanes))
+}
+
 #[tokio::test]
 async fn with_the_flag_off_nothing_exists() {
     let w = world(false, Arc::new(|_, _| Turn::Hang)).await;
@@ -79,6 +94,7 @@ async fn with_the_flag_off_nothing_exists() {
     let missing = |error: CoreError| assert!(matches!(error, CoreError::NotFound(_)), "{error}");
     missing(w.core.crew_backtest_estimate(&project, &[]).unwrap_err());
     missing(w.core.crew_backtest_report("run-1").unwrap_err());
+    missing(w.core.crew_backtest_start_view(&project).unwrap_err());
     missing(w.core.crew_backtest_stop("run-1").unwrap_err());
     missing(
         w.core
@@ -214,6 +230,121 @@ async fn a_run_reports_not_measured_and_never_a_zero_and_keeps_each_engines_budg
 }
 
 #[tokio::test]
+async fn a_start_view_of_a_project_that_never_ran_a_backtest_has_no_lane_and_no_budget() {
+    let rig = rig().await;
+    let view = rig.w.core.crew_backtest_start_view(&rig.project).unwrap();
+    assert_eq!(view.project, rig.project);
+    // Nothing is defaulted for a first run: no lane, no engine and no budget is invented.
+    assert_eq!(view.run, None);
+    assert!(matches!(
+        rig.w.core.crew_backtest_start_view("nope"),
+        Err(CoreError::NotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_start_view_reads_back_the_last_runs_lanes_their_kinds_and_its_budgets() {
+    let mut rig = rig().await;
+    seed(&mut rig, 1).await;
+    let core = rig.w.core.clone();
+    core.crew_backtest_use(Arc::new(ScriptedRunner::default()), None);
+    let mut check = lane("chk-tests", "b");
+    check.kind = wire::BacktestLaneKind::Check;
+    let started = core
+        .crew_backtest_start(&start_input(
+            &rig.project,
+            vec![lane("security", "a"), check],
+            &[("a", 100), ("b", 40)],
+        ))
+        .await
+        .unwrap();
+    core.crew_backtest_join().await;
+
+    let view = core.crew_backtest_start_view(&rig.project).unwrap();
+    let run = view.run.as_ref().expect("the run it just had");
+    assert_eq!(run.id, started.id);
+    assert_eq!(run.state, wire::BacktestState::Finished);
+    // Lane then engine order, each with the kind it was started as.
+    let lanes: Vec<(&str, &str, &str, Option<wire::BacktestLaneKind>)> = run
+        .lanes
+        .iter()
+        .map(|l| (l.lane.as_str(), l.engine.as_str(), l.model.as_str(), l.kind))
+        .collect();
+    assert_eq!(
+        lanes,
+        [
+            (
+                "chk-tests",
+                "b",
+                "b-model",
+                Some(wire::BacktestLaneKind::Check)
+            ),
+            (
+                "security",
+                "a",
+                "a-model",
+                Some(wire::BacktestLaneKind::Review)
+            ),
+        ]
+    );
+    // One budget per engine, each its own and never summed, and no total anywhere.
+    let budgets: Vec<(&str, u64)> = run
+        .budgets
+        .iter()
+        .map(|b| (b.engine.as_str(), b.tokens))
+        .collect();
+    assert_eq!(budgets, [("a", 100), ("b", 40)]);
+    let text = serde_json::to_string(&view).unwrap().to_lowercase();
+    for word in ["total", "cost", "usd", "price", "money"] {
+        assert!(!text.contains(word), "the view holds {word}: {text}");
+    }
+    // The kind it serves is the one the report serves, so both agree.
+    for served in &core.crew_backtest_report(&started.id).unwrap().lanes {
+        let from_view = run
+            .lanes
+            .iter()
+            .find(|l| l.lane == served.lane && l.engine == served.engine)
+            .unwrap();
+        assert_eq!(from_view.kind, served.kind, "{}", served.lane);
+    }
+}
+
+#[tokio::test]
+async fn a_start_view_serves_the_projects_newest_run() {
+    let mut rig = rig().await;
+    seed(&mut rig, 1).await;
+    let core = rig.w.core.clone();
+    core.crew_backtest_use(Arc::new(ScriptedRunner::default()), None);
+    core.crew_backtest_start(&start_input(
+        &rig.project,
+        vec![lane("security", "a")],
+        &[("a", 10)],
+    ))
+    .await
+    .unwrap();
+    core.crew_backtest_join().await;
+    let second = core
+        .crew_backtest_start(&start_input(
+            &rig.project,
+            vec![lane("correctness", "b")],
+            &[("b", 20)],
+        ))
+        .await
+        .unwrap();
+    core.crew_backtest_join().await;
+    let view = core.crew_backtest_start_view(&rig.project).unwrap();
+    let run = view.run.expect("a run");
+    assert_eq!(run.id, second.id, "the project's newest run");
+    assert_eq!(run.lanes.len(), 1);
+    let lane = run
+        .lanes
+        .iter()
+        .find(|replayed| replayed.lane == "correctness")
+        .expect("the newest run's correctness lane");
+    assert_eq!(lane.kind, Some(wire::BacktestLaneKind::Review));
+}
+
+#[tokio::test]
 async fn a_measured_log_scores_the_lane() {
     let mut rig = rig().await;
     seed(&mut rig, 1).await;
@@ -241,7 +372,7 @@ async fn a_measured_log_scores_the_lane() {
         .unwrap();
     core.crew_backtest_join().await;
     let run = core.crew_backtest_report(&started.id).unwrap();
-    let lane = &run.lanes[0];
+    let lane = lane_named(&run, "security");
     assert_eq!(lane.outcome, wire::BacktestLaneOutcome::Scored);
     let score = lane.score.as_ref().unwrap();
     // One escape, caught: below 5 escapes and 10 findings only the counts show.
@@ -301,7 +432,8 @@ async fn a_second_start_while_one_runs_is_refused_and_a_stop_ends_the_run_as_sto
     let run = core.crew_backtest_report(&started.id).unwrap();
     assert_eq!(run.state, wire::BacktestState::Stopped);
     assert_eq!(run.stop_reason.as_deref(), Some(STOPPED_BY_PERSON));
-    assert_eq!(run.lanes[0].state, wire::BacktestLaneState::Stopped);
+    let lane = lane_named(&run, "security");
+    assert_eq!(lane.state, wire::BacktestLaneState::Stopped);
     // It replayed the one pull request it was on and no other.
     assert_eq!(runner.calls.lock().unwrap().len(), 1);
     // A stop on a run that ended changes nothing, and another run may start now.
@@ -356,7 +488,12 @@ fn config(dir: &TempDir) -> CoreConfig {
 async fn a_run_left_running_by_a_crash_becomes_interrupted_when_the_core_opens() {
     let dir = TempDir::new();
     let budgets: BTreeMap<String, u64> = [("a".to_owned(), 100)].into();
-    let lanes = vec![("security".to_owned(), "a".to_owned(), "m".to_owned())];
+    let lanes = vec![NewLane {
+        lane: "security".to_owned(),
+        engine: "a".to_owned(),
+        model: "m".to_owned(),
+        kind: crate::crew::backtest::LaneKind::Review,
+    }];
     {
         let core = Core::open(config(&dir)).unwrap();
         let project = crate::crew::fixtures::add_project(&core, "/project");
@@ -376,6 +513,7 @@ async fn a_run_left_running_by_a_crash_becomes_interrupted_when_the_core_opens()
             lane: "security".into(),
             engine: "a".into(),
             model: "m".into(),
+            kind: Some(crate::crew::backtest::LaneKind::Review),
             tokens_used: 40,
             state: LaneState::Running,
             escapes_n: None,
@@ -425,8 +563,13 @@ async fn a_run_left_running_by_a_crash_becomes_interrupted_when_the_core_opens()
     assert_eq!(crashed.stop_reason.as_deref(), Some("interrupted"));
     assert!(crashed.finished_unix.is_some());
     let lanes = core.store.crew_backtest_lanes("crashed").unwrap();
-    assert_eq!(lanes[0].state, LaneState::Failed);
-    assert_eq!(lanes[0].tokens_used, 40);
+    assert_eq!(lanes.len(), 1, "the one lane the crash left");
+    let lane = lanes
+        .iter()
+        .find(|replayed| replayed.lane == "security")
+        .expect("the interrupted lane");
+    assert_eq!(lane.state, LaneState::Failed);
+    assert_eq!(lane.tokens_used, 40);
     // Runs that had ended are left as they were, and nothing is running, so a new run may start.
     let done = core.store.crew_backtest_run("done").unwrap();
     assert_eq!(
@@ -489,7 +632,8 @@ async fn a_finished_backtest_does_not_change_the_routers_choice() {
         .unwrap();
     core.crew_backtest_join().await;
     let run = core.crew_backtest_report(&started.id).unwrap();
-    assert_eq!(run.lanes[0].outcome, wire::BacktestLaneOutcome::Scored);
+    let lane = lane_named(&run, "security");
+    assert_eq!(lane.outcome, wire::BacktestLaneOutcome::Scored);
 
     assert_eq!(ask().await, before);
 }

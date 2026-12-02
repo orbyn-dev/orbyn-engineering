@@ -1,12 +1,11 @@
 import { settingsLabel } from "../settingsSearch";
-import { ChevronRight, Copy, RefreshCw } from "lucide-react";
-import { EnvironmentIcon } from "../EnvironmentIcon";
+import { Copy, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { api, queryPreferences, readCleanupReport, readDiagnostics, repairDatabase, runCleanup, sendOtlp, stopServiceProcess, updatePreferences } from "../api";
+import { api, type ApiFailure, pauseServiceProcess, queryPreferences, readCleanupReport, readDiagnostics, repairDatabase, resumeServiceProcess, runCleanup, stopServiceProcess, updatePreferences } from "../api";
 import type { CleanupReport, JsonValue } from "../../../api/types";
 import type { ServiceProcess } from "../../../generated/ServiceProcess";
-import { fullTime, mebibytes, sizeWords, uptime } from "../../../lib/format";
+import { fullTime, mebibytes, sizeWords } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
@@ -23,159 +22,24 @@ import { useConnection } from "../../../product/state/connection";
 import { FallbackNotice, Library } from "../projects/Projects";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { useEngineHostCrashes } from "../../enginehost";
-import { HostProcessRows, useHostProcesses } from "../engineHost/HostProcesses";
+import { useHostProcesses } from "../engineHost/HostProcesses";
 import { mergeProblems, problemReport, ProblemLine } from "../engineHost/HostCrashRow";
+import { TelemetryGroup } from "./Telemetry";
+import { problemTime, RecentRequestsGroup } from "./RecentRequests";
+import { ServiceProcesses } from "./Processes";
 
 /** Past this, the space a repair gets back is worth a mention. */
 const REPAIR_NOTICE_BYTES = 1024 ** 3;
 
-const SIGNALS = [
-  { key: "traces_url", title: settingsLabel("maintenance-traces"), signal: "traces" },
-  { key: "metrics_url", title: settingsLabel("maintenance-metrics"), signal: "metrics" },
-  { key: "logs_url", title: settingsLabel("maintenance-logs"), signal: "logs" },
-] as const;
-type SignalKey = typeof SIGNALS[number]["key"];
-type EndpointCheck = { url: string; message: string; pending: boolean; failed?: boolean };
-const isHttpUrl = (url: string) => /^https?:\/\/./i.test(url);
-
-function TelemetryEnvironmentNotice() {
-  const scope = useSettingsScope();
-  const info = useAsync("telemetry-environment", (signal) => api.info(signal), { keep: true });
-  return <div className="setting-row">
-    <p className="setting-line-desc">Choose one environment to configure its telemetry exports.</p>
-    {info.error ? <ErrorState title="Couldn't load settings" failure={info.error} onRetry={info.reload} compact /> :
-      <Button small tone="quiet" style={{ justifyContent: "space-between" }} disabled={!scope || !info.data} onClick={() => scope?.select(undefined)}>
-        <span style={{ display: "flex", alignItems: "center", gap: 8 }}><EnvironmentIcon icon={info.data?.environment_icon} />{info.data?.environment_label ?? "Loading…"}</span>
-        <ChevronRight size={14} aria-hidden />
-      </Button>}
-  </div>;
-}
-
-function TelemetryGroup() {
-  const scope = useSettingsScope();
-  return <SettingGroup title="OpenTelemetry export">
-    {scope?.error ? <ErrorState title="Couldn't load settings" failure={scope.error} onRetry={scope.reload} compact /> :
-      !scope?.catalog && scope?.loading ? <Loading label="Loading settings" rows={3} /> :
-      scope?.catalog?.selection.kind === "all_projects" ?
-        <TelemetryForm key={JSON.stringify(scope.query)} query={scope.query} disabled={scope.loading} /> :
-        <TelemetryEnvironmentNotice />}
-  </SettingGroup>;
-}
-
-function endpointValue(value: JsonValue | undefined, key: SignalKey): string {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return "";
-  const url = value[key];
-  return typeof url === "string" ? url : "";
-}
-
-/** One local environment snapshot owns these drafts and every later response. */
-function TelemetryForm({ query, disabled }: { query: ProjectScopesQuery; disabled: boolean }) {
-  const preferences = useAsync(JSON.stringify(["observability", query]), (signal) =>
-    queryPreferences({ scope: query, keys: ["observability"] }, signal), { keep: true });
-  const pushToast = useUi((state) => state.pushToast);
-  const [draft, setDraft] = useState<Partial<Record<SignalKey, string>>>({});
-  const [checks, setChecks] = useState<Partial<Record<SignalKey, EndpointCheck>>>({});
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const pending = useRef(false);
-  const mounted = useRef(true);
-  const checkRequests = useRef(new Map<SignalKey, number>());
-  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  if (preferences.status === "loading") return <Loading label="Loading settings" rows={3} />;
-  if (preferences.status === "error") return <ErrorState title="Couldn't load settings" failure={preferences.error} onRetry={preferences.reload} compact />;
-  const snapshot = preferences.data;
-  if (snapshot.catalog.selection.kind !== "all_projects") return <TelemetryEnvironmentNotice />;
-  const row = snapshot.rows.find((entry) => entry.key === "observability");
-  if (!row) return null;
-  const saved = (key: SignalKey) => endpointValue(row.value, key);
-  const value = (key: SignalKey) => draft[key] ?? saved(key);
-  const changed = SIGNALS.filter(({ key }) => draft[key] !== undefined && value(key).trim() !== saved(key));
-  const busy = disabled || saving || preferences.refreshing;
-  const save = async () => {
-    if (pending.current || busy || changed.length === 0) return;
-    pending.current = true;
-    setSaving(true);
-    setMessage(null);
-    const patch: Record<string, JsonValue> = {};
-    for (const { key } of changed) patch[key] = value(key).trim();
-    const mutation = {
-      scope: query, membership_version: snapshot.catalog.version,
-      if_match: { observability: row.revision }, edits: { observability: { op: "set", value: patch } },
-    } satisfies ScopedPreferencesChange;
-    try {
-      const next = await updatePreferences(mutation);
-      useUi.getState().bumpPreferencesRevision();
-      if (mounted.current) {
-        preferences.setData(next);
-        setDraft({});
-        setMessage("Saved. Restart the server to apply.");
-      }
-    } catch (error) {
-      if (mounted.current) {
-        const failure = toFailure(error);
-        pushToast(failure.message);
-        // Reconcile the read, not the write: the person's draft requires Save again.
-        if (failure.status === 409) preferences.reload();
-      }
-    } finally {
-      pending.current = false;
-      if (mounted.current) setSaving(false);
-    }
-  };
-  const test = (key: SignalKey) => {
-    const url = value(key).trim();
-    if (busy || !isHttpUrl(url)) return;
-    const id = (checkRequests.current.get(key) ?? 0) + 1;
-    checkRequests.current.set(key, id);
-    setChecks((previous) => ({ ...previous, [key]: { url, message: "Checking…", pending: true } }));
-    const finish = (text: string, failed: boolean) => {
-      if (mounted.current && checkRequests.current.get(key) === id) {
-        setChecks((previous) => ({ ...previous, [key]: { url, message: text, pending: false, failed } }));
-      }
-    };
-    sendOtlp(url).then(
-      (result) => result.ok ? finish(`Reached, ${result.status}`, false) : finish("Couldn’t reach this address.", true),
-      () => finish("Couldn’t reach this address.", true),
-    );
-  };
-  return <form aria-label="OpenTelemetry export" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    <div className="setting-row"><p className="setting-line-desc">Send traces, metrics, and logs to an OTLP HTTP receiver. Restart the server to apply. Environment variables override these settings.</p></div>
-    {SIGNALS.map((signal) => {
-      const url = value(signal.key);
-      const check = checks[signal.key]?.url === url.trim() ? checks[signal.key] : undefined;
-      return <SettingRow key={signal.key} title={signal.title} description={check?.message}>
-        <input aria-label={`${signal.title} endpoint`} type="url" pattern="[Hh][Tt][Tt][Pp][Ss]?://.*" className="set-endpoint-input" aria-invalid={check?.failed || undefined}
-          title="Enter an HTTP or HTTPS endpoint, or leave empty to disable export."
-          placeholder={`http://localhost:4318/v1/${signal.signal}`} value={url} disabled={busy}
-          onChange={(event) => {
-            const text = event.target.value;
-            setDraft((previous) => {
-              const next = { ...previous, [signal.key]: text };
-              if (text.trim() === saved(signal.key)) delete next[signal.key];
-              return next;
-            });
-            setMessage(null);
-          }} />
-        <Button small type="button" disabled={busy || !isHttpUrl(url.trim()) || check?.pending === true} onClick={() => test(signal.key)}>Test</Button>
-      </SettingRow>;
-    })}
-    <div className="setting-line">
-      <p className="setting-line-desc" role="status">{message}</p>
-      <div className="form-actions">
-      <Button small type="button" disabled={busy || changed.length === 0} onClick={() => { setDraft({}); setMessage(null); }}>Discard</Button>
-      <Button small type="submit" disabled={busy || changed.length === 0}>{saving ? "Saving…" : "Save"}</Button>
-      </div>
-    </div>
-  </form>;
-}
+/** The desktop shell's three reasons for refusing an update's signature (`version_binding` in app_update.rs). Any other error text stays out of the banner. */
+const SIGNATURE_REASON =
+  /^(The update is unsigned, so it cannot be installed\.|The update signature does not carry the version it was signed for\.|The update was signed for version .+, not the announced .+\.)$/;
 
 const RETENTION = [
-  { key: "browser_artifacts_after_days", title: settingsLabel("maintenance-browser-artifacts-days"),
-    description: "Screenshots and downloads the Browser panel saved" },
-  { key: "logs_after_days", title: settingsLabel("maintenance-logs-days"),
-    description: "Log files that are no longer written to" },
+  { key: "browser_artifacts_after_days", title: settingsLabel("maintenance-browser-artifacts-days"), description: "Screenshots and downloads the Browser panel saved" },
+  { key: "logs_after_days", title: settingsLabel("maintenance-logs-days"), description: "Log files that are no longer written to" },
 ] as const;
-type RetentionKey = typeof RETENTION[number]["key"];
+type RetentionKey = typeof RETENTION[number]["key"] | "auto_every_days";
 
 function CleanupGroup() {
   const scope = useSettingsScope();
@@ -317,6 +181,9 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
           <span className="t3" aria-hidden>days</span>
         </span>
       </SettingRow>)}
+      <SettingRow title="Run automatically" description="Removes what the rules above allow, on its own. Off by default.">
+        <select aria-label="Run automatically" disabled={busy} value={saved("auto_every_days") ?? ""} onChange={(event) => void save("auto_every_days", event.target.value === "" ? null : Number(event.target.value))}><option value="">Off</option>{[1, 3, 7, 14, 30].map((days) => <option key={days} value={days}>Every {days} {days === 1 ? "day" : "days"}</option>)}</select>
+      </SettingRow>
     </SettingGroup>
     <SettingGroup>
       <SettingRow title={settingsLabel("maintenance-run-the-rules")} description={!hasRules ? "Turn on a cleanup rule to use this." : previewLine(counts)}>
@@ -370,17 +237,10 @@ const size = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` 
 export const LONG_RUNNING_SECONDS = 2;
 const DAY_MS = 86_400_000;
 
-/** Today by the clock, yesterday named, anything older by date. */
-function problemTime(iso: string, now = new Date()): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return iso;
-  const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()) / DAY_MS);
-  return days <= 0 ? clock : days === 1 ? `Yesterday ${clock}` : `${at.toLocaleDateString([], { day: "numeric", month: "short" })} ${clock}`;
-}
-
 function DiagnosticsGroup() {
   const info = useAsync("diagnostics", (signal) => readDiagnostics(signal), { keep: true });
+  // Pause and Resume are offered only when the service names a platform that takes them: a Windows service refuses both.
+  const server = useAsync("maintenance-platform", (signal) => api.info(signal));
   const offline = useConnection((state) => state.offline);
   const pushToast = useUi((state) => state.pushToast);
   const [note, setNote] = useState<string | null>(null);
@@ -389,21 +249,36 @@ function DiagnosticsGroup() {
   const [stopping, setStopping] = useState<ServiceProcess | null>(null);
   const crashes = useEngineHostCrashes(), hostProcesses = useHostProcesses();
   const [openCrash, setOpenCrash] = useState<string | null>(null);
-  const run = async (action: () => Promise<unknown>, done: string) => {
+  const run = async (action: () => Promise<unknown>, done: string, failed?: (failure: ApiFailure) => string) => {
     setNote(null);
     try {
       await action();
       setNote(done);
       info.reload();
-    } catch (failure) {
-      setNote(toFailure(failure).message);
+    } catch (error) {
+      const problem = toFailure(error);
+      setNote(failed ? failed(problem) : problem.message);
+      // A failed pause or resume may have removed or changed the row: read the list again.
+      if (failed) info.reload();
     }
   };
-  if (info.status === "loading") return <SettingGroup title="Diagnostics"><Loading label="Loading diagnostics" rows={4} /></SettingGroup>;
+  const togglePause = (process: ServiceProcess) => {
+    const resume = process.paused_seconds !== null;
+    const verb = resume ? "resume" : "pause";
+    void run(
+      () => (resume ? resumeServiceProcess(process.pid, process.started) : pauseServiceProcess(process.pid, process.started)),
+      `${resume ? "Resumed" : "Paused"} ${process.name}.`,
+      (failure) => failure.status === 404 || failure.status === 409
+        ? `Couldn’t ${verb} it. That process has ended.`
+        : `Couldn’t ${verb} it.${failure.message ? ` ${failure.message}` : ""}`,
+    );
+  };
+  if (info.status === "loading" || server.status === "loading") return <SettingGroup title="Diagnostics"><Loading label="Loading diagnostics" rows={4} /></SettingGroup>;
   const data = info.data;
   if (!data) return <SettingGroup title="Diagnostics">
     <SettingsBanner tone="err">Can’t reach the Orbyn service, so there is nothing to show.</SettingsBanner>
   </SettingGroup>;
+  const canPause = server.data !== null && server.data.platform !== "windows";
   // Only processes that have run longer than 2 s: a short-lived one is not something to stop, and listing it only for a
   // moment made the section flicker.
   const stoppable = data.processes.filter((process) => process.pid !== data.pid && process.running_seconds > LONG_RUNNING_SECONDS);
@@ -441,21 +316,13 @@ function DiagnosticsGroup() {
         </div> : null}
       </>}
       <p className="set-grp">Processes</p>
-      {stoppable.length === 0 && hostProcesses.rows.length === 0 ? <p className="setting-line-desc">Nothing is running long.</p> : <ul className="setting-list" aria-label="Processes">
-        <HostProcessRows rows={hostProcesses.rows} reload={hostProcesses.reload} />
-        {stoppable.map((process) => (
-          <li key={process.pid}>
-            <SettingRow title={process.name} description={`Running ${uptime(process.running_seconds)}`}>
-              <button type="button" className="set-red-link" aria-label={`Stop ${process.name}`} onClick={() => setStopping(process)}>Stop</button>
-            </SettingRow>
-          </li>
-        ))}
-      </ul>}
+      <ServiceProcesses processes={stoppable} hosts={hostProcesses.rows} reloadHosts={hostProcesses.reload} canPause={canPause} onPause={togglePause} onStop={setStopping} />
       {stopping ? <ConfirmDialog title={`Stop ${stopping.name}?`} confirmLabel="Stop" tone="danger" cancelFocus onClose={() => setStopping(null)}
         onConfirm={async () => { await run(() => stopServiceProcess(stopping.pid), `Stopped ${stopping.name}`); }}>
         <p>It stops now. Threads that use it end their current turn.</p>
       </ConfirmDialog> : null}
-      {note ? <SettingRow title="Last action" description={note} /> : null}
+      {note ? <SettingRow title="Last action"><span className="t3" style={{ fontSize: 12 }}>{note}</span></SettingRow> : null}
+      <RecentRequestsGroup />
       {data.database.reclaimable_bytes >= REPAIR_NOTICE_BYTES ? (
         <p className="banner banner-warn" role="status">
           The database can give back {mebibytes(data.database.reclaimable_bytes)}. Repair it when no run is active.
@@ -541,9 +408,6 @@ export function MaintenanceSection() {
 
   return (
     <>
-      <h1 className="sr-only" tabIndex={-1} data-page-title>
-        Maintenance
-      </h1>
       <DiagnosticsGroup />
       <CleanupGroup />
       <TelemetryGroup />
@@ -561,7 +425,8 @@ export function MaintenanceSection() {
         {available && offline ? <SettingsBanner>You’re offline. Connect to download the update.</SettingsBanner> : null}
         {activeRuns && (available || ready) ? <SettingsBanner>Wait for active runs to finish before updating.</SettingsBanner> : null}
         {app?.update_error ? <SettingsBanner tone="err">
-          {!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}
+          <span>{!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}</span>
+          {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
         </SettingsBanner> : null}
         {actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
         <SettingRow title="Version" settingId="maintenance-check-for-updates" description={versionDescription}>

@@ -5,8 +5,16 @@
 //!
 //! Prompts carry scenario tags:
 //! `[approve]`, `[crash-in-approval]`, `[hang]`, `[late]`, `[fail]`,
-//! `[unknown-request]`, `[mcp-tools]`, `[question]`. With `ORBYN_FAKE_LOSE_SESSION`
-//! set, Claude and Codex refuse every resume.
+//! `[unknown-request]`, `[mcp-tools]`, `[question]`. In the core's own Crew worker
+//! prompt, `[crew-worker:<file>:<summary>]` writes, commits and reports a file. With
+//! `ORBYN_FAKE_LOSE_SESSION` set, Claude and Codex refuse every resume.
+//!
+//! The ACP agent answers three launch shapes as its first arguments: `acp`, `--acp` and
+//! `--profile acp`; the launch is recorded as mode `acp` with the arguments as given.
+//!
+//! Copied under the name `git` (or `git.exe`), it also stands in for Git: `version`
+//! answers an old release and every other call runs the real Git named by
+//! `ORBYN_FAKE_GIT_REAL`.
 
 use serde_json::json;
 
@@ -14,6 +22,8 @@ mod acp;
 mod agui;
 mod claude;
 mod codex;
+mod command_blocks;
+mod crew_worker;
 mod one_shot;
 mod pty;
 mod shared;
@@ -24,9 +34,22 @@ use claude::claude;
 use codex::codex;
 use one_shot::one_shot;
 use pty::pty;
-use shared::{console, probe_service, record_launch, record_pid};
+use shared::{command, console, probe_service, record_launch, record_pid};
 
 fn main() {
+    // Windows resolves a bare `git` to `git.exe` only, so a `.cmd` shim cannot stand in for
+    // Git there. A test copies this binary under that name instead, and it answers the way the
+    // POSIX shell stand-in does: forwarding every argument and baking none.
+    if std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
+        })
+        .is_some_and(|stem| stem == "git")
+    {
+        git_stand_in();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     record_pid();
     let first = args.first().map(String::as_str).unwrap_or_default();
@@ -72,12 +95,19 @@ fn main() {
             probe_service(&args);
             claude(&args);
         }
-        "acp" => {
+        // `acp` (most engines), `--acp` (Cline) and `--profile acp` (DeepSeek's `dsh`) all start the ACP agent.
+        "acp" | "--acp" => {
+            record_launch("acp", &args);
+            acp();
+        }
+        "--profile" if args.get(1).map(String::as_str) == Some("acp") => {
             record_launch("acp", &args);
             acp();
         }
         "agui" => agui(&args),
         "pty" => pty(),
+        "blocks" => command_blocks::finished(),
+        "blocks-running" => command_blocks::running(),
         "--resume" => console("claude-console", &args),
         "resume" => console("codex-console", &args),
         other => {
@@ -121,4 +151,26 @@ fn fake_gh(args: &[String]) {
         std::thread::sleep(std::time::Duration::from_secs(30));
     }
     std::process::exit(if state.trim() == "starred" { 0 } else { 1 });
+}
+
+/// A stand-in `git`, for tests that need Git older than 2.40 and a platform without a shell
+/// script to fake one: `version` answers an old release, and every other call runs the real Git
+/// named by `ORBYN_FAKE_GIT_REAL` with the same working directory, arguments and streams. The
+/// arguments are forwarded as they arrive, so nothing is baked into the stand-in.
+fn git_stand_in() -> ! {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if args
+        .iter()
+        .any(|arg| arg == std::ffi::OsStr::new("version"))
+    {
+        println!("git version 2.39.5");
+        std::process::exit(0);
+    }
+    let real =
+        std::env::var_os("ORBYN_FAKE_GIT_REAL").expect("a stand-in git needs ORBYN_FAKE_GIT_REAL");
+    let status = command(real)
+        .args(args)
+        .status()
+        .expect("the real Git runs");
+    std::process::exit(status.code().unwrap_or(1));
 }

@@ -1,24 +1,30 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { Check, ChevronDown, ChevronUp, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, Search, Square, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
 import { elapsed } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useNow } from "../../../lib/useNow";
-import { useConnectionKind } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
+import { CommandBlocks } from "./blocks/CommandBlocks";
+import { SilenceStrip } from "./attention/SilenceStrip";
+import { useWaitingTerminals } from "./attention/store";
 import { EndDialog } from "./EndDialog";
+import { useClearAllBlocks } from "./useClearAllBlocks";
 import { TerminalPanel } from "./TerminalPanel";
+import { TerminalSearch } from "./TerminalSearch";
 import { controlsOf, terminalKey, watchTerminal } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
 import { addTerminalChip } from "./terminalChip";
 import type { ProjectScript } from "../../../generated/ProjectScript";
 import { runProjectAction } from "../../../product/composer/runProjectAction";
 import { ProjectActionIcon } from "../../../product/ui/ProjectActionIcon";
+
+export { TerminalBar, runningCount } from "./TerminalBar";
 
 const MAIN = "main";
 /** Panes one tab holds; each is a shell of its own. */
@@ -31,130 +37,12 @@ export function groupTerminals(terminals: readonly TerminalInfo[]): TerminalInfo
   return [...groups.values()];
 }
 
-
 /** What a terminal's tab marks: a spinner while a script runs, a check or a red cross once it has ended. */
 function Marker({ terminal }: { terminal: TerminalInfo }) {
   if (terminal.id === MAIN) return null;
   if (terminal.alive) return terminal.script ? <i className="spin" aria-label="Working" /> : null;
   if (terminal.exit_code === 0) return <Check size={12} aria-label="Finished" />;
   return <X size={12} className="term-failed" aria-label="Failed" />;
-}
-
-/** Terminals still going: the shells aren't counted, only what a script or the agent started. */
-export const runningCount = (terminals: readonly TerminalInfo[] | null | undefined) =>
-  (terminals ?? []).filter((terminal) => terminal.id !== MAIN && terminal.alive && terminal.script !== null).length;
-
-/** How often the closed drawer asks what still runs: 10 s, doubling to a minute after empty answers, and then a slow minute that never stops while it is mounted. */
-const BAR_POLL_MS = 10_000;
-const BAR_POLL_MAX_MS = 60_000;
-
-/** The slim bar left under the thread when the drawer is closed and something is still running. */
-export function TerminalBar({ threadId, onOpen }: { threadId: string; onOpen(): void }) {
-  const [count, setCount] = useState(0);
-  // Offline or with the service away there is nothing to ask.
-  const away = useConnectionKind();
-  // A terminal revealed for this thread (a script started, the agent ran something) starts the quick asking again.
-  const revealed = useUi((state) => (state.terminalReveal?.threadId === threadId ? state.terminalReveal.nonce : 0));
-  useEffect(() => {
-    if (away) return;
-    let live = true;
-    let empty = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = async () => {
-      try {
-        const terminals = await listTerminals(threadId);
-        if (!live) return;
-        const running = runningCount(terminals);
-        setCount(running);
-        empty = running === 0 ? empty + 1 : 0;
-      } catch {
-        empty += 1;
-      }
-    };
-    const next = () => {
-      if (!live) return;
-      timer = setTimeout(async () => {
-        if (!document.hidden) await read();
-        next();
-      }, Math.min(BAR_POLL_MS * 2 ** Math.min(empty, 3), BAR_POLL_MAX_MS));
-    };
-    void read().then(next);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [threadId, away, revealed]);
-  if (count === 0) return null;
-  return (
-    <div className="term-bar" role="group" aria-label="Terminal">
-      <SquareTerminal size={14} aria-hidden />
-      Terminal
-      <span className="term-bar-dot" aria-hidden>
-        ·
-      </span>
-      <i className="spin" aria-hidden />
-      {count === 1 ? "1 process running" : `${count} processes running`}
-      <IconButton className="term-bar-open" label="Open terminal" onClick={onOpen}>
-        <ChevronUp size={14} aria-hidden />
-      </IconButton>
-    </div>
-  );
-}
-
-/** Search in the scrollback of the terminal being shown: the matches are marked and the count says where you are. */
-function TerminalSearch({ keyOf, focusSignal, onClose }: { keyOf: string; focusSignal: number; onClose(): void }) {
-  const [text, setText] = useState("");
-  const [results, setResults] = useState<{ index: number; count: number }>({ index: -1, count: 0 });
-  const field = useRef<HTMLInputElement>(null);
-  // Pressing the search key again while it is open comes back to the field.
-  useEffect(() => {
-    field.current?.focus();
-    field.current?.select();
-  }, [focusSignal]);
-  // Hears the results when xterm registers, which may be after the field opens.
-  useEffect(() => watchTerminal(keyOf, (controls) => controls.onResults(setResults)), [keyOf]);
-  useEffect(() => () => controlsOf(keyOf)?.find("", "next"), [keyOf]);
-  const find = (value: string, direction: "next" | "previous") => controlsOf(keyOf)?.find(value, direction);
-  const count = text === "" ? "" : results.count === 0 ? "No matches" : `${results.index + 1} of ${results.count}`;
-  return (
-    <div className="term-search" role="search" aria-label="Search the terminal">
-      <label className="term-search-field">
-        <Search size={14} aria-hidden />
-        <input
-          ref={field}
-          aria-label="Search the terminal"
-          value={text}
-          autoFocus
-          onChange={(event) => {
-            setText(event.target.value);
-            find(event.target.value, "next");
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              find(text, event.shiftKey ? "previous" : "next");
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              onClose();
-            }
-          }}
-        />
-        <span className="term-search-count" aria-live="polite">
-          {count}
-        </span>
-      </label>
-      <IconButton label="Previous match" onClick={() => find(text, "previous")}>
-        <ChevronUp size={14} aria-hidden />
-      </IconButton>
-      <IconButton label="Next match" onClick={() => find(text, "next")}>
-        <ChevronDown size={14} aria-hidden />
-      </IconButton>
-      <IconButton label="Close search" onClick={onClose}>
-        <X size={14} aria-hidden />
-      </IconButton>
-    </div>
-  );
 }
 
 /** Terminal tabs, each a group of splits, and the project's scripts. */
@@ -190,6 +78,7 @@ export function TerminalDrawerBody({
   const pushToast = useUi((state) => state.pushToast);
   const { reload } = terminals;
   const reveal = useUi((state) => state.terminalReveal);
+  const waiting = useWaitingTerminals(threadId);
   useEffect(() => {
     if (reveal?.threadId !== threadId) return;
     setActive(reveal.group); reload();
@@ -204,6 +93,7 @@ export function TerminalDrawerBody({
     (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`),
     [pushToast],
   );
+  const clearAll = useClearAllBlocks({ threadId, fail, pushToast });
 
   useEffect(() => {
     if (active !== MAIN && terminals.status === "ready" && !terminals.refreshing && !shown) setActive(MAIN);
@@ -222,6 +112,56 @@ export function TerminalDrawerBody({
   /** One split at a time: a second press while the first shell is still opening does nothing. */
   const [splitting, setSplitting] = useState(false);
   const splitBusy = useRef(false);
+  /** One new tab at a time: a second press while the first is still opening does nothing. */
+  const newTabBusy = useRef(false);
+  /** The waits for a just-opened tab's controls, stopped if the drawer goes before the line lands. */
+  const newTabWaits = useRef(new Set<() => void>());
+  /** Set when the drawer unmounts, so a tab that opens afterwards leaves no wait behind. */
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    const waits = newTabWaits.current;
+    return () => {
+      unmounted.current = true;
+      for (const stop of waits) stop();
+      waits.clear();
+    };
+  }, []);
+  /** Writes the line once the new tab's own controls exist, holding it until that shell can take input. */
+  const writeIntoNewTab = (key: string, text: string) => {
+    const held: { stop?: () => void } = {};
+    let wrote = false;
+    const off = () => {
+      held.stop?.();
+      newTabWaits.current.delete(off);
+    };
+    held.stop = watchTerminal(key, (controls) => {
+      if (wrote) return;
+      wrote = true;
+      if (controls.writeWhenReady) controls.writeWhenReady(text);
+      else controls.write(text);
+      off();
+    });
+    if (wrote) off();
+    else newTabWaits.current.add(off);
+  };
+  /** Opens one more terminal the plus's way, selects and focuses it, then leaves the block's line ready in its input. */
+  const openForRerun = async (text: string) => {
+    if (newTabBusy.current) return;
+    newTabBusy.current = true;
+    try {
+      const made = await startTerminal(threadId, {});
+      if (unmounted.current) return;
+      setActive(made.group);
+      setFocusId(made.id);
+      reload();
+      writeIntoNewTab(terminalKey(threadId, made.id), text);
+    } catch (failure) {
+      fail(failure);
+    } finally {
+      newTabBusy.current = false;
+    }
+  };
   /** Why the shown tab cannot take a split in `direction`, or null when it can. A split group keeps the direction it has. */
   const splitBlock = (direction: SplitDirection): string | null => {
     const target = shown?.at(-1);
@@ -367,6 +307,7 @@ export function TerminalDrawerBody({
       ...(mainHidden ? [{ label: "Show Terminal", onSelect: () => { setMainHidden(false); setActive(MAIN); } }] : []),
       { label: "Clear output", disabled: !there, separatorBefore: true, onSelect: () => keysOf(group).forEach((key) => controlsOf(key)?.clear()) },
       { label: "Copy all output", disabled: !there, onSelect: () => copyAll(group) },
+      ...clearAll.itemsFor(group),
       { label: "Watch only", selected: watching, onSelect: () => setWatching(!watching) },
       ...(first && first.id !== MAIN && group.some((pane) => pane.alive)
         ? [{ label: "End process", icon: <Square size={14} aria-hidden />, destructive: true, separatorBefore: true, onSelect: () => endTab(group) }]
@@ -432,11 +373,13 @@ export function TerminalDrawerBody({
           if (!first) return null;
           const selected = first.group === current;
           const title = `${first.title}${group.length > 1 ? ` (${group.length})` : ""}`;
+          const asking = group.some((terminal) => waiting.has(terminal.id));
           return (
             <div key={first.group} className="ptab" data-group={first.group} data-selected={selected || undefined} onContextMenu={(event) => onTabMenu(event, group)} onKeyDown={(event) => onTabKey(event, group)}>
-              <button type="button" role="tab" aria-label={title} aria-selected={selected} onClick={() => setActive(first.group)}>
+              <button type="button" role="tab" aria-label={asking ? `${title}, waiting for you` : title} aria-selected={selected} onClick={() => setActive(first.group)}>
                 <SquareTerminal size={14} aria-hidden />
                 <span className="ptl">
+                  {asking ? <span className="status-dot tone-warn ptab-attn" aria-hidden /> : null}
                   <Marker terminal={first} />
                   {title}
                 </span>
@@ -478,6 +421,7 @@ export function TerminalDrawerBody({
           <ChevronDown size={14} aria-hidden />
         </IconButton>
       </div>
+      <SilenceStrip threadId={threadId} terminalIds={shown?.map((terminal) => terminal.id) ?? []} />
       {searching && !empty ? <TerminalSearch keyOf={searchKey} focusSignal={searchFocus} onClose={() => setSearching(false)} /> : null}
       {empty ? (
         <div className="term-empty">
@@ -507,6 +451,15 @@ export function TerminalDrawerBody({
                     )}
                   </div>
                 ) : null}
+                {/* Reads the service's blocks (docs/command-blocks.md); a shell that emits no marks leaves the terminal alone. A click writes a line into the shell, never a newline. */}
+                <CommandBlocks
+                  threadId={threadId}
+                  terminalId={terminal.id}
+                  cleared={clearAll.clears[terminal.id] ?? 0}
+                  write={watching ? undefined : (text) => controlsOf(keyOf(terminal))?.write(text)}
+                  onRunAgainInNewTab={watching ? undefined : (text) => void openForRerun(text)}
+                  interrupt={watching ? undefined : () => controlsOf(keyOf(terminal))?.interrupt()}
+                />
                 <TerminalPanel
                   threadId={threadId}
                   observe={watching}
@@ -515,6 +468,23 @@ export function TerminalDrawerBody({
                 />
               </div>
             ))
+          ) : current === MAIN ? (
+            // The thread's own shell when the service does not list it as a tab: it still keeps blocks, so they are drawn here too.
+            // The wrapper is there from the first render, so the shell is not remounted when the list arrives; the blocks wait for
+            // the list, when the shown terminal is known.
+            <div className="term-view">
+              {terminals.status === "ready" ? (
+                <CommandBlocks
+                  threadId={threadId}
+                  terminalId={MAIN}
+                  cleared={clearAll.clears[MAIN] ?? 0}
+                  write={watching ? undefined : (text) => controlsOf(terminalKey(threadId, undefined))?.write(text)}
+                  onRunAgainInNewTab={watching ? undefined : (text) => void openForRerun(text)}
+                  interrupt={watching ? undefined : () => controlsOf(terminalKey(threadId, undefined))?.interrupt()}
+                />
+              ) : null}
+              <TerminalPanel threadId={threadId} observe={watching} />
+            </div>
           ) : (
             <TerminalPanel threadId={threadId} observe={watching} />
           )}
@@ -579,6 +549,7 @@ export function TerminalDrawerBody({
           rememberFocus(ending[0]!.group);
           await close(ending);
         }} onClose={() => setEnding(null)} /> : null}
+      {clearAll.dialog}
     </div>
   );
 }

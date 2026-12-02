@@ -221,6 +221,7 @@ async fn no_account_route_answers_logs_exports_or_writes_a_service_secret() {
     let exporter = Exporter::new(Endpoints {
         logs: Some(url),
         metrics: None,
+        traces: None,
     })
     .unwrap();
     for e in &events {

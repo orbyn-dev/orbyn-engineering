@@ -11,17 +11,30 @@ Everything about the coding engines Orbyn runs: which exist, how to talk to each
 | `native_sessions` | An engine's own saved conversations: list, import, delete |
 | `claude_history` | One Claude conversation read from Claude's history folder |
 | `history_import` | Claude and Codex conversations imported as threads |
+| `earlier` | An imported thread's earlier messages read from its recorded session file |
 | `console` | The engine's own console resumed in an Orbyn terminal |
+| `attention` | A quiet engine console waiting for the person: the heuristic, excerpt cleaning, and the `CUSTOM orbyn.terminal_attention` event |
 | `permission_modes` | Which permission modes each provider offers |
 | `provider_facts` | One provider's state facts (installed, signed in, broken, managed, approvals), read by the crew router's filters and the Providers list alike |
 | `provider_list` | The grouped Providers list: labels, found apps and engines not built |
 | `selection` | Model, effort and options a turn asks of its engine |
+| `text_models` | The one-shot model for thread titles and source-control writing: per engine, legacy, small, then thread, and the text-generators read |
 | `usage` | Usage from each engine's local session history |
+| `cursor_usage` | Cursor's billed events read from the account's dashboard API against a fake server, and the window of that history to read next; the token is an argument; `Core::refresh_cursor_usage` is the one caller and reads only Orbyn's own opt-in Cursor API key |
 | `triage` | A fresh native support session outside governed runs |
 | `sse` | An incremental `text/event-stream` parser |
 | `titles` | Thread titles from a short engine call |
 
 The crate's [group table](../../README.md#groups) lists every group.
+
+## Muse Code
+
+Muse Code speaks its own `muse serve` protocol, not ACP. A `muse` program on PATH is the
+engine `muse`, and only the engine host's `muse` family starts it: there is no Rust driver
+to fall back to. It offers Supervised and Full access, the host always asks before it acts,
+and Orbyn supplies no key because the person's own `muse login` is the only sign-in. No Muse
+turn has run against a real `muse`; the family and this wiring are covered with a test agent,
+so the engine stays Not verified.
 
 ## Codex run end
 

@@ -4,6 +4,8 @@
 
 use orbyn_contracts::{EngineCredentialsState, EngineCredentialsStatus};
 
+#[cfg(debug_assertions)]
+use super::backend::DebugMemory;
 use super::{CredentialError, Credentials, ENGINES, SpawnSecret, Status};
 use crate::app::Core;
 
@@ -19,9 +21,46 @@ impl Core {
         self
     }
 
+    /// Replaces the environment-set keychain, for tests: they use memory and never the real keychain.
+    #[cfg(feature = "test-support")]
+    pub fn with_env_sets(mut self, env_sets: super::EnvSets) -> Self {
+        self.env_sets = env_sets;
+        self
+    }
+
     /// The store a normal build opens: the macOS keychain, or nothing where there is none.
     pub(crate) fn system_credentials() -> Credentials {
         Credentials::system(super::default_service())
+    }
+
+    /// The tracker-token store: a debug build started with `ORBYN_E2E_MEMORY_CREDENTIALS=1` keeps its
+    /// tokens in this process instead of the keychain, for a real-service run against a stand-in. A
+    /// release build never reads the variable and always opens the system store.
+    #[cfg(debug_assertions)]
+    pub(crate) fn issue_credentials() -> Credentials {
+        Self::issue_credentials_with(
+            std::env::var("ORBYN_E2E_MEMORY_CREDENTIALS").as_deref() == Ok("1"),
+        )
+    }
+
+    /// The choice [`Self::issue_credentials`] makes, without the environment, so tests can prove both.
+    #[cfg(debug_assertions)]
+    pub(crate) fn issue_credentials_with(memory: bool) -> Credentials {
+        if memory {
+            Credentials::new(
+                std::sync::Arc::new(DebugMemory::default()),
+                super::default_service(),
+            )
+        } else {
+            Credentials::system(super::default_service())
+        }
+    }
+
+    /// A release build's tracker-token store: the system keychain, always; the debug memory switch
+    /// does not exist here.
+    #[cfg(not(debug_assertions))]
+    pub(crate) fn issue_credentials() -> Credentials {
+        Self::system_credentials()
     }
 
     fn credentials_opt_in(&self, engine: &str) -> Result<bool, CredentialError> {
@@ -125,7 +164,8 @@ impl Core {
 
     /// The key for a child's environment, honouring the opt-in setting: `None` when it is off or nothing
     /// is saved. A driver calls this at spawn and puts [`SpawnSecret::expose`] in `SpawnSecret::env` of the
-    /// child, and nowhere else.
+    /// child, and nowhere else. The engine host's pools reach it through `agents::driver::host::secrets_from`,
+    /// so a host's spawn environment gets a key from here and from no other place.
     pub fn engine_spawn_secret(
         &self,
         engine: &str,

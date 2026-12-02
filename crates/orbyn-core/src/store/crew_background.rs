@@ -1,14 +1,16 @@
 //! Background crews at rest (docs/crew.md, "Background crews"): the crew the person defined, and its runs with what each spent against
 //! its budget. The caller validates and redacts; this layer keeps the rules that must hold whatever the caller does: an audit row is
 //! written in the same transaction as every change (rule 6), the budget never changes after creation, at most one run per crew is
-//! running, and a run that reaches its budget stops with the reason `budget` and waits for the person's review.
+//! running, and a run that reaches its budget stops with the reason `budget` and waits for the person's review. The person
+//! settles a waiting review by acknowledging it: the wait clears, and the run keeps its reason.
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 
+use super::crew_background_watch::{WATCHES_PER_PROJECT_MAX, watches_in};
 use super::{AuditRecord, CrewTask, Store, insert_audit};
 use crate::error::{CoreError, Result};
-use crate::util::{new_id, now};
+use crate::util::{new_id, now, unix_now};
 
 /// The most background crews one project may have, so the list stays readable and a loop cannot fill the table.
 pub const PER_PROJECT_MAX: u32 = 50;
@@ -55,6 +57,8 @@ pub struct BackgroundRunRow {
     pub background_id: String,
     pub state: String,
     pub stop_reason: Option<String>,
+    /// Why the run never started (`disk_low`), when it is a start a guard refused rather than a run that stopped.
+    pub reason_code: Option<String>,
     pub turns_spent: u32,
     pub minutes_spent: u32,
     pub budget_turns: u32,
@@ -64,6 +68,16 @@ pub struct BackgroundRunRow {
     pub started_at: String,
     pub updated_at: String,
     pub ended_at: Option<String>,
+}
+
+/// One run that waits for the person, with the crew it belongs to: the Review queue joins a run to the name and template of
+/// its crew, which are stored on the crew row, not the run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackgroundReviewRow {
+    pub run: BackgroundRunRow,
+    pub crew_name: String,
+    pub project_id: String,
+    pub template: String,
 }
 
 /// How a run ends.
@@ -107,6 +121,7 @@ fn run_row(row: &Row<'_>) -> rusqlite::Result<BackgroundRunRow> {
         background_id: row.get("background_id")?,
         state: row.get("state")?,
         stop_reason: row.get("stop_reason")?,
+        reason_code: row.get("reason_code")?,
         turns_spent: row.get("turns_spent")?,
         minutes_spent: row.get("minutes_spent")?,
         budget_turns: row.get("budget_turns")?,
@@ -324,6 +339,12 @@ impl Store {
                     "a project has at most {PER_PROJECT_MAX} background crews"
                 )));
             }
+            if new.trigger_kind == "watch" && watches_in(tx, new.project_id)? >= WATCHES_PER_PROJECT_MAX
+            {
+                return Err(CoreError::Invalid(format!(
+                    "A project can have {WATCHES_PER_PROJECT_MAX} watches."
+                )));
+            }
             if name_taken(tx, new.project_id, new.name, None)? {
                 return Err(CoreError::Invalid(
                     "this project already has a background crew with that name".into(),
@@ -387,6 +408,22 @@ impl Store {
                     "this project already has a background crew with that name".into(),
                 ));
             }
+            let (kind, settings) = match trigger {
+                Some((kind, settings)) => (kind.to_owned(), serde_json::to_string(settings)?),
+                None => (
+                    current.trigger_kind.clone(),
+                    serde_json::to_string(&current.trigger_settings)?,
+                ),
+            };
+            // A trigger that turns a crew into a watch takes one of the project's ten places, checked in the same transaction.
+            if kind == "watch"
+                && current.trigger_kind != "watch"
+                && watches_in(tx, &current.project_id)? >= WATCHES_PER_PROJECT_MAX
+            {
+                return Err(CoreError::Invalid(format!(
+                    "A project can have {WATCHES_PER_PROJECT_MAX} watches."
+                )));
+            }
             audit(
                 tx,
                 actor,
@@ -399,13 +436,6 @@ impl Store {
                 }),
             )?;
             let name = name.unwrap_or(&current.name);
-            let (kind, settings) = match trigger {
-                Some((kind, settings)) => (kind.to_owned(), serde_json::to_string(settings)?),
-                None => (
-                    current.trigger_kind.clone(),
-                    serde_json::to_string(&current.trigger_settings)?,
-                ),
-            };
             tx.execute(
                 "UPDATE crew_background SET name = ?2, trigger_kind = ?3, trigger_settings = ?4, updated_at = ?5 WHERE id = ?1",
                 params![id, name, kind, settings, now()],
@@ -414,8 +444,9 @@ impl Store {
         })
     }
 
-    /// Turns a crew on or off. Turning it off stops a run in progress with the reason `disabled`, its stop row written as `actor` (the person who turned it off).
-    /// Audited in the same transaction.
+    /// Turns a crew on or off. Turning it off stops a run in progress with the reason `disabled`, its stop row written as `actor`
+    /// (the person who turned it off), and writes one `turned_off` row to a watch's change history (`action` = `none`), so the
+    /// history says the checks stopped. A repeat turn-off writes nothing. Audited in the same transaction.
     pub fn set_background_enabled(
         &self,
         id: &str,
@@ -442,6 +473,15 @@ impl Store {
                 "UPDATE crew_background SET enabled = ?2, updated_at = ?3 WHERE id = ?1",
                 params![id, i64::from(enabled), now()],
             )?;
+            // A watch's history records the turn-off, once per enabled-to-off step, in this transaction with the switch and
+            // its audit. The state row is left as the last check wrote it: nothing ran.
+            if !enabled && current.enabled && current.trigger_kind == "watch" {
+                tx.execute(
+                    "INSERT INTO crew_watch_changes (background_id, kind, at_unix, action)
+                     VALUES (?1, 'turned_off', ?2, 'none')",
+                    params![id, unix_now()],
+                )?;
+            }
             crew_in(tx, id)
         })
     }
@@ -537,6 +577,48 @@ impl Store {
             .query_map(params![crew, limit, offset], run_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok((rows, total))
+    }
+
+    /// The runs that wait for the person, oldest first, each with the crew it belongs to: every run whose review is waiting
+    /// (`review_waiting`, whether it finished with work, stopped for its budget or waited on a person), and a run that stopped for
+    /// a failure, which has nothing to review but still tells the person what happened. A review the person acknowledged clears
+    /// `review_waiting` and drops the run from this list, while the run keeps why it waited. A run stopped by the person's own
+    /// switch (`disabled`) needs nothing from them, and a running run is not waiting. `crew` and `project` narrow the
+    /// query itself, so a read scoped to one crew or one repository never loads another's.
+    pub fn background_reviews(
+        &self,
+        crew: Option<&str>,
+        project: Option<&str>,
+    ) -> Result<Vec<BackgroundReviewRow>> {
+        let mut sql = String::from(
+            "SELECT r.*, c.name AS crew_name, c.project_id AS crew_project, c.template AS crew_template
+             FROM crew_background_runs r JOIN crew_background c ON c.id = r.background_id
+             WHERE (r.review_waiting = 1
+                OR (r.state = 'stopped' AND COALESCE(r.stop_reason, '') IN ('repeated_failure', 'engine_error')))",
+        );
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(crew) = crew {
+            sql.push_str(" AND r.background_id = ?");
+            args.push(rusqlite::types::Value::Text(crew.to_owned()));
+        }
+        if let Some(project) = project {
+            sql.push_str(" AND c.project_id = ?");
+            args.push(rusqlite::types::Value::Text(project.to_owned()));
+        }
+        sql.push_str(" ORDER BY r.started_at ASC, r.rowid ASC");
+        let conn = self.reader();
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(args.iter()), |row| {
+                Ok(BackgroundReviewRow {
+                    run: run_row(row)?,
+                    crew_name: row.get("crew_name")?,
+                    project_id: row.get("crew_project")?,
+                    template: row.get("crew_template")?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// The newest run of a crew, and how many of its runs wait for review.
@@ -672,8 +754,8 @@ impl Store {
         })
     }
 
-    /// The background crews of one trigger kind, by name. The listeners' observation set; a kind nothing can start
-    /// (issue labels, dependency updates) has no listener and is never listed by one.
+    /// The background crews of one trigger kind, by name. The listeners' observation set: the schedule timer, the CI
+    /// watch, the watch timer and the two issue-reader ticks read the enabled crews of their kind.
     pub fn background_crews_of_kind(&self, kind: &str) -> Result<Vec<BackgroundRow>> {
         let conn = self.reader();
         let mut statement =
@@ -682,6 +764,19 @@ impl Store {
             .query_map([kind], row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Whether one exact background event has already been claimed. The issue-label listener uses it to tell its
+    /// first sight of a crew (when it must baseline the labels already there) from a later pass, without reading the
+    /// whole claim table.
+    pub fn background_event_claimed(&self, identity: &str) -> Result<bool> {
+        let conn = self.reader();
+        let claimed: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM crew_background_events WHERE identity = ?1)",
+            [identity],
+            |row| row.get(0),
+        )?;
+        Ok(claimed == 1)
     }
 
     /// First-write-wins claim of one background event: true when this firing is new, false when the same event has
@@ -697,12 +792,18 @@ impl Store {
         })
     }
 
-    /// The newest schedule bucket this crew has fired (claimed), or none. A bucket at or before it never fires again, so a clock
-    /// that moves back cannot re-fire a bucket the crew already had, and a bucket that was only claimed counts as fired.
+    /// The newest schedule window start (in unix seconds) this crew has fired (claimed), or none. A start at or before it
+    /// never fires again, so a clock that moves back cannot re-fire a window the crew already had, and a window that was only
+    /// claimed counts as fired.
     pub fn latest_schedule_bucket(&self, crew: &str) -> Result<Option<i64>> {
-        let low = format!("schedule:{crew}:");
+        self.latest_bucket("schedule", crew)
+    }
+
+    /// The newest window start claimed for a crew under `prefix` (`schedule` or `watch`).
+    pub(super) fn latest_bucket(&self, prefix: &str, crew: &str) -> Result<Option<i64>> {
+        let low = format!("{prefix}:{crew}:");
         // ':' is followed by ';' in byte order, so this range is every identity that starts with `low`.
-        let high = format!("schedule:{crew};");
+        let high = format!("{prefix}:{crew};");
         let conn = self.reader();
         Ok(conn.query_row(
             "SELECT MAX(CAST(substr(identity, ?3) AS INTEGER)) FROM crew_background_events WHERE identity >= ?1 AND identity < ?2",
@@ -712,8 +813,8 @@ impl Store {
     }
 
     /// A listener firing the start refused, as one audit row beside the refusal: which listener fired and a fixed category of the
-    /// refusal, never the refusal's text and never any event text. `kind` is `schedule` or `ci`, and `reason` is one of the
-    /// listener's own words.
+    /// refusal, never the refusal's text and never any event text. `kind` is the listener's own name (`schedule`, `ci`,
+    /// `issue_label` or `dependency_update`), and `reason` is one of the listener's own words.
     pub fn audit_background_listener_refusal(
         &self,
         crew: &str,
@@ -914,6 +1015,63 @@ impl Store {
         Ok(())
     }
 
+    /// Ends a run whose start a guard refused before any task existed, keeping its row as the crew's history: the run
+    /// is left `stopped`, with no stop reason, `reason_code` naming the refusal and the one sentence in
+    /// `review_reason`, and it waits for nobody (`review_waiting` is false). Nothing ran, so any lead thread of the
+    /// run is removed in the same transaction and the person has only the history row to read; the row keeps the
+    /// thread's id. Audited as the refusal in the same transaction. A missing or already-ended run changes nothing and
+    /// returns `None`.
+    pub fn end_background_run_not_started(
+        &self,
+        run: &str,
+        code: &str,
+        why: &str,
+        actor: &str,
+    ) -> Result<Option<BackgroundRunRow>> {
+        let (kept, deleted_threads) = self.commit(|tx, _| {
+            let Some(current) = tx
+                .query_row(
+                    "SELECT * FROM crew_background_runs WHERE id = ?1",
+                    [run],
+                    run_row,
+                )
+                .optional()?
+            else {
+                return Ok((None, Vec::new()));
+            };
+            if current.state != "running" {
+                return Ok((None, Vec::new()));
+            }
+            audit(
+                tx,
+                actor,
+                "crew.background.run.refused",
+                &current.background_id,
+                json!({ "run": run, "reason_code": code, "why": why }),
+            )?;
+            let stamp = now();
+            tx.execute(
+                "UPDATE crew_background_runs SET state = 'stopped', stop_reason = NULL, reason_code = ?2,
+                     review_waiting = 0, review_reason = ?3, updated_at = ?4, ended_at = ?4
+                 WHERE id = ?1 AND state = 'running'",
+                params![run, code, why, stamp],
+            )?;
+            let deleted = discard_lead_in(tx, run)?;
+            let row = tx
+                .query_row(
+                    "SELECT * FROM crew_background_runs WHERE id = ?1",
+                    [run],
+                    run_row,
+                )
+                .optional()?;
+            Ok((row, deleted))
+        })?;
+        for id in &deleted_threads {
+            self.hub.remove(id);
+        }
+        Ok(kept)
+    }
+
     /// Ends a running run: stopped for a reason, or finished with work for review. Audited in the same transaction.
     pub fn end_background_run(&self, run: &str, end: RunEnd<'_>) -> Result<BackgroundRunRow> {
         self.end_background_run_spent(run, end, None)
@@ -1108,6 +1266,52 @@ impl Store {
                 RunEnd::Stopped(_) => None,
             };
             end_run(tx, &current, end, review, "crew")?;
+            Ok(tx.query_row(
+                "SELECT * FROM crew_background_runs WHERE id = ?1",
+                [run],
+                run_row,
+            )?)
+        })
+    }
+
+    /// The person's acknowledgement of one waiting review: the wait is cleared in the same transaction as its audit row, and
+    /// nothing else changes. The run keeps why it waited (`review_reason`), its state, its stop reason and its spend, so the
+    /// record still says what the person settled. A review that is not waiting is refused plainly and nothing is written.
+    pub fn acknowledge_background_review(
+        &self,
+        run: &str,
+        actor: &str,
+    ) -> Result<BackgroundRunRow> {
+        self.commit(|tx, _| {
+            let current = tx
+                .query_row(
+                    "SELECT * FROM crew_background_runs WHERE id = ?1",
+                    [run],
+                    run_row,
+                )
+                .optional()?
+                .ok_or_else(|| CoreError::NotFound("background run".into()))?;
+            if !current.review_waiting {
+                return Err(CoreError::Invalid(
+                    "this run is not waiting for the person's review".into(),
+                ));
+            }
+            audit(
+                tx,
+                actor,
+                "crew.background.run.acknowledge",
+                &current.background_id,
+                json!({
+                    "run": run,
+                    "state": current.state,
+                    "stop_reason": current.stop_reason,
+                    "review_reason": current.review_reason,
+                }),
+            )?;
+            tx.execute(
+                "UPDATE crew_background_runs SET review_waiting = 0, updated_at = ?2 WHERE id = ?1 AND review_waiting = 1",
+                params![run, now()],
+            )?;
             Ok(tx.query_row(
                 "SELECT * FROM crew_background_runs WHERE id = ?1",
                 [run],

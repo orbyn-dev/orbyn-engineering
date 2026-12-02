@@ -23,8 +23,11 @@ use super::risk::{
 use crate::app::Core;
 use crate::crew::autopilot::ledger;
 use crate::crew::autopilot::{IN_A_ROW, IN_A_RUN, Mode, ModeScope, RULES, review_window};
+use crate::crew::background::parse_wire;
+use crate::crew::needs_you::Scope;
 use crate::crew::{key_needles, redact, withhold};
 use crate::error::{CoreError, Result};
+use crate::redaction::cut_safely;
 use crate::store::{AutopilotEvent, EVENT_KINDS, MergeEntry, MergeRecord};
 
 /// The most a page holds, and what it holds when the caller says nothing.
@@ -39,6 +42,9 @@ pub const DIGEST_HOURS_MAX: u32 = 720;
 const MODES_MAX: u32 = 500;
 const ROWS_MAX: usize = 100;
 const RECENT: u32 = 20;
+/// The most a failed check's command and output keep on the read.
+const FAILING_COMMAND_MAX: usize = 300;
+const FAILING_OUTPUT_MAX: usize = 600;
 /// How many queued candidates one queue read dry-runs. Each is one `git merge-tree`, so the bound keeps a page cheap and a
 /// very long queue from turning a read into a many-second call.
 const FORECAST_MAX: u32 = 8;
@@ -67,7 +73,7 @@ impl Page {
         Ok(Self { limit, offset })
     }
 
-    fn next(self, total: usize) -> Option<u32> {
+    pub(crate) fn next(self, total: usize) -> Option<u32> {
         let next = u64::from(self.offset) + u64::from(self.limit);
         u32::try_from(next)
             .ok()
@@ -192,17 +198,28 @@ impl Scrub {
         ledger::safe_masked(value, &self.needles, &self.person)
     }
 
-    /// The row's keys as shown, its values as they are (already masked by `fields`).
+    /// The row's keys as shown, its values as they are (already masked by `fields`). Two keys
+    /// can hide down to the same label (two Stripe keys are both `[hidden: API key]`); a map
+    /// holds one value per key, so the repeats get a suffix instead of one value disappearing.
     fn mask_keys(&self, value: Value) -> Value {
         match value {
             Value::Array(items) => {
                 Value::Array(items.into_iter().map(|v| self.mask_keys(v)).collect())
             }
-            Value::Object(map) => Value::Object(
-                map.into_iter()
-                    .map(|(k, v)| (self.person.labelled(&k), self.mask_keys(v)))
-                    .collect(),
-            ),
+            Value::Object(map) => {
+                let mut shown = serde_json::Map::with_capacity(map.len());
+                for (key, value) in map {
+                    let label = self.person.labelled(&key);
+                    let mut unique = label.clone();
+                    let mut suffix = 2;
+                    while shown.contains_key(&unique) {
+                        unique = format!("{label} ({suffix})");
+                        suffix += 1;
+                    }
+                    shown.insert(unique, self.mask_keys(value));
+                }
+                Value::Object(shown)
+            }
             other => other,
         }
     }
@@ -262,6 +279,34 @@ fn answer_of(value: &Value) -> Option<wire::AutopilotAnswer> {
     })
 }
 
+/// The failing check a `main_broken` row observed, cut to what a row shows. The body is already masked.
+fn failing_check_of(body: &Value) -> Option<wire::AutopilotFailingCheck> {
+    let check = body.get("failing_check")?;
+    Some(wire::AutopilotFailingCheck {
+        command: cut_safely(check.get("command")?.as_str()?, FAILING_COMMAND_MAX),
+        exit_code: check
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .and_then(|code| i32::try_from(code).ok()),
+        output: cut_safely(
+            check
+                .get("output")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            FAILING_OUTPUT_MAX,
+        ),
+    })
+}
+
+/// The run that made a `main_broken` row certain, when the watch recorded one. The body is core-owned text.
+fn certain_run_of(body: &Value) -> Option<wire::AutopilotCertainRun> {
+    let certain = body.get("certain_run")?;
+    Some(wire::AutopilotCertainRun {
+        run: certain.get("run")?.as_u64()?,
+        reason: certain.get("reason")?.as_str()?.to_owned(),
+    })
+}
+
 fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
     // The row reads its fields from the values-masked body; only what is shown gets its keys masked.
     let body = scrub.fields(&event.body);
@@ -285,6 +330,9 @@ fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
         tier: str_of(&body, "tier"),
         rule: str_of(&body, "rule"),
         mode: str_of(&body, "mode"),
+        title: str_of(&body, "title"),
+        asker_engine: str_of(&action, "asker_engine"),
+        asker_model: str_of(&action, "asker_model"),
         action_kind: str_of(&action, "kind"),
         target: str_of(&action, "target"),
         paths: action
@@ -298,6 +346,7 @@ fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
         lead: body.get("lead").and_then(answer_of),
         second,
         needs_second_engine: body["needs_second_engine"].as_bool() == Some(true),
+        failing_check: failing_check_of(&body),
         body: scrub.mask_keys(body),
     }
 }
@@ -374,6 +423,23 @@ impl Core {
         })
     }
 
+    /// A crew whose Autopilot mode a person may set: it is a crew with a task, and not a background one. Execution profiles apply to a
+    /// crew through the same check.
+    pub(crate) fn crew_mode_target(&self, id: &str) -> Result<()> {
+        self.crew_preview_only()?;
+        valid_id(id)?;
+        if self.store.crew_tasks_in_crew(id)?.is_empty() {
+            return Err(CoreError::NotFound("crew".into()));
+        }
+        if self.crew_background_lead(id) {
+            return Err(CoreError::PolicyDenied(
+                "A background crew's merges always wait for a person; its mode cannot be changed."
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Saves the person's mode for a scope, through the one setter the core has. A repository must be a project and a crew must
     /// have a task, so a mode cannot be saved for a name that is nothing.
     pub fn autopilot_set_mode(&self, change: &wire::AutopilotModeChange) -> Result<()> {
@@ -389,15 +455,7 @@ impl Core {
                 ModeScope::Repo(id.to_owned())
             }
             (wire::AutopilotScopeKind::Crew, Some(id)) => {
-                valid_id(id)?;
-                if self.store.crew_tasks_in_crew(id)?.is_empty() {
-                    return Err(CoreError::NotFound("crew".into()));
-                }
-                if self.crew_background_lead(id) {
-                    return Err(CoreError::PolicyDenied(
-                        "A background crew's merges always wait for a person; its mode cannot be changed.".into(),
-                    ));
-                }
+                self.crew_mode_target(id)?;
                 ModeScope::Crew(id.to_owned())
             }
             _ => return Err(CoreError::Invalid("name the repository or crew".into())),
@@ -412,8 +470,9 @@ impl Core {
         self.set_crew_autopilot_mode(&ModeScope::Default, mode)
     }
 
-    /// Revert rates by area and engine over the window the risk score reads. With `project` only the merges made for that repository
-    /// are counted; with none, every repository on this device is (the total of the device).
+    /// Revert rates by area and engine over the window the risk score reads, and the reviewer numbers (slice 4g): the same rates for
+    /// each engine whose review lanes read a merge. With `project` only the merges made for that repository are counted; with none,
+    /// every repository on this device is (the total of the device).
     pub fn autopilot_trust(&self, now: i64, project: Option<&str>) -> Result<wire::AutopilotTrust> {
         self.crew_preview_only()?;
         let merges = match project {
@@ -428,6 +487,7 @@ impl Core {
         let mut total = Rate::default();
         let mut areas: BTreeMap<String, Rate> = BTreeMap::new();
         let mut engines: BTreeMap<String, Rate> = BTreeMap::new();
+        let mut reviewers: BTreeMap<String, Rate> = BTreeMap::new();
         for merge in merges.iter().filter(|m| m.merged_unix >= since) {
             let reverted = u32::from(merge.review_state == "reverted");
             let bump = |rate: &mut Rate| {
@@ -439,6 +499,22 @@ impl Core {
                 bump(areas.entry(area.clone()).or_default());
             }
             bump(engines.entry(merge.engine.clone()).or_default());
+            // A reviewer is the engine of a review lane, as `record_merge` wrote the proof. A lane that checks one finding is not
+            // review work, and an engine on two lanes of one merge is one reviewer of that merge, counted once.
+            let mut read: Vec<&str> = Vec::new();
+            for lane in merge.proof["reviewers"].as_array().into_iter().flatten() {
+                if lane["role"].as_str() != Some("review") {
+                    continue;
+                }
+                let Some(engine) = lane["engine"].as_str().filter(|e| !e.is_empty()) else {
+                    continue;
+                };
+                if read.contains(&engine) {
+                    continue;
+                }
+                read.push(engine);
+                bump(reviewers.entry(engine.to_owned()).or_default());
+            }
         }
         let rows = |map: BTreeMap<String, Rate>| {
             let mut rows: Vec<wire::AutopilotRateRow> = map
@@ -453,6 +529,7 @@ impl Core {
         };
         let (areas, more_areas) = rows(areas);
         let (engines, more_engines) = rows(engines);
+        let (reviewers, more_reviewers) = rows(reviewers);
         Ok(wire::AutopilotTrust {
             window_days: u32::try_from(WINDOW_DAYS).unwrap_or(60),
             min_sample: MIN_SAMPLE,
@@ -460,8 +537,9 @@ impl Core {
             total: rate_wire(total),
             areas,
             engines,
+            reviewers,
             autonomy_by_area: true,
-            truncated: more_areas || more_engines,
+            truncated: more_areas || more_engines || more_reviewers,
         })
     }
 
@@ -535,7 +613,8 @@ impl Core {
         })
     }
 
-    /// The after-merge Review queue, most urgent first, one page.
+    /// The after-merge Review queue and the background runs waiting with it: the merges most urgent first, one page, and
+    /// every background run that stopped without a merge, oldest first.
     pub fn autopilot_review_queue(
         &self,
         now: i64,
@@ -545,7 +624,46 @@ impl Core {
         let all = self.crew_review_queue(now)?;
         let mut scrubs = Scrubs::new(self)?;
         let mut areas = crate::crew::autopilot::AreaCache::new();
-        let items = slice(&all, page)
+        let total = all.merges.len();
+        let background_total = all.background.len();
+        // One window for both lists: the page continues while either one has more.
+        let next_offset = page.next(total.max(background_total));
+        // The person's own patterns mask the crew's name and the run's reason, as they mask every other field here.
+        let background_runs = slice(&all.background, page)
+            .into_iter()
+            .map(|item| {
+                let scrub = scrubs.of(&item.run_id);
+                Ok(wire::AutopilotBackgroundReviewItem {
+                    run_id: item.run_id,
+                    crew_id: item.crew_id,
+                    project_id: item.project_id,
+                    crew_name: scrub.text(&item.crew_name),
+                    template: parse_wire(&item.template)?,
+                    state: parse_wire(&item.state)?,
+                    stop_reason: item
+                        .stop_reason
+                        .as_deref()
+                        .map(parse_wire::<wire::BackgroundStopReason>)
+                        .transpose()?,
+                    review_reason: item.review_reason.as_deref().map(|why| scrub.text(why)),
+                    turns_spent: item.turns_spent,
+                    minutes_spent: item.minutes_spent,
+                    budget: wire::BackgroundBudget {
+                        turns: item.budget_turns,
+                        minutes: item.budget_minutes,
+                    },
+                    started_at: item.started_at,
+                    ended_at: item.ended_at,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let merges = slice(&all.merges, page);
+        let task_ids: Vec<String> = merges.iter().map(|item| item.task_id.clone()).collect();
+        // Every break of the page's merges in one read; the last one is the newest outcome.
+        let breaks = self
+            .store
+            .crew_autopilot_events_of_tasks(&task_ids, &["main_broken"])?;
+        let items = merges
             .into_iter()
             .map(|item| {
                 let scrub = scrubs.of(&item.task_id);
@@ -553,6 +671,16 @@ impl Core {
                 let watch = record
                     .as_ref()
                     .map_or_else(|| "unknown".to_owned(), |m| m.watch.clone());
+                // A certain break names the run that made it certain. Any other outcome, or a merge whose break is
+                // no longer the latest word, carries none.
+                let certain_run = if watch == "broken" {
+                    breaks
+                        .get(&item.task_id)
+                        .and_then(|events| events.last())
+                        .and_then(|event| certain_run_of(&event.body))
+                } else {
+                    None
+                };
                 // The areas of this merge the breaker has lowered (or a person set to Off) now, each with its record.
                 let area_modes = record
                     .as_ref()
@@ -569,6 +697,17 @@ impl Core {
                             .collect()
                     })
                     .unwrap_or_default();
+                // The route that built the task, read before its id moves. A store error is no route: the rest of the row
+                // still reads.
+                let route = self
+                    .store
+                    .crew_route_decisions(&item.task_id)
+                    .ok()
+                    .and_then(|mut decisions| decisions.pop());
+                let engine = route.as_ref().map(|route| route.engine.as_str().to_owned());
+                let model = route
+                    .as_ref()
+                    .map(|route| cut_safely(&scrub.text(route.model.as_str()), 80));
                 wire::AutopilotReviewItem {
                     risk: risk_wire(item.risk.name()),
                     reasons: scrub.texts(&item.reasons),
@@ -586,14 +725,25 @@ impl Core {
                     watch,
                     needs_person: item.needs_person.as_deref().map(|n| scrub.text(n)),
                     area_modes,
+                    engine,
+                    model,
+                    certain_run,
                     task_id: item.task_id,
                 }
             })
             .collect();
         Ok(wire::AutopilotReviewQueue {
             items,
-            total: to_u32(all.len()),
-            next_offset: page.next(all.len()),
+            total: to_u32(total),
+            next_offset,
+            background_runs,
+            background_total: to_u32(background_total),
+            // KC3: the Inbox's waits, from the one needs-you field the queue already read.
+            waiting_elsewhere: all
+                .waiting_elsewhere
+                .into_iter()
+                .map(|(kind, count)| wire::AutopilotWaitingElsewhere { kind, count })
+                .collect(),
             now_unix: now,
         })
     }
@@ -672,6 +822,11 @@ impl Core {
         let commit = self
             .crew_answer_review(task_id, answer, &target, now)
             .await?;
+        // A person's local revert is a lesson of its own (source 2), written after the branch moved; a forge revert
+        // only queues the corrective PR, so nothing is reverted yet and nothing is learned. Neither can fail the act.
+        if matches!(answering, Answering::Revert) && commit.is_some() {
+            self.learn_person_merge_revert(task_id);
+        }
         // A forge revert queues a corrective PR: show exactly which commit will be pushed onto which base.
         let correction = if matches!(answering, Answering::Revert) {
             self.store.crew_forge_correction(task_id)?
@@ -969,7 +1124,8 @@ impl Core {
         })
     }
 
-    /// What merged, what was reverted and what waits for review in the last `hours` (1 to 720; 24 when absent).
+    /// What merged, what was reverted and what waits for review in the last `hours` (1 to 720; 24 when absent). The
+    /// `needs_person` count is the one needs-you field (KC3), not a recount of this digest's merge records.
     pub fn autopilot_digest(&self, now: i64, hours: Option<u32>) -> Result<wire::AutopilotDigest> {
         self.crew_preview_only()?;
         let hours = hours.unwrap_or(24);
@@ -1020,10 +1176,9 @@ impl Core {
             .iter()
             .filter(|m| m.due_unix.is_some_and(|due| now > due))
             .count();
-        let needs_person = merges
-            .iter()
-            .filter(|m| m.needs_person.is_some() && m.review_state != "reverted")
-            .count();
+        // KC3: what waits for a person is the one needs-you field, the same read the Inbox, the Taskboard, the Review queue and
+        // the dashboard take (dismissals included), not a count of this digest's own merge records that could drift from it.
+        let needs_person = self.needs_you_all(Scope::Device)?.len();
         let mut digest = wire::AutopilotDigest {
             since_unix: since,
             until_unix: now,
@@ -1054,9 +1209,13 @@ impl Core {
                     at: e.at,
                 })
                 .collect(),
+            waited: 0,
+            still_open: 0,
             quiet: false,
         };
-        digest.quiet = digest.merged_count == 0
+        (digest.waited, digest.still_open) = self.digest_waited(since)?;
+        digest.quiet = digest.waited == 0
+            && digest.merged_count == 0
             && digest.reverted_count == 0
             && digest.waiting_review == 0
             && digest.needs_person == 0
@@ -1104,6 +1263,41 @@ fn watch_row(record: &MergeRecord, scrub: &Scrub) -> wire::AutopilotWatchRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_keys_that_mask_to_the_same_label_are_both_kept() {
+        let scrub = Scrub {
+            needles: Vec::new(),
+            person: std::sync::Arc::new(crate::redaction::Redactor::with(
+                &std::collections::BTreeSet::new(),
+                Vec::new(),
+            )),
+        };
+        // Two different keys of the same built-in format: both show as the same label, and the
+        // old map kept only the second.
+        let row = scrub.mask_keys(serde_json::json!({
+            "AKIAIOSFODNN7EXAMPLE": "first",
+            "ASIAIOSFODNN7EXAMPLE": "second",
+        }));
+        let keys: Vec<&str> = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys.len(), 2, "neither key may hide the other: {row}");
+        assert!(
+            keys.iter()
+                .all(|key| key.contains("[hidden: AWS access key]")),
+            "{row}"
+        );
+        assert_ne!(keys[0], keys[1], "the repeat got a suffix: {row}");
+        let shown = row.to_string();
+        assert!(
+            shown.contains(r#""first""#) && shown.contains(r#""second""#),
+            "both values stay: {row}"
+        );
+    }
 
     #[test]
     fn a_page_is_bounded() {

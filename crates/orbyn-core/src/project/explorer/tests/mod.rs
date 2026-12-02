@@ -74,6 +74,7 @@ pub(super) async fn thread_in(
         base_branch: None,
         effort: None,
         options: Default::default(),
+        branch_name_seed: None,
     })
     .await
     .unwrap()
@@ -109,6 +110,7 @@ mod access;
 mod browse;
 mod hardening;
 mod membership;
+mod move_cap;
 mod remove;
 mod subfolder;
 mod worktrees;

@@ -1,12 +1,15 @@
 import { settingsLabel } from "../settingsSearch";
+import { isMacClient } from "../../../lib/platform";
 import { useUi } from "../../../product/state/ui";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { PreferenceGroups } from "../rows/PreferenceRows";
-import { heading, Toggle } from "./parts";
+import { Toggle } from "./parts";
 import { SearchEngineRows } from "./SearchEngineRows";
 
 const MOD = typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘" : "Ctrl";
+
+const IDLE_COMPACTION_WHY = "Planned: compaction spends model usage you did not ask for at that moment";
 
 export function ChatSection() {
   const math = useUi((state) => state.mathRendering);
@@ -23,7 +26,6 @@ export function ChatSection() {
   const setPrefs = useUi((state) => state.setPrefs);
   return (
     <>
-      {heading("Chat")}
       <SettingGroup>
         <SettingRow title={settingsLabel("chat-chat-width")}>
           <Segmented
@@ -99,16 +101,18 @@ export function ChatSection() {
           />
         </SettingRow>
       </SettingGroup>
-      <PreferenceGroups
-        groups={[
-          {
-            title: "",
-            rows: [
-              { key: "open_web_links_in_app", title: settingsLabel("chat-open-links-from-other-apps"), description: "macOS links open in the Browser panel" },
-            ],
-          },
-        ]}
-      />
+      {isMacClient() ? (
+        <PreferenceGroups
+          groups={[
+            {
+              title: "",
+              rows: [
+                { key: "open_web_links_in_app", title: settingsLabel("chat-open-links-from-other-apps"), description: "macOS links open in the Browser panel" },
+              ],
+            },
+          ]}
+        />
+      ) : null}
       <p className="set-grp">Idle threads and limits</p>
       <PreferenceGroups
         groups={[
@@ -119,11 +123,13 @@ export function ChatSection() {
               {
                 key: "idle_compaction",
                 title: settingsLabel("chat-idle-compaction"),
-                description: "When an idle thread is compacted",
+                description: "When an idle thread is compacted. The other two choices are Planned: compaction spends model usage you did not ask for at that moment.",
                 segmented: true,
+                // Never is the only live choice; a stored value of either planned choice reads as Never, because nothing compacts.
+                shown: () => "never",
                 options: [
-                  { value: "on_return", label: "On return" },
-                  { value: "before_cache_expiry", label: "Before cache expiry" },
+                  { value: "on_return", label: "On return", disabled: true, why: IDLE_COMPACTION_WHY },
+                  { value: "before_cache_expiry", label: "Before cache expiry", disabled: true, why: IDLE_COMPACTION_WHY },
                   { value: "never", label: "Never" },
                 ],
               },
