@@ -350,8 +350,12 @@ function manifestFor(version, signature) {
     target,
   });
 }
+/** The file the app's service publishes its URL, token and pid in, inside this case's data folder. */
+function serviceHandle(environment) {
+  return join(environment.ORBYN_DATA_DIR, "service.json");
+}
 function readService(sandbox, environment) {
-  const handle = join(environment.ORBYN_DATA_DIR, "service.json");
+  const handle = serviceHandle(environment);
   if (!existsSync(handle)) return null;
   try {
     const service = JSON.parse(readFileSync(handle, "utf8"));
@@ -428,9 +432,14 @@ function sandboxEnvironment(sandbox) {
 }
 function processTable() {
   try {
-    const table = powershell("Get-CimInstance Win32_Process | ForEach-Object { [string]$_.ProcessId + [char]9 + [string]$_.CommandLine }");
-    return table.split("\n").map((line) => /^\s*(\d+)\t(.*)$/.exec(line)).filter(Boolean)
-      .map((match) => ({ pid: Number(match[1]), command: match[2].trim() }))
+    // Each process is one line: a command line that spans lines would otherwise split a row in two.
+    // The parent is kept as well, because the service handle names the `orbynd` process the app
+    // spawns, so its parent is what ties that handle to the launch (see `serviceOfChild`).
+    const table = powershell("Get-CimInstance Win32_Process | ForEach-Object { [string]$_.ProcessId + [char]9 + [string]$_.ParentProcessId + [char]9 + (([string]$_.CommandLine) -replace '\\s+', ' ') }");
+    // Split on CRLF: PowerShell ends every line with `\r\n`, and a pattern anchored with `$` cannot
+    // match a line that still carries its `\r`, which left this table holding only the odd row.
+    return table.split(/\r?\n/).map((line) => /^\s*(\d+)\t(\d+)\t(.*)$/.exec(line)).filter(Boolean)
+      .map((match) => ({ pid: Number(match[1]), parent: Number(match[2]), command: match[3].trim() }))
       .filter(({ pid }) => pid !== process.pid);
   } catch {
     return [];
@@ -500,11 +509,40 @@ function tracker() {
   }
   return { observe, start, stop, format };
 }
+/**
+ * The handle of the service this case's child started, or null while there is none yet.
+ *
+ * `service.json` names the `orbynd` process, which the desktop app spawns as its direct child
+ * (`desktop/src-tauri/src/core_process.rs`), so the handle's pid is the service's, not the app's:
+ * the handle is this case's only while that pid is live and its parent is the child just launched.
+ * With the removal of any earlier handle before the launch, this is what makes a case witness the
+ * relaunch instead of answering from an instance an earlier case left running.
+ */
+function serviceOfChild(run) {
+  const service = readService(run.sandbox, run.environment);
+  const pid = Number(service?.pid);
+  if (!Number.isInteger(pid)) return null;
+  const table = processTable();
+  const row = table.find((entry) => entry.pid === pid);
+  if (!row) return null;
+  return pid === run.child.pid || row.parent === run.child.pid ? service : null;
+}
 async function waitForService(run) {
-  return until(startLimitMs, "the app never started its service", () => {
-    if (!run.child.running) throw new Error(`the app exited during startup.\n${run.child.tail()}`);
-    return readService(run.sandbox, run.environment);
-  });
+  try {
+    return await until(startLimitMs, "the app never started its service", () => {
+      if (!run.child.running) throw new Error(`the app exited during startup.\n${run.child.tail()}`);
+      return serviceOfChild(run);
+    });
+  } catch (error) {
+    // A rejection that timed out is reported with the handle that was there, so a stale one names
+    // itself instead of only the elapsed limit.
+    if (!error.message.startsWith("timed out:")) throw error;
+    const seen = readService(run.sandbox, run.environment);
+    const what = seen
+      ? `service.json names pid ${seen.pid ?? "nothing"}, while the launched app is pid ${run.child.pid}`
+      : `no service.json in ${serviceHandle(run.environment)}`;
+    throw new Error(`${error.message}: ${what}.`);
+  }
 }
 async function waitForStatus(run, what, accepts) {
   let lastError = null;
@@ -778,17 +816,22 @@ async function runCase(index, name, scenario) {
   rmSync(sandbox, { recursive: true, force: true });
   mkdirSync(sandbox, { recursive: true });
   const environment = sandboxEnvironment(sandbox);
-  const run = { sandbox, environment, directory: null, exe: null, child: null, tracker: null };
+  // The directory is known before the install starts, so the finalizer can clean up a case whose
+  // installation threw, which never reaches the `run.exe` assignment below.
+  const run = { sandbox, environment, directory, exe: null, child: null, tracker: null };
   const track = tracker();
   run.tracker = track;
   try {
     await forgetInstallation();
     const installed = await installAppA(environment, directory);
-    run.directory = installed.directory;
     run.exe = installed.exe;
     // A silent NSIS install can finish by starting the app: stop whatever it started, so the case
     // launches the build itself and owns the process it later watches exit.
     await stopProduct(run.directory);
+    // The case proves a relaunch, so the service that answers must be the one this launch starts:
+    // an earlier instance's handle still in this folder is removed here, where it cannot answer,
+    // and `waitForService` also refuses a handle whose pid this child did not spawn.
+    rmSync(serviceHandle(environment), { force: true });
     console.log(`Installed app A into ${run.exe}.`);
     run.child = launch(run);
     await waitForService(run);
@@ -803,8 +846,16 @@ async function runCase(index, name, scenario) {
   } finally {
     await track.stop();
     await stopApp(run);
-    // Each case installs its own 0.1.0, so the copy this case updated is removed before the next.
-    await uninstallApp(run.directory, environment);
+    if (keep) {
+      // The processes are stopped just above; only the copy on disk stays, for a person to look at.
+      // The shared registry entry still goes, because a leftover one makes the next silent setup
+      // exit 0 without installing anything (`forgetInstallation`).
+      await forgetInstallation();
+      console.log(`Kept the installed app in ${run.directory}, as asked with --keep.`);
+    } else {
+      // Each case installs its own 0.1.0, so the copy this case updated is removed before the next.
+      await uninstallApp(run.directory, environment);
+    }
   }
 }
 let failures = 0;
