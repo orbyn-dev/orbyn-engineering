@@ -8,10 +8,11 @@ import { SseParser } from "./sseParser";
  * route (404, 405 or 501) leaves each follow on its own old stream: `follow` runs the caller's `legacy` instead.
  *
  * Wire (output/harness-crew/design-sse-stream-cap-2026-12-02.md):
- * - the stream's first frame is `{"stream_id": "..."}`; after it the hub POSTs `/api/stream/{id}/subscribe` for every follow
- *   with `{sub, topic, last_seq}` and `/unsubscribe` with `{sub}`;
- * - a frame for a follow is `{sub, seq?, event}`, or `{sub, control: "resync"}` (the replay point is gone: subscribe again
- *   from 0), or `{sub, control: "closed", reason}` (the follow ends and does not come back).
+ * - the stream's first frame is `{"stream_id": "...", "version": 1}`; after it the hub POSTs `/api/stream/{id}/subscribe` for every
+ *   topic with `{topic, last_seq}` and `/unsubscribe` with `{topic}`. Follows of one topic share one subscription;
+ * - a frame is `{topic, seq, event}`, or `{topic, control: "resync"}` (the replay point is gone: subscribe again from 0), or
+ *   `{topic, control: "closed", reason}` (the topic ends and does not come back). A stream the service closed (it lags past its
+ *   queue) is reconnected and every topic subscribed again from the follows' own last seq.
  */
 
 export type HubStatus = "connecting" | "live" | "down";
@@ -28,10 +29,10 @@ export interface HubSink {
 
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
 
-interface Sub {
-  id: string;
+/** One topic on the stream, shared by every follow of it. */
+interface Topic {
   topic: string;
-  sink: HubSink;
+  sinks: Set<HubSink>;
   /** The subscribe has been sent on the current stream. */
   sent: boolean;
   /** Replay from 0 on the next subscribe (after a resync). */
@@ -42,22 +43,17 @@ type Support = "unknown" | "yes" | "no";
 
 class Hub {
   private support: Support = "unknown";
-  private readonly subs = new Map<string, Sub>();
+  private readonly topics = new Map<string, Topic>();
   private controller: AbortController | null = null;
   private streamId: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private attempt = 0;
-  private counter = 0;
   private waiting = new Set<() => void>();
 
   /** Resolves once the service has said whether it offers the stream. A transient failure retries and leaves callers waiting. */
   private async probe(): Promise<void> {
-    // The probe is the stream itself: connect() sets `support` from its first answer.
     this.ensureConnected();
-    await new Promise<void>((resolve) => {
-      const done = () => resolve();
-      this.waiting.add(done);
-    });
+    await new Promise<void>((resolve) => this.waiting.add(resolve));
   }
 
   private settle(support: "yes" | "no") {
@@ -67,7 +63,7 @@ class Hub {
     waiting.forEach((resolve) => resolve());
   }
 
-  follow(topic: string, sink: HubSink, legacy: () => () => void): () => void {
+  follow(topicName: string, sink: HubSink, legacy: () => () => void): () => void {
     let stopped = false;
     let stop: (() => void) | null = null;
     const start = () => {
@@ -76,17 +72,30 @@ class Hub {
         stop = legacy();
         return;
       }
-      const sub: Sub = { id: `s${(this.counter += 1)}`, topic, sink, sent: false, fromStart: false };
-      this.subs.set(sub.id, sub);
+      let topic = this.topics.get(topicName);
+      if (!topic) {
+        topic = { topic: topicName, sinks: new Set(), sent: false, fromStart: false };
+        this.topics.set(topicName, topic);
+      }
+      const joined = topic;
+      const late = joined.sent && sink.lastSeq !== undefined;
+      joined.sinks.add(sink);
       sink.status("connecting");
       this.ensureConnected();
-      if (this.streamId !== null) void this.subscribe(sub);
-      stop = () => this.unsubscribe(sub);
+      if (late && this.streamId !== null) {
+        // A second follow of a live topic may hold less than the first: subscribe again from the lowest seq (a log ingests by seq).
+        void this.resubscribe(joined);
+      } else if (joined.sent) {
+        sink.status("live");
+      } else if (this.streamId !== null) {
+        void this.subscribe(joined);
+      }
+      stop = () => this.leave(joined, sink);
     };
     if (this.support === "unknown") {
       void this.probe().then(() => {
         start();
-        if (this.subs.size === 0) this.close();
+        if (this.topics.size === 0) this.close();
       });
     } else {
       start();
@@ -98,10 +107,12 @@ class Hub {
     };
   }
 
-  private unsubscribe(sub: Sub) {
-    if (!this.subs.delete(sub.id)) return;
-    if (sub.sent && this.streamId !== null) void this.post(`/api/stream/${encodeURIComponent(this.streamId)}/unsubscribe`, { sub: sub.id });
-    if (this.subs.size === 0) this.close();
+  private leave(topic: Topic, sink: HubSink) {
+    topic.sinks.delete(sink);
+    if (topic.sinks.size > 0 || this.topics.get(topic.topic) !== topic) return;
+    this.topics.delete(topic.topic);
+    if (topic.sent && this.streamId !== null) void this.post(`/api/stream/${encodeURIComponent(this.streamId)}/unsubscribe`, { topic: topic.topic });
+    if (this.topics.size === 0) this.close();
   }
 
   private close() {
@@ -132,17 +143,36 @@ class Hub {
     }
   }
 
-  private async subscribe(sub: Sub) {
+  /** The lowest seq any follow of the topic holds, 0 when one holds none or the topic replays from the start. */
+  private fromSeq(topic: Topic): number {
+    if (topic.fromStart) return 0;
+    let low: number | null = null;
+    for (const sink of topic.sinks) {
+      const seq = sink.lastSeq?.() ?? 0;
+      low = low === null ? seq : Math.min(low, seq);
+    }
+    return low ?? 0;
+  }
+
+  private async subscribe(topic: Topic) {
     const id = this.streamId;
-    if (id === null || sub.sent) return;
-    sub.sent = true;
-    const lastSeq = sub.fromStart ? 0 : (sub.sink.lastSeq?.() ?? 0);
-    sub.fromStart = false;
-    const ok = await this.post(`/api/stream/${encodeURIComponent(id)}/subscribe`, { sub: sub.id, topic: sub.topic, last_seq: lastSeq });
-    if (this.streamId !== id || !this.subs.has(sub.id)) return;
+    if (id === null || topic.sent) return;
+    topic.sent = true;
+    const lastSeq = this.fromSeq(topic);
+    topic.fromStart = false;
+    const ok = await this.post(`/api/stream/${encodeURIComponent(id)}/subscribe`, { topic: topic.topic, last_seq: lastSeq });
+    if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
     // A refused subscribe (the stream is gone, 404) is a broken stream: connect again, which subscribes everything anew.
     if (!ok) this.drop();
-    else sub.sink.status("live");
+    else topic.sinks.forEach((sink) => sink.status("live"));
+  }
+
+  private async resubscribe(topic: Topic) {
+    const id = this.streamId;
+    if (id === null) return;
+    topic.sent = false;
+    await this.post(`/api/stream/${encodeURIComponent(id)}/unsubscribe`, { topic: topic.topic });
+    if (this.streamId === id && this.topics.get(topic.topic) === topic) await this.subscribe(topic);
   }
 
   /** The current stream is unusable: close it and reconnect with backoff. */
@@ -150,12 +180,12 @@ class Hub {
     this.controller?.abort();
     this.controller = null;
     this.streamId = null;
-    this.subs.forEach((sub) => {
-      sub.sent = false;
-      sub.sink.status("down");
+    this.topics.forEach((topic) => {
+      topic.sent = false;
+      topic.sinks.forEach((sink) => sink.status("down"));
     });
     // Follows, or callers still waiting to learn whether the service has the stream, are the reason to try again.
-    if ((this.subs.size === 0 && this.waiting.size === 0) || this.timer !== undefined) return;
+    if ((this.topics.size === 0 && this.waiting.size === 0) || this.timer !== undefined) return;
     const delay = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)] ?? 8000;
     this.attempt += 1;
     this.timer = setTimeout(() => {
@@ -177,7 +207,6 @@ class Hub {
       if ([404, 405, 501].includes(response.status)) {
         this.controller = null;
         this.settle("no");
-        // Everything waiting for the answer starts on the old streams; follows already subscribed cannot exist here.
         return;
       }
       if (!response.ok || !response.body) throw new Error("no stream");
@@ -210,40 +239,41 @@ class Hub {
         if (this.support === "unknown") this.settle("yes");
         this.streamId = record["stream_id"];
         this.attempt = 0;
-        this.subs.forEach((sub) => void this.subscribe(sub));
+        this.topics.forEach((topic) => void this.subscribe(topic));
         continue;
       }
-      const sub = typeof record["sub"] === "string" ? this.subs.get(record["sub"]) : undefined;
-      if (!sub) continue;
+      const topic = typeof record["topic"] === "string" ? this.topics.get(record["topic"]) : undefined;
+      if (!topic) continue;
       const control = record["control"];
       if (control === "resync") {
-        // The replay point is gone: subscribe again from the start. Unsubscribing first keeps the service to one follow per id.
-        sub.fromStart = true;
-        sub.sent = false;
-        void this.post(`/api/stream/${encodeURIComponent(this.streamId ?? "")}/unsubscribe`, { sub: sub.id }).then(() => this.subscribe(sub));
+        // The replay point is gone: subscribe again from the start.
+        topic.fromStart = true;
+        void this.resubscribe(topic);
       } else if (control === "closed") {
-        this.subs.delete(sub.id);
-        sub.sink.closed(typeof record["reason"] === "string" ? record["reason"] : "closed");
-        if (this.subs.size === 0) this.close();
+        this.topics.delete(topic.topic);
+        const reason = typeof record["reason"] === "string" ? record["reason"] : "closed";
+        topic.sinks.forEach((sink) => sink.closed(reason));
+        if (this.topics.size === 0) this.close();
       } else if ("event" in record) {
-        const list = batches.get(sub.id) ?? [];
+        const list = batches.get(topic.topic) ?? [];
         list.push(record["event"]);
-        batches.set(sub.id, list);
+        batches.set(topic.topic, list);
       }
     }
-    for (const [id, payloads] of batches) {
-      const sub = this.subs.get(id);
-      if (!sub) continue;
-      if (controller.signal.aborted) return;
-      sub.sink.status("live");
-      sub.sink.frames(payloads);
+    for (const [name, payloads] of batches) {
+      const topic = this.topics.get(name);
+      if (!topic || controller.signal.aborted) continue;
+      topic.sinks.forEach((sink) => {
+        sink.status("live");
+        sink.frames(payloads);
+      });
     }
   }
 
   /** For tests: forget every follow, close the stream and the answer about the service. */
   reset() {
     this.close();
-    this.subs.clear();
+    this.topics.clear();
     this.support = "unknown";
     this.waiting.clear();
   }

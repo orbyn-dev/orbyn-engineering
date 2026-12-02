@@ -84,10 +84,9 @@ describe("the window's single event stream", () => {
     const stopA = followTopic("thread:t1", a.value, () => vi.fn());
     const stopB = followTopic("thread:t2", b.value, () => vi.fn());
     await settle();
-    const [first, second] = service.posts.map((post) => post.body["sub"]);
-    service.push({ sub: first, seq: 1, event: { n: 1 } });
-    service.push({ sub: second, seq: 1, event: { n: 9 } });
-    service.push({ sub: first, seq: 2, event: { n: 2 } });
+    service.push({ topic: "thread:t1", seq: 1, event: { n: 1 } });
+    service.push({ topic: "thread:t2", seq: 1, event: { n: 9 } });
+    service.push({ topic: "thread:t1", seq: 2, event: { n: 2 } });
     await settle();
     expect(a.got.flat()).toEqual([{ n: 1 }, { n: 2 }]);
     expect(b.got.flat()).toEqual([{ n: 9 }]);
@@ -116,12 +115,11 @@ describe("the window's single event stream", () => {
     const a = sink({ lastSeq: () => 40 });
     const stop = followTopic("thread:t1", a.value, () => vi.fn());
     await settle();
-    const id = service.posts[0]?.body["sub"];
-    service.push({ sub: id, control: "resync" });
+    service.push({ topic: "thread:t1", control: "resync" });
     await settle();
     const subscribes = service.posts.filter((post) => post.path.endsWith("/subscribe"));
     expect(subscribes.map((post) => post.body["last_seq"])).toEqual([40, 0]);
-    service.push({ sub: id, control: "closed", reason: "not_found" });
+    service.push({ topic: "thread:t1", control: "closed", reason: "not_found" });
     await settle();
     expect(a.closed).toEqual(["not_found"]);
     expect(openHubStreams()).toBe(0);
@@ -145,6 +143,30 @@ describe("the window's single event stream", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("shares one subscription between two follows of a topic and subscribes again from the lower seq for a late one", async () => {
+    const service = standIn();
+    const first = sink({ lastSeq: () => 9 });
+    const second = sink({ lastSeq: () => 4 });
+    const stopFirst = followTopic("thread:t1", first.value, () => vi.fn());
+    await settle();
+    const stopSecond = followTopic("thread:t1", second.value, () => vi.fn());
+    await settle();
+    expect(service.posts.map((post) => [post.path.split("/").pop(), post.body["last_seq"]])).toEqual([
+      ["subscribe", 9],
+      ["unsubscribe", undefined],
+      ["subscribe", 4],
+    ]);
+    service.push({ topic: "thread:t1", seq: 5, event: { n: 5 } });
+    await settle();
+    expect(first.got.flat()).toEqual([{ n: 5 }]);
+    expect(second.got.flat()).toEqual([{ n: 5 }]);
+    stopFirst();
+    await settle();
+    expect(service.posts.filter((post) => post.path.endsWith("/unsubscribe"))).toHaveLength(2 - 1);
+    stopSecond();
+    expect(openHubStreams()).toBe(0);
   });
 
   it("runs the follow's own old stream when the service has no shared one", async () => {
