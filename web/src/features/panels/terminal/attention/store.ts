@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { create } from "zustand";
-import { ATTENTION_EVENT, type AttentionEntry, ATTENTION_KINDS, CLEAR_REASONS, LIMITS, type AttentionDelivery, type TerminalAttentionEvent } from "./contract";
+import { ATTENTION_EVENT, type AttentionEntry, ATTENTION_KINDS, CLEAR_REASONS, type ClearReason, LIMITS, type AttentionDelivery, type TerminalAttentionEvent } from "./contract";
 import { setWaitingThreads } from "../../../../product/state/waitingThreads";
 import { cleanExcerpt, oneLine } from "./text";
 
@@ -82,6 +82,8 @@ interface AttentionStore extends AttentionState {
   /** Applies one delivery; returns the entry when it is a new waiting item. */
   receive(delivery: AttentionDelivery): AttentionEntry | null;
   dismiss(id: string): void;
+  /** The service's list of one thread's waiting items is `liveIds`: any other waiting item of that thread is closed with `reason`. */
+  settle(threadId: string, liveIds: ReadonlySet<string>, reason: ClearReason): void;
   reset(): void;
 }
 
@@ -96,6 +98,13 @@ export const useAttention = create<AttentionStore>((set, get) => ({
     const entry = get().entries.get(id);
     if (!entry || entry.dismissed) return;
     set({ entries: new Map(get().entries).set(id, { ...entry, dismissed: true }) });
+  },
+  settle(threadId, liveIds, reason) {
+    const gone = [...get().entries.values()].filter((entry) => entry.threadId === threadId && entry.cleared === null && !liveIds.has(entry.id));
+    if (gone.length === 0) return;
+    const entries = new Map(get().entries);
+    for (const entry of gone) entries.set(entry.id, { ...entry, cleared: { reason, at: Date.now() } });
+    set({ entries });
   },
   reset: () => set(emptyAttention()),
 }));
