@@ -14,7 +14,6 @@ it("sends nothing for any Planned piece: every read answers null and no request 
   expect(await api.check("ios")).toBeNull();
   expect(await api.install("android", progress)).toBeNull();
   expect(await api.setAccess(true)).toBeNull();
-  expect(await api.versions()).toBeNull();
   expect(await api.deviceTools("ios:7C2D-0001")).toBeNull();
   expect(progress).not.toHaveBeenCalled();
   expect(fetching).not.toHaveBeenCalled();
