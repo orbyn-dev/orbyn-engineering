@@ -105,6 +105,11 @@ export interface LinearStandIn extends StandInServer {
   failWrites(status: 500 | 429 | null, options?: WriteFailureOptions): void;
   /** The recorded requests this stand-in answered with the failure, in order. */
   failedWrites: RecordedRequest[];
+  /**
+   * Holds every later GraphQL request of this operation (by its name, e.g. `OrbynTeams`) unanswered, after recording it,
+   * until the returned function is called. One hold at a time: a new hold replaces the last.
+   */
+  holdOperation(operation: string): () => void;
 }
 
 /** One request body the Azure DevOps stand-in read, as parsed JSON, with the content type the service sent it as. */
@@ -294,6 +299,7 @@ export async function startLinearStandIn(options: LinearStandInOptions = {}): Pr
   const requests: RecordedRequest[] = [];
   const failedWrites: RecordedRequest[] = [];
   let writeFailure: ActiveWriteFailure | null = null;
+  let held: { operation: string; open: Promise<void> } | null = null;
   const { server, origin } = await startServer(async (request, response, url) => {
     const authorized = linearAuthorized(request.headers.authorization, token);
     if (request.method === "POST" && url.pathname === "/graphql") {
@@ -315,6 +321,8 @@ export async function startLinearStandIn(options: LinearStandInOptions = {}): Pr
         linearAuthFailure(response);
         return;
       }
+      const gate = held;
+      if (gate && gate.operation === operation) await gate.open;
       if (writeFailure && query.trimStart().startsWith("mutation")) {
         if (recorded) failedWrites.push(recorded);
         const detail = `${STANDIN_WRITE_FAILURE_DETAIL} for ${token}`;
@@ -364,6 +372,18 @@ export async function startLinearStandIn(options: LinearStandInOptions = {}): Pr
     failedWrites,
     failWrites: (status, options) => {
       writeFailure = activeWriteFailure(status, options);
+    },
+    holdOperation: (operation) => {
+      let open: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const mine = { operation, open: gate };
+      held = mine;
+      return () => {
+        if (held === mine) held = null;
+        open();
+      };
     },
   };
 }
