@@ -100,7 +100,9 @@ export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotM
   };
   let state = baseState(options.state);
   if (options.shortcutConflict) state = { ...state, shortcut_registered: false, shortcut_message: "Another app uses Cmd+Shift+9." };
-  let take = takeBase(options.accessibleText === undefined ? options.take : { ...options.take, source: { ...options.take?.source, accessible_text: options.accessibleText } as SnapShotTake["source"] });
+  let take = takeBase(options.take);
+  // Merge the text into the complete default source: takeBase replaces the whole source with a patch's.
+  if (options.accessibleText !== undefined) take = { ...take, source: { ...take.source, accessible_text: options.accessibleText } };
   let captureMode = options.capture ?? "ready";
   let reason: SnapShotFailureReason = options.reason ?? "capture_error";
   let appName = options.appName ?? "1Password";
