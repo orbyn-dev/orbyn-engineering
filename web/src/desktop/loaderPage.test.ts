@@ -96,10 +96,9 @@ describe("loader page states", () => {
     expect(el("detail").nextElementSibling).toBe(el("actions"));
   });
 
-  // KNOWN DEFECT in desktop/loader/index.html: the script sets `mark.hidden = true` on an <svg>. SVGElement has no
-  // `hidden` property (it belongs to HTMLElement), so this only adds an expando and the `[hidden]` rule never matches:
-  // the mark stays visible in failed/repeated. `it.fails` turns green when the page sets the attribute instead.
-  it.fails.each([["failed"], ["repeated"]])("%s: hides the mark", (state) => {
+  // The script must set the hidden ATTRIBUTE: an <svg> has no `hidden` property (it belongs to HTMLElement), so
+  // `mark.hidden = true` would leave the mark visible in failed and repeated.
+  it.each([["failed"], ["repeated"]])("%s: hides the mark", (state) => {
     expect(load(`?state=${state}`).markShown()).toBe(false);
   });
 
