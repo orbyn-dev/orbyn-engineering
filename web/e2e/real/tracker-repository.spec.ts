@@ -427,6 +427,9 @@ test.describe("Linear Repository row", () => {
       await expect(repo.choose).toBeVisible();
     } finally {
       release();
+      // The held read is still the service's to finish: wait until the service answers the teams, so a late read cannot fill the
+      // scope cache for the next test's connection.
+      await expect.poll(async () => (await service.api<{ scopes?: string[] }>("GET", "/api/issues/trackers/linear/scopes")).scopes?.length ?? 0).toBeGreaterThan(0);
     }
   });
 
