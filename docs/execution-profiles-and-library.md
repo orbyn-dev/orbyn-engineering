@@ -371,6 +371,9 @@ A set is a name and a list of key names. The values are in the keychain.
   reaches those two stores only: the engine API-key store is opened by `Core::system_credentials()`, reads neither
   `ORBYN_E2E_KEYCHAIN_UNAVAILABLE` nor `ORBYN_E2E_MEMORY_CREDENTIALS`, and still uses the real system keychain while the
   switch is on. The switch is read in debug builds only and compiled out of release builds; no normal run sets it.
+  Because the stand-in is memory, it proves the **answers** a keychain-less platform gives, not the storage: an operation
+  against it succeeds or fails on its own in-memory items, so a removal can report success while an item a real keychain
+  holds from an earlier run stays where it is. A run that needs to prove the real store changed must not use the switch.
 - **Attachment.** Env sets attach to **workflow runs only**. They never attach to an engine spawn (a thread's engine
   process, a Crew worker or a verifier). Attaching one to an engine would widen where a secret leaves the keychain.
 
