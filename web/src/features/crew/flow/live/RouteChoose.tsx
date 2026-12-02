@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { FlowTaskRow } from "../../../../generated/FlowTaskRow";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { RouteCard } from "../../autopilot/approvals";
+import { RouteCard } from "../../autopilot/approvals/RouteCard";
 import { ReassignPicker } from "../../board/ReassignPicker";
 
 /**
