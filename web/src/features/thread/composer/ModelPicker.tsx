@@ -10,7 +10,8 @@ import {
   type Gap, type HostRow,
 } from "../../enginehost";
 import { HostStateChip, StateWord } from "./pickerStateWords";
-import { acpStartGap, engineSignedOut, NotVerifiedLabel, notVerifiedId, useNotVerified } from "./acpPickerStates";
+import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../product/engines/notVerified";
+import { acpStartGap, engineSignedOut } from "./acpPickerStates";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { CLAUDE_CLI_NOTE, CLAUDE_SDK_NOTE, useClaudeEnginePath, type ClaudeEnginePath } from "../../../product/engines/claudePath";
