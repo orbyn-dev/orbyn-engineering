@@ -424,3 +424,24 @@ it("goes from Preparing to a refused download, then Retry download asks the serv
   await user.click(screen.getByRole("button", { name: "Retry download" }));
   await waitFor(() => expect(downloads()).toEqual([{ method: "POST", path: "/api/updates/app/download", body: { release_id: "release-1", operation: 1 } }]));
 });
+
+it.each([
+  "The update is unsigned, so it cannot be installed.",
+  "The update signature does not carry the version it was signed for.",
+  "The update was signed for version 0.41.0, not the announced 0.43.0.",
+])("says why the signature check refused the download: %s", async (reason) => {
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 1, can_apply: true,
+    update_error: reason, failed_phase: "downloading", failed_version: "0.43.0" });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText(/Couldn’t download 0\.43\.0\. Try again\./)).toBeVisible();
+  expect(screen.getByText(reason)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry download" })).toBeVisible();
+});
+
+it("keeps other update errors out of the failed-download banner", async () => {
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 1, can_apply: true,
+    update_error: "tcp connect error: 10.0.0.4:443", failed_phase: "downloading", failed_version: "0.43.0" });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
+  expect(screen.queryByText(/tcp connect/)).toBeNull();
+});
