@@ -220,6 +220,8 @@ export interface Service {
   stop(): Promise<void>;
   /** This launch's person key, only when a shell owns the service (`parentStdin`). */
   personKey?: string;
+  /** Writes one JSON line to the service as the desktop shell would (`parentStdin` only). */
+  shell(message: Record<string, unknown>): void;
   /** What the stand-in `gh` was asked, oldest first. */
   ghCalls(): string[][];
   /** What the stand-in holds for one pull request now. */
@@ -408,6 +410,10 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     remote: join(dir, "github.com/o/r.git"),
     fakeEngine: fake,
     personKey: ready.person_key,
+    shell: (message) => {
+      if (!options.parentStdin || !service.stdin) throw new Error("shell() needs a service started with parentStdin.");
+      service.stdin.write(`${JSON.stringify(message)}\n`);
+    },
     ghPull: (number) =>
       readForgeState(forge?.state ?? "").pulls.find((pull) => pull.number === number) ?? {},
     ghEdit: (number, patch) => {
