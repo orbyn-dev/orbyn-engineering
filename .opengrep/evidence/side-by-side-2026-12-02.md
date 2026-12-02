@@ -89,8 +89,11 @@ Opengrep did not report any of these, for two separate reasons:
 1. **Scope.** The scan excludes test files, and 9 of the 11 alerts are in
    tests, tooling or scripts. The two sets do not overlap because the scan does
    not look where the alerts are.
-2. **Rule coverage.** The starter rules do not target `cleartext-transmission`
-   or `reflected-xss` at all. Gap 3's rule
+2. **Rule coverage.** The starter rules do not target `cleartext-transmission`.
+   `orbyn-js-reflected-html-from-url` covers `reflected-xss` only when `req.url`
+   or `request.url` reaches `res.end`, `res.send` or `res.write` without
+   `encodeURIComponent` or `escapeHtml`. Other reflected-XSS sources and sinks
+   are not covered. Gap 3's rule
    (`orbyn-js-regex-escape-skips-backslash`) covers the one
    `js/incomplete-sanitization` instance it matches
    (`web/src/styles/tokens.test.ts:165`, already fixed), but not the

@@ -60,7 +60,8 @@ Gap 4 (a side-by-side run) was done on 2026-12-02: Opengrep v2.0.0 against CodeQ
 `desktop` and `web/src`, recorded with raw JSON in [evidence/side-by-side-2026-12-02.md](evidence/side-by-side-2026-12-02.md).
 It found 240 findings in 70 files, **11 files that would not parse** (five more than gap 1's six), and confirmed the two
 misses: Opengrep does not look in test/tooling/script files (where all 11 CodeQL alerts are) and has no rule for
-`cleartext-transmission`, `reflected-xss` or multi-character sanitization.
+`cleartext-transmission` or multi-character sanitization, and covers `reflected-xss` only for `req.url` reaching
+`res.end`, `res.send` or `res.write`.
 
 Gaps 1, 2 and 5 stay **open** and need the owner's decision; none is accepted here, and the advisory workflow stays
 non-required. The parser set below is enlarged by the 2026-12-02 run.
