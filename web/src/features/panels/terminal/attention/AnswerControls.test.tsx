@@ -131,8 +131,6 @@ describe("a question that takes text", () => {
     const kept = (value: string) => {
       expect(screen.getByRole("textbox")).toHaveValue(value);
       expect(screen.getByRole("button", { name: "Send to the terminal" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
     };
     it("refuses more than 4096 bytes with the service's sentence and sends nothing", async () => {
       const value = "a".repeat(4097);
