@@ -121,6 +121,63 @@ describe("a question that takes text", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("That answer is too long.");
     expect(screen.getByRole("textbox")).toHaveValue("abc");
   });
+  describe("checked here before it is sent", () => {
+    const typeIn = async (value: string) => {
+      show(question());
+      await userEvent.setup().click(screen.getByRole("button", { name: "Answer here" }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Send to the terminal" }));
+    };
+    const kept = (value: string) => {
+      expect(screen.getByRole("textbox")).toHaveValue(value);
+      expect(screen.getByRole("button", { name: "Send to the terminal" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+    };
+    it("refuses more than 4096 bytes with the service's sentence and sends nothing", async () => {
+      const value = "a".repeat(4097);
+      await typeIn(value);
+      expect(await screen.findByRole("alert")).toHaveTextContent("That answer is too long.");
+      expect(sent()).toEqual([]);
+      kept(value);
+    });
+    it("counts bytes, not characters: 2100 two-byte letters are refused", async () => {
+      const value = "é".repeat(2100);
+      expect(value.length).toBeLessThan(4096);
+      await typeIn(value);
+      expect(await screen.findByRole("alert")).toHaveTextContent("That answer is too long.");
+      expect(sent()).toEqual([]);
+    });
+    it("takes exactly 4096 bytes", async () => {
+      show(question(), []);
+      await userEvent.setup().click(screen.getByRole("button", { name: "Answer here" }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "a".repeat(4096) } });
+      fireEvent.click(screen.getByRole("button", { name: "Send to the terminal" }));
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+    it("refuses a tab with the control characters sentence and sends nothing", async () => {
+      await typeIn("a\tb");
+      expect(await screen.findByRole("alert")).toHaveTextContent("That answer has control characters.");
+      expect(sent()).toEqual([]);
+      kept("a\tb");
+    });
+    it("refuses an escape and a delete character too", async () => {
+      await typeIn("a\u001b[31m");
+      expect(await screen.findByRole("alert")).toHaveTextContent("That answer has control characters.");
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "a\u007f" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send to the terminal" }));
+      expect(screen.getByRole("alert")).toHaveTextContent("That answer has control characters.");
+      expect(sent()).toEqual([]);
+    });
+    it("makes no request for a refused answer", async () => {
+      const calls = vi.fn(globalThis.fetch);
+      vi.stubGlobal("fetch", calls);
+      await typeIn("a\tb");
+      await screen.findByRole("alert");
+      expect(calls).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("a secret", () => {
@@ -142,7 +199,7 @@ describe("a refused answer", () => {
     [400, "invalid_input", "Answer with text or yes or no."],
     [404, "not_found", "Not found."],
     [403, "desktop_required", "The desktop app is needed for this."],
-    [429, "rate_limited", "Too many answers. Wait a minute."],
+    [429, "rate_limited", "Too many answers just now. Wait a minute, or open the terminal."],
   ])("shows the service's words for %i %s next to the item, which stays", async (status, code, message) => {
     show(waiting());
     mock.fail(ANSWER_URL, 1, status, code, message, "POST");
@@ -153,7 +210,7 @@ describe("a refused answer", () => {
   });
   it("clears the words when the person presses again", async () => {
     show(waiting());
-    mock.fail(ANSWER_URL, 1, 429, "rate_limited", "Too many answers. Wait a minute.", "POST");
+    mock.fail(ANSWER_URL, 1, 429, "rate_limited", "Too many answers just now. Wait a minute, or open the terminal.", "POST");
     fireEvent.click(screen.getByRole("button", { name: "Yes" }));
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "Yes" }));
@@ -167,6 +224,14 @@ describe("a refused answer", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("That question is not waiting any more.");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Yes" })).toBeNull());
     expect(screen.getByText(/continued/)).toBeInTheDocument();
+    expect(sent()).toEqual([]);
+  });
+  it("reads the list again after 404 because the terminal ended, closes the item and keeps the words", async () => {
+    show(waiting(), []);
+    mock.fail(ANSWER_URL, 1, 404, "not_found", "Not found.", "POST");
+    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not found.");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Yes" })).toBeNull());
     expect(sent()).toEqual([]);
   });
   it("does not close the item when the read after the refusal fails too", async () => {

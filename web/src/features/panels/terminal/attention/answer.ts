@@ -9,6 +9,20 @@ import { useAttention, type AttentionEntry } from "./store";
 /** The service's sentence for an item that is not waiting any more (docs/cli-agent-attention.md). */
 const NOT_WAITING = "That question is not waiting any more.";
 
+/** The service's limit on typed text, in UTF-8 bytes, and the sentences it refuses with (the same words, so a refusal reads alike). */
+const MAX_ANSWER_BYTES = 4096;
+const TOO_LONG = "That answer is too long.";
+const CONTROL_CHARACTERS = "That answer has control characters.";
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** The sentence for typed text the service would refuse, or null when it would take it. */
+export function refusalFor(text: string): string | null {
+  if (new TextEncoder().encode(text).length > MAX_ANSWER_BYTES) return TOO_LONG;
+  if (CONTROL.test(text)) return CONTROL_CHARACTERS;
+  return null;
+}
+
 /** What one answer carries: the item and exactly one of the text and yes or no (the route takes no other field). */
 type AnswerBody = { text: string } | { yes_no: TerminalAnswerYesNo };
 type Answer = Pick<TerminalAttentionAnswer, "item_id"> & AnswerBody;
@@ -56,6 +70,13 @@ export function useAnswer(entry: AttentionEntry) {
   const send = useCallback(
     async (body: AnswerBody, which: "yes" | "no" | "text"): Promise<boolean> => {
       if (inFlight.current) return false;
+      if ("text" in body) {
+        const refusal = refusalFor(body.text);
+        if (refusal !== null) {
+          useAnswerErrors.getState().set(id, refusal);
+          return false;
+        }
+      }
       inFlight.current = true;
       setBusy(which);
       useAnswerErrors.getState().set(id, null);
@@ -66,7 +87,7 @@ export function useAnswer(entry: AttentionEntry) {
       } catch (error) {
         const message = error instanceof ApiFailure ? error.message : "Can't reach the Orbyn service.";
         useAnswerErrors.getState().set(id, message);
-        if (error instanceof ApiFailure && error.message === NOT_WAITING) await refreshAttention(threadId, "output");
+        if (error instanceof ApiFailure && (error.message === NOT_WAITING || error.status === 404)) await refreshAttention(threadId, "output");
         return false;
       } finally {
         inFlight.current = false;
