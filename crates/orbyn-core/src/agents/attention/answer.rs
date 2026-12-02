@@ -7,9 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{
-    TerminalAnswerYesNo, TerminalAttentionAnswer, TerminalAttentionKind,
-};
+use orbyn_contracts::{TerminalAnswerYesNo, TerminalAttentionAnswer, TerminalAttentionKind};
 use serde_json::json;
 
 use super::{Notice, lock};

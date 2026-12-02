@@ -13,14 +13,19 @@ fn path(thread: &str, terminal: &str) -> String {
 }
 
 #[tokio::test]
-async fn an_answer_to_nothing_waiting_is_404_for_an_unknown_terminal_and_400_for_an_unknown_thread_item() {
+async fn an_answer_to_nothing_waiting_is_404_for_an_unknown_terminal_and_400_for_an_unknown_thread_item()
+ {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
     let body = json!({ "item_id": "x", "text": "yes" });
-    let (status, answer) = service.send(&path(&thread, "no-such-terminal"), body.clone()).await;
+    let (status, answer) = service
+        .send(&path(&thread, "no-such-terminal"), body.clone())
+        .await;
     assert_eq!(status, 404, "{answer}");
     assert_eq!(answer["code"], "not_found");
-    let (status, _) = service.send(&path("no-such-thread", "engine-console"), body).await;
+    let (status, _) = service
+        .send(&path("no-such-thread", "engine-console"), body)
+        .await;
     assert_eq!(status, 404);
 }
 
@@ -35,10 +40,15 @@ async fn a_body_that_is_not_one_answer_is_400_invalid_input() {
         json!({ "item_id": "x", "yes_no": "maybe" }),
         json!({ "item_id": 7, "text": "a" }),
     ] {
-        let (status, answer) = service.send(&path(&thread, "engine-console"), body.clone()).await;
+        let (status, answer) = service
+            .send(&path(&thread, "engine-console"), body.clone())
+            .await;
         assert_eq!(status, 400, "{body}: {answer}");
         assert_eq!(answer["code"], "invalid_input", "{body}: {answer}");
-        assert!(!answer.to_string().contains("maybe"), "the answer echoes the value: {answer}");
+        assert!(
+            !answer.to_string().contains("maybe"),
+            "the answer echoes the value: {answer}"
+        );
     }
 }
 
@@ -47,11 +57,16 @@ async fn a_body_that_is_not_one_answer_is_400_invalid_input() {
 async fn a_service_without_a_desktop_shell_answers_desktop_required() {
     let dir = TempDir::new();
     let mut options = Options::default();
-    options.env.push(("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()));
+    options
+        .env
+        .push(("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()));
     let service = Service::start(&dir.path().join("data"), options);
     assert!(service.person_key.is_none(), "no shell, no key");
     let (status, answer) = service
-        .send(&path("any-thread", "engine-console"), json!({ "item_id": "x", "text": "yes" }))
+        .send(
+            &path("any-thread", "engine-console"),
+            json!({ "item_id": "x", "text": "yes" }),
+        )
         .await;
     assert_eq!(status, 403, "{answer}");
     assert_eq!(answer["code"], "desktop_required");

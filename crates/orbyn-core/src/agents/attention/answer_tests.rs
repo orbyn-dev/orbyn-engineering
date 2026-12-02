@@ -22,7 +22,12 @@ use crate::testing::TempDir;
 const TERMINAL: &str = "engine-console";
 
 /// Opens a console running `script`, with the watcher on it, and waits for its item.
-async fn waiting(core: &Arc<Core>, thread: &str, dir: &Path, script: &str) -> (String, TerminalAttentionKind) {
+async fn waiting(
+    core: &Arc<Core>,
+    thread: &str,
+    dir: &Path,
+    script: &str,
+) -> (String, TerminalAttentionKind) {
     let spec = PtySpec {
         program: console_program_absolute(),
         args: vec!["-c".into(), script.into()],
@@ -98,20 +103,34 @@ async fn yes_is_typed_as_y_and_enter_the_item_clears_as_input_and_the_audit_row_
     let dir = TempDir::new();
     let (core, thread) = core_with_thread(&dir);
     let out = dir.path().join("read.txt");
-    let script = format!("printf 'Continue? (y/N)\\n'; read answer; echo \"got:$answer\" > '{}'", out.display());
+    let script = format!(
+        "printf 'Continue? (y/N)\\n'; read answer; echo \"got:$answer\" > '{}'",
+        out.display()
+    );
     let (item, kind) = waiting(&core, &thread, dir.path(), &script).await;
     assert_eq!(kind, TerminalAttentionKind::YesNo);
-    core.answer_terminal_attention(&thread, TERMINAL, &choice(&item, TerminalAnswerYesNo::Yes), "tester")
-        .unwrap();
+    core.answer_terminal_attention(
+        &thread,
+        TERMINAL,
+        &choice(&item, TerminalAnswerYesNo::Yes),
+        "tester",
+    )
+    .unwrap();
     until("the program read the answer", || {
         std::fs::read_to_string(&out).is_ok_and(|read| read.trim() == "got:y")
     })
     .await;
-    until("the item cleared", || core.terminal_attention(&thread).unwrap().is_empty()).await;
+    until("the item cleared", || {
+        core.terminal_attention(&thread).unwrap().is_empty()
+    })
+    .await;
     let rows = audit_rows(&core);
     assert_eq!(rows.len(), 1, "{rows:?}");
     let detail = rows[0]["detail"].as_object().unwrap();
-    assert_eq!(detail.keys().collect::<Vec<_>>(), ["item", "kind", "terminal"]);
+    assert_eq!(
+        detail.keys().collect::<Vec<_>>(),
+        ["item", "kind", "terminal"]
+    );
     assert_eq!(rows[0]["detail"]["kind"], "yes_no");
 }
 
@@ -120,11 +139,19 @@ async fn text_is_typed_as_given_and_kept_nowhere() {
     let dir = TempDir::new();
     let (core, thread) = core_with_thread(&dir);
     let out = dir.path().join("read.txt");
-    let script = format!("printf 'Which one?\\n'; read answer; echo \"got:$answer\" > '{}'", out.display());
+    let script = format!(
+        "printf 'Which one?\\n'; read answer; echo \"got:$answer\" > '{}'",
+        out.display()
+    );
     let (item, kind) = waiting(&core, &thread, dir.path(), &script).await;
     assert_eq!(kind, TerminalAttentionKind::Question);
-    core.answer_terminal_attention(&thread, TERMINAL, &text(&item, "the blue one-7731"), "tester")
-        .unwrap();
+    core.answer_terminal_attention(
+        &thread,
+        TERMINAL,
+        &text(&item, "the blue one-7731"),
+        "tester",
+    )
+    .unwrap();
     until("the program read the text", || {
         std::fs::read_to_string(&out).is_ok_and(|read| read.trim() == "got:the blue one-7731")
     })
@@ -133,7 +160,10 @@ async fn text_is_typed_as_given_and_kept_nowhere() {
         + serde_json::to_string(&core.store.events_after(&thread, 0, 100).unwrap())
             .unwrap()
             .as_str();
-    assert!(!stored.contains("blue one-7731"), "the text was kept: {stored}");
+    assert!(
+        !stored.contains("blue one-7731"),
+        "the text was kept: {stored}"
+    );
 }
 
 #[tokio::test]
@@ -174,12 +204,30 @@ async fn a_bad_answer_is_refused_with_its_own_sentence_and_the_item_stays() {
         CoreError::Invalid(message) => message,
         other => panic!("not a refusal: {other:?}"),
     };
-    assert_eq!(sentence(asked(text("stale", "x"))), "That question is not waiting any more.");
-    assert_eq!(sentence(asked(choice(&item, TerminalAnswerYesNo::Yes))), "This question takes text.");
-    assert_eq!(sentence(asked(text(&item, "two\nlines"))), "That answer has control characters.");
-    assert_eq!(sentence(asked(text(&item, "\u{1b}[31m"))), "That answer has control characters.");
-    assert_eq!(sentence(asked(text(&item, &"a".repeat(4097)))), "That answer is too long.");
-    assert_eq!(sentence(asked(text(&item, ""))), "Answer with text or yes or no.");
+    assert_eq!(
+        sentence(asked(text("stale", "x"))),
+        "That question is not waiting any more."
+    );
+    assert_eq!(
+        sentence(asked(choice(&item, TerminalAnswerYesNo::Yes))),
+        "This question takes text."
+    );
+    assert_eq!(
+        sentence(asked(text(&item, "two\nlines"))),
+        "That answer has control characters."
+    );
+    assert_eq!(
+        sentence(asked(text(&item, "\u{1b}[31m"))),
+        "That answer has control characters."
+    );
+    assert_eq!(
+        sentence(asked(text(&item, &"a".repeat(4097)))),
+        "That answer is too long."
+    );
+    assert_eq!(
+        sentence(asked(text(&item, ""))),
+        "Answer with text or yes or no."
+    );
     let both = TerminalAttentionAnswer {
         item_id: item.clone(),
         text: Some("x".into()),
@@ -211,7 +259,10 @@ fn the_eleventh_answer_in_a_minute_is_rate_limited_per_thread() {
     for _ in 0..answer::ANSWERS_PER_WINDOW {
         core.take_answer_slot(&thread).unwrap();
     }
-    assert!(matches!(core.take_answer_slot(&thread), Err(CoreError::RateLimited(_))));
+    assert!(matches!(
+        core.take_answer_slot(&thread),
+        Err(CoreError::RateLimited(_))
+    ));
     core.take_answer_slot("another-thread").unwrap();
 }
 
@@ -235,11 +286,15 @@ async fn an_answer_with_trailing_whitespace_is_written_as_given_plus_one_enter()
 }
 
 #[tokio::test]
-async fn a_thread_over_its_limit_is_refused_with_the_item_open_and_nothing_written_while_another_thread_answers() {
+async fn a_thread_over_its_limit_is_refused_with_the_item_open_and_nothing_written_while_another_thread_answers()
+ {
     let dir = TempDir::new();
     let (core, thread) = core_with_thread(&dir);
     let out = dir.path().join("read.txt");
-    let script = format!("printf 'Which one?\\n'; read answer; echo got > '{}'", out.display());
+    let script = format!(
+        "printf 'Which one?\\n'; read answer; echo got > '{}'",
+        out.display()
+    );
     let (item, _) = waiting(&core, &thread, dir.path(), &script).await;
     for _ in 0..answer::ANSWERS_PER_WINDOW {
         core.take_answer_slot(&thread).unwrap();
