@@ -64,6 +64,7 @@
 .iss-strips { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .iss-strip { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--color-warnSoft); color: var(--color-warnText); font-size: var(--text-meta); }
 .iss-strip > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.iss-strip-quiet { background: var(--color-surface); color: var(--color-muted); border: 1px solid var(--color-borderStrong); }
 
 /* One-block states */
 .iss-block, .iss-nomatch { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 16px; text-align: center; }

@@ -66,3 +66,15 @@ it("draws five trackers' rows in one list, newest update first, with the closed 
   expect(within(rows()[2]!).getByText("#7 · Forgejo · opened by riley")).toBeVisible();
   expect(within(rows()[3]!).getByText("ORB-87 · Linear · opened by riley")).toBeVisible();
 });
+
+it("says Add the project to read its issues. on the strip of a connected tracker that has no stored scope and nothing in the list, and on no other", async () => {
+  const rowsOf = allConnected().map((row) => (row.tracker === "gitlab" ? { ...row, scope: null } : row.tracker === "forgejo" ? { ...row, scope: null } : row));
+  setIssuesApi(createIssuesMock({ trackers: rowsOf, issues: [summary("github", "#1", "Only GitHub has rows", 5), summary("forgejo", "#2", "Forgejo has one", 7, { scope: "forgejo-scope" })] }));
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Only GitHub has rows" });
+  const lines = (await screen.findAllByRole("status")).filter((one) => one.classList.contains("iss-strip"));
+  // GitLab has no scope and no row: told. Forgejo has no stored scope but its rows came, so it reads fine: not told.
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toHaveTextContent("GitLab: Add the project to read its issues.");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
