@@ -1,10 +1,11 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, queryPreferences, scanHistory, updatePreferences } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
 import type { HistorySession } from "../../generated/HistorySession";
 import { HistoryImportStep } from "./HistoryImportStep";
+import { hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
@@ -243,13 +244,9 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   const [saving, setSaving] = useState(false);
   // What step 2 has added so far; the last one is the project the app opens on.
   const [added, setAdded] = useState<Project[]>([]);
-  // Read once so the access step knows whether an import step follows; a failed read just skips it.
-  const history = useAsync("welcome-history", (signal) => scanHistory(signal));
-  const toImport = importableSessions(history.data?.sessions);
-  // The latest scan, read after access.save() so a scan that resolves during the save is not missed.
-  // `ready` is the only state with a settled result; loading or error means finalize without an import step.
-  const latestScan = useRef<{ resolved: boolean; sessions: HistorySession[] }>({ resolved: false, sessions: [] });
-  latestScan.current = { resolved: history.status === "ready", sessions: toImport };
+  // The sessions a fresh scan at Continue found to bring in. Filled by done() after the access save,
+  // so a project added in step 2 counts; the import step reads it as its `sessions` prop.
+  const [toImport, setToImport] = useState<HistorySession[]>([]);
   const finish = () => {
     useUi.getState().setPrefs({ welcomeDone: true });
     setStep(null);
@@ -274,11 +271,25 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
     setSaving(true);
     try {
       if (choice !== access.saved) await access.save(choice);
-      // The scan may have resolved while the save ran, so read the latest result, not the one captured
-      // at click. Open the import step only once the scan has resolved with eligible sessions; finalize
-      // straight away when it is still unresolved or found none.
-      const scan = latestScan.current;
-      if (scan.resolved && scan.sessions.length > 0) setStep(HISTORY_STEP);
+      // Once an import has started, re-entering the step (Back then Continue) must reopen it on the same
+      // sessions and observe that task, not rescan: those sessions now carry a thread_id, so a fresh scan
+      // would return a shorter list with a different store key, start a second task and stop the first.
+      if (hasHistoryImportTask()) {
+        setStep(HISTORY_STEP);
+        return;
+      }
+      // No import yet: read the scan fresh now, after the save. A project added in step 2 only makes its
+      // sessions importable once it exists, and the mount-time read happened before that. Open the import
+      // step only when this read finds eligible sessions; a failed read just skips it and finishes.
+      let fresh: HistorySession[] = [];
+      try {
+        fresh = importableSessions((await scanHistory()).sessions);
+      } catch {
+        finalize();
+        return;
+      }
+      setToImport(fresh);
+      if (fresh.length > 0) setStep(HISTORY_STEP);
       else finalize();
     } catch (failure) {
       pushToast(`Couldn't save the access mode. ${toFailure(failure).message}`);

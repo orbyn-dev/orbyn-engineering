@@ -60,5 +60,8 @@ export function startHistoryImport(sessions: readonly HistorySession[]): void {
 /** The running or finished import task, or `null` when none has started. */
 export const useHistoryImport = (): ImportTask | null => useStore((state) => state.task);
 
+/** Whether an import task has already started for this wizard, read outside React. */
+export const hasHistoryImportTask = (): boolean => useStore.getState().task !== null;
+
 /** Drops the task so each test starts with no import running. Test-only. */
 export const resetHistoryImportForTests = (): void => useStore.setState({ task: null }, true);

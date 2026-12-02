@@ -1,8 +1,9 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
 import { holdFetch, wire, wireWrites } from "../../wire.test-support";
+import { scanHistory } from "./api";
 import type { EngineStatus } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -87,36 +88,87 @@ it("shows the import step only when a scan finds sessions to bring in (frame wel
   expect(useUi.getState().welcomeStep).toBeNull();
 });
 
-it("opens the import step when the scan resolves while access.save() is running (frame welcome-history-importing)", async () => {
+it("a project added in the Welcome flow makes its sessions importable at Continue (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
   installMockFetch();
-  // Hold the scan so it is still pending at Continue, and hold the save so the scan can resolve mid-save.
-  const scan = holdFetch("GET", "/api/history/sessions", { times: 1 });
-  const save = holdFetch("PUT", /\/api\/settings\/preferences$/, { times: 1 });
+  // The scan the first-run person would have seen finds nothing to bring in (no trusted project yet);
+  // the scan the wizard reads at Continue, after they added a project in step 2, finds one importable session.
+  const importable = { engine: "claude", session_id: "h1", title: "Fix login redirect", cwd: "/Users/dev/code/app", updated_at: new Date().toISOString(), project_id: "p-app", importable: true, thread_id: null };
+  let scanCall = 0;
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url) === "/api/history/sessions" && (init?.method ?? "GET") === "GET") {
+      const sessions = scanCall++ === 0 ? [{ ...importable, importable: false }] : [importable];
+      return new Response(JSON.stringify({ truncated: false, sessions }), { status: 200 });
+    }
+    return service(url, init);
+  }));
+  // The first-run scan (call 0) sees nothing importable.
+  await scanHistory();
   useUi.getState().setWelcomeStep(3);
   const onClose = vi.fn();
   render(<WelcomeWizard onClose={onClose} />);
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
-  await waitFor(() => expect(scan.signals).toHaveLength(1));
-  // Choose a mode other than the saved default so Continue runs access.save().
-  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  // Continue reads the scan fresh; this read (call 1) finds the newly-importable session, so the import step opens.
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  // The save is in flight, holding the empty, still-pending scan it captured at click time. The save
-  // request carries no abort signal, so its being sent is read from the wire rather than from save.signals.
-  await waitFor(() => expect(wireWrites().some((call) => call.path === "/api/settings/preferences")).toBe(true));
-  // The scan resolves with sessions while the save is still held; drain its continuation so the ref updates.
-  await act(async () => {
-    scan.release();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  // The save returns last; the done handler reads the latest scan, so the import step opens, not close.
-  await act(async () => {
-    save.release();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
   expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
   expect(onClose).not.toHaveBeenCalled();
+  expect(scanCall).toBe(2);
+});
+
+it("a scan that fails at Continue still finishes the welcome (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  const pushToast = vi.fn();
+  useUi.setState({ pushToast });
+  // The fresh scan at Continue rejects; a failed read just skips the import step and finishes, with no toast.
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url) === "/api/history/sessions" && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ code: "history_unreadable", message: "Couldn't read history." }), { status: 500 });
+    }
+    return service(url, init);
+  }));
+  useUi.getState().setWelcomeStep(3);
+  const onClose = vi.fn();
+  render(<WelcomeWizard onClose={onClose} />);
+  expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
+  expect(useUi.getState().welcomeStep).toBeNull();
+  expect(pushToast).not.toHaveBeenCalled();
+});
+
+it("Back then Continue while the import runs reopens the step on the same sessions and imports each once (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  // Hold the first import's reply so the task is still running when the step is left and re-entered.
+  const held = holdFetch("POST", "/api/history/import", { times: 1 });
+  useUi.getState().setWelcomeStep(3);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  // Continue reads the scan fresh, opens the step, and the import task starts.
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
+  // Back to the access step, then Continue again while the import runs on.
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await screen.findByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  held.release();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  // The step reopens on the same task, not a rescanned list, so the loop carries on to completion.
+  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
+  // Each session imported exactly once across both entries; no rescan, so no second task restarted the loop.
+  expect(wireWrites().filter((call) => call.path === "/api/history/import")).toEqual([
+    { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h1" } },
+    { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h2" } },
+  ]);
+  // No access mode was changed, so the welcome wrote no preferences.
+  expect(wizardWrites()).toHaveLength(0);
 });
 
 it("keeps Continue off until a project is added, then lists it under Added and drops Skip for now", async () => {
