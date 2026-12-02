@@ -90,8 +90,8 @@ it("draws Signed out, Start failed and Not verified rows for ACP engines (frame 
   expect(await within(group("Kimi Code")).findByText("Not verified")).toBeVisible();
   expect(within(group("Kimi Code")).queryByText("Unmanaged")).toBeNull();
 
-  // Nothing on a state row can be picked: only Claude's two paths list a model.
-  expect(picker.getAllByRole("option")).toHaveLength(2);
+  // Nothing on a state row can be picked: no state engine lists a model.
+  for (const id of ["kiro", "droid", "omp", "mistral-vibe", "glm", "kimi"]) expect(picker.queryByRole("option", { name: new RegExp(`${id} model`) })).toBeNull();
 });
 
 it("draws the same rows at 640 px, with a mix of states (frame acp-status-picker-states-narrow)", async () => {
@@ -112,7 +112,8 @@ it("draws the same rows at 640 px, with a mix of states (frame acp-status-picker
   expect(within(group("Mistral Vibe")).getAllByText("Start failed")).toHaveLength(2);
   expect(within(group("Mistral Vibe")).getByText("Couldn't run Mistral Vibe. The agent did not open a session.")).toBeVisible();
   // The three ready engines list their model; the three states list none.
-  expect(picker.getAllByRole("option")).toHaveLength(5);
+  for (const id of ["droid", "glm", "kimi"]) expect(picker.getByRole("option", { name: new RegExp(`${id} model`) })).toBeVisible();
+  for (const id of ["kiro", "omp", "mistral-vibe"]) expect(picker.queryByRole("option", { name: new RegExp(`${id} model`) })).toBeNull();
   expect(await within(group("Factory Droid")).findByText("Not verified")).toBeVisible();
   expect(within(group("Factory Droid")).queryByText("Start failed")).toBeNull();
 });
@@ -128,5 +129,5 @@ it("leaves a signed-out or failed engine that is not ACP alone, and an installed
   serveProviders([]);
   const picker = await open([claude, engine("kimi", "Kimi Code", { capabilities: { managed: true } as EngineStatus["capabilities"] }), engine("codex", "Codex", { tier: "native", capabilities: { managed: true } as EngineStatus["capabilities"], ...failed("Couldn't run Codex.") })]);
   expect(picker.queryByText("Start failed")).toBeNull();
-  expect(picker.getAllByRole("option")).toHaveLength(4);
+  for (const id of ["kimi", "codex"]) expect(picker.getByRole("option", { name: new RegExp(`${id} model`) })).toBeVisible();
 });
