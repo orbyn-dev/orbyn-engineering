@@ -34,6 +34,8 @@ const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
 const IDLE_MS = 45_000;
 /** One unanswered subscribe would hold every later one in the chain: it ends as a failed request and the stream is dropped. */
 const POST_TIMEOUT_MS = 15_000;
+/** How long the old streams stay in use after the service said it has no room for another shared stream. */
+const LIMITED_MS = 30_000;
 /** A stream that stayed up this long is healthy: the next drop starts the backoff over. */
 const STABLE_MS = 10_000;
 
@@ -68,6 +70,7 @@ class Hub {
   private streamId: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stable: ReturnType<typeof setTimeout> | undefined;
+  private limited: ReturnType<typeof setTimeout> | undefined;
   private attempt = 0;
   /** Why the service will not give this window a stream (401/403), until a follow starts again with none held. */
   private failed: string | null = null;
@@ -229,8 +232,8 @@ class Hub {
       topic.sinks.forEach((sink) => sink.status("live"));
       return;
     }
-    // The service answers 404 both for a stream that ended and for a thread that is gone: only the body tells them apart.
-    const streamGone = answer.status === 404 && /\bstream\b/i.test(answer.message);
+    // 410 says the stream ended; a service from before that answered 404 for it as for a thread that is gone, and only the body told them apart.
+    const streamGone = answer.status === 410 || (answer.status === 404 && /\bstream\b/i.test(answer.message));
     if (answer.status === 0 || answer.status >= 500 || streamGone) {
       this.drop();
       return;
@@ -274,6 +277,24 @@ class Hub {
     this.settle("unknown");
   }
 
+  /**
+   * The service has no room for another shared stream (429): the follows still waiting for the answer run on their own old
+   * streams, those already on the hub end, and a later follow asks again after a while.
+   */
+  private noRoom() {
+    this.controller = null;
+    const held = [...this.topics.values()];
+    this.topics.clear();
+    this.close();
+    this.settle("no");
+    held.forEach((topic) => topic.sinks.forEach((sink) => sink.closed("rate_limited")));
+    if (this.limited !== undefined) clearTimeout(this.limited);
+    this.limited = setTimeout(() => {
+      this.limited = undefined;
+      this.support = "unknown";
+    }, LIMITED_MS);
+  }
+
   private async connect() {
     if (this.controller || this.support === "no") return;
     const controller = new AbortController();
@@ -304,7 +325,7 @@ class Hub {
         return;
       }
       if (response.status === 429) {
-        this.refuse("rate_limited");
+        this.noRoom();
         return;
       }
       if (!response.ok || !response.body) throw new Error("no stream");
@@ -392,6 +413,8 @@ class Hub {
     this.failed = null;
     this.waiting.clear();
     this.chain = Promise.resolve();
+    if (this.limited !== undefined) clearTimeout(this.limited);
+    this.limited = undefined;
   }
 
   /** For tests of a follow's own old stream: the service is taken as having no shared one. */
