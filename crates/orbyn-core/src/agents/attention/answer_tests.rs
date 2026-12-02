@@ -130,7 +130,9 @@ async fn text_is_typed_as_given_and_kept_nowhere() {
     })
     .await;
     let stored = serde_json::to_string(&audit_rows(&core)).unwrap()
-        + &serde_json::to_string(&core.store.events_after(&thread, 0, 100).unwrap()).unwrap();
+        + serde_json::to_string(&core.store.events_after(&thread, 0, 100).unwrap())
+            .unwrap()
+            .as_str();
     assert!(!stored.contains("blue one-7731"), "the text was kept: {stored}");
 }
 
