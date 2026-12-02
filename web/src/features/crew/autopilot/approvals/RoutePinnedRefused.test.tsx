@@ -4,6 +4,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { CrewRouteView } from "../../../../generated/CrewRouteView";
+import type { EngineStatus } from "../../../../generated/EngineStatus";
 import { RouteClassCard, routeFrame } from "./RouteCard";
 import { pinnedRefusal } from "./RoutePinnedRefused";
 
@@ -90,5 +91,49 @@ describe("a refusal that is not a pinned engine that cannot write", () => {
     expect(routeFrame(noPin)).toBeNull();
     const { container } = render(<RouteClassCard view={noPin} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("the second card, every engine that cannot be gated (frame acp-status-crew-start-refused)", () => {
+  const engine = (id: string, name: string, over: { installed?: boolean; managed?: boolean } = {}): EngineStatus =>
+    ({ id, name, installed: over.installed ?? true, capabilities: { managed: over.managed ?? false } }) as unknown as EngineStatus;
+
+  it("lists each installed engine whose capabilities say managed is false, in the engines' order, with the router's sentence under its display name (frame acp-status-crew-start-refused)", () => {
+    const engines = [
+      engine("kiro", "Kiro"), engine("claude", "Claude Code", { managed: true }), engine("droid", "Factory Droid"),
+      engine("omp", "Oh My Pi"), engine("mistral-vibe", "Mistral Vibe"), engine("glm", "GLM"), engine("goose", "Goose", { installed: false }),
+    ];
+    render(<RouteClassCard view={refusedView()} engines={engines} onChooseEngine={() => undefined} />);
+    const card = screen.getByRole("region", { name: "Route" });
+    const second = within(card).getByRole("heading", { name: "The service’s sentence for each engine that cannot be gated" }).parentElement!;
+    expect(within(second).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "KiroKiro can’t be gated by Orbyn, so it can’t write.",
+      "Factory DroidFactory Droid can’t be gated by Orbyn, so it can’t write.",
+      "Oh My PiOh My Pi can’t be gated by Orbyn, so it can’t write.",
+      "Mistral VibeMistral Vibe can’t be gated by Orbyn, so it can’t write.",
+      "GLMGLM can’t be gated by Orbyn, so it can’t write.",
+    ]);
+    // After "Every engine considered" and before "Choose another engine".
+    const text = card.textContent ?? "";
+    expect(text.indexOf("Every engine considered")).toBeLessThan(text.indexOf("The service’s sentence for each engine"));
+    expect(card.querySelector(".ap-route-acts")?.previousElementSibling?.textContent).toContain("The service’s sentence");
+  });
+
+  it("says why Kimi Code is not in the list, only when it is installed and asks before it acts (frame acp-status-crew-start-refused)", () => {
+    const line = "Kimi Code asks before it acts, so it is not refused for a brief that writes.";
+    const kiro = engine("kiro", "Kiro");
+    const { rerender } = render(<RouteClassCard view={refusedView()} engines={[kiro, engine("kimi", "Kimi Code", { managed: true })]} />);
+    expect(screen.getByText(line)).toBeVisible();
+    rerender(<RouteClassCard view={refusedView()} engines={[kiro, engine("kimi", "Kimi Code", { installed: false, managed: true })]} />);
+    expect(screen.queryByText(line)).toBeNull();
+    rerender(<RouteClassCard view={refusedView()} engines={[kiro]} />);
+    expect(screen.queryByText(line)).toBeNull();
+  });
+
+  it("draws no second card when no engine can be gated badly, or when the engines were not read (frame acp-status-crew-start-refused)", () => {
+    const { rerender } = render(<RouteClassCard view={refusedView()} engines={[engine("claude", "Claude Code", { managed: true })]} />);
+    expect(screen.queryByText("The service’s sentence for each engine that cannot be gated")).toBeNull();
+    rerender(<RouteClassCard view={refusedView()} />);
+    expect(screen.queryByText("The service’s sentence for each engine that cannot be gated")).toBeNull();
   });
 });
