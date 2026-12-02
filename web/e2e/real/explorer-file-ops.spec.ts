@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type Request, type Response } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { PERSON_HEADER } from "../../src/api/personKey";
 import { desktopPerson } from "./desktop-person";
 import { openExplorer, startProject, startService, type Service } from "./service";
@@ -20,8 +20,8 @@ import { openExplorer, startProject, startService, type Service } from "./servic
  * The explorer draws no file controls on another worktree or on a non-primary repository, so
  * those cases and the missing person key are sent straight to the service's routes and asserted
  * on the service's answer and on disk: `POST /api/threads/{id}/files/mutate` for a thread that
- * runs in a second worktree and for a multi-repository thread (whose checkout is the task
- * folder, so a repository is reached by its folder name), `POST
+ * runs in a second worktree and for a multi-repository thread (whose folder is the task
+ * folder, not a worktree, so the mutate is refused), `POST
  * /api/projects/{id}/worktrees/{worktree}/file-actions` for a worktree addressed by id, and the
  * same write without the person key on a service that enforces it.
  */
@@ -334,7 +334,7 @@ test.describe("on another worktree of the same project", () => {
   });
 });
 
-test.describe("on a non-primary repository of a multi-repository thread", () => {
+test.describe("on a multi-repository thread", () => {
   test.describe.configure({ mode: "serial", timeout: 60_000 });
 
   let multi: Service;
@@ -379,31 +379,29 @@ test.describe("on a non-primary repository of a multi-repository thread", () => 
   });
   test.afterAll(() => multi.stop());
 
-  test("a mutate on the second repository's folder changes that repository's worktree and not the primary's", async () => {
+  test("a mutate on a multi-repository thread is refused for both repositories and changes nothing", async () => {
+    // The thread's folder is the task folder that holds the worktrees, not one worktree, so the
+    // thread-level mutate has no checkout to act in; the folders are edited by worktree id instead.
     const route = `/api/threads/${threadOf}/files/mutate`;
+    const primaryName = basename(primaryWorktree);
 
-    const created = await call(multi, "POST", route, { action: "create_file", path: `${secondName}/made-in-second.txt` });
-    expect(created.status).toBe(204);
-    expect(existsSync(join(secondWorktree, "made-in-second.txt"))).toBe(true);
-    expect(existsSync(join(primaryWorktree, "made-in-second.txt"))).toBe(false);
-    expect(existsSync(join(multi.repo, "made-in-second.txt"))).toBe(false);
-
-    // The same file name exists in both repositories: the second's copy is renamed, the primary's stays.
+    for (const folder of [primaryName, secondName]) {
+      const created = await call(multi, "POST", route, { action: "create_file", path: `${folder}/made-by-mutate.txt` });
+      expect(created.status).toBe(400);
+      expect(created.body).toMatchObject({ code: "invalid_input" });
+    }
     const renamed = await call(multi, "POST", route, {
       action: "move",
       path: `${secondName}/notes.txt`,
       destination: `${secondName}/renamed-notes.txt`,
     });
-    expect(renamed.status).toBe(204);
-    expect(existsSync(join(secondWorktree, "notes.txt"))).toBe(false);
-    expect(readFileSync(join(secondWorktree, "renamed-notes.txt"), "utf8")).toBe("second notes\n");
-    expect(readFileSync(join(primaryWorktree, "notes.txt"), "utf8")).toBe("primary notes\n");
-    expect(existsSync(join(primaryWorktree, "renamed-notes.txt"))).toBe(false);
+    expect(renamed.status).toBe(400);
 
-    const deleted = await call(multi, "POST", route, { action: "delete", path: `${secondName}/made-in-second.txt` });
-    expect(deleted.status).toBe(204);
-    expect(existsSync(join(secondWorktree, "made-in-second.txt"))).toBe(false);
+    expect(existsSync(join(primaryWorktree, "made-by-mutate.txt"))).toBe(false);
+    expect(existsSync(join(secondWorktree, "made-by-mutate.txt"))).toBe(false);
     expect(readFileSync(join(primaryWorktree, "notes.txt"), "utf8")).toBe("primary notes\n");
+    expect(readFileSync(join(secondWorktree, "notes.txt"), "utf8")).toBe("second notes\n");
+    expect(existsSync(join(secondWorktree, "renamed-notes.txt"))).toBe(false);
   });
 });
 
