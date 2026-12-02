@@ -562,7 +562,9 @@ it("shows Opened under the facts, and a Closed row with its date only for a clos
 it("says when a closed issue was closed in the header line, after its state, and only for a closed issue with a date", async () => {
   setIssuesApi(createIssuesMock());
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/391");
-  const heading = await screen.findByRole("heading", { level: 1 });
+  const closedAt = await screen.findByText("closed 2 days ago", { selector: ".page-sub-item" });
+  expect(closedAt.previousElementSibling).toHaveTextContent("Closed");
+});
   const line = heading.closest("header, div")?.querySelector(".page-sub") ?? document.querySelector(".page-sub");
   expect(line).toHaveTextContent(/Closed.*closed 2 days ago/);
 });
