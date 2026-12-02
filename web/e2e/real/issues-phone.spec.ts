@@ -48,19 +48,6 @@ async function noHorizontalOverflow(page: Page, selector: string) {
   expect(widths.scroll, `${selector} scrolls sideways`).toBeLessThanOrEqual(widths.client);
 }
 
-/** The one-line cut of a text: it does not wrap, hides what does not fit and ends with an ellipsis; and it really was cut. */
-async function cutWithEllipsis(locator: Locator) {
-  const style = await locator.evaluate((element) => {
-    const computed = getComputedStyle(element);
-    return { overflow: computed.overflowX, ellipsis: computed.textOverflow, white: computed.whiteSpace, scroll: element.scrollWidth, client: element.clientWidth };
-  });
-  expect(style.overflow).toBe("hidden");
-  expect(style.ellipsis).toBe("ellipsis");
-  expect(style.white).toBe("nowrap");
-  // The text is longer than its box, so the ellipsis is really drawn.
-  expect(style.scroll).toBeGreaterThan(style.client);
-}
-
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ fakeEngines: true, forge: true, issues: true }));
   await service.api("POST", "/api/issues/trackers/github/connect", { scope: "o/r" });
