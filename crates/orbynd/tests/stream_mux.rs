@@ -68,6 +68,15 @@ impl Open {
     }
 }
 
+/// The options of a service that answers the connection count (a debug-only hook).
+fn counting() -> Options {
+    let mut options = Options::default();
+    options
+        .env
+        .push(("ORBYN_E2E_STREAM_CONNECTIONS".into(), "1".into()));
+    options
+}
+
 async fn open_count(service: &Service) -> i64 {
     service.json("/api/stream/connections").await["open"]
         .as_i64()
@@ -97,7 +106,7 @@ fn repo(path: &Path) {
 #[tokio::test]
 async fn the_service_advertises_the_stream_and_each_window_holds_one_connection() {
     let dir = TempDir::new();
-    let service = Service::start(&dir.path().join("data"), Options::default());
+    let service = Service::start(&dir.path().join("data"), counting());
     assert_eq!(service.json("/api/info").await["stream"], 1);
     assert_eq!(open_count(&service).await, 0);
 
@@ -245,4 +254,12 @@ async fn an_explorer_topic_sends_its_ready_frame_with_the_worktree_filter_of_its
             .contains(&format!("explorer:{project}")),
         "{data}"
     );
+}
+
+#[tokio::test]
+async fn the_connection_count_is_a_test_hook_that_answers_only_when_asked_for() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let response = service.get("/api/stream/connections").send().await.unwrap();
+    assert_eq!(response.status(), 404);
 }

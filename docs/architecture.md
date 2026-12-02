@@ -2378,7 +2378,8 @@ and subscribes topics with plain POSTs. The old routes stay.
   Limits: 64 topics per stream (400), 16 open streams per credential (429 `rate_limited`), a queue of 1,024 frames. A client
   that takes no frame for 30 seconds with the queue full has its whole stream closed, which ends every topic task and releases
   the shell watch and explorer leases they held; it reconnects and resubscribes.
-- All four routes are Local class: reads of this service's own state, no person key (`route_classes_golden`).
+- `GET /api/stream/connections` is a test hook: a debug build answers it only with `ORBYN_E2E_STREAM_CONNECTIONS=1`, and every other build answers 404.
+- All four routes are Local class: reads of this service's own state, no person key (`route_classes_golden`). Known limit: a Local credential reads every thread, as it does through the separate routes, and `POST /api/threads/{id}/files/open` is Local too: it checks the path only by name inside the checkout, so a symlink the checkout holds can make the person's editor show a file outside it on their own screen (nothing leaves the machine).
 
 A plan has two forms. Steps are a `plan` activity, from Codex's `turn/plan/updated` and
 Claude's `TodoWrite`, `TaskCreate`, `TaskUpdate` and `TaskList`. A proposed plan is an
