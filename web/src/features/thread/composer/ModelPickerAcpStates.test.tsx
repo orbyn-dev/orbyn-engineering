@@ -73,8 +73,9 @@ it("draws Signed out, Start failed and Not verified rows for ACP engines (frame 
   ] as const) {
     const row = group(name);
     expect(within(row).getAllByText("Start failed")).toHaveLength(2);
-    expect(within(row).getByText(sentence)).toBeVisible();
-    expect(within(row).getByRole("button", { name: "Check again" })).toBeVisible();
+    // The service has no start route, so the row names Settings > Providers and offers no button that would only reread the status.
+    expect(within(row).getByText(`${sentence} Open Settings > Providers to start it.`)).toBeVisible();
+    expect(within(row).queryByRole("button")).toBeNull();
   }
 
   // Not installed stays as built, beside the new rows.
@@ -88,6 +89,8 @@ it("draws Signed out, Start failed and Not verified rows for ACP engines (frame 
     expect(within(group(name)).getByText("Unmanaged")).toBeVisible();
   }
   expect(await within(group("Kimi Code")).findByText("Not verified")).toBeVisible();
+  // The heading is hidden from a screen reader, so the group is described by the word.
+  expect(group("Kiro")).toHaveAccessibleDescription("Not verified");
   expect(within(group("Kimi Code")).queryByText("Unmanaged")).toBeNull();
 
   // Nothing on a state row can be picked: no state engine lists a model.
@@ -110,7 +113,7 @@ it("draws the same rows at 640 px, with a mix of states (frame acp-status-picker
   expect(within(group("Oh My Pi")).getAllByText("Signed out")).toHaveLength(2);
   expect(within(group("Oh My Pi")).getByText("Oh My Pi isn't signed in. Sign in with its own app, then try again.")).toBeVisible();
   expect(within(group("Mistral Vibe")).getAllByText("Start failed")).toHaveLength(2);
-  expect(within(group("Mistral Vibe")).getByText("Couldn't run Mistral Vibe. The agent did not open a session.")).toBeVisible();
+  expect(within(group("Mistral Vibe")).getByText("Couldn't run Mistral Vibe. The agent did not open a session. Open Settings > Providers to start it.")).toBeVisible();
   // The three ready engines list their model; the three states list none.
   for (const id of ["droid", "glm", "kimi"]) expect(picker.getByRole("option", { name: new RegExp(`${id} model`) })).toBeVisible();
   for (const id of ["kiro", "omp", "mistral-vibe"]) expect(picker.queryByRole("option", { name: new RegExp(`${id} model`) })).toBeNull();

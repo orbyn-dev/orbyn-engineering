@@ -23,7 +23,7 @@ function signedOutSentence(engine: EngineStatus): string {
 
 /**
  * The state row of an ACP engine that is installed but signed out or failed its last start; null for any other engine or state.
- * Signed out has no action here (the person signs in outside Orbyn); Start failed offers Check again, the only live part.
+ * Neither state has an action: the person signs in outside Orbyn, and no route starts an engine.
  */
 export function acpStartGap(engine: EngineStatus): Gap | null {
   if (engine.tier !== "acp" || !engine.installed) return null;
@@ -31,9 +31,11 @@ export function acpStartGap(engine: EngineStatus): Gap | null {
     return {
       kind: "cant_start",
       title: "Start failed",
-      sentence: plain(engine.start_issue.message, 300),
+      // The service has no route that starts an engine: it starts when a task or thread runs on it, and `start_issue` is what its last
+      // start said. A button here would only reread that, so the row says where the person can look instead.
+      sentence: `${plain(engine.start_issue.message, 300)} Open Settings > Providers to start it.`,
       chip: { label: "Start failed", tone: "err" },
-      action: "check_again",
+      action: null,
     };
   }
   if (engineSignedOut(engine)) {
@@ -68,6 +70,9 @@ export function useNotVerified(engines: readonly EngineStatus[]): ReadonlySet<st
 }
 
 /** The word beside an engine's name in the picker's heading, after Unmanaged. */
-export function NotVerifiedLabel({ show }: { show: boolean }) {
-  return show ? <span className="pill not-verified-label">Not verified</span> : null;
+export function NotVerifiedLabel({ show, id }: { show: boolean; id: string }) {
+  return show ? <span id={id} className="pill not-verified-label">Not verified</span> : null;
 }
+
+/** The id the group's `aria-describedby` points at, so the word reaches a screen reader though the heading is hidden from it. */
+export const notVerifiedId = (engine: string): string => `not-verified-${engine}`;
