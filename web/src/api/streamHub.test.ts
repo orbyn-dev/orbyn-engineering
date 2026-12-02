@@ -285,16 +285,21 @@ describe("the window's single event stream", () => {
 
   it("sends the unsubscribe of a follow stopped mid-subscribe only after that subscribe was answered", async () => {
     let release: (response: Response) => void = () => undefined;
-    const service = standIn({ subscribe: () => new Promise<Response>((resolve) => (release = resolve)) });
+    const service = standIn({
+      subscribe: (body) => (body["topic"] === "thread:t1" ? new Promise<Response>((resolve) => (release = resolve)) : new Response(null, { status: 204 })),
+    });
     const stop = followTopic("thread:t1", sink().value, () => vi.fn());
+    const stopOther = followTopic("thread:t2", sink().value, () => vi.fn());
     await settle();
-    expect(service.posts.map((post) => post.path.split("/").pop())).toEqual(["subscribe"]);
+    const calls = () => service.posts.map((post) => `${post.path.split("/").pop()} ${String(post.body["topic"])}`);
+    expect(calls()).toEqual(["subscribe thread:t1"]);
     stop();
     await settle();
-    expect(service.posts.map((post) => post.path.split("/").pop())).toEqual(["subscribe"]);
+    expect(calls()).toEqual(["subscribe thread:t1"]);
     release(new Response(null, { status: 204 }));
     await settle();
-    expect(service.posts.map((post) => post.path.split("/").pop())).toEqual(["subscribe", "unsubscribe"]);
+    expect(calls()).toEqual(["subscribe thread:t1", "unsubscribe thread:t1", "subscribe thread:t2"]);
+    stopOther();
   });
 
   it("stops reconnecting once the only follow waiting for the answer is stopped", async () => {
