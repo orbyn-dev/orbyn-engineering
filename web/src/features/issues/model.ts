@@ -11,6 +11,12 @@ export function stateWord(state: IssueState): string {
   return state.close_reason === "not_planned" ? "Closed as not planned" : "Closed";
 }
 
+/** The tracker's own state name (Linear's "In Progress", Azure's "Active") when it says more than the Open or Closed word; otherwise nothing. */
+export function ownStateName(state: IssueState): string | null {
+  const name = state.name.trim();
+  return name === "" || name === "Open" || name === "Closed" || name === stateWord(state) ? null : name;
+}
+
 export const trackerName = (tracker: TrackerKind): string => TRACKER_NAMES[tracker];
 
 export const isTracker = (value: string): value is TrackerKind => (TRACKER_KINDS as readonly string[]).includes(value);
