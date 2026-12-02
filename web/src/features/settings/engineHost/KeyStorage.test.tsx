@@ -136,17 +136,28 @@ it("Save key is one write, empties the field first and leaves the key nowhere in
 });
 
 it("Enter in the field saves once, and Escape is blocked while the write runs", async () => {
-  const mock = createEngineHostMock({ delayMs: 60 });
+  const mock = createEngineHostMock();
+  const saveKey = mock.saveKey;
+  let finishWrite!: () => void;
+  const pendingWrite = new Promise<void>((resolve) => { finishWrite = resolve; });
+  const seen = vi.spyOn(mock, "saveKey").mockImplementation(async (id, key) => {
+    await pendingWrite;
+    return saveKey(id, key);
+  });
   setEngineHostApi(mock);
   const user = userEvent.setup();
   render(<KeyStorageGroup />);
   await user.click(await within(await table()).findByRole("button", { name: "Choose…" }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Continue" }));
   await user.type(within(await screen.findByRole("dialog")).getByLabelText("API key"), `${KEY}{Enter}`);
+  expect(seen).toHaveBeenCalledTimes(1);
+  expect(seen).toHaveBeenCalledWith("antigravity", KEY);
   await user.keyboard("{Escape}");
   expect(screen.getByRole("dialog")).toBeVisible();
+  await act(async () => { finishWrite(); });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mock.writes).toEqual(["save:antigravity"]);
+  expect(seen).toHaveBeenCalledTimes(1);
 });
 
 it("Cancel on the key dialog writes nothing and keeps no key", async () => {
