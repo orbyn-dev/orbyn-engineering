@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetStreamHub, withoutSharedStream } from "./streamHub";
 import { ALL_DATA, askPresence, canAskPresence, followShell, onDataChanged, PresenceFailure, readShellStatus, zoomKeyAction } from "./shell";
 
 const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
@@ -19,7 +20,9 @@ describe("zoomKeyAction", () => {
 });
 
 describe("followShell", () => {
+  beforeEach(() => withoutSharedStream());
   afterEach(() => {
+    resetStreamHub();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });

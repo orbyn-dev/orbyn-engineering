@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetStreamHub, withoutSharedStream } from "./streamHub";
 import { SseParser, followThread, type StreamStatus } from "./sse";
 import type { WireThreadEvent } from "./types";
 
@@ -37,6 +38,8 @@ const streamOf = (text: string) =>
   );
 
 describe("followThread", () => {
+  beforeEach(() => withoutSharedStream());
+  afterEach(() => resetStreamHub());
   it("reconnects with Last-Event-ID and reports each state", async () => {
     vi.useFakeTimers();
     const seen: WireThreadEvent[] = [];

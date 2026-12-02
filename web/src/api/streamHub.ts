@@ -278,6 +278,12 @@ class Hub {
     this.waiting.clear();
   }
 
+  /** For tests of a follow's own old stream: the service is taken as having no shared one. */
+  noStream() {
+    this.reset();
+    this.support = "no";
+  }
+
   /** For tests. */
   get streams(): number {
     return this.controller ? 1 : 0;
@@ -290,4 +296,5 @@ const hub = new Hub();
 export const followTopic = (topic: string, sink: HubSink, legacy: () => () => void): (() => void) => hub.follow(topic, sink, legacy);
 
 export const resetStreamHub = () => hub.reset();
+export const withoutSharedStream = () => hub.noStream();
 export const openHubStreams = (): number => hub.streams;
