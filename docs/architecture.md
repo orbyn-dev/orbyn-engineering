@@ -1962,7 +1962,9 @@ the API or the network.
 The left explorer reads a project's worktrees and their files without a thread. It is a
 person's view: `GET /api/projects/:id/worktrees`, `.../worktrees/:worktree/tree`
 and `.../worktrees/:worktree/file`. `POST .../worktrees/:worktree/file-actions` applies
-a person's create, move (including rename), or delete request without a thread.
+a person's create, move (including rename), or delete request without a thread. A folder holding more
+than 20,000 entries, counted through every level and not counting the folder itself, is not moved: `400`
+`invalid_input` with `This folder is too large to move here.`, and nothing moves.
 `orbynd` only routes; Core
 (`project::explorer`) decides. The project must be trusted like any file route
 (`403 folder_untrusted`).
