@@ -96,6 +96,9 @@ pub enum CoreError {
     /// A tracker asked us to slow down; the message says for how long when it told us.
     #[error("{0}")]
     TrackerRateLimited(String),
+    /// A person's own action came too often; the message says what to wait for.
+    #[error("{0}")]
+    RateLimited(String),
     /// A tracker refused the token or the repository.
     #[error("{0}")]
     TrackerForbidden(String),
@@ -257,7 +260,7 @@ impl CoreError {
             Self::CloneRefused(_) => "clone_refused",
             Self::NotGit(_) => "not_git",
             Self::TrackerNotConnected(_) => "tracker_not_connected",
-            Self::TrackerRateLimited(_) => "rate_limited",
+            Self::TrackerRateLimited(_) | Self::RateLimited(_) => "rate_limited",
             Self::TrackerForbidden(_) => "forbidden",
             Self::TrackerUnavailable(_) => "tracker_unavailable",
             Self::WatchUnavailable(_) => "watch_unavailable",
@@ -363,7 +366,7 @@ impl CoreError {
             | Self::UnsupportedOption(_)
             | Self::PatternRefused { .. } => 422,
             Self::WatchUnavailable(_) => 503,
-            Self::TrackerRateLimited(_) => 429,
+            Self::TrackerRateLimited(_) | Self::RateLimited(_) => 429,
             Self::TrackerForbidden(_) => 403,
             Self::EngineUnavailable(_)
             | Self::Computer(_)
@@ -432,6 +435,7 @@ impl CoreError {
             Self::NotGit(s) => Self::NotGit(s.clone()),
             Self::TrackerNotConnected(s) => Self::TrackerNotConnected(s.clone()),
             Self::TrackerRateLimited(s) => Self::TrackerRateLimited(s.clone()),
+            Self::RateLimited(s) => Self::RateLimited(s.clone()),
             Self::TrackerForbidden(s) => Self::TrackerForbidden(s.clone()),
             Self::TrackerUnavailable(s) => Self::TrackerUnavailable(s.clone()),
             Self::WatchUnavailable(s) => Self::WatchUnavailable(s.clone()),

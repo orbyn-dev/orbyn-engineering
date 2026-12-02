@@ -186,6 +186,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/threads/{id}/branches/switch"],
   ["POST", "/api/threads/{id}/computer"],
   ["POST", "/api/threads/{id}/console"],
+  ["POST", "/api/threads/{id}/terminals/{terminal}/answer"],
   ["POST", "/api/threads/{id}/files/mutate"],
   ["PUT", "/api/threads/{id}/files/content"],
   ["POST", "/api/threads/{id}/pulls/{number}/merge"],
