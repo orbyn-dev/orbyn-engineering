@@ -3,7 +3,9 @@ import { ApiFailure, authHeaders } from "./client";
 import type { WireThreadEvent } from "./types";
 import { followTopic } from "./streamHub";
 
-export { SseParser } from "./sseParser";
+import { SseParser } from "./sseParser";
+
+export { SseParser };
 
 export type StreamStatus = "connecting" | "live" | "reconnecting" | "failed";
 
