@@ -70,7 +70,9 @@ export function DesktopApp() {
         );
       })}
     </SettingGroup>
-    <p className="banner"><Info size={13} aria-hidden />macOS asks the first time a thread needs one. Changes in System Settings can need the app to restart.</p>
+    {permissions.some((permission) => Object.hasOwn(PERMISSIONS, permission.id)) ? (
+      <p className="banner"><Info size={13} aria-hidden />macOS asks the first time a thread needs one. Changes in System Settings can need the app to restart.</p>
+    ) : null}
     </>
   );
 }

@@ -32,7 +32,17 @@ describe("DesktopApp", () => {
     expect(await screen.findByText("Not installed. Installs orbyn into /usr/local/bin/orbyn.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Install" }));
     expect(run).toHaveBeenCalledWith("install_cli");
-    expect(screen.getByText(/macOS asks the first time a thread needs one/)).toBeInTheDocument();
+    expect(screen.queryByText(/macOS asks the first time a thread needs one/)).not.toBeInTheDocument();
+  });
+
+  it("does not show macOS guidance for unknown permissions", async () => {
+    vi.spyOn(api, "shell").mockResolvedValue(status(true, {
+      cli: { path: "orbyn.exe", installed: true, folder: null, on_path: null },
+      permissions: [{ id: "camera", granted: false }],
+    }));
+    render(<DesktopApp />);
+    expect(await screen.findByText(/Installed at/)).toBeInTheDocument();
+    expect(screen.queryByText(/macOS asks the first time a thread needs one/)).not.toBeInTheDocument();
   });
 
   it("offers to remove an installed command line tool", async () => {
@@ -86,6 +96,7 @@ describe("DesktopApp", () => {
     vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: null, permissions: [{ id: "accessibility", granted: true }] }));
     render(<DesktopApp />);
     expect(await screen.findByText("Granted")).toBeInTheDocument();
+    expect(screen.getByText(/macOS asks the first time a thread needs one/)).toBeInTheDocument();
     expect(screen.queryByText("Command line tool")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Install|Remove/ })).not.toBeInTheDocument();
   });
@@ -104,6 +115,7 @@ describe("DesktopApp", () => {
     const run = vi.spyOn(api, "shellAction").mockResolvedValue(undefined);
     render(<DesktopApp />);
     expect(await screen.findByText("Not granted. Needed to capture the screen for a thread.")).toBeInTheDocument();
+    expect(screen.getByText(/macOS asks the first time a thread needs one/)).toBeInTheDocument();
     expect(screen.getByText("Granted by macOS")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open System Settings" })).toHaveLength(1);
     expect(screen.queryByText("camera")).not.toBeInTheDocument();
