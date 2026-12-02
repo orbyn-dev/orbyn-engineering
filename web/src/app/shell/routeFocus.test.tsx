@@ -326,3 +326,29 @@ it("still takes the title when the focused thing on the page was not put there b
   view.rerender({ key: "#/settings/b", name: "settings", ready: true, covered: "#/threads/t-1" });
   expect(document.activeElement).toBe(main.querySelector("h1"));
 });
+
+it("the first screen does not take the focus from a control the person already focused while its chunk was arriving", () => {
+  const main = screen("Screen title");
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/new", name: "new", ready: false, covered: "#/new" } },
+  );
+  const row = control("A thread row in the sidebar");
+  act(() => row.focus());
+  view.rerender({ key: "#/new", name: "new", ready: true, covered: "#/new" });
+  expect(document.activeElement).toBe(row);
+});
+
+it("the first screen still takes the focus when nothing had it", () => {
+  const main = screen("Screen title");
+  const ref = { current: main };
+  const view = renderHook(
+    (props: { key: string; name: string; ready: boolean; covered: string }) =>
+      useRouteFocus(props.key, props.name, props.ready, ref, props.covered),
+    { initialProps: { key: "#/new", name: "new", ready: false, covered: "#/new" } },
+  );
+  view.rerender({ key: "#/new", name: "new", ready: true, covered: "#/new" });
+  expect(document.activeElement).toBe(main);
+});
