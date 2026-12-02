@@ -2,6 +2,7 @@
 crates/orbyn-core/src/agents/engines/tested-versions.* -text
 
 # Embedded or generated: every checkout gets the same bytes on every platform.
+crates/**/*.sh text eol=lf
 crates/**/fixtures/** text eol=lf
 web/src/generated/** text eol=lf
 
