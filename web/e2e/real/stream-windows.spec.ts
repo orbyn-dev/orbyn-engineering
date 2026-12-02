@@ -19,7 +19,7 @@ let service: Service;
 let threadId = "";
 
 test.beforeAll(async () => {
-  const started = await startProject({ fakeEngines: true });
+  const started = await startProject({ fakeEngines: true, env: { ORBYN_E2E_STREAM_CONNECTIONS: "1" } });
   service = started.service;
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: started.projectId, engine: "claude", title: "Many windows" });
   threadId = thread.id;
