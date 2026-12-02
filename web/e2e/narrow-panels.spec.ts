@@ -23,18 +23,20 @@ async function boxOf(locator: Locator): Promise<Box> {
 }
 
 /** The box lies inside the window, with a pixel of rounding room. */
-function expectInsideWindow(box: Box, label: string) {
+function expectInsideWindow(box: Box, label: string, vertical = true) {
   expect(box.x, `${label}: left edge`).toBeGreaterThanOrEqual(-1);
-  expect(box.y, `${label}: top edge`).toBeGreaterThanOrEqual(-1);
   expect(box.x + box.width, `${label}: right edge`).toBeLessThanOrEqual(WIDTH + 1);
+  if (!vertical) return; // a page or list that scrolls down may hold content below the window
+  expect(box.y, `${label}: top edge`).toBeGreaterThanOrEqual(-1);
   expect(box.y + box.height, `${label}: bottom edge`).toBeLessThanOrEqual(HEIGHT + 1);
 }
 
 /** The inner box lies inside the outer one, with a pixel of rounding room. */
-function expectInside(inner: Box, outer: Box, label: string) {
+function expectInside(inner: Box, outer: Box, label: string, vertical = true) {
   expect(inner.x, `${label}: left edge`).toBeGreaterThanOrEqual(outer.x - 1);
-  expect(inner.y, `${label}: top edge`).toBeGreaterThanOrEqual(outer.y - 1);
   expect(inner.x + inner.width, `${label}: right edge`).toBeLessThanOrEqual(outer.x + outer.width + 1);
+  if (!vertical) return; // the list scrolls down, so a block may sit below its visible box
+  expect(inner.y, `${label}: top edge`).toBeGreaterThanOrEqual(outer.y - 1);
   expect(inner.y + inner.height, `${label}: bottom edge`).toBeLessThanOrEqual(outer.y + outer.height + 1);
 }
 
@@ -67,7 +69,7 @@ test("block-narrow: a command block list under 480 px shows its actions, drops C
     const block = blocks.nth(at);
     const label = `block ${at}`;
     const blockBox = await boxOf(block);
-    expectInside(blockBox, await boxOf(list), `${label} in the list`);
+    expectInside(blockBox, await boxOf(list), `${label} in the list`, false);
 
     // Nothing is hidden behind a hover: the actions are drawn at full opacity with no pointer over the block.
     const toolbar = block.getByRole("toolbar", { name: "Block actions" });
@@ -146,7 +148,7 @@ test("textgen-project-own-narrow: a project's own text generator row keeps its t
   const controlBox = await boxOf(row.locator(".setting-line-control"));
   const iconBox = await boxOf(icon);
   const triggerBox = await boxOf(trigger);
-  expectInsideWindow(rowBox, "row");
+  expectInsideWindow(rowBox, "row", false);
   // Nothing is cut: text, icon and control all sit inside the row, and the text keeps a real column.
   expectInside(textBox, rowBox, "text");
   expectInside(controlBox, rowBox, "control");
