@@ -222,12 +222,24 @@ describe("the window's single event stream", () => {
     }
   });
 
-  it("ends the follows too when the service has no room for another stream (429)", async () => {
-    standIn({ stream: 429 });
-    const a = sink();
-    followTopic("thread:t1", a.value, () => vi.fn());
-    await settle();
-    expect(a.closed).toEqual(["rate_limited"]);
+  it("runs the waiting follows on their own old streams when the service has no room for another stream (429), and asks again later", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = standIn({ stream: 429 });
+      const legacy = vi.fn(() => vi.fn());
+      followTopic("thread:t1", sink().value, legacy);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(legacy).toHaveBeenCalledTimes(1);
+      followTopic("shell", sink().value, legacy);
+      expect(legacy).toHaveBeenCalledTimes(2);
+      expect(service.gets()).toBe(1);
+      await vi.advanceTimersByTimeAsync(31_000);
+      followTopic("thread:t2", sink().value, legacy);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(service.gets()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ends only the follow whose subscribe was refused, and leaves the stream and the other follows alone", async () => {
