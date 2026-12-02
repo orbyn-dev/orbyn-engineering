@@ -159,13 +159,18 @@ function useDefaultAccess() {
   }, []);
   const save = async (mode: PermissionMode) => {
     if (!revision) return;
-    await updatePreferences({
+    const result = await updatePreferences({
       scope: {},
       membership_version: revision.version,
       if_match: { default_permission_mode: revision.row },
       edits: { default_permission_mode: { op: "set", value: mode } },
     });
     useUi.getState().bumpPreferencesRevision();
+    // Track what the service now holds, so returning to a different choice writes it, an
+    // unchanged choice does not write again, and the next write fences on the latest revision.
+    const row = result.rows?.find((entry) => entry.key === "default_permission_mode");
+    setSaved(mode);
+    if (row) setRevision({ version: result.catalog.version, row: row.revision });
   };
   return { saved, save, loaded: revision !== null };
 }

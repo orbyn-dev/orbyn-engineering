@@ -150,3 +150,55 @@ it("skips from the overview and remembers it", async () => {
   expect(useUi.getState().welcomeDone).toBe(true);
   expect(useUi.getState().welcomeStep).toBeNull();
 });
+
+const ifMatch = (call?: { body?: unknown }) => ((call?.body as { if_match?: { default_permission_mode?: string } } | undefined)?.if_match ?? {}).default_permission_mode;
+const savedValue = (call?: { body?: unknown }) => ((call?.body as { edits?: { default_permission_mode?: { value?: string } } } | undefined)?.edits ?? {}).default_permission_mode?.value;
+
+it("returning from the history step to a new choice writes it against the latest revision (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  useUi.getState().setWelcomeStep(3);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  // Access step opens on the saved default (supervised). Choose Full access, Continue.
+  await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked());
+  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  // The history step opens because the scan found importable sessions.
+  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await vi.waitFor(() => expect(wizardWrites()).toHaveLength(1));
+  // Back returns to the access step, after the first save.
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await screen.findByRole("radio", { name: /Supervised/ })).toBeInTheDocument();
+  // Choose Supervised and Continue: a changed choice must write again.
+  await user.click(screen.getByRole("radio", { name: /Supervised/ }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await vi.waitFor(() => expect(wizardWrites()).toHaveLength(2));
+  const [first, second] = wizardWrites();
+  expect(savedValue(first)).toBe("full_access");
+  expect(savedValue(second)).toBe("supervised");
+  // The second write fences on the revision the first write returned (which embeds full_access),
+  // not the original supervised revision the first write used.
+  expect(ifMatch(second)).not.toBe(ifMatch(first));
+  expect(ifMatch(second)).toContain("full_access");
+});
+
+it("continuing without changing the choice after returning does not write again (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  useUi.getState().setWelcomeStep(3);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked());
+  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await vi.waitFor(() => expect(wizardWrites()).toHaveLength(1));
+  // Back, then Continue with the choice unchanged: the saved value now matches, so no second write.
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await screen.findByRole("radio", { name: /Full access/ })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("heading", { name: "Bringing in your agent history" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(wizardWrites()).toHaveLength(1);
+});
