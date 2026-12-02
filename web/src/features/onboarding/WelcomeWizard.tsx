@@ -1,8 +1,10 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, queryPreferences, updatePreferences } from "./api";
+import { api, queryPreferences, scanHistory, updatePreferences } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
+import type { HistorySession } from "../../generated/HistorySession";
+import { HistoryImportStep } from "./HistoryImportStep";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
@@ -203,6 +205,13 @@ const STEPS = [
   },
 ] as const;
 
+/** The step after access, shown only when the scan found sessions to bring in. It is the last step either way. */
+const HISTORY_STEP = STEPS.length;
+
+/** The sessions the import step would bring in: in a trusted project and not already a thread. */
+const importableSessions = (sessions: readonly HistorySession[] | undefined): HistorySession[] =>
+  (sessions ?? []).filter((session) => session.importable && !session.thread_id);
+
 function Stepper({ step }: { step: number }) {
   return (
     <div className="welcome-stepper" role="img" aria-label={`Step ${step} of 3`}>
@@ -229,10 +238,25 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   const [saving, setSaving] = useState(false);
   // What step 2 has added so far; the last one is the project the app opens on.
   const [added, setAdded] = useState<Project[]>([]);
+  // Read once so the access step knows whether an import step follows; a failed read just skips it.
+  const history = useAsync("welcome-history", (signal) => scanHistory(signal));
+  const toImport = importableSessions(history.data?.sessions);
   const finish = () => {
     useUi.getState().setPrefs({ welcomeDone: true });
     setStep(null);
     onClose();
+  };
+  // Close the welcome and open the project step 2 added, as the end of the flow does.
+  const finalize = () => {
+    finish();
+    const opened = added.at(-1);
+    navigate(
+      opened
+        ? opened.trusted
+          ? { name: "new", projectId: opened.id }
+          : { name: "trust", projectId: opened.id, threadId: null }
+        : { name: "home" },
+    );
   };
   const last = step === STEPS.length - 1;
   const first = step === 0;
@@ -241,21 +265,23 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
     setSaving(true);
     try {
       if (choice !== access.saved) await access.save(choice);
-      finish();
-      const opened = added.at(-1);
-      navigate(
-        opened
-          ? opened.trusted
-            ? { name: "new", projectId: opened.id }
-            : { name: "trust", projectId: opened.id, threadId: null }
-          : { name: "home" },
-      );
+      // Bring in found history as a last step; with nothing to import, close straight away.
+      if (toImport.length > 0) setStep(HISTORY_STEP);
+      else finalize();
     } catch (failure) {
       pushToast(`Couldn't save the access mode. ${toFailure(failure).message}`);
     } finally {
       setSaving(false);
     }
   };
+  if (step === HISTORY_STEP) {
+    return (
+      <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
+        <Stepper step={3} />
+        <HistoryImportStep sessions={toImport} onBack={() => setStep(STEPS.length - 1)} onFinish={finalize} />
+      </section>
+    );
+  }
   return (
     <section className="welcome-wizard" data-step={step} aria-labelledby="welcome-title">
       {first ? null : <Stepper step={step} />}

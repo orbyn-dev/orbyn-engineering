@@ -60,10 +60,30 @@ it("walks the overview, agents, projects and access, saving the chosen access mo
   expect(screen.getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("b")?.textContent)).toEqual(["Supervised", "Auto", "Full access"]);
   await user.click(screen.getByRole("radio", { name: /Full access/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  // With saved history to bring in, access leads to the import step rather than closing at once.
+  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
   expect(wizardWrites()).toHaveLength(1);
   expect(wizardWrites()[0]).toMatchObject({ method: "PUT", body: { edits: { default_permission_mode: { op: "set", value: "full_access" } } } });
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Finish" }));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
   expect(useUi.getState().welcomeDone).toBe(true);
+  expect(useUi.getState().welcomeStep).toBeNull();
+});
+
+it("shows the import step only when a scan finds sessions to bring in (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  const mock = installMockFetch();
+  // No readable history: the scan fails, so access closes the welcome with no import step.
+  mock.fail("/api/history/sessions", 1);
+  useUi.getState().setWelcomeStep(3);
+  const onClose = vi.fn();
+  render(<WelcomeWizard onClose={onClose} />);
+  expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
   expect(useUi.getState().welcomeStep).toBeNull();
 });
 
