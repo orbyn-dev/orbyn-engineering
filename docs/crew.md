@@ -507,10 +507,11 @@ Guards, all enforced in code:
   member instead of blocking every retry, but only while that record says Orbyn made it and the folder is still this
   clone's checkout. Any other folder there is kept and the start refuses until a person moves or removes it, so a
   person's folder is never deleted for Orbyn's convenience, and a checkout git lists on another branch is never taken for
-  a worker's. It is switched on by `CoreConfig::crew_writer_worktrees`, which ships `false`, because a start still
-  records the key's protected files and the checkout's index flags from the lead's checkout: switching it on gives the
-  verifier a checkout whose baseline was read somewhere else, which is the rest of #436. Read-only workers share the
-  lead's checkout either way.
+  a worker's. It is switched on by `CoreConfig::crew_writer_worktrees`, which ships `false` until the rest of #436 is
+  built: the worker's process group, and its stop, when its turn ends. A start records the key's protected files and the
+  checkout's index flags from the checkout its worker's checks read — its own when it has one, the lead's otherwise — so
+  the verifier judges the worker in that checkout instead of refusing a record taken from another directory. Read-only
+  workers share the lead's checkout either way.
 - **Today, with the flag off:** workers run in the lead's checkout. There is no merge gate for a single worker, and diff checks see the lead's uncommitted changes too.
 - The brief's file lease prevents two writers on the same files, and a worker's file-change tool outside it is refused
   at the gate with the lease's own words, before the write; the verifier's `file_scope` is no longer what catches it. A
