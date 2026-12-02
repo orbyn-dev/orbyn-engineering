@@ -57,9 +57,10 @@ setInterval(()=>{fs.mkdirSync(path.join(home,'.config','controlled-catalog'),{re
     expect(engines.some((engine) => engine.id === "opencode")).toBe(true);
     await expect.poll(() => records().filter((row) => row.kind === "request").length).toBeGreaterThan(0);
     const writer = records()[0]!;
-    const diagnostics = await service.api<{processes:{pid:number;parent:number|null;name:string}[]}>("GET", "/api/diagnostics");
-    const children = diagnostics.processes;
-    expect(children.some((row) => row.pid === writer.pid)).toBe(true);
+    // The diagnostics list a process only after it has run for about two seconds, so wait for the writer to appear.
+    const listed = () => service.api<{processes:{pid:number;parent:number|null;name:string}[]}>("GET", "/api/diagnostics").then((all) => all.processes);
+    await expect.poll(async () => (await listed()).some((row) => row.pid === writer.pid), { timeout: 15_000 }).toBe(true);
+    const children = await listed();
     appendFileSync(events, `${JSON.stringify({kind:"before-stop",time:Date.now(),children})}\n`);
     stopAttempted = true;
     await service.stop();
