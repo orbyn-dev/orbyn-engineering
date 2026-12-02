@@ -317,12 +317,13 @@ function AddDialog({
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const live = useRef(true);
-  useEffect(
-    () => () => {
+  // Set on every mount: StrictMode runs mount, cleanup, mount, and a guard only cleared on cleanup would stay false.
+  useEffect(() => {
+    live.current = true;
+    return () => {
       live.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const send = async () => {
     const text = value.trim();
     // The confirm is disabled while the field is empty, so an empty value never reaches this guard.

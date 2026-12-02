@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use tokio::process::{Child, Command};
 
@@ -631,7 +632,7 @@ fn isolate(command: &mut Command) {
 /// Owns a spawned child. Dropping it kills the whole tree.
 pub struct ManagedChild {
     child: Child,
-    tree: ProcessTree,
+    tree: Arc<ProcessTree>,
 }
 
 // Counts the children this thread spawned, so a test can prove a read no longer starts one
@@ -660,12 +661,20 @@ impl ManagedChild {
         let pid = child
             .id()
             .ok_or_else(|| CoreError::Internal("child exited before it had a pid".into()))?;
-        let tree = ProcessTree::attach(&child, pid);
+        let tree = Arc::new(ProcessTree::attach(&child, pid));
         Ok(Self { child, tree })
     }
 
     pub fn child_mut(&mut self) -> &mut Child {
         &mut self.child
+    }
+
+    /// The process tree this owner is responsible for: its own process group on Unix, its own job object on Windows.
+    /// A caller that must end the tree at a moment of its own — a Crew worker's turn end, before the checks run — holds
+    /// this alongside the owner; dropping the owner still kills the tree, and a tree whose owner is gone is not killed
+    /// again because its pid may no longer be its own.
+    pub fn tree(&self) -> Arc<ProcessTree> {
+        Arc::clone(&self.tree)
     }
 
     /// Asks the tree to stop. Windows has no such signal, so callers use the
@@ -853,6 +862,23 @@ impl ProcessTree {
         self.signal(libc::SIGTERM);
     }
 
+    /// Ends the tree at the end of a turn, from a holder that is not its owner and so cannot read whether the leader was waited
+    /// for: the tree asks the kernel. A leader that is still a child of this process (running, or exited and not yet waited for)
+    /// is certainly the process that started the tree, so the group and every descendant go, `setsid` ones included. A leader that
+    /// was waited for may have given its pid to another process, so nothing is signalled as a group: only the descendants recorded
+    /// earlier go, each only if it still has the start time recorded. The owner's drop still makes the last, owner-aware kill.
+    pub fn end_turn(&self) {
+        if self.leader <= 1 {
+            return;
+        }
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if unix_tree::leader_unreaped(self.leader) {
+            unix_tree::kill(self.leader, true, &mut seen);
+        } else {
+            unix_tree::kill_recorded(&mut seen);
+        }
+    }
+
     /// Records the descendants found now (no signal), for a kill that comes after the leader has exited.
     fn track_owned(&self, leader_unreaped: bool) {
         if leader_unreaped && self.leader > 1 {
@@ -907,6 +933,14 @@ impl ProcessTree {
 
     fn kill_owned(&self, _leader_unreaped: bool) {
         self.kill();
+    }
+
+    /// Ends the tree at the end of a turn. The job object is owned by this tree, so it names exactly the processes the turn
+    /// started whether or not the leader was waited for; without a job the pid may be another process's, so nothing is killed.
+    pub fn end_turn(&self) {
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
     }
 
     pub fn terminate(&self) {
