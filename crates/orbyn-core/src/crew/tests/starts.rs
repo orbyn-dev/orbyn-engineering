@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use orbyn_contracts::{CheckKind, CheckOutcome, CrewObject, CrewPathPattern, LeaseMode};
+use orbyn_contracts::{
+    CheckKind, CheckOutcome, CrewObject, CrewPathPattern, LeaseMode, ResultState,
+};
 use serde_json::{Value, json};
 
 use super::harness::{KEY_MARKER, Turn, World, bind, brief, key, report, world};
@@ -616,6 +618,48 @@ async fn a_crew_whose_turns_cannot_be_read_refuses_a_new_start() {
         w.prompts.lock().unwrap().len(),
         prompts_before,
         "a refused start sends nothing"
+    );
+}
+
+/// A correction lookup the store cannot answer marks the task for a person before the start's own
+/// error comes back, as a worker that cannot start does: one failure, one outcome for the person
+/// watching, and the same error still refuses the lead's call.
+#[tokio::test]
+async fn a_correction_lookup_that_fails_marks_the_task_as_needing_a_person() {
+    let w = quiet().await;
+    // The read of a task's review row is what fails, as under a damaged or locked database.
+    w.core
+        .store
+        .reader()
+        .execute_batch("DROP TABLE crew_reviews")
+        .unwrap();
+    let (refusal, error) = w.start(leased("src/a.txt"), key()).await;
+    assert!(error, "the start was not refused: {refusal}");
+    assert_eq!(
+        refusal["code"], "invalid_object",
+        "the start's own error is the answer: {refusal}"
+    );
+    assert_eq!(count(&w, "crew_tasks"), 1, "the task was stored");
+    let id: String = w
+        .core
+        .store
+        .reader()
+        .query_row("SELECT id FROM crew_tasks", [], |row| row.get(0))
+        .unwrap();
+    // The task waits for a person rather than sitting "briefed" with no worker coming.
+    assert_eq!(w.task(&id).state, "needs_person", "{refusal}");
+    // And the person is told what the start's own error says, which is what the lead is told too.
+    let results = w.core.store.crew_results(&id).unwrap();
+    let waiting = one(&results, "result for the task");
+    assert_eq!(waiting.state, ResultState::NeedsPerson);
+    assert_eq!(
+        waiting.summary,
+        refusal["message"].as_str().expect("the refusal's message"),
+        "the person is told the error's own message"
+    );
+    assert!(
+        w.prompts.lock().unwrap().is_empty(),
+        "no worker was sent anything"
     );
 }
 

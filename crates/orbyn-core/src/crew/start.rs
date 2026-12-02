@@ -515,22 +515,15 @@ impl Core {
         }
         // A correction review keeps the checkout it recorded for its subject, so whether this start
         // gives its worker a checkout of its own (#436) is decided here, before the baselines: they
-        // describe the checkout the worker's checks read.
-        let correction_subject = match self
-            .store
-            .crew_review(brief.id.as_str())
-            .map_err(internal)?
-        {
-            Some(review)
-                if self
-                    .store
-                    .crew_correction_for_task(&review.subject_id)
-                    .map_err(internal)?
-                    .is_some() =>
-            {
-                Some(review.subject_id)
+        // describe the checkout the worker's checks read. A lookup the store cannot answer fails the
+        // start and leaves the task for a person with this error's message, as a worker that cannot
+        // start does: the same failure, the same outcome for the person watching.
+        let correction_subject = match self.crew_correction_subject(brief.id.as_str()) {
+            Ok(subject) => subject,
+            Err(error) => {
+                self.crew_needs_person(&task.id, &error.message, false);
+                return Err(error);
             }
-            _ => None,
         };
         // The protected files and the index flags are the record of the checkout the verifier reads:
         // `run.worktree` when the worker has a checkout of its own, the lead's checkout when it runs
@@ -691,6 +684,21 @@ impl Core {
                 Err(error)
             }
         }
+    }
+
+    /// The subject whose checkout a correction review keeps, when this brief is one: its own review
+    /// row, then the correction recorded for that row's subject. A store that cannot answer either
+    /// read fails the start; read as "not a correction" it would give the worker a checkout of its own
+    /// over a subject that keeps the one it recorded.
+    fn crew_correction_subject(&self, brief: &str) -> Result<Option<String>, CrewError> {
+        let Some(review) = self.store.crew_review(brief).map_err(internal)? else {
+            return Ok(None);
+        };
+        let correction = self
+            .store
+            .crew_correction_for_task(&review.subject_id)
+            .map_err(internal)?;
+        Ok(correction.is_some().then_some(review.subject_id))
     }
 
     /// The crew-wide turn budget from Settings (`crew_turn_budget`, device-local): whole turns per
