@@ -11,7 +11,9 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
   const text = item.result ?? item.output;
   const [all, setAll] = useOpenState(`out-all:${item.key}`, false);
   const [wrap, setWrap] = useOpenState(`out-wrap:${item.key}`, true);
-  const [log, setLog] = useOpenState(`out-log:${item.key}`, false);
+  // A dialog is open only while its block is on the page: keep it as plain local state, not in the
+  // thread's retained bucket, so a thread that unmounts with it open does not reopen it on remount.
+  const [log, setLog] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const lines = lineCount(text ?? "");
