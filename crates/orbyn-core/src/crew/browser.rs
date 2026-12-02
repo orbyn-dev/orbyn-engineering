@@ -9,12 +9,13 @@
 //! image the host returns is kept in the run's evidence folder and is read by the person only: its path and bytes never reach
 //! the worker or the lead.
 
-use std::path::{Path, PathBuf};
+use super::evidence_files::{Role, keep};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use orbyn_contracts::{CheckOutcome, CrewCheck, PageParams};
+use orbyn_contracts::{CheckOutcome, PageParams};
 use sha2::{Digest, Sha256};
 
 use super::checks::{Ran, ran};
@@ -389,7 +390,6 @@ pub struct PageHost {
 /// Runs one `screenshot_only` check: the evidence is the image, so it passes when the host captured one and fails when the
 /// page did not answer with a success status. It judges nothing about how the page looks.
 pub(super) async fn screenshot_only(
-    check: &CrewCheck,
     params: &PageParams,
     page: &PageHost,
     deadline: Instant,
@@ -448,32 +448,21 @@ pub(super) async fn screenshot_only(
         );
     }
     let digest = hex(&Sha256::digest(&png));
-    let kept = keep(&page.evidence, check.id.as_str(), &png);
-    let log = match kept {
-        Ok(()) => format!(
-            "Captured {} bytes (sha256 {digest}) at {}x{}; kept in the run's evidence for the person.",
-            png.len(),
-            VIEWPORT.0,
-            VIEWPORT.1,
-        ),
+    let artifact = match keep(&page.evidence, &png, Role::Capture) {
+        Ok(artifact) => artifact,
         Err(why) => {
             return unobserved(description, "The image could not be kept.", started).with_log(why);
         }
     };
-    ran(CheckOutcome::Pass, description, log, started)
-}
-
-/// Writes the image to `<dir>/<check id>.png`, replacing an earlier capture of the same check.
-pub(super) fn keep(dir: &Path, check_id: &str, png: &[u8]) -> Result<(), String> {
-    if check_id.is_empty()
-        || !check_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err("the check id is not a plain name".into());
-    }
-    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    std::fs::write(dir.join(format!("{check_id}.png")), png).map_err(|error| error.to_string())
+    let log = format!(
+        "Captured {} bytes (sha256 {digest}) at {}x{}; kept in the run's evidence for the person.",
+        png.len(),
+        VIEWPORT.0,
+        VIEWPORT.1
+    );
+    let mut done = ran(CheckOutcome::Pass, description, log, started);
+    done.artifacts.push(artifact);
+    done
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {

@@ -59,6 +59,8 @@ pub struct Ran {
     pub names: Vec<String>,
     /// What a page check observed, before the core caps it for storage. None for every other check.
     pub page: Option<orbyn_contracts::PageDetail>,
+    /// Metadata for actual retained files, never paths or check text.
+    pub artifacts: Vec<orbyn_contracts::EvidenceArtifact>,
 }
 
 /// Where the checks run.
@@ -80,6 +82,7 @@ pub(super) fn ran(outcome: CheckOutcome, command: String, log: String, started: 
         reason: None,
         names: Vec::new(),
         page: None,
+        artifacts: Vec::new(),
     }
 }
 
@@ -216,22 +219,13 @@ pub(super) async fn run_check_with(
             None => skipped(check, started),
         },
         Ok(CheckParams::Preview(params)) => match page {
-            Some(page) => {
-                super::preview::preview(check, &params, page, site, description, started).await
-            }
+            Some(page) => super::preview::preview(&params, page, site, description, started).await,
             None => skipped(check, started),
         },
         Ok(CheckParams::Page(params)) => match (&check.kind, page) {
             (CheckKind::ScreenshotOnly, Some(page)) => {
-                super::browser::screenshot_only(
-                    check,
-                    &params,
-                    page,
-                    site.deadline,
-                    description,
-                    started,
-                )
-                .await
+                super::browser::screenshot_only(&params, page, site.deadline, description, started)
+                    .await
             }
             (CheckKind::AccessibilityAudit, Some(page)) => {
                 super::accessibility::audit(&params, page, site.deadline, description, started)

@@ -133,3 +133,5 @@ mod verify;
 mod worker_identity;
 mod worker_process;
 mod worktree;
+
+mod produced_artifacts;
