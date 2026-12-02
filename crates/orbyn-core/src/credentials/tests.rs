@@ -287,13 +287,59 @@ fn the_debug_memory_switch_off_is_the_system_store() {
     let _ = Core::issue_credentials_with(false, false);
 }
 
+/// Serializes the process-environment changes the release tests make: `cargo test` runs one binary's
+/// tests on parallel threads, and a release build's constructors read neither E2E switch (the readers
+/// are `#[cfg(debug_assertions)]`), so the release tests below are the only ones in this binary that
+/// touch these variables and they all hold this one guard.
+#[cfg(not(debug_assertions))]
+static RELEASE_ENV: Mutex<()> = Mutex::new(());
+
+/// A switch set to `1` for as long as this guard lives, with the process's own value put back on
+/// drop, including when the store call panics.
+#[cfg(not(debug_assertions))]
+struct SwitchGuard {
+    name: &'static str,
+    previous: Option<std::ffi::OsString>,
+    _env: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(not(debug_assertions))]
+impl SwitchGuard {
+    fn set(name: &'static str) -> Self {
+        let env = RELEASE_ENV
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = std::env::var_os(name);
+        // SAFETY: RELEASE_ENV is held across the write until the value is put back, and every test in
+        // this binary that reads or writes a switch holds the same guard.
+        unsafe { std::env::set_var(name, "1") };
+        Self {
+            name,
+            previous,
+            _env: env,
+        }
+    }
+}
+
+#[cfg(not(debug_assertions))]
+impl Drop for SwitchGuard {
+    fn drop(&mut self) {
+        // SAFETY: as in `set`: RELEASE_ENV is still held and the value is put back unchanged.
+        match self.previous.take() {
+            Some(previous) => unsafe { std::env::set_var(self.name, previous) },
+            None => unsafe { std::env::remove_var(self.name) },
+        }
+    }
+}
+
 #[cfg(not(debug_assertions))]
 #[test]
 fn a_release_build_ignores_the_memory_credentials_variable() {
-    // SAFETY: the test sets one variable for its own read; in a release build no other code path
-    // reads it, which is what this test proves.
-    unsafe { std::env::set_var("ORBYN_E2E_MEMORY_CREDENTIALS", "1") };
-    let credentials = Core::issue_credentials();
+    // The switch matters only while the store is chosen; the guard puts the process's value back.
+    let credentials = {
+        let _switch = SwitchGuard::set("ORBYN_E2E_MEMORY_CREDENTIALS");
+        Core::issue_credentials()
+    };
     #[cfg(not(target_os = "macos"))]
     assert_eq!(
         credentials.tracker_saved("gitlab"),
@@ -343,10 +389,11 @@ fn the_debug_no_keychain_switch_answers_every_call_as_a_machine_without_one() {
 #[cfg(not(debug_assertions))]
 #[test]
 fn a_release_build_ignores_the_no_keychain_variable() {
-    // SAFETY: the test sets one variable for its own read; in a release build no other code path
-    // reads it, which is what this test proves.
-    unsafe { std::env::set_var("ORBYN_E2E_KEYCHAIN_UNAVAILABLE", "1") };
-    let sets = Core::issue_env_sets();
+    // The switch matters only while the store is chosen; the guard puts the process's value back.
+    let sets = {
+        let _switch = SwitchGuard::set("ORBYN_E2E_KEYCHAIN_UNAVAILABLE");
+        Core::issue_env_sets()
+    };
     #[cfg(not(target_os = "macos"))]
     assert_eq!(
         sets.state(),
