@@ -123,6 +123,12 @@ test("the host, history, telemetry, trace and triage answers carry their literal
   const telemetry = await api<{ active: boolean; attempts: unknown[] }>("GET", "/api/diagnostics/telemetry");
   expect(telemetry.active).toBe(false);
   expect(telemetry.attempts).toEqual([]);
+  // retryResourceTelemetry with no collector saved sends nothing, says the exporter is not running, and
+  // answers the same history as the read above (crates/orbynd/tests/telemetry_retry.rs, the no-collector case).
+  const retried = await api<{ active: boolean; attempts: unknown[] }>("POST", "/api/diagnostics/telemetry/retry");
+  expect(retried.active).toBe(false);
+  expect(retried.attempts).toEqual([]);
+  expect(retried).toEqual(telemetry);
 
   // Earlier requests in this file are the service's own timings.
   const trace = await api<{ span_count: number; skipped_lines: number; spans: { name: string; count: number; p50_ms: number; p90_ms: number; max_ms: number; failed: number; interrupted: number }[] }>(
