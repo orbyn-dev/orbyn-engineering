@@ -336,11 +336,23 @@ it("keeps ready state disabled during active runs and distinguishes install fail
   expect(screen.queryByText(/Couldn’t check for updates/)).toBeNull();
 });
 
+it("says to wait for active runs when an update is found but not yet downloaded", async () => {
+  mock.reset();
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "r1", operation: 1, can_apply: false,
+    blocked_reason: "Finish or stop active runs first." });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Wait for active runs to finish before updating.")).toBeVisible();
+  expect(screen.getByText(/0\.43\.0 is available/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download update" })).toBeDisabled();
+});
+
 it("uses renewed consent after a changed release and keeps the failed release in failure copy", async () => {
   await setApp({ latest: "0.44.0", phase: "available", release_id: "r2", operation: 1, can_apply: true,
     update_error: "The available update changed. Review the new version before downloading.", failed_phase: null });
   render(<MaintenanceSection />);
   expect(await screen.findByRole("button", { name: "Download update" })).toBeVisible();
+  expect(screen.getByText("The available update changed. Review the new version before downloading.")).toBeVisible();
+  expect(screen.getByText(/0\.44\.0 is available/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Retry download" })).toBeNull();
   await act(async () => {
     await setApp({ latest: "0.44.0", phase: "available", release_id: "r2", operation: 1, can_apply: true,
