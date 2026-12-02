@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { createIssuesMock } from "../../../mock/issues";
@@ -187,4 +188,30 @@ it("says No repository to choose from. when the connection has none, and Save st
   await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
   expect(await screen.findByText("No repository to choose from.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
+it("under StrictMode (mount, cleanup, mount) a 200 bind still closes the editor and shows the repository", async () => {
+  const mock = createIssuesMock({ trackers: GITLAB });
+  setIssuesApi(mock);
+  render(<StrictMode><IssueTrackersSettings projectId="p1" /></StrictMode>);
+  await screen.findByRole("table", { name: "Issue trackers" });
+  const user = userEvent.setup();
+  await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
+  await user.click(await screen.findByRole("radio", { name: "group/web" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(within(screen.getByText("Repository", { selector: ".sub" }).closest("[role=row]") as HTMLElement).getByText("group/web")).toBeVisible());
+  expect(screen.queryByRole("radiogroup")).toBeNull();
+  expect(mock.writes.filter((one) => one.startsWith("bind:"))).toEqual(["bind:p1:gitlab:group/web"]);
+});
+
+it("under StrictMode a refused bind still shows its words and Save works again", async () => {
+  setIssuesApi(createIssuesMock({ trackers: GITLAB, refuseScopes: ["group/web"] }));
+  render(<StrictMode><IssueTrackersSettings projectId="p1" /></StrictMode>);
+  await screen.findByRole("table", { name: "Issue trackers" });
+  const user = userEvent.setup();
+  await user.click(within(await repoRow()).getByRole("button", { name: "Choose…" }));
+  await user.click(await screen.findByRole("radio", { name: "group/web" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(SAID);
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
