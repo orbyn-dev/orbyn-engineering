@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { openDetails, send, settled, startProject, threadIdOf, type Service } from "./service";
 import { startForgejoStandIn, type ForgejoStandIn } from "./forgejo-standin";
+import { frameEvidence } from "./frame-evidence";
 
 /**
  * A tracker that does not answer a search, on a real `orbynd` with `ORBYN_ISSUES=1`. No browser route is mocked.
@@ -101,6 +102,7 @@ test("find names the tracker that did not answer, and the Link dialog shows one 
     const strip = await strips.first().boundingBox();
     const first = await row.boundingBox();
     expect(strip && first && strip.y < first.y).toBe(true);
+    await frameEvidence(page, "t3gap-thread-link-issue-partial");
 
     // Forgejo is back: Retry asks again, the strip goes and Forgejo's row appears beside GitHub's.
     forgejo.failSearch(false);

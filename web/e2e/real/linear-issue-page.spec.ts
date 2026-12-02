@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { startProject, type Service } from "./service";
+import { frameEvidence } from "./frame-evidence";
 import {
   AZURE_STANDIN_TOKEN,
   LINEAR_STANDIN_TOKEN,
@@ -196,12 +197,14 @@ test("the assignee picker moves the one assignee, and one issueUpdate carries th
   await expect(bo).toBeChecked();
   const ann = who.getByRole("radio", { name: "Ann · ann", exact: true });
   await expect(ann).not.toBeChecked();
+  await frameEvidence(page, "issue-write-assignee-single-one");
   // One pick replaces the person: Bo is no longer chosen, and the picker says who replaces whom.
   await ann.check();
   await expect(ann).toBeChecked();
   await expect(bo).not.toBeChecked();
   await expect(who.getByRole("radio", { checked: true })).toHaveCount(1);
   await expect(who).toContainText("Choosing Ann replaces Bo.");
+  await frameEvidence(page, "issue-write-assignee-single-replace");
   const from = linear.requests.length;
   const posts = countPosts(page, "/api/issues/item/update");
   const written = page.waitForResponse(isPost("/api/issues/item/update"));

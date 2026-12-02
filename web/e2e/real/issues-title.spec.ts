@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { readForgeState } from "./forge-state";
 import { startProject, type Service } from "./service";
+import { frameEvidence } from "./frame-evidence";
 
 /**
  * The issue page's title editor (the pencil beside the heading) against a real `orbynd` with `ORBYN_ISSUES=1` and a stand-in
@@ -71,6 +72,7 @@ test("the title pencil saves one update carrying only the title", async ({ page 
   await expect(page.getByRole("heading", { name: OLD, exact: true })).toHaveCount(0);
   const title = "Retry the queue after a restart";
   await box.fill(title);
+  await frameEvidence(page, "issue-write-title");
   const before = patches();
   const updates = countUpdates(page);
   const written = answered(page);
