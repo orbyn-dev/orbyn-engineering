@@ -118,14 +118,6 @@
   border: 1px solid var(--color-warnBorder);
   background: var(--color-warnSoft);
 }
-/* Context nearly full is not a failure: the frame draws it ink, so it drops the danger surface for a quiet raised one. */
-.thread-context-full {
-  border: 1px solid var(--color-border);
-  background: var(--color-raised);
-}
-.thread-context-full > svg:first-child {
-  color: var(--color-muted);
-}
 .setup-card {
   display: flex;
   flex-direction: column;

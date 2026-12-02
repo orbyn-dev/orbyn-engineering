@@ -228,6 +228,24 @@ describe("ContextFullBanner (frame banners)", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledWith("t"));
   });
 
+  it("sends one /compact for a double click, shows the button busy, then takes the next press after it settles (frame banners)", async () => {
+    setUsage({ total_tokens: 9500, context_window: 10000 });
+    let settle: (value: Run) => void = () => undefined;
+    const run = vi.spyOn(api, "startRun").mockImplementation(() => new Promise<Run>((resolve) => { settle = resolve; }));
+    vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined as never);
+    const user = userEvent.setup();
+    render(<ContextFullBanner thread={idle} />);
+    const button = await screen.findByRole("button", { name: "Compact now" });
+    await user.dblClick(button);
+    expect(run).toHaveBeenCalledExactlyOnceWith("t", "/compact");
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    settle({} as Run);
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
   it("says why when a compact is refused (frame banners)", async () => {
     setUsage({ total_tokens: 9500, context_window: 10000 });
     vi.spyOn(api, "startRun").mockRejectedValueOnce(new ApiFailure("busy", "Stop the run first.", 409));

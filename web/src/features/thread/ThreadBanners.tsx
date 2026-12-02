@@ -108,23 +108,29 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
   const usage = useThreadLogs((state) => state.logs[thread.id]?.usage);
   const commands = useAsync(`context-full-commands:${thread.id}`, (signal) => api.commands(thread.id, signal), { refreshOn: topics("models", `models:${thread.engine}`) });
   const [error, setError] = useState<string | null>(null);
+  // One compact at a time: a second press before active_run catches up sends nothing, so a rejected resend can't overwrite the banner while the first run is in flight.
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const share = usageShare(usage);
   if (!share || thread.active_run) return null;
   const percent = Math.min((share.used / share.window) * 100, 100);
   if (percent < CONTEXT_FULL_PERCENT) return null;
   if (!commands.data?.some((command) => command.name === "compact")) return null;
   const compact = () => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
     setError(null);
     api.startRun(thread.id, "/compact").then(
       () => void useWorkspace.getState().refreshThread(thread.id),
       (failure: unknown) => setError(`Couldn't compact. ${toFailure(failure).message}`),
-    );
+    ).finally(() => { pending.current = false; setBusy(false); });
   };
   return (
     <div className="thread-error thread-context-full" role="status">
       <Minimize2 size={14} aria-hidden />
       <span>{error ?? `Context is ${Math.round(percent)}% full. Compact to free up space.`}</span>
-      <Button small tone="quiet" icon={<Minimize2 size={12} aria-hidden />} onClick={compact}>
+      <Button small tone="quiet" busy={busy} icon={<Minimize2 size={12} aria-hidden />} onClick={compact}>
         Compact now
       </Button>
     </div>
