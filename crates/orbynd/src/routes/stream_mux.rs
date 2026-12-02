@@ -112,9 +112,24 @@ async fn open(
     Ok(Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
 }
 
-/// `GET /api/stream/connections`: how many streams are open, so a test can assert one per window.
-async fn connections(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({ "open": state.access.streams.open_count() }))
+/// A debug build started with `ORBYN_E2E_STREAM_CONNECTIONS=1` answers `GET /api/stream/connections`, so an end-to-end spec can
+/// assert one connection per window. A release build never reads the variable: the function is `false`, and the route is 404.
+#[cfg(debug_assertions)]
+fn connections_hook() -> bool {
+    std::env::var("ORBYN_E2E_STREAM_CONNECTIONS").as_deref() == Ok("1")
+}
+
+#[cfg(not(debug_assertions))]
+fn connections_hook() -> bool {
+    false
+}
+
+/// `GET /api/stream/connections`: how many streams are open, so a test can assert one per window. Test hook only (see above).
+async fn connections(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    if !connections_hook() {
+        return Err(CoreError::NotFound("route".into()).into());
+    }
+    Ok(Json(json!({ "open": state.access.streams.open_count() })))
 }
 
 #[derive(Deserialize)]
