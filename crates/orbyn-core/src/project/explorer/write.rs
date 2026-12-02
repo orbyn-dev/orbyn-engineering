@@ -309,16 +309,15 @@ fn no_link(path: &Path) -> Result<std::fs::Metadata> {
     Ok(meta)
 }
 
+/// The most entries a folder may hold, counted through every level and not counting the folder itself, for it to be moved.
+pub(super) const MOVE_ENTRIES: usize = 20_000;
+
 /// Moving a folder must not carry protected entries or links with it. Bound the
 /// inspection, refuse oversized trees, and never recursively delete anything.
 fn movable_tree(guard: &Guard, root: &Path) -> Result<()> {
     let mut pending = vec![root.to_path_buf()];
-    let mut seen = 0;
+    let mut entries = 0usize;
     while let Some(path) = pending.pop() {
-        seen += 1;
-        if seen > 20_000 {
-            return Err(invalid("This folder is too large to move here."));
-        }
         let relative = path
             .strip_prefix(guard.root())
             .map_err(|_| invalid("Invalid folder."))?;
@@ -326,10 +325,11 @@ fn movable_tree(guard: &Guard, root: &Path) -> Result<()> {
         if no_link(&path)?.is_dir() {
             let held = guard.write_dir(&path)?;
             for entry in std::fs::read_dir(&path)? {
-                pending.push(entry?.path());
-                if pending.len() > 20_000 {
+                entries += 1;
+                if entries > MOVE_ENTRIES {
                     return Err(invalid("This folder is too large to move here."));
                 }
+                pending.push(entry?.path());
             }
             guard.confirm_write_dir(&held, &path)?;
         }
