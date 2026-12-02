@@ -10,8 +10,8 @@ import { startProject, type Service } from "./service";
  * it through the real `GET /api/issues/item`.
  *
  * Covered: the Facts card has a Closed row with the time ("3 hr. ago", short relative form), the state button reads "State: Closed as not planned",
- * the header line under the title holds the state word with no close time (as built), and the list row carries "· closed 3 hr. ago"; a closed
- * issue with no close date draws no Closed row and no close line on the detail, and its list row in the Closed list has the state and no close line. Not covered: the other trackers' closed states, the glyph's pixels (only its button name), a close date in
+ * the header line under the title holds the state word and "closed 3 hr. ago", and the list row carries "· closed 3 hr. ago"; a closed
+ * issue with no close date draws no Closed row and no close time in the header, and its list row in the Closed list has the state and no close line. Not covered: the other trackers' closed states, the glyph's pixels (only its button name), a close date in
  * another time zone.
  */
 
@@ -50,12 +50,11 @@ test("a closed issue shows when it was closed in the Facts card and the list, an
   const facts = page.getByRole("group", { name: "Facts" });
   await expect(facts.locator("dt", { hasText: "Closed" })).toHaveCount(1);
   await expect(facts.locator("dd").filter({ hasText: /3 (hr\.?|hours?) ago/ })).toHaveCount(1);
-  // As built, the header line under the title carries the tracker, the scope and the state word with its glyph, and no close time; the time is
-  // in the Facts card and on the list row.
+  // The header line under the title holds the tracker, the scope, the state word with its glyph and, for a closed issue with a date, when it closed.
   const header = page.locator(".page-sub");
   await expect(header).toContainText("#7 · GitHub · o/r");
   await expect(header).toContainText("Closed as not planned");
-  await expect(header).not.toContainText(/ ago/);
+  await expect(header).toContainText(AGO);
   await frameEvidence(page, "t3gap-issue-detail-closed");
 
   await page.goto(`${service.page}#/issues`);
