@@ -227,3 +227,47 @@ for (const width of [640, 320]) {
   });
 }
 
+
+// #1006/#1667: the approved narrow rule also applies below the original 640px check.
+for (const width of [390, 460]) {
+  for (const id of ["esc-returnto", "esc-cookie"]) {
+    test(`the escape detail ${id} keeps its content at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openCrew(page, `#/settings/crew/escapes/detail?id=${id}&repo=p-app`, "crew-escapes");
+      await expect(page.locator(".cx-t14two")).toBeVisible();
+      const narrow = await escapeDetailBoxes(page);
+      expectNoSidewaysScroll(narrow);
+      expect(Math.round(narrow.timeline.left), "one column").toBe(Math.round(narrow.column.left));
+      expect(narrow.timeline.top, "boxes precede Timeline").toBeGreaterThanOrEqual(narrow.column.bottom - 1);
+      expect(narrow.timeline.right, "Timeline stays in page").toBeLessThanOrEqual(narrow.page.right + 1);
+      expect(narrow.time.bottom, "time above text").toBeLessThanOrEqual(narrow.text.top + 1);
+      expect(narrow.text.width, "readable Timeline text").toBeGreaterThan(150);
+
+      const headings = page.locator(".cx-t14col h6").filter({ hasText: /^(The check|Counted against)/ });
+      await expect(headings).toHaveCount(2);
+      const clipping = await headings.evaluateAll((nodes) => nodes.map((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const text = range.getBoundingClientRect();
+        let left = 0;
+        let right = window.innerWidth;
+        let parent: Element | null = node;
+        while (parent) {
+          const style = getComputedStyle(parent);
+          if (["hidden", "clip", "auto", "scroll"].includes(style.overflowX)) {
+            const bounds = parent.getBoundingClientRect();
+            left = Math.max(left, bounds.left);
+            right = Math.min(right, bounds.right);
+          }
+          parent = parent.parentElement;
+        }
+        return { label: node.textContent, left: text.left, right: text.right, width: text.width, clipLeft: left, clipRight: right };
+      }));
+      for (const label of clipping) {
+        expect(label.width, `${label.label} has visible text geometry`).toBeGreaterThan(0);
+        expect(label.left, `${label.label} begins inside its clipping region`).toBeGreaterThanOrEqual(label.clipLeft - 1);
+        expect(label.right, `${label.label} ends inside its clipping region`).toBeLessThanOrEqual(label.clipRight + 1);
+      }
+    });
+  }
+}
