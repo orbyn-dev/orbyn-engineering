@@ -559,6 +559,20 @@ it("shows Opened under the facts, and a Closed row with its date only for a clos
   expect(rowOf("Closed")).toHaveTextContent("2 days ago");
 });
 
+it("says when a closed issue was closed in the header line, after its state, and only for a closed issue with a date", async () => {
+  setIssuesApi(createIssuesMock());
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/391");
+  const closedAt = await screen.findByText("closed 2 days ago", { selector: ".page-sub-item" });
+  expect(closedAt.previousElementSibling).toHaveTextContent("Closed");
+});
+
+it("says nothing of a close time in the header line when the tracker gives no date, or the issue is open", async () => {
+  setIssuesApi(createIssuesMock());
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/377");
+  await screen.findByRole("heading", { name: "Offer a dark favicon" });
+  expect(document.querySelector(".page-sub")).not.toHaveTextContent(/closed \d/i);
+});
+
 it("draws no Closed row for a closed issue the tracker gives no date for", async () => {
   setIssuesApi(createIssuesMock());
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/377");
