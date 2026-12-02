@@ -246,7 +246,7 @@ fn a_tracker_token_is_kept_under_its_own_account_and_only_for_known_trackers() {
 #[cfg(debug_assertions)]
 #[test]
 fn the_debug_memory_store_round_trips_a_tracker_token_and_shares_nothing() {
-    let first = Core::issue_credentials_with(true);
+    let first = Core::issue_credentials_with(true, false);
     first.tracker_save("gitlab", "glpat-memory-only").unwrap();
     assert_eq!(first.tracker_saved("gitlab"), Ok(true));
     assert_eq!(
@@ -266,7 +266,7 @@ fn the_debug_memory_store_round_trips_a_tracker_token_and_shares_nothing() {
     assert_eq!(first.tracker_saved("gitlab"), Ok(false));
 
     first.tracker_save("gitlab", "glpat-memory-only").unwrap();
-    let second = Core::issue_credentials_with(true);
+    let second = Core::issue_credentials_with(true, false);
     assert_eq!(
         second.tracker_saved("gitlab"),
         Ok(false),
@@ -280,11 +280,11 @@ fn the_debug_memory_store_round_trips_a_tracker_token_and_shares_nothing() {
 fn the_debug_memory_switch_off_is_the_system_store() {
     #[cfg(not(target_os = "macos"))]
     assert_eq!(
-        Core::issue_credentials_with(false).tracker_saved("gitlab"),
+        Core::issue_credentials_with(false, false).tracker_saved("gitlab"),
         Err(CredentialError::Unavailable)
     );
     #[cfg(target_os = "macos")]
-    let _ = Core::issue_credentials_with(false);
+    let _ = Core::issue_credentials_with(false, false);
 }
 
 #[cfg(not(debug_assertions))]
@@ -302,4 +302,57 @@ fn a_release_build_ignores_the_memory_credentials_variable() {
     );
     #[cfg(target_os = "macos")]
     let _ = credentials;
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_debug_no_keychain_switch_answers_every_call_as_a_machine_without_one() {
+    // The tracker store: a token cannot be saved, read back or looked up, and nothing is stored.
+    let credentials = Core::issue_credentials_with(false, true);
+    assert_eq!(
+        credentials.tracker_save("gitlab", "glpat-stand-in"),
+        Err(CredentialError::Unavailable)
+    );
+    assert_eq!(
+        credentials.tracker_saved("gitlab"),
+        Err(CredentialError::Unavailable)
+    );
+    assert_eq!(
+        credentials.tracker_token("gitlab"),
+        Err(CredentialError::Unavailable)
+    );
+
+    // The environment-set store the library reads: unavailable, so a set reads `planned` and a value
+    // write is refused. No value is kept either way.
+    let sets = Core::issue_env_sets_with(true);
+    assert_eq!(sets.state(), orbyn_contracts::EnvKeychain::Unavailable);
+    assert_eq!(
+        sets.save("set", "API_TOKEN", "stand-in"),
+        Err(EnvError::Unavailable)
+    );
+    assert_eq!(sets.present("set", "API_TOKEN"), Err(EnvError::Unavailable));
+
+    // The no-keychain switch is the stronger one: with both set, nothing is kept anywhere.
+    let both = Core::issue_credentials_with(true, true);
+    assert_eq!(
+        both.tracker_saved("gitlab"),
+        Err(CredentialError::Unavailable)
+    );
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn a_release_build_ignores_the_no_keychain_variable() {
+    // SAFETY: the test sets one variable for its own read; in a release build no other code path
+    // reads it, which is what this test proves.
+    unsafe { std::env::set_var("ORBYN_E2E_KEYCHAIN_UNAVAILABLE", "1") };
+    let sets = Core::issue_env_sets();
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(
+        sets.state(),
+        orbyn_contracts::EnvKeychain::Unavailable,
+        "the release store is the system store, which has no keychain on this platform"
+    );
+    #[cfg(target_os = "macos")]
+    let _ = sets;
 }

@@ -364,6 +364,10 @@ A set is a name and a list of key names. The values are in the keychain.
   `planned` (Windows and Linux in the beta: names only, no values). The UI shows a **Planned** pill on a `planned` set. On
   those platforms `keychain` is `unavailable`, `PUT .../keys/{key}` answers `503 keychain_unavailable`, and a workflow that
   lists the set can render and run, but the set contributes no values.
+- **A service with no keychain, on any OS.** A debug build started with `ORBYN_E2E_KEYCHAIN_UNAVAILABLE=1` opens every
+  keychain store in this process and answers every call with `Failure::Unusable`, the same answer a platform with no
+  keychain gives, so a real-service run shows a `planned` set and the `503 keychain_unavailable` on a machine that has a
+  keychain. The switch is read in debug builds only and compiled out of release builds; no normal run sets it.
 - **Attachment.** Env sets attach to **workflow runs only**. They never attach to an engine spawn (a thread's engine
   process, a Crew worker or a verifier). Attaching one to an engine would widen where a secret leaves the keychain.
 

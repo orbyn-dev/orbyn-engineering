@@ -195,14 +195,30 @@ impl SecretBackend for MemoryBackend {
 #[derive(Default)]
 pub(crate) struct DebugMemory {
     items: std::sync::Mutex<DebugItems>,
+    fail: std::sync::Mutex<Option<Failure>>,
 }
 
 #[cfg(debug_assertions)]
 type DebugItems = std::collections::HashMap<(String, String), Zeroizing<Vec<u8>>>;
 
 #[cfg(debug_assertions)]
+impl DebugMemory {
+    /// Every later call fails with this, or works again with `None`. A debug build started with
+    /// `ORBYN_E2E_KEYCHAIN_UNAVAILABLE=1` sets it, so a real-service run can stand in for a machine
+    /// with no usable keychain.
+    pub(crate) fn fail_with(&self, failure: Option<Failure>) {
+        *self.fail.lock().unwrap() = failure;
+    }
+
+    fn check(&self) -> Result<(), Failure> {
+        self.fail.lock().unwrap().map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(debug_assertions)]
 impl SecretBackend for DebugMemory {
     fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
+        self.check()?;
         Ok(self
             .items
             .lock()
@@ -212,6 +228,7 @@ impl SecretBackend for DebugMemory {
     }
 
     fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
+        self.check()?;
         self.items.lock().unwrap().insert(
             (service.into(), account.into()),
             Zeroizing::new(bytes.to_vec()),
@@ -220,6 +237,7 @@ impl SecretBackend for DebugMemory {
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
+        self.check()?;
         self.items
             .lock()
             .unwrap()
