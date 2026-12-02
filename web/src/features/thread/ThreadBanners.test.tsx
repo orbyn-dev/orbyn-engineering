@@ -3,11 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../api/client";
 import { useUi } from "../../product/state/ui";
-import type { AgUiEvent, Thread, WireThreadEvent } from "../../api/types";
+import type { AgUiEvent, JsonValue, Run, Thread, WireThreadEvent } from "../../api/types";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../product/timeline/projection";
-import { LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
+import { ContextFullBanner, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
 
 const wire = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -186,5 +186,68 @@ describe("ThreadErrorBanner", () => {
     render(<ThreadErrorBanner thread={failed} />);
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+  });
+});
+
+describe("ContextFullBanner (frame banners)", () => {
+  const compactCommand = { name: "compact", description: "Compact the conversation", source: "orbyn" };
+  const idle: Thread = { ...failed };
+
+  const setUsage = (usage: JsonValue) =>
+    useThreadLogs.setState((state) => ({ logs: { ...state.logs, t: { ...emptyLog, usage } } }));
+
+  beforeEach(() => {
+    useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} });
+    useWorkspace.setState({ threads: { t: idle } });
+    vi.spyOn(api, "commands").mockResolvedValue([compactCommand]);
+  });
+
+  it("draws nothing below the nearly-full threshold (frame banners)", async () => {
+    setUsage({ total_tokens: 8000, context_window: 10000 });
+    const { container } = render(<ContextFullBanner thread={idle} />);
+    await waitFor(() => expect(api.commands).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("says how full the context is and offers Compact now (frame banners)", async () => {
+    setUsage({ total_tokens: 9200, context_window: 10000 });
+    render(<ContextFullBanner thread={idle} />);
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("Context is 92% full. Compact to free up space.");
+    expect(within(banner).getByRole("button", { name: "Compact now" })).toBeVisible();
+  });
+
+  it("runs the existing /compact command and refreshes the thread on press (frame banners)", async () => {
+    setUsage({ total_tokens: 9500, context_window: 10000 });
+    const run = vi.spyOn(api, "startRun").mockResolvedValue({} as Run);
+    const refresh = vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined as never);
+    const user = userEvent.setup();
+    render(<ContextFullBanner thread={idle} />);
+    await user.click(await screen.findByRole("button", { name: "Compact now" }));
+    expect(run).toHaveBeenCalledExactlyOnceWith("t", "/compact");
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith("t"));
+  });
+
+  it("says why when a compact is refused (frame banners)", async () => {
+    setUsage({ total_tokens: 9500, context_window: 10000 });
+    vi.spyOn(api, "startRun").mockRejectedValueOnce(new ApiFailure("busy", "Stop the run first.", 409));
+    const user = userEvent.setup();
+    render(<ContextFullBanner thread={idle} />);
+    await user.click(await screen.findByRole("button", { name: "Compact now" }));
+    expect(await screen.findByText("Couldn't compact. Stop the run first.")).toBeVisible();
+  });
+
+  it("stays hidden without the compact command or during an active run (frame banners)", async () => {
+    setUsage({ total_tokens: 9500, context_window: 10000 });
+    vi.mocked(api.commands).mockResolvedValue([]);
+    const first = render(<ContextFullBanner thread={idle} />);
+    await waitFor(() => expect(api.commands).toHaveBeenCalled());
+    expect(first.container).toBeEmptyDOMElement();
+    first.unmount();
+
+    vi.mocked(api.commands).mockResolvedValue([compactCommand]);
+    const running: Thread = { ...idle, active_run: { id: "r", thread_id: "t", state: "running" } as never };
+    const second = render(<ContextFullBanner thread={running} />);
+    expect(second.container).toBeEmptyDOMElement();
   });
 });
