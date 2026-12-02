@@ -179,6 +179,24 @@ async fn a_failed_write_or_corrupt_existing_object_never_claims_a_saved_image() 
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn keep_refuses_when_objects_is_a_symlink_to_a_directory() {
+    let tree = TempDir::new();
+    let target = tree.path().join("elsewhere");
+    std::fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, tree.path().join("objects")).unwrap();
+    let failed = capture(tree.path(), host()).await;
+    assert_eq!(failed.outcome, CheckOutcome::Error);
+    assert!(failed.artifacts.is_empty());
+    assert!(failed.log.contains("not an owned directory"), "{failed:?}");
+    assert_eq!(
+        std::fs::read_dir(&target).unwrap().count(),
+        0,
+        "no file written through the symlink"
+    );
+}
+
 #[tokio::test]
 async fn a_persons_page_rerun_keeps_its_files_out_of_verification_proof() {
     let w = world(true, arc(|_, root| built_noting(root))).await;

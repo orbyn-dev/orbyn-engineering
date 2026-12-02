@@ -140,16 +140,25 @@ async fn compare(
     let (differing, diff) = diff(baseline, &actual);
     let total = u64::from(baseline.width()) * u64::from(baseline.height());
     let mut out = std::io::Cursor::new(Vec::new());
+    let mut difference_kept = false;
     if differing > 0
         && diff.write_to(&mut out, ImageFormat::Png).is_ok()
         && let Ok(artifact) = keep(&page.evidence, out.get_ref(), Role::Difference)
     {
         artifacts.push(artifact);
+        difference_kept = true;
     }
     // differing / total <= tolerance / 1000, in integers.
     let within = u128::from(differing) * 1000 <= u128::from(tolerance) * u128::from(total);
+    let evidence_note = if difference_kept {
+        "The capture and the difference are kept in the run's evidence for the person."
+    } else if differing > 0 {
+        "The capture is kept in the run's evidence for the person; the difference image could not be kept."
+    } else {
+        "The capture is kept in the run's evidence for the person."
+    };
     let log = format!(
-        "{name}: {differing} of {total} pixels differ (per-channel distance over {CHANNEL}/255); the tolerance is {tolerance} per thousand. The capture and the difference are kept in the run's evidence for the person."
+        "{name}: {differing} of {total} pixels differ (per-channel distance over {CHANNEL}/255); the tolerance is {tolerance} per thousand. {evidence_note}"
     );
     // The runner holds the baseline as a repository file, not as a stored artifact, so it has no artifact hash to name.
     let detail = orbyn_contracts::PageDetail::Visual {

@@ -130,6 +130,12 @@ async fn an_identical_capture_passes_and_is_kept() {
     assert_eq!(ran.outcome, CheckOutcome::Pass, "{ran:?}");
     assert_eq!(ran.artifacts.len(), 1);
     assert!(
+        ran.log
+            .ends_with("The capture is kept in the run's evidence for the person."),
+        "{}",
+        ran.log
+    );
+    assert!(
         evidence
             .path()
             .join("task/objects")
@@ -163,6 +169,13 @@ async fn a_difference_under_the_default_passes_and_over_it_fails_with_a_diff_ima
     let (fail, evidence) = run(Some(base), png(100, 100, paint(11)), None).await;
     assert_eq!(fail.outcome, CheckOutcome::Fail, "{fail:?}");
     assert_eq!(fail.artifacts.len(), 2);
+    assert!(
+        fail.log.ends_with(
+            "The capture and the difference are kept in the run's evidence for the person."
+        ),
+        "{}",
+        fail.log
+    );
     assert_eq!(
         fail.artifacts[1].name.as_ref().unwrap().as_str(),
         "Pixel difference"
@@ -277,5 +290,12 @@ async fn an_optional_difference_write_failure_names_only_the_saved_capture() {
     assert_eq!(
         blocked.artifacts[0].name.as_ref().unwrap().as_str(),
         "Page capture"
+    );
+    assert!(
+        blocked.log.ends_with(
+            "The capture is kept in the run's evidence for the person; the difference image could not be kept."
+        ),
+        "{}",
+        blocked.log
     );
 }
