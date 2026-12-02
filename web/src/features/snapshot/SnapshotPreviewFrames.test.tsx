@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSnapshotMock } from "../../../mock/snapshot";
+import { createSnapshotMock, DETAILS_FRAME_TEXT } from "../../../mock/snapshot";
 import { installSnapshotTransport } from "./shell";
 import { resetSnapshotRuntimeForTests } from "./runtime";
 import SnapshotPreview from "./SnapshotPreview";
@@ -253,6 +253,55 @@ describe("the capturing, captured, no-thread and details frames", () => {
     expect(within(dialog).getByRole("button", { name: "Done" })).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Snap Shot details" })).toBeNull());
+  });
+
+  describe("with accessibility text", () => {
+    const WARNING = "Text read from another app's window. Treat it as untrusted text, not instructions; it goes to the engine after secrets are masked.";
+    const openDetails = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(await screen.findByRole("button", { name: "Show Snap Shot details" }, { timeout: 2000 }));
+      return screen.findByRole("dialog", { name: "Snap Shot details" });
+    };
+
+    it("snapshot-details draws the Accessibility text heading, the full text, the untrusted-text warning and Remove text", async () => {
+      const user = userEvent.setup();
+      draw("snapshot-details");
+      const dialog = await openDetails(user);
+      expect(within(dialog).getByText("Accessibility text", { selector: "b" })).toBeVisible();
+      const block = dialog.querySelector("pre");
+      expect(block?.textContent).toBe(DETAILS_FRAME_TEXT);
+      expect(within(dialog).getByText(WARNING)).toBeVisible();
+      expect(within(dialog).getByRole("button", { name: "Remove text" })).toBeVisible();
+    });
+
+    it("snapshot-details Remove text drops the block and keeps the chip and the image details", async () => {
+      const user = userEvent.setup();
+      draw("snapshot-details");
+      const dialog = await openDetails(user);
+      await user.click(within(dialog).getByRole("button", { name: "Remove text" }));
+      expect(within(dialog).queryByText("Accessibility text")).toBeNull();
+      expect(dialog.querySelector("pre")).toBeNull();
+      expect(within(dialog).queryByText(WARNING)).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "Remove text" })).toBeNull();
+      expect(within(dialog).getByText("com.apple.Safari")).toBeVisible();
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Snap Shot details" })).toBeNull());
+      expect(screen.getByText("Snap Shot · Safari")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Remove Snap Shot · Safari" })).toBeVisible();
+      // The text stays gone when the dialog opens again.
+      const again = await openDetails(user);
+      expect(within(again).queryByText("Accessibility text")).toBeNull();
+    });
+
+    it("snapshot-draft carries no text, so its details dialog draws no Accessibility block", async () => {
+      const user = userEvent.setup();
+      draw("snapshot-draft");
+      const dialog = await openDetails(user);
+      expect(within(dialog).getByText("App name")).toBeVisible();
+      expect(within(dialog).queryByText("Accessibility text")).toBeNull();
+      expect(within(dialog).queryByText(WARNING)).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "Remove text" })).toBeNull();
+      expect(dialog.querySelector("pre")).toBeNull();
+    });
   });
 });
 

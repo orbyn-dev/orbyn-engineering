@@ -3,7 +3,7 @@ import { ApiFailure, request } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
 import type { ActionResult, Device, DeviceAction, DeviceDetail, DeviceList, DevicesApi, DeviceToolInstallResult, DeviceToolList, PlatformStatus } from "./contract";
 import { setLiveDevicesApi } from "./liveStream";
-import { usePlannedSupport } from "./planned";
+import { setServiceToolsSource, usePlannedSupport } from "./planned";
 
 const q = encodeURIComponent;
 const isMissing = (error: unknown) => error instanceof ApiFailure && error.status === 404;
@@ -38,6 +38,7 @@ let current: DevicesApi = http;
 // The production live screen reads through this one getter, so liveStream.ts never imports this file (and its Planned
 // surface) and the api -> planned -> liveStream graph stays acyclic.
 setLiveDevicesApi(() => current);
+setServiceToolsSource((signal) => current.tools(signal));
 let version = 0;
 /** What the one strip probe found: read once per client, so the panel strip asks the service one time. */
 type Probe = { kind: "list"; list: DeviceList } | { kind: "missing" } | { kind: "failed" };
