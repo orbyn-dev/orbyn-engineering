@@ -17,6 +17,9 @@ export function ownStateName(state: IssueState): string | null {
   return name === "" || name === "Open" || name === "Closed" || name === stateWord(state) ? null : name;
 }
 
+/** The two-letter badge of each tracker in the tracker menu, the toolbar button and the Connect rows: fixed, so no two draw the same. */
+export const TRACKER_BADGES: Record<TrackerKind, string> = { github: "GH", gitlab: "GL", forgejo: "FJ", azure_devops: "AZ", linear: "LN" };
+
 export const trackerName = (tracker: TrackerKind): string => TRACKER_NAMES[tracker];
 
 export const isTracker = (value: string): value is TrackerKind => (TRACKER_KINDS as readonly string[]).includes(value);

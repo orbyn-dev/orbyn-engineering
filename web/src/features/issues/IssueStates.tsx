@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { navigate } from "../../product/state/route";
 import { Button } from "../../ui/controls";
 import { TRACKER_KINDS, type IssueList, type TrackerKind, type TrackerRow } from "./contract";
-import { trackerName } from "./model";
+import { TRACKER_BADGES, trackerName } from "./model";
 
 /** The one-block states of the list: nothing to show, no way to reach the tracker, no tracker at all. */
 export function Block({ icon, title, children, actions, heading = true, className }: { icon: ReactNode; title: string; children?: ReactNode; actions?: ReactNode; heading?: boolean; className?: string }) {
@@ -128,7 +128,7 @@ export function NotConnected({ rows }: { rows: TrackerRow[] }) {
       <ul>
         {known.map((row) => (
           <li key={row.tracker}>
-            <span className="iss-badge" aria-hidden>{trackerName(row.tracker).slice(0, 2).toUpperCase()}</span>
+            <span className="iss-badge" aria-hidden>{TRACKER_BADGES[row.tracker]}</span>
             <span className="iss-connect-name"><b>{trackerName(row.tracker)}</b><span>{BLURB[row.tracker]}</span></span>
             {row.connected ? (
               <span className="iss-quiet">Connected</span>
