@@ -23,6 +23,9 @@
  * `failWrites(500 | 429 | null, { retryAfter })` makes every POST, PUT and DELETE answer that status with a GitLab-style JSON
  * message (a `429` may carry `Retry-After`) while still recording the request and storing nothing; GETs stay normal.
  *
+ * `failListPage(page, 500)` makes `GET /issues` for that one page number answer `500` (recorded), and `holdListPage(page)` holds that page's
+ * answer until the returned function is called, so a spec can observe a list page that is still loading.
+ *
  * The token travels only in the `PRIVATE-TOKEN` header. It is checked here and never recorded, logged or echoed: a request
  * records its method, path (as sent, `%2F` kept), query, its parsed JSON body (the client sends no secret in one) and whether
  * the header matched.
@@ -97,6 +100,10 @@ export interface GitLabStandIn {
   user: string;
   /** Makes every write (POST, PUT, DELETE) answer `status` without storing it, or `null` to answer normally again. GETs are unaffected. */
   failWrites(status: 500 | 429 | null, options?: { retryAfter?: string }): void;
+  /** Makes `GET /issues` for that page number answer `status` (recorded, nothing stored), or `null` to answer normally again. Other pages and routes are unaffected. */
+  failListPage(page: number | null, status?: 500): void;
+  /** Holds every `GET /issues` for that page number (it is recorded on arrival, answered only after the returned function is called). */
+  holdListPage(page: number): () => void;
   /** One issue as the stand-in stores it now (a copy). */
   issue(iid: number): GitLabIssueFixture | undefined;
   /** The awards stored on one issue, or on one of its notes when `note` is given (a copy). */
@@ -175,6 +182,8 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
   for (const issue of issues.values()) if (issue.state === "closed") closedAt.set(issue.iid, STAMP);
   const requests: RecordedGitLabRequest[] = [];
   let failing: { status: 500 | 429; retryAfter?: string } | null = null;
+  let failingPage: { page: number; status: 500 } | null = null;
+  const holds = new Map<number, Promise<void>>();
   let origin = "";
   const prefix = `/api/v4/projects/${scope.replace(/\//g, "%2F")}`;
   const person = (id: number) => people.find((candidate) => candidate.id === id);
@@ -233,6 +242,9 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
         return answer(200, { statistics: { counts: { opened: all.filter((row) => row.state === "opened").length, closed: all.filter((row) => row.state === "closed").length, all: all.length } } });
       }
       if (method === "GET" && rest === "/issues") {
+        const held = holds.get(page);
+        if (held) await held;
+        if (failingPage && failingPage.page === page) return answer(failingPage.status, { message: "500 Internal Server Error (stand-in list page)" });
         const wanted = query.state ?? "opened";
         const labelled = (query.labels ?? "").split(",").filter((name) => name !== "");
         const needle = (query.search ?? "").toLowerCase();
@@ -338,6 +350,17 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
       awards.filter((row) => row.iid === iid && row.note === note).map(({ id: _id, ...row }) => ({ ...row })),
     failWrites: (status, options) => {
       failing = status === null ? null : { status, ...(options?.retryAfter === undefined ? {} : { retryAfter: options.retryAfter }) };
+    },
+    failListPage: (page, status = 500) => {
+      failingPage = page === null ? null : { page, status };
+    },
+    holdListPage: (page) => {
+      let release = () => {};
+      holds.set(page, new Promise<void>((done) => { release = done; }));
+      return () => {
+        holds.delete(page);
+        release();
+      };
     },
     issue: (iid) => {
       const found = issues.get(iid);
