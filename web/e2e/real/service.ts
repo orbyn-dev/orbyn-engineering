@@ -12,6 +12,8 @@ import type { WireThreadEvent } from "../../src/api/types";
 
 const WEB = resolve(import.meta.dirname, "../..");
 const BIN = process.env.ORBYN_BIN ?? resolve(WEB, "../target/debug/orbynd");
+/** The protocol double the fake engines run, beside the service binary. */
+export const FAKE_ENGINE = resolve(BIN, "../orbyn-fake-engine");
 
 /** The shell from `npm run test:e2e:install`, so the service's previews never open an installed browser. */
 function headlessShell(): string {
