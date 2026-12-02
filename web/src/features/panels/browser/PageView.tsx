@@ -68,7 +68,7 @@ export function PageView({
   const send = (body: { kind: string; x?: number; y?: number; delta_y?: number; text?: string }) => {
     if (!human) return;
     sendPreviewInput(threadId, tab.id, body).catch((failure: unknown) =>
-      pushToast(`Couldn't reach the page. ${toFailure(failure).message}`),
+      pushToast(`Couldn’t reach the page. ${toFailure(failure).message}`),
     );
   };
   // The size the page has, or was last asked to take. The tab list only catches up
