@@ -185,6 +185,28 @@ pub struct TerminalAttentionOpen {
 }
 }
 
+wire_enum! {
+/// The two answers a yes/no item takes.
+pub enum TerminalAnswerYesNo {
+    Yes,
+    No,
+}
+}
+
+wire! {
+/// `POST /api/threads/{id}/terminals/{terminal}/answer`: the person's answer to one waiting item, typed for them. Exactly one
+/// of `text` and `yes_no`. The service writes the text, or `y` / `n`, and one Enter to the terminal, and keeps neither.
+#[serde(deny_unknown_fields)]
+pub struct TerminalAttentionAnswer {
+    /// The `id` of the waiting item, from `GET .../terminal-attention`.
+    pub item_id: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub yes_no: Option<TerminalAnswerYesNo>,
+}
+}
+
 wire! {
 /// One frame of `GET /api/threads/{id}/terminals/{terminal}/output/events`: a
 /// terminal's output as it is produced. Text is UTF-8, so a character split across
