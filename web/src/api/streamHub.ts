@@ -30,8 +30,6 @@ export interface HubSink {
 }
 
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
-/** The service sends a keep-alive every 15 s; a stream that said nothing for this long is half dead. */
-const IDLE_MS = 45_000;
 /** One unanswered subscribe would hold every later one in the chain: it ends as a failed request and the stream is dropped. */
 const POST_TIMEOUT_MS = 15_000;
 /** How long the old streams stay in use after the service said it has no room for another shared stream. */
@@ -244,11 +242,8 @@ class Hub {
     if (this.topics.size === 0 && this.waiting.size === 0) this.close();
   }
 
-  /**
-   * The current stream is unusable: close it and reconnect with backoff. A silent stream (`quiet`) is only suspected, not known to
-   * have lost anything: it reconnects at once and tells no follow, which resubscribes from its own seq.
-   */
-  private drop(quiet = false) {
+  /** The current stream is unusable: close it and reconnect with backoff. */
+  private drop() {
     this.controller?.abort();
     this.controller = null;
     this.streamId = null;
@@ -256,12 +251,12 @@ class Hub {
     this.stable = undefined;
     this.topics.forEach((topic) => {
       topic.sent = false;
-      if (!quiet) topic.sinks.forEach((sink) => sink.status("down"));
+      topic.sinks.forEach((sink) => sink.status("down"));
     });
     // Follows, or callers still waiting to learn whether the service has the stream, are the reason to try again.
     if ((this.topics.size === 0 && this.waiting.size === 0) || this.timer !== undefined) return;
-    const delay = quiet ? 0 : (BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)] ?? 8000);
-    if (!quiet) this.attempt += 1;
+    const delay = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)] ?? 8000;
+    this.attempt += 1;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.connect();
@@ -302,16 +297,6 @@ class Hub {
     if (this.controller || this.support === "no") return;
     const controller = new AbortController();
     this.controller = controller;
-    let silent = false;
-    let watchdog: ReturnType<typeof setTimeout> | undefined;
-    const watch = () => {
-      if (watchdog !== undefined) clearTimeout(watchdog);
-      watchdog = setTimeout(() => {
-        silent = true;
-        controller.abort();
-      }, IDLE_MS);
-    };
-    watch();
     try {
       const response = await fetch(serviceUrl("/api/stream"), {
         signal: controller.signal,
@@ -337,16 +322,13 @@ class Hub {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        watch();
         this.read(controller, parser.push(value));
       }
     } catch {
       // Retried below, unless this stream was stopped.
-    } finally {
-      if (watchdog !== undefined) clearTimeout(watchdog);
     }
-    if ((controller.signal.aborted && !silent) || this.controller !== controller) return;
-    this.drop(silent);
+    if (controller.signal.aborted || this.controller !== controller) return;
+    this.drop();
   }
 
   private read(controller: AbortController, datas: string[]) {
