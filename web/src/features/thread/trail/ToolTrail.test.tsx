@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TimelineRow } from "../items";
@@ -472,6 +472,42 @@ describe("the trail of tool calls", () => {
     await openAll();
     await userEvent.click(screen.getByRole("button", { name: "Raw result" }));
     expect(await screen.findByRole("dialog", { name: "Item details" })).toBeInTheDocument();
+  });
+
+  it("offers Open full log for a capped output and opens the whole output in a dialog (frame x-chat-tool)", async () => {
+    const output = Array.from({ length: 20 }, (_, n) => `line ${n}`).join("\n");
+    render(<Trail items={[make("Bash", { command: "seq 20" }, { exitCode: 0, result: output })]} />);
+    await openAll();
+    // The block is capped, so the last lines sit under the fade and are not reachable inline.
+    expect(document.querySelector(".co.cap")).not.toBeNull();
+    const open = screen.getByRole("button", { name: /Open full log/ });
+    expect(open).toHaveTextContent("8 more lines");
+    await userEvent.click(open);
+    const dialog = await screen.findByRole("dialog", { name: "Full log" });
+    expect(dialog).toHaveTextContent("line 19");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Full log" })).toBeNull();
+  });
+
+  it("does not offer Open full log for a short output (frame x-chat-tool)", async () => {
+    render(<Trail items={[make("Bash", { command: "echo hi" }, { exitCode: 0, result: "hi\nthere" })]} />);
+    await openAll();
+    expect(screen.queryByRole("button", { name: /Open full log/ })).toBeNull();
+  });
+
+  it("does not reopen the full log after the thread unmounts with it open and comes back (frame x-chat-tool)", async () => {
+    const output = Array.from({ length: 20 }, (_, n) => `line ${n}`).join("\n");
+    // One item kept across both renders: its key is stable, so the thread's retained bucket would carry a kept flag.
+    const item = make("Bash", { command: "seq 20" }, { exitCode: 0, result: output });
+    const first = render(<Trail items={[item]} />);
+    await openAll();
+    await userEvent.click(screen.getByRole("button", { name: /Open full log/ }));
+    expect(await screen.findByRole("dialog", { name: "Full log" })).toBeInTheDocument();
+    // The thread leaves the page with the dialog still open, then comes back within the bucket's retention.
+    first.unmount();
+    render(<Trail items={[item]} />);
+    await openAll();
+    expect(screen.queryByRole("dialog", { name: "Full log" })).toBeNull();
   });
 });
 
