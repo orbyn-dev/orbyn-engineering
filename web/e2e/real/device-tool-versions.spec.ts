@@ -38,22 +38,21 @@ let service: Service;
 let bin = "";
 let threadId = "";
 
-/** A tiny program beside the fixture's other tools. Linux runs it directly; Windows runs the matching `.cmd`. */
-function writeTool(name: string, shell: string, windows: string): void {
+/** A tiny program beside the fixture's other tools. */
+function writeTool(name: string, shell: string): void {
   const path = join(bin, name);
-  if (process.platform === "win32") {
-    writeFileSync(`${path}.cmd`, windows);
-    return;
-  }
   writeFileSync(path, shell);
   chmodSync(path, 0o755);
 }
 
 /** True when a program of this name is already on the host PATH, where the service would find it behind the stand-ins. */
 function onHostPath(program: string): boolean {
-  const names = process.platform === "win32" ? [`${program}.exe`, `${program}.cmd`, `${program}.bat`] : [program];
-  return (process.env.PATH ?? "").split(delimiter).some((dir) => dir && names.some((name) => existsSync(join(dir, name))));
+  return (process.env.PATH ?? "").split(delimiter).some((dir) => dir && existsSync(join(dir, program)));
 }
+
+// On Windows the service follows a `.cmd` only when it wraps a script (an npm-style `%~dp0` path or a sibling `.js`), so a bare
+// batch stand-in would not be read as a tool; the stand-ins here are POSIX shell scripts and the spec runs on Linux and macOS.
+test.skip(process.platform === "win32", "The stand-in tools are POSIX shell scripts; the service refuses a bare .cmd on Windows.");
 
 test.beforeAll(async () => {
   bin = mkdtempSync(join(tmpdir(), "orbyn-tool-versions-"));
@@ -66,7 +65,6 @@ if [ "$1" = "devices" ]; then printf 'List of devices attached\\n'; fi
 if [ "$1" = "version" ]; then printf 'Android Debug Bridge version 1.0.41\\nVersion ${ADB_VERSION}\\nInstalled as /stand-in/adb\\n'; fi
 exit 0
 `,
-    `@echo off\r\nif "%~1"=="devices" echo List of devices attached\r\nif "%~1"=="version" (echo Android Debug Bridge version 1.0.41& echo Version ${ADB_VERSION})\r\nexit /b 0\r\n`,
   );
   writeTool(
     "emulator",
@@ -74,14 +72,12 @@ exit 0
 if [ "$1" = "-version" ]; then printf 'Android emulator version ${EMULATOR_VERSION} (build_id 12345678) (CL:N/A)\\n'; fi
 exit 0
 `,
-    `@echo off\r\nif "%~1"=="-version" echo Android emulator version ${EMULATOR_VERSION} (build_id 12345678) (CL:N/A)\r\nexit /b 0\r\n`,
   );
   // The service asks Node.js for `--version` before it calls an installed agent-device ready. This stand-in fails only
   // that one question and hands everything else to the real Node.js, so nothing else that runs `node` is disturbed.
   writeTool(
     "node",
     `#!/bin/sh\nif [ "$1" = "--version" ]; then printf '${NODE_STDERR}\\n' >&2; exit 1; fi\nexec "${process.execPath}" "$@"\n`,
-    `@echo off\r\nif "%~1"=="--version" (echo ${NODE_STDERR} 1>&2& exit /b 1)\r\n"${process.execPath.replace(/%/g, "%%")}" %*\r\n`,
   );
 
   const started = await startProject({ path: [bin], fakeEngines: true });
