@@ -542,6 +542,7 @@
     ["POST","/api/threads/{id}/steer","local"],
     ["POST","/api/threads/{id}/switch-engine","local"],
     ["POST","/api/threads/{id}/terminals","person"],
+    ["POST","/api/threads/{id}/terminals/{terminal}/answer","person"],
     ["POST","/api/threads/{id}/title","local"],
     ["POST","/api/threads/{id}/transcripts","person"],
     ["POST","/api/threads/{id}/vcs/refresh-status","local"],
