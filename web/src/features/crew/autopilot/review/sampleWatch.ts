@@ -117,7 +117,7 @@ export const watchFlaky: WatchData = {
       { text: "With 9be4410, the check failed once.", evidence: "npm test auth/redirect · exit 1 · 15:20", ok: false },
       { text: "With 9be4410, it passed on the re-run.", evidence: "npm test auth/redirect · exit 0 · 15:24", ok: true },
       {
-        text: "",
+        text: "Without 9be4410, it passes.",
         evidence: "npm test auth/redirect · exit 0 · 15:28",
         note: "A failure that doesn’t reproduce could be a flaky test, so it is not treated as certain.",
         ok: true,
