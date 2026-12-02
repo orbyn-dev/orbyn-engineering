@@ -1,8 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
-import { wire, wireWrites } from "../../wire.test-support";
+import { holdFetch, wire, wireWrites } from "../../wire.test-support";
 import type { EngineStatus } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -85,6 +85,38 @@ it("shows the import step only when a scan finds sessions to bring in (frame wel
   await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
   expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
   expect(useUi.getState().welcomeStep).toBeNull();
+});
+
+it("opens the import step when the scan resolves while access.save() is running (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  // Hold the scan so it is still pending at Continue, and hold the save so the scan can resolve mid-save.
+  const scan = holdFetch("GET", "/api/history/sessions", { times: 1 });
+  const save = holdFetch("PUT", /\/api\/settings\/preferences$/, { times: 1 });
+  useUi.getState().setWelcomeStep(3);
+  const onClose = vi.fn();
+  render(<WelcomeWizard onClose={onClose} />);
+  expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  await waitFor(() => expect(scan.signals).toHaveLength(1));
+  // Choose a mode other than the saved default so Continue runs access.save().
+  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  // The save is in flight, holding the empty, still-pending scan it captured at click time. The save
+  // request carries no abort signal, so its being sent is read from the wire rather than from save.signals.
+  await waitFor(() => expect(wireWrites().some((call) => call.path === "/api/settings/preferences")).toBe(true));
+  // The scan resolves with sessions while the save is still held; drain its continuation so the ref updates.
+  await act(async () => {
+    scan.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  // The save returns last; the done handler reads the latest scan, so the import step opens, not close.
+  await act(async () => {
+    save.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it("keeps Continue off until a project is added, then lists it under Added and drops Skip for now", async () => {

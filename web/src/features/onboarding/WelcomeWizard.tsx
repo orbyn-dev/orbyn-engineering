@@ -1,5 +1,5 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, queryPreferences, scanHistory, updatePreferences } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
@@ -241,6 +241,10 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   // Read once so the access step knows whether an import step follows; a failed read just skips it.
   const history = useAsync("welcome-history", (signal) => scanHistory(signal));
   const toImport = importableSessions(history.data?.sessions);
+  // The latest scan, read after access.save() so a scan that resolves during the save is not missed.
+  // `ready` is the only state with a settled result; loading or error means finalize without an import step.
+  const latestScan = useRef<{ resolved: boolean; sessions: HistorySession[] }>({ resolved: false, sessions: [] });
+  latestScan.current = { resolved: history.status === "ready", sessions: toImport };
   const finish = () => {
     useUi.getState().setPrefs({ welcomeDone: true });
     setStep(null);
@@ -265,8 +269,11 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
     setSaving(true);
     try {
       if (choice !== access.saved) await access.save(choice);
-      // Bring in found history as a last step; with nothing to import, close straight away.
-      if (toImport.length > 0) setStep(HISTORY_STEP);
+      // The scan may have resolved while the save ran, so read the latest result, not the one captured
+      // at click. Open the import step only once the scan has resolved with eligible sessions; finalize
+      // straight away when it is still unresolved or found none.
+      const scan = latestScan.current;
+      if (scan.resolved && scan.sessions.length > 0) setStep(HISTORY_STEP);
       else finalize();
     } catch (failure) {
       pushToast(`Couldn't save the access mode. ${toFailure(failure).message}`);

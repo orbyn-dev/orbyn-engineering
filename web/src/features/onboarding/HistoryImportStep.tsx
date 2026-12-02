@@ -1,47 +1,30 @@
-import { useEffect, useRef, useState } from "react";
-import { importHistorySession } from "./api";
+import { useEffect, useRef } from "react";
+import { startHistoryImport, useHistoryImport } from "./historyImport";
 import type { HistorySession } from "../../generated/HistorySession";
-import { useWorkspace } from "../../product/state/workspace";
 import { Button } from "../../ui/controls";
 
 /**
  * The welcome flow's last step: bring the agent sessions the scan found in as threads,
- * one at a time, showing how far it has reached. The import runs client-side off the same
- * per-session API that Settings uses, so Run in background simply closes the welcome and
- * lets the loop finish on its own; there is no server-side progress to subscribe to.
+ * one at a time, showing how far it has reached. The task lives outside this component in the
+ * history-import store, so going Back and returning observes the one running import rather than
+ * starting a second. The import runs client-side off the same per-session API that Settings uses,
+ * so Run in background simply closes the welcome and lets the loop finish on its own; there is no
+ * server-side progress to subscribe to.
  */
 export function HistoryImportStep({ sessions, onBack, onFinish }: { sessions: readonly HistorySession[]; onBack(): void; onFinish(): void }) {
   const total = sessions.length;
-  const [done, setDone] = useState(0);
-  const [failed, setFailed] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
-  // The loop runs once and keeps going after the welcome closes, so it is not tied to an effect cleanup.
-  const started = useRef(false);
+  const task = useHistoryImport();
 
   useEffect(() => heading.current?.focus(), []);
 
+  // Start on mount, or observe the task a previous mount left running over the same scan.
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    void (async () => {
-      let ok = 0;
-      let bad = 0;
-      for (const session of sessions) {
-        try {
-          await importHistorySession(session.engine, session.session_id);
-          ok += 1;
-        } catch {
-          bad += 1;
-        }
-        setDone(ok);
-        setFailed(bad);
-      }
-      await useWorkspace.getState().refreshAll();
-    })();
-    // sessions is fixed for the life of this step; the loop is meant to run exactly once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    startHistoryImport(sessions);
+  }, [sessions]);
 
+  const done = task?.done ?? 0;
+  const failed = task?.failed ?? 0;
   const settled = done + failed;
   const complete = settled >= total;
   const percent = total === 0 ? 100 : Math.round((settled / total) * 100);

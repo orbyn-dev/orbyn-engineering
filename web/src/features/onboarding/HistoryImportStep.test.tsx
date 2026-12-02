@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
-import { wireWrites } from "../../wire.test-support";
+import { holdFetch, wireWrites } from "../../wire.test-support";
 import type { HistorySession } from "../../generated/HistorySession";
 import { HistoryImportStep } from "./HistoryImportStep";
 
@@ -52,6 +52,27 @@ it("Run in background closes the welcome while the import carries on (frame welc
   // Run in background is always available: it does not wait for the import to settle.
   await user.click(screen.getByRole("button", { name: "Run in background" }));
   expect(onFinish).toHaveBeenCalledTimes(1);
+});
+
+it("imports each session once and keeps the progress when the step is left and re-entered (frame welcome-history-importing)", async () => {
+  // Hold the first import's reply so the step is left (Back) mid-import and re-entered (Continue).
+  const held = holdFetch("POST", "/api/history/import", { times: 1 });
+  const sessions = [session("h1"), session("h2")];
+  const first = render(<HistoryImportStep sessions={sessions} onBack={() => undefined} onFinish={() => undefined} />);
+  // The first session's import is on its way, held before its reply lands.
+  await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
+  // Back: the step unmounts while the import runs on in the store.
+  first.unmount();
+  held.release();
+  // Continue: a fresh step over the same scan observes the running task instead of starting another.
+  render(<HistoryImportStep sessions={sessions} onBack={() => undefined} onFinish={() => undefined} />);
+  await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
+  // Each session was imported exactly once across both mounts; the progress carried on, it did not restart.
+  expect(wireWrites().filter((call) => call.path === "/api/history/import")).toEqual([
+    { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h1" } },
+    { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h2" } },
+  ]);
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
 });
 
 it("counts a failed session and names where to retry it (frame welcome-history-importing)", async () => {
