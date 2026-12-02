@@ -77,7 +77,7 @@ export function draftOf(one: Pick<IssueSummary, "display_key" | "title" | "track
 }
 
 export interface IssuesMock extends IssuesApi {
-  /** Every write the screens made, in order: `link:<thread>:<key>`, `unlink:<thread>:<key>`, `start:<key>:<project>`, `connect:<tracker>:<host>`, `disconnect:<tracker>`. */
+  /** Every write the screens made, in order: `link:<thread>:<key>`, `unlink:<thread>:<key>`, `start:<key>:<project>`, `connect:<tracker>:<host>` (with `:<scope>` when a scope was sent), `disconnect:<tracker>`. */
   writes: string[];
   /** The first message of every thread started, exactly as the screen sent it. */
   messages: string[];
@@ -407,7 +407,7 @@ export function createIssuesMock(init: {
     },
     // The token is never kept and never put in `writes`: the log says which tracker and which host, nothing else.
     connect: async (tracker, input) => {
-      writes.push(`connect:${tracker}:${input.host ?? ""}`);
+      writes.push(`connect:${tracker}:${input.host ?? ""}${input.scope ? `:${input.scope}` : ""}`);
       await wait();
       if (fail === "unreachable") { fail = null; throw new ApiFailure("tracker_unavailable", `Orbyn could not reach ${(input.host ?? "that address").replace(/^https:\/\//, "")}. Check the address, or try again.`, 502); }
       if (fail === "host") { fail = null; throw new ApiFailure("invalid", "That host is not allowed: it must start with https://.", 400); }
