@@ -9,6 +9,8 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 - Each job builds with updater files, checks the bundle, packs the CLI, writes checksums and an inventory (`scripts/release-evidence.mjs`), and uploads a 14-day artifact.
 - Installer contents are not covered by that lockfile inventory. `node scripts/installer-scan.mjs <out-dir> <installer>...` writes `installer-scan.json` with one entry per file: `scanned` (a scanner listed components, and its full BOM is kept beside the report), `incomplete` (the scanner failed or listed nothing), or `skipped` (no scanner was found, so the contents were not inspected). A skipped or incomplete installer makes the summary say `INCOMPLETE` and must not be read as clean. The release job installs syft v1.57.2 (the `anchore/sbom-action` download step, pinned by commit) and scans each updater `.tar.gz` and `-setup.exe`; syft lists nothing inside a `.dmg`, so the macOS app is covered through its `.tar.gz` and a `.dmg` is never scanned directly. Whether syft lists anything inside the NSIS installer is UNVERIFIED until a Windows run; an empty result is recorded as `incomplete`. Locally, set `ORBYN_SBOM_SCANNER` to a syft-compatible program or put `syft` on PATH.
 - `ci.yml` also builds a desktop bundle (`Unsigned desktop build`) on pull requests and pushes to main; on macOS it is ad-hoc signed with the same config and verified.
+- `release.yml` also has `Updater end to end (windows-2022)`, run by hand with the rest of that workflow: it runs `scripts/updater-e2e-windows.mjs`, takes no secret, publishes nothing and is not required. The
+  macOS harness has no CI job and stays local. Neither job is part of `ci.yml`, so no pull request waits for one.
 
 ## What is signed
 
@@ -65,22 +67,58 @@ Each item is UNVERIFIED: only CI has run.
 - UNVERIFIED: `orbyn://` links open the app on macOS and Windows.
 - UNVERIFIED: keep-awake (`caffeinate`, `SetThreadExecutionState`).
 - UNVERIFIED: notifications in WKWebView and WebView2.
-- UNVERIFIED: SmartScreen behaviour on the unsigned NSIS installer.
 - UNVERIFIED: macOS Screen Recording, Accessibility and folder access are re-granted after an update.
 - UNVERIFIED: Gatekeeper behaviour with the ad-hoc signed bundle on current macOS (Open Anyway, or "damaged").
-- UNVERIFIED: the updater end to end on Windows (issue #515).
+- UNVERIFIED: SmartScreen on a Windows installer that arrived through a browser, which is the only way it
+  gets a mark-of-the-web. The updater's own download over https is not exercised end to end either (the
+  local harness serves loopback `http`), and the WebView2 bootstrapper is never needed on a machine that
+  already has WebView2.
 
-The updater's macOS local leg has a harness in `scripts/updater-e2e-macos.mjs` (issue #515). It
-builds two throwaway releases with a generated minisign key pair, serves `latest.json` and the
-app archive from a loopback server (fixed port 47155, since the endpoint is compiled in; `ORBYN_UPDATER_E2E_PORT` overrides it), installs v1 into a sandbox, and covers the happy path, a
-wrong-key signature, a version-binding mismatch and a no-update answer. The test apps carry a throwaway bundle identifier (`com.kinqsradio.orbyn.engineering.updater-e2e`): the single-instance plugin keys a fixed `/tmp` socket on the identifier, so with the real identifier any installed Orbyn app would swallow every launch. Its limits: macOS arm64
-only; throwaway keys; loopback `http` through `dangerousInsecureTransportProtocol` (the
-production build uses https); a debug-assertions service so `ORBYN_DEV_DISABLE_PERSON_KEY`
-bypasses the person-key gate (the gate itself is not exercised); and an ad hoc signed bundle, so
-Gatekeeper and Developer ID notarization are not exercised. The relaunch uses Tauri's direct-spawn
-fallback because LaunchServices would drop the sandbox environment, so the preferred
-LaunchServices restart is not exercised. Windows is not covered.
+## The updater end to end
 
-result: see the line below
+The updater has a local harness per platform (issue #515): `scripts/updater-e2e-macos.mjs` and
+`scripts/updater-e2e-windows.mjs`, with their pure helpers in `scripts/updater-e2e-lib.mjs`. Each builds
+two throwaway releases (`0.1.0` and `0.1.1`) with a generated minisign key pair, serves `latest.json`
+and the update artifact from a loopback server (fixed port 47155, since the endpoint is compiled in;
+`ORBYN_UPDATER_E2E_PORT` overrides it), installs `0.1.0` into a sandbox, and covers the happy path, a
+wrong-key signature, a version-binding mismatch and a no-update answer. Neither needs the release key,
+the endpoint or a certificate.
 
-Last run: 1 Dec 2026, macOS 27 arm64 (Apple silicon), all four cases passed on real builds: happy path (available, downloading, ready, installing; installed 0.1.1 and relaunched), wrong key and version binding (both refused before ready, 0.1.0 kept), no update (idle). Windows was not run.
+macOS (`scripts/updater-e2e-macos.mjs`): arm64 only. The test apps carry a throwaway bundle identifier
+(`com.kinqsradio.orbyn.engineering.updater-e2e`): the single-instance plugin keys a fixed `/tmp` socket
+on the identifier, so with the real identifier any installed Orbyn app would swallow every launch. Its
+limits: throwaway keys; loopback `http` through `dangerousInsecureTransportProtocol` (the production
+build uses https); a debug-assertions service so `ORBYN_DEV_DISABLE_PERSON_KEY` bypasses the person-key
+gate (the gate itself is not exercised); an ad hoc signed bundle, so Gatekeeper and Developer ID
+notarization are not exercised; and the relaunch uses Tauri's direct-spawn fallback because
+LaunchServices would drop the sandbox environment, so the preferred LaunchServices restart is not
+exercised.
+
+Windows (`scripts/updater-e2e-windows.mjs`): x64 only, and the same four cases against the NSIS build.
+The differences it has to handle: the app is a per-user NSIS install, not a bundle, so each case
+installs `0.1.0` silently into a directory of its own with `/S /D=`, because the installer otherwise
+reuses the directory it remembers under `HKCU\Software\<publisher>\<product>` and a leftover uninstall
+entry makes it exit 0 without installing anything (both probed); the updater artifact is the
+`-setup.exe` itself, not a zip, so the plugin writes the raw installer to a temp `.exe` and runs it;
+`Update::install` hands over with `/P /UPDATE /R` and `std::process::exit(0)`, so a case watches its own
+process exit with code 0 and then waits for the installer to replace the program; the installed version
+is the executable's PE version resource plus the uninstall entry's `DisplayVersion`; a relaunch is
+`taskkill` and a process table rather than signals, and it is witnessed by a new service pid in
+`service.json`, since the restarted copy can leave the process table before a poll sees it. It also runs
+unsigned, which is enough: the updater verifies the minisign signature over the artifact, not the
+installer's Authenticode signature, so the throwaway NSIS build exercises the same assertions the
+release path does. Its limits: throwaway product name and identifier, throwaway keys, loopback `http`
+through `dangerousInsecureTransportProtocol`, the debug-assertions service profile, no Authenticode and
+no SmartScreen (a loopback download carries no mark-of-the-web), one sandboxed environment reaching the
+installer and the restarted app, so nothing here measures a real profile's paths, and the Windows leg
+of `release.yml` is manual (`workflow_dispatch`), not a required check.
+
+Last run: 1 Dec 2026, macOS 27 arm64 (Apple silicon), all four cases passed on real builds: happy path
+(available, downloading, ready, installing; installed 0.1.1 and relaunched), wrong key and version
+binding (both refused before ready, 0.1.0 kept), no update (idle).
+
+Last run: 3 Dec 2026, Windows 11 (build 10.0.26300) x64, all four cases passed on real 0.1.0 and 0.1.1
+NSIS builds: happy path (available, ready, installing; the executable and the uninstall entry report
+0.1.1, a new service pid answered and the old process exited with code 0), wrong key and version binding
+(both refused before ready, 0.1.0 kept), no update (idle). Both builds, the four cases and the uninstall
+also completed from an empty work directory.

@@ -165,3 +165,61 @@ jobs:
           path: release-evidence
           if-no-files-found: error
           retention-days: 14
+
+  # Drives the real updater end to end on Windows (issue #515). It publishes nothing and is not a
+  # required check: it builds its own throwaway 0.1.0 and 0.1.1 releases with generated minisign
+  # keys and serves them from a loopback server, so it takes no release secret, endpoint or
+  # certificate. The macOS leg has no CI job: that harness stays local (docs/releasing.md).
+  updater-e2e:
+    name: Updater end to end (windows-2022)
+    runs-on: windows-2022
+    # Two desktop builds from cold on a runner with no cache of its own; the required desktop jobs
+    # stay well under this.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            .
+            desktop/src-tauri
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # The engine host is built from the running Node, and only Node 22's has the single-executable
+          # fuse (scripts/node-host-check.mjs): another major fails the release build on purpose.
+          node-version: 22
+      - run: npm ci
+        working-directory: web
+      - run: npm ci
+        working-directory: desktop
+      # Tauri downloads NSIS and its plugins at build time; keyed on the CLI that picks the versions.
+      - name: Tauri CLI version
+        id: tauri
+        shell: bash
+        run: echo "version=$(node -p "require('@tauri-apps/cli/package.json').version")" >> "$GITHUB_OUTPUT"
+        working-directory: desktop
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\tauri
+          key: tauri-tools-${{ runner.os }}-${{ steps.tauri.outputs.version }}
+      - name: Run the updater end to end
+        shell: bash
+        # The harness generates its own keys, builds both releases, installs 0.1.0 per-user under a
+        # throwaway product name and uninstalls it again; nothing here reads a secret. pipefail keeps
+        # the harness's exit code through tee.
+        run: |
+          set -o pipefail
+          node scripts/updater-e2e-windows.mjs 2>&1 | tee updater-e2e.log
+      - name: Keep the run's log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: updater-e2e-log
+          path: updater-e2e.log
+          retention-days: 3
+          if-no-files-found: ignore
