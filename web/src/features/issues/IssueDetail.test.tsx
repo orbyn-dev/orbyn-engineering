@@ -565,9 +565,6 @@ it("says when a closed issue was closed in the header line, after its state, and
   const closedAt = await screen.findByText("closed 2 days ago", { selector: ".page-sub-item" });
   expect(closedAt.previousElementSibling).toHaveTextContent("Closed");
 });
-  const line = heading.closest("header, div")?.querySelector(".page-sub") ?? document.querySelector(".page-sub");
-  expect(line).toHaveTextContent(/Closed.*closed 2 days ago/);
-});
 
 it("says nothing of a close time in the header line when the tracker gives no date, or the issue is open", async () => {
   setIssuesApi(createIssuesMock());
