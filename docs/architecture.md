@@ -3201,6 +3201,14 @@ a device-local turn budget (`crew_turn_budget`, whole turns; 0 or unset is no bu
 has spent them, before anything is stored or sent, and never stops a task already running. That budget fails closed: a budget or a spend
 no read can settle refuses the start, so an unknown count is never read as under budget. A worker's file change is checked
 against its lease at the gate, before the write, and refused with the lease's own refusal; a command it runs is not read.
+Page checks that successfully save a capture or pixel-difference PNG now name that file in their core-written Evidence.
+The PNG is retained under its task in a content-addressed evidence folder: a later capture never replaces older bytes.
+Only the kind, constant logical name and exact content hash reach Flow; no image path or bytes are served.
+A skipped check, missing image or failed capture write names no artifact. Optional difference-image write failure names no difference artifact.
+A person's re-run keeps files in a separate namespace and still writes no verification Evidence or Gate.
+The payloads have no new reader or automatic retention/deletion policy; hash-only Flow does not claim that bytes were pruned.
+Unreferenced captures after an Evidence-write failure remain private files, never inferred into the ledger.
+
 After a run ends, member tools refuse (H7), but the core can verify again and add Evidence and Gates; no state reopens.
 A lease's expiry is read when it is used and a lapsed lease is recorded `expired` and blocks nobody. Its refusals use the Crew Protocol's error codes
 ([Crew group](../crates/orbyn-core/src/crew/README.md)).

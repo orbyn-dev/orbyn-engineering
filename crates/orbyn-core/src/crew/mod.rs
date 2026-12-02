@@ -24,6 +24,7 @@ mod dashboard;
 pub mod dev_seed;
 mod draft;
 pub mod escapes;
+mod evidence_files;
 mod filters;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;

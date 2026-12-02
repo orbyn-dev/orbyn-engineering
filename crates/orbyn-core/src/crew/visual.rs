@@ -11,10 +11,9 @@ use std::time::{Duration, Instant};
 use image::{ImageFormat, Rgba, RgbaImage};
 use orbyn_contracts::{CheckOutcome, DEFAULT_TOLERANCE_PERMILLE, VisualParams};
 
-use super::browser::{
-    HostFailure, MAX_IMAGE_BYTES, PageHost, PageRequest, VIEWPORT, keep, unobserved,
-};
+use super::browser::{HostFailure, MAX_IMAGE_BYTES, PageHost, PageRequest, VIEWPORT, unobserved};
 use super::checks::{Ran, Site, ran};
+use super::evidence_files::{Role, keep};
 use super::preview::Served;
 
 /// The per-channel distance, out of 255, above which a pixel counts as different.
@@ -71,7 +70,7 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, image::ImageError> {
 
 #[allow(clippy::too_many_arguments)]
 async fn compare(
-    check_id: &str,
+    _check_id: &str,
     params: &VisualParams,
     page: &PageHost,
     site: &Site<'_>,
@@ -115,7 +114,7 @@ async fn compare(
         .filter(|png| !png.is_empty() && png.len() <= MAX_IMAGE_BYTES)
         .ok_or("The browser returned no usable image.")?;
     let actual = decode(&png).map_err(|_| "The browser's image was not a PNG.".to_owned())?;
-    keep(&page.evidence, check_id, &png)?;
+    let mut artifacts = vec![keep(&page.evidence, &png, Role::Capture)?];
     let tolerance = params
         .tolerance_permille
         .unwrap_or(DEFAULT_TOLERANCE_PERMILLE);
@@ -133,6 +132,7 @@ async fn compare(
             ),
             started,
         );
+        done.artifacts = artifacts;
         done.names.push(format!("frame: {name}"));
         done.reason = Some("The capture is not the size of the baseline.".into());
         return Ok(done);
@@ -140,8 +140,11 @@ async fn compare(
     let (differing, diff) = diff(baseline, &actual);
     let total = u64::from(baseline.width()) * u64::from(baseline.height());
     let mut out = std::io::Cursor::new(Vec::new());
-    if differing > 0 && diff.write_to(&mut out, ImageFormat::Png).is_ok() {
-        let _ = keep(&page.evidence, &format!("{check_id}-diff"), out.get_ref());
+    if differing > 0
+        && diff.write_to(&mut out, ImageFormat::Png).is_ok()
+        && let Ok(artifact) = keep(&page.evidence, out.get_ref(), Role::Difference)
+    {
+        artifacts.push(artifact);
     }
     // differing / total <= tolerance / 1000, in integers.
     let within = u128::from(differing) * 1000 <= u128::from(tolerance) * u128::from(total);
@@ -159,10 +162,12 @@ async fn compare(
     if within {
         let mut done = ran(CheckOutcome::Pass, description.to_owned(), log, started);
         done.page = Some(detail);
+        done.artifacts = artifacts;
         return Ok(done);
     }
     let mut done = ran(CheckOutcome::Fail, description.to_owned(), log, started);
     done.page = Some(detail);
+    done.artifacts = artifacts;
     done.names.push(format!("frame: {name}"));
     done.reason = Some(format!(
         "{differing} of {total} pixels differ from the baseline, more than {tolerance} per thousand."
