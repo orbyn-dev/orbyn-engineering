@@ -14,14 +14,14 @@ fn fill(folder: &Path, files: usize) {
 }
 
 async fn move_big(core: &Core, project: &Project, id: &str) -> Result<()> {
-    core.explorer_file_action(
-        &project.id,
+    super::write::act(
+        core,
+        project,
         id,
-        &Action::Move {
+        Action::Move {
             path: "big".into(),
             destination: "moved".into(),
         },
-        "test",
     )
     .await
 }
