@@ -170,7 +170,8 @@ class Hub {
   }
 
   private enqueue(task: () => Promise<void>) {
-    this.chain = this.chain.then(task);
+    // A task that throws (a follow's own handler) must not leave every later subscribe behind it.
+    this.chain = this.chain.then(task).catch(() => undefined);
   }
 
   private async post(path: string, body: unknown): Promise<Posted> {
@@ -286,6 +287,7 @@ class Hub {
         controller.abort();
       }, IDLE_MS);
     };
+    watch();
     try {
       const response = await fetch(serviceUrl("/api/stream"), {
         signal: controller.signal,
@@ -308,7 +310,6 @@ class Hub {
       if (!response.ok || !response.body) throw new Error("no stream");
       const parser = new SseParser();
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      watch();
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;

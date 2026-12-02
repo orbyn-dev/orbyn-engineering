@@ -346,4 +346,19 @@ describe("the window's single event stream", () => {
       vi.useRealTimers();
     }
   });
+
+  it("keeps subscribing the other follows when one follow's own handler throws", async () => {
+    const service = standIn();
+    const broken = sink({
+      status: (status) => {
+        if (status === "live") throw new Error("handler broke");
+      },
+    });
+    followTopic("thread:t1", broken.value, () => vi.fn());
+    followTopic("thread:t2", sink().value, () => vi.fn());
+    await settle();
+    followTopic("thread:t3", sink().value, () => vi.fn());
+    await settle();
+    expect(service.posts.map((post) => post.body["topic"])).toEqual(["thread:t1", "thread:t2", "thread:t3"]);
+  });
 });
