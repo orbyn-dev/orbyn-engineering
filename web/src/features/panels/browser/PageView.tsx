@@ -7,15 +7,17 @@ import {
   type MouseEvent,
   type WheelEvent,
 } from "react";
+import { RotateCw, X } from "lucide-react";
 import { serviceSocketUrl } from "../api";
 import { pickPreviewElement, resizePreview, sendPreviewInput } from "../api";
 import { readToken } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
+import { Button, CopyCommand } from "../../../ui/controls";
 import { AgentCursor } from "./AgentCursor";
 import { copyFromPage } from "./PageBridge";
-import { RESIZE_DELAY_MS, RESIZE_SLACK, q } from "./browserModel";
+import { RESIZE_DELAY_MS, RESIZE_SLACK, hostLabel, isLocalUrl, q } from "./browserModel";
 import { ResizeHandles, type PageResize } from "./ResizeHandles";
 import { pageBox, pageSize, type PageSize } from "./viewportResize";
 
@@ -33,6 +35,7 @@ export function PageView({
   picking = false,
   resize = null,
   onPicked,
+  onReload,
 }: {
   threadId: string;
   tab: PreviewTab;
@@ -42,6 +45,8 @@ export function PageView({
   /** Set by the device toolbar while it shows a page at a size of its own. */
   resize?: PageResize | null;
   onPicked?(picked: PickedElement): void;
+  /** Loads the page again, for the dev-server-down note's Reload. */
+  onReload?(): void;
 }) {
   const [frame, setFrame] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
@@ -197,6 +202,23 @@ export function PageView({
         </div>
       ) : picture ? (
         <>{picture}<AgentCursor key={`${threadId}:${tab.id}`} threadId={threadId} tabId={tab.id} image={stage} /></>
+      ) : lost && isLocalUrl(tab.url) ? (
+        // A loopback page that will not load means nothing answered on its port: the dev
+        // server is down. Any other address keeps the general note below, as the lost
+        // signal carries no reason of its own.
+        <div className="browser-devdown" role="alert">
+          <span className="browser-devdown-title">
+            <X size={16} aria-hidden />
+            Can’t reach {hostLabel(tab.url)}
+          </span>
+          <span className="browser-devdown-hint">Nothing is listening on this port. The dev server may have stopped.</span>
+          <CopyCommand command="npm run dev" label="Copy npm run dev" />
+          {onReload ? (
+            <Button small icon={<RotateCw size={14} aria-hidden />} onClick={onReload}>
+              Reload
+            </Button>
+          ) : null}
+        </div>
       ) : (
         <p className="browser-note">{lost ? "Browser connection was refused." : "Connecting..."}</p>
       )}

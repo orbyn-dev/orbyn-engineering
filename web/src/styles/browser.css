@@ -151,6 +151,26 @@
   color: var(--color-muted);
   text-align: center;
 }
+.browser-devdown {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 24px;
+  color: var(--color-muted);
+}
+.browser-devdown-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-danger);
+  font-weight: 500;
+}
+.browser-devdown-hint {
+  color: var(--color-muted);
+}
 .browser-start {
   display: flex;
   flex-direction: column;

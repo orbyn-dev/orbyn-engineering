@@ -11,6 +11,16 @@ export function isLocalUrl(url: string): boolean {
   }
 }
 
+/** The host and port a page is on, as the address bar reads them, or the whole URL when it won't parse. */
+export function hostLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname;
+  } catch {
+    return url;
+  }
+}
+
 export const q = encodeURIComponent;
 export const VIEWPORT = { width: 1280, height: 800 };
 

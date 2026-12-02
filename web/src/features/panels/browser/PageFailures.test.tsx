@@ -104,3 +104,33 @@ it("a download that cannot be saved toasts Couldn't save the download. and the r
   expect(await screen.findByText("Couldn't save the download. The download is gone.")).toBeVisible();
   await waitFor(() => expect(screen.getByRole("list", { name: "Downloads" })).toBeVisible());
 });
+
+const localTab = { ...tab, url: "http://localhost:5173/login" } satisfies PreviewTab;
+
+it("a lost localhost page says nothing is listening on its port and offers npm run dev (frame x-browser-error)", () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+  render(<PageView threadId="t" tab={localTab} />);
+  act(() => FakeSocket.last?.onclose?.());
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("Can’t reach localhost:5173");
+  expect(alert).toHaveTextContent("Nothing is listening on this port. The dev server may have stopped.");
+  expect(screen.getByText("npm run dev")).toBeVisible();
+  expect(screen.queryByText("Browser connection was refused.")).toBeNull();
+});
+
+it("a lost page off this machine keeps the general refused note, not the dev-server wording (frame x-browser-error)", () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+  render(<PageView threadId="t" tab={tab} />);
+  act(() => FakeSocket.last?.onclose?.());
+  expect(screen.getByText("Browser connection was refused.")).toBeVisible();
+  expect(screen.queryByText(/Nothing is listening on this port/)).toBeNull();
+});
+
+it("Reload on the dev-server-down note loads the page again (frame x-browser-error)", () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+  const onReload = vi.fn();
+  render(<PageView threadId="t" tab={localTab} onReload={onReload} />);
+  act(() => FakeSocket.last?.onclose?.());
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(onReload).toHaveBeenCalledTimes(1);
+});

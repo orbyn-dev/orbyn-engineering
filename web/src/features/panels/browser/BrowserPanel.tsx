@@ -454,6 +454,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
           picking={picking && !serviceAway}
           resize={device === "fit" && !detached ? null : { live, handles: device !== "fit", onPreview: (next) => setLive(next && keepRatio(next)), onCommit: (next) => commitResize(keepRatio(next)) }}
           onPicked={onPicked}
+          onReload={() => go(shown)}
         />
       ) : busy ? (
         <p className="browser-note" role="status">
