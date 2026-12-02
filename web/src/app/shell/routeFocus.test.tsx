@@ -343,6 +343,7 @@ it("the first screen does not take the focus from a control the person already f
 
 it("the first screen still takes the focus when nothing had it", () => {
   const main = screen("Screen title");
+  main.tabIndex = -1;
   const ref = { current: main };
   const view = renderHook(
     (props: { key: string; name: string; ready: boolean; covered: string }) =>
