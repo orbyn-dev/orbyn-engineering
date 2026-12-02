@@ -71,6 +71,8 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
   const [paging, setPaging] = useState(false);
   // What the last page said when it failed, kept next to Load more; a new first answer, a retry or a page that lands drops it.
   const [pageFailure, setPageFailure] = useState<string | null>(null);
+  // A page the service answered with a tracker in `failed`: the rows that came stay, the strip says why, and Load more is the retry.
+  const [pageFailed, setPageFailed] = useState<IssueList["failed"]>([]);
   const pagingNow = useRef(false);
   const pageRequest = useRef<AbortController | null>(null);
   const more = later && later.of === read.data ? later : null;
@@ -86,6 +88,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
     pagingNow.current = false;
     setPaging(false);
     setPageFailure(null);
+    setPageFailed([]);
   }, [read.data]);
   useEffect(() => () => pageRequest.current?.abort(), []);
   const counts = read.data?.counts ?? null;
@@ -128,6 +131,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
     pagingNow.current = true;
     setPaging(true);
     setPageFailure(null);
+    setPageFailed([]);
     pageRequest.current?.abort();
     const request = new AbortController();
     pageRequest.current = request;
@@ -137,7 +141,10 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
       if (request.signal.aborted) return;
       const have = new Set([...first.issues, ...(more?.issues ?? [])].map((issue) => `${issue.tracker}:${issue.scope}:${issue.key}`));
       const fresh = page.issues.filter((issue) => !have.has(`${issue.tracker}:${issue.scope}:${issue.key}`));
-      setLater({ of: first, issues: [...(more?.issues ?? []), ...fresh], next: page.next_cursors });
+      // A tracker that failed this page answers no cursor: keep the one it had, so Load more can ask it again.
+      const kept = Object.fromEntries(Object.entries(nextCursors).filter(([key]) => !(key in page.next_cursors) && page.failed.some((one) => key.startsWith(`${one.tracker} `))));
+      setLater({ of: first, issues: [...(more?.issues ?? []), ...fresh], next: { ...page.next_cursors, ...kept } });
+      setPageFailed(page.failed);
     } catch (failure) {
       if (!request.signal.aborted) {
         pushToast(`Couldn't load more. ${reasonOf(failure)}`);
@@ -217,6 +224,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
               <>
                 <IssuesHead />
                 <IssueRows issues={issues} onOpen={(issue: IssueSummary) => navigate({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key })} />
+                {pageFailed.length > 0 ? <FailedStrips failed={pageFailed} onRetry={() => void loadMore()} /> : null}
                 {Object.keys(nextCursors).length > 0 ? <LoadMoreRow busy={paging} failure={pageFailure} onLoad={() => void loadMore()} /> : null}
               </>
             )}
