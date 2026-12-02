@@ -51,6 +51,12 @@ impl Default for Hub {
     }
 }
 
+/// A stream that ended, never was, or belongs to another credential: all one answer (410 `gone`), so a client can tell it from a
+/// missing thread (404 `not_found`) and cannot learn whether another credential's stream exists.
+fn gone() -> CoreError {
+    CoreError::Gone("That stream has ended. Open the stream again.".into())
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -119,7 +125,7 @@ impl Hub {
     pub fn sender(&self, id: &str, principal: &str) -> Result<mpsc::Sender<Out>, CoreError> {
         match lock(&self.streams).get(id) {
             Some(entry) if entry.principal == principal => Ok(entry.tx.clone()),
-            _ => Err(CoreError::NotFound("stream".into())),
+            _ => Err(gone()),
         }
     }
 
@@ -136,7 +142,7 @@ impl Hub {
             Some(entry) if entry.principal == principal => entry,
             _ => {
                 task.abort();
-                return Err(CoreError::NotFound("stream".into()));
+                return Err(gone());
             }
         };
         if !entry.tasks.contains_key(topic) && entry.tasks.len() >= MAX_TOPICS {
@@ -159,7 +165,7 @@ impl Hub {
                 }
                 Ok(())
             }
-            _ => Err(CoreError::NotFound("stream".into())),
+            _ => Err(gone()),
         }
     }
 
@@ -191,21 +197,18 @@ mod tests {
         let hub = Arc::new(Hub::default());
         let (id, _rx, _lease) = hub.open("alice").unwrap();
         assert!(hub.sender(&id, "alice").is_ok());
-        assert!(matches!(
-            hub.sender(&id, "bob"),
-            Err(CoreError::NotFound(_))
-        ));
+        assert!(matches!(hub.sender(&id, "bob"), Err(CoreError::Gone(_))));
         assert!(matches!(
             hub.attach(&id, "bob", "shell", pending()),
-            Err(CoreError::NotFound(_))
+            Err(CoreError::Gone(_))
         ));
         assert!(matches!(
             hub.detach(&id, "bob", "shell"),
-            Err(CoreError::NotFound(_))
+            Err(CoreError::Gone(_))
         ));
         assert!(matches!(
             hub.sender("nope", "alice"),
-            Err(CoreError::NotFound(_))
+            Err(CoreError::Gone(_))
         ));
     }
 
@@ -253,9 +256,6 @@ mod tests {
             replaced.await.unwrap_err().is_cancelled(),
             "closing the stream ended its tasks"
         );
-        assert!(matches!(
-            hub.sender(&id, "alice"),
-            Err(CoreError::NotFound(_))
-        ));
+        assert!(matches!(hub.sender(&id, "alice"), Err(CoreError::Gone(_))));
     }
 }

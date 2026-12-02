@@ -44,7 +44,7 @@ fn principal(state: &AppState, headers: &HeaderMap) -> Result<String, CoreError>
     state
         .access
         .credential_id(headers)
-        .ok_or_else(|| CoreError::NotFound("stream".into()))
+        .ok_or_else(|| CoreError::Gone("That stream has ended. Open the stream again.".into()))
 }
 
 enum Topic {
@@ -326,10 +326,7 @@ mod tests {
             released.await.is_err(),
             "the shell watch and explorer lease the tasks held are released"
         );
-        assert!(matches!(
-            hub.sender(&id, "alice"),
-            Err(CoreError::NotFound(_))
-        ));
+        assert!(matches!(hub.sender(&id, "alice"), Err(CoreError::Gone(_))));
         drop(rx);
     }
 }
