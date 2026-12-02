@@ -743,11 +743,11 @@ fn clip(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
-/// True when a file's name is a template this reader can carry: a `.md` file, and only that. A `.yml`/`.yaml` issue
+/// True when a name is a single markdown file name the list and per-id reader can both carry. A `.yml`/`.yaml` issue
 /// form needs a YAML reader Orbyn does not carry and is a form, not a body, and `config.yml` is not a template at all
 /// (docs/issues.md, "As built (#1548)").
 fn template_file(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".md")
+    !name.is_empty() && !name.contains('/') && name.to_ascii_lowercase().ends_with(".md")
 }
 
 /// One markdown issue template from one contents answer: its file name as both its id and its fallback name, plus the
@@ -1180,7 +1180,7 @@ impl IssueSource for Forgejo {
     /// not hold there is no template at all, never a file from a folder the list never offers.
     async fn template(&self, scope: &str, id: &str) -> Result<Option<IssueTemplate>> {
         let (owner, repo) = repository(scope)?;
-        if id.is_empty() || id.contains('/') || !template_file(id) {
+        if !template_file(id) {
             return Ok(None);
         }
         for folder in TEMPLATE_FOLDERS {

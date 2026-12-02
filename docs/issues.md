@@ -1032,7 +1032,8 @@ repository has no template folder at all.
   none (`[]`), which is honest but is not what Forgejo's site offers. `config.yml`, a folder, a symlink, a submodule
   and anything else in the listing are skipped too.
 - **The id is the file's name** (`bug_report.md`): it is what `POST /api/issues/item/create` names as `template`, and
-  the same file answers the same id on every read.
+  the same file answers the same id on every read. Empty names and names containing `/` are not offered or read;
+  invalid listing names are skipped before the 50-template limit.
 - **A body Forgejo did not send as base64** (`encoding` absent or not `base64`, or content that does not decode) is
   skipped, so the list keeps the templates it can read. A refused folder read is not skipped: it answers the usual
   `tracker_not_connected`, `forbidden`, `rate_limited` or `tracker_unavailable`, and one template's own body read
