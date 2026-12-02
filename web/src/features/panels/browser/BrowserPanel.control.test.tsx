@@ -59,3 +59,15 @@ it("says Give control back, pressed, while the person holds the page, and sends 
   await waitFor(() => expect(posts.length).toBeGreaterThan(0));
   expect(posts).toEqual([{ human: false }]);
 });
+
+it("shows a red line when giving control back is refused, and the button stays pressed", async () => {
+  const user = userEvent.setup();
+  let refuse: () => void = () => undefined;
+  const posts = serve("human", (resolve) => { refuse = () => resolve(new Response(JSON.stringify({ code: "unavailable", message: "The service did not answer." }), { status: 503 })); });
+  render(<BrowserPanel threadId="t" />);
+  await user.click(await screen.findByRole("button", { name: "Give control back" }));
+  refuse();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t give control back. The service did not answer.");
+  expect(posts).toEqual([{ human: false }]);
+  expect(screen.getByRole("button", { name: "Give control back" })).toHaveAttribute("aria-pressed", "true");
+});

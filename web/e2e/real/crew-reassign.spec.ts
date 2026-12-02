@@ -7,10 +7,10 @@ import { startProject, type Service } from "./service";
  * the service stores it, routes nowhere and leaves it `needs_person` with no run report, which the board draws as a card that
  * could not start.
  *
- * Covered: that card in the real Needs you column; its real menu, which lists "Start on <engine>" for every engine the service
+ * Covered: that card in the real Needs you column; its real menu's one "Reassign engine" item, which opens the writer picker listing every engine the service
  * reports as installed (not only the engines cards are routed to); the service's refusals of a reassign (an engine the machine
- * does not have, Codex), over HTTP and through the menu's Codex item, which show the service's words and change nothing; and
- * "Start on claude" through its confirm: the person's cancel (Run page `cancelled`, `crew.task.cancel*` audit rows), the card
+ * does not have, Codex), over HTTP and through the picker's Codex row, which show the service's words and change nothing; and
+ * Claude picked in the picker, through its confirm: the person's cancel (Run page `cancelled`, `crew.task.cancel*` audit rows), the card
  * leaving Needs you after a reload, the board's own status line, and the note to the lead (as crates/orbynd/tests/crew_reassign.rs
  * asserts over HTTP).
  *
@@ -80,14 +80,21 @@ test("a task that could not start offers every installed engine, refuses Codex a
   await expect(card.getByText("Could not start")).toBeVisible();
   await expect(card.getByText("Not routed yet")).toBeVisible();
 
-  // The card has no route, so the menu offers every installed engine, one item each, and no "no other engine" line.
+  // The card has no route, so the picker lists every installed engine, one row each, and none is selected yet.
   const openMenu = async () => card.getByRole("button", { name: /^Actions for / }).click();
+  const pick = async (id: string) => {
+    await page.getByRole("menuitem", { name: "Reassign engine" }).click();
+    await page.getByRole("dialog", { name: "Reassign engine" }).locator("label.rp-row", { has: page.locator(`input[value="${id}"]`) }).click();
+    await page.getByRole("dialog", { name: "Reassign engine" }).getByRole("button", { name: "Reassign" }).click();
+  };
   await openMenu();
-  await expect(page.getByRole("menuitem", { name: /Reassign engine/ })).toHaveCount(0);
-  const starts = page.getByRole("menuitem", { name: /^Start on / });
-  await expect(starts).toHaveCount(installed.length);
-  for (const id of installed) await expect(page.getByRole("menuitem", { name: `Start on ${id}` })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /^Start on / })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Reassign engine" }).click();
+  const picker = page.getByRole("dialog", { name: "Reassign engine" });
+  await expect(picker.getByRole("radio")).toHaveCount(installed.length);
+  await expect(picker.getByRole("button", { name: "Reassign" })).toBeDisabled();
   await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
 
   // What a drop would send is refused by the real service for an engine it cannot use, and the task is as it was.
   for (const engine of ["no-such-engine", "codex"]) {
@@ -96,7 +103,7 @@ test("a task that could not start offers every installed engine, refuses Codex a
 
   // The menu lists Codex, and its confirm shows the service's refusal; nothing changes.
   await openMenu();
-  await page.getByRole("menuitem", { name: "Start on codex" }).click();
+  await pick("codex");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Start this task on another engine?");
   await expect(dialog).toContainText("on codex");
@@ -108,9 +115,9 @@ test("a task that could not start offers every installed engine, refuses Codex a
   expect((await service.api<{ state: string }>("GET", `/api/crew/flow/tasks/${task}/run`)).state).toBe("needs_person");
   expect(await cancelRows()).toBe(0);
 
-  // "Start on claude": cancel the task and ask the lead.
+  // Claude in the picker: cancel the task and ask the lead.
   await page.getByRole("region", { name: /^Needs you/ }).locator(`[data-task="${task}"]`).getByRole("button", { name: /^Actions for / }).click();
-  await page.getByRole("menuitem", { name: "Start on claude" }).click();
+  await pick("claude");
   await page.getByRole("dialog").getByRole("button", { name: "Reassign" }).click();
   // The board reads again: the card leaves Needs you for the Stopped column (a rail, closed on a wide page), where it keeps the answer.
   await expect(page.getByRole("region", { name: /^Needs you/ }).locator(`[data-task="${task}"]`)).toHaveCount(0, { timeout: PAGE_READY });

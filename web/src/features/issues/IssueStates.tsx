@@ -63,6 +63,22 @@ export function FailedStrips({ failed, onRetry }: { failed: IssueList["failed"];
 }
 
 /**
+ * A connected tracker with no stored scope and nothing in the list: it reads nothing until the project is added to it
+ * (issues-list-add-project). A quiet line, not an alert: nothing went wrong, the tracker has nowhere to read from.
+ */
+export function NoScopeStrips({ trackers }: { trackers: TrackerKind[] }) {
+  return (
+    <div className="iss-strips">
+      {trackers.map((tracker) => (
+        <div key={tracker} className="iss-strip iss-strip-quiet" role="status">
+          <span>{trackerName(tracker)}: Add the project to read its issues.</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
  * Every selected tracker failed and there is nothing to list: the failed block takes the rows' place, and NoIssues and
  * NoMatch do not draw either, however the filters stand.
  */
