@@ -46,7 +46,7 @@ import { runningTools } from "../../product/timeline/timeline";
 import { SideChatPanel } from "./SideChatPanel";
 import { openSideChat } from "./sideChat";
 import { SubagentBar } from "./SubagentBar";
-import { ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
+import { ContextFullBanner, ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
 import { ConnectionStatus, ServiceDownBanner } from "./ConnectionStatus";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { ThreadFind } from "./ThreadFind";
@@ -477,6 +477,7 @@ export function ThreadView({ id }: { id: string }) {
           <WorktreeSetupCard thread={thread} />
           <ThreadErrorBanner thread={thread} />
           <LimitBanner thread={thread} />
+          <ContextFullBanner thread={thread} />
           <CompactingStep thread={thread} />
           <ServiceDownBanner />
           <div className="composer-lane">

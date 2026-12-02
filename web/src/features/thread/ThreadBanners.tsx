@@ -1,15 +1,17 @@
 import "./ThreadBanners.css";
 import { useNow } from "../../lib/useNow";
-import { CircleAlert, Clock, Gauge, RotateCcw, X } from "lucide-react";
+import { CircleAlert, Clock, Gauge, Minimize2, RotateCcw, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "./api";
 import type { Thread, UpdateThread } from "../../api/types";
 import { waitLeft } from "../../lib/format";
+import { topics } from "../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
+import { usageShare } from "./composer/ComposerExtras";
 import { failureWantsResend } from "./runFailures";
 import { isClaudeEngine } from "../../product/engines/claudePath";
 
@@ -89,6 +91,48 @@ export function LimitBanner({ thread }: { thread: Thread }) {
           ) : null}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Above this share of the context window, the thread is "nearly full" and the banner offers to compact. */
+export const CONTEXT_FULL_PERCENT = 90;
+
+/**
+ * When the context window is nearly full, the banner says how full and offers
+ * Compact now. It reuses the composer's context-percent source and the same
+ * `/compact` command the context meter runs, so it only appears for a thread
+ * whose engine lists that command and is not mid-run.
+ */
+export function ContextFullBanner({ thread }: { thread: Thread }) {
+  const usage = useThreadLogs((state) => state.logs[thread.id]?.usage);
+  const commands = useAsync(`context-full-commands:${thread.id}`, (signal) => api.commands(thread.id, signal), { refreshOn: topics("models", `models:${thread.engine}`) });
+  const [error, setError] = useState<string | null>(null);
+  // One compact at a time: a second press before active_run catches up sends nothing, so a rejected resend can't overwrite the banner while the first run is in flight.
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const share = usageShare(usage);
+  if (!share || thread.active_run) return null;
+  const percent = Math.min((share.used / share.window) * 100, 100);
+  if (percent < CONTEXT_FULL_PERCENT) return null;
+  if (!commands.data?.some((command) => command.name === "compact")) return null;
+  const compact = () => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError(null);
+    api.startRun(thread.id, "/compact").then(
+      () => void useWorkspace.getState().refreshThread(thread.id),
+      (failure: unknown) => setError(`Couldn't compact. ${toFailure(failure).message}`),
+    ).finally(() => { pending.current = false; setBusy(false); });
+  };
+  return (
+    <div className="thread-error thread-context-full" role="status">
+      <Minimize2 size={14} aria-hidden />
+      <span>{error ?? `Context is ${Math.round(percent)}% full. Compact to free up space.`}</span>
+      <Button small tone="quiet" busy={busy} icon={<Minimize2 size={12} aria-hidden />} onClick={compact}>
+        Compact now
+      </Button>
     </div>
   );
 }
