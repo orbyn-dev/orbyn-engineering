@@ -1,11 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/types";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
 import type { AutopilotTrust } from "../../../generated/AutopilotTrust";
 import { useWorkspace } from "../../../product/state/workspace";
-import { CrewSettingsSection } from "../autopilot/approvals/CrewSettings";
+import { ReviewTab } from "../autopilot/review/ReviewTab";
 import { LiveDashboard } from "./LiveDashboard";
 import { dashboardClient, setDashboardClient } from "./contract";
 
@@ -273,10 +273,42 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
   });
 });
 
-describe("the Settings › Crew page", () => {
-  it("opens the dashboard at its own address for the project the address names", async () => {
+describe("the dashboard in the Review tab", () => {
+  it("draws the Dashboard sub-view the designs put inside the tab, for the project the address names", async () => {
+    window.location.hash = "#/crew/review/dashboard?repo=p-planner";
+    render(<ReviewTab />);
+    const row = await screen.findByRole("navigation", { name: "Review views" });
+    expect(within(row).getAllByRole("link").map((link) => link.textContent)).toEqual(["Review queue", "Dashboard"]);
+    expect(within(row).getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
+    expect(within(row).getByRole("link", { name: "Review queue" })).not.toHaveAttribute("aria-current");
+    // The link to the view already open keeps the project, or choosing it would drop the address's project and remount the page.
+    expect(within(row).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "#/crew/review/dashboard?repo=p-planner");
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("opens on the Review queue, with the Dashboard one link away", async () => {
+    window.location.hash = "#/crew/review";
+    render(<ReviewTab />);
+    const row = await screen.findByRole("navigation", { name: "Review views" });
+    expect(within(row).getByRole("link", { name: "Review queue" })).toHaveAttribute("aria-current", "page");
+    expect(within(row).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "#/crew/review/dashboard");
+  });
+
+  it("follows the address's project when it changes under the open Dashboard", async () => {
+    window.location.hash = "#/crew/review/dashboard?repo=p-app";
+    render(<ReviewTab />);
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-app"));
+    // The page reads `wanted` once, in its selection's initializer, so the address's project has to remount it: without that,
+    // p-app's figures stay up while the address names p-planner.
+    window.location.hash = "#/crew/review/dashboard?repo=p-planner";
+    act(() => { window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
+  });
+
+  it("still opens the Dashboard, in the Review tab, from the Settings address it used to live at", async () => {
     window.location.hash = "#/settings/crew/dashboard?repo=p-planner";
-    render(<CrewSettingsSection />);
+    render(<ReviewTab />);
     await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
   });

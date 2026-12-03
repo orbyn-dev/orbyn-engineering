@@ -2,7 +2,7 @@ import { ApiFailure, request } from "../../api/client";
 import type {
   CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ProjectIssueBinding, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
 } from "./contract";
-import { commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./edit";
+import { assigneeIdsProblem, commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./edit";
 
 /**
  * The HTTP client behind `IssuesApi`: one function per route in docs/issues.md, through the app's own `request`, which adds the
@@ -13,9 +13,13 @@ import { commentProblem, createProblem, readCandidates, readComment, readDetail,
  *   copy of it and puts none in an error.
  * - A `404` from `GET /api/issues/trackers` means the Issues flag is off: that read answers `null`, and the caller hides Issues.
  *
- * The Issue writes (`update`, `state`) and `candidates` are specified in docs/issues.md and not built in the service yet: the
- * client calls them only when the service has said it offers them (`offers`, and `IssueDetail.states` for a state change), and a
- * 404 or 405 from one of them is "not offered", never a success. None of this has run against a real service.
+ * The Issue writes (`update`, `state`) and `candidates` are built for all five trackers (docs/issues.md, "Issue writes and list
+ * controls"): the client calls them only when the service has said it offers them (`offers`, and `IssueDetail.states` for a state
+ * change), and a write that answers "not offered" is never read as a success. What says that is exactly what `routeAbsent` reads
+ * (`edit.ts`), which is not every `404`: a `405`, a `404` whose code is not `not_found`, or the SPA fallback's own `404 not_found`
+ * whose message is `NO_SUCH_ROUTE`. A route's own `404 not_found` is its answer about the issue it was asked for, and any other
+ * status is its answer about the request, so neither means the route is absent. These ran through a real service against stand-in
+ * trackers, never against a real one.
  */
 
 const segment = encodeURIComponent;
@@ -110,9 +114,10 @@ export function createHttpIssuesApi(): IssuesApi {
       const body = await request<unknown>("GET", `/api/issues/candidates?${new URLSearchParams({ tracker: issue.tracker, scope: issue.scope })}`, undefined, signal);
       return readCandidates(body);
     },
-    update: async (issue, input) => {
-      // Over a limit, or empty: refused here, before anything is sent. Only the fields present are written.
-      const problem = updateProblem(input);
+    update: async (issue, input, candidates) => {
+      // Over a limit, empty, an id this tracker cannot take, or one it cannot tell from a same-named person's: refused here,
+      // before anything is sent. Only the fields present are written.
+      const problem = updateProblem(input) ?? assigneeIdsProblem(issue.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
       const fields: Record<string, unknown> = {};
       for (const name of ["title", "body", "labels", "assignees"] as const) if (input[name] !== undefined) fields[name] = input[name];
@@ -129,9 +134,10 @@ export function createHttpIssuesApi(): IssuesApi {
       const query = new URLSearchParams({ tracker: target.tracker, scope: target.scope });
       return readTemplates(await request<unknown>("GET", `/api/issues/templates?${query}`, undefined, signal));
     },
-    create: async (input: CreateIssueInput) => {
-      // Over a limit, or a title that is not one line: refused here, before anything is sent. One call creates one issue.
-      const problem = createProblem(input);
+    create: async (input: CreateIssueInput, candidates) => {
+      // Over a limit, a title that is not one line, an id this tracker cannot take, or one it cannot tell from a same-named
+      // person's: refused here, before anything is sent. One call creates one issue.
+      const problem = createProblem(input) ?? assigneeIdsProblem(input.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
       const body: Record<string, unknown> = { tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [] };
       if (input.body !== undefined) body.body = input.body;
