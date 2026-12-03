@@ -777,34 +777,23 @@ describe("the Run tab", () => {
     expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("keeps the requested Run tab when the run link read fails, with Retry to recover", async () => {
-    let linkReads = 0;
-    const fetch = vi.fn((input: unknown) => {
-      const url = String(input);
-      // The Run page's own read has no service here; this test is about the run link read the way in waits for.
-      if (!url.includes("/api/crew/flow/run-link")) {
-        return Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 }));
-      }
-      linkReads += 1;
-      return Promise.resolve(
-        linkReads === 1
+  it("leaves the requested Run tab for the Summary when the run link read fails, as the doc says", async () => {
+    const fetch = vi.fn((input: unknown) =>
+      Promise.resolve(
+        String(input).includes("/api/crew/flow/run-link")
           ? new Response(JSON.stringify({ code: "unavailable", message: "The service is not answering." }), { status: 503 })
-          : new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 }),
-      );
-    });
+          : new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 }),
+      ),
+    );
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
     await showOnRun();
-    // A failed read names no run, so the tab the way in asked for stays and says what happened, never the Summary.
-    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("alert")).toHaveTextContent("Can’t read the Crew run for this pull request");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    // A failed read names no run: the tab is left out, no empty page is drawn, and the Summary is what the page shows.
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    // The retried read named the run, so the requested tab now holds its page.
-    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByText("Can’t read the Crew run for this pull request")).toBeNull();
-    expect(linkReads).toBe(2);
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^Summary/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText("Opening the run page")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps the requested Run tab drawn and selected while its lookup is pending", async () => {
