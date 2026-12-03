@@ -348,11 +348,46 @@ it("keeps the version labels while a check runs", async () => {
   expect(await screen.findByRole("list", { name: "Tool versions" })).toBeVisible();
 });
 
-it("says tool versions are Planned without drawing rows in production", async () => {
+const serviceRows = {
+  tools: [
+    { id: "adb", name: "adb", required: true, state: "ready", version: "35.0.2" },
+    { id: "emulator", name: "Android Emulator", required: true, state: "missing" },
+    { id: "agent-device", name: "agent-device", required: false, state: "failed", note: "agent-device could not be read." },
+  ],
+  checked_at: "2026-12-02T14:02:00Z",
+};
+
+it("says tool versions are Planned without drawing rows when the service has no tools route", async () => {
+  setDevicesApi(null);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { code: "not_found", message: "Not found." } }), { status: 404, headers: { "content-type": "application/json" } })));
   render(<ToolVersions onBack={() => {}} />);
   expect(await screen.findByText(/Tool versions are not available on this service yet/)).toBeVisible();
   expect(screen.queryByRole("list", { name: "Tool versions" })).toBeNull();
   expect(screen.getByRole("button", { name: "Check now" })).toBeDisabled();
+});
+
+it("draws the installed versions the service reports, with no comparison or update claims", async () => {
+  setDevicesApi(null);
+  const reads = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(serviceRows), { status: 200, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", reads);
+  const user = userEvent.setup();
+  render(<ToolVersions onBack={() => {}} />);
+  const list = await screen.findByRole("list", { name: "Tool versions" });
+  const row = (name: string) => within(within(list).getByText(name).closest("li") as HTMLElement);
+  expect(row("adb").getByText("Ready")).toBeVisible();
+  expect(row("adb").getByText("Version 35.0.2")).toBeVisible();
+  expect(row("Android Emulator").getByText("Missing")).toBeVisible();
+  expect(row("Android Emulator").getByText("Not found on this computer")).toBeVisible();
+  expect(row("agent-device").getByText("Failed")).toBeVisible();
+  expect(row("agent-device").getByText("agent-device could not be read.")).toBeVisible();
+  expect(screen.queryByText(/Update available/)).toBeNull();
+  expect(screen.queryByText(/latest/i)).toBeNull();
+  expect(screen.queryByText(/tested with/)).toBeNull();
+  expect(screen.queryByText(/Tool versions are not available/)).toBeNull();
+  expect(screen.getByText(/^Checked \d\d:\d\d$/)).toBeVisible();
+  expect(reads).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
 });
 
 it("keeps a hostile tool name as text", async () => {

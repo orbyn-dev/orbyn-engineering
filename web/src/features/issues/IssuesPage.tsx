@@ -14,7 +14,7 @@ import type { IssueList, IssueQuery, IssueSummary, TrackerKind, TrackerRow } fro
 import { NewIssue, NewIssueNote } from "./IssueCreate";
 import { IssueDetail } from "./IssueDetail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
-import { FailedStrips, FailedTrackers, NoIssues, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
+import { FailedStrips, FailedTrackers, NoIssues, NoScopeStrips, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
 import { IssuesToolbar } from "./IssuesToolbar";
 import { isTracker, labelCounts, noQuery, reasonOf, trackerName } from "./model";
 
@@ -71,6 +71,8 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
   const [paging, setPaging] = useState(false);
   // What the last page said when it failed, kept next to Load more; a new first answer, a retry or a page that lands drops it.
   const [pageFailure, setPageFailure] = useState<string | null>(null);
+  // A page the service answered with a tracker in `failed`: the rows that came stay, the strip says why, and Load more is the retry.
+  const [pageFailed, setPageFailed] = useState<IssueList["failed"]>([]);
   const pagingNow = useRef(false);
   const pageRequest = useRef<AbortController | null>(null);
   const more = later && later.of === read.data ? later : null;
@@ -86,6 +88,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
     pagingNow.current = false;
     setPaging(false);
     setPageFailure(null);
+    setPageFailed([]);
   }, [read.data]);
   useEffect(() => () => pageRequest.current?.abort(), []);
   const counts = read.data?.counts ?? null;
@@ -107,6 +110,10 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
   // The trackers the query asks: the picked one, or every connected tracker. The whole list failed only when all of them
   // are in `failed` and no issue came back at all.
   const selected = query.tracker === null ? connected.map((row) => row.tracker) : [query.tracker];
+  // A connected tracker (not GitHub, whose scope is the project's remote) with no stored scope, no failure and nothing in the list.
+  const noScope = connected
+    .filter((row) => row.tracker !== "github" && (row.scope ?? "") === "" && selected.includes(row.tracker) && !failed.some((one) => one.tracker === row.tracker) && !issues.some((issue) => issue.tracker === row.tracker))
+    .map((row) => row.tracker);
   const allFailed = issues.length === 0 && selected.length > 0 && selected.every((tracker) => failed.some((one) => one.tracker === tracker));
 
   // The "/" key goes to the search box, unless a field already has the keys.
@@ -128,6 +135,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
     pagingNow.current = true;
     setPaging(true);
     setPageFailure(null);
+    setPageFailed([]);
     pageRequest.current?.abort();
     const request = new AbortController();
     pageRequest.current = request;
@@ -137,7 +145,10 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
       if (request.signal.aborted) return;
       const have = new Set([...first.issues, ...(more?.issues ?? [])].map((issue) => `${issue.tracker}:${issue.scope}:${issue.key}`));
       const fresh = page.issues.filter((issue) => !have.has(`${issue.tracker}:${issue.scope}:${issue.key}`));
-      setLater({ of: first, issues: [...(more?.issues ?? []), ...fresh], next: page.next_cursors });
+      // A tracker that failed this page answers no cursor: keep the one it had, so Load more can ask it again.
+      const kept = Object.fromEntries(Object.entries(nextCursors).filter(([key]) => !(key in page.next_cursors) && page.failed.some((one) => key.startsWith(`${one.tracker} `))));
+      setLater({ of: first, issues: [...(more?.issues ?? []), ...fresh], next: { ...page.next_cursors, ...kept } });
+      setPageFailed(page.failed);
     } catch (failure) {
       if (!request.signal.aborted) {
         pushToast(`Couldn't load more. ${reasonOf(failure)}`);
@@ -209,6 +220,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
         ) : (
           <>
             {failed.length > 0 ? <FailedStrips failed={failed} onRetry={() => void read.reload()} /> : null}
+            {noScope.length > 0 ? <NoScopeStrips trackers={noScope} /> : null}
             {issues.length === 0 && filtered ? (
               <NoMatch words={noMatchWords(query)} onClear={() => change({ ...noQuery, tracker: query.tracker, state: query.state, sort: query.sort })} />
             ) : issues.length === 0 ? (
@@ -217,6 +229,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
               <>
                 <IssuesHead />
                 <IssueRows issues={issues} onOpen={(issue: IssueSummary) => navigate({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key })} />
+                {pageFailed.length > 0 ? <FailedStrips failed={pageFailed} onRetry={() => void loadMore()} /> : null}
                 {Object.keys(nextCursors).length > 0 ? <LoadMoreRow busy={paging} failure={pageFailure} onLoad={() => void loadMore()} /> : null}
               </>
             )}

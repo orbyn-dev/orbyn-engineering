@@ -51,6 +51,7 @@ mod shell;
 mod skills;
 mod source_control;
 mod stream;
+pub mod stream_mux;
 mod terminal;
 mod text_generators;
 mod threads;
@@ -196,6 +197,7 @@ pub fn router(state: AppState) -> Router {
         .merge(skills::routes())
         .merge(governance::routes())
         .merge(stream::routes())
+        .merge(stream_mux::routes())
         .merge(terminal::routes())
         .merge(text_generators::routes())
         .route_layer(from_fn_with_state(state.clone(), note_activity))

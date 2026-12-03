@@ -1,6 +1,7 @@
-import { WrapText, ChevronDown } from "lucide-react";
+import { WrapText, ChevronDown, ScrollText } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ToolItem } from "../../../../product/timeline/types";
+import { Dialog } from "../../../../ui/Dialog";
 import { useOpenState } from "../../../../ui/openState";
 import { outputSpans } from "../../../../lib/ansi";
 import { LINES_SHOWN, lineCount } from "../../toolCalls";
@@ -10,6 +11,9 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
   const text = item.result ?? item.output;
   const [all, setAll] = useOpenState(`out-all:${item.key}`, false);
   const [wrap, setWrap] = useOpenState(`out-wrap:${item.key}`, true);
+  // A dialog is open only while its block is on the page: keep it as plain local state, not in the
+  // thread's retained bucket, so a thread that unmounts with it open does not reopen it on remount.
+  const [log, setLog] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const lines = lineCount(text ?? "");
@@ -64,12 +68,20 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
         )}
       </div>
       {!running && lines > LINES_SHOWN ? (
-        <MoreBar
-          icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
-          label={all ? "Show less" : `Show all ${lines} lines`}
-          note={all ? `${lines} lines · scrolls here` : `Fades after ${LINES_SHOWN} lines`}
-          onClick={() => setAll(!all)}
-        />
+        <>
+          <MoreBar
+            icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
+            label={all ? "Show less" : `Show all ${lines} lines`}
+            note={all ? `${lines} lines · scrolls here` : `Fades after ${LINES_SHOWN} lines`}
+            onClick={() => setAll(!all)}
+          />
+          <MoreBar
+            icon={<ScrollText size={14} aria-hidden />}
+            label="Open full log"
+            note={`${lines - LINES_SHOWN} more lines`}
+            onClick={() => setLog(true)}
+          />
+        </>
       ) : null}
       {wide || !wrap ? (
         <MoreBar
@@ -79,6 +91,13 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
           pressed={wrap}
           onClick={() => setWrap(!wrap)}
         />
+      ) : null}
+      {log ? (
+        <Dialog title="Full log" onClose={() => setLog(false)}>
+          <pre tabIndex={0} className="tool-output">
+            {text}
+          </pre>
+        </Dialog>
       ) : null}
     </>
   );

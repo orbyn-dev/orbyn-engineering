@@ -2,6 +2,7 @@ import type { EnvironmentTheme } from "../generated/EnvironmentTheme";
 import { authHeaders } from "./client";
 import { serviceUrl } from "./origin";
 import { SseParser } from "./sse";
+import { followTopic } from "./streamHub";
 
 const RETRY_MS = 3000;
 
@@ -10,6 +11,15 @@ const RETRY_MS = 3000;
  * reaches an open window. Returns a stop function.
  */
 export function followEnvironmentTheme(onTheme: (theme: EnvironmentTheme) => void): () => void {
+  return followTopic(
+    "environment",
+    { frames: (themes) => themes.forEach((theme) => onTheme(theme as EnvironmentTheme)), status: () => undefined, closed: () => undefined },
+    () => followEnvironmentThemeOnItsOwn(onTheme),
+  );
+}
+
+/** The theme stream of a service that has no shared stream: one connection of its own. */
+function followEnvironmentThemeOnItsOwn(onTheme: (theme: EnvironmentTheme) => void): () => void {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
 

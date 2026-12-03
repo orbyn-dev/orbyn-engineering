@@ -21,16 +21,20 @@ beforeEach(() => {
   useWorkspace.setState({ engines: { data: [{ ...fixtureEngines[0]!, id: "claude", name: "claude" }, { ...fixtureEngines[0]!, id: "opencode", name: "opencode" }], error: null, loading: false } });
 });
 
-describe("the Reassign confirm", () => {
-  it("passes the audit with the menu open and with the confirm open, and the confirm names the task and engine", async () => {
+describe("the Reassign picker and confirm", () => {
+  it("passes the audit with the menu, the picker and the confirm open, and the confirm names the task and engine", async () => {
     installMockFetch().reset("crew-could-not-start");
     const user = userEvent.setup();
     render(<BoardView />);
     const needs = await screen.findByRole("region", { name: /^Needs you/ });
     await user.click(await within(needs).findByRole("button", { name: /^Actions for Rename returnTo/ }));
-    await screen.findByRole("menuitem", { name: "Start on opencode" });
+    await screen.findByRole("menuitem", { name: "Reassign engine" });
     expect(auditA11y(document.body)).toEqual([]);
-    await user.click(screen.getByRole("menuitem", { name: "Start on opencode" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reassign engine" }));
+    const picker = await screen.findByRole("dialog", { name: "Reassign engine" });
+    expect(auditA11y(document.body)).toEqual([]);
+    await user.click(within(picker).getByRole("radio", { name: /^opencode/ }));
+    await user.click(within(picker).getByRole("button", { name: "Reassign" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveAccessibleName("Start this task on another engine?");
     expect(dialog).toHaveTextContent("on opencode");

@@ -39,7 +39,7 @@ const SHOWS: Record<ReviewFrameId, string[]> = {
   "watch-reverted": ["Main is healthy again at 15:34.", "Why the cause was certain", "What happens to the original work"],
   "watch-asks": ["Crew isn’t certain why, so it is asking you.", "Revert the later one", "What Crew knows"],
   "watch-flow": ["Gate decided by:", "Click a line to open what it carries"],
-  "watch-flaky": ["The failure didn’t reproduce", "Re-run the check", "What Crew saw"],
+  "watch-flaky": ["The failure didn’t reproduce", "Re-run the check", "What Crew saw", "Without 9be4410, it passes."],
   "digest-daily": ["Waiting for your review", "Also today", "Costs are per engine, each in its own unit: Claude Code 412k tokens, Codex 62% of its weekly limit."],
   "digest-empty": ["Nothing merged today", "Open the Review queue"],
 };
@@ -86,6 +86,13 @@ describe("Autopilot review frames (Crew Designs v19)", () => {
       expect(container.querySelectorAll("button .cx-cwpv"), name).toHaveLength(1);
       unmount();
     }
+  });
+
+  it("watch-flaky: the third run draws Crew’s claim, not only its evidence and note", async () => {
+    const { container } = await open("watch-flaky");
+    const rows = [...container.querySelectorAll(".crew-claims li")];
+    expect(rows).toHaveLength(3);
+    expect(rows[2]!.querySelector("b")?.textContent).toBe("Without 9be4410, it passes.");
   });
 
   it.each(REVIEW_FRAMES)("#/preview/crew/%s: every action that would change a repository is disabled and says why", async (name) => {

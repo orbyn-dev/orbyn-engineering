@@ -112,11 +112,17 @@ is the last lines of the screen's text.
 | Thing | Class |
 | --- | --- |
 | The event, the Needs you item, the notification, Open terminal, Dismiss | **Local**: reads of output the person's own terminal already showed, over the local connection. Clicking only focuses the terminal. |
-| Answering (typing into the terminal) | **Person-class**, and only over the terminal socket that exists (`/ws/terminal/{thread}/{terminal}`, the connection that carries typing). **There is no service-side answer route.** |
+| Answering (typing into the terminal) | **Person-class**: over the terminal socket (`/ws/terminal/{thread}/{terminal}`), or `POST /api/threads/{id}/terminals/{terminal}/answer` for an item the person answers without opening the terminal. |
 
-The frames also show Answer here, Yes and No. They are not built: each would write to the terminal socket, so they stay
-**Planned** until the answer field and its rule (what is typed is sent exactly as typed, then Enter, kept nowhere) are built and
-reviewed. Nothing in this design types into a terminal on its own, and the web never answers for the person.
+`POST /api/threads/{id}/terminals/{terminal}/answer` takes `{ "item_id": string, "text": string }` or `{ "item_id": string, "yes_no": "yes" | "no" }` (exactly one of `text` and `yes_no`; no other field) and answers `204`. The service writes the text, or `y` / `n`, and one Enter to that terminal's pty, exactly as typing would arrive, so the item clears as `input` through the same watcher. Rules:
+
+- The item must be waiting now in that terminal, or it is `400` "That question is not waiting any more." An unknown thread or terminal (or one that has ended) is `404`.
+- A **secret is never answered here**: `400` "Open the terminal to answer this one." The text of a secret never travels through the service, and the refusal is made before the body's text is read.
+- `text` is 1 to 4,096 bytes with no control characters (no newline, escape or NUL; the service adds the one Enter): `400` "That answer is too long." / "That answer has control characters." `yes_no` is for an item of kind `yes_no` only: `400` "This question takes text." Neither or both: `400` "Answer with text or yes or no."
+- At most 10 answers a minute per thread: `429` `rate_limited`.
+- One audit row, `terminal.attention_answer`, names the thread, terminal, item and kind. **The answer is never stored, logged or audited**, and the web keeps nothing of it either; the typed line is dropped from memory as soon as it is written.
+
+The frames Answer here, Yes and No call this route. Nothing in this design types into a terminal on its own, and the web never answers for the person.
 
 ## Security
 
@@ -131,7 +137,7 @@ reviewed. Nothing in this design types into a terminal on its own, and the web n
 - For a `secret` prompt the item has Open terminal and Dismiss (Dismiss only hides it on this device) and no answer field, and the notification and the toast say "is waiting for a password" and
   never carry the prompt's text. Orbyn takes no password, token or key here.
 - A notification and a toast never carry an answer. Excerpts are not logged; a log line names the terminal id and a byte count.
-  Nothing in this feature writes to a terminal, and no service-side answer route is added.
+  Only the person's own answer (the terminal socket, or the answer route above) writes to a terminal, and a secret is never answered through the service.
 - A fake prompt cannot make the web type: Open terminal focuses the terminal, nothing more.
 
 ## Settings

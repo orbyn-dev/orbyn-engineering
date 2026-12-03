@@ -118,9 +118,9 @@ pub struct CoreConfig {
     /// none exists). Ships `true`; only tests of crew logic with fake engines turn it off.
     pub crew_confine_workers: bool,
     /// Whether a writing crew worker runs in its own worktree instead of the lead's checkout
-    /// (issue #436). Ships `false`: the worktree and its recorded checkout are built, but the
-    /// protected-file and index-flag baselines a start records are still read from the lead's
-    /// checkout, so turning it on for everyone is the rest of #436.
+    /// (issue #436). Ships `false`: the worktree, its recorded checkout and the protected-file and
+    /// index-flag baselines a start records from it are built, and turning it on for everyone waits
+    /// for the rest of #436 — the worker's process group, and stopping it when its turn ends.
     pub crew_writer_worktrees: bool,
 }
 

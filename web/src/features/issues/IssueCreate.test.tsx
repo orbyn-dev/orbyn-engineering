@@ -286,3 +286,21 @@ it("a tab with no desktop shell is offered neither the button nor the line", asy
   expect(screen.queryByText(NOTE)).toBeNull();
   expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
 });
+
+it("shows each template's one line under its name in the Template menu, and nothing under a template the tracker gave none", async () => {
+  const templates = [...TEMPLATES, { id: "plain", name: "Plain request", description: null, body: "", labels: [] }];
+  setIssuesApi(createIssuesMock({ trackers: trackers(), templates: { gitlab: templates }, unsupportedCandidates: ["gitlab"] }));
+  const user = userEvent.setup();
+  list();
+  const dialog = await open(user);
+  await user.click(within(dialog).getByRole("button", { name: `Tracker: GitHub · ${REPO}` }));
+  await user.click(within(await screen.findByRole("menu", { name: "Tracker" })).getByRole("menuitem", { name: `GitLab · ${GITLAB}` }));
+  await user.click(await within(dialog).findByRole("button", { name: "Template: Blank" }));
+  const menu = await screen.findByRole("menu", { name: "Template" });
+  const bug = within(menu).getByRole("menuitem", { name: /Bug report/ });
+  expect(bug).toHaveTextContent("Bug report");
+  expect(within(bug).getByText("Something is broken")).toBeVisible();
+  const plain = within(menu).getByRole("menuitem", { name: "Plain request" });
+  expect(plain.querySelector(".iss-quiet")).toBeNull();
+  expect(within(menu).getByRole("menuitem", { name: "Blank" })).toBeVisible();
+});

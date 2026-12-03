@@ -79,6 +79,15 @@ async fn run_with_host(
     host: Arc<dyn BrowserHost>,
     tolerance: Option<u32>,
 ) -> (Ran, TempDir) {
+    run_with_blocked_difference(baseline, host, tolerance, None).await
+}
+
+async fn run_with_blocked_difference(
+    baseline: Option<Vec<u8>>,
+    host: Arc<dyn BrowserHost>,
+    tolerance: Option<u32>,
+    blocked: Option<&str>,
+) -> (Ran, TempDir) {
     let tree = TempDir::new();
     if let Some(bytes) = baseline {
         std::fs::write(tree.path().join("base.png"), bytes).unwrap();
@@ -97,6 +106,15 @@ async fn run_with_host(
         base: None,
     };
     let evidence = TempDir::new();
+    if let Some(hash) = blocked {
+        std::fs::create_dir_all(
+            evidence
+                .path()
+                .join("task/objects")
+                .join(format!("{hash}.png")),
+        )
+        .unwrap();
+    }
     let page = PageHost {
         host,
         evidence: evidence.path().join("task"),
@@ -110,7 +128,27 @@ async fn an_identical_capture_passes_and_is_kept() {
     let same = png(100, 100, |_, _| WHITE);
     let (ran, evidence) = run(Some(same.clone()), same, None).await;
     assert_eq!(ran.outcome, CheckOutcome::Pass, "{ran:?}");
-    assert!(evidence.path().join("task/chk-vis.png").exists());
+    assert_eq!(ran.artifacts.len(), 1);
+    assert!(
+        ran.log
+            .ends_with("The capture is kept in the run's evidence for the person."),
+        "{}",
+        ran.log
+    );
+    assert!(
+        evidence
+            .path()
+            .join("task/objects")
+            .join(format!(
+                "{}.png",
+                ran.artifacts[0]
+                    .hash
+                    .as_str()
+                    .strip_prefix("sha256:")
+                    .unwrap()
+            ))
+            .is_file()
+    );
 }
 
 #[tokio::test]
@@ -130,7 +168,32 @@ async fn a_difference_under_the_default_passes_and_over_it_fails_with_a_diff_ima
     assert_eq!(pass.outcome, CheckOutcome::Pass, "{pass:?}");
     let (fail, evidence) = run(Some(base), png(100, 100, paint(11)), None).await;
     assert_eq!(fail.outcome, CheckOutcome::Fail, "{fail:?}");
-    assert!(evidence.path().join("task/chk-vis-diff.png").exists());
+    assert_eq!(fail.artifacts.len(), 2);
+    assert!(
+        fail.log.ends_with(
+            "The capture and the difference are kept in the run's evidence for the person."
+        ),
+        "{}",
+        fail.log
+    );
+    assert_eq!(
+        fail.artifacts[1].name.as_ref().unwrap().as_str(),
+        "Pixel difference"
+    );
+    assert!(
+        evidence
+            .path()
+            .join("task/objects")
+            .join(format!(
+                "{}.png",
+                fail.artifacts[1]
+                    .hash
+                    .as_str()
+                    .strip_prefix("sha256:")
+                    .unwrap()
+            ))
+            .is_file()
+    );
     assert!(fail.names.contains(&"frame: home".to_owned()));
 }
 
@@ -206,5 +269,33 @@ fn a_looser_tolerance_or_an_unprotected_baseline_is_refused() {
     assert!(
         key(json!(1), json!(["src/**"])).validate().is_err(),
         "the baseline must be protected"
+    );
+}
+
+#[tokio::test]
+async fn an_optional_difference_write_failure_names_only_the_saved_capture() {
+    let base = png(100, 100, |_, _| WHITE);
+    let actual = png(100, 100, |_, _| [0, 0, 0, 255]);
+    let (control, _) = run(Some(base.clone()), actual.clone(), None).await;
+    assert_eq!(control.artifacts.len(), 2);
+    let hash = control.artifacts[1]
+        .hash
+        .as_str()
+        .strip_prefix("sha256:")
+        .unwrap();
+    let (blocked, _) =
+        run_with_blocked_difference(Some(base), Arc::new(Fake(actual)), None, Some(hash)).await;
+    assert_eq!(blocked.outcome, CheckOutcome::Fail);
+    assert_eq!(blocked.artifacts.len(), 1);
+    assert_eq!(
+        blocked.artifacts[0].name.as_ref().unwrap().as_str(),
+        "Page capture"
+    );
+    assert!(
+        blocked.log.ends_with(
+            "The capture is kept in the run's evidence for the person; the difference image could not be kept."
+        ),
+        "{}",
+        blocked.log
     );
 }

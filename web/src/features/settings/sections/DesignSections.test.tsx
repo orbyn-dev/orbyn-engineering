@@ -12,6 +12,8 @@ import { useUi } from "../../../product/state/ui";
 import { ProviderTable } from "../providers/ProviderTable";
 import { detailsMenuItems } from "../../../product/ui/details";
 import { installMockFetch } from "../../../test-support";
+import { DRAFT_KEY } from "../../../product/state/draftStore";
+import { wireWrites } from "../../../wire.test-support";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -198,4 +200,29 @@ it("names the two panel toggles Toggle Changes and Toggle Browser and shows wher
 it("lists the Details popover rows with the outside editor named in full", () => {
   expect(detailsMenuItems().map((item) => item.label)).toContain("Open in an outside editor");
   expect(detailsMenuItems().map((item) => item.label)).not.toContain("Open in editor");
+});
+
+it("starts triage by opening a draft holding the playbook, and sends nothing", async () => {
+  // The mock service has no triage route, so the page's own fetch is answered with the playbook the real service builds.
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => String(url) === "/api/triage/playbook"
+    ? new Response(JSON.stringify({ prompt: "Triage this install.", source_url: "https://example.test/src", source_exact: true }), { status: 200, headers: { "content-type": "application/json" } })
+    : service(url, init)));
+  const user = userEvent.setup();
+  render(<AboutSection />);
+  expect(await screen.findByText("Starts a thread with a support playbook for this version. Nothing is sent until you send it.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Start triage" }));
+  await vi.waitFor(() => expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Triage this install."));
+  expect(window.location.hash).toContain("new");
+  expect(wireWrites()).toEqual([]);
+});
+
+it("says why triage couldn't start and opens no draft", async () => {
+  mock.fail("/api/triage/playbook", 1, 500, "internal", "The playbook is missing.");
+  useUi.getState().setDraft(DRAFT_KEY, "");
+  const user = userEvent.setup();
+  render(<AboutSection />);
+  await user.click(await screen.findByRole("button", { name: "Start triage" }));
+  await vi.waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn't start triage: The playbook is missing."));
+  expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
 });
