@@ -1,8 +1,11 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, queryPreferences, updatePreferences } from "./api";
+import { api, queryPreferences, scanHistory, updatePreferences } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
+import type { HistorySession } from "../../generated/HistorySession";
+import { HistoryImportStep } from "./HistoryImportStep";
+import { hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
@@ -157,13 +160,18 @@ function useDefaultAccess() {
   }, []);
   const save = async (mode: PermissionMode) => {
     if (!revision) return;
-    await updatePreferences({
+    const result = await updatePreferences({
       scope: {},
       membership_version: revision.version,
       if_match: { default_permission_mode: revision.row },
       edits: { default_permission_mode: { op: "set", value: mode } },
     });
     useUi.getState().bumpPreferencesRevision();
+    // Track what the service now holds, so returning to a different choice writes it, an
+    // unchanged choice does not write again, and the next write fences on the latest revision.
+    const row = result.rows?.find((entry) => entry.key === "default_permission_mode");
+    setSaved(mode);
+    if (row) setRevision({ version: result.catalog.version, row: row.revision });
   };
   return { saved, save, loaded: revision !== null };
 }
@@ -203,6 +211,13 @@ const STEPS = [
   },
 ] as const;
 
+/** The step after access, shown only when the scan found sessions to bring in. It is the last step either way. */
+const HISTORY_STEP = STEPS.length;
+
+/** The sessions the import step would bring in: in a trusted project and not already a thread. */
+const importableSessions = (sessions: readonly HistorySession[] | undefined): HistorySession[] =>
+  (sessions ?? []).filter((session) => session.importable && !session.thread_id);
+
 function Stepper({ step }: { step: number }) {
   return (
     <div className="welcome-stepper" role="img" aria-label={`Step ${step} of 3`}>
@@ -229,10 +244,25 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   const [saving, setSaving] = useState(false);
   // What step 2 has added so far; the last one is the project the app opens on.
   const [added, setAdded] = useState<Project[]>([]);
+  // The sessions a fresh scan at Continue found to bring in. Filled by done() after the access save,
+  // so a project added in step 2 counts; the import step reads it as its `sessions` prop.
+  const [toImport, setToImport] = useState<HistorySession[]>([]);
   const finish = () => {
     useUi.getState().setPrefs({ welcomeDone: true });
     setStep(null);
     onClose();
+  };
+  // Close the welcome and open the project step 2 added, as the end of the flow does.
+  const finalize = () => {
+    finish();
+    const opened = added.at(-1);
+    navigate(
+      opened
+        ? opened.trusted
+          ? { name: "new", projectId: opened.id }
+          : { name: "trust", projectId: opened.id, threadId: null }
+        : { name: "home" },
+    );
   };
   const last = step === STEPS.length - 1;
   const first = step === 0;
@@ -241,21 +271,40 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
     setSaving(true);
     try {
       if (choice !== access.saved) await access.save(choice);
-      finish();
-      const opened = added.at(-1);
-      navigate(
-        opened
-          ? opened.trusted
-            ? { name: "new", projectId: opened.id }
-            : { name: "trust", projectId: opened.id, threadId: null }
-          : { name: "home" },
-      );
+      // Once an import has started, re-entering the step (Back then Continue) must reopen it on the same
+      // sessions and observe that task, not rescan: those sessions now carry a thread_id, so a fresh scan
+      // would return a shorter list with a different store key, start a second task and stop the first.
+      if (hasHistoryImportTask()) {
+        setStep(HISTORY_STEP);
+        return;
+      }
+      // No import yet: read the scan fresh now, after the save. A project added in step 2 only makes its
+      // sessions importable once it exists, and the mount-time read happened before that. Open the import
+      // step only when this read finds eligible sessions; a failed read just skips it and finishes.
+      let fresh: HistorySession[] = [];
+      try {
+        fresh = importableSessions((await scanHistory()).sessions);
+      } catch {
+        finalize();
+        return;
+      }
+      setToImport(fresh);
+      if (fresh.length > 0) setStep(HISTORY_STEP);
+      else finalize();
     } catch (failure) {
       pushToast(`Couldn't save the access mode. ${toFailure(failure).message}`);
     } finally {
       setSaving(false);
     }
   };
+  if (step === HISTORY_STEP) {
+    return (
+      <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
+        <Stepper step={3} />
+        <HistoryImportStep sessions={toImport} onBack={() => setStep(STEPS.length - 1)} onFinish={finalize} />
+      </section>
+    );
+  }
   return (
     <section className="welcome-wizard" data-step={step} aria-labelledby="welcome-title">
       {first ? null : <Stepper step={step} />}
@@ -282,7 +331,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
             <span />
           )
         ) : (
-          <Button small onClick={() => setStep(step - 1)}>
+          <Button small disabled={saving} onClick={() => setStep(step - 1)}>
             Back
           </Button>
         )}

@@ -1,8 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
-import { wire, wireWrites } from "../../wire.test-support";
+import { holdFetch, wire, wireWrites } from "../../wire.test-support";
+import { scanHistory } from "./api";
 import type { EngineStatus } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -60,11 +61,164 @@ it("walks the overview, agents, projects and access, saving the chosen access mo
   expect(screen.getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("b")?.textContent)).toEqual(["Supervised", "Auto", "Full access"]);
   await user.click(screen.getByRole("radio", { name: /Full access/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  // With saved history to bring in, access leads to the import step's ready state rather than closing at once.
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   expect(wizardWrites()).toHaveLength(1);
   expect(wizardWrites()[0]).toMatchObject({ method: "PUT", body: { edits: { default_permission_mode: { op: "set", value: "full_access" } } } });
+  // Nothing is imported until Import is pressed; pressing it switches to the progress view.
+  await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Finish" }));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
   expect(useUi.getState().welcomeDone).toBe(true);
   expect(useUi.getState().welcomeStep).toBeNull();
+});
+
+it("shows the import step only when a scan finds sessions to bring in (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  const mock = installMockFetch();
+  // No readable history: the scan fails, so access closes the welcome with no import step.
+  mock.fail("/api/history/sessions", 1);
+  useUi.getState().setWelcomeStep(3);
+  const onClose = vi.fn();
+  render(<WelcomeWizard onClose={onClose} />);
+  expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
+  expect(useUi.getState().welcomeStep).toBeNull();
+});
+
+it("a project added in the Welcome flow makes its sessions importable at Continue (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  // The scan the first-run person would have seen finds nothing to bring in (no trusted project yet);
+  // the scan the wizard reads at Continue, after they added a project in step 2, finds one importable session.
+  const importable = { engine: "claude", session_id: "h1", title: "Fix login redirect", cwd: "/Users/dev/code/app", updated_at: new Date().toISOString(), project_id: "p-app", importable: true, thread_id: null };
+  let scanCall = 0;
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url) === "/api/history/sessions" && (init?.method ?? "GET") === "GET") {
+      const sessions = scanCall++ === 0 ? [{ ...importable, importable: false }] : [importable];
+      return new Response(JSON.stringify({ truncated: false, sessions }), { status: 200 });
+    }
+    return service(url, init);
+  }));
+  // The first-run scan (call 0) sees nothing importable.
+  await scanHistory();
+  useUi.getState().setWelcomeStep(3);
+  const onClose = vi.fn();
+  render(<WelcomeWizard onClose={onClose} />);
+  expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  // Continue reads the scan fresh; this read (call 1) finds the newly-importable session, so the import step opens.
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(scanCall).toBe(2);
+});
+
+it("a scan that fails at Continue still finishes the welcome (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  const pushToast = vi.fn();
+  useUi.setState({ pushToast });
+  // The fresh scan at Continue rejects; a failed read just skips the import step and finishes, with no toast.
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url) === "/api/history/sessions" && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ code: "history_unreadable", message: "Couldn't read history." }), { status: 500 });
+    }
+    return service(url, init);
+  }));
+  useUi.getState().setWelcomeStep(3);
+  const onClose = vi.fn();
+  render(<WelcomeWizard onClose={onClose} />);
+  expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(screen.queryByRole("heading", { name: "Bringing in your agent history" })).toBeNull();
+  expect(useUi.getState().welcomeStep).toBeNull();
+  expect(pushToast).not.toHaveBeenCalled();
+});
+
+it("Back then Continue while the import runs reopens the step on the same sessions and imports each once (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  // Hold the first import's reply so the task is still running when the step is left and re-entered.
+  const held = holdFetch("POST", "/api/history/import", { times: 1 });
+  useUi.getState().setWelcomeStep(3);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  // Continue reads the scan fresh and opens the step's ready state; pressing Import starts the task.
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await user.click(await screen.findByRole("button", { name: "Import 2 sessions" }));
+  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
+  // Back to the access step, then Continue again while the import runs on.
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await screen.findByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  held.release();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  // The step reopens on the same task, not a rescanned list, so the loop carries on to completion.
+  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
+  // Each session imported exactly once across both entries; no rescan, so no second task restarted the loop.
+  expect(wireWrites().filter((call) => call.path === "/api/history/import")).toEqual([
+    { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h1" } },
+    { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h2" } },
+  ]);
+  // No access mode was changed, so the welcome wrote no preferences.
+  expect(wizardWrites()).toHaveLength(0);
+});
+
+it("a wizard that remounts while the import runs observes the running task and never replaces it with an empty one (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  // Hold the first import so the task is still running when the wizard is torn down and mounted again.
+  const held = holdFetch("POST", "/api/history/import", { times: 1 });
+  useUi.getState().setWelcomeStep(3);
+  const firstWizard = render(<WelcomeWizard onClose={() => undefined} />);
+  // Continue opens the import step's ready state over the default scan's sessions; Import starts the task.
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await user.click(await screen.findByRole("button", { name: "Import 2 sessions" }));
+  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
+  // WelcomeHost tears the wizard down and mounts a fresh one; the step stays open (welcomeStep is in the store),
+  // so the new wizard renders the import step with its own empty toImport before any scan at Continue.
+  firstWizard.unmount();
+  held.release();
+  render(<WelcomeWizard onClose={() => undefined} />);
+  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  // The remount observed the running task instead of replacing it with an empty one, so the loop completes.
+  await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
+  expect(screen.getByText("2 of 2")).toBeInTheDocument();
+  expect(wireWrites().filter((call) => call.path === "/api/history/import")).toEqual([
+    { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h1" } },
+    { method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h2" } },
+  ]);
+});
+
+it("Back is unavailable while Continue is still reading the scan (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  // Hold the scan so Continue's handler stays in flight, with the person still on the access step.
+  const scan = holdFetch("GET", "/api/history/sessions", { times: 1 });
+  useUi.getState().setWelcomeStep(3);
+  const onClose = vi.fn();
+  render(<WelcomeWizard onClose={onClose} />);
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  // While the scan is pending, Back is disabled so a late scan cannot override the person's navigation.
+  await waitFor(() => expect(scan.signals.length + wire().filter((call) => call.path === "/api/history/sessions").length).toBeGreaterThan(0));
+  expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+  // The scan returns importable sessions, so the flow completes on the access-step path: the import step's ready state opens.
+  scan.release();
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it("keeps Continue off until a project is added, then lists it under Added and drops Skip for now", async () => {
@@ -97,4 +251,56 @@ it("skips from the overview and remembers it", async () => {
   await user.click(screen.getByRole("button", { name: "Skip for now" }));
   expect(useUi.getState().welcomeDone).toBe(true);
   expect(useUi.getState().welcomeStep).toBeNull();
+});
+
+const ifMatch = (call?: { body?: unknown }) => ((call?.body as { if_match?: { default_permission_mode?: string } } | undefined)?.if_match ?? {}).default_permission_mode;
+const savedValue = (call?: { body?: unknown }) => ((call?.body as { edits?: { default_permission_mode?: { value?: string } } } | undefined)?.edits ?? {}).default_permission_mode?.value;
+
+it("returning from the history step to a new choice writes it against the latest revision (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  useUi.getState().setWelcomeStep(3);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  // Access step opens on the saved default (supervised). Choose Full access, Continue.
+  await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked());
+  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  // The history step's ready state opens because the scan found importable sessions.
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
+  await vi.waitFor(() => expect(wizardWrites()).toHaveLength(1));
+  // Back returns to the access step, after the first save.
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await screen.findByRole("radio", { name: /Supervised/ })).toBeInTheDocument();
+  // Choose Supervised and Continue: a changed choice must write again.
+  await user.click(screen.getByRole("radio", { name: /Supervised/ }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await vi.waitFor(() => expect(wizardWrites()).toHaveLength(2));
+  const [first, second] = wizardWrites();
+  expect(savedValue(first)).toBe("full_access");
+  expect(savedValue(second)).toBe("supervised");
+  // The second write fences on the revision the first write returned (which embeds full_access),
+  // not the original supervised revision the first write used.
+  expect(ifMatch(second)).not.toBe(ifMatch(first));
+  expect(ifMatch(second)).toContain("full_access");
+});
+
+it("continuing without changing the choice after returning does not write again (frame welcome-history-importing)", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  installMockFetch();
+  useUi.getState().setWelcomeStep(3);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked());
+  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
+  await vi.waitFor(() => expect(wizardWrites()).toHaveLength(1));
+  // Back, then Continue with the choice unchanged: the saved value now matches, so no second write.
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await screen.findByRole("radio", { name: /Full access/ })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("heading", { name: "Bring in your agent history" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(wizardWrites()).toHaveLength(1);
 });
