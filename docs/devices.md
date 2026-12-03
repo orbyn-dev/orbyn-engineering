@@ -334,7 +334,7 @@ frames; the service contract has `booted` and `shutdown` only.
 
 ## As built
 
-**Web (Beta; what draws comes from the service's answer, not from the list having rows — a missing route draws the entry disabled with its sentence, a failed read leaves the entry out, and an empty list with an unavailable platform still draws the panel with that platform's sentence; built against the mock and the service contract, not run against a real service).**
+**Web (Beta; what draws comes from the service's answer, not from the list having rows — a missing route draws the entry disabled with its sentence, a failed read leaves the entry out, and an empty list with an unavailable platform draws the panel with that platform's sentence only while the entry opens, which needs a platform available or the setup hub answering; built against the mock and the service contract, not run against a real service).**
 `web/src/features/devices` holds the typed client interface (`contract.ts`), the real HTTP client (`api.ts`), the planned client
 (`planned.ts`), the production live screen (`liveStream.ts`), the panel (`DevicesPanel.tsx`), the per-device view (`DeviceView.tsx`), tabs (`DeviceTabs.tsx`), the float
 (`FloatingDevice.tsx`), the setup pages (`setup/`) and the dev-only live frames (`DevicesLivePreview.tsx`). The mock is
