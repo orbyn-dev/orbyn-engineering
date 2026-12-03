@@ -43,8 +43,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/tasks/{id}/checks/{check}/decide"),
     ("POST", "/api/crew/tasks/{id}/cancel"),
     ("POST", "/api/crew/tasks/{id}/retry-elsewhere"),
+    ("POST", "/api/crew/tasks/{id}/reassign"),
     ("POST", "/api/crew/needs-you/dismiss"),
     ("POST", "/api/crew/needs-you/notify"),
+    ("POST", "/api/crew/autopilot/digest/claim"),
     ("POST", "/api/crew/lead/{thread_id}/close"),
     ("POST", "/api/crew/guard/targets/add"),
     ("POST", "/api/crew/guard/targets/{id}/remove"),
@@ -138,6 +140,7 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/flow/tasks/{id}/artifacts"),
     ("GET", "/api/crew/flow/tasks/{id}/lanes"),
     ("GET", "/api/crew/flow/tasks/{id}/run"),
+    ("GET", "/api/crew/tasks/{id}/ledger"),
     ("GET", "/api/crew/tasks/{id}/samples"),
 ];
 

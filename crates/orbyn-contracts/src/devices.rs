@@ -20,11 +20,17 @@ pub enum DevicePlatform {
 }
 
 wire_enum! {
-/// The state the platform tool reports. A transition is not a state of its own
-/// (T3 has `booted: boolean`).
+/// The state of a device. `Booted` and `Shutdown` come straight from the platform tool. `Booting` is a device the tool
+/// lists as starting up (iOS `Booting`) or an Android emulator that answers but has not finished starting. `Frozen` is an
+/// Android emulator `adb` lists that has not answered a read for some seconds (`unresponsive_secs` says how many). `Crashed`
+/// is an Android emulator the service started that ended with a failure it was not asked to cause (`exit_code` and
+/// `ended_secs_ago` when known); iOS never sends it. T3 has `booted: boolean`.
 pub enum DeviceState {
     Booted,
     Shutdown,
+    Booting,
+    Frozen,
+    Crashed,
 }
 }
 
@@ -82,6 +88,18 @@ pub struct Device {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub orientation: Option<DeviceOrientation>,
+    /// `Frozen` only: whole seconds the device has not answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unresponsive_secs: Option<u32>,
+    /// `Crashed` only, when the tool reported it: the process's exit code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub exit_code: Option<i32>,
+    /// `Crashed` only, when known: whole seconds since it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended_secs_ago: Option<u32>,
 }
 }
 
@@ -439,6 +457,21 @@ pub struct AgentDeviceGrant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mode: Option<String>,
+    /// The person has taken the device over (frame device-agent-paused): the agent's requests are refused until they
+    /// hand it back.
+    #[serde(default)]
+    pub paused: bool,
+}
+}
+
+wire! {
+/// `PUT /api/devices/agent-access/grant/paused`: take a device over from the agent that holds a grant for it, or hand
+/// it back. The grant itself stays.
+#[serde(deny_unknown_fields)]
+pub struct AgentGrantPause {
+    pub thread: String,
+    pub device: String,
+    pub paused: bool,
 }
 }
 
@@ -756,6 +789,9 @@ mod tests {
                 foldable: false,
                 fold: None,
                 orientation: Some(DeviceOrientation::Portrait),
+                unresponsive_secs: None,
+                exit_code: None,
+                ended_secs_ago: None,
             },
             actions: vec![DeviceActionType::Screenshot, DeviceActionType::Rotate],
         };
@@ -922,6 +958,9 @@ mod tests {
             foldable: false,
             fold: None,
             orientation: None,
+            unresponsive_secs: None,
+            exit_code: None,
+            ended_secs_ago: None,
         };
         let value = serde_json::to_value(&device).unwrap();
         assert!(value.get("orientation").is_none());
@@ -969,6 +1008,7 @@ mod tests {
             thread: None,
             by: None,
             mode: None,
+            paused: false,
         };
         let value = serde_json::to_value(grant).unwrap();
         assert_eq!(value["scope"], "once");
@@ -983,6 +1023,7 @@ mod tests {
             thread: Some("thread-1".into()),
             by: Some(AgentGrantBy::Lead),
             mode: Some("full_access".into()),
+            paused: false,
         };
         let value = serde_json::to_value(grant).unwrap();
         assert_eq!(value["scope"], "thread");

@@ -37,7 +37,7 @@ fn engine_name(engine: Engine) -> &'static str {
     match engine {
         Engine::Claude => "claude",
         Engine::Codex => "codex",
-        // No Muse provider exists yet, so no Muse session is offered for import.
+        // Muse history is not imported yet, so no Muse session is offered for import.
         Engine::Muse => "muse",
     }
 }

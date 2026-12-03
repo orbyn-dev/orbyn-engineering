@@ -215,6 +215,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/reassign",
+        "core crew_reassign: as retry-elsewhere (a task whose worker never ran, no other window acting, the person's cancel with its audit rows, a message to the lead) but with the engine the card was dropped on named in the body; that engine must be on, signed in and allowed to run crew workers and not the one that refused (409 task_busy otherwise); no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/needs-you/dismiss",
         "core crew_needs_you_dismiss: Preview, a dismissible kind only, the id must be a current item of that kind, the audit row first in the same transaction as the device-local dismissal keyed by the item's since; hides only that item and never touches the task, merge or run; local only",
     ),
@@ -222,6 +227,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/needs-you/notify",
         "core crew_needs_you_notify: Preview, at most 50 item refs; answers the ones that are current, undismissed items not announced yet at their current wait and marks them announced before the answer (first window wins); touches nothing behind the item; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/autopilot/digest/claim",
+        "core crew_digest_claim: Preview, no body; once per local day in the stored send-time offset, after the send time has passed and only when the digest is not quiet (a quiet day is not used up); answers the digest with the first caller and `claimed: false` for every later one; with no stored offset nothing is claimed; the row holds the day and the time only; touches no task, merge or run; local only",
     ),
     (
         "POST",
@@ -455,8 +465,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/api/crew/tasks/{id}/retry-elsewhere",
             post(retry_elsewhere),
         )
+        .route("/api/crew/tasks/{id}/reassign", post(reassign))
         .route("/api/crew/needs-you/dismiss", post(needs_you_dismiss))
         .route("/api/crew/needs-you/notify", post(needs_you_notify))
+        .route("/api/crew/autopilot/digest/claim", post(digest_claim))
         .route("/api/crew/lead/{thread_id}/close", post(lead_close))
         .route("/api/crew/tasks/{id}/merge", post(merge_request));
     // Debug builds only, and only when the service started with `ORBYN_DEV_SEED_PROPOSALS` on: a release build has
@@ -955,6 +967,12 @@ async fn digest(State(state): State<AppState>, query: QueryMap) -> ApiResult<imp
     ))
 }
 
+/// A window asks for today's digest notification: given once per local day, after the stored send time, when there is
+/// something to say.
+async fn digest_claim(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_digest_claim()?))
+}
+
 async fn digest_schedule(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_digest_schedule()?))
 }
@@ -1237,6 +1255,20 @@ async fn retry_elsewhere(
         return Err(CoreError::NotFound("route".into()).into());
     }
     Ok(Json(state.core.crew_retry_elsewhere(&id, "user").await?))
+}
+
+/// The person drops a card that could not start on an engine chip: cancels it and asks its lead to start it again on that engine.
+async fn reassign(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<orbyn_contracts::CrewReassignBody>,
+) -> ApiResult<impl IntoResponse> {
+    if !state.core.config.crew_preview {
+        return Err(CoreError::NotFound("route".into()).into());
+    }
+    Ok(Json(
+        state.core.crew_reassign(&id, &body.engine, "user").await?,
+    ))
 }
 
 /// Everything that waits for the person, across every crew. Read-only.

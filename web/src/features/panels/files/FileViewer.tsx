@@ -4,6 +4,7 @@ import { openThreadFileInBrowser, readThreadFile, saveThreadFile } from "../api"
 import type { FileContent } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
+import { useFileTabRefresh } from "../../../product/state/fileTabRefresh";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { chipId, fileExcerpt, languageForPath } from "../../../product/composer/composerContext";
 import { Button, IconButton } from "../../../ui/controls";
@@ -114,7 +115,9 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
   const zip = isZipPath(path);
   // A Word document is read the same way: its own bytes, through the worker.
   const office = officeKind(path);
-  const read = useAsync(`file:${JSON.stringify(foreign ? [threadId, cwd, path, repoId] : [threadId, cwd, media ? "" : path])}`, async (signal) => {
+  // A person's file action in the explorer changed this path: read it again, so a deleted file says it is gone.
+  const fileOpVersion = useFileTabRefresh(path);
+  const read = useAsync(`file:${JSON.stringify(foreign ? [threadId, cwd, path, repoId] : [threadId, cwd, media ? "" : path])}:${fileOpVersion}`, async (signal) => {
     // A media element asks for its own bytes: the thread's own checkout skips the read as it always has, while another
     // repository's file reads it only to hear a refusal (an untrusted or missing repository) before an element fails to load.
     const content = media && !foreign ? null : await readThreadFile(threadId, path, signal, repoId);

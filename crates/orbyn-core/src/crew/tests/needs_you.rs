@@ -11,11 +11,11 @@ use crate::crew::WORKER_STOPPED_TWICE;
 use crate::crew::needs_you::Scope;
 use crate::error::CoreError;
 
-fn items(w: &World) -> Vec<NeedsYouItem> {
+pub(super) fn items(w: &World) -> Vec<NeedsYouItem> {
     w.core.crew_needs_you().unwrap().items
 }
 
-fn item_of(w: &World, kind: NeedsYouKind, id: &str) -> NeedsYouItem {
+pub(super) fn item_of(w: &World, kind: NeedsYouKind, id: &str) -> NeedsYouItem {
     items(w)
         .into_iter()
         .find(|item| item.kind == kind && item.id == id)
@@ -31,7 +31,7 @@ fn one_item(w: &World, id: &str) -> NeedsYouItem {
 }
 
 /// A task whose worker is running and stays running.
-async fn started_hanging(w: &World, outcome: &str) -> String {
+pub(super) async fn started_hanging(w: &World, outcome: &str) -> String {
     let (answer, error) = w.start(brief(json!({ "outcome": outcome })), key()).await;
     assert!(!error, "{answer}");
     let id = answer["task"].as_str().unwrap().to_owned();
@@ -40,7 +40,7 @@ async fn started_hanging(w: &World, outcome: &str) -> String {
 }
 
 /// A task that ran and then waited on a person, so it is not "could not start".
-async fn needs_person_task(w: &World, why: &str) -> String {
+pub(super) async fn needs_person_task(w: &World, why: &str) -> String {
     let id = started_hanging(w, "Undecided.").await;
     w.core
         .store
@@ -51,7 +51,7 @@ async fn needs_person_task(w: &World, why: &str) -> String {
     id
 }
 
-fn stop_task(w: &World, id: &str, reason: &str) {
+pub(super) fn stop_task(w: &World, id: &str, reason: &str) {
     w.core
         .store
         .move_crew_task(id, "stopped", Some(reason))
@@ -329,9 +329,12 @@ async fn a_stopped_task_with_a_tripwire_event_is_tripwire_stop() {
     let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
     assert!(item.dismissible);
     assert_eq!(item.since, w.task(&id).updated_at);
-    assert!(item.reason.is_some());
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("Too many of the worker’s actions were turned down, so it stopped.")
+    );
 
-    // Another stop with no trip wire is not an item.
+    // A stop the lead asked for, with no trip wire, is not an item.
     let (answer, error) = w
         .start(
             brief(json!({
@@ -343,7 +346,7 @@ async fn a_stopped_task_with_a_tripwire_event_is_tripwire_stop() {
         .await;
     assert!(!error, "{answer}");
     let other = answer["task"].as_str().unwrap().to_owned();
-    stop_task(&w, &other, "repeated_failure");
+    stop_task(&w, &other, "lead_stopped");
     assert!(items(&w).iter().all(|item| item.id != other));
 }
 
@@ -601,7 +604,7 @@ async fn with_the_flag_off_the_inbox_and_its_dismissal_are_not_found() {
     ));
 }
 
-fn refer(kind: NeedsYouKind, id: &str) -> NeedsYouRef {
+pub(super) fn refer(kind: NeedsYouKind, id: &str) -> NeedsYouRef {
     NeedsYouRef {
         kind,
         id: id.to_owned(),
@@ -908,4 +911,21 @@ async fn the_review_queue_counts_a_held_command_and_a_merge_gate_wait_as_elsewhe
     // The queue's own review waits are still its own, never elsewhere.
     assert_eq!(count(NeedsYouKind::MergeWaiting), None);
     assert_eq!(count(NeedsYouKind::BackgroundReview), None);
+}
+
+#[tokio::test]
+async fn a_trip_wire_stop_says_why_in_the_words_the_board_uses() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let id = started_hanging(&w, "Over budget.").await;
+    let crew_id = w.task(&id).crew_id;
+    stop_task(&w, &id, "budget");
+    w.core
+        .store
+        .add_crew_autopilot_event(&id, &crew_id, "tripwire", &json!({ "in_a_row": 3 }))
+        .unwrap();
+    let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("The task used up its budget, so the worker stopped.")
+    );
 }

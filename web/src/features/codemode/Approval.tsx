@@ -2,6 +2,8 @@ import { Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import "./codemode.css";
 import type { Approval, JsonValue } from "../../api/types";
+import { clockTime } from "../../lib/format";
+import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { CallList } from "./CallList";
 import { callsOf, isRunId, viaOf } from "./model";
@@ -153,8 +155,15 @@ export function ViaAlways({ approval }: { approval: Approval }) {
 }
 
 /** An answered approval: one quiet block with the tool, the answer, and what the script saw. */
+/** When the approval was decided, in the person's time format, or null when the service sent none. */
+export function useDecidedTime(approval: Approval): string | null {
+  const format = useUi((state) => state.timestampFormat);
+  return approval.decided_at ? clockTime(approval.decided_at, format) || null : null;
+}
+
 export function ViaDone({ approval, via }: { approval: Approval; via: ApprovalVia }) {
   const allowed = approval.state === "allowed";
+  const time = useDecidedTime(approval);
   return (
     <article className="cm-done" aria-label={approval.summary}>
       <div className="cm-tool">
@@ -162,7 +171,7 @@ export function ViaDone({ approval, via }: { approval: Approval; via: ApprovalVi
         <span>{callTitle(approval)}</span>
         <span className="cm-callno">call {via.call}</span>
       </div>
-      <p className="cm-res">{allowed ? "Approved" : "Declined"}</p>
+      <p className="cm-res">{allowed ? "Approved" : "Declined"}{time ? ` · ${time}` : ""}</p>
       <p className="cm-sub">{allowed ? "The call ran. The script continues." : "The script got a refusal: denied."}</p>
     </article>
   );
@@ -170,6 +179,7 @@ export function ViaDone({ approval, via }: { approval: Approval; via: ApprovalVi
 
 /** An approval nobody answered in time: grey, no buttons, and what happened. */
 export function ViaClosed({ approval, via }: { approval: Approval; via: ApprovalVia }) {
+  const time = useDecidedTime(approval);
   return (
     <article className="approval cm-closed cm-apr" aria-label={approval.summary}>
       <div className="approval-top">
@@ -177,7 +187,7 @@ export function ViaClosed({ approval, via }: { approval: Approval; via: Approval
           <span className="status-dot" aria-hidden />
           Request closed
         </p>
-        <span className="approval-wait">Expired</span>
+        <span className="approval-wait">Expired{time ? ` · ${time}` : ""}</span>
       </div>
       <ViaFacts approval={approval} via={via} />
       <p className="cm-banner">Nobody answered in time. The call did not run; the script got a refusal.</p>

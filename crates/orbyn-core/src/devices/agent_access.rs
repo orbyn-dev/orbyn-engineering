@@ -92,6 +92,7 @@ fn agent_grant(grant: &DeviceGrant) -> AgentDeviceGrant {
         thread: Some(grant.thread_id.clone()),
         by: (grant.by.as_deref() == Some("lead")).then_some(AgentGrantBy::Lead),
         mode: grant.mode.clone(),
+        paused: grant.paused,
     }
 }
 

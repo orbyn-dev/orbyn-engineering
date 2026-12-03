@@ -6,9 +6,11 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use orbyn_contracts::{RunState, ShellAction, ShellEvent, ShellFacts, ShellStatus};
+use orbyn_contracts::{
+    BackgroundPause, RunState, ShellAction, ShellEvent, ShellFacts, ShellStatus,
+};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -29,6 +31,10 @@ const LINK_ACTOR: &str = "desktop_link";
 const ACTIVITY_EVERY: Duration = Duration::from_secs(2);
 /// How long a native file dialog may stay open before the request gives up.
 const PICK_WAIT: Duration = Duration::from_secs(15 * 60);
+/// How long the desktop app's acknowledgement of a link stays valid.
+const ACK_TTL: Duration = Duration::from_secs(60);
+/// Acknowledgements kept at once. The oldest drops first.
+const ACK_LIMIT: usize = 32;
 
 /// The one native image dialog that may be open, and where its answer goes.
 struct Pick {
@@ -58,6 +64,8 @@ pub struct ShellBridge {
     pages: Mutex<std::collections::HashMap<String, oneshot::Sender<Value>>>,
     web_links: mpsc::Sender<String>,
     waiting_web_links: Mutex<Option<mpsc::Receiver<String>>>,
+    /// Links the desktop shell reported taking, by nonce, with when each arrived.
+    acks: Mutex<VecDeque<(String, Instant)>>,
 }
 
 /// One window following events. Dropping it stops counting that window.
@@ -88,6 +96,7 @@ impl Default for ShellBridge {
             power: Mutex::default(),
             pick: Mutex::new(None),
             pages: Mutex::new(std::collections::HashMap::new()),
+            acks: Mutex::default(),
         }
     }
 }
@@ -210,6 +219,7 @@ impl ShellBridge {
             attached: lock(&self.lines).is_some(),
             windows: self.windows.load(Ordering::SeqCst),
             facts: lock(&self.facts).clone(),
+            background: BackgroundPause::default(),
         }
     }
 
@@ -279,6 +289,9 @@ impl ShellBridge {
             Some("open_link") => {
                 let url = text("url").unwrap_or_default();
                 if let Some(href) = link_route(url) {
+                    if let Some(nonce) = link_ack(url) {
+                        self.record_ack(nonce, Instant::now());
+                    }
                     self.publish(ShellEvent::Navigate { href });
                 } else if let Some(link) = web_link(url) {
                     // Core decides whether and where it opens; see `Core::open_web_link`.
@@ -344,6 +357,31 @@ impl ShellBridge {
             }
             _ => false,
         }
+    }
+
+    fn record_ack(&self, nonce: String, now: Instant) {
+        let mut acks = lock(&self.acks);
+        acks.retain(|(kept, at)| kept != &nonce && now.saturating_duration_since(*at) < ACK_TTL);
+        acks.push_back((nonce, now));
+        if acks.len() > ACK_LIMIT {
+            acks.pop_front();
+        }
+    }
+
+    /// Whether the desktop app took a link, once: a recorded nonce is removed when read and
+    /// stops counting after its 60-second life. Expired entries are pruned on every call.
+    pub fn take_ack(&self, nonce: &str) -> bool {
+        self.take_ack_at(nonce, Instant::now())
+    }
+
+    fn take_ack_at(&self, nonce: &str, now: Instant) -> bool {
+        let mut acks = lock(&self.acks);
+        acks.retain(|(_, at)| now.saturating_duration_since(*at) < ACK_TTL);
+        let Some(index) = acks.iter().position(|(kept, _)| kept.as_str() == nonce) else {
+            return false;
+        };
+        acks.remove(index);
+        true
     }
 }
 
@@ -489,6 +527,26 @@ pub fn web_link(url: &str) -> Option<String> {
     crate::governance::computer::cdp::normalize_url(url).ok()
 }
 
+/// The acknowledgement an `orbyn://` link carries, if it is one: an `ack` query parameter of
+/// exactly 32 lowercase hex characters. It proves the desktop shell, not a web page, handled it.
+pub fn link_ack(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("orbyn://")?;
+    let rest = rest.split('#').next().unwrap_or_default();
+    let query = rest.split_once('?')?.1;
+    let value = query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == "ack").then_some(value)
+    })?;
+    if value.len() != 32
+        || !value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
 /// The route an `orbyn://` link names. A link comes from outside the app, so it can
 /// only move the window, and only to a place spelled exactly as a route.
 pub fn link_route(url: &str) -> Option<String> {
@@ -602,6 +660,79 @@ mod tests {
         assert_eq!(route("orbyn://thread/a/b").as_deref(), None);
         assert_eq!(route("orbyn://run/start").as_deref(), None);
         assert_eq!(route("https://example.com/thread/a").as_deref(), None);
+    }
+
+    fn ack_link(nonce: &str) -> String {
+        format!("orbyn://new/p1?ack={nonce}")
+    }
+
+    fn open(shell: &ShellBridge, link: &str) {
+        assert!(shell.on_line(&json!({ "type": "open_link", "url": link }).to_string()));
+    }
+
+    #[test]
+    fn a_valid_link_is_acknowledged_exactly_once() {
+        let shell = ShellBridge::default();
+        let nonce = "0123456789abcdef0123456789abcdef";
+        open(&shell, &ack_link(nonce));
+        assert!(shell.take_ack(nonce));
+        assert!(!shell.take_ack(nonce));
+    }
+
+    #[test]
+    fn an_expired_acknowledgement_is_not_taken() {
+        let shell = ShellBridge::default();
+        let nonce = "0123456789abcdef0123456789abcdef";
+        open(&shell, &ack_link(nonce));
+        let late = Instant::now() + ACK_TTL + Duration::from_millis(1);
+        assert!(!shell.take_ack_at(nonce, late));
+        assert!(!shell.take_ack(nonce));
+    }
+
+    #[test]
+    fn an_invalid_route_nonce_or_web_link_is_not_acknowledged() {
+        let shell = ShellBridge::default();
+        let nonce = "0123456789abcdef0123456789abcdef";
+        open(&shell, &format!("orbyn://run/start?ack={nonce}"));
+        open(&shell, &format!("https://example.com/?ack={nonce}"));
+        assert!(!shell.take_ack(nonce));
+        for bad in [
+            "a".repeat(31),
+            "a".repeat(33),
+            "A".repeat(32),
+            format!("{}g", "a".repeat(31)),
+        ] {
+            open(&shell, &ack_link(&bad));
+            assert!(!shell.take_ack(&bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_the_newest_acknowledgements_are_kept() {
+        let shell = ShellBridge::default();
+        let nonces: Vec<String> = (0..ACK_LIMIT + 8)
+            .map(|index| format!("{index:032x}"))
+            .collect();
+        for nonce in &nonces {
+            open(&shell, &ack_link(nonce));
+        }
+        assert_eq!(lock(&shell.acks).len(), ACK_LIMIT);
+        for nonce in &nonces[..8] {
+            assert!(!shell.take_ack(nonce), "{nonce}");
+        }
+        for nonce in &nonces[8..] {
+            assert!(shell.take_ack(nonce), "{nonce}");
+        }
+    }
+
+    #[test]
+    fn an_acknowledgement_does_not_change_the_route() {
+        let nonce = "0123456789abcdef0123456789abcdef";
+        assert_eq!(link_route(&ack_link(nonce)).as_deref(), Some("#/new/p1"));
+        assert_eq!(
+            link_route(&format!("orbyn://?ack={nonce}")).as_deref(),
+            Some("#/")
+        );
     }
 
     #[test]
@@ -775,6 +906,23 @@ mod tests {
         assert_eq!(facts.permissions.len(), 1);
         assert!(shell.on_line(r#"{"type":"shell_facts"}"#));
         assert_eq!(shell.status().facts, ShellFacts::default());
+    }
+
+    #[test]
+    fn the_command_folder_and_path_hint_parse_and_an_older_line_without_them_still_does() {
+        let shell = ShellBridge::default();
+        let line = r#"{"type":"shell_facts","cli":{"path":"/x/orbyn","installed":true,
+            "folder":"/x","on_path":false},"permissions":[]}"#;
+        assert!(shell.on_line(&line.replace('\n', "")));
+        let cli = shell.status().facts.cli.unwrap();
+        assert_eq!(cli.folder.as_deref(), Some("/x"));
+        assert_eq!(cli.on_path, Some(false));
+        let old =
+            r#"{"type":"shell_facts","cli":{"path":"/x/orbyn","installed":true},"permissions":[]}"#;
+        assert!(shell.on_line(old));
+        let cli = shell.status().facts.cli.unwrap();
+        assert!(cli.folder.is_none());
+        assert!(cli.on_path.is_none());
     }
 
     #[test]

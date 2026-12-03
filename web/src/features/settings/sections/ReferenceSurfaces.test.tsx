@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { CleanupPreview } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
+import { wireWrites } from "../../../wire.test-support";
 import { GeneralSection } from "./GeneralSection";
 import { EnvironmentCleanup, MaintenanceSection } from "../maintenance/Maintenance";
 
@@ -38,6 +39,24 @@ const previewOf = (groups: ReturnType<typeof group>[], partial = false): Cleanup
   ({ groups, count: groups.reduce((sum, entry) => sum + entry.count, 0), bytes: 0, partial, entries: [] });
 /** The retention the person saved: browser files after 14 days and logs after 7. */
 const saveRetention = () => mock.handle("PUT", "/api/preferences", { values: { storage_cleanup: { browser_artifacts_after_days: 14, logs_after_days: 7 } } });
+
+it("turns automatic cleanup off or on a chosen cadence through the retention object", async () => {
+  const user = userEvent.setup();
+  render(<EnvironmentCleanup query={{}} disabled={false} />);
+  const auto = await screen.findByRole("combobox", { name: "Run automatically" });
+  await waitFor(() => expect(auto).not.toBeDisabled());
+  expect(auto).toHaveValue("");
+  expect(screen.getByText("Removes what the rules above allow, on its own. Off by default.")).toBeVisible();
+
+  await user.selectOptions(auto, "7");
+  await waitFor(() => expect(wireWrites().find((call) => call.path === "/api/settings/preferences")?.body)
+    .toMatchObject({ edits: { storage_cleanup: { op: "set", value: { auto_every_days: 7 } } } }));
+  await waitFor(() => expect(auto).not.toBeDisabled());
+
+  await user.selectOptions(auto, "");
+  await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/settings/preferences").at(-1)?.body)
+    .toMatchObject({ edits: { storage_cleanup: { op: "set", value: { auto_every_days: null } } } }));
+});
 
 it("asks before deleting old files, names what goes with the service's counts and sizes, and runs the cleanup only on confirm", async () => {
   saveRetention();

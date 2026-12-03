@@ -13,6 +13,7 @@ describe("routes", () => {
     { name: "skills", skill: "a/b x?#" },
     { name: "pulls" },
     { name: "pulls", project: "p/1 x", number: 42 },
+    { name: "pulls", project: "p/1 x", branch: "feat/log in x?#" },
     { name: "issues" },
     { name: "issues", tracker: "github", scope: "orbyn-dev/orbyn engineering", key: "ORB 87/#1" },
     { name: "thread", id: "t/1 x" },
@@ -102,6 +103,12 @@ describe("routes", () => {
   it("falls back to the list for a pull request link without a number", () => {
     expect(parseRoute("#/pulls/p1")).toEqual({ name: "pulls" });
     expect(parseRoute("#/pulls/p1/abc")).toEqual({ name: "pulls" });
+  });
+
+  it("reads a branch that has no pull request yet", () => {
+    expect(parseRoute("#/pulls/p1/branch/feat%2Flogin")).toEqual({ name: "pulls", project: "p1", branch: "feat/login" });
+    // `branch` with no name is not a branch route; it falls back to the list.
+    expect(parseRoute("#/pulls/p1/branch")).toEqual({ name: "pulls" });
   });
 
   it("falls back to the issue list for an issue link without a key", () => {

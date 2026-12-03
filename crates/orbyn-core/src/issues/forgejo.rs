@@ -10,14 +10,19 @@
 //! may differ.
 
 use super::frame::cut;
-use super::host::validate_host;
+use super::host::{tracker_origin_override, validate_host};
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
-use super::{IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
+use super::template::{MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template};
+use super::{
+    IssueEdit, IssueSource, MAX_SCOPE_BYTES, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue,
+    ScopeList,
+};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction,
-    IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, TrackerKind,
+    IssueActor, IssueAssigneeCandidate, IssueCandidateLabel, IssueCandidates, IssueCloseReason,
+    IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction, IssueReactionCount,
+    IssueState, IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -47,6 +52,27 @@ const MAX_COMMENTS: usize = 50;
 const LABEL_PAGE: usize = 50;
 const MAX_LABEL_PAGES: u32 = 5;
 const MAX_REACTION_PAGES: u32 = 2;
+/// The folders a repository keeps its issue templates in, in the order Forgejo itself looks: the new `.forgejo`
+/// custom folder first and then the older `.gitea` one, each under either spelling of the folder name it documents
+/// (docs/issues.md, "As built (#1548)"). The first one that exists, which is the first whose listing answers, is the
+/// one read: the list and the per-id read both resolve the folder here, so they answer the same folder.
+const TEMPLATE_FOLDERS: [&str; 4] = [
+    ".forgejo/ISSUE_TEMPLATE",
+    ".forgejo/issue_template",
+    ".gitea/ISSUE_TEMPLATE",
+    ".gitea/issue_template",
+];
+/// The most labels and the most people one candidates read answers (docs/issues.md, "Issue writes and list
+/// controls"); the route caps the answer again, so a reader cannot exceed it.
+const MAX_CANDIDATES: usize = 200;
+/// Forgejo's own maximum page size, and the pages one candidates read takes (four cover the 200).
+const CANDIDATE_PAGE: usize = PAGE_LIMIT;
+const CANDIDATE_PAGES: u32 = 4;
+/// A label colour is a short hex word; anything longer is the tracker's text and is cut like the rest.
+const MAX_COLOR: usize = 32;
+/// The one sentence a write built from a partly read Forgejo issue is refused with, whatever set lies past the cut
+/// (docs/issues.md, "Forgejo as built"): a body, a label set and an assignee set are refused the same way.
+const CLIPPED_READ_REFUSAL: &str = "This Forgejo issue is longer than one read, so Orbyn only has part of it: writing it back would drop the rest. Change it in Forgejo.";
 
 pub(crate) struct Forgejo {
     /// `https://host[/prefix]`, validated, no trailing slash.
@@ -118,8 +144,16 @@ fn shared_client() -> Result<Client> {
 }
 
 impl Forgejo {
-    /// A reader of one connection. A host that is not `https://` is refused here, before any request.
+    /// A reader of one connection. A host that is not `https://` is refused here, before any request. A debug build may instead send every request to the loopback origin in `ORBYN_E2E_TRACKER_ORIGIN_<KIND>`.
     pub(crate) fn new(host: &str, token: Zeroizing<String>) -> Result<Self> {
+        if let Some(origin) = tracker_origin_override("forgejo") {
+            return Ok(Self {
+                host: origin,
+                token,
+                client: build_client(false)?,
+                timeout: TIMEOUT,
+            });
+        }
         Ok(Self {
             host: validate_host(host)?,
             token,
@@ -195,6 +229,35 @@ impl Forgejo {
         Ok(Fetched { headers, body })
     }
 
+    /// One `PATCH` of the issue's own fields, the person's text in the body's field values and never in the address.
+    /// The answer is not read here: the caller reads the issue back for the shape a detail read has.
+    async fn patch_issue(&self, owner: &str, repo: &str, key: &str, payload: &Value) -> Result<()> {
+        let path = format!("/api/v1/repos/{owner}/{repo}/issues/{key}");
+        self.send(Method::PATCH, &path, &[], Some(payload), "issue")
+            .await?;
+        Ok(())
+    }
+
+    /// One `PUT` of the issue's whole label set. Forgejo writes labels by id, so the names are resolved first.
+    async fn replace_labels(
+        &self,
+        owner: &str,
+        repo: &str,
+        key: &str,
+        labels: &[u64],
+    ) -> Result<()> {
+        let path = format!("/api/v1/repos/{owner}/{repo}/issues/{key}/labels");
+        self.send(
+            Method::PUT,
+            &path,
+            &[],
+            Some(&json!({ "labels": labels })),
+            "issue",
+        )
+        .await?;
+        Ok(())
+    }
+
     /// The tracker's totals, before any filter, from `X-Total-Count` on one open and one closed read.
     /// Best effort: no answer means no totals, never a failed list.
     async fn counts(&self, path: &str) -> Option<IssueCounts> {
@@ -248,6 +311,68 @@ impl Forgejo {
                 "Forgejo cannot filter for unassigned issues.".into(),
             )),
         }
+    }
+
+    /// One folder's contents listing, or `None` when the repository has no such folder (docs/issues.md, "As built
+    /// (#1548)"). A `404` for a folder the repository does not have is no folder, and neither is anything else at
+    /// that path: a file named `ISSUE_TEMPLATE` holds no templates. Any other refusal is the read's own.
+    async fn folder_listing(
+        &self,
+        owner: &str,
+        repo: &str,
+        folder: &str,
+    ) -> Result<Option<Vec<Value>>> {
+        let path = format!(
+            "/api/v1/repos/{owner}/{repo}/contents/{}",
+            escaped_path(folder)
+        );
+        match self.fetch(&path, &[], "templates").await {
+            Ok(listed) => Ok(match parse(&listed.body)? {
+                Value::Array(entries) => Some(entries),
+                _ => None,
+            }),
+            Err(CoreError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The one folder a repository's issue templates are read from, with its listing: the first of
+    /// [`TEMPLATE_FOLDERS`] that exists, which is the first whose listing answers, in Forgejo's own order
+    /// (docs/issues.md, "As built (#1548)").
+    ///
+    /// Both reads of these templates resolve the folder here, so they can only answer the same folder: the list
+    /// offers the markdown files this folder holds, and the per-id read answers no id it does not hold.
+    async fn template_folder(
+        &self,
+        owner: &str,
+        repo: &str,
+    ) -> Result<Option<(&'static str, Vec<Value>)>> {
+        for folder in TEMPLATE_FOLDERS {
+            if let Some(entries) = self.folder_listing(owner, repo, folder).await? {
+                return Ok(Some((folder, entries)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The sets of the issue Forgejo holds that are longer than one read returns, which is what makes every copy of it
+    /// the app can hold the cut form (docs/issues.md, "Forgejo as built"). A detail read carries the body but not these
+    /// answers, so a write that would replace the body, the labels or the assignees reads the stored issue first.
+    async fn stored_clipped(&self, owner: &str, repo: &str, key: &str) -> Result<StoredClipped> {
+        let path = format!("/api/v1/repos/{owner}/{repo}/issues/{key}");
+        let got = self.fetch(&path, &[], "issue").await?;
+        let value = parse(&got.body)?;
+        let count = |name: &str| {
+            value
+                .get(name)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        };
+        Ok(StoredClipped {
+            body: text(&value, "body").len() > MAX_BODY_BYTES,
+            labels: count("labels") > MAX_LABELS,
+            assignees: count("assignees") > MAX_ASSIGNEES,
+        })
     }
 
     /// The ids of these label names in the repository: Forgejo writes labels by id, so a name the repository does
@@ -618,6 +743,36 @@ fn clip(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
+/// True when a file's name is a template this reader can carry: a `.md` file, and only that. A `.yml`/`.yaml` issue
+/// form needs a YAML reader Orbyn does not carry and is a form, not a body, and `config.yml` is not a template at all
+/// (docs/issues.md, "As built (#1548)").
+fn template_file(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".md")
+}
+
+/// One markdown issue template from one contents answer: its file name as both its id and its fallback name, plus the
+/// front matter's `name`, `about` and `labels` when the file carries them. `None` when the answer is not a base64 body
+/// this reader can carry, so the list keeps the templates it can read rather than failing on the one it cannot.
+fn read_template(name: &str, file: &Value) -> Option<IssueTemplate> {
+    if file.get("encoding").and_then(Value::as_str) != Some("base64") {
+        return None;
+    }
+    let bytes = decoded(file.get("content").and_then(Value::as_str)?)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let (header, body) = markdown_template(&text);
+    Some(IssueTemplate {
+        // The template's id is its file name: it is what a create names, and the same file answers the same id on
+        // every read.
+        id: name.to_owned(),
+        name: header
+            .name
+            .unwrap_or_else(|| name.chars().take(MAX_TEMPLATE_NAME_CHARS).collect()),
+        description: header.about,
+        body: cut(body, MAX_TEMPLATE_BODY_BYTES).to_owned(),
+        labels: header.labels,
+    })
+}
+
 fn text(value: &Value, key: &str) -> String {
     value
         .get(key)
@@ -634,6 +789,73 @@ fn actor(value: &Value) -> Option<IssueActor> {
         .map(|login| IssueActor {
             login: clip(login, MAX_LOGIN),
         })
+}
+
+/// The state a Forgejo issue is in, in Forgejo's own words. Forgejo has one closed state and keeps no reason for it,
+/// so a closed issue and the closed state its detail offers are the same name.
+fn named_state(closed: bool) -> IssueState {
+    IssueState {
+        category: if closed {
+            IssueStateCategory::Closed
+        } else {
+            IssueStateCategory::Open
+        },
+        name: if closed { "Closed" } else { "Open" }.to_owned(),
+        close_reason: None,
+    }
+}
+
+/// The states a Forgejo issue can move to (docs/issues.md, "Issue writes and list controls"): the two names a read
+/// reports, so the state a closed issue shows is the one the detail offered.
+fn forgejo_states() -> Vec<IssueState> {
+    vec![named_state(false), named_state(true)]
+}
+
+/// Whether this state name closes the issue. A name Forgejo does not offer is refused rather than guessed at.
+fn closing(state: &str) -> Result<bool> {
+    match state {
+        "Open" => Ok(false),
+        "Closed" => Ok(true),
+        _ => Err(CoreError::Invalid(
+            "That state is not one Forgejo offers.".into(),
+        )),
+    }
+}
+
+/// One page of a candidates read, at Forgejo's own page size.
+fn candidate_page(page: u32) -> [(&'static str, String); 2] {
+    [
+        ("page", page.to_string()),
+        ("limit", CANDIDATE_PAGE.to_string()),
+    ]
+}
+
+/// The assignee logins an edit sends: Forgejo addresses a person by login, so a candidate id is its login and a
+/// value that is not a plain login is refused rather than sent.
+fn assignee_logins(assignees: &[String]) -> Result<Vec<String>> {
+    assignees
+        .iter()
+        .map(|login| {
+            if login.len() > MAX_LOGIN || !segment_ok(login) {
+                return Err(CoreError::Invalid(
+                    "A Forgejo assignee is a candidate login.".into(),
+                ));
+            }
+            Ok(login.clone())
+        })
+        .collect()
+}
+
+/// The sets of a stored issue that one read returns only in part, so a write that replaces one of them would drop what
+/// lies past the cut.
+#[derive(Default)]
+struct StoredClipped {
+    /// The body is longer than [`MAX_BODY_BYTES`].
+    body: bool,
+    /// The issue carries more than [`MAX_LABELS`] labels.
+    labels: bool,
+    /// The issue carries more than [`MAX_ASSIGNEES`] assignees.
+    assignees: bool,
 }
 
 fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
@@ -662,15 +884,7 @@ fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
         title: clip(&text(value, "title"), MAX_TITLE),
         url,
         author: value.get("user").and_then(actor),
-        state: IssueState {
-            category: if closed {
-                IssueStateCategory::Closed
-            } else {
-                IssueStateCategory::Open
-            },
-            name: if closed { "Closed" } else { "Open" }.to_owned(),
-            close_reason: None,
-        },
+        state: named_state(closed),
         created_at: text(value, "created_at"),
         updated_at: text(value, "updated_at"),
         closed_at: Some(text(value, "closed_at")).filter(|t| !t.is_empty()),
@@ -779,6 +993,10 @@ impl IssueSource for Forgejo {
         true
     }
 
+    fn can_edit(&self) -> bool {
+        true
+    }
+
     async fn create(&self, scope: &str, new: &NewIssue<'_>) -> Result<IssueDetail> {
         let (owner, repo) = repository(scope)?;
         let labels = self.label_ids(&owner, &repo, new.labels).await?;
@@ -811,7 +1029,7 @@ impl IssueSource for Forgejo {
             linked_threads: Vec::new(),
             activity: Vec::new(),
             reactions: None,
-            states: None,
+            states: Some(forgejo_states()),
         })
     }
 
@@ -909,6 +1127,79 @@ impl IssueSource for Forgejo {
         Ok(detail)
     }
 
+    /// The repository's own issue templates (docs/issues.md, "As built (#1548)"): Forgejo has no template endpoint,
+    /// so the read is the contents API's listing of its template folder and one body per markdown file. A `.yml` or
+    /// `.yaml` issue form is skipped, because its shape needs a YAML reader Orbyn does not carry and a form is not a
+    /// body; a repository whose only templates are forms therefore answers none. A repository with no such folder
+    /// answers none too, never an error.
+    async fn templates(&self, scope: &str) -> Result<Vec<IssueTemplate>> {
+        let (owner, repo) = repository(scope)?;
+        let Some((folder, entries)) = self.template_folder(&owner, &repo).await? else {
+            return Ok(Vec::new());
+        };
+        // Only a `.md` file is a template this reader can carry: a folder, a submodule, `config.yml` and an issue
+        // form (`.yml`/`.yaml`) are not read at all. The 50 places are for templates, so a form, the config or a
+        // folder above a markdown file may not take one of them; one read per markdown file keeps the read count
+        // bounded.
+        //
+        // A template's path is its file name in the one folder resolved above, which is the path the per-id read
+        // builds from the same name: the list and a create cannot be reading different files.
+        let readable = entries.iter().filter_map(|entry| {
+            let name = entry.get("name").and_then(Value::as_str)?;
+            let file = entry.get("type").and_then(Value::as_str) == Some("file");
+            (file && template_file(name)).then_some(name)
+        });
+        let mut templates = Vec::new();
+        for name in readable.take(MAX_TEMPLATES) {
+            let file = self
+                .fetch(
+                    &format!(
+                        "/api/v1/repos/{owner}/{repo}/contents/{}",
+                        escaped_path(&format!("{folder}/{name}"))
+                    ),
+                    &[],
+                    "template",
+                )
+                .await?;
+            if let Some(template) = read_template(name, &parse(&file.body)?) {
+                templates.push(template);
+            }
+        }
+        Ok(templates)
+    }
+
+    /// One template of this repository by id, read as cheaply as the read allows and from the folder `templates`
+    /// resolves (docs/issues.md, "As built (#1548)"). Only a `.md` file is a template, so any other id is no template
+    /// before a request is sent, and an id that folder does not hold is `None`; a failed read is not `None` and
+    /// answers as the list does.
+    ///
+    /// The folder is the first of [`TEMPLATE_FOLDERS`] that exists, so this walks the same order and stops at the
+    /// first folder that exists. A folder's own file answers both whether the folder exists and whether it holds the
+    /// id, which keeps a create to one read when the first folder holds it; only a file that does not answer makes
+    /// that folder's listing the test. A folder whose listing answers is the folder the list reads, and an id it does
+    /// not hold there is no template at all, never a file from a folder the list never offers.
+    async fn template(&self, scope: &str, id: &str) -> Result<Option<IssueTemplate>> {
+        let (owner, repo) = repository(scope)?;
+        if id.is_empty() || id.contains('/') || !template_file(id) {
+            return Ok(None);
+        }
+        for folder in TEMPLATE_FOLDERS {
+            let path = format!(
+                "/api/v1/repos/{owner}/{repo}/contents/{}",
+                escaped_path(&format!("{folder}/{id}"))
+            );
+            match self.fetch(&path, &[], "template").await {
+                Ok(file) => return Ok(read_template(id, &parse(&file.body)?)),
+                Err(CoreError::NotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+            if self.folder_listing(&owner, &repo, folder).await?.is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(None)
+    }
+
     async fn list(&self, scope: &str, query: &IssueQuery) -> Result<ScopeList> {
         let (owner, repo) = repository(scope)?;
         let page = page_of(scope, query)?;
@@ -985,7 +1276,188 @@ impl IssueSource for Forgejo {
             linked_threads: Vec::new(),
             activity: Vec::new(),
             reactions: None,
-            states: None,
+            states: Some(forgejo_states()),
+        })
+    }
+
+    /// Writes the present fields and answers the issue as a detail read has it, so the reply carries the comments and
+    /// the states a read does (docs/issues.md, "Issue writes and list controls"). Forgejo takes the title, the body and
+    /// the assignees by login on the issue itself, and the labels as the whole set of ids on their own endpoint.
+    async fn update(&self, scope: &str, key: &str, edit: &IssueEdit<'_>) -> Result<IssueDetail> {
+        let (owner, repo) = repository(scope)?;
+        key_ok(key)?;
+        // A write replaces a whole set, and every one of those sets is cut by the read: the body at 64 KiB, the labels
+        // at 100 and the assignees at 50. The checks that need no request run first, so a write refused on the text
+        // alone is refused before anything is read.
+        if let Some(body) = edit.body
+            && body.len() + 4 > MAX_BODY_BYTES
+        {
+            // A body this close to the cap may be the cut form: writing it back would drop what Forgejo holds past the
+            // cut, which cannot be recovered from here. Refused loudly; the body can be edited in Forgejo.
+            return Err(CoreError::Invalid(
+                "A Forgejo body of about 64 KiB cannot be written: the read may have cut it. Edit it in Forgejo."
+                    .into(),
+            ));
+        }
+        if let Some(labels) = edit.labels {
+            // The read cuts a longer stored name to 200 characters and the picker seeds its selection from those
+            // names, so writing a name at that length could replace the real label with the cut form.
+            if labels
+                .iter()
+                .any(|label| label.chars().count() == MAX_LABEL)
+            {
+                return Err(CoreError::Invalid(
+                    "A Forgejo label of 200 characters cannot be written: the read may have cut it. Rename it in Forgejo."
+                        .into(),
+                ));
+            }
+        }
+        // The person's id is Forgejo's login, so an assignee is checked before anything is read.
+        let assignees = edit.assignees.map(assignee_logins).transpose()?;
+        // A value shorter than the cap is no proof the read did not cut it: the person only ever saw what the read
+        // returned, so whatever they send was derived from it, and replacing the field would drop what lies past the
+        // cut. What Forgejo holds is read before anything is written, and a stored body or set past the cut refuses
+        // the write whatever the values say or however much of them was edited.
+        if edit.body.is_some() || edit.labels.is_some() || edit.assignees.is_some() {
+            let stored = self.stored_clipped(&owner, &repo, key).await?;
+            if (stored.body && edit.body.is_some())
+                || (stored.labels && edit.labels.is_some())
+                || (stored.assignees && edit.assignees.is_some())
+            {
+                return Err(CoreError::Invalid(CLIPPED_READ_REFUSAL.into()));
+            }
+        }
+        // Labels are resolved by name against the repository's own: Forgejo writes them by id, so a name the
+        // repository does not carry refuses the write rather than being dropped.
+        let mut label_ids: Option<Vec<u64>> = None;
+        if let Some(names) = edit.labels {
+            label_ids = Some(self.label_ids(&owner, &repo, names).await?);
+        }
+        let mut payload = serde_json::Map::new();
+        if let Some(title) = edit.title {
+            payload.insert("title".into(), json!(title));
+        }
+        if let Some(body) = edit.body {
+            payload.insert("body".into(), json!(body));
+        }
+        if let Some(assignees) = assignees {
+            payload.insert("assignees".into(), json!(assignees));
+        }
+        // The edit may carry only a label set; then there is nothing for the issue's own PATCH to write.
+        if !payload.is_empty() {
+            self.patch_issue(&owner, &repo, key, &Value::Object(payload))
+                .await?;
+        }
+        if let Some(labels) = label_ids {
+            self.replace_labels(&owner, &repo, key, &labels).await?;
+        }
+        self.get(scope, key).await
+    }
+
+    /// Closes or reopens the issue and answers it as it is now stored. Forgejo keeps no close reason, so the reason a
+    /// person chose is not stored and the answer's `IssueState.close_reason` says what it stored with `null`.
+    async fn set_state(
+        &self,
+        scope: &str,
+        key: &str,
+        state: &str,
+        _close_reason: Option<IssueCloseReason>,
+    ) -> Result<IssueDetail> {
+        let (owner, repo) = repository(scope)?;
+        key_ok(key)?;
+        let state = if closing(state)? { "closed" } else { "open" };
+        self.patch_issue(&owner, &repo, key, &json!({ "state": state }))
+            .await?;
+        self.get(scope, key).await
+    }
+
+    /// The repository's labels and its assignable people, at most 200 of each (docs/issues.md, "Issue writes and list
+    /// controls"). Forgejo addresses a person by login, so an assignee candidate's `id` is that login, which is what a
+    /// write sends.
+    async fn candidates(&self, scope: &str) -> Result<IssueCandidates> {
+        let (owner, repo) = repository(scope)?;
+        let mut truncated = false;
+        let mut labels: Vec<IssueCandidateLabel> = Vec::new();
+        let labels_path = format!("/api/v1/repos/{owner}/{repo}/labels");
+        for page in 1..=CANDIDATE_PAGES {
+            let got = self
+                .fetch(&labels_path, &candidate_page(page), "repository")
+                .await?;
+            let value = parse(&got.body)?;
+            let rows = value.as_array().ok_or_else(unreadable)?;
+            for row in rows {
+                let Some(name) = row
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                else {
+                    continue;
+                };
+                if labels.len() >= MAX_CANDIDATES {
+                    truncated = true;
+                    break;
+                }
+                labels.push(IssueCandidateLabel {
+                    name: clip(name, MAX_LABEL),
+                    color: row
+                        .get("color")
+                        .and_then(Value::as_str)
+                        .filter(|color| !color.is_empty())
+                        .map(|color| clip(color, MAX_COLOR)),
+                });
+            }
+            if rows.len() < CANDIDATE_PAGE {
+                break;
+            }
+            if page == CANDIDATE_PAGES {
+                truncated = true;
+            }
+        }
+        let mut assignees: Vec<IssueAssigneeCandidate> = Vec::new();
+        let assignees_path = format!("/api/v1/repos/{owner}/{repo}/assignees");
+        for page in 1..=CANDIDATE_PAGES {
+            let got = self
+                .fetch(&assignees_path, &candidate_page(page), "repository")
+                .await?;
+            let value = parse(&got.body)?;
+            let rows = value.as_array().ok_or_else(unreadable)?;
+            for row in rows {
+                let Some(login) = row
+                    .get("login")
+                    .and_then(Value::as_str)
+                    .filter(|login| !login.is_empty())
+                else {
+                    continue;
+                };
+                // A login the write would refuse is not offered as a person: the same check runs on the way out.
+                if login.len() > MAX_LOGIN || !segment_ok(login) {
+                    continue;
+                }
+                if assignees.len() >= MAX_CANDIDATES {
+                    truncated = true;
+                    break;
+                }
+                assignees.push(IssueAssigneeCandidate {
+                    login: login.to_owned(),
+                    name: row
+                        .get("full_name")
+                        .and_then(Value::as_str)
+                        .filter(|name| !name.is_empty())
+                        .map(|name| clip(name, MAX_LOGIN)),
+                    id: login.to_owned(),
+                });
+            }
+            if rows.len() < CANDIDATE_PAGE {
+                break;
+            }
+            if page == CANDIDATE_PAGES {
+                truncated = true;
+            }
+        }
+        Ok(IssueCandidates {
+            labels,
+            assignees,
+            truncated,
         })
     }
 }
@@ -993,3 +1465,7 @@ impl IssueSource for Forgejo {
 #[cfg(test)]
 #[path = "forgejo_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "forgejo_edit_tests.rs"]
+mod edit_tests;

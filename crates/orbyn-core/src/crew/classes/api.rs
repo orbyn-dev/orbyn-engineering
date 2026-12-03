@@ -10,7 +10,8 @@ use super::classify::CHANGED_RULE;
 use super::pin::{self, Shown};
 use super::record::{ROUTE_CLASS, Stored};
 use super::{
-    BUILT_IN, ClassFile, PathClasses, base_commit, classify_paths, path_problem, read_class_file,
+    BUILT_IN, ClassFile, PathClasses, base_commit, classify_paths, is_linked_worktree,
+    path_problem, read_class_file,
 };
 use crate::app::Core;
 use crate::crew::EngineView;
@@ -155,11 +156,17 @@ impl Core {
                 if !project.trusted {
                     return Err(CoreError::FolderUntrusted);
                 }
+                // The project's checkout is labelled by its folder, as a thread outside a worktree is, so a page that also has a
+                // thread open can tell whether the file it reads is in that thread's worktree.
+                let label = Path::new(&project.path).file_name().map_or_else(
+                    || project.path.clone(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
                 Ok(ClassRoot {
                     root: PathBuf::from(&project.path),
                     project_id: project.id,
                     thread: None,
-                    worktree: None,
+                    worktree: Some(label),
                 })
             }
         }
@@ -200,6 +207,7 @@ impl Core {
             commit: file.commit.clone(),
             blob: file.blob.clone(),
             worktree: target.worktree,
+            linked_worktree: is_linked_worktree(root).await,
             built_in: BUILT_IN.to_owned(),
             rules: file
                 .rules

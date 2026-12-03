@@ -7,7 +7,7 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 - `.github/workflows/release.yml`, run by hand (`workflow_dispatch`), `release` environment.
 - One job per target: macOS aarch64 and x86_64 (`app,dmg`), Windows x86_64 and aarch64 (`nsis`).
 - Each job builds with updater files, checks the bundle, packs the CLI, writes checksums and an inventory (`scripts/release-evidence.mjs`), and uploads a 14-day artifact.
-- Installer contents are not covered by that lockfile inventory. `node scripts/installer-scan.mjs <out-dir> <installer>...` writes `installer-scan.json` with one entry per file: `scanned` (a scanner listed components, and its full BOM is kept beside the report), `incomplete` (the scanner failed or listed nothing), or `skipped` (no scanner was found, so the contents were not inspected). A skipped or incomplete installer makes the summary say `INCOMPLETE` and must not be read as clean. No scanner ships with the repository: choosing and installing one is the release owner's decision. Set `ORBYN_SBOM_SCANNER` to a syft-compatible program or put `syft` on PATH, and run it in CI on Linux.
+- Installer contents are not covered by that lockfile inventory. `node scripts/installer-scan.mjs <out-dir> <installer>...` writes `installer-scan.json` with one entry per file: `scanned` (a scanner listed components, and its full BOM is kept beside the report), `incomplete` (the scanner failed or listed nothing), or `skipped` (no scanner was found, so the contents were not inspected). A skipped or incomplete installer makes the summary say `INCOMPLETE` and must not be read as clean. The release job installs syft v1.57.2 (the `anchore/sbom-action` download step, pinned by commit) and scans each updater `.tar.gz` and `-setup.exe`; syft lists nothing inside a `.dmg`, so the macOS app is covered through its `.tar.gz` and a `.dmg` is never scanned directly. Whether syft lists anything inside the NSIS installer is UNVERIFIED until a Windows run; an empty result is recorded as `incomplete`. Locally, set `ORBYN_SBOM_SCANNER` to a syft-compatible program or put `syft` on PATH.
 - `ci.yml` also builds a desktop bundle (`Unsigned desktop build`) on pull requests and pushes to main; on macOS it is ad-hoc signed with the same config and verified.
 
 ## What is signed
@@ -68,4 +68,19 @@ Each item is UNVERIFIED: only CI has run.
 - UNVERIFIED: SmartScreen behaviour on the unsigned NSIS installer.
 - UNVERIFIED: macOS Screen Recording, Accessibility and folder access are re-granted after an update.
 - UNVERIFIED: Gatekeeper behaviour with the ad-hoc signed bundle on current macOS (Open Anyway, or "damaged").
-- UNVERIFIED: the updater end to end, check, download, install, relaunch (issues #514 and #515).
+- UNVERIFIED: the updater end to end on Windows (issue #515).
+
+The updater's macOS local leg has a harness in `scripts/updater-e2e-macos.mjs` (issue #515). It
+builds two throwaway releases with a generated minisign key pair, serves `latest.json` and the
+app archive from a loopback server (fixed port 47155, since the endpoint is compiled in; `ORBYN_UPDATER_E2E_PORT` overrides it), installs v1 into a sandbox, and covers the happy path, a
+wrong-key signature, a version-binding mismatch and a no-update answer. The test apps carry a throwaway bundle identifier (`com.kinqsradio.orbyn.engineering.updater-e2e`): the single-instance plugin keys a fixed `/tmp` socket on the identifier, so with the real identifier any installed Orbyn app would swallow every launch. Its limits: macOS arm64
+only; throwaway keys; loopback `http` through `dangerousInsecureTransportProtocol` (the
+production build uses https); a debug-assertions service so `ORBYN_DEV_DISABLE_PERSON_KEY`
+bypasses the person-key gate (the gate itself is not exercised); and an ad hoc signed bundle, so
+Gatekeeper and Developer ID notarization are not exercised. The relaunch uses Tauri's direct-spawn
+fallback because LaunchServices would drop the sandbox environment, so the preferred
+LaunchServices restart is not exercised. Windows is not covered.
+
+result: see the line below
+
+Last run: 1 Dec 2026, macOS 27 arm64 (Apple silicon), all four cases passed on real builds: happy path (available, downloading, ready, installing; installed 0.1.1 and relaunched), wrong key and version binding (both refused before ready, 0.1.0 kept), no update (idle). Windows was not run.

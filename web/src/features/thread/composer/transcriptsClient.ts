@@ -55,6 +55,6 @@ export const realTranscriptsApi: TranscriptsApi = {
     }
     const answer = (await response.json()) as TranscriptAttachAnswer;
     if (!answer.attachment) throw new ApiFailure("transcript_unreadable", "This isn’t a transcript Orbyn can read.", 422);
-    return { id: answer.attachment.id, title: importedTitle(answer.attachment.name, file), message_count: answer.message_count };
+    return { id: answer.attachment.id, title: importedTitle(answer.attachment.name, file), message_count: answer.message_count, dropped: answer.dropped };
   },
 };

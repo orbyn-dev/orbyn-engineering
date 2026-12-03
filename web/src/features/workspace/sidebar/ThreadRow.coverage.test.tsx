@@ -1,0 +1,387 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Project, Thread } from "../../../api/types";
+import type { ThreadLifecycle } from "../../../generated/ThreadLifecycle";
+import { useWorkspace } from "../../../product/state/workspace";
+import type { DropVerb, SidebarSection } from "./groups";
+import { ThreadRow, type RowActions } from "./ThreadRow";
+
+const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
+  pinned_at: null,
+  archived_at: null,
+  settled_at: null,
+  snoozed_until: null,
+  unread: false,
+  auto_settle: null,
+  position: 0,
+  parent_thread_id: null,
+  relation: null,
+  permission_mode: "supervised",
+  ...patch,
+});
+
+const baseThread = (patch: Partial<Thread> = {}): Thread => ({
+  id: "t1",
+  project_id: "p1",
+  title: "Fix login",
+  engine: "claude",
+  model: null,
+  cwd: "/code/alpha",
+  worktree: null,
+  skill_profile: null,
+  active_run: null,
+  last_run_state: null,
+  created_at: "2020-01-01T00:00:00Z",
+  updated_at: "2020-01-01T00:00:00Z",
+  scratch: false,
+  lifecycle: lifecycle(),
+  ...patch,
+});
+
+const project: Project = {
+  id: "p1",
+  name: "Alpha",
+  path: "/code/alpha",
+  trusted: true,
+  is_git: true,
+  created_at: "2026-01-01T00:00:00Z",
+  managed: false,
+  scratch: false,
+};
+
+const makeActions = () => ({
+  onClick: vi.fn(),
+  onPressStart: vi.fn(),
+  onActionPress: vi.fn(),
+  onMenu: vi.fn(),
+  onSettle: vi.fn(),
+  onUnsettle: vi.fn(),
+  onSnooze: vi.fn(),
+  onWake: vi.fn(),
+  onUnpin: vi.fn(),
+  onRowFocus: vi.fn(),
+  onFiles: vi.fn(),
+  onDismissWoke: vi.fn(),
+});
+
+interface Options {
+  section?: SidebarSection;
+  verb?: DropVerb | null;
+  nested?: boolean;
+  showProject?: boolean;
+  ledger?: boolean;
+  dragging?: boolean;
+  focusable?: boolean;
+  selected?: boolean;
+  jumpHint?: number | null;
+  multiline?: boolean;
+  multiSelected?: boolean;
+}
+
+const row = (thread: Thread, options: Options = {}) => {
+  const actions = makeActions();
+  const view = render(
+    <ul>
+      <ThreadRow
+        thread={thread}
+        section={options.section ?? "active"}
+        selected={options.selected ?? false}
+        compact={false}
+        multiline={options.multiline ?? false}
+        multiSelected={options.multiSelected ?? false}
+        focusable={options.focusable ?? true}
+        dragging={options.dragging ?? false}
+        highlighted={false}
+        verb={options.verb ?? null}
+        nested={options.nested}
+        showProject={options.showProject}
+        ledger={options.ledger}
+        jumpHint={options.jumpHint}
+        actions={actions as unknown as RowActions}
+      />
+    </ul>,
+  );
+  return { ...view, actions };
+};
+
+beforeEach(() => {
+  useWorkspace.setState({
+    projects: { data: [project], error: null, loading: false },
+    approvals: { data: [], error: null, loading: false },
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("the thread row status", () => {
+  it("says Working with the elapsed time for a running thread and Queued for an admitted one", () => {
+    const run = { id: "r1", thread_id: "t1", state: "running" as const, error: null, started_at: new Date().toISOString(), ended_at: null };
+    const view = row(baseThread({ active_run: run }));
+    expect(screen.getByText(/^Working/)).toBeVisible();
+    expect(view.container.querySelector(".spin")).not.toBeNull();
+    view.unmount();
+    row(baseThread({ active_run: { ...run, state: "admitted" } }));
+    expect(screen.getByText(/^Queued/)).toBeVisible();
+  });
+
+  it("says Goal for a running thread with a goal", () => {
+    const run = { id: "r1", thread_id: "t1", state: "running" as const, error: null, started_at: new Date().toISOString(), ended_at: null };
+    row(baseThread({ active_run: run, goal: { objective: "ship", status: "active" } } as unknown as Partial<Thread>));
+    expect(screen.getByText(/^Goal/)).toBeVisible();
+  });
+
+  it("says Approval when the run waits and an approval of the thread is pending", () => {
+    useWorkspace.setState({
+      approvals: { data: [{ id: "a1", thread_id: "t1" } as never], error: null, loading: false },
+    });
+    const run = { id: "r1", thread_id: "t1", state: "awaiting_approval" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
+    const { container } = row(baseThread({ active_run: run }));
+    expect(screen.getByText("Approval")).toBeVisible();
+    expect(container.querySelector(".status-dot.tone-warn")).not.toBeNull();
+  });
+
+  it("says Question when the run waits and no approval names the thread", () => {
+    const run = { id: "r1", thread_id: "t1", state: "awaiting_approval" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
+    row(baseThread({ active_run: run }));
+    expect(screen.getByText("Question")).toBeVisible();
+  });
+
+  it("says Limited for a thread that hit a limit", () => {
+    row(baseThread({ lifecycle: lifecycle({ limit: { kind: "usage" } } as unknown as Partial<ThreadLifecycle>) }));
+    expect(screen.getByText("Limited")).toBeVisible();
+  });
+
+  it("says Failed with a cross for a failed last run", () => {
+    const { container } = row(baseThread({ last_run_state: "failed" }));
+    expect(screen.getByText("Failed")).toBeVisible();
+    expect(container.querySelector(".tone-danger")).not.toBeNull();
+  });
+
+  it("says Interrupted with no glyph", () => {
+    const { container } = row(baseThread({ last_run_state: "interrupted" }));
+    expect(screen.getByText("Interrupted")).toBeVisible();
+    expect(container.querySelector(".row-glyph")?.childElementCount).toBe(0);
+  });
+
+  it("says Done for a freshly completed unread thread and an age once read", () => {
+    const view = row(baseThread({ last_run_state: "completed", lifecycle: lifecycle({ unread: true }) }));
+    expect(screen.getByText("Done")).toBeVisible();
+    expect(view.container.querySelector("a")).toHaveAttribute("data-unread", "true");
+    view.unmount();
+    const read = row(baseThread({ last_run_state: "completed", lifecycle: lifecycle({ unread: false }) }));
+    expect(screen.queryByText("Done")).toBeNull();
+    expect(read.container.querySelector("time.row-age")).not.toBeNull();
+  });
+
+  it("treats a recently updated completed thread without lifecycle as fresh", () => {
+    row(baseThread({ last_run_state: "completed", lifecycle: undefined, updated_at: new Date().toISOString() }));
+    expect(screen.getByText("Done")).toBeVisible();
+  });
+});
+
+describe("the thread row marks and sections", () => {
+  it("shows the snooze wake time and a Wake button in the snoozed section", () => {
+    const until = new Date(Date.now() + 3 * 3_600_000).toISOString();
+    const { container, actions } = row(baseThread({ lifecycle: lifecycle({ snoozed_until: until }) }), { section: "snoozed" });
+    expect(container.querySelector(`time[datetime="${until}"]`)).not.toBeNull();
+    const wake = screen.getByRole("button", { name: "Wake thread now" });
+    fireEvent.pointerDown(wake);
+    expect(actions.onActionPress).toHaveBeenCalledOnce();
+    fireEvent.click(wake);
+    expect(actions.onWake).toHaveBeenCalledOnce();
+  });
+
+  it("offers Un-settle in the settled section", () => {
+    const { actions } = row(baseThread(), { section: "settled" });
+    fireEvent.click(screen.getByRole("button", { name: "Un-settle thread" }));
+    expect(actions.onUnsettle).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Settle thread" })).toBeNull();
+  });
+
+  it("offers Snooze and Settle on an active row", () => {
+    const { actions } = row(baseThread());
+    fireEvent.click(screen.getByRole("button", { name: "Snooze thread" }));
+    expect(actions.onSnooze).toHaveBeenCalledOnce();
+    const settle = screen.getByRole("button", { name: "Settle thread" });
+    fireEvent.pointerDown(settle);
+    expect(actions.onActionPress).toHaveBeenCalledOnce();
+    fireEvent.click(settle);
+    expect(actions.onSettle).toHaveBeenCalledOnce();
+  });
+
+  it("dismisses Woke and unpins from their own marks", () => {
+    const { actions } = row(
+      baseThread({ lifecycle: lifecycle({ woke_at: "2026-01-01T00:00:00Z", pinned_at: "2026-01-01T00:00:00Z" } as unknown as Partial<ThreadLifecycle>) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss Woke" }));
+    expect(actions.onDismissWoke).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Unpin thread" }));
+    expect(actions.onUnpin).toHaveBeenCalledOnce();
+  });
+
+  it.each<[DropVerb, string]>([
+    ["pin", "Pin"],
+    ["unpin", "Unpin"],
+    ["settle", "Settle"],
+    ["unsettle", "Un-settle"],
+    ["wake", "Wake"],
+  ])("replaces the strip with a %s badge while dragging", (verb, label) => {
+    row(baseThread(), { verb });
+    expect(screen.getByRole("status")).toHaveTextContent(label);
+    expect(screen.queryByRole("button", { name: "Settle thread" })).toBeNull();
+  });
+
+  it("marks the current thread, the jump hint, multiline and multi-selection", () => {
+    const { container } = row(baseThread(), { selected: true, jumpHint: 3, multiline: true, multiSelected: true, nested: true, focusable: false });
+    const link = screen.getByRole("link");
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(link).toHaveAttribute("tabindex", "-1");
+    expect(link).toHaveAttribute("data-multiline", "true");
+    expect(link).toHaveAttribute("data-nested", "true");
+    const li = container.querySelector("li");
+    expect(li).toHaveAttribute("data-jump-hint", "3");
+    expect(li).toHaveAttribute("data-selected", "true");
+  });
+
+  it("names the project for scratch threads and when showProject is set", () => {
+    const scratch = row(baseThread({ scratch: true }));
+    expect(screen.getByText("No project")).toBeVisible();
+    scratch.unmount();
+    row(baseThread(), { showProject: true });
+    expect(screen.getByText("Alpha")).toBeVisible();
+  });
+
+  it("names an unknown project", () => {
+    useWorkspace.setState({ projects: { data: [], error: null, loading: false } });
+    row(baseThread(), { showProject: true });
+    expect(screen.getByText("Unknown project")).toBeVisible();
+  });
+
+  it("describes project, branch and engine for assistive technology", () => {
+    row(baseThread({ model: "opus", worktree: { branch: "feat/x" } as never }));
+    expect(document.getElementById("thread-row-details-t1")).toHaveTextContent("Alpha · feat/x · claude, opus");
+  });
+
+  it("uses the managed target's branch when the thread has no worktree", () => {
+    useWorkspace.setState({
+      managed: { data: { targets: [{ project_id: "p1", branch: "main" }] } as never, error: null, loading: false },
+    });
+    row(baseThread());
+    expect(document.getElementById("thread-row-details-t1")).toHaveTextContent("Alpha · main · claude");
+  });
+});
+
+describe("the thread row in Ledger", () => {
+  it("shows the reason in lower case for a thread that needs the person", () => {
+    const run = { id: "r1", thread_id: "t1", state: "awaiting_approval" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
+    row(baseThread({ active_run: run }), { ledger: true });
+    expect(screen.getByText("question")).toBeVisible();
+    expect(screen.queryByText("Alpha")).toBeNull();
+  });
+
+  it("shows the project for a quiet thread and nothing for a running one", () => {
+    const quiet = row(baseThread(), { ledger: true });
+    expect(screen.getByText("Alpha")).toBeVisible();
+    quiet.unmount();
+    const run = { id: "r1", thread_id: "t1", state: "running" as const, error: null, started_at: new Date().toISOString(), ended_at: null };
+    row(baseThread({ active_run: run }), { ledger: true });
+    expect(screen.queryByText("Alpha")).toBeNull();
+    expect(screen.queryByText(/^Working/)).toBeNull();
+  });
+});
+
+describe("the thread row pointer and keyboard", () => {
+  it("opens the hover card after a delay for a mouse and hides it on leave", () => {
+    vi.useFakeTimers();
+    const run = { id: "r1", thread_id: "t1", state: "completed" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
+    row(baseThread({ last_run_state: "completed", model: "opus", worktree: { branch: "feat/x" } as never, active_run: null }));
+    void run;
+    const link = screen.getByRole("link");
+    fireEvent.pointerEnter(link, { pointerType: "mouse" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => { vi.advanceTimersByTime(200); });
+    const card = screen.getByRole("tooltip");
+    expect(card).toHaveTextContent("Fix login");
+    expect(card).toHaveTextContent("feat/x");
+    expect(card).toHaveTextContent("claude, opus");
+    fireEvent.pointerLeave(link);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("shows no hover card for touch, and none while dragging", () => {
+    vi.useFakeTimers();
+    row(baseThread(), { dragging: true });
+    const link = screen.getByRole("link");
+    fireEvent.pointerEnter(link, { pointerType: "touch" });
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.pointerEnter(link, { pointerType: "mouse" });
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("does not start the hover card again after a context menu until the pointer returns", () => {
+    vi.useFakeTimers();
+    const { actions } = row(baseThread());
+    const link = screen.getByRole("link");
+    fireEvent.contextMenu(link, { clientX: 5, clientY: 6 });
+    expect(actions.onMenu).toHaveBeenCalledOnce();
+    fireEvent.pointerEnter(link, { pointerType: "mouse" });
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByRole("tooltip")).toBeVisible();
+    fireEvent.pointerLeave(link);
+    fireEvent.contextMenu(link);
+    fireEvent.keyDown(link, { key: "a" });
+    fireEvent.pointerDown(link);
+    expect(actions.onPressStart).toHaveBeenCalled();
+  });
+
+  it("reports focus to the list and passes clicks on", () => {
+    const { actions } = row(baseThread());
+    const link = screen.getByRole("link");
+    fireEvent.focus(link);
+    expect(actions.onRowFocus).toHaveBeenCalledWith("t1");
+    fireEvent.click(link);
+    expect(actions.onClick).toHaveBeenCalledOnce();
+    fireEvent.blur(link);
+  });
+
+  it("opens the menu from a long press and swallows the click that ends it", () => {
+    vi.useFakeTimers();
+    const { actions } = row(baseThread());
+    const link = screen.getByRole("link");
+    fireEvent.pointerDown(link, { pointerType: "touch", pointerId: 1, clientX: 10, clientY: 10, button: 0 });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(actions.onMenu).toHaveBeenCalledOnce();
+    fireEvent.pointerUp(link, { pointerType: "touch", pointerId: 1 });
+    fireEvent.click(link);
+    expect(actions.onClick).not.toHaveBeenCalled();
+    fireEvent.pointerMove(link, { pointerType: "touch", pointerId: 1 });
+    fireEvent.pointerCancel(link);
+  });
+});
+
+describe("dropping files on a thread row", () => {
+  it("highlights the row for files and hands them to the thread", () => {
+    const { container, actions } = row(baseThread());
+    const li = container.querySelector("li") as HTMLElement;
+    const file = new File(["x"], "notes.txt", { type: "text/plain" });
+    fireEvent.dragOver(li, { dataTransfer: { types: ["Files"], files: [file] } });
+    expect(li).toHaveAttribute("data-file-over", "true");
+    fireEvent.dragLeave(li);
+    expect(li).not.toHaveAttribute("data-file-over");
+    fireEvent.drop(li, { dataTransfer: { types: ["Files"], files: [file] } });
+    expect(actions.onFiles).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }), [file]);
+  });
+
+  it("ignores a drag that carries no files and a drop with none", () => {
+    const { container, actions } = row(baseThread());
+    const li = container.querySelector("li") as HTMLElement;
+    fireEvent.dragOver(li, { dataTransfer: { types: ["text/plain"], files: [] } });
+    expect(li).not.toHaveAttribute("data-file-over");
+    fireEvent.drop(li, { dataTransfer: { types: ["text/plain"], files: [] } });
+    expect(actions.onFiles).not.toHaveBeenCalled();
+  });
+});

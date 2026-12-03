@@ -77,6 +77,24 @@ describe("the model with a run read", () => {
   });
 });
 
+describe("a page check's evidence in the saved page", () => {
+  it("carries the evidence lines escaped, and none for a check without detail", () => {
+    const run = runPage({
+      checks: [
+        { label: "preview: login", outcome: "fail", duration_ms: 1000, proves: "Loads.", commit: "a41c9e2", kind: "preview", page: { kind: "preview", status: 200, console_errors: 1, first_errors: ["<b>boom</b>"], truncated: false } },
+        { label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 1000, proves: "Style.", commit: "a41c9e2" },
+      ],
+    });
+    const model = runPageModel(taskDetail(), "2026-12-01T10:00:00Z", run);
+    expect(model.checkList?.[0]?.evidence).toEqual(["The page answered 200.", "1 console error.", "Console: <b>boom</b>"]);
+    expect(model.checkList?.[1]?.evidence).toEqual([]);
+    const html = runPageHtml(model);
+    expect(html).toContain("The page answered 200.");
+    expect(html).toContain("Console: &lt;b&gt;boom&lt;/b&gt;");
+    expect(html).not.toContain("<b>boom</b>");
+  });
+});
+
 describe("a check the read withheld", () => {
   it("says so for a task that is not final, never blank", () => {
     const model = runPageModel(taskDetail(), NOW, runningRunPage());

@@ -61,10 +61,35 @@ fn normalized(key: &str, value: Value) -> Value {
         return json!(submodule_mode(text));
     }
     // Device access is not built (H27), so a grant stored before this guard stays off.
-    if key == "enable_agent_device_access" && value.as_bool() == Some(true) {
+    if key == "enable_agent_device_access"
+        && value.as_bool() == Some(true)
+        && !agent_device_access_override()
+    {
         return json!(false);
     }
     value
+}
+
+/// A debug build started with `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` lets the switch turn on, so the
+/// real end-to-end spec can run the agent-device path. A release build never reads the variable:
+/// the whole function is compiled to `false`, so the shipped setting stays refused.
+#[cfg(debug_assertions)]
+pub(crate) fn agent_device_access_override() -> bool {
+    override_on(
+        std::env::var("ORBYN_E2E_AGENT_DEVICE_ACCESS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+#[cfg(debug_assertions)]
+fn override_on(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) fn agent_device_access_override() -> bool {
+    false
 }
 /// Machine kinds the local environment can be shown as; empty is the plain monitor.
 pub(crate) const ENVIRONMENT_ICONS: &[&str] = &["", "laptop", "desktop", "tower", "server"];
@@ -182,7 +207,10 @@ fn writable(key: &str) -> Result<&'static Definition> {
 /// Agent device access (H27) is not built: a stored grant would promise a permission
 /// nothing enforces, so a write that would turn it on is refused instead of kept.
 fn refuse_agent_device_access(key: &str, value: &Value) -> Result<()> {
-    if key == "enable_agent_device_access" && value.as_bool() == Some(true) {
+    if key == "enable_agent_device_access"
+        && value.as_bool() == Some(true)
+        && !agent_device_access_override()
+    {
         return Err(CoreError::Invalid(
             "Agent device access is not built yet, so it can't be turned on.".into(),
         ));
@@ -237,6 +265,20 @@ fn definition(key: &str) -> Result<&'static Definition> {
         .ok_or_else(|| CoreError::Invalid(format!("Unknown setting {key}.")))
 }
 
+/// `auto_every_days` is a whole number of days from 1 through 90, or null/absent
+/// for Off. Other storage-cleanup keys stay forward-compatible objects.
+fn validate_storage_cleanup(value: &Value) -> Result<()> {
+    let Some(days) = value.get("auto_every_days") else {
+        return Ok(());
+    };
+    if days.is_null() || days.as_u64().is_some_and(|days| (1..=90).contains(&days)) {
+        return Ok(());
+    }
+    Err(CoreError::Invalid(
+        "That is not a valid value for storage_cleanup.".into(),
+    ))
+}
+
 fn check(definition: &Definition, value: &Value) -> Result<()> {
     let fits = match definition.kind {
         Kind::Bool => value.is_boolean(),
@@ -251,6 +293,9 @@ fn check(definition: &Definition, value: &Value) -> Result<()> {
     };
     if fits && definition.key == "worktree_cleanup" {
         worktree_cleanup::validate(value)?;
+    }
+    if fits && definition.key == "storage_cleanup" {
+        validate_storage_cleanup(value)?;
     }
     if fits && definition.key == "default_theme" && !theme_name(value) {
         return Err(CoreError::Invalid(
@@ -795,6 +840,32 @@ mod tests {
     }
 
     #[test]
+    fn automatic_storage_cleanup_is_whole_days_from_one_to_ninety_or_off() {
+        let cleanup = definition("storage_cleanup").unwrap();
+        for good in [
+            json!({}),
+            json!({"auto_every_days": 1}),
+            json!({"auto_every_days": 90}),
+            json!({"auto_every_days": null}),
+            json!({"logs_after_days": 7}),
+        ] {
+            assert!(check(cleanup, &good).is_ok(), "{good}");
+        }
+        for bad in [
+            json!({"auto_every_days": 0}),
+            json!({"auto_every_days": 91}),
+            json!({"auto_every_days": 1.5}),
+            json!({"auto_every_days": "7"}),
+            json!({"auto_every_days": -1}),
+        ] {
+            invalid(
+                check(cleanup, &bad),
+                "That is not a valid value for storage_cleanup.",
+            );
+        }
+    }
+
+    #[test]
     fn shapes_are_enforced() {
         let submodules = definition("worktree_submodules").unwrap();
         assert!(check(submodules, &json!("skip")).is_ok());
@@ -979,6 +1050,22 @@ mod scoped_consumer_tests {
                 .settled_at
                 .is_none()
         );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn only_the_exact_value_one_turns_the_debug_override_on() {
+        assert!(override_on(Some("1")));
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("true"),
+            Some("1 "),
+            Some("yes"),
+        ] {
+            assert!(!override_on(value), "{value:?}");
+        }
     }
 
     #[test]

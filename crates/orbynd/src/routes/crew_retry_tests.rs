@@ -50,6 +50,23 @@ impl Served {
         self.post(id, "retry-elsewhere").await
     }
 
+    async fn reassign(&self, id: &str, body: Value) -> (u16, Value) {
+        let url = format!(
+            "http://127.0.0.1:{}/api/crew/tasks/{id}/reassign",
+            self.port
+        );
+        let response = reqwest::Client::new()
+            .post(url)
+            .bearer_auth("token")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
     async fn post(&self, id: &str, what: &str) -> (u16, Value) {
         let url = format!("http://127.0.0.1:{}/api/crew/tasks/{id}/{what}", self.port);
         let response = reqwest::Client::new()
@@ -164,4 +181,28 @@ async fn a_waiting_task_is_dismissed_by_the_existing_cancel_with_its_audit_rows(
     );
     assert_eq!(app.audit("crew.task.cancel"), 1);
     assert_eq!(app.audit("crew.task.cancelled"), 1);
+}
+
+#[tokio::test]
+async fn a_reassign_needs_the_engine_in_its_body_and_refuses_an_unknown_task_and_a_task_that_did_start()
+ {
+    let app = serve("reassign", true, false).await;
+    let (status, body) = app
+        .reassign("no-such-task", json!({ "engine": "beta" }))
+        .await;
+    assert_eq!((status, body["code"].as_str()), (404, Some("not_found")));
+    let id = app.task("r");
+    let (status, body) = app.reassign(&id, json!({ "engine": "beta" })).await;
+    assert_eq!((status, body["code"].as_str()), (409, Some("task_busy")));
+    let (status, _) = app.reassign(&id, json!({})).await;
+    assert_eq!(status, 400, "the body names an engine");
+    let (status, _) = app
+        .reassign(&id, json!({ "engine": "beta", "extra": 1 }))
+        .await;
+    assert_eq!(status, 400, "no other field is read");
+    assert_eq!(app.audit("crew.task.cancel"), 0);
+
+    let off = serve("reassign-off", false, false).await;
+    let (status, body) = off.reassign("task-1", json!({ "engine": "beta" })).await;
+    assert_eq!((status, body["code"].as_str()), (404, Some("not_found")));
 }

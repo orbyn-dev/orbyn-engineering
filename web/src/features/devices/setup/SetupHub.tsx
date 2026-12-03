@@ -7,6 +7,8 @@ import { devicesApi, useApiVersion } from "../api";
 import type { Device, DeviceToolRow, Platform, PlatformStatus } from "../contract";
 import { plain } from "../model";
 import { devicesPlannedApi, usePlannedApiVersion, type DeviceTool } from "../planned";
+import { AgentAccessSetting } from "../agent/AgentDevice";
+import { useAgentAccess } from "../agent/useAgentAccess";
 import { ToolRow, ToolStepsView } from "./ToolRow";
 
 type Step = 1 | 2 | 3 | "done";
@@ -34,6 +36,21 @@ const agentTool = (row: DeviceToolRow): DeviceTool => {
       : row.state === "failed" ? row.note ?? "" : AGENT_DEVICE_MISSING_NOTE,
   };
 };
+
+/** The platform tools the service itself inspects, by platform: GET /api/devices/tools carries one required row for each. */
+const SERVICE_PLATFORM_TOOLS: Record<Platform, readonly string[]> = { android: ["adb", "emulator"], ios: ["xcrun"] };
+const MISSING_TOOL_NOTE = "Not found on this computer. Orbyn installs no toolchain: use the vendor’s own installer, then Check again.";
+
+/** A platform tool row of the service, as the row component draws it. The service sends no vendor steps, so none are offered. */
+const platformTool = (row: DeviceToolRow): DeviceTool => ({
+  id: row.id,
+  name: row.name,
+  required: true,
+  state: row.state,
+  version: row.version ?? null,
+  latest: null,
+  note: row.state === "ready" ? (row.version ? `Version ${row.version}` : "Found on this computer") : row.state === "failed" ? row.note ?? "" : MISSING_TOOL_NOTE,
+});
 
 const STEPS: { step: 1 | 2 | 3; label: string }[] = [
   { step: 1, label: "Platform" },
@@ -68,9 +85,6 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   const mac = host ? host === "mac" : macHost();
   const [step, setStep] = useState<Step>(initialStep);
   const [platform, setPlatform] = useState<Platform | null>(initialPlatform ?? (mac ? "ios" : "android"));
-  const [access, setAccess] = useState(false);
-  const [accessBusy, setAccessBusy] = useState(false);
-  const [accessPlanned, setAccessPlanned] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState("");
   const [installing, setInstalling] = useState(initialInstall?.state === "installing");
@@ -85,19 +99,18 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
   // their vendor steps stay the Planned sample. Check again, and a successful install, re-read it.
   const live = useAsync(`device-tools:${seenApi}`, (signal) => devicesApi().tools(signal));
   const tools = read.status === "ready" ? read.data : null;
-  const loading = read.status === "loading";
+  // The platform's own tool rows: the typed Planned client's when it answers, otherwise the service's own (GET /api/devices/tools),
+  // so a service that answers the real route is never held at "Planned" and Continue follows what is really installed.
+  const serviceRows = platform && live.status === "ready"
+    ? SERVICE_PLATFORM_TOOLS[platform].flatMap((id) => live.data.tools.filter((row) => row.id === id).map(platformTool))
+    : [];
+  const fromService = tools === null && platform !== null && serviceRows.length === SERVICE_PLATFORM_TOOLS[platform].length;
+  const loading = read.status === "loading" || (read.status === "ready" && tools === null && live.status === "loading");
   const failed = read.status === "error" ? plain(read.error.message, 200) : "";
-  const planned = read.status === "ready" && tools === null;
+  const planned = read.status === "ready" && tools === null && !fromService && live.status !== "loading";
   const status = platform ? platforms.find((one) => one.platform === platform) : undefined;
   const platformMessage = status?.available === false ? plain(status.message, 200) : "";
   const ios = mac;
-  const keep = useRef(access);
-  keep.current = access;
-
-  useEffect(() => {
-    if (tools) setAccess(tools.access);
-  }, [tools]);
-
   const firstPlatform = useRef(platform);
   useEffect(() => {
     if (firstPlatform.current === platform) return;
@@ -109,7 +122,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     setOpenSteps(new Set());
   }, [platform]);
 
-  const plannedTools = tools?.tools ?? [];
+  const plannedTools = tools?.tools ?? (fromService ? serviceRows : []);
   const wireAgent = live.status === "ready" ? live.data.tools.find((row) => row.id === AGENT_DEVICE_ID) ?? null : null;
   const agentRow = wireAgent ? agentTool(wireAgent) : plannedTools.find((tool) => tool.id === AGENT_DEVICE_ID) ?? null;
   // The optional row is always last, on both platforms.
@@ -134,7 +147,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     const reread = live.reloadNow();
     try {
       const answer = await devicesPlannedApi().check(platform);
-      if (answer === null) setCheckError("Tool checks are Planned. The service has no such route yet.");
+      if (answer === null) { if (!fromService) setCheckError("Tool checks are Planned. The service has no such route yet."); }
       else read.setData(answer);
     } catch (error) {
       setCheckError(error instanceof Error ? plain(error.message, 200) : "Couldn’t check the tools.");
@@ -175,26 +188,6 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     }
   };
 
-  const toggleAccess = async (on: boolean) => {
-    if (accessBusy) return;
-    setAccessBusy(true);
-    setAccessPlanned(false);
-    try {
-      const answer = await devicesPlannedApi().setAccess(on);
-      if (answer === null) {
-        setAccess(false);
-        setAccessPlanned(true);
-      } else {
-        setAccess(answer);
-        if (tools) read.setData({ ...tools, access: answer });
-      }
-    } catch {
-      setAccess(keep.current);
-    } finally {
-      setAccessBusy(false);
-    }
-  };
-
   const chooseStep = (next: 1 | 2 | 3) => {
     if (step === "done" || next > step) return;
     setStep(next);
@@ -211,11 +204,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           <ul className="dev-tool-list">
             {listed.filter((tool) => tool.required).map((tool) => <ToolRow key={tool.id} tool={tool} />)}
           </ul>
-          <div className="dev-access-summary">
-            <b>Agent access</b>
-            <span className="dev-note">{access ? "On. Agents can use devices when a run asks." : "Off. Agents cannot use devices."}</span>
-            <Button small tone="quiet" onClick={() => setStep(3)}>Change</Button>
-          </div>
+          <AccessSummary onChange={() => setStep(3)} />
           <div className="dev-setup-actions">
             <Button onClick={() => onOpen(deviceToOpen?.id ?? null)}>{deviceToOpen ? `Open ${plain(deviceToOpen.name, 40)}` : "Open Devices"}</Button>
           </div>
@@ -299,7 +288,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
                 })}
               </ul>
               {listed.filter((tool) => tool.id !== AGENT_DEVICE_ID && openSteps.has(tool.id)).map((tool) => <ToolStepsView key={tool.id} tool={tool} />)}
-              {tools ? <p className="dev-note" role="status">{readyCount} of {listed.length} ready{optional ? " · agent-device is optional" : ""}</p> : null}
+              {tools || fromService ? <p className="dev-note" role="status">{readyCount} of {listed.length} ready{optional ? " · agent-device is optional" : ""}</p> : null}
             </>
           ) : null}
           <div className="dev-setup-actions">
@@ -312,40 +301,37 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
       {step === 3 ? (
         <section className="dev-setup-body" aria-label="Agent access">
           <h3 className="dev-setup-title">Agent access</h3>
-          <p className="dev-note">Decide whether agents can use devices. This is off until you turn it on. Off means agents cannot use devices at all. You can change it any time in this tab’s menu.</p>
-          <div className="dev-access">
-            <div>
-              <b>Let agents use devices</b>
-              <p className="dev-note">Agents can open a device, tap, type and take screenshots. They cannot install apps or change device settings without asking.</p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={access}
-              aria-label="Let agents use devices"
-              className="dev-switch"
-              disabled={accessBusy || planned}
-              onClick={() => void toggleAccess(!access)}
-            >
-              <span className="dev-switch-knob" aria-hidden />
-            </button>
-          </div>
+          <p className="dev-note">Decide whether agents can use devices. This is off until you turn it on. Off means agents cannot use devices at all. You can change it any time in this tab’s menu, under Agent access.</p>
+          <AgentAccessSetting />
           <div className="dev-access">
             <div>
               <b>You can take over</b>
-              <p className="dev-note">Touching the device pauses the agent until you hand it back.</p>
+              <p className="dev-note">Take over pauses the agent until you choose Hand back.</p>
             </div>
           </div>
-          {planned || accessPlanned ? <p className="dev-planned-line" role="status"><Pill>Planned</Pill> <span>Agent access is not available on this service yet; it always stays off.</span></p> : null}
           <div className="dev-setup-actions">
             <Button tone="quiet" icon={<ArrowLeft size={14} aria-hidden />} onClick={() => setStep(2)}>Back</Button>
-            <Button onClick={() => setStep("done")} disabled={planned} icon={<Check size={14} aria-hidden />}>Finish</Button>
+            <Button onClick={() => setStep("done")} icon={<Check size={14} aria-hidden />}>Finish</Button>
           </div>
         </section>
       ) : null}
       <div className="dev-setup-foot">
         <Button small tone="quiet" onClick={onClose}>Back to devices</Button>
       </div>
+    </div>
+  );
+}
+
+/** The done page's one line, read fresh from the service when the page opens. */
+function AccessSummary({ onChange }: { onChange(): void }) {
+  const read = useAgentAccess("summary");
+  const data = read.status === "ready" ? read.data : null;
+  const line = data === null ? "Reading…" : data.planned ? "Not available on this service yet; it stays off." : data.state.enabled ? "On. Agents can use devices when a run asks." : "Off. Agents cannot use devices.";
+  return (
+    <div className="dev-access-summary">
+      <b>Agent access</b>
+      <span className="dev-note">{line}</span>
+      <Button small tone="quiet" onClick={onChange}>Change</Button>
     </div>
   );
 }

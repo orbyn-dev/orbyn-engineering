@@ -104,6 +104,19 @@ describe("the routes", () => {
     expect(calls[1]!.url.searchParams.get("q")).toBe("a&b=c #412");
   });
 
+  it("searches with detail=1 and reads the trackers that did not answer; a plain list answer has none failed", async () => {
+    const issue = { ...REF, display_key: "#412", title: "t", state: { category: "open", name: "Open" }, labels: [] };
+    service(() => json({ issues: [issue], failed: [{ tracker: "forgejo", message: "The tracker did not answer." }] }));
+    expect(await createHttpIssuesApi().search("login")).toEqual({ issues: [issue], failed: [{ tracker: "forgejo", message: "The tracker did not answer." }] });
+    expect(calls[0]!.url.pathname).toBe("/api/issues/find");
+    expect(calls[0]!.url.searchParams.get("q")).toBe("login");
+    expect(calls[0]!.url.searchParams.get("detail")).toBe("1");
+    service(() => json([issue]));
+    expect(await createHttpIssuesApi().search("login")).toEqual({ issues: [issue], failed: [] });
+    service(() => json({}));
+    expect(await createHttpIssuesApi().search("")).toEqual({ issues: [], failed: [] });
+  });
+
   it("links, unlinks and starts with the key, the three names of the issue and nothing else, as a person write", async () => {
     service((call) => (call.url.pathname === "/api/issues/start-thread" ? json({ id: "t9" }) : new Response(null, { status: 204 })));
     const api = createHttpIssuesApi();

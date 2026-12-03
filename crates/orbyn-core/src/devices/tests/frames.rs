@@ -1,0 +1,148 @@
+use super::*;
+
+#[tokio::test]
+async fn screenshot_answers_base64_png_and_reads_the_device_back() {
+    let fake = Fake::new();
+    fake.set("orientation", 1);
+    let output = fake
+        .devices()
+        .act("android:Pixel_8", DeviceActionInput::Screenshot {})
+        .await
+        .unwrap();
+    assert!(output.ok);
+    assert_eq!(output.device.id, "android:Pixel_8");
+    assert_eq!(
+        output.device.orientation,
+        Some(DeviceOrientation::LandscapeLeft)
+    );
+    let image = output.image.expect("a screenshot answers an image");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&image)
+        .expect("the image is base64");
+    assert_eq!(bytes, fake_png(64));
+    let call = fake
+        .calls()
+        .into_iter()
+        .find(|call| call_args(call).ends_with(&["exec-out", "screencap", "-p"]))
+        .expect("the screenshot command ran");
+    assert_eq!(
+        call_args(&call),
+        ["-s", "emulator-5554", "exec-out", "screencap", "-p"]
+    );
+}
+
+#[tokio::test]
+async fn frame_answers_base64_png_and_the_device_the_list_built() {
+    let fake = Fake::new();
+    fake.set("orientation", 1);
+    let output = fake
+        .devices()
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap();
+    assert!(output.ok);
+    assert_eq!(output.device.id, "android:Pixel_8");
+    assert_eq!(
+        output.device.orientation,
+        Some(DeviceOrientation::LandscapeLeft)
+    );
+    let image = output.image.expect("a frame answers an image");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&image)
+        .expect("the image is base64");
+    assert_eq!(bytes, fake_png(64));
+    let call = fake
+        .calls()
+        .into_iter()
+        .find(|call| call_args(call).ends_with(&["exec-out", "screencap", "-p"]))
+        .expect("the frame command ran");
+    assert_eq!(
+        call_args(&call),
+        ["-s", "emulator-5554", "exec-out", "screencap", "-p"]
+    );
+}
+
+#[tokio::test]
+async fn frame_does_not_read_the_list_a_second_time() {
+    let fake = Fake::new();
+    fake.devices()
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    let lists = calls
+        .iter()
+        .filter(|call| call["tool"] == "adb" && call_args(call) == ["devices"])
+        .count();
+    assert_eq!(lists, 1, "a frame lists the devices once: {calls:?}");
+    let avds = calls
+        .iter()
+        .filter(|call| call["tool"] == "emulator" && call_args(call) == ["-list-avds"])
+        .count();
+    assert_eq!(avds, 1, "a frame lists the AVDs once: {calls:?}");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call_args(call).ends_with(&["exec-out", "screencap", "-p"]))
+            .count(),
+        1,
+        "a frame captures once: {calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn frame_on_a_shutdown_device_is_device_not_booted() {
+    let fake = Fake::new();
+    fake.set("booted", 0);
+    let error = fake
+        .devices()
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "device_not_booted");
+    assert_eq!(error.status(), 409);
+    assert_eq!(error.public_message(), DEVICE_NOT_BOOTED_MESSAGE);
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call_args(call).contains(&"screencap")),
+        "a shutdown device captured nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_frame_while_another_action_runs_is_device_busy() {
+    let fake = Fake::new();
+    fake.set("action_delay_ms", 500);
+    let devices = Arc::new(fake.devices());
+    let first = {
+        let devices = devices.clone();
+        tokio::spawn(async move {
+            devices
+                .act(
+                    "android:Pixel_8",
+                    DeviceActionInput::Button {
+                        value: DeviceButton::Home,
+                    },
+                )
+                .await
+        })
+    };
+    fake.wait_for_action().await;
+    let error = devices
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "device_busy");
+    assert_eq!(error.status(), 409);
+    assert_eq!(error.public_message(), DEVICE_BUSY_MESSAGE);
+    first.await.unwrap().unwrap();
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call_args(call).contains(&"screencap")),
+        "the refused frame captured nothing"
+    );
+}

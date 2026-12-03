@@ -2,6 +2,8 @@
 .iss-page { display: flex; flex-direction: column; min-height: 100%; }
 .iss-upd { color: var(--color-muted); font-size: var(--text-meta); }
 .iss-quiet { color: var(--color-muted); }
+.iss-state-name { color: var(--color-muted); }
+.iss-noscope { margin: 0; padding: 6px 16px 0; font-size: var(--text-meta); }
 .iss-spin { width: 12px; height: 12px; }
 
 /* The state as a shape: an open ring, or a closed ring with a tick. */
@@ -62,6 +64,7 @@
 .iss-strips { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .iss-strip { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--color-warnSoft); color: var(--color-warnText); font-size: var(--text-meta); }
 .iss-strip > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.iss-strip-quiet { background: var(--color-surface); color: var(--color-muted); border: 1px solid var(--color-borderStrong); }
 
 /* One-block states */
 .iss-block, .iss-nomatch { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 16px; text-align: center; }
@@ -215,7 +218,12 @@
 .iss-pr-checks[data-tone="running"] { color: var(--color-blue); }
 .iss-pr-checks[data-tone="neutral"] { color: var(--color-textSoft); }
 
-/* Inline editors: the description (issue-write-description), and the label and assignee pickers (issue-write-labels, -assignees). */
+/* Inline editors: the title (issue-write-title), the description (issue-write-description), and the label and assignee pickers (issue-write-labels, -assignees). */
+.iss-title-line { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.iss-title-form { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.iss-title-form input { flex: 1 1 240px; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--color-borderStrong); border-radius: 6px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-body); }
+.iss-title-form input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.iss-title-form .iss-edit-error { flex-basis: 100%; }
 .iss-edit { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
 .iss-edit-label { font-size: var(--text-label); color: var(--color-muted); }
 .iss-edit textarea, .iss-edit input[type="search"] { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--color-borderStrong); border-radius: 6px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-meta); }

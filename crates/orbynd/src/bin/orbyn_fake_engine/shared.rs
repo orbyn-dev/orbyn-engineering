@@ -366,6 +366,13 @@ fn probe_report(args: &[String]) -> Value {
     json!({ "calls": calls, "argv": args, "env": env, "complete": true, "aborted": aborted })
 }
 
+/// One child process for a fixture that has to run something (Git in a Crew worker's
+/// checkout, or the real Git behind the stand-in). Its caller names the arguments, folder
+/// and environment; this keeps the fake engine's process start in one place.
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    std::process::Command::new(program)
+}
+
 pub(crate) fn mcp_call(url: &str, id: u64, method: &str, params: Value) -> (u16, Value) {
     http_post(
         url,

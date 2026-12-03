@@ -1,10 +1,12 @@
 import { Loader2, TriangleAlert } from "lucide-react";
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Fragment, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useAsync } from "../../lib/useAsync";
 import { Button } from "../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../ui/Dialog";
 import { issuesApi, useTrackers } from "./api";
 import { TRACKER_ADDRESS, TRACKER_NAMES, type TrackerKind, type TrackerRow, type TrackerStatus } from "./contract";
 import { hostFor, knownTrackers, reasonOf, trackerDetail, trackerLine, trackerMark, trackerStatus } from "./model";
+import { RepositoryRow } from "./TrackerRepository";
 import "./trackers.css";
 
 /**
@@ -30,13 +32,18 @@ export function StatusChip({ status }: { status: TrackerStatus }) {
 }
 
 /** The one hidden field, the address where the tracker needs one, and two buttons. The token is read once, on Save, and emptied at that moment. */
-function TokenDialog({ tracker, replacing, address: saved, busy, error, onCancel, onSave }: {
-  tracker: TrackerKind; replacing: boolean; address: string | null; busy: boolean; error: string | null; onCancel(): void; onSave(host: string | undefined, token: string): void;
+const TEAM_KEY = /^[A-Za-z0-9]{1,12}$/;
+
+function TokenDialog({ tracker, replacing, address: saved, scope: savedScope, busy, error, onCancel, onSave }: {
+  tracker: TrackerKind; replacing: boolean; address: string | null; scope: string | null; busy: boolean; error: string | null; onCancel(): void; onSave(host: string | undefined, token: string, scope?: string): void;
 }) {
   const where = ADDRESS.get(tracker);
   const field = useRef<HTMLInputElement>(null);
   const addressField = useRef<HTMLInputElement>(null);
   const [filled, setFilled] = useState(false);
+  // Linear has no git remote to take a team from, so the person names it: the key before the dash in ORB-87.
+  const teamField = useRef<HTMLInputElement>(null);
+  const [teamOk, setTeamOk] = useState(true);
   const [addressed, setAddressed] = useState(where ? (saved ?? where.initial).trim() !== "" : true);
   const name = TRACKER_NAMES[tracker];
   const save = () => {
@@ -46,10 +53,11 @@ function TokenDialog({ tracker, replacing, address: saved, busy, error, onCancel
     if (where && !typed) return;
     const host = typed === undefined ? undefined : hostFor(typed);
     const token = input.value;
+    const key = tracker === "linear" ? (teamField.current?.value ?? "").trim().toUpperCase() : "";
     // Emptied before the call: the page keeps no copy to resend, so a refused save asks for the token again.
     input.value = "";
     setFilled(false);
-    onSave(host, token);
+    onSave(host, token, key === "" ? undefined : key);
   };
   const submit = (event: FormEvent) => { event.preventDefault(); save(); };
   // Two fields have no implicit submit without a submit button, so Enter in either one saves, once.
@@ -58,7 +66,7 @@ function TokenDialog({ tracker, replacing, address: saved, busy, error, onCancel
     <Dialog title={where ? where.title : `${name} API token`} busy={busy} onClose={onCancel} className={where ? "trk-dialog-address" : undefined}
       footer={<>
         <Button disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button tone="primary" busy={busy} disabled={!filled || !addressed} onClick={save}>Save token</Button>
+        <Button tone="primary" busy={busy} disabled={!filled || !addressed || !teamOk} onClick={save}>Save token</Button>
       </>}>
       <form onSubmit={submit} autoComplete="off" data-form-type="other">
         <p>{replacing ? "Paste the new token. The saved token stays until the new one is saved." : "Paste the token. Orbyn saves it in your keychain and does not show it again."}</p>
@@ -78,6 +86,17 @@ function TokenDialog({ tracker, replacing, address: saved, busy, error, onCancel
             onChange={(event) => setFilled(event.target.value !== "")} />
         </label>
         <p id="trk-token-hint" className="setting-line-desc">Hidden while you type. Never written to a file or a log.</p>
+        {tracker === "linear" ? (
+          <>
+            <label className="trk-field">
+              <span>Team key</span>
+              <input ref={teamField} type="text" name="orbyn-tracker-team" placeholder="ORB" defaultValue={savedScope !== null && TEAM_KEY.test(savedScope) ? savedScope : ""} maxLength={12} autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+                autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" aria-describedby="trk-team-hint" disabled={busy} onKeyDown={enter}
+                onChange={(event) => setTeamOk(event.target.value.trim() === "" || TEAM_KEY.test(event.target.value.trim()))} />
+            </label>
+            <p id="trk-team-hint" className="setting-line-desc">{teamOk ? "The key of the Linear team to read, for example ORB. Linear has no git remote to take it from." : "A team key is letters and digits only, like ORB."}</p>
+          </>
+        ) : null}
         {error ? <p className="field-error" role="alert">{error}</p> : null}
       </form>
     </Dialog>
@@ -127,7 +146,7 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
       setBusy(null);
     }
   };
-  const save = (host: string | undefined, token: string) => guarded("saving", () => issuesApi().connect(row.tracker, host === undefined ? { token } : { host, token }), token);
+  const save = (host: string | undefined, token: string, scope?: string) => guarded("saving", () => issuesApi().connect(row.tracker, { ...(host === undefined ? {} : { host }), ...(scope === undefined ? {} : { scope }), token }), token);
   // The confirm dialog owns its own busy state and error line: a refused removal keeps it open and the token where it was.
   const remove = async () => {
     if (pending.current) return;
@@ -151,7 +170,7 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
           {idle && (status === "saved" || status === "attention") ? <Button small tone="quiet" onClick={() => setStep("remove")}>Remove…</Button> : null}
         </span>
       </div>
-      {step === "enter" ? <TokenDialog tracker={row.tracker} replacing={holds} address={row.host ?? null} busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
+      {step === "enter" ? <TokenDialog tracker={row.tracker} replacing={holds} address={row.host ?? null} scope={row.scope ?? null} busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
       {step === "remove" ? (
         <ConfirmDialog title={`Remove ${name}’s token from the keychain?`} tone="danger" cancelFocus onClose={close} confirmLabel="Remove token" onConfirm={remove}>
           <p>Orbyn deletes the token it saved. Issues from {name} stop showing until you add one again. Linked threads keep their links.</p>
@@ -162,17 +181,26 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
 }
 
 /** The Issue trackers group of Settings › Source control. Nothing is drawn until the service reports its trackers. */
-export function IssueTrackersSettings() {
+export function IssueTrackersSettings({ projectId = null }: { projectId?: string | null }) {
   const { rows, replace, refresh } = useTrackers();
+  // The open project's one binding; a failed read draws no Repository row rather than a wrong one.
+  const bound = useAsync(`issues:binding:${projectId ?? ""}`, (signal) => (projectId === null ? Promise.resolve(null) : issuesApi().binding(projectId, signal)));
   if (rows === null) return null;
   const trackers = knownTrackers(rows);
+  const changed = () => { bound.reload(); refresh(); };
   return (
     <section aria-labelledby="trk-head">
       {trackers.filter((row) => trackerStatus(row) === "attention").map((row) => <TrackerBanner key={row.tracker} row={row} refresh={refresh} />)}
       <div className="set-grp" id="trk-head">Issue trackers <span className="set-pill">Beta</span></div>
       <p className="setting-line-desc">GitHub uses your gh sign-in. Tokens you add for other trackers are kept in your keychain and never shown again.</p>
       <div className="set-tbl trk-table" role="table" aria-label="Issue trackers">
-        {trackers.map((row) => <TrackerRowView key={row.tracker} row={row} replace={replace} refresh={refresh} />)}
+        {trackers.map((row) => (
+          <Fragment key={row.tracker}>
+            <TrackerRowView row={row} replace={replace} refresh={refresh} />
+            {projectId !== null && bound.status === "ready" && row.tracker !== "github" && trackerStatus(row) === "saved"
+              ? <RepositoryRow tracker={row.tracker} projectId={projectId} binding={bound.data} onChanged={changed} /> : null}
+          </Fragment>
+        ))}
       </div>
     </section>
   );

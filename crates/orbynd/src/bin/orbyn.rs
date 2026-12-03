@@ -3,6 +3,8 @@
 //! through `service.json` in the data folder, which the service writes at start, and
 //! removes at exit.
 
+#[path = "../cli/app.rs"]
+mod cli_app;
 #[path = "../cli/bridge.rs"]
 mod cli_bridge;
 #[path = "../cli/service.rs"]
@@ -1031,32 +1033,6 @@ async fn start(cli: &Cli, path: Option<&Path>, no_open: bool) -> Outcome<()> {
     Ok(())
 }
 
-async fn open_app(cli: &Cli, path: Option<&Path>) -> Outcome<()> {
-    let Some(path) = path else {
-        return open_current_folder_in_app(cli).await;
-    };
-    let service = Service::find(&data_dir(cli)?)?;
-    let project = project_for(&service, path).await?;
-    open(&format!("orbyn://new/{project}"))
-}
-
-/// With no folder, the current one only when it is in a Git repository and a service runs.
-async fn open_current_folder_in_app(cli: &Cli) -> Outcome<()> {
-    let Some(folder) = std::env::current_dir()
-        .ok()
-        .filter(|folder| inside_git_repo(folder))
-    else {
-        return open("orbyn://");
-    };
-    let Some(service) = data_dir(cli).and_then(|data| Service::find(&data)).ok() else {
-        return open("orbyn://");
-    };
-    match project_for(&service, &folder).await {
-        Ok(project) => open(&format!("orbyn://new/{project}")),
-        Err(_) => open("orbyn://"),
-    }
-}
-
 /// Whether `start` or a parent holds `.git`: a filesystem check, so nothing runs.
 fn inside_git_repo(start: &Path) -> bool {
     start
@@ -1305,7 +1281,7 @@ async fn run(cli: Cli) -> Outcome<()> {
                 .map_err(Failure::new);
         }
         Command::Start { path, no_open } => return start(&cli, path.as_deref(), *no_open).await,
-        Command::App { path } => return open_app(&cli, path.as_deref()).await,
+        Command::App { path } => return cli_app::open_app(&cli, path.as_deref()).await,
         Command::Service(service) => return service_command(&cli, service),
         Command::Browser(BrowserCommand::Setup) => {
             if !cfg!(any(target_os = "macos", windows)) {

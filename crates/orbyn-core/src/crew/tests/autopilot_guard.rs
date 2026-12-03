@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::autopilot_held::{fresh_nonce, grant_for, held_world, hold_of, state_of};
 use super::autopilot_support::{Scripted, approvers, events, kinds, request, running, words};
-use super::harness::World;
+use super::harness::{Turn, World, world};
 use crate::agents::driver::ItemRecord;
 use crate::crew::{Mode, ModeScope};
 use crate::error::CoreError;
@@ -205,7 +205,12 @@ async fn a_lead_that_says_no_denies_it_and_the_second_key_is_not_asked() {
 
 #[tokio::test]
 async fn n8_commands_stay_always_denied_and_are_never_held() {
-    // Each case has its own task: three denials in a row stop one.
+    // One world for every case; each case starts its own task, because three denials in a row stop one.
+    let w = world(true, std::sync::Arc::new(|_, _| Turn::Hang)).await;
+    let lead = Scripted::yes("alpha", "alpha");
+    let second = Scripted::yes("beta", "beta");
+    w.core.set_crew_approvers(approvers(&lead, &[&second]));
+    let mut case = 0;
     for chosen in [Mode::Off, Mode::On, Mode::Full] {
         for command in [
             "kubectl delete pod web-1",
@@ -214,10 +219,13 @@ async fn n8_commands_stay_always_denied_and_are_never_held() {
             "helm delete web",
             "helm del web",
         ] {
-            let (w, id) = running().await;
-            let lead = Scripted::yes("alpha", "alpha");
-            let second = Scripted::yes("beta", "beta");
-            w.core.set_crew_approvers(approvers(&lead, &[&second]));
+            let id = super::autopilot_support::second_task(
+                &w,
+                &format!("n8 {case}"),
+                &format!("src/case-{case}/**"),
+            )
+            .await;
+            case += 1;
             mode(&w, chosen);
             let verdict = request(&w, &id, ActionKind::Command, command).await;
             assert!(words(&verdict).contains("N8"), "{chosen:?}: {command}");

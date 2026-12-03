@@ -43,4 +43,10 @@ dropped_lines: number,
 /**
  * A program that used the alternate screen: its output is not kept.
  */
-fullscreen: boolean, };
+fullscreen: boolean, 
+/**
+ * How many values the service's secret rules hid in the command, the working directory and the
+ * output kept so far; each is drawn in the text as a run of dots. Absent when none were hidden.
+ * Not lowered when the top of the output is dropped, and reset when a full-screen program clears it.
+ */
+hidden_count?: number, };

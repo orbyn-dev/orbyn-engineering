@@ -95,6 +95,23 @@ describe("Review and comments tab", () => {
     expect(useComposerChips.getState().chips.t1).toHaveLength(2);
   });
 
+  it("shows the exact message the engine receives, word for word what is then sent", async () => {
+    const start = vi.spyOn(api, "startRun").mockResolvedValue(run);
+    put([draft("a", "z.ts", 15, "first"), draft("b", "a.ts", 8, "second")]);
+    render(<ReviewPanel threadId="t1" />);
+    const dialog = await open();
+    const shown = within(dialog).getByText("The exact message the engine receives");
+    expect(shown.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(shown);
+    const message = dialog.querySelector(".review-send-exact pre")?.textContent ?? "";
+    expect(message.startsWith("Review comments on fix/login (2)")).toBe(true);
+    expect(message).toContain("first");
+    expect(within(dialog).getByText("Each comment is sent with the lines it is on.")).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send 2 comments" }));
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    expect(start.mock.calls[0]![1]).toBe(message);
+  });
+
   it("sends all drafts as ONE message in written order, then moves them to Open", async () => {
     const start = vi.spyOn(api, "startRun").mockResolvedValue(run);
     put([draft("a", "z.ts", 15, "first"), draft("b", "a.ts", 8, "second"), draft("c", "z.ts", 2, "third")]);

@@ -28,6 +28,12 @@ pub struct CommandBlock {
     pub dropped_lines: usize,
     /// A program that used the alternate screen: its output is not kept.
     pub fullscreen: bool,
+    /// How many values the service's secret rules hid in the command, the working directory and the
+    /// output kept so far; each is drawn in the text as a run of dots. Absent when none were hidden.
+    /// Not lowered when the top of the output is dropped, and reset when a full-screen program clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_count: Option<usize>,
 }
 }
 

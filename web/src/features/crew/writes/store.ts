@@ -6,13 +6,14 @@ import type { CrewTaskRerunDone } from "../../../generated/CrewTaskRerunDone";
 import { toFailure } from "../../../lib/useAsync";
 import { writesApi } from "./api";
 
-export type WriteKind = "cancel" | "rerun" | "retry";
+export type WriteKind = "cancel" | "rerun" | "retry" | "reassign";
 
 export type Op =
   | { kind: WriteKind; phase: "busy" }
   | { kind: "cancel"; phase: "done"; answer: CrewTaskCancelled }
   | { kind: "rerun"; phase: "done"; answer: CrewTaskRerunDone }
   | { kind: "retry"; phase: "done"; answer: CrewTaskRetried }
+  | { kind: "reassign"; phase: "done"; answer: CrewTaskRetried }
   | { kind: WriteKind; phase: "failed"; message: string; status: number; code: string };
 
 interface Writes {
@@ -57,13 +58,14 @@ export const rerunBusy = (ops: Record<string, Op>) => Object.values(ops).some((o
  * sends nothing, and so does a Re-run while another is running. There is no retry: a failure is shown and stays until dismissed.
  * `onDone` runs after an answer or a refusal (the screens read again), and is a read.
  */
-export async function runWrite(kind: WriteKind, id: string, reason: string, onDone?: () => void): Promise<void> {
+export async function runWrite(kind: WriteKind, id: string, reason: string, onDone?: () => void, engine = ""): Promise<void> {
   const ops = useWrites.getState().ops;
   if (ops[id]?.phase === "busy" || (kind === "rerun" && rerunBusy(ops))) return;
   put(id, { kind, phase: "busy" });
   try {
     if (kind === "cancel") put(id, { kind, phase: "done", answer: await writesApi.cancel(id, reason) });
     else if (kind === "retry") put(id, { kind, phase: "done", answer: await writesApi.retry(id) });
+    else if (kind === "reassign") put(id, { kind, phase: "done", answer: await writesApi.reassign(id, engine) });
     else put(id, { kind, phase: "done", answer: await writesApi.rerun(id, reason) });
   } catch (error) {
     const failure = toFailure(error);

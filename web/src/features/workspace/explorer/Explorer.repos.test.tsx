@@ -11,6 +11,7 @@ import { fileTabId, useUi } from "../../../product/state/ui";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { installMockFetch } from "../../../test-support";
 import { FILE_MENTION_REPO_TYPE, FILE_MENTION_TYPE } from "../../../product/composer/skillMention";
+import { FILE_MOVE_TYPE } from "./fileDragModel";
 import { setReposApi, type RepoRow, type ThreadRepo } from "../../repos";
 import { useExplorer } from "./store";
 
@@ -163,18 +164,20 @@ it("switching loads the other repository's tree with repo_id, and each file open
   expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "main.ts", repoId: PRIMARY, primary: true }));
 });
 
-it("carries another repository's identity when its file is dragged or added, and leaves the primary's file alone", async () => {
+it("carries another repository's identity when its file is dragged or added, and the primary's file is only a move", async () => {
   const user = userEvent.setup();
   twoRepositories();
   serveTrees();
   render(<App />);
 
-  // The primary repository's checkout row is the thread's own: its files stay undraggable and unaddable from here, as before.
+  // The primary repository's checkout row is the thread's own: its file moves, but it is not a mention here, as before.
   const primary = await findRow(/^main\.ts/);
   const primaryDrag = vi.fn();
   fireEvent.dragStart(primary, { dataTransfer: { setData: primaryDrag } });
-  expect(primaryDrag).not.toHaveBeenCalled();
-  expect(primary).not.toHaveAttribute("draggable");
+  expect(primary).toHaveAttribute("draggable");
+  expect(primaryDrag).toHaveBeenCalledTimes(1);
+  expect(primaryDrag).toHaveBeenCalledWith(FILE_MOVE_TYPE, JSON.stringify({ path: "orbyn-engineering/main.ts", kind: "file" }));
+  expect(primaryDrag.mock.calls.some(([type]) => type === FILE_MENTION_TYPE)).toBe(false);
 
   // The other repository's file carries its client-only id and name beside the path in its worktree.
   await waitFor(() => expect(chooser()).toHaveAccessibleName("Repository: orbyn-engineering"));

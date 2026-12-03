@@ -2,6 +2,7 @@
 //! that provably owns the binary, and never while a run is active.
 
 pub mod catalog_cache;
+mod escapes;
 pub mod host_status;
 pub mod instances;
 pub mod known;
@@ -31,6 +32,7 @@ use orbyn_contracts::{
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 
+use self::escapes::strip_escapes;
 use crate::agents::driver::acp::AcpDriver;
 use crate::agents::driver::agui::AguiDriver;
 use crate::agents::driver::claude::ClaudeDriver;
@@ -289,10 +291,28 @@ impl EngineManager {
         let Some(hub) = &self.host else {
             return inner;
         };
+        if known.is_some_and(|known| known.id == "muse") {
+            return hub.wrap("muse", inner, engine.target.clone());
+        }
         hub.wrap_acp(
             inner,
             crate::agents::driver::host::HostAcpAgent::for_engine(engine, known),
         )
+    }
+
+    /// A known engine this manager can launch. Muse Code has no Rust driver, so it
+    /// exists only while the engine host can wrap its family.
+    fn known_engine_for(
+        &self,
+        id: &str,
+    ) -> Option<&'static crate::agents::engines::known::KnownEngine> {
+        known_engine(id).filter(|known| {
+            known.id != "muse"
+                || self
+                    .host
+                    .as_ref()
+                    .is_some_and(|hub| hub.runs_on_host("muse"))
+        })
     }
 
     pub fn driver(&self, id: &str) -> Result<Arc<dyn EngineDriver>> {
@@ -321,7 +341,7 @@ impl EngineManager {
             .list_custom_engines()?
             .into_iter()
             .find(|engine| engine.id == id);
-        match custom.or_else(|| known_engine(id).map(known::KnownEngine::as_custom)) {
+        match custom.or_else(|| self.known_engine_for(id).map(known::KnownEngine::as_custom)) {
             Some(engine) => self.custom_driver(engine).map(Some),
             None => Ok(None),
         }
@@ -431,6 +451,7 @@ impl EngineManager {
                 .known_engine_ids
                 .as_ref()
                 .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
+                && self.known_engine_for(engine.id).is_some()
                 && engine.is_installed()
                 && !custom.iter().any(|own| own.id == engine.id)
             {
@@ -1368,44 +1389,6 @@ fn send_line(bytes: &[u8], line: &impl Fn(String)) {
     if !text.is_empty() {
         line(text.chars().take(PROGRESS_LINE).collect());
     }
-}
-
-/// Drops ANSI escape sequences and the remaining control characters.
-fn strip_escapes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            match chars.next() {
-                // A CSI sequence ends at its first character in @..~.
-                Some('[') => {
-                    for next in chars.by_ref() {
-                        if ('@'..='~').contains(&next) {
-                            break;
-                        }
-                    }
-                }
-                // An OSC sequence, such as a window title, ends at BEL or ESC \.
-                Some(']') => {
-                    while let Some(next) = chars.next() {
-                        if next == '\u{7}'
-                            || (next == '\u{1b}' && chars.next_if_eq(&'\\').is_some())
-                        {
-                            break;
-                        }
-                    }
-                }
-                // A character-set choice carries one more character.
-                Some('(' | ')') => {
-                    chars.next();
-                }
-                _ => {}
-            }
-        } else if !c.is_control() || c == '\t' {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// Exclusion held for one configuration commit.

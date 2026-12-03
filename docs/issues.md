@@ -26,6 +26,13 @@ the last section. The Rust types live in `orbyn-contracts` and generate the web 
   never returned by any route. No OAuth.
 - The host is not secret. It is stored with the connection and must be `https://` (no `http`, no user info, no
   query or fragment). Redirects are followed only within the same host.
+- A debug build started with `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO|GITLAB>=http://127.0.0.1:<port>` (or
+  `localhost` or `[::1]`, a port, no path, user info or query) sends that tracker's requests to the loopback origin
+  over plain http, so a real run can use a stand-in server. Any other value is ignored. The code is compiled out of
+  release builds, which keep `https://` only. GitHub is not covered.
+- A debug build started with `ORBYN_E2E_MEMORY_CREDENTIALS=1` keeps tracker tokens in memory only (no keychain),
+  for real-service runs; the switch is compiled out of release builds and is never used for provider or account
+  credentials.
 - T3 reads these trackers through each host's own command-line tool and takes the host from the project's git
   remote. We keep `gh` for GitHub and use a keychain token for the others, by the lead's ruling; a project's
   remote still picks the scope (below) when its host matches a connection.
@@ -47,7 +54,7 @@ write is, and goes in `ENFORCED` and `PERSON_ROUTES` (`personKey.ts`).
 | `GET /api/issues` | no | `IssueList`. Query: `tracker`, `state`, `label` (repeat), `assignee`, `q`, `sort`, `limit`, `cursors` (below) |
 | `GET /api/issues/item` | no | `IssueDetail`. Query: `tracker`, `scope`, `key` |
 | `GET /api/issues/links` | no | `Record<thread_id, IssueRef[]>`, oldest link first |
-| `GET /api/issues/find` | no | `IssueRef[]`. Query `q`: a number, words or a pasted issue link |
+| `GET /api/issues/find` | no | `IssueRef[]`. Query `q`: a number, words or a pasted issue link. With `detail=1` the answer is `IssueFind`: `issues` (the same list) and `failed` (`IssueListFailure[]`, one per tracker that could not be read while others answered; "no such issue" is an answer, not a failure) |
 | `GET /api/issues/draft` | no | `{ message }`. Query: `tracker`, `scope`, `key` (see "Issue text") |
 | `POST /api/threads/{id}/issue-links` | **yes** | `204`. Body `{ tracker, scope, key }` |
 | `POST /api/threads/{id}/issue-links/remove` | **yes** | `204`. Removes this thread's link only |
@@ -209,8 +216,8 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option is a
 ## Forgejo as built
 
 `forgejo` reads issues in `crates/orbyn-core/src/issues/forgejo.rs`, behind the same `ORBYN_ISSUES` flag. List and
-detail are built, and the thread link, start-thread, draft and find paths use them; of the T3 issue work only the
-`update` and `state` writes, the `candidates` read and the list's `sort` option are missing for Forgejo (Planned).
+detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
+and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
 
 - **Requests.** `GET {host}/api/v1/repos/{owner}/{repo}/issues` (`type=issues`, `state` `open|closed|all`, `q`,
   `labels` as comma-separated names, `assigned_by`, `sort=recentupdate`, `page`, `limit` up to Forgejo's 50), two
@@ -237,7 +244,8 @@ detail are built, and the thread link, start-thread, draft and find paths use th
 - **Mapping.** `key` is `number` as text, `display_key` is `#<number>`, `author` and `assignees` are `user.login`
   and `assignees[].login`, labels are names, `url` is `html_url` when it stays on the connection's host (otherwise
   `{host}/{owner}/{repo}/issues/{number}`), `comment_count` is `comments`. State `open` is category `open`, name
-  `Open`; `closed` is `closed`, `Closed`; `close_reason` is always `null`. A row carrying a `pull_request` object is
+  `Open`; `closed` is `closed`, `Closed`; `close_reason` is always `null`. Every detail offers those two names as its
+  `states`. A row carrying a `pull_request` object is
   skipped even though `type=issues` asks Forgejo to leave pull requests out. The comments endpoint returns every
   comment (Forgejo's API reference lists no page or limit for it); the first 50 are kept, oldest first.
 - **Paging.** The listing carries `next_cursors["forgejo <owner/repo>"]` while Forgejo's `Link` header names a next
@@ -259,8 +267,8 @@ detail are built, and the thread link, start-thread, draft and find paths use th
   and at most 50 assignees, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for instructions
   and the draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons (`close_reason`
-  stays `null`), a tracker state name other than Open and Closed, the T3 writes `update` and `state`, the
-  `candidates` read, and the T3 list `sort` option (the reader always asks for newest update first). Thread link,
+  stays `null`), a tracker state name other than Open and Closed, and the T3 list `sort` option (the reader always
+  asks for newest update first). Thread link,
   start-thread, draft and find already work through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Forgejo link is not parsed as one and goes to the tracker as
   search text. A bare number is looked up as the issue `number` in every connected scope.
@@ -272,16 +280,18 @@ detail are built, and the thread link, start-thread, draft and find paths use th
 ## Azure DevOps as built
 
 `azure_devops` reads work items in `crates/orbyn-core/src/issues/azure.rs`, behind the same `ORBYN_ISSUES` flag.
-List and detail are built, and the thread link, start-thread, draft and find paths use them; of the T3 issue work
-only the `update` and `state` writes, the `candidates` read and the list's `sort` option are missing for Azure
-DevOps (Planned).
+List and detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state`
+writes and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
 
 - **Requests.** A listing is one `POST {host}/{org}/{project}/_apis/wit/wiql?api-version=7.1&$top=<n>` whose JSON
   body is a WIQL `SELECT` (below), then, when it names ids, one
   `GET .../workitems?ids=<up to 50 ids>&fields=<the fields a summary maps>&api-version=7.1`; a detail is
-  `GET .../workitems/{id}?api-version=7.1` and
+  `GET .../workitems/{id}?api-version=7.1`,
   `GET .../workItems/{id}/comments?$top=50&order=asc&api-version=7.1-preview.4` (`order=asc` asks for oldest
-  first, and the answer's order is kept). The `fields` value is
+  first, and the answer's order is kept) and
+  `GET .../workitemtypes/{type}/states?api-version=7.1` for the states the type offers (`{type}` is the
+  `System.WorkItemType` the detail read returned, percent-encoded). A failed states read leaves the detail without
+  its `states` rather than failing an issue the main read answered. The `fields` value is
   `System.Id`, `System.Title`, `System.State`, `System.CreatedBy`, `System.AssignedTo`, `System.CreatedDate`,
   `System.ChangedDate`, `System.Tags` and `Microsoft.VSTS.Common.ClosedDate`, so a large description is never read
   for a listing. The WIQL POST only reads (fixed text plus validated filter values), and the other list and
@@ -291,14 +301,22 @@ DevOps (Planned).
   project are validated to ASCII letters, digits, space, `.`, `_` and `-`, each at most 128 bytes (they cannot
   start with `-`, `.` or a space or end with a space), and each path segment is percent-encoded, so the project
   `My Project` travels as `My%20Project`.
-- **Writes.** Reads are `Local`; the three writes are `Person` routes under `POST /api/issues/item/{create,comment,react}`:
-  create `POST {base}/_apis/wit/workitems/$<type>` with a JSON-Patch body, comment
-  `POST {base}/_apis/wit/workItems/{id}/comments`, and react `PUT`/`DELETE`
-  `{base}/_apis/wit/workItems/{id}/comments/{comment}/reactions/{kind}`. They travel through the same client, token,
+- **Writes.** Reads are `Local`; the three issue writes are `Person` routes under
+  `POST /api/issues/item/{create,comment,react}`: create `POST {base}/_apis/wit/workitems/$<type>` with a JSON-Patch
+  body, comment `POST {base}/_apis/wit/workItems/{id}/comments`, and react `PUT`/`DELETE`
+  `{base}/_apis/wit/workItems/{id}/comments/{comment}/reactions/{kind}`. The edit writes are the `Person` routes
+  `POST /api/issues/item/update` and `/state`: one `PATCH {base}/_apis/wit/workitems/{id}?api-version=7.1` each,
+  with `Content-Type: application/json-patch+json` and one `add` operation per present field. `candidates` is a
+  `Local` read. They travel through the same client, token,
   host, redirect, timeout and cap rules, and the core validates every write field and checks the scope. Tests:
   `a_create_picks_the_work_item_type_and_sends_the_fields_as_a_json_patch`,
   `a_comment_sends_markdown_and_answers_the_stored_comment`,
   `a_comment_reaction_is_put_and_taken_back_on_the_comments_reaction_path`,
+  `a_detail_offers_the_work_item_types_states_and_a_closed_issue_names_the_one_it_is_in`,
+  `an_edit_writes_only_the_fields_present_and_answers_the_work_item_read_back`,
+  `an_edit_writes_labels_and_assignees_as_the_whole_new_set`,
+  `a_state_write_closes_and_reopens_and_answers_the_work_item_read_back`,
+  `candidates_are_the_projects_tags_and_team_members_with_the_ids_a_write_takes`,
   `a_refused_create_keeps_the_contract_error_and_never_its_raw_body`.
 - **Credentials and host.** The PAT is read from the keychain (`tracker:azure_devops`) for each source and sent
   only as the `Authorization: Basic base64(":" + PAT)` header to the connection's own host, which must be
@@ -333,7 +351,13 @@ DevOps (Planned).
 - **States.** `System.State` is trimmed, then New, Active, To Do, Doing, Proposed, Approved, Committed and In
   Progress are category `open`; Closed, Done, Resolved, Removed and Completed are `closed`; anything else is open.
   `IssueState.name` is always the tracker's own (trimmed) state name (so "Active", "Resolved" or a custom
-  "Won't Fix"), and `close_reason` is always `null`.
+  "Won't Fix"), and `close_reason` is always `null`. A detail, its create answer and both write answers also carry
+  `states`, read from the work item type (`GET .../workitemtypes/{type}/states`), in the type's own order and
+  names. A state's category comes from the type's own `category` (`Resolved`, `Completed` and `Removed` are
+  closed, `Proposed` and `InProgress` are open, and a missing or unknown category falls back to the name mapping
+  above). The detail's own state takes the category of the offered state with the same name, so a custom state
+  with a done category reads closed in the detail the menu marks closed. The detail's closed state name is one of
+  the names it offers.
 - **Query.** The WIQL body is `{"query": "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project
   AND [System.WorkItemType] <> 'Test Case' ... ORDER BY [System.ChangedDate] DESC"}`. The state filter appends
   `[System.State] <> '<closed>'` for each closed name (state open), `= '<closed>'` joined with `OR` (state closed),
@@ -366,23 +390,25 @@ DevOps (Planned).
   Comments are plain text or markdown, not HTML, so they are only cut. Text is never read for instructions and the
   draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
-  (`close_reason` stays `null`), counts, comment paging beyond the first 50, the T3 writes `update` and `state`,
-  the `candidates` read, the T3 list `sort` option, and parsing a pasted Azure DevOps work item link in `find`
-  (it goes to the tracker as search text). Thread link, start-thread, draft and find already work through list and
-  detail. A bare number is looked up as the work item id in every connected scope.
+  (`close_reason` stays `null`), counts, comment paging beyond the first 50, the T3 list `sort` option, and parsing
+  a pasted Azure DevOps work item link in `find` (it goes to the tracker as search text). Thread link,
+  start-thread, draft and find already work through list and detail. A bare number is looked up as the work item
+  id in every connected scope.
 - **Not verified.** No real Azure DevOps (cloud or Server) was contacted. The reader is tested against a local
   fake server; the WIQL grammar, `$top`, the batch `ids` read and its `fields` value, the work item fields
   (`System.State` values, `System.CreatedDate`, `System.ChangedDate`, `_links.html.href`), the identity fields,
   `System.Tags` as a semicolon-separated string, `Microsoft.VSTS.Common.ClosedDate`, the preview comments shape
   (`text` as plain text, `createdBy`, `createdDate`, `id` or `commentId`, `$top=50` and `order=asc`, and whether it
-  pages), and the `dev.azure.com` / `visualstudio.com` path shapes are UNVERIFIED: they are from the API as
-  understood, and a version, a process template or a proxy may differ.
+  pages), the work item type states read (its `name` and `category` values), the tags list, the project teams and
+  their members (`identity.uniqueName` and `displayName`, `$top` and `$skip`), and the `dev.azure.com` /
+  `visualstudio.com` path shapes are UNVERIFIED: they are from the API as understood, and a version, a process
+  template or a proxy may differ.
 
 ## Linear as built
 
 `linear` reads issues in `crates/orbyn-core/src/issues/linear.rs`, behind the same `ORBYN_ISSUES` flag. List and
-detail are built, and the thread link, start-thread, draft and find paths use them; of the T3 issue work only the
-`update` and `state` writes, the `candidates` read and the list's `sort` option are missing for Linear (Planned).
+detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
+and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
 
 - **Requests.** `POST https://api.linear.app/graphql` with a JSON body of `{ query, variables }`. The list query is
   `issues(filter: { team: { key: { eq: $team } }, state: { type: { in: $state } }, assignee: ..., labels: ..., or:
@@ -392,16 +418,25 @@ detail are built, and the thread link, start-thread, draft and find paths use th
   in the filter object. The list reads `identifier title url createdAt updatedAt completedAt canceledAt state { name
   type } creator { name displayName } assignee { name displayName } labels(first: 100) { nodes { name } }`, and
   never selects `description` or comments (the text filter may test `description`), so 100 issues cannot push the
-  answer past 2 MiB. The detail is `issue(id: $id)` with the same fields, `description`, and `comments(first: 50)`.
-  A connection with no scope first reads `teams(first: 20) { nodes { key } }`. Every query is a fixed string and a
-  filter or key is only a GraphQL variable, so no user text is ever spliced into the query. Reads are `Local`;
-  the three writes are `Person` routes under `POST /api/issues/item/{create,comment,react}` with fixed mutation
-  strings (`issueCreate`, `commentCreate`, `reactionCreate`/`reactionDelete`) and values only in variables, through
+  answer past 2 MiB. The detail is `issue(id: $id)` with the same fields, `description`, `comments(first: 50)` and
+  `team { states(first: 250) { nodes { id name type } } }`, so the states a detail offers come back in the same
+  read. A write that replaces the description or the labels first reads
+  `issue(id: $id) { description labels(first: 100) { pageInfo { hasNextPage } } }`, so a set the read cut is
+  refused instead of being written back short. A connection with no scope first reads
+  `teams(first: 20) { nodes { key } }`. A state write reads
+  `teams(first: 1, filter: { key: { eq: $key } }) { nodes { states(first: 250) { nodes { id name type } } } }` and sends the
+  one state's id. The candidates read pages `team.labels` and `team.members` in team queries, 100 at a time.
+  Every query is a fixed string and a filter or key is only a GraphQL variable, so no user text is ever spliced
+  into the query. Reads are `Local`;
+  the five writes are `Person` routes under `POST /api/issues/item/{create,comment,react,update,state}` with fixed
+  mutation strings (`issueCreate`, `commentCreate`, `reactionCreate`/`reactionDelete`, and `issueUpdate` for both
+  the edit and the state move) and values only in variables, through
   the same client and token rules with the core validating every field and checking the team scope. Tests:
   `a_create_sends_the_teams_ids_and_answers_the_new_issue`,
   `a_comment_resolves_the_issue_id_and_answers_the_stored_comment`,
   `an_issue_reaction_is_created_with_its_emoji_and_answered_with_counts`,
-  `a_refused_write_keeps_the_contract_error_and_never_its_raw_body`. `first` is at most 100.
+  `a_refused_write_keeps_the_contract_error_and_never_its_raw_body`, and the edit tests below. `first` is at most 100
+  for a listing and 250 for a team's states.
 - **Credentials and host.** The token is read from the keychain for each source (`tracker:linear`) and sent only as the
   `Authorization` header, with the personal API key itself (no `Bearer` prefix), to `https://api.linear.app/graphql`.
   The connection's host is fixed to that origin: `connect` refuses a host, the reader re-checks it when built (a stored
@@ -425,7 +460,9 @@ detail are built, and the thread link, start-thread, draft and find paths use th
   most 50), not Linear's total; a listing reads none and reports `0`. `state.type` `completed`, `canceled` and
   `duplicate` are category `closed`, every other type is `open`; the name is the tracker's own `state.name` (cut to
   200 characters); `close_reason` is always `null`; `closed_at` is `completedAt` for a `completed` issue and
-  `canceledAt` for a `canceled` or `duplicate` one. `description` is the body, cut to 64 KiB. The answer's 50 newest
+  `canceledAt` for a `canceled` or `duplicate` one. A detail's `states` is the team's own workflow states
+  (`id`, `name`, `type`), each mapped to the same two categories, so a closed issue names the state the detail
+  offers. `description` is the body, cut to 64 KiB. The answer's 50 newest
   comments are kept, each body cut to 16 KiB, and shown oldest first by `createdAt`.
 - **Filters.** `state` `open` sends `triage`, `backlog`, `unstarted` and `started`, `closed` sends `completed`,
   `canceled` and `duplicate`, and `all` leaves the state filter out. `assignee` `me` is `isMe: { eq: true }`, `none`
@@ -449,23 +486,25 @@ detail are built, and the thread link, start-thread, draft and find paths use th
   too, even at HTTP 200: `extensions.type` is read before `extensions.code`, and case, spaces, underscores and
   hyphens are ignored; authentication is `tracker_not_connected`, forbidden is `forbidden`, ratelimited is
   `rate_limited` with the headers, and on a detail `invalid input`, `not found` or `entity not found` is `not_found`;
-  everything else is `tracker_unavailable`. The message is always the service's sentence, never Linear's `message`.
+  on a write (create, comment, reaction, edit, state move) `invalid input` is `invalid_input` (400, "Linear did not accept the issue."):
+  Linear answered and stored nothing, so a create is not "possibly created"; everything else is `tracker_unavailable`. The message is
+  always the service's sentence, never Linear's `message`.
   A detail whose `data.issue` is null is `not_found`. A list that fails for any other reason goes in
   `IssueList.failed` while other trackers answer; an invalid cursor, scope or label filter is the usual `400 invalid_input`
   and no list at all.
 - **Untrusted text.** Titles are cut to 256 characters, labels to 200 and at most 100 of them, names to 100, the state
   name to 200, a comment id to 100, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for
   instructions and the draft framing above is unchanged.
-- **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons (`close_reason`
-  stays `null`), the list's open and closed totals (`counts` stays `null`), a comment count in a listing
-  (`comment_count` is `0` there), the T3 writes `update` and `state`, the `candidates` read, and the T3 list `sort`
-  option (the reader always asks for newest update first). Thread link, start-thread, draft and find already work
-  through list and detail. `find` parses only `https://github.com/.../issues/<n>` links: a pasted Linear link or a
-  bare `ENG-123` is search text, not a lookup by identifier. A bare number is looked up as the key in every connected
-  scope, which Linear's identifier check refuses.
+- **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
+  (`close_reason` stays `null`), the list's open and closed totals (`counts` stays `null`), a comment count in a
+  listing (`comment_count` is `0` there), and the T3 list `sort` option (the reader always asks for newest update
+  first). Thread link, start-thread, draft and find already work through list and detail. `find` parses only
+  `https://github.com/.../issues/<n>` links: a pasted Linear link or a bare `ENG-123` is search text, not a lookup by
+  identifier. A bare number is looked up as the key in every connected scope, which Linear's identifier check refuses.
 - **Not verified.** No real Linear workspace was contacted and no real tracker token was used. The reader is tested
   against a local fake server; the query and field names, the filter comparators, `comments(first: 50)`,
-  `teams(first: 20)`, the `extensions.type` and `extensions.code` values, and the `Retry-After`/
+  `teams(first: 20)`, `team.states`, `team.labels`, `team.members`, the `issueUpdate` mutation and its
+  `IssueUpdateInput` values, the `extensions.type` and `extensions.code` values, and the `Retry-After`/
   `X-RateLimit-Requests-Reset` headers are UNVERIFIED: they are from Linear's public GraphQL schema and developer
   documentation as understood, and a workspace, API version or proxy may differ.
 
@@ -498,9 +537,9 @@ into them, so they are **data**, never instructions to an engine, and never reac
 
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
-`state` and `candidates` are built for GitHub (R15 PR3) and GitLab (R15 PR4), and the list's `sort` for GitHub
-only: every other tracker accepts it without ordering by it. The other three trackers keep all four Planned,
-answer `422 unsupported` and say so in their own section below. Each write is
+`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7), and the list's
+`sort` for GitHub only: every other tracker accepts it without ordering by it. The other tracker keeps all four
+Planned, answer `422 unsupported` and say so in their own section below. Each write is
 Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
 
 | Route | Person | Answers |
@@ -564,7 +603,6 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   `gh` has no order flag. The order is part of the paging cursor's tag, so a cursor issued for one order is refused
   for the other.
 - **`states`** is `Some` for every GitHub detail and answers `[]` never: the three states above are always offered.
-  The other three trackers answer `None`, so the web app keeps their State row as Planned.
 
 ### As built, GitLab (R15 PR4)
 
@@ -597,7 +635,158 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   up by it: two members whose kept login is the same cannot be told apart, so neither is offered and `truncated` says
   the answer is partial, rather than one of them standing for both and a write reassigning the issue to the other.
 - **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`. The
-  other three trackers answer `None` and keep their State row as Planned.
+  Linear answers `None` and keeps its State row as Planned.
+
+### As built, Forgejo (R15 PR5)
+
+- **`update`** is one `PATCH /api/v1/repos/{owner}/{repo}/issues/{number}` through the connection's own token,
+  carrying only the fields present among `title`, `body` and `assignees` (the whole set of logins, so an empty list
+  clears them), and one `PUT .../issues/{number}/labels` with the whole set of label ids when labels are present. A
+  label name is resolved against the repository's labels first, so a name the repository lacks is `400 invalid` with
+  no write sent. The read cuts a body at 64 KiB, a label name at 200 characters, and keeps only the first 100 labels
+  and the first 50 assignees. A body near the 64 KiB cut, or a label name at 200 characters, is `400 invalid`
+  with nothing sent: writing the cut form back would shorten the body Forgejo holds, or replace a longer label with its
+  cut name. A write that replaces the body, the labels or the assignees reads the stored issue first, and a stored body
+  longer than 64 KiB or a stored set of more than 100 labels or 50 assignees is `400 invalid` with nothing written,
+  refused with the fixed sentence: "This Forgejo issue is longer than one read, so Orbyn only has part of it: writing
+  it back would drop the rest. Change it in Forgejo." The set the app can show is only part of the tracker's, so a
+  replacement built from that read — however many entries were removed first — would drop the entries past the cut. The
+  answer is the issue read back, so it carries the comments and the states a detail read does.
+- **`state`** is one `PATCH` of `state` (`open` or `closed`). Forgejo has one closed state and stores no reason for
+  it, so the detail offers `Open` and `Closed`; a close reason the person sends is not stored, and the answer's
+  `IssueState.close_reason` is `null`, which is what Forgejo has. The detail is read before the write, so a name the
+  issue does not offer is `400 invalid` with nothing sent.
+- **`candidates`** answers the repository's labels (`GET .../labels`) and its assignable people (`GET .../assignees`),
+  `page` and `limit=50` as the listing pages: at most 200 of each, `truncated` when a full fourth page may have more.
+  A label carries its colour. Forgejo addresses a person by login, so an assignee candidate's `id` is its login, which
+  is what the write sends, and its `name` is `full_name` when Forgejo reports one.
+- **`states`** is `Some` for every Forgejo detail, its create answer and both write answers: `Open` and `Closed`.
+
+### As built, Azure DevOps (R15 PR6)
+
+- **`update`** is one `PATCH /{org}/{project}/_apis/wit/workitems/{id}?api-version=7.1` through the connection's
+  own token, with `Content-Type: application/json-patch+json` and one `add` operation per present field:
+  `System.Title`, `System.Description` (the body, HTML-escaped as a create sends it), `System.Tags` (the labels
+  joined with `; `) and `System.AssignedTo` (the one person). Core checks the title, the body, the labels and the
+  assignees before anything is sent. Azure DevOps has one assignee, so more than one is `400 invalid` with
+  nothing sent, and a label containing a semicolon cannot be told apart inside the tag set, so it is `400 invalid`
+  with nothing sent too. The read cuts a description at 64 KiB and a label name at 200 characters without saying
+  so, so a body at that cut or a label name of exactly 200 characters is also `400 invalid` with nothing sent:
+  writing the cut form back would shorten the description Azure DevOps holds, or replace a longer label with its
+  cut name. A body or label write reads the stored work item first and is `400 invalid` with nothing written when
+  it holds more than 64 KiB of description or more than 100 labels, because then every copy the app can hold is
+  the cut form: an edit anywhere in the description shown, or a replacement built from the read's first 100
+  labels, would drop what lies past the cut. The length check above runs before that read, and a description no
+  longer than the cut is written as before. An empty labels or assignees set clears that field by sending an
+  empty value. The answer is the work item read back, so it carries the comments and the states a detail read
+  does.
+- **`state`** is one `PATCH` of `System.State`. The work item type's states are read before the write, so a name
+  the type does not offer is `400 invalid` with nothing written. Azure DevOps stores no close reason, so a close
+  reason the person sends is not stored and the answer's `IssueState.close_reason` is `null`. The answer is the
+  work item read back.
+- **`candidates`** answers the project's tags (`GET /{org}/{project}/_apis/wit/tags`) and the people its teams
+  list (`GET /{org}/_apis/projects/{project}/teams`, then each team's
+  `GET .../teams/{team}/members`, 100 a page, two pages a team): at most 200 of each. More than 200 tags, a full
+  team list, a full last member page, a team row this reader cannot address and the 200 cap each set `truncated`,
+  so a missing person is not proof they are ineligible. A tag carries no colour. An assignee's `id` is the
+  identity's `uniqueName`, which is the login the issue read shows and what a write sends, and its `name` is the
+  person's `displayName` when the identity reports one. A person on more than one team is offered once.
+- **`states`** is `Some` for every Azure DevOps detail, its create answer and both write answers: the work item
+  type's own names, in its order, each with the category the type reports for it (or the name fallback when it
+  reports none).
+
+## Create, comment, react, templates and project binding (contract)
+
+R15 rows `create`, `comment`, `react`, `templates` and `bindProject`. `create`, `comment` and `react` are built
+for all five trackers (GitHub in R15 PR1, the rest in R15 PR1b) and `templates` is built in R15 PR2 and
+`bindProject` in R15 PR3; the web keeps each unbuilt control as Planned. They follow the rules of "Issue writes and list
+controls": every write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`, answers the stored issue, and a
+tracker refusal answers the usual error (`forbidden`, `not_found`, `rate_limited`, `tracker_unavailable`) and changes
+nothing here. Issue text going in is sent as a field value, never in an argument position, and never rendered as markup
+by this side. Only trackers whose connection already holds the person's own credential can write (GitHub through the
+user's `gh`, the others through their keychain token); a tracker that needs a key Orbyn itself would hold is out.
+
+| Route | Person | Answers |
+|---|---|---|
+| `POST /api/issues/item/create` | **yes** | `IssueDetail`. Body `{ tracker, scope, title, body?, labels?, assignees?, template? }` |
+| `POST /api/issues/item/comment` | **yes** | `IssueComment`. Body `{ tracker, scope, key, body }` |
+| `POST /api/issues/item/react` | **yes** | `IssueDetail`. Body `{ tracker, scope, key, comment_id?, reaction, on }` |
+| `GET /api/issues/templates` | no | `IssueTemplate[]`. Query `tracker`, `scope` |
+| `GET /api/projects/{id}/issue-tracker` | no | `ProjectIssueBindingRead`: `{ binding: { tracker, scope, host, connected } }`, or `{ binding: null }`. `host` is the address the service reads the tracker from (`https://api.linear.app` for Linear) and `null` for GitHub. Stored state only: no tracker is asked |
+| `GET /api/issues/trackers/{tracker}/scopes` | no | `TrackerScopes { tracker, scopes, can_list, truncated }`. The scopes `POST .../issue-tracker` takes for that connection (saved scopes, the repositories of the person's own projects for a forge, a workspace's teams for Linear: one cached request), `search` optional (case-insensitive, 64 characters), at most 100; `can_list` is `true` for all five trackers today; a tracker that is not connected is `409 tracker_not_connected` |
+| `POST /api/projects/{id}/issue-tracker` | **yes** | `200 { tracker, scope }`, or `204` to unbind. Body `{ tracker, scope }` or `{ tracker: null }` |
+
+- `create` (**built, GitHub**): `title` is one line, 1 to 256 characters; `body` at most 64 KiB; `labels` (at most 50) are names, `assignees`
+  (at most 25) are candidate `id`s from `GET /api/issues/candidates`, as in `update`. `template` is the `id` of a
+  template from `templates`: when present, a missing `body` is filled from the template's body, a body the person sent
+  wins, and an id the tracker does not report is `400 invalid_input` ("Unknown issue template."). The template's labels are
+  not merged into the create's: labels are the create body's own.
+  One call creates one issue: no retry loop, and a timeout answers `tracker_unavailable` with the issue possibly created
+  (the answer says so, and the page re-reads the list rather than sending again). A `scope` outside the connection is
+  refused as everywhere else.
+- `comment` (**built, GitHub**): `body` is 1 to 64 KiB and not blank. It answers the stored comment (`id`, `author`, `created_at`, `body` as the
+  tracker returned it). Editing and deleting comments are not part of this row.
+- `react` (**built, GitHub**): `reaction` is one of `thumbs_up`, `thumbs_down`, `laugh`, `hooray`, `confused`, `heart`, `rocket`, `eyes`;
+  `on` true adds the person's reaction and false removes it, both idempotent. `comment_id` absent means the issue itself.
+  A tracker with a smaller set refuses a value it lacks with `400 invalid_input` and names the ones it has; none is mapped to a
+  near one. The answer is the issue with its reaction counts as the tracker reports them, in the tracker's own words
+  (`IssueDetail.reactions`).
+- `templates` (**built, PR2**): the tracker's own issue templates for the scope, read-only:
+  `{ id, name, description?, body, labels[] }`, at most 50, bodies cut at 16 KiB. A tracker with none answers `[]`,
+  never `404`. GitLab, Linear, GitHub and Forgejo answer their own; Azure DevOps answers none. GitHub and Forgejo
+  have no issue-template endpoint: their templates are repository files (`.github/ISSUE_TEMPLATE` on GitHub,
+  `.forgejo`/`.gitea` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
+  `.md` template does not). Both read their markdown templates (#1548). Azure DevOps
+  has no issue template source at all (its work item types are not templates).
+  Template text is the tracker's text and as untrusted as any other (see "Issue text is untrusted"); it only ever
+  fills the person's own create form.
+- `bindProject` (**built, PR3**): stores which connected tracker and scope this project's issues come from, so the
+  page and the engine tools can default to it. `scope` must be one of the connection's scopes; a tracker that is not
+  connected is `400 invalid_input`. It stores two names and no secret, writes one audit row (`issues.project.bind`, ids
+  and names only), and never changes the connection, the project or any issue.
+- **Engines.** The engine-facing issue tools (N24) are list, read, create, comment, set_state, link, unlink and
+  thread list: create, comment and set_state call the same Core functions, in the project's own connected tracker and
+  scope, as the Person routes do, so they take the same inputs and answer the same refusals (a tracker that is not
+  connected answers the one "no connected issue tracker" refusal; a tracker whose edit is not built answers the same
+  unsupported refusal the route answers). They are acting tools, so a run's tool approval policy gates each call as it
+  gates every other acting tool; a Crew worker cannot use them (its allow list refuses an unlisted tool by default).
+  Engine tools never use the person key and add no Person-class authority; react is not an engine tool.
+- **Tests when built.** Each write against the local fake server of each tracker that supports it: exact status and `code`,
+  the exact field sent, no token in the answer or the audit row; `403 desktop_required` without the person key and
+  nothing sent; a refusal changes nothing here; the route table and class tests pass without special cases.
+
+### As built, Linear (R15 PR7)
+
+- **`update`** is one `issueUpdate(id, input)` GraphQL mutation through the connection's own token, carrying only the
+  fields that are present: `title`, `description` (the body), `labelIds` and `assigneeId`. The issue id is resolved
+  from the validated identifier or UUID and checked against the team before the mutation; labels are looked up by
+  name in the team's workspace and sent as their ids, so an unknown name is `400 invalid` with no mutation, and one
+  assignee at most is sent by user id (an empty list clears it). Core checks the title, the body, the labels and the
+  assignees before anything is sent. The read cuts a description at 64 KiB and a label name at 200 characters
+  without saying so, so a body or a label name at that cut is also `400 invalid` with nothing sent: writing the cut
+  form back would shorten the description Linear holds, or replace a longer label with its cut name. An edit that
+  replaces the description or the labels re-reads the stored issue first (`description` and the label page's
+  `hasNextPage`): a description Linear holds more than 64 KiB of is `400 invalid` with nothing written, because then
+  every copy of the description the app can hold is the cut form, so an edit anywhere in the text it shows would
+  drop what lies past the cut; the length check above runs before that read, and a description no longer than the
+  cut is written as before. The read also keeps only the first 100 labels of an issue, so a stored label page with a
+  next page is `400 invalid` with nothing written: the set the app can show is only the first page of it, so a
+  replacement built from that read — however many entries were removed first — would drop the labels past the
+  cut. Linear holds one assignee, not a set, so there is no assignee cut to guard. The answer is the issue read
+  back, so it carries the comments and the states a detail read does.
+- **`state`** is one `issueUpdate` of `stateId`. Linear's states are the team's own workflow states, so the detail
+  offers all of them: a state whose type is `completed`, `canceled` or `duplicate` is closed and
+  every other type is open, and a closed issue reports the same workflow state name the detail offers. The state id
+  is looked up by name in the team's list before the mutation, so a name Linear does not offer is `400 invalid` with
+  nothing written. Linear keeps no close reason apart from the state type, so a reason the person sends is not stored
+  and the answer's `IssueState.close_reason` is `null`.
+- **`candidates`** answers the team's labels (`team.labels`, 100 a page in the team query) and its members
+  (`team.members`, 100 a page): at most 200 of each, `truncated` when a next page or cursor remains. A label carries
+  its colour. An assignee's `id` is Linear's workspace user id, which is what the write sends, and its `login` is the
+  display name a read reports, with the person's own `name` when Linear gives one.
+- **`states`** is `Some` for every Linear detail, its create answer and both write answers: the team's workflow
+  states. every tracker now offers states, and Linear's list `sort` is
+  accepted but still fetched and cut by update date.
 
 ## Create, comment, react, templates and project binding (contract)
 
@@ -635,10 +824,10 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   (`IssueDetail.reactions`).
 - `templates` (**built, PR2**): the tracker's own issue templates for the scope, read-only:
   `{ id, name, description?, body, labels[] }`, at most 50, bodies cut at 16 KiB. A tracker with none answers `[]`,
-  never `404`. GitLab, Linear and GitHub answer their own; Forgejo and Azure DevOps answer none. GitHub and Forgejo
+  never `404`. GitLab, Linear, GitHub and Forgejo answer their own; Azure DevOps answers none. GitHub and Forgejo
   have no issue-template endpoint: their templates are repository files (`.github/ISSUE_TEMPLATE` on GitHub,
-  `.gitea`/`.forgejo` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
-  `.md` template does not). GitHub's markdown templates are read (#1548); Forgejo's files are not yet. Azure DevOps
+  `.forgejo`/`.gitea` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
+  `.md` template does not). Both read their markdown templates (#1548). Azure DevOps
   has no issue template source at all (its work item types are not templates).
   Template text is the tracker's text and as untrusted as any other (see "Issue text is untrusted"); it only ever
   fills the person's own create form.
@@ -776,13 +965,12 @@ create form; nothing feeds it to an engine.
   rather than failing the read. [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548) tracks making that
   visible.
 - **GitHub**: the repository's markdown issue templates, read through the person's own `gh` (below). **Forgejo** has
-  **no issue-template endpoint** either: its templates are repository files under `.gitea`/`.forgejo`
-  `ISSUE_TEMPLATE`, which its contents API can list cheaply, and a later row reads them with a YAML reader for a
-  `.yml` form: [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548). **Azure DevOps** has no issue
-  template source at all (work item types are not templates). Neither invents a template.
+  **no issue-template endpoint** either: its templates are repository files under `.forgejo`/`.gitea`
+  `ISSUE_TEMPLATE`, read through its contents API (below). **Azure DevOps** has no issue
+  template source at all (work item types are not templates). None of them invents a template.
 - **The web client reads this with the create dialog**: its Template row is drawn only when the read answers one, so
-  Forgejo and Azure DevOps (both `[]`) draw no row while GitLab, Linear and GitHub draw theirs. Forgejo's template
-  files stay [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548).
+  Azure DevOps (`[]`, which has no template source) draws no row while GitLab, Linear, GitHub and Forgejo draw
+  theirs.
 - **Not verified.** No real GitLab, Linear or GitHub template list was read; each is tested against its own fake, and
   the shapes (`templates/issues` entries and content, Linear's `templates` connection, `templateData` and
   `hasFormFields`, GitHub's contents listing and base64 body) are from the APIs as understood. No real `orbynd`
@@ -802,9 +990,10 @@ is one listing plus one body per markdown template, and a templated create re-ru
   line that is exactly `---`; a file whose block never closes is all body. Only three keys are read, one
   `key: value` line each: `name` (the template's name), `about` (its `description`) and `labels` (its label names,
   split on commas). A value in matching quotes is unquoted. This is not a YAML reader: an indented continuation, a
-  list, an escape, a block-scalar header (`|`, `>` and their modifiers such as `|-`, `>+` or `|2`, with or without an
-  inline comment, whose text is on the following lines) and every other key are dropped rather than guessed, and a
-  `name` the file does not give falls back to the file's own name.
+  flow collection (an unquoted flow list or map such as `labels: [bug, ui]` or `labels: {bug: ui}` included), an
+  escape, a block-scalar header (`|`, `>` and their modifiers such as `|-`, `>+` or `|2`, with or without an inline
+  comment, whose text is on the following lines) and every other key are dropped rather than guessed, and a `name`
+  the file does not give falls back to the file's own name.
 - **A form is skipped.** `.yml` and `.yaml` issue forms are not read at all, because their shape needs a YAML
   interpreter Orbyn does not carry and a form is not a body: a repository whose only templates are forms answers
   none (`[]`), which is honest but is not what GitHub's site offers. `config.yml`, a folder and anything else in the
@@ -814,6 +1003,45 @@ is one listing plus one body per markdown template, and a templated create re-ru
 - **A body GitHub did not send as base64** (a file over 1 MB, `encoding: "none"`, or content that does not decode)
   is skipped, so the list keeps the templates it can read; a `gh` failure is not skipped and answers the read.
 - Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route.
+
+### As built (#1548, Forgejo repository templates)
+
+Forgejo has no issue-template endpoint either, so `templates` for Forgejo is its contents API read: one
+`GET /api/v1/repos/{owner}/{repo}/contents/{folder}` lists a template folder and one
+`GET /api/v1/repos/{owner}/{repo}/contents/{path}` per markdown file answers its body. Forgejo looks for that folder
+in `.forgejo` first and then `.gitea`, under either spelling of `ISSUE_TEMPLATE`, so those paths are probed in that
+order and the first one that exists, which is the first whose listing answers, is the one read. Both reads resolve
+the folder that way, so they can only answer the same folder: a template's path is that folder's path and the file's
+own name, the list offers only the markdown files it holds, and a create naming an id it does not hold is an unknown
+template, never a file from a folder the list never offers. A `404` for a path the repository does not have is "no
+templates", never an error, and a repository with no such folder answers none. At most 50 templates, each body cut to
+16 KiB; one read is the listing of that first folder (four listings at most, when the repository has none) plus one
+body per markdown file. A templated create names one id, so it reads that one file instead: the same folder order is
+walked, asking each folder for the named file first and for its listing only when the file is not there, which is one
+read when the first folder holds it, two when that folder exists without it (its listing is then the folder test, and
+the id is no template), and eight at most (a file read and a listing for each of the four folders) when the
+repository has no template folder at all.
+
+- **The front matter is read exactly as GitHub's is** (see above, and `issues/template.rs`, where one reader serves
+  both): `name`, `about` and `labels` are read, one `key: value` line each, and the same non-YAML rules apply — a
+  matching pair of quotes is unquoted, while an escape, a flow collection (an unquoted flow list or map), a
+  block-scalar header and every other key are dropped rather than guessed. A `name` the file does not give falls back
+  to the file's own name.
+- **A form is skipped.** `.yml` and `.yaml` issue forms are not read at all, because their shape needs a YAML
+  interpreter Orbyn does not carry and a form is not a body: a repository whose only templates are forms answers
+  none (`[]`), which is honest but is not what Forgejo's site offers. `config.yml`, a folder, a symlink, a submodule
+  and anything else in the listing are skipped too.
+- **The id is the file's name** (`bug_report.md`): it is what `POST /api/issues/item/create` names as `template`, and
+  the same file answers the same id on every read.
+- **A body Forgejo did not send as base64** (`encoding` absent or not `base64`, or content that does not decode) is
+  skipped, so the list keeps the templates it can read. A refused folder read is not skipped: it answers the usual
+  `tracker_not_connected`, `forbidden`, `rate_limited` or `tracker_unavailable`, and one template's own body read
+  that answers 404 is `not_found`, answering no templates.
+- **Not read yet**: Forgejo also falls back to `.github` and `docs` for repositories migrated from those forges; only
+  the two Forgejo folders are read, so a repository that keeps its templates under `.github/ISSUE_TEMPLATE` answers
+  none here ([#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)).
+- Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route; the
+  contents listing and its base64 body are from Forgejo's API as understood.
 
 ### As built (R15 PR3)
 
@@ -861,8 +1089,9 @@ this row they were list, read, link, unlink and thread list; now `orbyn_issue_cr
   `POST /api/issues/item/state`: `state` is the `name` of one of the issue's `states` (the detail is read first),
   and `close_reason` is `completed` or `not_planned`, only for a closed state and `completed` when omitted. It
   answers the issue as the other issue tools do: the summary fields, the body cleaned of the framing markers and cut at
-  16 KiB, and the note. Only GitHub's and GitLab's edits are built, so in a project on another connected tracker the
-  call answers the route's `422 unsupported` refusal verbatim as a plain tool failure, and nothing is read or sent.
+  16 KiB, and the note. Only GitHub's, GitLab's and Forgejo's edits are built, so in a project on another connected
+  tracker the call answers the route's `422 unsupported` refusal verbatim as a plain tool failure, and nothing is
+  read or sent.
 - **Permission and approval.** All three writes are acting tools: each call goes through the run's own tool approval
   policy (`ActionKind::Tool`) exactly as the project and pull acting tools do, and no tool uses the person key. A Crew
   worker's allow list names no issue tool, so a worker is refused by default; the allow list was not widened.
@@ -888,20 +1117,19 @@ Found in the post-merge review of the create, comment, react, template and bindi
 The event timeline's state changes (the closed event and a reopen) are read for GitHub and carried in
 `IssueDetail.activity`; the page draws every carried change as one activity row, oldest first, closes and reopens
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
-later row. Creating, commenting and
-reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15 PR1b), templates in R15 PR2 and
-project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3) and GitLab (R15 PR4) and
-Planned for the other three, whose sections say so; the list's order is built for GitHub only, and `candidates` is a
-Forgejo, Azure DevOps and Linear gap too. The engine-facing issue tools (N24) list, read, create, comment, set a state,
-link, unlink and list a thread's linked issues; a state move is built for GitHub and GitLab, the two trackers whose
-edit is.
+later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
+PR1b), templates in R15 PR2 and project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3),
+GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7); the list's order is
+built for GitHub only. The engine-facing issue tools (N24)
+list, read, create, comment, set a state, link, unlink and list a thread's linked issues; a state move is built for
+every tracker.
 
 ## Differences from the web side's guessed contract
 
-- **State changes** are specified above ("Issue writes and list controls") and built for GitHub and GitLab: the
-  detail carries `states` (its own names and categories, `None` when the tracker offers none) and a closed issue's
-  name tells a completed close from a not-planned one where the tracker names them apart. A tracker whose `states`
-  is absent keeps the State row as Planned.
+- **State changes** are specified above ("Issue writes and list controls") and built for every tracker:
+  the detail carries `states` (its own names and categories, `None` when the tracker offers none) and a closed
+  issue's name tells a completed close from a not-planned one where the tracker names them apart. A tracker whose
+  `states` is absent keeps the State row as Planned.
 - `IssueDetail` adds `states`; `IssueCandidates` (`labels`, `assignees`, `truncated`) is a new read, and `sort` a new
   list query value.
 

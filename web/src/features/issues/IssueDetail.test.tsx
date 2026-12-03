@@ -559,6 +559,20 @@ it("shows Opened under the facts, and a Closed row with its date only for a clos
   expect(rowOf("Closed")).toHaveTextContent("2 days ago");
 });
 
+it("says when a closed issue was closed in the header line, after its state, and only for a closed issue with a date", async () => {
+  setIssuesApi(createIssuesMock());
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/391");
+  const closedAt = await screen.findByText("closed 2 days ago", { selector: ".page-sub-item" });
+  expect(closedAt.previousElementSibling).toHaveTextContent("Closed");
+});
+
+it("says nothing of a close time in the header line when the tracker gives no date, or the issue is open", async () => {
+  setIssuesApi(createIssuesMock());
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/377");
+  await screen.findByRole("heading", { name: "Offer a dark favicon" });
+  expect(document.querySelector(".page-sub")).not.toHaveTextContent(/closed \d/i);
+});
+
 it("draws no Closed row for a closed issue the tracker gives no date for", async () => {
   setIssuesApi(createIssuesMock());
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/377");
@@ -804,13 +818,13 @@ it("says the thread links could not be read, offers Retry, and keeps the facts a
   expect(within(threads).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-it("shows the description, labels and assignees controls as Planned while the service does not offer the writes: present, off, and nothing is sent", async () => {
+it("shows the title, description, labels and assignees controls as Planned while the service does not offer the writes: present, off, and nothing is sent", async () => {
   const mock = createIssuesMock({ edits: false });
   setIssuesApi(mock);
   const user = userEvent.setup();
   at(ISSUE);
   await screen.findByRole("group", { name: "Facts" });
-  for (const name of ["Edit description", "Change labels", "Change assignees"]) {
+  for (const name of ["Edit title", "Edit description", "Change labels", "Change assignees"]) {
     const button = screen.getByRole("button", { name });
     expect(button).toBeDisabled();
     expect(button.parentElement).toHaveTextContent("Planned");

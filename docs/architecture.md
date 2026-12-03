@@ -1594,7 +1594,7 @@ the settled-age rule accepts zero and uses an independent on/off switch. Environ
 project overrides. Numeric conflicts refresh saved policy while preserving the
 person's draft for explicit retry, and late responses stay with their original
 scope. Unsupported cleanup rules are not exposed; inactive, merged, deleted and
-unchanged-worktree cleanup and automatic scheduling remain unimplemented.
+unchanged-worktree cleanup remain unimplemented.
 
 The Maintenance artifacts/log retention controls and Delete now action are visible
 only for the local environment. Their scoped snapshot supplies the membership and
@@ -1611,6 +1611,8 @@ distinct worktree policy: explicit environment Off suppresses legacy defaults,
 empty environment policy retains a valid global age including zero, and project
 Custom ages can independently enable cleanup. Legacy project storage cleanup
 objects never enable it. The project policy and its runtime retain their own owner.
+The Run automatically row writes `storage_cleanup.auto_every_days` through the same
+scoped object update: Off, or every 1, 3, 7, 14 or 30 days, and off by default.
 
 Worktree retention uses the separate project-scoped `worktree_cleanup` preference.
 Its default `{}` inherits: an empty project object first uses the new environment
@@ -1635,8 +1637,11 @@ cleanup returns the existing settings conflict instead of accepting a policy edi
 against that pass. Manual passes serialize. Membership and row revisions still
 fence scoped edits; they do not themselves fence filesystem effects. Before each
 worktree removal, the live-owner check scans all projects, including selected
-subfolders inside that worktree. Concurrent thread creation after this check remains
-an existing unfenced boundary; no concurrent thread-creation guarantee is claimed.
+subfolders inside that worktree. Thread admission that makes a worktree takes shared
+admission before `git worktree add` and holds it through thread registration, so a
+pass waits for the creation and then sees the thread's worktree. A creation never
+takes exclusive admission, and a pass never creates a thread, so neither waits on the
+other. A pass already running makes automatic cleanup skip its turn rather than wait.
 
 Schema 20 is a semantic writer fence with no row conversion or deletion. The app's
 data-directory owner lock excludes another running service. Its owning guard is
@@ -1651,7 +1656,13 @@ lower the schema marker or reopen this database with an older cleanup writer.
 Storage cleanup removes logs, browser artifacts and worktrees settled past their
 retention. A worktree goes only through `git worktree remove` with no force, so Git
 keeps uncommitted work. Candidates observed as owned by another live thread are
-kept. `?dry_run=true` only reports. Database repair is a `VACUUM`, refused during a run, and suggested at
+kept. Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
+is a whole number of days from 1 through 90, or null/absent for Off. The hourly
+lifecycle tick then runs a real pass when no report is stored or its `ran_at` is at
+least that many days old, and records the report like a manual run. A pass already
+running makes it skip, a failure is logged at debug and retried on the next tick, and
+a stored preference that is not valid never starts one. `?dry_run=true` only reports.
+Database repair is a `VACUUM`, refused during a run, and suggested at
 1 GiB reclaimable. The OTLP check posts an empty export to the entered absolute
 HTTP(S) URL and reports its status without following redirects. Localhost and LAN
 collectors are supported. Credentials in the URL, fragments and control characters
@@ -1951,7 +1962,9 @@ the API or the network.
 The left explorer reads a project's worktrees and their files without a thread. It is a
 person's view: `GET /api/projects/:id/worktrees`, `.../worktrees/:worktree/tree`
 and `.../worktrees/:worktree/file`. `POST .../worktrees/:worktree/file-actions` applies
-a person's create, move (including rename), or delete request without a thread.
+a person's create, move (including rename), or delete request without a thread. A folder holding more
+than 20,000 entries, counted through every level and not counting the folder itself, is not moved: `400`
+`invalid_input` with `This folder is too large to move here.`, and nothing moves.
 `orbynd` only routes; Core
 (`project::explorer`) decides. The project must be trusted like any file route
 (`403 folder_untrusted`).
@@ -2344,6 +2357,30 @@ replays from `Last-Event-ID`, then follows live. Events use AG-UI 1.0 names.
 Delivery to clients is a projection of the log; a client that reconnects loses
 nothing.
 
+### One stream per window
+
+A browser allows six HTTP/1.1 connections per origin, shared by every window, and a window used to hold one long-lived
+stream per topic. `GET /api/info` advertises `"stream": 1`, and a client that sees it opens one `GET /api/stream` per window
+and subscribes topics with plain POSTs. The old routes stay.
+
+- `GET /api/stream` (SSE) first sends `event: hello` with `{stream_id, version: 1}`. Then each frame is `event: topic`, with an `id`
+  that counts that stream's frames, and data `{topic, seq, event}`. `event` is exactly what the topic's separate route sends.
+  A control frame is `{topic, control: "resync"}` (reread, then subscribe from 0) or `{topic, control: "closed", reason}` with
+  `not_found` (the thread is gone) or `gone` (an explorer watch stopped).
+- `POST /api/stream/{id}/subscribe` `{topic, last_seq?}` and `POST /api/stream/{id}/unsubscribe` `{topic}` answer 204. A
+  subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
+  explorer pairs); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
+  `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
+- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}` and `explorer:{json [[project, worktree], ...]}` (the
+  worktree filter belongs to that subscription). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
+  newest answers `resync`. The other topics send a snapshot on subscribe and `seq: null`.
+- A stream belongs to the credential that opened it; another credential, or an id that ended or never was, is 410 `gone` (so a client can tell it from an unknown thread, 404 `not_found`).
+  Limits: 64 topics per stream (400), 16 open streams per credential (429 `rate_limited`), a queue of 1,024 frames. A client
+  that takes no frame for 30 seconds with the queue full has its whole stream closed, which ends every topic task and releases
+  the shell watch and explorer leases they held; it reconnects and resubscribes.
+- `GET /api/stream/connections` is a test hook: a debug build answers it only with `ORBYN_E2E_STREAM_CONNECTIONS=1`, and every other build answers 404.
+- All four routes are Local class: reads of this service's own state, no person key (`route_classes_golden`). Known limit: a Local credential reads every thread, as it does through the separate routes, and `POST /api/threads/{id}/files/open` is Local too: it checks the path only by name inside the checkout, so a symlink the checkout holds can make the person's editor show a file outside it on their own screen (nothing leaves the machine).
+
 A plan has two forms. Steps are a `plan` activity, from Codex's `turn/plan/updated` and
 Claude's `TodoWrite`, `TaskCreate`, `TaskUpdate` and `TaskList`. A proposed plan is an
 assistant message holding `<proposed_plan>...</proposed_plan>`, from Codex's finished
@@ -2492,10 +2529,10 @@ OpenCode 2.2.5, which ran real turns through `orbynd` on macOS.
 instance can still be edited or removed), an installed app such as Antigravity that holds no ACP server, a
 program refused for being another CLI (Grok), and the engines not built. Each row has a group (In use, Found,
 More engines, Can't start, Not found, Planned; the page puts a startable engine under In use when its per-project
-switch is on) and labels: Not verified (a known ACP engine that has not run on a real install; today
+switch is on) and labels: Not verified (a known engine that has not run on a real install; today
 OpenCode 2.2.5 is the only one that has), Unmanaged (the engine cannot be gated or cannot ask), Limited support (the signed manifest's
 `Unsupported` or `Graceful` version), Can't start (a `Broken` version, or an app with no ACP server), Not found
-and Planned (Pi, Muse Code, ZCode, and Cline's effort flag). Not found, Unmanaged and a `Broken` Can't start come
+and Planned (Pi, ZCode, and Cline's effort flag). Not found, Unmanaged and a `Broken` Can't start come
 from the same `ProviderFacts` the crew router's hard filters read. The Windows and Linux places an app is looked
 for are not verified on a real install.
 
@@ -2932,7 +2969,7 @@ browser-process exit whose callback is still registered; an exit whose callback 
 been removed is not observed and starts no sweep, and no attempt is guaranteed to
 succeed. A status-only check never enters that path, so it sweeps nothing. The window
 state the app keeps covers its own windows only, never a check window.
-Nothing else crosses back: no handle, no cookie, no page text. A device with no
+Nothing else crosses back: no handle, no cookie, no page text beyond the answer's `caps` and the fixed console, measure and probe results a job asked for (the service caps each and trusts a field only when its cap was declared). A device with no
 capture path (Linux, CI, a service started by hand) registers no browser host, so
 those checks stay `skipped`.
 
@@ -3164,6 +3201,14 @@ a device-local turn budget (`crew_turn_budget`, whole turns; 0 or unset is no bu
 has spent them, before anything is stored or sent, and never stops a task already running. That budget fails closed: a budget or a spend
 no read can settle refuses the start, so an unknown count is never read as under budget. A worker's file change is checked
 against its lease at the gate, before the write, and refused with the lease's own refusal; a command it runs is not read.
+Page checks that successfully save a capture or pixel-difference PNG now name that file in their core-written Evidence.
+The PNG is retained under its task in a content-addressed evidence folder: a later capture never replaces older bytes.
+Only the kind, constant logical name and exact content hash reach Flow; no image path or bytes are served.
+A skipped check, missing image or failed capture write names no artifact. Optional difference-image write failure names no difference artifact.
+A person's re-run keeps files in a separate namespace and still writes no verification Evidence or Gate.
+The payloads have no new reader or automatic retention/deletion policy; hash-only Flow does not claim that bytes were pruned.
+Unreferenced captures after an Evidence-write failure remain private files, never inferred into the ledger.
+
 After a run ends, member tools refuse (H7), but the core can verify again and add Evidence and Gates; no state reopens.
 A lease's expiry is read when it is used and a lapsed lease is recorded `expired` and blocks nobody. Its refusals use the Crew Protocol's error codes
 ([Crew group](../crates/orbyn-core/src/crew/README.md)).
@@ -3852,8 +3897,9 @@ Hard rule 7 applies: where the restriction cannot be applied, the worker is refu
 with a plain line in the task's "refused by the app" item. That item is "Could not start", not an approval: a task in
 `needs_person` whose worker never reported (`crew_runs.last_report_run` empty, no evidence) derives as could-not-start from stored
 data, so tasks stored before this derive the same way. It offers Retry on another engine (`POST /api/crew/tasks/{id}/retry-elsewhere`:
-person only; another engine must be allowed, then the person's cancel and a message to the lead to start it again) and Dismiss (the
-person's cancel). That covers Windows and Linux ("Crew runs on
+person only; another engine must be allowed, then the person's cancel and a message to the lead to start it again), Reassign
+(`POST /api/crew/tasks/{id}/reassign` with `{"engine"}`: the same, for the engine a card is dropped on; an engine that is not allowed is
+refused and nothing changes) and Dismiss (the person's cancel). That covers Windows and Linux ("Crew runs on
 macOS in the beta; Windows later."), a missing `sandbox-exec`, a core that itself runs under a macOS
 restriction (`sandbox-exec` cannot nest), Codex while the beta gate is off (one constant,
 `CODEX_WORKERS_ALLOWED`; it stays false until the real-Mac probe passes, so flipping it is one
@@ -3952,7 +3998,7 @@ network retrieval and publication require the person's approval.
 
 In the app, `GET /api/triage/playbook` returns the opening message for a triage
 thread: the running service's version, channel and platform, a link to its source
-(the build's `ORBYN_SOURCE_REVISION`, or the main branch, marked as possibly different)
+(the build's `ORBYN_SOURCE_REVISION`: the value in the build's environment if set, else the checkout's commit from `git rev-parse HEAD` read by `crates/orbyn-core/build.rs`; with neither, for example a source archive or a machine without `git`, the main branch, marked as possibly different; no network is used and the build never fails for it)
 and the same limits as the command line's prompt. About puts it in a new draft without
 a project; the person picks the agent and sends it, and the thread is an ordinary
 governed run. Orbyn fetches no source and reads no logs for it.
