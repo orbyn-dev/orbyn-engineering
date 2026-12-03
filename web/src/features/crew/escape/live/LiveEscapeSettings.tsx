@@ -140,7 +140,7 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
         </div>
       </div>
       <div className="cx-fbx">
-        <h6>What counts</h6>
+        <h6 aria-level={4}>What counts</h6>
         <div className="cx-fkv">
           <span>A possible escape</span>
           <b>A revert, at once; a later fix on a line the merge added; or a repository check that failed on this device after the merge. Crew finds it, you decide. Counted apart</b>

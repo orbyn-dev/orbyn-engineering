@@ -4,10 +4,13 @@
 //!
 //! This version runs the command kinds (`command`, `test`, `lint`, `typecheck`,
 //! `custom_script`), `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required`,
-//! `http_probe`, and `accessibility_audit` where a desktop host can run our page probe; `manual` is
-//! a person's decision, taken in the verifier itself. Any other kind reports `skipped` with the
-//! accepted limit it records (#793): what it needs and the decision that has to come first, so the
-//! result lists it as not verified and says why rather than passing or failing on a guess.
+//! `http_probe` and the page kinds (`preview`, `visual_compare`, `screenshot_only`,
+//! `performance_budget`, `accessibility_audit`) where the desktop app registers its page host;
+//! `manual` is a person's decision, taken in the verifier itself. Without that host a page kind
+//! reports `skipped` with the accepted limit it records (#793), as does `licence_scan`, which this
+//! version does not run at all: the limit names what the kind needs and the decision that has to
+//! come first, so the result lists it as not verified and says why rather than passing or
+//! failing on a guess.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -54,6 +57,10 @@ pub struct Ran {
     /// What failed, by name: the failing tests, or the files outside the lease. The loop guard
     /// compares these, not the output, which changes between runs.
     pub names: Vec<String>,
+    /// What a page check observed, before the core caps it for storage. None for every other check.
+    pub page: Option<orbyn_contracts::PageDetail>,
+    /// Metadata for actual retained files, never paths or check text.
+    pub artifacts: Vec<orbyn_contracts::EvidenceArtifact>,
 }
 
 /// Where the checks run.
@@ -74,6 +81,8 @@ pub(super) fn ran(outcome: CheckOutcome, command: String, log: String, started: 
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         reason: None,
         names: Vec::new(),
+        page: None,
+        artifacts: Vec::new(),
     }
 }
 
@@ -210,22 +219,13 @@ pub(super) async fn run_check_with(
             None => skipped(check, started),
         },
         Ok(CheckParams::Preview(params)) => match page {
-            Some(page) => {
-                super::preview::preview(check, &params, page, site, description, started).await
-            }
+            Some(page) => super::preview::preview(&params, page, site, description, started).await,
             None => skipped(check, started),
         },
         Ok(CheckParams::Page(params)) => match (&check.kind, page) {
             (CheckKind::ScreenshotOnly, Some(page)) => {
-                super::browser::screenshot_only(
-                    check,
-                    &params,
-                    page,
-                    site.deadline,
-                    description,
-                    started,
-                )
-                .await
+                super::browser::screenshot_only(&params, page, site.deadline, description, started)
+                    .await
             }
             (CheckKind::AccessibilityAudit, Some(page)) => {
                 super::accessibility::audit(&params, page, site.deadline, description, started)

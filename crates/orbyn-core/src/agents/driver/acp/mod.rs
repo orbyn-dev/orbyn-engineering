@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::pipes::{
     EngineProcess, exit_message, resolve_engine, spawn_engine_confined, spawn_engine_with,
+    track_worker_tree,
 };
 use super::rpc::{Inbound, RpcCallError, RpcClient};
 use super::worker_identity::{with_identity, worker_env};
@@ -450,6 +451,7 @@ impl EngineDriver for AcpDriver {
                     self.note_start_failure(&failure);
                     *failure.error
                 })?;
+        track_worker_tree(&spec, &process);
         let cancel = CancellationToken::new();
         let slot = self.sign_in_slot();
         let path = command.path.display().to_string();

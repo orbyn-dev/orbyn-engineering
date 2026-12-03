@@ -52,6 +52,23 @@ it("keeps the draft frame mounted and unseen until projects and engines arrive, 
   expect(composer).toHaveFocus();
 });
 
+it("leaves the focus where a person put it while projects and engines were still arriving", () => {
+  useWorkspace.setState({ projects: { data: null, loading: true, error: null }, engines: { data: null, loading: true, error: null } });
+  const row = document.createElement("button");
+  row.textContent = "A thread row in the sidebar";
+  document.body.append(row);
+  render(<DraftView projectId={null} />);
+  row.focus();
+  act(() => {
+    useWorkspace.setState({
+      projects: { data: [{ id: "a", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },
+      engines: { data: [{ id: "codex", name: "Codex", installed: true } as EngineStatus], loading: false, error: null },
+    });
+  });
+  expect(row).toHaveFocus();
+  row.remove();
+});
+
 it("shows the visible Unmanaged word on the draft's engine chip and in place of the permission control", () => {
   const kiro = {
     id: "kiro", name: "Kiro", installed: true, tier: "acp",

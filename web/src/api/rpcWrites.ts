@@ -1,6 +1,6 @@
 // Typed callers for the guarded RPC routes of #822 (R1 file mutate, R5 VCS), wired by #819. `request` adds the person key on
-// the two Person routes (`personKey.ts` lists them) and on no other. No screen calls these yet: see the R1 and R5 rows in
-// docs/parity.md for why the interface keeps its older paths.
+// the two Person routes (`personKey.ts` lists them) and on no other. The explorer calls `mutateFile` for its New file, New
+// folder, Rename and Delete controls; the VCS callers still have no screen: see docs/parity.md R1 and R5.
 import { request } from "./client";
 import type { CreateBranch } from "../generated/CreateBranch";
 import type { ExplorerFileAction } from "../generated/ExplorerFileAction";

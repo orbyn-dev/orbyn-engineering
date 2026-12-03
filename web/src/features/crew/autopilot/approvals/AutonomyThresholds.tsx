@@ -52,7 +52,7 @@ export function AutonomyThresholds() {
         ))}
       </div>
       <section className="ap-box" aria-label="What counts">
-        <h4>What counts</h4>
+        <h4 aria-level={3}>What counts</h4>
         <Facts
           rows={[
             { label: "An area", text: "The first two folders of a path, such as web/app or crates/orbyn-core" },

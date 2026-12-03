@@ -1,0 +1,456 @@
+//! Muse Code's `{method, params}` notifications to timeline events. The host passes the
+//! `muse serve` notification through untouched, so this mapper reads the item stream:
+//! agent messages, reasoning summaries, tool calls and the turn's token usage.
+
+use std::collections::BTreeSet;
+
+use orbyn_contracts::{AgUiEvent, ThreadUsage};
+use serde_json::{Value, json};
+
+use crate::agents::driver::EngineEvent;
+
+const INTERRUPTED: &str = "Interrupted before a result.";
+
+/// What a Muse run sends, in item order. An item id names one message, so a repeated
+/// start or completion cannot open or close it twice.
+#[derive(Default)]
+pub(crate) struct MuseMapper {
+    text: Option<String>,
+    reasoning: Option<String>,
+    /// Open tool calls in start order, for a run that ends mid-tool.
+    tools: Vec<(String, String)>,
+    completed: BTreeSet<String>,
+    streamed_text: BTreeSet<String>,
+    usage: u64,
+    result_usage: Option<u64>,
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn text_id(item: &str) -> String {
+    format!("muse-text-{item}")
+}
+
+fn reasoning_id(item: &str) -> String {
+    format!("muse-reasoning-{item}")
+}
+
+impl MuseMapper {
+    /// The host's `runDone.result.usage`, which is the run total and wins over notifications.
+    pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
+        if let Some(usage) = usage {
+            let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            self.result_usage = Some(count("inputTokens").saturating_add(count("outputTokens")));
+        }
+    }
+
+    pub(crate) fn map(&mut self, update: &Value) -> Vec<EngineEvent> {
+        let mut events = Vec::new();
+        let params = update.get("params").unwrap_or(&Value::Null);
+        match field(update, "method") {
+            Some(method @ ("item/started" | "item/completed" | "item/updated")) => {
+                let Some(item) = params.get("item") else {
+                    return events;
+                };
+                match field(item, "kind") {
+                    Some("agentMessage") => self.agent_message(method, item, &mut events),
+                    Some("reasoning") => self.reasoning(method, item, &mut events),
+                    Some("toolCall") => self.tool_call(method, item, &mut events),
+                    _ => {}
+                }
+            }
+            Some("item/delta") => self.delta(params, &mut events),
+            Some("session/tokenUsage") => self.note_usage(params),
+            _ => {}
+        }
+        events
+    }
+
+    /// What closes at the end of a run: open messages, every tool left open, then usage once.
+    pub(crate) fn finish(&mut self) -> Vec<EngineEvent> {
+        let mut events = Vec::new();
+        self.close_text(&mut events);
+        self.close_reasoning(&mut events);
+        for (call_id, _) in std::mem::take(&mut self.tools) {
+            self.completed.insert(call_id.clone());
+            events.push(
+                AgUiEvent::Custom {
+                    name: "tool.outcome".into(),
+                    value: json!({
+                        "toolCallId": call_id,
+                        "outcome": "failure",
+                        "interrupted": true,
+                    }),
+                }
+                .into(),
+            );
+            events.push(
+                AgUiEvent::ToolCallResult {
+                    message_id: format!("muse-tool-{call_id}"),
+                    tool_call_id: call_id.clone(),
+                    content: INTERRUPTED.into(),
+                    role: Some("tool".into()),
+                }
+                .into(),
+            );
+            events.push(
+                AgUiEvent::ToolCallEnd {
+                    tool_call_id: call_id,
+                }
+                .into(),
+            );
+        }
+        if let Some(event) = self.usage_event() {
+            events.push(event);
+        }
+        events
+    }
+
+    fn agent_message(&mut self, method: &str, item: &Value, events: &mut Vec<EngineEvent>) {
+        let Some(item_id) = field(item, "itemId").filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let message_id = text_id(item_id);
+        if method == "item/completed" {
+            if self.text.as_deref() == Some(message_id.as_str()) {
+                self.close_text(events);
+            }
+            if self.streamed_text.insert(item_id.to_owned())
+                && let Some(text) = field(item, "text").filter(|text| !text.is_empty())
+            {
+                events.push(
+                    AgUiEvent::TextMessageStart {
+                        message_id: message_id.clone(),
+                        role: "assistant".into(),
+                    }
+                    .into(),
+                );
+                events.push(
+                    AgUiEvent::TextMessageContent {
+                        message_id: message_id.clone(),
+                        delta: text.to_owned(),
+                    }
+                    .into(),
+                );
+                events.push(AgUiEvent::TextMessageEnd { message_id }.into());
+            }
+            return;
+        }
+        if method == "item/started" {
+            self.close_reasoning(events);
+            self.open_text(message_id, events);
+        }
+    }
+
+    fn reasoning(&mut self, method: &str, item: &Value, events: &mut Vec<EngineEvent>) {
+        let Some(item_id) = field(item, "itemId").filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let message_id = reasoning_id(item_id);
+        if method == "item/completed" {
+            if self.reasoning.as_deref() == Some(message_id.as_str()) {
+                self.close_reasoning(events);
+            }
+            return;
+        }
+        if method == "item/started" {
+            self.close_text(events);
+            self.open_reasoning(message_id, events);
+        }
+    }
+
+    fn delta(&mut self, params: &Value, events: &mut Vec<EngineEvent>) {
+        let Some(item_id) = field(params, "itemId").filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let Some(delta) = field(params, "delta").filter(|text| !text.is_empty()) else {
+            return;
+        };
+        let Some(name) = field(params, "field") else {
+            return;
+        };
+        if name == "text" {
+            let message_id = text_id(item_id);
+            self.streamed_text.insert(item_id.to_owned());
+            self.close_reasoning(events);
+            self.open_text(message_id.clone(), events);
+            events.push(
+                AgUiEvent::TextMessageContent {
+                    message_id,
+                    delta: delta.to_owned(),
+                }
+                .into(),
+            );
+        } else if name.starts_with("summary") {
+            let message_id = reasoning_id(item_id);
+            self.close_text(events);
+            self.open_reasoning(message_id.clone(), events);
+            events.push(
+                AgUiEvent::ReasoningMessageContent {
+                    message_id,
+                    delta: delta.to_owned(),
+                }
+                .into(),
+            );
+        }
+    }
+
+    fn tool_call(&mut self, method: &str, item: &Value, events: &mut Vec<EngineEvent>) {
+        let Some(call_id) = field(item, "callId").filter(|id| !id.is_empty()) else {
+            return;
+        };
+        if method == "item/completed" {
+            if self.completed.contains(call_id) {
+                return;
+            }
+            self.close_turn(events);
+            self.open_tool(call_id, item, events);
+            self.completed.insert(call_id.to_owned());
+            self.tools.retain(|(open, _)| open != call_id);
+            events.push(
+                AgUiEvent::ToolCallEnd {
+                    tool_call_id: call_id.to_owned(),
+                }
+                .into(),
+            );
+            let output = field(item, "visibleOutput")
+                .or_else(|| field(item, "output"))
+                .unwrap_or_default();
+            events.push(
+                AgUiEvent::ToolCallResult {
+                    message_id: format!("muse-tool-{call_id}"),
+                    tool_call_id: call_id.to_owned(),
+                    content: output.to_owned(),
+                    role: Some("tool".into()),
+                }
+                .into(),
+            );
+            if let Ok(output) = serde_json::from_str::<Value>(output)
+                && output
+                    .get("exit_code")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|code| code != 0)
+            {
+                events.push(
+                    AgUiEvent::Custom {
+                        name: "tool.outcome".into(),
+                        value: json!({ "toolCallId": call_id, "outcome": "failure" }),
+                    }
+                    .into(),
+                );
+            }
+            return;
+        }
+        if method == "item/started" {
+            self.close_turn(events);
+            self.open_tool(call_id, item, events);
+        }
+    }
+
+    fn open_tool(&mut self, call_id: &str, item: &Value, events: &mut Vec<EngineEvent>) {
+        if self.completed.contains(call_id) || self.tools.iter().any(|(open, _)| open == call_id) {
+            return;
+        }
+        let name = field(item, "tool").unwrap_or("tool").to_owned();
+        self.tools.push((call_id.to_owned(), name.clone()));
+        events.push(
+            AgUiEvent::ToolCallStart {
+                tool_call_id: call_id.to_owned(),
+                tool_call_name: name,
+            }
+            .into(),
+        );
+        events.push(
+            AgUiEvent::ToolCallArgs {
+                tool_call_id: call_id.to_owned(),
+                delta: field(item, "args").unwrap_or_default().to_owned(),
+            }
+            .into(),
+        );
+    }
+
+    fn open_text(&mut self, message_id: String, events: &mut Vec<EngineEvent>) {
+        if self.text.as_deref() == Some(message_id.as_str()) {
+            return;
+        }
+        self.close_text(events);
+        self.text = Some(message_id.clone());
+        events.push(
+            AgUiEvent::TextMessageStart {
+                message_id,
+                role: "assistant".into(),
+            }
+            .into(),
+        );
+    }
+
+    fn close_text(&mut self, events: &mut Vec<EngineEvent>) {
+        if let Some(message_id) = self.text.take() {
+            events.push(AgUiEvent::TextMessageEnd { message_id }.into());
+        }
+    }
+
+    fn open_reasoning(&mut self, message_id: String, events: &mut Vec<EngineEvent>) {
+        if self.reasoning.as_deref() == Some(message_id.as_str()) {
+            return;
+        }
+        self.close_reasoning(events);
+        self.reasoning = Some(message_id.clone());
+        events.push(
+            AgUiEvent::ReasoningMessageStart {
+                message_id,
+                role: "reasoning".into(),
+            }
+            .into(),
+        );
+    }
+
+    fn close_reasoning(&mut self, events: &mut Vec<EngineEvent>) {
+        if let Some(message_id) = self.reasoning.take() {
+            events.push(AgUiEvent::ReasoningMessageEnd { message_id }.into());
+        }
+    }
+
+    fn close_turn(&mut self, events: &mut Vec<EngineEvent>) {
+        self.close_text(events);
+        self.close_reasoning(events);
+    }
+
+    fn note_usage(&mut self, params: &Value) {
+        let usage = params.get("usage").unwrap_or(params);
+        let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+        self.usage = self
+            .usage
+            .saturating_add(count("inputTokens").saturating_add(count("outputTokens")));
+    }
+
+    fn usage_event(&mut self) -> Option<EngineEvent> {
+        let total = self
+            .result_usage
+            .take()
+            .or_else(|| (self.usage > 0).then_some(self.usage))?;
+        Some(EngineEvent::Usage(ThreadUsage {
+            total_tokens: Some(total),
+            context_window: None,
+            raw: json!({ "tokens": total }),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MuseMapper;
+    use crate::agents::driver::EngineEvent;
+    use orbyn_contracts::AgUiEvent;
+    use serde_json::Value;
+
+    /// Every notification a recorded `muse serve` transcript sent, in order (T3 Code's MIT recordings,
+    /// `engine-host/test/fixtures/NOTICE`). A line that does not parse fails the test.
+    fn notifications(name: &str) -> Vec<Value> {
+        let path = format!(
+            "{}/../../engine-host/test/fixtures/muse/{name}.ndjson",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+        text.lines()
+            .map(|line| serde_json::from_str::<Value>(line).expect("a fixture line"))
+            .filter(|line| line["type"] == "emit_inbound")
+            .map(|line| line["frame"].clone())
+            .filter(|frame| frame.get("method").is_some())
+            .collect()
+    }
+
+    fn replay(name: &str) -> Vec<EngineEvent> {
+        let mut mapper = MuseMapper::default();
+        let mut events: Vec<EngineEvent> = notifications(name)
+            .iter()
+            .flat_map(|update| mapper.map(update))
+            .collect();
+        events.extend(mapper.finish());
+        events
+    }
+
+    fn count(events: &[EngineEvent], wanted: impl Fn(&AgUiEvent) -> bool) -> usize {
+        events
+            .iter()
+            .filter(|event| matches!(event, EngineEvent::Agui(inner) if wanted(inner)))
+            .count()
+    }
+
+    #[test]
+    fn a_recorded_workflow_run_opens_and_closes_everything_it_shows() {
+        let events = replay("workflow");
+        let opened = |events: &[EngineEvent]| {
+            (
+                count(events, |e| matches!(e, AgUiEvent::TextMessageStart { .. })),
+                count(events, |e| {
+                    matches!(e, AgUiEvent::ReasoningMessageStart { .. })
+                }),
+                count(events, |e| matches!(e, AgUiEvent::ToolCallStart { .. })),
+            )
+        };
+        let closed = (
+            count(&events, |e| matches!(e, AgUiEvent::TextMessageEnd { .. })),
+            count(&events, |e| {
+                matches!(e, AgUiEvent::ReasoningMessageEnd { .. })
+            }),
+            count(&events, |e| matches!(e, AgUiEvent::ToolCallEnd { .. })),
+        );
+        assert_eq!(opened(&events), closed, "nothing is left open");
+        let (texts, reasonings, tools) = opened(&events);
+        assert!(
+            texts >= 1 && reasonings >= 1 && tools >= 1,
+            "{texts} {reasonings} {tools}"
+        );
+        assert!(
+            count(
+                &events,
+                |e| matches!(e, AgUiEvent::TextMessageContent { delta, .. } if !delta.is_empty())
+            ) >= 1,
+            "the agent's text reaches the timeline"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Usage(_))),
+            "the token usage notifications give one usage event"
+        );
+    }
+
+    #[test]
+    fn a_recorded_permission_run_shows_its_tool_and_its_answer() {
+        let events = replay("permission");
+        assert_eq!(
+            count(&events, |e| matches!(e, AgUiEvent::ToolCallStart { .. })),
+            count(&events, |e| matches!(e, AgUiEvent::ToolCallEnd { .. })),
+        );
+        assert!(count(&events, |e| matches!(e, AgUiEvent::ToolCallResult { .. })) >= 1);
+        assert!(count(&events, |e| matches!(e, AgUiEvent::TextMessageStart { .. })) >= 1);
+    }
+
+    #[test]
+    fn a_run_that_ends_mid_tool_marks_the_tool_interrupted_once() {
+        let mut mapper = MuseMapper::default();
+        let started = serde_json::json!({
+            "method": "item/started",
+            "params": { "item": { "kind": "toolCall", "callId": "c1", "tool": "shell", "args": "{}" } }
+        });
+        assert_eq!(mapper.map(&started).len(), 2);
+        assert_eq!(
+            mapper.map(&started).len(),
+            0,
+            "a repeated start opens nothing"
+        );
+        let closing = mapper.finish();
+        assert_eq!(
+            count(&closing, |e| matches!(e, AgUiEvent::ToolCallEnd { .. })),
+            1
+        );
+        assert!(
+            mapper.finish().is_empty(),
+            "the second finish has nothing left"
+        );
+    }
+}

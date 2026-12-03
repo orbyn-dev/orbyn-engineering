@@ -1,3 +1,29 @@
 .page-bar .icon-btn {
   align-self: center;
 }
+
+/* Under about 900 px the sub line (#188 · GitHub · owner/repo, then a state pill) wraps under the title instead of being cut
+   off at the right edge: the meta on its own line in full, the pill under it, left aligned. Every page bar with a sub line. */
+@media (max-width: 899px) {
+  .page-bar .crumbs {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 2px;
+  }
+  .page-bar .crumbs .page-sub {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 2px 12px;
+    overflow: visible;
+  }
+  .page-bar .crumbs .page-sub-item {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* A pill stays one line and sits on its own row under the meta. */
+  .page-bar .crumbs .page-sub-item.iss-state {
+    flex: 0 0 100%;
+  }
+}

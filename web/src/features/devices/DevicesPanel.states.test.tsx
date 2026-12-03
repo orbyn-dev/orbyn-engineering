@@ -1,10 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { createDevicesMock, createDevicesPlannedMock, deviceFixtures, stateFixture } from "../../../mock/devices";
+import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, deviceFixtures, stateFixture } from "../../../mock/devices";
 import { useUi } from "../../product/state/ui";
 import { DevicesFloat } from "./FloatingDevice";
 import { DevicesPanel } from "./DevicesPanel";
+import { setAgentApi } from "./agentApi";
 import { setDevicesApi } from "./api";
 import { setDevicesPlannedApi } from "./planned";
 
@@ -88,19 +89,64 @@ it("draws a running device with the toolbar the service lists", async () => {
   expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
 });
 
-it("replaces a frozen device's screen with Not responding and restarts through the Planned client", async () => {
+it("replaces a frozen device's screen with Not responding, and restarts it after a confirm", async () => {
   const device = stateFixture("frozen");
   const mock = createDevicesMock({ devices: [device] });
-  const planned = createDevicesPlannedMock();
   setDevicesApi(mock);
-  setDevicesPlannedApi(planned);
+  setDevicesPlannedApi(createDevicesPlannedMock());
   prefs([device.id]);
   const user = userEvent.setup();
   render(<DevicesPanel />);
   const overlay = await screen.findByRole("alert");
   expect(overlay).toHaveTextContent("Not responding");
   await user.click(within(overlay).getByRole("button", { name: "Restart device" }));
-  await waitFor(() => expect(planned.restarts).toEqual([device.id]));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("It is stopped and started again. Anything open on it is lost.");
+  expect(mock.writes).toEqual([]);
+  await user.click(within(dialog).getByRole("button", { name: "Restart device" }));
+  await waitFor(() => expect(mock.writes).toEqual([`${device.id}:restart`]));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("sends nothing when the restart confirm is dismissed", async () => {
+  const device = stateFixture("frozen");
+  const mock = createDevicesMock({ devices: [device] });
+  setDevicesApi(mock);
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  const user = userEvent.setup();
+  render(<DevicesPanel />);
+  await user.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Restart device" }));
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Not now" }));
+  expect(mock.writes).toEqual([]);
+  expect(screen.getByRole("alert")).toHaveTextContent("Not responding");
+});
+
+it("starts a crashed device with one write and no confirm", async () => {
+  const device = stateFixture("crashed");
+  const mock = createDevicesMock({ devices: [device] });
+  setDevicesApi(mock);
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  const user = userEvent.setup();
+  render(<DevicesPanel />);
+  await user.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Start it again" }));
+  await waitFor(() => expect(mock.writes).toEqual([`${device.id}:start`]));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("shows the service's own sentence when it cannot start the device, and offers Try again", async () => {
+  const device = stateFixture("crashed", "android");
+  const mock = createDevicesMock({ devices: [device] });
+  setDevicesApi(mock);
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  const user = userEvent.setup();
+  render(<DevicesPanel />);
+  mock.failNext("device_start_unsupported");
+  await user.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Start it again" }));
+  expect(await screen.findByText(/Orbyn cannot start this device yet\./)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
 it("draws the crashed overlay in red with Start it again", async () => {
@@ -110,9 +156,44 @@ it("draws the crashed overlay in red with Start it again", async () => {
   prefs([device.id]);
   render(<DevicesPanel />);
   const overlay = await screen.findByRole("alert");
-  expect(overlay).toHaveTextContent("The simulator stopped");
+  expect(overlay).toHaveTextContent("The device stopped");
   expect(within(overlay).getByRole("button", { name: "Start it again" })).toBeVisible();
   expect(overlay).toHaveAttribute("data-tone", "danger");
+});
+
+it("says how long a frozen device has been silent when the service sent the seconds, and not otherwise", async () => {
+  const device = { ...stateFixture("frozen"), unresponsive_secs: 12 };
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  render(<DevicesPanel />);
+  expect(await screen.findByText("The emulator has not answered for 12 seconds.")).toBeVisible();
+});
+
+it("draws the crashed device's exit code and age when the service sent them", async () => {
+  const device = { ...stateFixture("crashed"), exit_code: 9, ended_secs_ago: 4 };
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  render(<DevicesPanel />);
+  const overlay = await screen.findByRole("alert");
+  expect(overlay).toHaveTextContent("Exit code 9 · 0:04 ago");
+  expect(overlay).toHaveTextContent("The device process exited.");
+});
+
+it("draws a booting device as Starting with a spinner, no controls and no start-it-yourself note", async () => {
+  const device = { ...stateFixture("booting"), version: "", orientation: "portrait" as const };
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  prefs([device.id]);
+  render(<DevicesPanel />);
+  const stage = await screen.findByText("Starting…");
+  expect(stage.closest("[role='status']")).not.toBeNull();
+  expect(screen.getAllByText("Starting").length).toBeGreaterThan(0);
+  expect(screen.queryByRole("toolbar", { name: "Device controls" })).toBeNull();
+  expect(screen.queryByText("Start this device in its own tools to use the controls.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByLabelText("Orientation")).toBeNull();
 });
 
 it("gives a shut-down device no controls and says where to start it", async () => {
@@ -253,6 +334,22 @@ it("opens the tab menu for the dev-only device-float-docked-hint frame", async (
   expect(within(menu).getByRole("menuitem", { name: "Float over chat" })).toBeVisible();
   expect(within(menu).getByRole("menuitem", { name: "Rename" })).toBeVisible();
   expect(within(menu).getByRole("menuitem", { name: "Shut down" })).toBeVisible();
+});
+
+it("opens the setup hub on Agent access from the device tab menu", async () => {
+  const device = stateFixture("booted");
+  setDevicesApi(createDevicesMock({ devices: [device] }));
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  setAgentApi(createAgentDeviceApiMock());
+  prefs([device.id]);
+  const user = userEvent.setup();
+  render(<DevicesPanel initialTabMenu />);
+  const menu = await screen.findByRole("menu", { name: "Device tab menu" });
+  const entry = within(menu).getByRole("menuitem", { name: "Agent access…" });
+  expect(entry).toBeEnabled();
+  await user.click(entry);
+  expect(await screen.findByRole("switch", { name: "Let agents use devices" })).toBeVisible();
+  setAgentApi(null);
 });
 
 it("floats the active device over the chat and docks it back in the panel", async () => {

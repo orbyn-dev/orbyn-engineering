@@ -38,7 +38,7 @@ function View({ trail, days, id }: { trail: AreaTrail; days: number; id: string 
   const changes = trail.events.filter((one) => one.event.at >= since).sort((a, b) => b.event.at - a.event.at).slice(0, MAX_CHANGES);
   return (
     <>
-      <h5 className="cx-t10h5">
+      <h5 className="cx-t10h5" aria-level={3}>
         Autopilot by area
         <span className="cx-rtag cx-lo">Repo ceiling: {modeName(areas.ceiling)}</span>
         <a className="cx-t10r" href={routeHref({ name: "settings", section: "crew", crewPage: "areas", repo: id })} style={{ color: "inherit" }}>Open Autopilot by area</a>
@@ -64,7 +64,7 @@ function View({ trail, days, id }: { trail: AreaTrail; days: number; id: string 
           })}
         </div>
       )}
-      <h5 className="cx-t10h5">Changes of mode<span className="cx-t10r" style={{ textDecoration: "none" }}>Last {days} days</span></h5>
+      <h5 className="cx-t10h5" aria-level={3}>Changes of mode<span className="cx-t10r" style={{ textDecoration: "none" }}>Last {days} days</span></h5>
       {changes.length === 0 ? (
         <small className="cx-t10f">No area changed its mode in the last {days} days.</small>
       ) : (

@@ -60,6 +60,36 @@ pub fn validate_host(input: &str) -> Result<String> {
     Ok(out)
 }
 
+/// The one loopback `http` origin a debug build may send a tracker's requests to, so a real-service run can
+/// stand in for Linear, Azure DevOps, Forgejo or GitLab: `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO|GITLAB>`. A release
+/// build never reads the variable: this function is compiled to `None` there.
+#[cfg(debug_assertions)]
+pub(crate) fn tracker_origin_override(kind: &str) -> Option<String> {
+    let name = format!("ORBYN_E2E_TRACKER_ORIGIN_{}", kind.to_ascii_uppercase());
+    loopback_origin(&std::env::var(name).ok()?)
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) fn tracker_origin_override(_kind: &str) -> Option<String> {
+    None
+}
+
+/// `http://127.0.0.1:<port>`, `http://localhost:<port>` or `http://[::1]:<port>` and nothing else: no path, user
+/// info, query, other host or other scheme. Anything else is not an origin this override accepts.
+#[cfg(any(debug_assertions, test))]
+fn loopback_origin(text: &str) -> Option<String> {
+    let rest = text.trim().strip_prefix("http://")?;
+    let (host, port) = rest.rsplit_once(':')?;
+    let loopback = matches!(host, "127.0.0.1" | "localhost" | "[::1]");
+    let port_ok = !port.is_empty()
+        && port.len() <= 5
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port
+            .parse::<u32>()
+            .is_ok_and(|port| (1..=65535).contains(&port));
+    (loopback && port_ok).then(|| format!("http://{host}:{port}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +131,41 @@ mod tests {
         ] {
             assert!(validate_host(bad).is_err(), "{bad:?} must be refused");
         }
+    }
+
+    #[test]
+    fn only_a_loopback_http_origin_with_a_port_is_an_override() {
+        for good in [
+            "http://127.0.0.1:8080",
+            "http://localhost:9",
+            " http://[::1]:65535 ",
+        ] {
+            assert!(loopback_origin(good).is_some(), "{good:?}");
+        }
+        for bad in [
+            "http://example.com:8080",
+            "https://127.0.0.1:8080",
+            "http://127.0.0.1",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:70000",
+            "http://127.0.0.1:80/path",
+            "http://127.0.0.1:80?x=1",
+            "http://user@127.0.0.1:80",
+            "http://127.0.0.1.evil.com:80",
+            "http://evil.com:80@127.0.0.1:80",
+            "http://0.0.0.0:80",
+            "ftp://127.0.0.1:80",
+            "",
+        ] {
+            assert!(loopback_origin(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_release_build_ignores_the_override_variable() {
+        // SAFETY: a single-threaded read of one variable this test sets itself.
+        unsafe { std::env::set_var("ORBYN_E2E_TRACKER_ORIGIN_LINEAR", "http://127.0.0.1:1") };
+        assert!(tracker_origin_override("linear").is_none());
     }
 }

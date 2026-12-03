@@ -16,6 +16,8 @@ import { flowApi } from "./api";
 import { RunPage } from "../../runpage/RunPage";
 import { TaskArtifacts } from "./TaskArtifacts";
 import { TaskGates } from "./TaskGates";
+import { RestartHistory } from "./RestartHistory";
+import { RouteChoose } from "./RouteChoose";
 
 /** The Review queue is not a tab of the Crew view yet, so Review has nowhere to open. */
 const NO_QUEUE = "The Review queue is not in this app yet";
@@ -144,6 +146,11 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
 
       {detail.same_engine_security_high ? <p className="fv-note">Same-engine Security review raises this task to High risk.</p> : null}
       <RequiredLanes task={row.id} name={row.name || "Untitled task"} onChanged={onChanged} />
+
+      <RestartHistory id={row.id} />
+
+      {/* A task refused at its start: why no engine was picked, and the way to choose another (frame acp-status-crew-start-refused). */}
+      {row.could_not_start ? <RouteChoose row={row} reassign={write.reassign} /> : null}
 
       <div className="fv-two">
         <section className="fv-box" aria-label="Brief">

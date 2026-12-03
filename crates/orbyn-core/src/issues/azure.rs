@@ -13,16 +13,21 @@
 //! `createdBy`, `createdDate`, `id` or `commentId`, `$top=50` and `order=asc`, and whether that endpoint pages)
 //! are from the REST API as understood; a service version, a process template or a proxy may differ.
 
+#[cfg(test)]
+pub(crate) use self::edit::state_category;
+use self::edit::{html_body, state_of};
 use super::frame::cut;
-use super::host::validate_host;
+use super::host::{tracker_origin_override, validate_host};
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
-use super::{IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
+use super::{IssueEdit, IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use base64::Engine as _;
+#[cfg(test)]
+use orbyn_contracts::IssueStateCategory;
 use orbyn_contracts::{
-    IssueActor, IssueComment, IssueDetail, IssueLabel, IssueReaction, IssueState,
-    IssueStateCategory, IssueSummary, TrackerKind,
+    IssueActor, IssueCandidates, IssueCloseReason, IssueComment, IssueDetail, IssueLabel,
+    IssueReaction, IssueSummary, TrackerKind,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -541,25 +546,6 @@ fn actor(value: &Value) -> Option<IssueActor> {
     })
 }
 
-/// The state as the beta shows it: trimmed, the category from the documented names, and the tracker's own state
-/// name beside it. An unknown name is open and keeps its name.
-fn state_of(name: &str) -> IssueState {
-    let name = name.trim();
-    let name = if name.is_empty() { "Open" } else { name };
-    let closed = CLOSED_STATES
-        .iter()
-        .any(|closed| closed.eq_ignore_ascii_case(name));
-    IssueState {
-        category: if closed {
-            IssueStateCategory::Closed
-        } else {
-            IssueStateCategory::Open
-        },
-        name: clip(name, MAX_STATE),
-        close_reason: None,
-    }
-}
-
 fn labels(fields: &Value) -> Vec<IssueLabel> {
     fields
         .get("System.Tags")
@@ -835,24 +821,6 @@ fn comment_id_ok(comment: &str) -> Result<()> {
     Ok(())
 }
 
-/// The person's text as an Azure DevOps HTML description: every character is text, so it is escaped and its line
-/// breaks become `<br>`; the tracker renders it, this side never does.
-fn html_body(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\n' => out.push_str("<br>"),
-            '\r' => {}
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 /// The comment a comment-create reply stored: its numeric id, the person who wrote it, the text Azure kept and when.
 fn stored_comment(value: &Value) -> Result<IssueComment> {
     let id = value
@@ -938,8 +906,18 @@ fn parse(body: &[u8]) -> Result<Value> {
 }
 
 impl Azure {
-    /// A reader of one connection. A host that is not `https://` is refused here, before any request.
+    /// A reader of one connection. A host that is not `https://` is refused here, before any request. A debug build may instead send every request to the loopback origin in `ORBYN_E2E_TRACKER_ORIGIN_<KIND>`.
     pub(crate) fn new(host: &str, token: Zeroizing<String>) -> Result<Self> {
+        if let Some(origin) = tracker_origin_override("azure") {
+            return Ok(Self {
+                host: origin,
+                host_org: None,
+                legacy: false,
+                token,
+                client: build_client(false)?,
+                timeout: TIMEOUT,
+            });
+        }
         let host = validate_host(host)?;
         let (host, host_org, legacy) = host_shape(&host)?;
         Ok(Self {
@@ -1162,6 +1140,29 @@ impl IssueSource for Azure {
         true
     }
 
+    fn can_edit(&self) -> bool {
+        true
+    }
+
+    async fn update(&self, scope: &str, key: &str, edit: &IssueEdit<'_>) -> Result<IssueDetail> {
+        self.update_work_item(scope, key, edit).await
+    }
+
+    async fn set_state(
+        &self,
+        scope: &str,
+        key: &str,
+        state: &str,
+        close_reason: Option<IssueCloseReason>,
+    ) -> Result<IssueDetail> {
+        self.set_work_item_state(scope, key, state, close_reason)
+            .await
+    }
+
+    async fn candidates(&self, scope: &str) -> Result<IssueCandidates> {
+        self.work_item_candidates(scope).await
+    }
+
     async fn create(&self, scope: &str, new: &NewIssue<'_>) -> Result<IssueDetail> {
         let (org, project) = scope_parts(scope)?;
         let base = self.project_base(&org, &project)?;
@@ -1215,8 +1216,13 @@ impl IssueSource for Azure {
             .await
             .map_err(|error| super::possibly_created("Azure DevOps", error))?;
         let value = parse(&got.body)?;
-        let summary = summary(&self.host, &base, scope, &value)?;
+        let mut summary = summary(&self.host, &base, scope, &value)?;
         let fields = value.get("fields").ok_or_else(unreadable)?;
+        // The states the new work item's type offers, read after the create. A failed states read leaves them
+        // absent rather than reporting a create the tracker already stored as a failure.
+        let states = self
+            .states_for_item(&base, fields, &mut summary, Some(kind.as_str()))
+            .await;
         // A new work item has no comments: its own reply is the whole answer, so a successful create is never
         // reported as a failure by a second read.
         Ok(IssueDetail {
@@ -1236,7 +1242,7 @@ impl IssueSource for Azure {
             linked_threads: Vec::new(),
             activity: Vec::new(),
             reactions: None,
-            states: None,
+            states,
         })
     }
 
@@ -1375,6 +1381,11 @@ impl IssueSource for Azure {
         let mut summary = summary(&self.host, &base, scope, &value)?;
         summary.comment_count = u32::try_from(comments.len()).unwrap_or(u32::MAX);
         let fields = value.get("fields").ok_or_else(unreadable)?;
+        // The states the work item's type offers, in the type's order. A failed states read leaves the detail
+        // without them rather than failing an issue the main read answered.
+        let states = self
+            .states_for_item(&base, fields, &mut summary, None)
+            .await;
         Ok(IssueDetail {
             summary,
             body: cut(
@@ -1392,11 +1403,26 @@ impl IssueSource for Azure {
             linked_threads: Vec::new(),
             activity: Vec::new(),
             reactions: None,
-            states: None,
+            states,
         })
     }
 }
 
+#[path = "azure_edit.rs"]
+mod edit;
+
 #[cfg(test)]
 #[path = "azure_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "azure_edit_tests.rs"]
+mod edit_tests;
+
+#[cfg(test)]
+#[path = "azure_read_tests.rs"]
+mod read_tests;
+
+#[cfg(test)]
+#[path = "azure_write_tests.rs"]
+mod write_tests;

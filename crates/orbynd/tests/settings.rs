@@ -3,6 +3,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use support::{FAKE, Options, Service, TempDir, run_git, setup};
 
@@ -605,6 +607,65 @@ async fn the_environment_theme_is_published_with_its_set_time() {
     )
     .await;
     assert_eq!(code, 400);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_environment_theme_streams_to_open_windows() {
+    let dir = TempDir::new();
+    let (service, _) = setup(&dir, Options::default(), "codex").await;
+    for path in ["/api/info", "/api/environment/events"] {
+        let refused = service
+            .client
+            .get(format!("{}{path}", service.url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), 401, "{path}");
+    }
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "paper" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let mut stream = service.sse("/api/environment/events").await;
+    let first = stream.next().await.expect("the published theme");
+    assert_eq!(first["name"], "paper");
+    let first_set_at = first["set_at"].as_i64().unwrap();
+    assert!(first_set_at > 0);
+
+    // The service stamps milliseconds, so let the clock move before setting it again.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "dusk" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let second = tokio::time::timeout(Duration::from_secs(3), stream.next())
+        .await
+        .expect("the changed theme arrives within the poll")
+        .expect("the stream stays open");
+    assert_eq!(second["name"], "dusk");
+    assert!(second["set_at"].as_i64().unwrap() > first_set_at);
+
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": null } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1500), stream.next())
+            .await
+            .is_err(),
+        "clearing the theme sends no frame"
+    );
+    drop(stream);
     service.stop().await;
 }
 

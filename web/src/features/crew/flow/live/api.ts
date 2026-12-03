@@ -7,6 +7,8 @@ import type { FlowCrewRow } from "../../../../generated/FlowCrewRow";
 import type { FlowFilter } from "../../../../generated/FlowFilter";
 import type { FlowRunLink } from "../../../../generated/FlowRunLink";
 import type { FlowRunPage } from "../../../../generated/FlowRunPage";
+import type { CrewTaskLedger } from "../../../../generated/CrewTaskLedger";
+import type { CrewTaskLedgerLine } from "../../../../generated/CrewTaskLedgerLine";
 import type { FlowTaskArtifacts } from "../../../../generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import type { FlowTaskList } from "../../../../generated/FlowTaskList";
@@ -55,6 +57,22 @@ export const readRunLink = (project: string, number: number, signal?: AbortSigna
 export const readTaskArtifacts = (id: string, signal?: AbortSignal): Promise<FlowTaskArtifacts> =>
   get<FlowTaskArtifacts>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/artifacts`, signal);
 
+/** The most ledger pages one task read follows. */
+const LEDGER_PAGES = 5;
+const LEDGER_PAGE = 100;
+
+/** One task's restart history: the service's own fixed lines, oldest first, following `next_offset` for a few pages. */
+export async function readTaskLedger(id: string, signal?: AbortSignal): Promise<CrewTaskLedgerLine[]> {
+  const all: CrewTaskLedgerLine[] = [];
+  let next: number | null = 0;
+  for (let count = 0; next !== null && count < LEDGER_PAGES; count += 1) {
+    const page: CrewTaskLedger = await get<CrewTaskLedger>(`/api/crew/tasks/${encodeURIComponent(id)}/ledger?limit=${LEDGER_PAGE}&offset=${next}`, signal);
+    all.push(...page.lines);
+    next = page.next_offset ?? null;
+  }
+  return all;
+}
+
 export const flowApi = {
   consent: (task: string, input: CrewReviewConsentInput): Promise<CrewReviewConsentAnswer> => {
     if (!validTaskId(task)) throw new ApiFailure("invalid", "That task’s id is not valid.", 0);
@@ -76,4 +94,5 @@ export const flowApi = {
   run: readRun,
   runLink: readRunLink,
   artifacts: readTaskArtifacts,
+  ledger: readTaskLedger,
 };

@@ -56,11 +56,54 @@ pub enum ShellAction {
 }
 }
 
+wire_enum! {
+/// Why background work is paused right now.
+pub enum BackgroundPauseRule {
+    /// The screen is locked, which pauses every profile.
+    ScreenLocked,
+    /// The Saver profile is on battery.
+    OnBattery,
+    /// The Saver profile is in low power mode.
+    LowPower,
+}
+}
+
+wire! {
+/// Whether background work is paused right now, by which rule, and the profile it
+/// follows.
+#[serde(default)]
+pub struct BackgroundPause {
+    /// True while background passes are skipped.
+    pub paused: bool,
+    /// The rule that holds now; none when background work runs.
+    pub rule: Option<BackgroundPauseRule>,
+    /// `balanced`, `saver` or `performance`.
+    pub profile: String,
+}
+}
+
+impl Default for BackgroundPause {
+    fn default() -> Self {
+        Self {
+            paused: false,
+            rule: None,
+            profile: "balanced".into(),
+        }
+    }
+}
+
 wire! {
 pub struct ShellCli {
     /// Where the `orbyn` command goes, or is.
     pub path: String,
     pub installed: bool,
+    /// The folder that holds the command. Absent from an older shell.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Whether that folder is on the person's `PATH`. Absent when unknown, and when
+    /// the command is not installed.
+    #[serde(default)]
+    pub on_path: Option<bool>,
 }
 }
 
@@ -96,5 +139,8 @@ pub struct ShellStatus {
     /// How many windows are following shell events.
     pub windows: usize,
     pub facts: ShellFacts,
+    /// Whether background work is paused now, and the profile it follows.
+    #[serde(default)]
+    pub background: BackgroundPause,
 }
 }

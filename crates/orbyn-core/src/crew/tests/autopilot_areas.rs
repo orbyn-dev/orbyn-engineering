@@ -237,9 +237,14 @@ impl Rig {
 
     /// Five merges in `src/a` a day apart before `NOW`, the two oldest reverted at `NOW`: the second revert trips the breaker.
     pub(super) async fn tripped(&mut self) -> (Vec<String>, String) {
+        self.tripped_in("src/a").await
+    }
+
+    /// `tripped`, in `area`: a second case in one world uses an area of its own, so its counts start fresh.
+    pub(super) async fn tripped_in(&mut self, area: &str) -> (Vec<String>, String) {
         let mut tasks = Vec::new();
         for age in [5, 4, 3, 2, 1] {
-            tasks.push(self.merge(&["src/a"], NOW - age * DAY).await);
+            tasks.push(self.merge(&[area], NOW - age * DAY).await);
         }
         // The two oldest carry the reverts; the second one trips the breaker.
         self.revert(&merged_at(&self.w, &tasks, NOW - 5 * DAY), NOW);
@@ -250,19 +255,20 @@ impl Rig {
 
 #[tokio::test]
 async fn four_merges_with_two_reverts_do_not_trip_and_five_do() {
+    // This case runs in src/b so the five-merge case, on src/a, starts from an empty area of the same world.
     let mut four = rig().await;
     let tasks = [
-        four.merge(&["src/a"], NOW - 4 * DAY).await,
-        four.merge(&["src/a"], NOW - 3 * DAY).await,
-        four.merge(&["src/a"], NOW - 2 * DAY).await,
-        four.merge(&["src/a"], NOW - DAY).await,
+        four.merge(&["src/b"], NOW - 4 * DAY).await,
+        four.merge(&["src/b"], NOW - 3 * DAY).await,
+        four.merge(&["src/b"], NOW - 2 * DAY).await,
+        four.merge(&["src/b"], NOW - DAY).await,
     ];
     // The two oldest merges carry the reverts.
     four.revert(&merged_at(&four.w, &tasks, NOW - 4 * DAY), NOW);
     four.revert(&merged_at(&four.w, &tasks, NOW - 3 * DAY), NOW);
-    assert!(four.mode("src/a").is_none(), "4 merges is not enough data");
-    assert!(four.kinds("src/a").is_empty());
-    let row = four.row("src/a", NOW);
+    assert!(four.mode("src/b").is_none(), "4 merges is not enough data");
+    assert!(four.kinds("src/b").is_empty());
+    let row = four.row("src/b", NOW);
     assert_eq!(row.state, wire::AutopilotAreaState::NotEnoughData);
     assert_eq!((row.record.merges, row.record.reverts), (4, 2));
     assert!(
@@ -271,7 +277,8 @@ async fn four_merges_with_two_reverts_do_not_trip_and_five_do() {
         row.line
     );
 
-    let mut five = rig().await;
+    // The same world's other area starts empty, so its counts see only its own merges and reverts.
+    let mut five = four;
     let (tasks, commit) = five.tripped().await;
     let mode = five.mode("src/a").expect("the area is lowered");
     assert_eq!(mode.state, "demoted");
@@ -402,38 +409,37 @@ async fn the_way_back_needs_both_counts_and_a_new_revert_starts_it_again() {
     r.w.core.area_restore_check(&any, NOW + 15 * DAY).unwrap();
     assert_eq!(r.kinds("src/a"), ["demoted", "restored"], "it returns once");
 
-    // A revert while lowered starts the clock again.
-    let mut r = rig().await;
-    let (tasks, _) = r.tripped().await;
+    // A revert while lowered starts the clock again, in a second area of the same world so its counts start fresh.
+    let (tasks, _) = r.tripped_in("src/b").await;
     let any = a_merge(&tasks);
     let mut since = Vec::new();
     for d in 1..=5 {
-        since.push(r.merge(&["src/a"], NOW + d * DAY).await);
+        since.push(r.merge(&["src/b"], NOW + d * DAY).await);
     }
     // The merge five days on carries the revert while the area is lowered.
     r.revert(&merged_at(&r.w, &since, NOW + 5 * DAY), NOW + 6 * DAY);
-    assert_eq!(r.kinds("src/a"), ["demoted", "recovery_reset"]);
-    assert_eq!(r.mode("src/a").unwrap().recovery_since, Some(NOW + 6 * DAY));
+    assert_eq!(r.kinds("src/b"), ["demoted", "recovery_reset"]);
+    assert_eq!(r.mode("src/b").unwrap().recovery_since, Some(NOW + 6 * DAY));
     r.w.core.area_restore_check(&any, NOW + 14 * DAY).unwrap();
     assert_eq!(
-        r.mode("src/a").unwrap().state,
+        r.mode("src/b").unwrap().state,
         "demoted",
         "the old counts are gone"
     );
     for d in 7..=11 {
-        r.merge(&["src/a"], NOW + d * DAY).await;
+        r.merge(&["src/b"], NOW + d * DAY).await;
     }
     r.w.core
         .area_restore_check(&any, NOW + 20 * DAY - 1)
         .unwrap();
     assert_eq!(
-        r.mode("src/a").unwrap().state,
+        r.mode("src/b").unwrap().state,
         "demoted",
         "14 days from the revert"
     );
     r.w.core.area_restore_check(&any, NOW + 20 * DAY).unwrap();
-    assert_eq!(r.mode("src/a").unwrap().state, "follows");
-    assert_eq!(r.kinds("src/a"), ["demoted", "recovery_reset", "restored"]);
+    assert_eq!(r.mode("src/b").unwrap().state, "follows");
+    assert_eq!(r.kinds("src/b"), ["demoted", "recovery_reset", "restored"]);
 }
 
 #[tokio::test]

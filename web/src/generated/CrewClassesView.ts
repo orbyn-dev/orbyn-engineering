@@ -18,10 +18,15 @@ commit?: string | null,
  */
 blob?: string | null, 
 /**
- * A label for the checkout the rules are read for: its branch, or the folder's name. Absent when they were read by project,
- * which reads the project's own checkout.
+ * A label for the checkout the rules are read for: a thread's worktree branch, or the folder's name (a thread outside a
+ * worktree, and a read by project, which reads the project's own checkout). A page that has a thread open compares this
+ * with the thread's own worktree to say the file is in another worktree.
  */
 worktree?: string | null, 
+/**
+ * True when that checkout is a linked worktree of the repository, not the repository's own checkout.
+ */
+linked_worktree?: boolean, 
 /**
  * The class every path outside the rules belongs to.
  */

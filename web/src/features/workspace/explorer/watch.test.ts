@@ -3,6 +3,7 @@ import { dataChanged } from "../../../api/shell";
 import { reserveStreamConnection, resetLanesForTests, SLOW_LANE_CAP } from "../../../api/lanes";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import type { Row } from "./model";
+import { withoutSharedStream, resetStreamHub } from "../../../api/streamHub";
 import { followExplorer, watchedWorktrees } from "./watch";
 
 vi.mock("../../../api/shell", () => ({ dataChanged: vi.fn() }));
@@ -12,6 +13,7 @@ const fetcher = vi.fn<typeof fetch>();
 let focused = true;
 let hidden = false;
 beforeEach(() => {
+  withoutSharedStream();
   resetLanesForTests();
   vi.useFakeTimers();
   focused = true;
@@ -24,6 +26,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetcher);
 });
 afterEach(() => {
+  resetStreamHub();
   stop?.();
   stop = undefined;
   vi.restoreAllMocks();

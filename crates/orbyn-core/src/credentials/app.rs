@@ -4,6 +4,8 @@
 
 use orbyn_contracts::{EngineCredentialsState, EngineCredentialsStatus};
 
+#[cfg(debug_assertions)]
+use super::backend::DebugMemory;
 use super::{CredentialError, Credentials, ENGINES, SpawnSecret, Status};
 use crate::app::Core;
 
@@ -29,6 +31,36 @@ impl Core {
     /// The store a normal build opens: the macOS keychain, or nothing where there is none.
     pub(crate) fn system_credentials() -> Credentials {
         Credentials::system(super::default_service())
+    }
+
+    /// The tracker-token store: a debug build started with `ORBYN_E2E_MEMORY_CREDENTIALS=1` keeps its
+    /// tokens in this process instead of the keychain, for a real-service run against a stand-in. A
+    /// release build never reads the variable and always opens the system store.
+    #[cfg(debug_assertions)]
+    pub(crate) fn issue_credentials() -> Credentials {
+        Self::issue_credentials_with(
+            std::env::var("ORBYN_E2E_MEMORY_CREDENTIALS").as_deref() == Ok("1"),
+        )
+    }
+
+    /// The choice [`Self::issue_credentials`] makes, without the environment, so tests can prove both.
+    #[cfg(debug_assertions)]
+    pub(crate) fn issue_credentials_with(memory: bool) -> Credentials {
+        if memory {
+            Credentials::new(
+                std::sync::Arc::new(DebugMemory::default()),
+                super::default_service(),
+            )
+        } else {
+            Credentials::system(super::default_service())
+        }
+    }
+
+    /// A release build's tracker-token store: the system keychain, always; the debug memory switch
+    /// does not exist here.
+    #[cfg(not(debug_assertions))]
+    pub(crate) fn issue_credentials() -> Credentials {
+        Self::system_credentials()
     }
 
     fn credentials_opt_in(&self, engine: &str) -> Result<bool, CredentialError> {

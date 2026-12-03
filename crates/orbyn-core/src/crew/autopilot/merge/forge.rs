@@ -459,6 +459,8 @@ impl Core {
             duration_ms: 0,
             reason: None,
             names: Vec::new(),
+            page: None,
+            artifacts: Vec::new(),
         };
         let id = self.merge_evidence(task, &intent.candidate, intent.evidence.len(), &ran, now)?;
         intent.evidence.push(id);

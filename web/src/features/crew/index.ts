@@ -3,6 +3,7 @@ export { CrewPreview, crewPreviewRoute } from "./previews";
 export { askCloseLead, type CloseOutcome } from "./lead/closeLead";
 export { CloseLeadDialog } from "./lead/CloseLeadDialog";
 export { useCrewNotifications } from "./notify/useCrewNotifications";
+export { useCrewDigestNotification } from "./notify/useCrewDigestNotification";
 export * from "./autopilot/approvals";
 export { NeedsYouShared } from "./needsyou/NeedsYouShared";
 export { CrewNavRow } from "./flow/live/CrewNavRow";

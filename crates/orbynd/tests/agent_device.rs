@@ -22,6 +22,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 #[cfg(unix)]
 use axum::{Json, Router};
+#[cfg(unix)]
+use orbyn_contracts::AgentDeviceDecision;
+#[cfg(unix)]
+use orbyn_core::devices::{PACKAGE, VERSION};
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir};
 #[cfg(unix)]
@@ -303,6 +307,108 @@ async fn run_shim_for(
         command.env("ORBYN_AGENT_TOKEN_FILE", token_file);
     }
     command.output().await.unwrap()
+}
+
+/// The fake `adb`, `emulator` and `xcrun` the device edge tests share, kept first on
+/// the service's PATH so its real list names `android:Pixel_8` on every machine.
+#[cfg(unix)]
+fn fake_device_path(dir: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = dir.join("device-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(
+        bin.join("devices-fake-tool.cjs"),
+        include_str!("fixtures/devices-fake-tool.js"),
+    )
+    .unwrap();
+    for tool in ["adb", "emulator", "xcrun"] {
+        let path = bin.join(tool);
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nexec node \"$(dirname \"$0\")/devices-fake-tool.cjs\" {tool} \"$(dirname \"$0\")/..\" \"$@\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut search = vec![bin];
+    search.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    std::env::join_paths(search)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Starts the real service with the debug switch override and a fake device list,
+/// and turns agent access on: first it asserts the missing CLI refuses, then the
+/// pinned install folder makes the state enabled.
+#[cfg(unix)]
+async fn agent_access_service(dir: &TempDir) -> (Service, String) {
+    let launch_file = dir.path().join("launches.jsonl");
+    let mut service_options = options(&launch_file);
+    service_options
+        .env
+        .push(("ORBYN_E2E_AGENT_DEVICE_ACCESS".into(), "1".into()));
+    service_options
+        .env
+        .push(("PATH".into(), fake_device_path(dir.path())));
+    let service = Service::start(&dir.path().join("data"), service_options);
+    let key = service.person_key.clone().expect("a shell gets a key");
+    let response = service
+        .client
+        .put(format!("{}/api/devices/agent-access", service.url))
+        .bearer_auth(&service.token)
+        .header(PERSON_HEADER, &key)
+        .json(&json!({ "enabled": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let before = service.json("/api/devices/agent-access").await;
+    assert_eq!(before["enabled"], false, "{before}");
+    assert_eq!(before["reason"], json!("Install agent-device first."));
+    std::fs::create_dir_all(
+        dir.path()
+            .join("data")
+            .join("devices")
+            .join(PACKAGE)
+            .join(VERSION),
+    )
+    .unwrap();
+    let after = service.json("/api/devices/agent-access").await;
+    assert_eq!(after["enabled"], true, "{after}");
+    assert!(after["reason"].is_null(), "{after}");
+    (service, key)
+}
+
+/// Reads agent access until the shim's request is waiting, then returns that request.
+#[cfg(unix)]
+async fn waiting_request(service: &Service) -> Value {
+    for _ in 0..1500 {
+        let state = service.json("/api/devices/agent-access").await;
+        if !state["request"].is_null() {
+            return state["request"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the shim never opened a device request");
+}
+
+#[cfg(unix)]
+async fn answer_device_request(service: &Service, key: &str, id: &str, body: Value) -> Value {
+    let response = service
+        .post(&format!("/api/devices/agent-access/requests/{id}/answer"))
+        .header(PERSON_HEADER, key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    response.json().await.unwrap()
 }
 
 #[tokio::test]
@@ -774,6 +880,254 @@ async fn the_shim_refuses_without_a_token_and_runs_nothing() {
         fake.calls().is_empty(),
         "a request was made without a token"
     );
+    let _ = service
+        .post(&format!("/api/runs/{run}/cancel"))
+        .send()
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_real_service_answers_the_real_shim_and_the_cli_runs_after_allow_once() {
+    let dir = TempDir::new();
+    let (service, key) = agent_access_service(&dir).await;
+    let (thread, run) = hanging_run(&service, &dir).await;
+    let (token_path, token) = token_file(&dir, &run).await;
+    let shim = shim_file(&dir, &run).await;
+    let bin = fake_cli(dir.path());
+    let marker = dir.path().join("marker");
+    let args_file = dir.path().join("args");
+
+    let task = tokio::spawn({
+        let shim = shim.clone();
+        let bin = bin.clone();
+        let service_url = service.url.clone();
+        let token_path = token_path.clone();
+        let thread = thread.clone();
+        let marker = marker.clone();
+        let args_file = args_file.clone();
+        async move {
+            run_shim_for(
+                FAKE_DEVICE,
+                &shim,
+                &bin,
+                &service_url,
+                Some(&token_path),
+                &thread,
+                &marker,
+                &args_file,
+            )
+            .await
+        }
+    });
+
+    let request = waiting_request(&service).await;
+    let id = request["id"].as_str().expect("a request id").to_owned();
+    assert!(!id.is_empty());
+    assert_eq!(request["agent"], json!("agent"), "{request}");
+    assert_eq!(request["device"], json!(FAKE_DEVICE), "{request}");
+    assert_eq!(request["thread"], json!(&thread), "{request}");
+
+    let decision = serde_json::to_value(AgentDeviceDecision::Once).unwrap();
+    let state = answer_device_request(&service, &key, &id, json!({ "decision": decision })).await;
+    assert!(state["request"].is_null(), "{state}");
+    assert!(
+        state["grant"].is_null(),
+        "an allow-once answer stores no thread grant: {state}"
+    );
+
+    let output = task.await.unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(marker.is_file(), "the real CLI did not run");
+    let args = std::fs::read_to_string(&args_file).unwrap();
+    assert!(args.lines().any(|line| line == "--device"), "{args}");
+    assert!(args.lines().any(|line| line == FAKE_DEVICE), "{args}");
+    assert!(
+        !args.contains(&token),
+        "the token reached the real CLI argv"
+    );
+
+    let _ = service
+        .post(&format!("/api/runs/{run}/cancel"))
+        .send()
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_real_service_denial_reaches_the_shim_and_the_cli_does_not_run() {
+    let dir = TempDir::new();
+    let (service, key) = agent_access_service(&dir).await;
+    let (thread, run) = hanging_run(&service, &dir).await;
+    let (token_path, _) = token_file(&dir, &run).await;
+    let shim = shim_file(&dir, &run).await;
+    let bin = fake_cli(dir.path());
+    let marker = dir.path().join("marker");
+    let args_file = dir.path().join("args");
+
+    let task = tokio::spawn({
+        let shim = shim.clone();
+        let bin = bin.clone();
+        let service_url = service.url.clone();
+        let token_path = token_path.clone();
+        let thread = thread.clone();
+        let marker = marker.clone();
+        let args_file = args_file.clone();
+        async move {
+            run_shim_for(
+                FAKE_DEVICE,
+                &shim,
+                &bin,
+                &service_url,
+                Some(&token_path),
+                &thread,
+                &marker,
+                &args_file,
+            )
+            .await
+        }
+    });
+
+    let request = waiting_request(&service).await;
+    let id = request["id"].as_str().expect("a request id").to_owned();
+    assert_eq!(request["device"], json!(FAKE_DEVICE), "{request}");
+    let decision = serde_json::to_value(AgentDeviceDecision::Deny).unwrap();
+    let state = answer_device_request(
+        &service,
+        &key,
+        &id,
+        json!({ "decision": decision, "reply": "Not on this device." }),
+    )
+    .await;
+    assert!(state["request"].is_null(), "{state}");
+    assert!(state["grant"].is_null(), "{state}");
+
+    let output = task.await.unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(4), "stderr: {stderr}");
+    assert!(stderr.contains("Not on this device."), "stderr: {stderr}");
+    assert!(!marker.exists(), "the real CLI ran after a denial");
+
+    let _ = service
+        .post(&format!("/api/runs/{run}/cancel"))
+        .send()
+        .await;
+}
+
+/// One run of the shim against the real service, for the pause test.
+#[cfg(unix)]
+async fn shim_once(
+    service: &Service,
+    dir: &TempDir,
+    run: &str,
+    thread: &str,
+    marker: &Path,
+    args_file: &Path,
+) -> std::process::Output {
+    let (token_path, _) = token_file(dir, run).await;
+    let shim = shim_file(dir, run).await;
+    let bin = fake_cli(dir.path());
+    run_shim_for(
+        FAKE_DEVICE,
+        &shim,
+        &bin,
+        &service.url,
+        Some(&token_path),
+        thread,
+        marker,
+        args_file,
+    )
+    .await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_person_who_takes_the_device_over_stops_the_agent_until_they_hand_it_back() {
+    let dir = TempDir::new();
+    let (service, key) = agent_access_service(&dir).await;
+    let (thread, run) = hanging_run(&service, &dir).await;
+    let marker = dir.path().join("marker");
+    let args_file = dir.path().join("args");
+
+    // The person answers "for this thread", so the grant stands.
+    let first = tokio::spawn({
+        let (service_url, thread) = (service.url.clone(), thread.clone());
+        let (token_path, _) = token_file(&dir, &run).await;
+        let (shim, bin) = (shim_file(&dir, &run).await, fake_cli(dir.path()));
+        let (marker, args_file) = (marker.clone(), args_file.clone());
+        async move {
+            run_shim_for(
+                FAKE_DEVICE,
+                &shim,
+                &bin,
+                &service_url,
+                Some(&token_path),
+                &thread,
+                &marker,
+                &args_file,
+            )
+            .await
+        }
+    });
+    let request = waiting_request(&service).await;
+    let id = request["id"].as_str().expect("a request id").to_owned();
+    let decision = serde_json::to_value(AgentDeviceDecision::Thread).unwrap();
+    let state = answer_device_request(&service, &key, &id, json!({ "decision": decision })).await;
+    assert_eq!(state["grant"]["paused"], json!(false), "{state}");
+    let output = first.await.unwrap();
+    assert!(output.status.success());
+    let device = state["grant"]["device"].as_str().unwrap().to_owned();
+    std::fs::remove_file(&marker).unwrap();
+
+    let put = |paused: bool, thread: &str| {
+        service
+            .client
+            .put(format!(
+                "{}/api/devices/agent-access/grant/paused",
+                service.url
+            ))
+            .bearer_auth(&service.token)
+            .header(PERSON_HEADER, &key)
+            .json(&json!({ "thread": thread, "device": &device, "paused": paused }))
+            .send()
+    };
+
+    // Taking over: the grant stays and shows paused, and the agent is told, runs nothing.
+    let response = put(true, &thread).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let state: Value = response.json().await.unwrap();
+    assert_eq!(state["grant"]["paused"], json!(true), "{state}");
+    let output = shim_once(&service, &dir, &run, &thread, &marker, &args_file).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(4), "stderr: {stderr}");
+    assert!(
+        stderr.contains("The person is using this device."),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !marker.exists(),
+        "the real CLI ran while the person had the device"
+    );
+
+    // Handing back: the same grant answers again with no new question.
+    let response = put(false, &thread).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let output = shim_once(&service, &dir, &run, &thread, &marker, &args_file).await;
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(marker.is_file());
+
+    // A grant that does not exist is not found.
+    let missing = put(true, "no-such-thread").await.unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+
     let _ = service
         .post(&format!("/api/runs/{run}/cancel"))
         .send()

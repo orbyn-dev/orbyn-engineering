@@ -33,6 +33,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/diagnostics/host", get(host_resources))
         .route("/api/diagnostics/processes/history", get(process_history))
         .route("/api/diagnostics/telemetry", get(telemetry_history))
+        .route("/api/diagnostics/telemetry/retry", post(telemetry_retry))
         .route("/api/diagnostics/trace", get(trace_diagnostics))
         .route("/api/diagnostics/repair", post(repair_database))
         .route("/api/diagnostics/processes/{pid}/stop", post(stop_process))
@@ -65,6 +66,7 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         environment_icon: state.core.environment_icon().ok().flatten(),
         database_upgrade: state.core.store.upgrade(),
         crew_preview: state.core.config.crew_preview.then_some(true),
+        stream: Some(super::stream_mux::VERSION),
     })
 }
 
@@ -161,6 +163,11 @@ async fn process_history() -> impl IntoResponse {
 
 async fn telemetry_history() -> impl IntoResponse {
     Json(orbyn_core::operations::telemetry_export::export_history())
+}
+
+/// Sends the queued telemetry to the saved collector now and answers the history, the same body as the read above.
+async fn telemetry_retry() -> impl IntoResponse {
+    Json(orbyn_core::operations::telemetry_export::retry_now().await)
 }
 
 /// Without `since_minutes`, the newest request timings, newest first: `limit` defaults to 100 and

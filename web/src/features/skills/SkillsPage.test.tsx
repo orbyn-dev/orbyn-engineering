@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
 import type { SkillPackStatus } from "../../generated/SkillPackStatus";
@@ -7,6 +8,23 @@ import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../product/state/draftStor
 import { useUi } from "../../product/state/ui";
 import { SkillsPage } from "./SkillsPage";
 import { resetSkillsStore, useSkillsStore } from "./skillsStore";
+
+/**
+ * The shell's screen boundary is keyed by the address, so moving between two addresses is an unmount and a
+ * mount, not a re-render of the same page, and Back is a step to the entry the card was pressed on. A test
+ * that re-renders in place models something the app never does.
+ */
+function visit(page: ReactElement, previous: { unmount(): void }) {
+  previous.unmount();
+  return render(page);
+}
+
+/** The shell remounts the page and Back returns to the list's own history entry, where the card was noted. */
+async function back(previous: { unmount(): void }) {
+  previous.unmount();
+  window.history.back();
+  await waitFor(() => expect(window.location.hash).toBe("#/skills"));
+}
 
 const catalog: SkillPackStatus = {
   version: "123", digest: "123", signature_valid: true, source: "/library",
@@ -21,6 +39,8 @@ beforeEach(() => {
   resetSkillsStore();
   vi.spyOn(api, "skills").mockResolvedValue(catalog);
   window.location.hash = "#/skills";
+  // The card that opened a skill rides with the history entry, so each test starts on an entry of its own.
+  window.history.replaceState(null, "");
   useUi.getState().setDraft(DRAFT_KEY, "");
 });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -126,23 +146,25 @@ it("says No skills in {Category}, with no button, when the selected category has
 });
 
 it("marks the opened card for the shell's own route focus, which runs after the page's effects", async () => {
-  const view = render(<SkillsPage />);
+  const list = render(<SkillsPage />);
   await userEvent.click(await screen.findByRole("button", { name: /design-review/ }));
-  view.rerender(<SkillsPage skill="design-review" />);
+  const skill = visit(<SkillsPage skill="design-review" />, list);
   await screen.findByRole("heading", { name: "design-review" });
   expect(screen.getByRole("heading", { name: "design-review" })).toHaveAttribute("data-page-title");
-  view.rerender(<SkillsPage />);
+  await back(skill);
+  render(<SkillsPage />);
   const card = await screen.findByRole("button", { name: /design-review/ });
   expect(card).toHaveAttribute("data-autofocus");
   expect(screen.getByRole("button", { name: /architect/ })).not.toHaveAttribute("data-autofocus");
 });
 
 it("keeps focus on the card when the library is read again after going back", async () => {
-  const view = render(<SkillsPage />);
+  const list = render(<SkillsPage />);
   await userEvent.click(await screen.findByRole("button", { name: /design-review/ }));
-  view.rerender(<SkillsPage skill="design-review" />);
+  const skill = visit(<SkillsPage skill="design-review" />, list);
   await screen.findByRole("heading", { name: "design-review" });
-  view.rerender(<SkillsPage />);
+  await back(skill);
+  render(<SkillsPage />);
   await waitFor(() => expect(screen.getByRole("button", { name: /design-review/ })).toHaveFocus());
   // A slow workspace read changes the library's revision, and the library arrives again as a new object.
   await act(async () => {
@@ -172,12 +194,13 @@ it("shows the whole description on a skill's own page, with its category", async
 });
 
 it("goes back from a skill to focus the card that was opened", async () => {
-  const view = render(<SkillsPage />);
+  const list = render(<SkillsPage />);
   const card = await screen.findByRole("button", { name: /design-review/ });
   await userEvent.click(card);
-  view.rerender(<SkillsPage skill="design-review" />);
+  const skill = visit(<SkillsPage skill="design-review" />, list);
   await screen.findByRole("heading", { name: "design-review" });
-  view.rerender(<SkillsPage />);
+  await back(skill);
+  render(<SkillsPage />);
   await waitFor(() => expect(screen.getByRole("button", { name: /design-review/ })).toHaveFocus());
 });
 
