@@ -85,10 +85,13 @@ evidence and stays partial.
 
 ## C31 panel surfaces
 
-The add-tab menu's Device entry is disabled, and no Device surface exists: the
-only other Device control is the browser's viewport toolbar, and H20 (the device
-panel) is still open. The disabled entry is therefore correct and was not built
-here. The pre-existing tab-strip regression covers the add-tab menu
+The add-tab menu's Device entry is disabled, but the Device surface is built and
+hidden until the service lists devices (H20, H22 and H23; docs/devices.md): the
+panel, its tabs and the live view exist, and the entry stays disabled with the
+service's own reason when there is no devices route or no device tools on this
+machine. The only other Device control is the browser's viewport toolbar. The
+disabled entry was therefore correct, and this row built no part of it. The
+pre-existing tab-strip regression covers the add-tab menu
 (`PanelHost.tabs.test.tsx`). Browser mute stays refused: the preview is a stream
 of JPEG frames with no audio track, so there is nothing to mute. Native
 qualification was not run
