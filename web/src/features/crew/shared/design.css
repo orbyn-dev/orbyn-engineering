@@ -116,8 +116,8 @@
 .cx-frh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .cx-frh b{font-size:15px;font-weight:500;color:var(--color-text)}
 .cx-cwsheet{padding:18px 26px;display:flex;flex-direction:column;gap:14px;min-width:0;container-type:inline-size}
-/* 840px, not 520: beside Settings' 320px list a 640px window leaves the page about 320px wide. */
-@media (max-width:840px){.cx-frame.cx-sheetpage{padding:16px 12px}.cx-sheetpage .cx-cwsheet{padding:12px 8px}}
+/* 840px, not 520: beside Settings' 320px list a 640px window leaves the page about 320px wide. The sheet page's own padding narrows beside its base rule in frame.css. */
+@media (max-width:840px){.cx-sheetpage .cx-cwsheet{padding:12px 8px}}
 @container (max-width:480px){.cx-cwsheet .cx-setrow{grid-template-columns:minmax(0,1fr);justify-items:start;gap:8px}.cx-cwsheet .cx-setrow .cx-sv{white-space:normal;max-width:100%}.cx-cwsheet .cx-cwbn{flex-wrap:wrap;align-items:flex-start}.cx-cwsheet .cx-cwbn>span:not(.cx-acts){flex:1 1 160px;min-width:0}.cx-cwsheet .cx-cwbn .cx-acts{margin-left:0;flex-wrap:wrap}}
 /* The capacity editor's rows (Crew Designs v77, capacity-settings-editor): a stepper, a pause switch, two low-risk choices, then its footer. */
 .cx-stepper{display:flex;align-items:center;gap:6px}
