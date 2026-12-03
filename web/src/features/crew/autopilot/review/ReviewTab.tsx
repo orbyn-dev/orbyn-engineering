@@ -34,7 +34,8 @@ const VIEWS: { view: CrewReviewView | undefined; label: string }[] = [
   { view: "dashboard", label: "Dashboard" },
 ];
 
-function ReviewViews({ view }: { view: CrewReviewView | undefined }) {
+/** `repo` is the project the address names; the Dashboard link keeps it, so choosing the view already open does not drop it. */
+function ReviewViews({ view, repo }: { view: CrewReviewView | undefined; repo: string | undefined }) {
   return (
     <div style={{ display: "flex" }}>
       <nav className="cx-cwseg" aria-label="Review views">
@@ -45,7 +46,7 @@ function ReviewViews({ view }: { view: CrewReviewView | undefined }) {
               key={entry.label}
               aria-current={current ? "page" : undefined}
               className={current ? "cx-on" : ""}
-              href={routeHref({ name: "crew", tab: "review", ...(entry.view === undefined ? {} : { view: entry.view }) })}
+              href={routeHref({ name: "crew", tab: "review", ...(entry.view === undefined ? {} : { view: entry.view }), ...(entry.view === "dashboard" && repo !== undefined ? { repo } : {}) })}
             >
               {entry.label}
             </a>
@@ -106,7 +107,7 @@ export function ReviewTab() {
   const repo = route.name === "crew" ? route.repo : undefined;
   return (
     <>
-      <ReviewViews view={view} />
+      <ReviewViews view={view} repo={repo} />
       {view === "dashboard" ? <LiveDashboard wanted={repo} /> : <ReviewQueueView />}
     </>
   );

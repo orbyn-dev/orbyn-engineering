@@ -281,6 +281,8 @@ describe("the dashboard in the Review tab", () => {
     expect(within(row).getAllByRole("link").map((link) => link.textContent)).toEqual(["Review queue", "Dashboard"]);
     expect(within(row).getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
     expect(within(row).getByRole("link", { name: "Review queue" })).not.toHaveAttribute("aria-current");
+    // The link to the view already open keeps the project, or choosing it would drop the address's project and remount the page.
+    expect(within(row).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "#/crew/review/dashboard?repo=p-planner");
     await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
   });
