@@ -7,7 +7,7 @@ import type { BackgroundRun } from "../../../generated/BackgroundRun";
 import { heldRow } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
-import { autonomyItems, backgroundItems, couldNotStopItems, heldItems, mainItems, only, questionItems, QUESTION_WAITING, rank, stopItems, viewOf, watchItems, WORKER_MAY_RUN } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStopItems, heldItems, mainItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, rank, stopItems, viewOf, watchItems, WORKER_MAY_RUN } from "./assemble";
 import type { NeedsItem } from "./model";
 
 const NOW = Date.parse("2026-11-12T15:04:00");
@@ -309,5 +309,53 @@ describe("filters", () => {
     ]);
     expect(only(items, "approval")).toHaveLength(2);
     expect(only(items, "all")).toHaveLength(5);
+  });
+});
+
+describe("a merge that landed and waits for the person's review (merge_waiting)", () => {
+  const wait = (over: Partial<NeedsYouItem> = {}): NeedsYouItem => ({
+    id: "task-merge",
+    kind: "merge_waiting",
+    project_id: "p-app",
+    crew_id: "crew-app",
+    since: "2026-11-07T14:40:00Z",
+    dismissible: false,
+    reason: "A merge needs your decision.",
+    question_hidden: false,
+    ...over,
+  });
+
+  it("is a Merges row named by the Review queue's own merge, with the design's line and Open in the Review queue alone", () => {
+    const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", candidate: "crew/next-redirect", risk: "medium" })]);
+    expect(row).toHaveLength(1);
+    expect(row[0]).toMatchObject({
+      id: "merge-wait:task-merge",
+      kind: "merge",
+      title: "crew/next-redirect",
+      cost: MERGE_WAITING,
+      ref: "task-merge",
+      serviceKind: "merge_waiting",
+      serviceId: "task-merge",
+      dismissible: false,
+      project: "p-app",
+      actions: [{ key: "open-review", label: "Open in the Review queue", primary: true }],
+    });
+    // The risk word the frame draws on the row's own line; the field's item carries no name, engine or model.
+    expect(row[0]!.from).toBe("Medium risk");
+  });
+
+  it("names the engine and model the queue read carries beside the risk", () => {
+    const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", candidate: "crew/next-redirect", engine: "claude", model: "Sonnet 5.5", risk: "high" })]);
+    expect(row[0]!.from).toBe("claude · Sonnet 5.5 · High risk");
+  });
+
+  it("keeps the task's id when the queue does not list the merge, so the row still opens the Review queue", () => {
+    const row = mergeWaitItems({ items: [wait()] }, []);
+    expect(row[0]).toMatchObject({ title: "Task task-merge", from: "Task task-merge", cost: MERGE_WAITING });
+  });
+
+  it("draws nothing for another kind, and never the field's own reason as the row's line", () => {
+    expect(mergeWaitItems({ items: [wait({ kind: "merge_gate_waiting" })] }, [])).toEqual([]);
+    expect(mergeWaitItems({ items: [wait()] }, [])[0]!.cost).toBe(MERGE_WAITING);
   });
 });
