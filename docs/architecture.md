@@ -2550,7 +2550,11 @@ opens Settings › Crew: the mapping is built there (the `GET` and save routes u
 only while Crew Preview is on, so the row is left out when the service says Crew is
 off rather than linking to a page this device lacks.
 
-The ACP driver offers protocol version 2 and carries both versions' fields in one
+The ACP driver offers plain protocol version 1 unless `ORBYN_ACP_V2=1` is set; the rest of this paragraph
+describes the flag-on behavior. Planned, not yet covered in version 2: `session/prompt` returns when
+the prompt is accepted and completion is a later idle `state_update`; `session/load` is removed and
+needs its replacement; `capabilities.auth.terminal` is an object that Orbyn does not yet read. With
+the flag on, the driver offers protocol version 2 and carries both versions' fields in one
 `initialize` (`info` and `capabilities` beside `clientInfo` and `clientCapabilities`), as the
 engine host does. An agent that answers 1, or 2 in version 1's shape (`agentInfo`,
 `agentCapabilities`), as Kiro does, runs as before. A reply in version 2's own shape (`info`,

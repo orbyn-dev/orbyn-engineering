@@ -881,12 +881,13 @@ fn agent_label_for((name, version): &(String, String), path: &str) -> String {
 }
 
 async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure> {
+    let v2 = sessions::v2_enabled();
     let mut refused = false;
     let first = match rpc
-        .call_detailed("initialize", sessions::initialize_params(), CALL_TIMEOUT)
+        .call_detailed("initialize", sessions::offer(v2), CALL_TIMEOUT)
         .await
     {
-        Ok(init) => sessions::accept_version(init).map_err(|error| {
+        Ok(init) => sessions::accept_version(init, v2).map_err(|error| {
             refused = true;
             StartFailure::core(error)
         }),
@@ -905,7 +906,7 @@ async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure>
             tracing::debug!(version = ?init.get("protocolVersion"), "ACP handshake");
             Ok(init)
         }
-        Err(failure) if !refused => Err(failure),
+        Err(failure) if !v2 || !refused => Err(failure),
         Err(_) => {
             // An agent that errors on an offer of version 2 (an unknown field or version) gets
             // the plain version 1 handshake once, as it did before version 2 was offered.
@@ -916,7 +917,7 @@ async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure>
                 .map_err(|error| {
                     StartFailure::agent(error, "the agent did not answer its handshake")
                 })?;
-            sessions::accept_version(init).map_err(StartFailure::core)
+            sessions::accept_version(init, v2).map_err(StartFailure::core)
         }
     }
 }

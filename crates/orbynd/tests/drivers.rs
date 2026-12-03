@@ -936,12 +936,19 @@ async fn acp_turn_with(env: Vec<(String, String)>, dir: &TempDir) -> Vec<Value> 
 #[tokio::test]
 async fn an_acp_agent_that_answers_version_two_in_its_own_shape_runs_a_turn() {
     let dir = TempDir::new();
-    let inits = acp_turn_with(vec![("ORBYN_FAKE_ACP_VERSION".into(), "2".into())], &dir).await;
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_VERSION".into(), "2".into()),
+        ],
+        &dir,
+    )
+    .await;
     let params = &inits[0];
     assert_eq!(params["protocolVersion"], 2);
     assert_eq!(params["info"]["name"], "orbyn");
     assert_eq!(params["info"], params["clientInfo"]);
-    assert_eq!(params["capabilities"], json!({"auth": {"terminal": true}}));
+    assert_eq!(params["capabilities"], json!({"auth": {"terminal": {}}}));
     assert_eq!(
         params["clientCapabilities"],
         json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false,
@@ -950,14 +957,30 @@ async fn an_acp_agent_that_answers_version_two_in_its_own_shape_runs_a_turn() {
 }
 
 #[tokio::test]
-async fn an_acp_agent_that_answers_version_one_still_runs_unchanged() {
+async fn the_default_acp_handshake_is_plain_version_one() {
     let dir = TempDir::new();
     let inits = acp_turn_with(
         vec![("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into())],
         &dir,
     )
     .await;
-    // Orbyn offers the same fields to every agent; this one answered 1 and ran.
+    assert_eq!(inits.len(), 1);
+    assert_eq!(inits[0]["protocolVersion"], 1);
+    assert!(inits[0].get("info").is_none() && inits[0].get("capabilities").is_none());
+}
+
+#[tokio::test]
+async fn an_acp_agent_that_answers_version_one_still_runs_unchanged() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into()),
+        ],
+        &dir,
+    )
+    .await;
+    // With version 2 on, Orbyn offers the same fields to every agent; this one answered 1 and ran.
     assert_eq!(inits[0]["protocolVersion"], 2);
     assert_eq!(inits[0]["clientInfo"]["name"], "orbyn");
 }
@@ -965,7 +988,14 @@ async fn an_acp_agent_that_answers_version_one_still_runs_unchanged() {
 #[tokio::test]
 async fn an_acp_agent_that_rejects_version_two_is_started_again_with_version_one() {
     let dir = TempDir::new();
-    let inits = acp_turn_with(vec![("ORBYN_FAKE_ACP_REJECT_V2".into(), "1".into())], &dir).await;
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_REJECT_V2".into(), "1".into()),
+        ],
+        &dir,
+    )
+    .await;
     assert_eq!(inits[0]["protocolVersion"], 2);
     assert_eq!(inits[1]["protocolVersion"], 1);
     assert!(

@@ -39,13 +39,28 @@ pub(super) fn capabilities(init: &Value) -> AcpSessionCapabilities {
     }
 }
 
-/// What Orbyn sends to `initialize`: version 2's fields (`info`, `capabilities`) beside
+/// Version 2 negotiation is off unless `ORBYN_ACP_V2=1`: with it off Orbyn offers plain
+/// version 1 and refuses a reply in version 2's own shape, as before version 2 was added.
+pub(super) fn v2_enabled() -> bool {
+    std::env::var("ORBYN_ACP_V2").is_ok_and(|value| value == "1")
+}
+
+/// The `initialize` params for the current setting.
+pub(super) fn offer(v2: bool) -> Value {
+    if v2 {
+        initialize_params()
+    } else {
+        initialize_params_v1()
+    }
+}
+
+/// What Orbyn sends to `initialize` with version 2 on: version 2's fields (`info`, `capabilities`) beside
 /// version 1's (`clientInfo`, `clientCapabilities`), the way the engine host does. An
 /// agent that speaks only version 1 answers 1 and reads the fields it knows, which are
 /// all optional there; a version 2 agent reads `info` and `capabilities`.
 pub(super) fn initialize_params() -> Value {
     let client = json!({"name":"orbyn","version":env!("CARGO_PKG_VERSION")});
-    json!({"protocolVersion":2,"info":client,"capabilities":{"auth":{"terminal":true}},
+    json!({"protocolVersion":2,"info":client,"capabilities":{"auth":{"terminal":{}}},
         "clientInfo":client,
         "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
             "auth":{"terminal":true}}})
@@ -70,13 +85,19 @@ pub(super) fn initialize_params_v1() -> Value {
 /// as Kiro answers), pass unchanged. A reply in version 2's own shape, with `info`, is
 /// rewritten to version 1's shape, so the rest of the driver reads one form. The
 /// mapping follows the engine host's `normalizeInitialize`.
-pub(super) fn accept_version(init: Value) -> Result<Value> {
+pub(super) fn accept_version(init: Value, v2: bool) -> Result<Value> {
     match init.get("protocolVersion").and_then(Value::as_u64) {
         Some(1) => Ok(init),
         Some(2) if init.get("info").is_none() => Ok(init),
-        Some(2) => Ok(from_v2(&init)),
-        _ => Err(CoreError::Unsupported(
+        Some(2) if v2 => Ok(from_v2(&init)),
+        Some(2) => Err(CoreError::Unsupported(
+            "This agent speaks only ACP version 2, which Orbyn does not run yet.".into(),
+        )),
+        _ if v2 => Err(CoreError::Unsupported(
             "This agent does not speak ACP version 1 or 2.".into(),
+        )),
+        _ => Err(CoreError::Unsupported(
+            "This agent does not speak ACP version 1.".into(),
         )),
     }
 }
@@ -446,8 +467,9 @@ pub(super) async fn perform(
     let dir = ProbeDir::new()?;
     let mut connection = Connection::start(&command, engine, env, dir.path())?;
     let result = async {
-        let first = match connection.call("initialize", initialize_params(), None, None).await {
-            Ok((init, _)) => accept_version(init),
+        let v2 = v2_enabled();
+        let first = match connection.call("initialize", offer(v2), None, None).await {
+            Ok((init, _)) => accept_version(init, v2),
             Err(error) => Err(error),
         };
         let init = match first {
@@ -455,13 +477,13 @@ pub(super) async fn perform(
                 tracing::debug!(version = ?init.get("protocolVersion"), "ACP handshake");
                 init
             }
-            Err(error) if !refused_offer(&error) => return Err(error),
+            Err(error) if !v2 || !refused_offer(&error) => return Err(error),
             Err(error) => {
                 tracing::info!(%error, "the agent refused ACP version 2; trying version 1");
                 let (init, _) = connection
                     .call("initialize", initialize_params_v1(), None, None)
                     .await?;
-                accept_version(init)?
+                accept_version(init, v2)?
             }
         };
         let caps = capabilities(&init);
