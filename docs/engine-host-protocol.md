@@ -299,7 +299,7 @@ are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., c
   takes `agent`, `cwd` and optional `confinement`, starts a throwaway agent, reads `session/new`, and stops it.
 - **Not supported by this family** (no capability): `fork` as a request (a Kiro turn fork is the `open` `fork` operation),
   `stopTask`, `background`, `rollback`, `readHistory`, a `usage` request, `probe`, and ACP `session/resume` for agents
-  without `loadSession`. T3's Kiro cloud-config/steering-note filters and native session list/delete are not ported.
+  without `loadSession`. Kiro's cloud-config call and `[STEERING ...]` note are filtered out (`src/families/kiroFilters.mjs`); its native session list/delete is not ported.
 
 ## Claude family
 
