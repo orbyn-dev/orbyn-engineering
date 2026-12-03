@@ -42,7 +42,7 @@ opengrep scan --config .opengrep/rules --exclude .opengrep --exclude node_module
 
 Use only local rules: a `p/...` ruleset or `opengrep validate` downloads from `semgrep.dev`.
 
-## Status against CodeQL (record updated 2026-11-27)
+## Status against CodeQL (record updated 2026-12-02)
 
 Gap 3 of issue #849 is closed for the literal replacement the rule matches: `orbyn-js-regex-escape-skips-backslash`
 covers `js/incomplete-sanitization` written as `"\\$&"` or `'\\$&'` — the same replacement in either quote style — with
@@ -56,8 +56,11 @@ escaped endpoint, skipped rather than classified, which can hide a real finding;
 its own, including through a range such as `[A-z]` or `[[-^]`, which needs no backslash-specific fix, though other
 regex metacharacters in that class may still need their own escaping.
 
-Gap 4 (a side-by-side run) was done on 2026-12-02: Opengrep v2.0.0 against CodeQL's open alerts over `crates`,
-`desktop` and `web/src`, recorded with raw JSON in [evidence/side-by-side-2026-12-02.md](evidence/side-by-side-2026-12-02.md).
+Gap 4 (a side-by-side run) was done on 2026-12-02: Opengrep v2.0.0 (the pinned release) against CodeQL's open alerts
+read from the code-scanning API, over a stretch chosen in advance (`main` at `1dba9b717`, scoped to `crates`, `desktop`
+and `web/src`), with the repository's own rules and their tests passing 9/9 Rust and 7/7 web. The record is
+[evidence/side-by-side-2026-12-02.md](evidence/side-by-side-2026-12-02.md), with the raw JSON beside it
+([side-by-side-2026-12-02.json](evidence/side-by-side-2026-12-02.json)).
 It found 240 findings in 70 files, **11 files that would not parse** (five more than gap 1's six), and confirmed the two
 misses: Opengrep does not look in test/tooling/script files (where all 11 CodeQL alerts are) and has no rule for
 `cleartext-transmission` or multi-character sanitization, and covers `reflected-xss` only for `req.url` reaching
@@ -79,13 +82,16 @@ non-required. The parser set below is enlarged by the 2026-12-02 run.
   `https` needs the configured endpoint, which a rule cannot see) and the cross-file flow where request data reaches
   a filesystem path across the route/core boundary (needs `--enable-interfile` and `taint_interfile: true`, a workflow
   change neither made nor measured). Decision needed: accept the gap or fund those rules.
-- **Gap 4 — the side-by-side run has not happened.** Decision needed: choose the stretch in advance, then record what
-  each scanner reports and the other misses (the CI-gate method in the `orbyn-opengrep` skill).
-- **Gap 5 — the session-storage question.** Ten test files write the launch token with
-  `sessionStorage.setItem("orbyn.token", ...)` (the issue counted seven). Decision needed: whether the product should
-  keep it there; it is a design decision, not a rule.
+- **Gap 4 — the side-by-side run, done on 2026-12-02.** Recorded above with the raw JSON over the stretch chosen in
+  advance; there is nothing here to re-run. It does not by itself approve a replacement.
+- **Gap 5 — the session-storage question.** Eleven test files write the launch token with
+  `sessionStorage.setItem("orbyn.token", ...)` (the issue counted seven), and product code writes it at
+  `web/src/api/token.ts:12`. Decision needed: whether the product should keep it there; it is a design decision, not a
+  rule.
 
-Do not turn CodeQL off until gap 4 has run for that stretch and the owner has accepted gaps 1, 2 and 5.
+Do not turn CodeQL off until gap 4 has run for that stretch and the owner has accepted gaps 1, 2 and 5. Gap 4 has run
+for the 2026-12-02 stretch, and gap 3 is closed; gaps 1, 2 and 5 are open, none is accepted, and the replacement is not
+approved.
 
 ## Findings are leads
 
