@@ -117,10 +117,18 @@ pub async fn clear_scratch(root: &Path) -> usize {
     let mut removed = 0;
     for dir in entries.flatten().map(|entry| entry.path()) {
         let git_dir = scratch_git_dir(&dir).await;
+        // Two forces: git locks a record as `initializing` while it populates the checkout, and one force cannot remove a
+        // locked record — a crash inside `worktree add` leaves exactly that, and its folder must not outlive the record.
         let unregistered = match &git_dir {
             Some(git_dir) => git(
                 git_dir,
-                &["worktree", "remove", "--force", &dir.to_string_lossy()],
+                &[
+                    "worktree",
+                    "remove",
+                    "--force",
+                    "--force",
+                    &dir.to_string_lossy(),
+                ],
             )
             .await
             .is_ok(),
@@ -731,8 +739,8 @@ mod tests {
     fn a_git_directory_answer_keeps_a_path_that_ends_in_spaces() {
         // Git ends its answer with one line terminator; anything before it is the path, spaces and all.
         assert_eq!(
-            git_dir_answer(b"C:/repos/meta /\n"),
-            Some(PathBuf::from("C:/repos/meta /"))
+            git_dir_answer(b"C:/repos/meta \n"),
+            Some(PathBuf::from("C:/repos/meta "))
         );
         assert_eq!(
             git_dir_answer(b"/repo/.git\n"),

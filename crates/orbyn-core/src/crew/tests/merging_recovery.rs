@@ -287,6 +287,47 @@ async fn a_scratch_checkout_of_a_separate_git_directory_is_removed_with_its_reco
 }
 
 #[tokio::test]
+async fn a_scratch_checkout_locked_as_initializing_is_removed_with_its_record() {
+    let m = merging(Mode::Full, |_| vec![("docs/note.md", "A note.\n")]).await;
+    let root = m.w.core.config.data_dir.join("crew-merge");
+    std::fs::create_dir_all(&root).unwrap();
+    let checkout = root.join("left-by-a-crash");
+    run_git(
+        &m.w.repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            &checkout.to_string_lossy(),
+            &m.tip().await,
+        ],
+    );
+    // A crash inside `worktree add` leaves the record locked as `initializing`; one `--force` cannot remove it, so the
+    // record would otherwise outlive the folder the sweep removes.
+    run_git(
+        &m.w.repo,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "initializing",
+            &checkout.to_string_lossy(),
+        ],
+    );
+    // Nothing is left `merging`, so the sweep is the whole of this recovery.
+    assert_eq!(m.w.core.recover_crew_merging(NOW + 5).await.unwrap(), 0);
+    assert!(
+        !checkout.exists(),
+        "the checkout a crash left was not removed"
+    );
+    let records = gitq(&m.w.repo, &["worktree", "list", "--porcelain"]).await;
+    assert!(
+        !records.contains("left-by-a-crash"),
+        "git still holds the record of the checkout that was removed:\n{records}"
+    );
+}
+
+#[tokio::test]
 async fn a_state_write_never_overwrites_what_another_writer_decided() {
     let (m, id) = queued().await;
     let store = &m.w.core.store;
