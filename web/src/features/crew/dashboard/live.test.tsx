@@ -278,7 +278,7 @@ describe("the dashboard in the Review tab", () => {
     window.location.hash = "#/crew/review/dashboard?repo=p-planner";
     render(<ReviewTab />);
     const row = await screen.findByRole("tablist", { name: "Review views" });
-    expect(within(row).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Review queue", "Dashboard"]);
+    expect(within(row).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Review queue", "Merge queue", "Digest", "Dashboard"]);
     expect(within(row).getByRole("tab", { name: "Dashboard" })).toHaveAttribute("aria-selected", "true");
     expect(within(row).getByRole("tab", { name: "Review queue" })).toHaveAttribute("aria-selected", "false");
     await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));

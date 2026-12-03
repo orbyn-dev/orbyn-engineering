@@ -39,6 +39,8 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "coverage", from: "escapes" },
     { name: "settings", section: "crew", crewPage: "capacity", repo: "p/app" },
     { name: "crew", tab: "review" },
+    { name: "crew", tab: "review", view: "merge-queue" },
+    { name: "crew", tab: "review", view: "digest" },
     { name: "crew", tab: "review", view: "dashboard" },
     { name: "crew", tab: "review", view: "dashboard", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escapes" },
@@ -84,8 +86,14 @@ describe("routes", () => {
     expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
     expect(parseRoute("#/crew/review/dashboard")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
     expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "review" });
+    // The Merge queue and the Digest are the tab's other two built sub-views.
+    expect(routeHref({ name: "crew", tab: "review", view: "merge-queue" })).toBe("#/crew/review/merge-queue");
+    expect(routeHref({ name: "crew", tab: "review", view: "digest" })).toBe("#/crew/review/digest");
+    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "review", view: "merge-queue" });
+    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "review", view: "digest" });
     // A sub-view belongs only to the tab that holds it.
     expect(parseRoute("#/crew/board/dashboard")).toEqual({ name: "crew", tab: "board" });
+    expect(parseRoute("#/crew/board/merge-queue")).toEqual({ name: "crew", tab: "board" });
     expect(parseRoute("#/crew/review/nope")).toEqual({ name: "crew", tab: "review" });
     // The Dashboard left Settings: the page is gone, and its old address opens the sub-view with the project it named.
     expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });

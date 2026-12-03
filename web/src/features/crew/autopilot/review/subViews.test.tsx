@@ -1,0 +1,106 @@
+import { render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MockApi } from "../../../../../mock/api";
+import { installMockFetch } from "../../../../test-support";
+import { ReviewTab } from "./ReviewTab";
+
+/**
+ * The Review tab's sub-views that were not there before: the Merge queue (`#/crew/review/merge-queue`, frames `mergequeue-main`,
+ * `mergequeue-removed` and `mergequeue-empty`) and the Digest (`#/crew/review/digest`, frames `digest-daily` and `digest-empty`), and
+ * the row of sub-views itself, which is drawn from the frames rather than from a list of everything the designs name.
+ */
+let mock: MockApi;
+beforeEach(() => {
+  mock = installMockFetch();
+  window.location.hash = "";
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.location.hash = "";
+});
+
+describe("the Merge queue sub-view of the Review tab", () => {
+  it("draws the service's queue in the order it sent it, with each candidate's state and risk tier and no branch the read lacks", async () => {
+    mock.reset("crew-review-queue");
+    window.location.hash = "#/crew/review/merge-queue";
+    render(<ReviewTab />);
+    const row = await screen.findByRole("tablist", { name: "Review views" });
+    expect(within(row).getByRole("tab", { name: "Merge queue" })).toHaveAttribute("aria-selected", "true");
+    const queue = await screen.findByRole("region", { name: "Merge queue" });
+    expect(queue).toHaveTextContent("3 candidates · 1 merged");
+    const [merged, rechecking, waiting] = within(queue).getAllByRole("listitem") as [HTMLElement, HTMLElement, HTMLElement];
+    expect(merged).toHaveTextContent("task-keys");
+    expect(merged).toHaveTextContent("Merged");
+    expect(merged).toHaveTextContent("6 files, 412 lines · claude");
+    expect(merged).toHaveTextContent("High");
+    expect(rechecking).toHaveTextContent("task-redirect");
+    expect(rechecking).toHaveTextContent("Re-checking combined");
+    expect(rechecking).toHaveTextContent("Medium");
+    expect(waiting).toHaveTextContent("task-docs");
+    expect(waiting).toHaveTextContent("Waiting for 2");
+    expect(waiting).toHaveTextContent("Low");
+    // The two notes the frame draws beside the list.
+    expect(screen.getByRole("region", { name: "How the queue works" })).toHaveTextContent("Verified work joins the queue in order.");
+    expect(screen.getByRole("region", { name: "Merging is code" })).toHaveTextContent("It merges when the required checks pass on the combined state");
+  });
+
+  it("says the queue is empty rather than drawing an empty list", async () => {
+    mock.reset("crew-empty");
+    window.location.hash = "#/crew/review/merge-queue";
+    render(<ReviewTab />);
+    expect(await screen.findByText("Nothing in the merge queue")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Merge queue" })).toBeNull();
+  });
+});
+
+describe("the Digest sub-view of the Review tab", () => {
+  it("draws what merged, what waits for review and what was reverted, and the areas whose mode moved", async () => {
+    mock.reset("crew-review-queue");
+    window.location.hash = "#/crew/review/digest";
+    render(<ReviewTab />);
+    const row = await screen.findByRole("tablist", { name: "Review views" });
+    expect(within(row).getByRole("tab", { name: "Digest" })).toHaveAttribute("aria-selected", "true");
+    const merged = await screen.findByRole("region", { name: "Merged" });
+    expect(merged).toHaveTextContent("1 High · 1 Low");
+    expect(merged).toHaveTextContent("task-keys");
+    expect(within(merged).getAllByRole("listitem")).toHaveLength(2);
+    const waiting = screen.getByRole("region", { name: "Waiting for your review" });
+    expect(waiting).toHaveTextContent("1 overdue");
+    expect(waiting).toHaveTextContent("crew/keys-rotate");
+    expect(waiting).toHaveTextContent("crew/docs-login");
+    expect(within(waiting).getByText("overdue")).toBeVisible();
+    const reverted = screen.getByRole("region", { name: "Reverted" });
+    expect(reverted).toHaveTextContent("task-returnTo");
+    expect(within(reverted).getAllByRole("listitem")).toHaveLength(1);
+    // What else the window held, one fact per line rather than a sentence the read does not state.
+    expect(screen.getByText("Also today")).toBeVisible();
+    expect(screen.getByText("auth/: full → on, lowered by the circuit breaker")).toBeVisible();
+    expect(screen.getByText("1 request that needed a person was denied")).toBeVisible();
+  });
+
+  it("draws the quiet day the frame draws, with its one line and the queue one click away", async () => {
+    mock.reset("crew-empty");
+    window.location.hash = "#/crew/review/digest";
+    render(<ReviewTab />);
+    expect(await screen.findByText("Nothing merged today")).toBeVisible();
+    expect(screen.getByText("Nothing merged in this window, and nothing is waiting for your review.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open the Review queue" })).toBeVisible();
+  });
+});
+
+describe("the Review tab's sub-view row", () => {
+  it("draws the entries the frames draw, in their order, and none for the two the designs name but draw no frame for", async () => {
+    mock.reset("crew-review-queue");
+    window.location.hash = "#/crew/review";
+    render(<ReviewTab />);
+    const row = await screen.findByRole("tablist", { name: "Review views" });
+    expect(within(row).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Review queue", "Merge queue", "Digest", "Dashboard"]);
+    expect(within(row).getByRole("tab", { name: "Review queue" })).toHaveAttribute("aria-selected", "true");
+    expect(within(row).getByRole("tab", { name: "Merge queue" })).toHaveAttribute("href", "#/crew/review/merge-queue");
+    expect(within(row).getByRole("tab", { name: "Digest" })).toHaveAttribute("href", "#/crew/review/digest");
+    expect(within(row).getByRole("tab", { name: "Dashboard" })).toHaveAttribute("href", "#/crew/review/dashboard");
+    // The Trust and Background sub-views have no frame of their own: the `background-*` frames draw the Crew Background tab.
+    expect(within(row).queryByRole("tab", { name: "Trust" })).toBeNull();
+    expect(within(row).queryByRole("tab", { name: "Background" })).toBeNull();
+  });
+});

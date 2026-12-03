@@ -14,6 +14,8 @@
  * `crew-inbox-question` is the Inbox's two question rows: one task with its lead thread and one without; every other
  * inbox source is empty.
  */
+import type { AutopilotDigest } from "../src/generated/AutopilotDigest.ts";
+import type { AutopilotMergeQueue } from "../src/generated/AutopilotMergeQueue.ts";
 import type { AutopilotReviewItem } from "../src/generated/AutopilotReviewItem.ts";
 import type { AutopilotWatch } from "../src/generated/AutopilotWatch.ts";
 import type { AutopilotReviewQueue } from "../src/generated/AutopilotReviewQueue.ts";
@@ -264,6 +266,53 @@ function notifyRows(scenario: string): NeedsYouItem[] {
   return [];
 }
 
+/**
+ * The Review tab's Merge queue sub-view (`mergequeue-main`, `mergequeue-removed`, `mergequeue-empty`): one candidate already merged,
+ * one being re-checked on the combined state and one waiting behind two others. The queue's own read carries no branch, no conflict
+ * risk and no candidate check line, so the mock sends none of them either.
+ */
+const mergeQueueBody = (empty: boolean): AutopilotMergeQueue => ({
+  entries: empty
+    ? []
+    : [
+        { task_id: "task-keys", crew_id: MOCK_CREW, state: "merged", risk: "high", reasons: [], areas: [], samples: [], engine: "claude", files: 6, lines: 412, mode: "full", note: null, released: false, queued_unix: NOW - 7200, ahead: 0, forge: null },
+        { task_id: "task-redirect", crew_id: MOCK_CREW, state: "merging", risk: "medium", reasons: [], areas: [], samples: [], engine: "claude", files: 2, lines: 22, mode: "full", note: null, released: false, queued_unix: NOW - 5400, ahead: 0, forge: null },
+        { task_id: "task-docs", crew_id: MOCK_CREW, state: "queued", risk: "low", reasons: [], areas: [], samples: [], engine: "codex", files: 1, lines: 8, mode: "full", note: null, released: false, queued_unix: NOW - 3600, ahead: 2, forge: null },
+      ],
+  total: empty ? 0 : 3,
+  next_offset: null,
+  forecast: { next_task_id: empty ? null : "task-docs", queued: empty ? 0 : 1, blocked: 0, waiting_for_person: 0, checked: 0, conflict_forecast: false, conflicts: [] },
+});
+
+/**
+ * The Review tab's Digest sub-view (`digest-daily`, `digest-empty`): what merged, what waits for review and what was reverted in the
+ * day, the areas whose mode moved, and the quiet day the frame draws instead of a blank page.
+ */
+const digestBody = (empty: boolean): AutopilotDigest => {
+  const merged = empty ? [] : [
+    { task_id: "task-keys", risk: "high" as const, merge_commit: "9be4410c0ffee0123456789abcdef0123456789a", merged_unix: NOW - 1800 },
+    { task_id: "task-docs", risk: "low" as const, merge_commit: "a1b2c3d4e5f60123456789abcdef0123456789ab", merged_unix: NOW - 9000 },
+  ];
+  const reverted = empty ? [] : [{ task_id: "task-returnTo", risk: "medium" as const, merge_commit: "0f9e8d7c6b5a0123456789abcdef0123456789ab", merged_unix: NOW - 2400 }];
+  return {
+    since_unix: NOW - 86_400,
+    until_unix: NOW,
+    merged,
+    merged_count: merged.length,
+    reverted,
+    reverted_count: reverted.length,
+    waiting_review: empty ? 0 : 2,
+    overdue: empty ? 0 : 1,
+    needs_person: 0,
+    denied: empty ? 0 : 1,
+    tripwires: 0,
+    areas_changed: empty ? [] : [{ project: "p-app", area: "auth/", kind: "demoted", from_mode: "full", to_mode: "on", decided_by: "breaker", at: NOW - 1200 }],
+    waited: 0,
+    still_open: 0,
+    quiet: empty,
+  };
+};
+
 /** The Needs you mock of one API instance: the tellings it has already answered live no longer than the instance. */
 export function createNeedsYouMock() {
   const announced = new Set<string>();
@@ -323,6 +372,8 @@ export function createNeedsYouMock() {
       const body: AutopilotReviewQueue = { items: scenario === "crew-review-queue-elsewhere-only" ? [] : list, total: scenario === "crew-review-queue-elsewhere-only" ? 0 : list.length, next_offset: null, waiting_elsewhere: elsewhere, now_unix: NOW };
       return { status: 200, body };
     }
+    if (path === "/api/crew/autopilot/merge-queue") return { status: 200, body: mergeQueueBody(empty) };
+    if (path === "/api/crew/autopilot/digest") return { status: 200, body: digestBody(empty) };
     if (path === "/api/crew/background") {
       const body: BackgroundCrewList = { crews: empty ? [] : [crew()], total: empty ? 0 : 1, next_offset: null };
       return { status: 200, body };

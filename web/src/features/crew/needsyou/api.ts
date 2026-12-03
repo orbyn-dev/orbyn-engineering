@@ -2,6 +2,8 @@
 // Held commands and stops come from `approvals/api.ts`. One write lives here: dismissing a shared needs-you item on this device.
 // Every answer goes through the guards that already exist. Every Crew route answers 404 while Crew Preview is off.
 import { ApiFailure, request } from "../../../api/client";
+import type { AutopilotDigest } from "../../../generated/AutopilotDigest";
+import type { AutopilotMergeQueue } from "../../../generated/AutopilotMergeQueue";
 import type { AutopilotReviewItem } from "../../../generated/AutopilotReviewItem";
 import type { AutopilotWatch } from "../../../generated/AutopilotWatch";
 import type { AutopilotReviewQueue } from "../../../generated/AutopilotReviewQueue";
@@ -61,6 +63,16 @@ export const needsApi = {
   },
   /** The first page of the after-merge Review queue, as the service sent it: the merges, the total and what waits elsewhere. */
   reviewPage: (signal?: AbortSignal): Promise<AutopilotReviewQueue> => get<AutopilotReviewQueue>(`/api/crew/autopilot/review?limit=${PAGE}&offset=0`, signal),
+  /**
+   * The merge queue in the order the service sends it: each candidate's state, position, size and risk tier, the queue's counts and
+   * the dry-run forecast of what would conflict now. One page, as the queue read is paged.
+   */
+  mergeQueue: (signal?: AbortSignal): Promise<AutopilotMergeQueue> => get<AutopilotMergeQueue>(`/api/crew/autopilot/merge-queue?limit=${PAGE}&offset=0`, signal),
+  /**
+   * What merged, what waits for review and what was reverted in the last `hours` (1 to 720; the service's own window). The daily
+   * digest asks for 24. It carries the counts and the merges, and the queue's read carries the rows of the waiting group.
+   */
+  digest: (hours: number, signal?: AbortSignal): Promise<AutopilotDigest> => get<AutopilotDigest>(`/api/crew/autopilot/digest?hours=${hours}`, signal),
   /** What the watch on main found: the merges with their watch state, the latest breaks and reverts, and a bisect in progress. */
   watch: (signal?: AbortSignal): Promise<AutopilotWatch> => get<AutopilotWatch>(`/api/crew/autopilot/watch?limit=${PAGE}&offset=0`, signal),
   /** The after-merge Review queue. */
