@@ -44,6 +44,8 @@ export interface SharedWaiting {
   twice: { items: NeedsYouItem[] };
   /** A merge the queue holds for the person's release (`merge_gate_waiting`). */
   gate: { items: NeedsYouItem[] };
+  /** A merge that landed and waits for the person's review (`merge_waiting`). */
+  review: { items: NeedsYouItem[] };
   /** A task whose worker asked the person a question (`task_needs_person`). */
   questions: { items: NeedsYouItem[] };
 }
@@ -81,7 +83,8 @@ export const needsApi = {
   /**
    * The shared Needs you read, once, for the kinds this inbox assembles from it: the watch rows (KC6: a watch that turned failing,
    * and one whose checks in a row could not run), the tasks whose worker could not be stopped (KC2) a task whose worker stopped
-   * twice after its one resume (KC8), a merge the queue holds for the person's release and the questions tasks ask the person. Every
+   * twice after its one resume (KC8), a merge the queue holds for the person's release, a merge that landed and waits for the
+   * person's review and the questions tasks ask the person. Every
    * other item is assembled by its own source in `useNeedsYou`. A watch row names its crate
    * through the background crew list, read for the name only. A stopped task's item carries its own name, engine and model, so no
    * board is read for it. A service without the read answers 404 and an older one never sends a kind: either way the rows are not
@@ -92,13 +95,14 @@ export const needsApi = {
     try {
       all = (await get<NeedsYouList>("/api/crew/needs-you", signal)).items;
     } catch (failure) {
-      if (failure instanceof ApiFailure && failure.status === 404) return { watch: { items: [], names: {} }, stopped: { items: [] }, twice: { items: [] }, gate: { items: [] }, questions: { items: [] } };
+      if (failure instanceof ApiFailure && failure.status === 404) return { watch: { items: [], names: {} }, stopped: { items: [] }, twice: { items: [] }, gate: { items: [] }, review: { items: [] }, questions: { items: [] } };
       throw failure;
     }
     const watchItems = all.filter((one) => one.kind === "watch_failing" || one.kind === "watch_could_not_run");
     const stoppedItems = all.filter((one) => one.kind === "could_not_stop");
     const twiceItems = all.filter((one) => one.kind === "worker_stopped_twice");
     const gateItems = all.filter((one) => one.kind === "merge_gate_waiting");
+    const reviewItems = all.filter((one) => one.kind === "merge_waiting");
     const questionRows = all.filter((one) => one.kind === "task_needs_person");
     // A watch's name is enrichment: when the crew list cannot be read the row keeps its id (as `watchItems` does for an unknown crew),
     // and the stopped-task rows still draw. An abort still stops the read.
@@ -106,7 +110,7 @@ export const needsApi = {
       if (signal?.aborted) throw failure;
       return {} as Record<string, string>;
     });
-    return { watch: { items: watchItems, names }, stopped: { items: stoppedItems }, twice: { items: twiceItems }, gate: { items: gateItems }, questions: { items: questionRows } };
+    return { watch: { items: watchItems, names }, stopped: { items: stoppedItems }, twice: { items: twiceItems }, gate: { items: gateItems }, review: { items: reviewItems }, questions: { items: questionRows } };
   },
   /**
    * Hides one dismissible shared item on this device. The audit row and the dismissal are the service's; the task, run or

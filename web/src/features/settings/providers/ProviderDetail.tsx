@@ -10,6 +10,7 @@ import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, CopyCommand, IconButton } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { useCrewFlag } from "../../crew";
 import { CodeModeSetting } from "../../codemode";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { NativeSessions } from "../maintenance/NativeSessions";
@@ -111,6 +112,9 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   const instance = store.instances.find((entry) => entry.id === engine.id);
   const opencode = (engine.instance_of ?? engine.id) === "opencode";
   const claudePath = engine.id === "claude";
+  // The Crew tier mapping, and the page that holds it, exist only while the service says Crew is on: the
+  // tier read answers 404 otherwise, so the row is left out rather than linking to a page this device lacks.
+  const crewOn = useCrewFlag();
   const removable = instance !== undefined || engine.tier !== "native";
   const hasNewer = engine.latest !== null && engine.latest !== engine.version;
   const recheck = async () => {
@@ -162,9 +166,9 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {engine.installed ? (engine.auth === "logged_out"
         ? <><p className="set-grp">Models</p><div className="set-card"><span className="t3">Sign in to see the models this account can use.</span></div></>
         : <Models engine={engine} />) : null}
-      {opencode ? <SettingGroup>
+      {opencode && crewOn ? <SettingGroup>
         <SettingRow title="Crew tier mapping" description="Crew maps its tiers to OpenCode models in Settings › Crew.">
-          <Button small disabled>Open Settings › Crew</Button><span className="set-pill planned dot">Planned</span>
+          <Button small onClick={() => navigate({ name: "settings", section: "crew" })}>Open Settings › Crew</Button>
         </SettingRow>
       </SettingGroup> : null}
       {engine.installed && !opencode ? <NativeSessions engine={engine} /> : null}

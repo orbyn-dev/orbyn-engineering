@@ -304,3 +304,37 @@ for (const width of [390, 460]) {
     });
   }
 }
+
+/**
+ * How the facts box (`.cx-fkv`) draws each key and its value, as the browser painted them. The page's fixed 96 px key column
+ * wraps a label over three lines once Settings' list leaves the page about 320 px, so below 460 px the box is one column and
+ * every key sits above its value; above it the two sit on one row again.
+ */
+async function factsShape(page: Page) {
+  return page.evaluate(() => {
+    const box = document.querySelector(".cx-t14pg .cx-fbx .cx-fkv");
+    if (!(box instanceof HTMLElement)) throw new Error("no facts box");
+    const cells = [...box.children].map((node) => node.getBoundingClientRect());
+    if (cells.length < 4) throw new Error(`the facts box drew ${cells.length} cells`);
+    const shapes = new Set<string>();
+    for (let at = 0; at + 1 < cells.length; at += 2) {
+      const key = cells[at]!;
+      const value = cells[at + 1]!;
+      const stacked = key.bottom <= value.top + 1;
+      const beside = Math.abs(key.top - value.top) < 2 && key.right <= value.left + 1;
+      shapes.add(stacked ? "stacked" : beside ? "beside" : "neither");
+    }
+    return [...shapes].join(",");
+  });
+}
+
+test(`the review coverage facts box stacks its keys above their values at ${NARROW}px, and not at ${WIDE}px`, async ({ page }) => {
+  await page.setViewportSize({ width: NARROW, height: 900 });
+  await openCrew(page, "#/settings/crew/capacity/coverage?repo=p-app", "crew-capacity");
+  await expect(page.locator(".cx-t14pg .cx-fbx .cx-fkv").first()).toBeVisible();
+  await expect.poll(() => factsShape(page), { message: "every key above its value at the narrow width" }).toBe("stacked");
+
+  // The same page in a window with room for the design's key column: beside again, so the rule is a width rule, not a permanent one.
+  await page.setViewportSize({ width: WIDE, height: 900 });
+  await expect.poll(() => factsShape(page), { message: "every key beside its value at the wide width" }).toBe("beside");
+});
