@@ -204,6 +204,7 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option is a
 - **Untrusted text.** Titles are cut to 256 characters, labels to 200 and at most 100 of them, user names to 100
   and at most 50 assignees, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for instructions
   and the draft framing above is unchanged.
+- **Activity.** The detail carries the issue's close and reopen events from `GET .../issues/{iid}/resource_state_events` (the newest 50 asked newest first, shown oldest first; only `Issue` events of state `closed` or `reopened`, with no close reason because GitLab keeps none), best effort: a timeline that cannot be read leaves `activity` empty.
 - **Planned, not built.** Linked merge requests (`linked_pull_requests` stays empty), "won't fix" and other close
   reasons (`close_reason` stays `null`), a tracker state name other than Open and Closed, and the list's `sort`
   order (accepted and not ordered by). Thread link, start-thread, draft and find already work through list and detail.

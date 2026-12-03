@@ -13,9 +13,10 @@ use super::{
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueAssigneeCandidate, IssueCandidateLabel, IssueCandidates, IssueCloseReason,
-    IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction, IssueReactionCount,
-    IssueState, IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
+    IssueActivity, IssueActivityKind, IssueActor, IssueAssigneeCandidate, IssueCandidateLabel,
+    IssueCandidates, IssueCloseReason, IssueComment, IssueCounts, IssueDetail, IssueLabel,
+    IssueReaction, IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, IssueTemplate,
+    TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -618,6 +619,37 @@ fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
             .and_then(Value::as_u64)
             .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
     })
+}
+
+/// How many events one issue read keeps (docs/issues.md); a hostile answer is cut here again.
+const MAX_ACTIVITY: usize = 50;
+
+/// The state changes in one `resource_state_events` answer: a close and a reopen, as GitLab's own timeline dates
+/// them, in the order the answer lists them. Anything else GitLab records (merged, locked), an event of another
+/// resource and an event nothing dates is not shown. GitLab keeps no reason for a close, so none is carried.
+fn activity(events: &[Value]) -> Vec<IssueActivity> {
+    events
+        .iter()
+        .filter(|event| event.get("resource_type").and_then(Value::as_str) == Some("Issue"))
+        .filter_map(|event| {
+            let kind = match event.get("state").and_then(Value::as_str) {
+                Some("closed") => IssueActivityKind::Closed,
+                Some("reopened") => IssueActivityKind::Reopened,
+                _ => return None,
+            };
+            let at = text(event, "created_at");
+            if at.is_empty() {
+                return None;
+            }
+            Some(IssueActivity {
+                kind,
+                actor: event.get("user").and_then(actor),
+                at,
+                close_reason: None,
+            })
+        })
+        .take(MAX_ACTIVITY)
+        .collect()
 }
 
 /// The people's comments from these notes, oldest first. GitLab's system notes are events, not comments.
@@ -1262,13 +1294,35 @@ impl IssueSource for GitLab {
                 _ => break,
             }
         }
+        // The state changes come with the detail, best effort: the newest 50 asked newest first, then put oldest
+        // first. A timeline GitLab will not answer leaves the issue shown with no event known (docs/issues.md).
+        let activity = match self
+            .fetch(
+                &format!("{issue_path}/resource_state_events"),
+                &[
+                    ("per_page", MAX_ACTIVITY.to_string()),
+                    ("sort", "desc".to_owned()),
+                ],
+                "issue",
+            )
+            .await
+            .ok()
+            .and_then(|events| parse(&events.body).ok())
+        {
+            Some(Value::Array(rows)) => {
+                let mut events = activity(&rows);
+                events.reverse();
+                events
+            }
+            _ => Vec::new(),
+        };
         Ok(IssueDetail {
             summary,
             body: cut(&text(&value, "description"), MAX_BODY_BYTES).to_owned(),
             comments,
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
-            activity: Vec::new(),
+            activity,
             reactions: None,
             states: Some(gitlab_states()),
         })
@@ -1282,3 +1336,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gitlab_origin_tests.rs"]
 mod origin_tests;
+
+#[cfg(test)]
+#[path = "gitlab_activity_tests.rs"]
+mod activity_tests;
