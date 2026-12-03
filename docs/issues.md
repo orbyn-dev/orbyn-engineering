@@ -976,9 +976,9 @@ create form; nothing feeds it to an engine.
 - **Linear**: the team's own templates, read from the team query (`templates { id name description content type
   hasFormFields templateData }`). Only body-shaped `issue` templates travel: a form-shaped one renders on Linear's
   site and this shape carries no form, so it is skipped; a template's `labelIds` become the label names the create
-  form shows. At most 50 and 16 KiB of body. A failed label read is swallowed: the templates answer with empty labels
-  rather than failing the read. [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548) tracks making that
-  visible.
+  form shows. At most 50 and 16 KiB of body. A failed label read is the tracker's failure, not an empty label set: the
+  read answers an error instead of templates without their labels, because a create filled from one would not carry what
+  the team's template sets. A team with no templates reads no labels.
 - **GitHub**: the repository's markdown issue templates, read through the person's own `gh` (below). **Forgejo** has
   **no issue-template endpoint** either: its templates are repository files under `.forgejo`, `.gitea`, `.github` or `docs`
   `ISSUE_TEMPLATE`, read through its contents API (below). **Azure DevOps** has no issue
