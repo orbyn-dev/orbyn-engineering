@@ -53,14 +53,18 @@ const LABEL_PAGE: usize = 50;
 const MAX_LABEL_PAGES: u32 = 5;
 const MAX_REACTION_PAGES: u32 = 2;
 /// The folders a repository keeps its issue templates in, in the order Forgejo itself looks: the new `.forgejo`
-/// custom folder first and then the older `.gitea` one, each under either spelling of the folder name it documents
+/// custom folder first, then `.gitea`, `.github` and `docs`, each under either spelling of the folder name it documents
 /// (docs/issues.md, "As built (#1548)"). The first one that exists, which is the first whose listing answers, is the
 /// one read: the list and the per-id read both resolve the folder here, so they answer the same folder.
-const TEMPLATE_FOLDERS: [&str; 4] = [
+const TEMPLATE_FOLDERS: [&str; 8] = [
     ".forgejo/ISSUE_TEMPLATE",
     ".forgejo/issue_template",
     ".gitea/ISSUE_TEMPLATE",
     ".gitea/issue_template",
+    ".github/ISSUE_TEMPLATE",
+    ".github/issue_template",
+    "docs/ISSUE_TEMPLATE",
+    "docs/issue_template",
 ];
 /// The most labels and the most people one candidates read answers (docs/issues.md, "Issue writes and list
 /// controls"); the route caps the answer again, so a reader cannot exceed it.

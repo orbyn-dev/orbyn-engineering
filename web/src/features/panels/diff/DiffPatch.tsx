@@ -162,10 +162,12 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   const send = () => {
     if (!range) return;
     const have = useComposerChips.getState().chips[threadId] ?? [];
-    if (have.some((chip) => chip.kind === "file" && chip.path === path && chip.line === range.line && (chip.endLine ?? range.line) === range.endLine)) return;
+    if (have.some((chip) => chip.kind === "file" && chip.path === path && chip.repoId === repoId && chip.line === range.line && (chip.endLine ?? range.line) === range.endLine)) return;
     const chip: ComposerChip = {
       id: chipId(), kind: "file", path, line: range.line, fromDiff: true, excerpt: range.excerpt, language: languageForPath(path),
       ...(range.endLine !== range.line ? { endLine: range.endLine } : {}),
+      ...(repoId === undefined ? {} : { repoId }),
+      ...(repoName === undefined ? {} : { repoName }),
     };
     if (charactersOver(promptWithChips(useUi.getState().drafts[threadId] ?? "", [...have, chip]))) {
       setError("This selection would make your message too long. Shorten it before adding it.");

@@ -152,7 +152,7 @@ function Folders({
     if (busy) return;
     setError(null);
     try {
-      const chosen = await pickFolder();
+      const chosen = await pickFolder(expanded);
       if (chosen !== null) enter(chosen);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The folder dialog did not open. Type the path instead.");

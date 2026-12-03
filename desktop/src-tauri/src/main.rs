@@ -575,9 +575,10 @@ fn main() {
                     open_link(&links, url.to_string());
                 }
             });
-            // The installer registers the scheme; a portable copy does it here.
+            // The installer registers the configured schemes; a portable copy does it here.
+            // A check build with no configured schemes must not replace the person's handler.
             #[cfg(windows)]
-            let _ = app.deep_link().register("orbyn");
+            let _ = app.deep_link().register_all();
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 for url in urls {
                     open_link(&handle, url.to_string());
