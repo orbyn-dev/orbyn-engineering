@@ -1435,7 +1435,7 @@ mod preference_consumer_tests {
             .into(),
         )
         .unwrap();
-        let report = core.storage_cleanup(false).await.unwrap();
+        let report = core.storage_cleanup(false, None).await.unwrap();
         assert!(
             Path::new(&worktree.path).exists(),
             "a pass keeps an unsettled thread's worktree"

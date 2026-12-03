@@ -194,6 +194,14 @@ pub struct OtlpResult {
 }
 
 wire! {
+/// The project that owns a worktree a cleanup names.
+pub struct CleanupProject {
+    pub id: String,
+    pub name: String,
+}
+}
+
+wire! {
 pub struct CleanupEntry {
     /// `worktree`, `artifact` or `log`.
     pub kind: String,
@@ -209,6 +217,10 @@ pub struct CleanupEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bytes: Option<u64>,
+    /// The project that owns the worktree. Absent for artifact and log entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<CleanupProject>,
 }
 }
 

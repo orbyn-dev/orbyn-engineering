@@ -1671,6 +1671,10 @@ lifecycle tick then runs a real pass when no report is stored or its `ran_at` is
 least that many days old, and records the report like a manual run. A pass already
 running makes it skip, a failure is logged at debug and retried on the next tick, and
 a stored preference that is not valid never starts one. `?dry_run=true` only reports.
+`kinds` (`worktree`, `artifact`, `log`; a JSON body list on the POST or `?kinds=a,b` on
+either route) limits a pass to those kinds, which alone are read, removed and recorded in the
+report; absent means all, and an unknown or empty list is a 400. A worktree entry names its
+owning `project` (`id`, `name`).
 Database repair is a `VACUUM`, refused during a run, and suggested at
 1 GiB reclaimable. The OTLP check posts an empty export to the entered absolute
 HTTP(S) URL and reports its status without following redirects. Localhost and LAN

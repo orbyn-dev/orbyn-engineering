@@ -7,8 +7,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use orbyn_contracts::{
-    CleanupEntry, CleanupGroup, CleanupPreview, CleanupReport, DatabaseStorage, Diagnostics,
-    OtlpResult,
+    CleanupEntry, CleanupGroup, CleanupPreview, CleanupProject, CleanupReport, DatabaseStorage,
+    Diagnostics, OtlpResult,
 };
 use serde_json::{Value, json};
 
@@ -71,6 +71,56 @@ fn tree_size(path: &Path) -> (u64, bool) {
     (total, false)
 }
 
+/// The entry kinds a cleanup can touch.
+const CLEANUP_KINDS: [&str; 3] = ["worktree", "artifact", "log"];
+
+/// Which entry kinds one pass covers. A missing filter is every kind.
+#[derive(Clone, Copy)]
+struct Kinds {
+    worktree: bool,
+    artifact: bool,
+    log: bool,
+}
+
+impl Kinds {
+    const ALL: Self = Self {
+        worktree: true,
+        artifact: true,
+        log: true,
+    };
+
+    fn parse(kinds: Option<&[String]>) -> Result<Self> {
+        let Some(kinds) = kinds else {
+            return Ok(Self::ALL);
+        };
+        let mut chosen = Self {
+            worktree: false,
+            artifact: false,
+            log: false,
+        };
+        for kind in kinds {
+            match kind.as_str() {
+                "worktree" => chosen.worktree = true,
+                "artifact" => chosen.artifact = true,
+                "log" => chosen.log = true,
+                _ => {
+                    return Err(CoreError::Invalid(format!(
+                        "Unknown cleanup kind. Use one or more of: {}.",
+                        CLEANUP_KINDS.join(", ")
+                    )));
+                }
+            }
+        }
+        if !(chosen.worktree || chosen.artifact || chosen.log) {
+            return Err(CoreError::Invalid(format!(
+                "Name at least one cleanup kind: {}.",
+                CLEANUP_KINDS.join(", ")
+            )));
+        }
+        Ok(chosen)
+    }
+}
+
 fn days(rules: &Value, key: &str) -> Option<i64> {
     rules.get(key).and_then(Value::as_i64)
 }
@@ -97,6 +147,7 @@ fn sweep(folder: &Path, kind: &str, age: i64, dry_run: bool, entries: &mut Vec<C
                 reason: format!("Older than {age} days"),
                 eligible: true,
                 bytes: dry_run.then(|| item.metadata().map_or(0, |meta| meta.len())),
+                project: None,
             });
         }
     }
@@ -237,7 +288,7 @@ impl Core {
         if !self.automatic_cleanup_due() {
             return;
         }
-        if let Err(error) = self.cleanup_pass(false).await {
+        if let Err(error) = self.cleanup_pass(false, Kinds::ALL).await {
             tracing::debug!(%error, "automatic cleanup failed; the next tick retries");
         }
     }
@@ -269,26 +320,40 @@ impl Core {
     }
 
     /// Applies the retention rules, or with `dry_run` only says what they would do.
-    pub async fn storage_cleanup(&self, dry_run: bool) -> Result<CleanupReport> {
+    ///
+    /// `kinds` limits the pass to `worktree`, `artifact` and `log` entries; `None` covers all
+    /// three. A kind left out is not read, removed or written into the report.
+    pub async fn storage_cleanup(
+        &self,
+        dry_run: bool,
+        kinds: Option<&[String]>,
+    ) -> Result<CleanupReport> {
+        let kinds = Kinds::parse(kinds)?;
         let _admission = self.cleanup_policy_gate.write().await;
-        self.cleanup_pass(dry_run).await
+        self.cleanup_pass(dry_run, kinds).await
     }
 
     /// The pass itself; its caller holds the cleanup gate's write side.
-    async fn cleanup_pass(&self, dry_run: bool) -> Result<CleanupReport> {
-        let worktree_policies = self.worktree_retention()?;
+    async fn cleanup_pass(&self, dry_run: bool, kinds: Kinds) -> Result<CleanupReport> {
+        let worktree_policies = if kinds.worktree {
+            self.worktree_retention()?
+        } else {
+            std::collections::BTreeMap::new()
+        };
         let rules = self.preference("storage_cleanup", None)?;
         let mut entries = Vec::new();
-        if let Some(age) = days(&rules, "browser_artifacts_after_days") {
+        if let Some(age) = days(&rules, "browser_artifacts_after_days").filter(|_| kinds.artifact) {
             let folder = self.config.data_dir.join("browser-artifacts");
             sweep(&folder, "artifact", age, dry_run, &mut entries);
         }
-        if let Some(age) = days(&rules, "logs_after_days") {
+        if let Some(age) = days(&rules, "logs_after_days").filter(|_| kinds.log) {
             let folder = self.config.data_dir.join("logs");
             sweep(&folder, "log", age, dry_run, &mut entries);
         }
-        self.sweep_worktrees(&worktree_policies, dry_run, &mut entries)
-            .await?;
+        if kinds.worktree {
+            self.sweep_worktrees(&worktree_policies, dry_run, &mut entries)
+                .await?;
+        }
         let report = CleanupReport {
             dry_run,
             ran_at: now(),
@@ -303,8 +368,8 @@ impl Core {
 
     /// What a cleanup run now would remove, with counts and sizes. It reads and
     /// changes nothing, so it is safe to ask at any time.
-    pub async fn storage_preview(&self) -> Result<CleanupPreview> {
-        let entries = self.storage_cleanup(true).await?.entries;
+    pub async fn storage_preview(&self, kinds: Option<&[String]>) -> Result<CleanupPreview> {
+        let entries = self.storage_cleanup(true, kinds).await?.entries;
         let mut groups: Vec<CleanupGroup> = Vec::new();
         for entry in &entries {
             let index = groups
@@ -422,6 +487,10 @@ impl Core {
                     reason,
                     eligible: !shared,
                     bytes: None,
+                    project: Some(CleanupProject {
+                        id: project.id.clone(),
+                        name: project.name.clone(),
+                    }),
                 };
                 let mut partial = false;
                 if shared {
@@ -589,6 +658,47 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_kind_filter_limits_the_pass_and_refuses_unknown_names() {
+        let dir = TempDir::new();
+        let core = Core::open(CoreConfig::new(
+            dir.path().join("data"),
+            "http://127.0.0.1:1".into(),
+        ))
+        .unwrap();
+        let logs = dir.path().join("data/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("a.log"), "1").unwrap();
+        core.set_preferences(
+            None,
+            &std::collections::BTreeMap::from([(
+                "storage_cleanup".to_owned(),
+                json!({ "logs_after_days": 0 }),
+            )]),
+        )
+        .unwrap();
+        let only = |kind: &str| Some(vec![kind.to_owned()]);
+
+        let report = core
+            .storage_cleanup(false, only("worktree").as_deref())
+            .await
+            .unwrap();
+        assert!(report.entries.is_empty());
+        assert!(logs.join("a.log").exists(), "a log is not a worktree");
+
+        for bad in [Some(vec!["thread".to_owned()]), Some(vec![])] {
+            assert!(matches!(
+                core.storage_cleanup(false, bad.as_deref()).await,
+                Err(CoreError::Invalid(_))
+            ));
+        }
+
+        core.storage_cleanup(false, only("log").as_deref())
+            .await
+            .unwrap();
+        assert!(!logs.join("a.log").exists());
+    }
+
     #[test]
     fn a_tree_is_measured_by_its_files_in_every_folder() {
         let dir = TempDir::new();
@@ -619,7 +729,7 @@ mod tests {
         )
         .unwrap();
 
-        let preview = core.storage_preview().await.unwrap();
+        let preview = core.storage_preview(None).await.unwrap();
 
         assert_eq!(preview.bytes, 10);
         assert!(
@@ -710,7 +820,7 @@ mod tests {
         let dir = TempDir::new();
         let core = cleanup_core(&dir);
         set_cleanup_rules(&core, json!({ "logs_after_days": 0, "auto_every_days": 1 }));
-        core.storage_cleanup(false).await.unwrap();
+        core.storage_cleanup(false, None).await.unwrap();
         let file = log_file(&core, "later.log");
 
         core.auto_cleanup().await;

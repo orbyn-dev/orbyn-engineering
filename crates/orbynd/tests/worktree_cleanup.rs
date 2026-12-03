@@ -773,3 +773,145 @@ async fn a_tag_named_like_the_branch_does_not_hide_the_merge() {
     assert!(!path.exists(), "{report}");
     service.stop().await;
 }
+
+// The `kinds` filter and the owning project on worktree entries.
+
+/// Every kind is due: a settled worktree, an old log and an old browser artifact.
+async fn all_kinds_due(
+    dir: &TempDir,
+    service: &Service,
+    base: &str,
+    name: &str,
+) -> (String, PathBuf, PathBuf, PathBuf) {
+    let project = project_of(service, base).await;
+    assert_eq!(
+        put(
+            service,
+            None,
+            json!({"storage_cleanup":{
+                "worktree_settled_after_days":0,
+                "logs_after_days":0,
+                "browser_artifacts_after_days":0
+            }})
+        )
+        .await,
+        200
+    );
+    let (_, path) = tree(service, &project, name).await;
+    let logs = dir.path().join("data/logs");
+    let artifacts = dir.path().join("data/browser-artifacts");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let (log, artifact) = (logs.join("old.log"), artifacts.join("old.png"));
+    std::fs::write(&log, "x").unwrap();
+    std::fs::write(&artifact, "x").unwrap();
+    (project, path, log, artifact)
+}
+
+/// The distinct kinds in a report, sorted: the service's own log files count as `log` too.
+fn kinds_of(report: &Value) -> Vec<&str> {
+    let mut kinds: Vec<&str> = report["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["kind"].as_str().unwrap())
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    kinds
+}
+
+#[tokio::test]
+async fn a_worktree_only_run_leaves_logs_and_artifacts_and_reports_only_the_worktree() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (_, path, log, artifact) = all_kinds_due(&dir, &service, &base, "only-trees").await;
+    let (code, report) = service
+        .send("/api/storage/cleanup", json!({"kinds":["worktree"]}))
+        .await;
+    assert_eq!(code, 200, "{report}");
+    assert_eq!(kinds_of(&report), ["worktree"]);
+    assert!(!path.exists());
+    assert!(log.exists() && artifact.exists());
+    let saved = service.json("/api/storage/cleanup").await;
+    assert_eq!(kinds_of(&saved), ["worktree"], "the report is what ran");
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_preview_and_the_query_form_take_the_same_filter() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (_, path, log, _) = all_kinds_due(&dir, &service, &base, "preview-kinds").await;
+    let preview = service.json("/api/storage/cleanup/preview?kinds=log").await;
+    assert_eq!(kinds_of(&preview), ["log"]);
+    assert_eq!(preview["groups"].as_array().unwrap().len(), 1);
+    let (code, report) = service
+        .send("/api/storage/cleanup?kinds=log,artifact", json!({}))
+        .await;
+    assert_eq!(code, 200, "{report}");
+    assert!(!log.exists() && path.exists());
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn no_kinds_still_removes_every_kind() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (_, path, log, artifact) = all_kinds_due(&dir, &service, &base, "all-kinds").await;
+    let report = clean(&service).await;
+    assert_eq!(kinds_of(&report), ["artifact", "log", "worktree"]);
+    assert!(!path.exists() && !log.exists() && !artifact.exists());
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn an_unknown_or_empty_kind_is_a_400_that_names_the_allowed_ones() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (_, path, log, _) = all_kinds_due(&dir, &service, &base, "bad-kinds").await;
+    for body in [json!({"kinds":["worktree","thread"]}), json!({"kinds":[]})] {
+        let (code, error) = service.send("/api/storage/cleanup", body).await;
+        assert_eq!(code, 400, "{error}");
+        assert_eq!(error["code"], "invalid_input");
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("worktree, artifact, log"),
+            "names the allowed kinds: {message}"
+        );
+    }
+    let bad = service
+        .get("/api/storage/cleanup/preview?kinds=thread")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status().as_u16(), 400);
+    assert!(
+        path.exists() && log.exists(),
+        "a refused request removes nothing"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn worktree_entries_name_their_project_and_log_entries_do_not() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (project, _, _, _) = all_kinds_due(&dir, &service, &base, "named-owner").await;
+    let name = service.json("/api/projects").await[0]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let expected = json!({"id":project,"name":name});
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    for entries in [&preview["entries"], &clean(&service).await["entries"]] {
+        let entries = entries.as_array().unwrap();
+        let tree = entries.iter().find(|e| e["kind"] == "worktree").unwrap();
+        assert_eq!(tree["project"], expected);
+        for other in entries.iter().filter(|e| e["kind"] != "worktree") {
+            assert!(other.get("project").is_none(), "{other}");
+        }
+        assert!(entries.iter().any(|e| e["kind"] == "log"));
+    }
+    service.stop().await;
+}
