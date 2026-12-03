@@ -49,8 +49,9 @@ describe("Open-source licences", () => {
     list();
     await user.click(screen.getByRole("button", { name: "Read the OFL-1.1 notice for @fontsource-variable/geist" }));
     // Safari does not make a plain overflow container a tab stop, so the scrollable notice needs its own
-    // tabindex and an accessible name to be reachable and announced by keyboard.
-    const pre = screen.getByLabelText("@fontsource-variable/geist LICENSE licence text");
+    // tabindex and an accessible name to be reachable and announced by keyboard, and the region role makes a
+    // screen reader announce the notice by its file name when the keyboard lands on it.
+    const pre = screen.getByRole("region", { name: "@fontsource-variable/geist LICENSE licence text" });
     expect(pre.tagName).toBe("PRE");
     expect(pre).toHaveAttribute("tabindex", "0");
     expect(pre).toHaveAccessibleName("@fontsource-variable/geist LICENSE licence text");
