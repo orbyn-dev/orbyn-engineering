@@ -807,6 +807,17 @@ describe("the Run tab", () => {
     expect(linkReads).toBe(2);
   });
 
+  it("keeps the requested Run tab drawn and selected while its lookup is pending", async () => {
+    // A run link read that never answers: the tab the way in asked for stays drawn, selected and tabbable meanwhile.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    const run = screen.getByRole("tab", { name: "Run" });
+    expect(run).toHaveAttribute("aria-selected", "true");
+    expect(run).toHaveAttribute("tabindex", "0");
+    expect(screen.getByText("Opening the run page")).toBeInTheDocument();
+  });
+
   it("leaves the run page for the Summary when no run link names a run", async () => {
     const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
     vi.stubGlobal("fetch", fetch);

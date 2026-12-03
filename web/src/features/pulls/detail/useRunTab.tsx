@@ -9,12 +9,13 @@ import type { Tab } from "./PullDetailParts";
  * The pull request's Crew run, as the service's own run link read names it (`docs/crew-run-page.md`): the Run tab and the
  * header's marker are that one answer, so a page that draws no tab draws no marker. Only the ledger of the device that ran
  * the crew names a run, so another device's ledger names none and draws neither (`runpage-other-device`). A tab named by
- * the way in (the list's marker) waits for the answer: only a successful answer that names no run moves back to the
- * Summary. A failed read names nothing either, so it keeps the requested tab and hands back the failure, which the page
- * shows with Retry rather than opening the Summary as though the run were absent.
+ * the way in (the list's marker) waits for the answer and stays drawn while it comes: only a successful answer that names
+ * no run moves back to the Summary. A failed read names nothing either, so it keeps the requested tab and reports the
+ * failure with Retry instead of opening the Summary as though the run were absent.
  */
 export function useRunTab({ projectId, number, page, initialTab }: { projectId: string; number: number; page: boolean; initialTab?: Tab }) {
   const crewPreview = useCrewFlag();
+  const askedForRun = initialTab === "run";
   const [tab, setTab] = useState<Tab>(initialTab ?? "summary");
   const read = useAsync(`pull-run:${projectId}:${number}:${page}:${crewPreview}`, (signal) => (page ? runLinkClient().forPull(projectId, number, signal) : Promise.resolve(null)));
   const task = read.data?.task ?? null;
@@ -30,6 +31,7 @@ export function useRunTab({ projectId, number, page, initialTab }: { projectId: 
     if (tab === "run" && read.status === "ready" && task === null) setTab("summary");
   }, [tab, task, read.status]);
   const mark = task !== null ? <RunMark pull={number} onOpen={() => setTab("run")} /> : null;
-  const runFailure = initialTab === "run" ? failure : null;
-  return { tab, setTab, runTask: task, mark, runFailure, retryRun: read.reload };
+  const runPending = askedForRun && read.status === "loading";
+  const runFailure = askedForRun ? failure : null;
+  return { tab, setTab, runTask: task, mark, runPending, runFailure, retryRun: read.reload };
 }
