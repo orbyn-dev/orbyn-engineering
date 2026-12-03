@@ -4,6 +4,7 @@
 //! inside a worktree passes [`guard`]. Reads that cost a process answer from the last
 //! known value and refresh in the background ([`ExplorerReads`]); writes recheck authority.
 
+mod branch;
 mod guard;
 mod member;
 mod remove;
@@ -12,6 +13,7 @@ mod tree;
 mod watch;
 mod write;
 
+pub use branch::BranchFollow;
 pub use watch::ExplorerWatch;
 
 /// A person's path cleaned for a file route: relative, `/` separators, nothing to resolve

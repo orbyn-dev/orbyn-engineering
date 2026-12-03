@@ -2369,11 +2369,20 @@ and subscribes topics with plain POSTs. The old routes stay.
   `not_found` (the thread is gone) or `gone` (an explorer watch stopped).
 - `POST /api/stream/{id}/subscribe` `{topic, last_seq?}` and `POST /api/stream/{id}/unsubscribe` `{topic}` answer 204. A
   subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
-  explorer pairs); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
+  explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
-- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}` and `explorer:{json [[project, worktree], ...]}` (the
-  worktree filter belongs to that subscription). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
+- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `explorer:{json [[project, worktree], ...]}` (the
+  worktree filter belongs to that subscription) and `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
   newest answers `resync`. The other topics send a snapshot on subscribe and `seq: null`.
+- `vcs-branch:` sends, first and per worktree, `{project_id, worktree_id, branch, detached, head, upstream, ahead, behind}` read
+  from Git now (`branch` is null when HEAD is detached; the counts are against the upstream, 0 with none), then one more frame
+  each time any of those differs from the last one sent. The topic takes the same explorer lease as `explorer:` (its limits and
+  refusals: at most 32 worktrees, unknown ids 404) and adds no watcher or timer: the explorer's `data_changed`
+  `explorer:<project>` is the cue, a burst of cues is folded into one read after 500 ms, and a read equal to the last sent sends
+  nothing. Limit: the explorer's watch skips Git's own folder, so a commit or fetch that changes no working-tree file is seen at
+  the next cue (a run ending, an Orbyn git action, any file change in the project), not at once. When the lease stops it ends
+  with `closed` `gone`, like `explorer:`. Core: `project/explorer/branch.rs`; the read is the one `POST .../vcs/refresh-status`
+  uses (`source_control::scm::checkout_position`).
 - A stream belongs to the credential that opened it; another credential, or an id that ended or never was, is 410 `gone` (so a client can tell it from an unknown thread, 404 `not_found`).
   Limits: 64 topics per stream (400), 16 open streams per credential (429 `rate_limited`), a queue of 1,024 frames. A client
   that takes no frame for 30 seconds with the queue full has its whole stream closed, which ends every topic task and releases

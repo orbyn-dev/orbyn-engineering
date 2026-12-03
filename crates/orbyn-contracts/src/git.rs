@@ -86,6 +86,25 @@ pub struct VcsStatus {
 }
 
 wire! {
+/// What the `vcs-branch:` stream sends for one worktree: where its checkout stands, without the working-tree counts the explorer
+/// already carries. The first frame is the state now; later frames follow a change of branch, HEAD, tracking ref or distance.
+pub struct VcsBranch {
+    pub project_id: String,
+    pub worktree_id: String,
+    /// The branch HEAD points at; `None` when HEAD is detached.
+    pub branch: Option<String>,
+    pub detached: bool,
+    /// The abbreviated checked-out commit.
+    pub head: String,
+    /// The ref the branch tracks, such as `origin/main`; `None` when it tracks none.
+    pub upstream: Option<String>,
+    /// Commits this checkout has that its upstream does not, and the reverse.
+    pub ahead: u32,
+    pub behind: u32,
+}
+}
+
+wire! {
 pub struct CreateBranch {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
