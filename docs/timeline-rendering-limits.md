@@ -93,9 +93,10 @@ the entry out. An empty list with an unavailable platform is a different state, 
 the panel is drawn for it only while the entry opens — at least one platform
 available, or the setup hub answering — where it shows that platform's sentence
 above the empty list; with no platform available and no setup hub, the entry stays
-disabled with that platform's sentence and no Devices tab opens. The only other Device control is the browser's viewport toolbar. The
-disabled entry was therefore correct, and this row built no part of it. The
-pre-existing tab-strip regression covers the add-tab menu
+disabled with that platform's sentence and no Devices tab opens. The only other
+Device control is the browser's viewport toolbar. The disabled entry was therefore
+correct, and this row built no part of it. The pre-existing tab-strip regression
+covers the add-tab menu
 (`PanelHost.tabs.test.tsx`). Browser mute stays refused: the preview is a stream
 of JPEG frames with no audio track, so there is nothing to mute. Native
 qualification was not run
