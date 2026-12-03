@@ -4,6 +4,8 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import { api } from "../../api/client";
 import type { Approval } from "../../api/types";
+import { clockTime } from "../../lib/format";
+import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { codeRun } from "../../../mock/codemode";
 import { installMockFetch } from "../../test-support";
@@ -111,6 +113,19 @@ describe("an approval asked for by a script", () => {
     rerender(<ApprovalCard approval={withVia({ state: "denied" }, 6)} />);
     expect(screen.getByText("Declined")).toBeInTheDocument();
     expect(screen.getByText("The script got a refusal: denied.")).toBeInTheDocument();
+  });
+
+  it("shows when a Code Mode call was decided, and nothing extra when the service sent no time (frame tc-denied-resolved)", () => {
+    const decidedAt = "2026-11-21T10:02:07.000Z";
+    const time = clockTime(decidedAt, useUi.getState().timestampFormat);
+    const { rerender } = render(<ApprovalCard approval={withVia({ state: "allowed", decided_at: decidedAt })} />);
+    expect(screen.getByText(`Approved · ${time}`)).toBeInTheDocument();
+    rerender(<ApprovalCard approval={withVia({ state: "denied", decided_at: decidedAt }, 6)} />);
+    expect(screen.getByText(`Declined · ${time}`)).toBeInTheDocument();
+    rerender(<ApprovalCard approval={withVia({ state: "expired", decided_at: decidedAt })} />);
+    expect(screen.getByText(`Expired · ${time}`)).toBeInTheDocument();
+    rerender(<ApprovalCard approval={withVia({ state: "denied", decided_at: null }, 7)} />);
+    expect(screen.getByText("Declined")).toBeInTheDocument();
   });
 
   it("turns grey with no buttons when nobody answered in time", () => {

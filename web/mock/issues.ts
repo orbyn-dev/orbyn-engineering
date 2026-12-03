@@ -14,7 +14,7 @@ import type { Thread } from "../src/api/types.ts";
 import type { IssueActivity } from "../src/generated/IssueActivity.ts";
 import {
   TRACKER_KINDS, TRACKER_NAMES,
-  type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
+  type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueListFailure, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
 } from "../src/features/issues/contract.ts";
 import { applyQuery } from "../src/features/issues/model.ts";
 import { commentProblem, createProblem, updateProblem } from "../src/features/issues/edit.ts";
@@ -77,7 +77,7 @@ export function draftOf(one: Pick<IssueSummary, "display_key" | "title" | "track
 }
 
 export interface IssuesMock extends IssuesApi {
-  /** Every write the screens made, in order: `link:<thread>:<key>`, `unlink:<thread>:<key>`, `start:<key>:<project>`, `connect:<tracker>:<host>`, `disconnect:<tracker>`. */
+  /** Every write the screens made, in order: `link:<thread>:<key>`, `unlink:<thread>:<key>`, `start:<key>:<project>`, `connect:<tracker>:<host>` (with `:<scope>` when a scope was sent), `disconnect:<tracker>`. */
   writes: string[];
   /** The first message of every thread started, exactly as the screen sent it. */
   messages: string[];
@@ -107,6 +107,8 @@ export function createIssuesMock(init: {
   /** Trackers whose label and people list is not built: their candidates read is the service's `422 unsupported` (GitLab, Forgejo,
    * Azure DevOps and Linear today; only GitHub builds it). */
   unsupportedCandidates?: TrackerKind[];
+  /** Trackers that did not answer a search while others did. */
+  findFailed?: IssueListFailure[];
   /** Answer the candidates with this many fewer than exist, and `truncated: true`. */
   truncateCandidates?: boolean;
   /** The candidates the service answers, instead of the fixtures. */
@@ -128,7 +130,15 @@ export function createIssuesMock(init: {
   createUnknown?: boolean;
   /** The reaction counts an answer already reports, by the issue's key (the frame's state: the real plain detail read carries none). */
   reactions?: Record<string, IssueReactionCount[]>;
+  /** The scopes each tracker offers to bind, and whether it can list them. Absent: GitLab lists three, Forgejo cannot list (type it), the rest list none. */
+  scopes?: Partial<Record<TrackerKind, { scopes: string[]; can_list: boolean }>>;
+  /** The project's binding to begin with. Absent: none. */
+  bound?: { tracker: TrackerKind; scope: string };
+  /** Scopes the service refuses on a bind with the 400 a scope outside the connection gets, even when typed. */
+  refuseScopes?: string[];
 } = {}): IssuesMock {
+  let binding: { tracker: TrackerKind; scope: string } | null = init.bound ?? null;
+  const offered = init.scopes ?? { gitlab: { scopes: ["group/app", "group/web", "group/infra"], can_list: true }, forgejo: { scopes: [], can_list: false } };
   let trackers = init.trackers === undefined ? trackerFixtures() : init.trackers;
   const issues = init.issues ?? issueFixtures();
   let links: Record<string, IssueRef[]> = init.links ?? (issues[0] ? { "thread-1": [refOf(issues[0])] } : {});
@@ -177,6 +187,11 @@ export function createIssuesMock(init: {
     links = Object.fromEntries(Object.entries(links).map(([id, held]) => [id, held.map((entry) => (same(entry, ref) ? moved : entry))]));
   };
   const edits = init.edits !== false;
+  const findIssues = (input: string): IssueRef[] => {
+    const text = input.trim().replace(/^#/, "").toLowerCase();
+    if (!text) return connectedIssues().filter((one) => one.state.category === "open").sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 8).map(refOf);
+    return connectedIssues().filter((one) => one.key.toLowerCase() === text || one.title.toLowerCase().includes(text)).map(refOf);
+  };
   return {
     writes,
     messages,
@@ -185,6 +200,28 @@ export function createIssuesMock(init: {
     candidatesRead,
     failNext: (what) => { fail = what; },
     trackers: async () => trackers,
+    binding: async () => {
+      await wait();
+      const row = binding && trackers?.find((one) => one.tracker === binding!.tracker);
+      return binding ? { tracker: binding.tracker, scope: binding.scope, host: row?.host ?? null, connected: row?.connected === true } : null;
+    },
+    scopesOf: async (tracker, search) => {
+      await wait();
+      if (!trackers?.find((one) => one.tracker === tracker)?.connected) throw new ApiFailure("tracker_not_connected", "That tracker is not connected.", 409);
+      const known = offered[tracker] ?? { scopes: [], can_list: true };
+      const wanted = (search ?? "").toLowerCase();
+      return { tracker, scopes: known.scopes.filter((one) => one.toLowerCase().includes(wanted)), can_list: known.can_list, truncated: false };
+    },
+    bind: async (projectId, tracker, scope) => {
+      writes.push(`bind:${projectId}:${tracker ?? "none"}:${scope ?? ""}`);
+      await wait();
+      if (tracker === null) { binding = null; return; }
+      const known = offered[tracker];
+      if ((init.refuseScopes ?? []).includes(scope ?? "") || (known?.can_list === true && !known.scopes.includes(scope ?? ""))) {
+        throw new ApiFailure("invalid_input", "That scope is not part of this connection.", 400);
+      }
+      binding = { tracker, scope: scope ?? "" };
+    },
     list: async (query: IssueQuery, _signal?: AbortSignal, cursors?: Record<string, string>): Promise<IssueList> => {
       listed.push({ query, cursors });
       await wait();
@@ -207,13 +244,8 @@ export function createIssuesMock(init: {
       return detailOf(one);
     },
     links: async () => { await wait(); take("links"); return links; },
-    find: async (input) => {
-      await wait();
-      take("find");
-      const text = input.trim().replace(/^#/, "").toLowerCase();
-      if (!text) return connectedIssues().filter((one) => one.state.category === "open").sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 8).map(refOf);
-      return connectedIssues().filter((one) => one.key.toLowerCase() === text || one.title.toLowerCase().includes(text)).map(refOf);
-    },
+    find: async (input) => { await wait(); take("find"); return findIssues(input); },
+    search: async (input) => { await wait(); take("find"); return { issues: findIssues(input), failed: init.findFailed ?? [] }; },
     link: async (threadId, ref) => {
       writes.push(`link:${threadId}:${ref.key}`);
       await wait();
@@ -375,7 +407,7 @@ export function createIssuesMock(init: {
     },
     // The token is never kept and never put in `writes`: the log says which tracker and which host, nothing else.
     connect: async (tracker, input) => {
-      writes.push(`connect:${tracker}:${input.host ?? ""}`);
+      writes.push(`connect:${tracker}:${input.host ?? ""}${input.scope ? `:${input.scope}` : ""}`);
       await wait();
       if (fail === "unreachable") { fail = null; throw new ApiFailure("tracker_unavailable", `Orbyn could not reach ${(input.host ?? "that address").replace(/^https:\/\//, "")}. Check the address, or try again.`, 502); }
       if (fail === "host") { fail = null; throw new ApiFailure("invalid", "That host is not allowed: it must start with https://.", 400); }

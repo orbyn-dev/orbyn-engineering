@@ -74,7 +74,7 @@ it("names SDK missing, not installed and sign in again; the CLI path still offer
   const list = [engine("claude", "Claude Code"), engine("cursor", "Cursor", { installed: false }), engine("muse", "Muse Code")];
   for (const e of list) mock.setEngineModels(e.id, models(e.id));
   useModelStore.setState({ byEngine: Object.fromEntries(list.map((e) => [e.id, models(e.id)])), loading: {}, errors: {} });
-  setEngineHostApi(createEngineHostMock({ hosts: [row("claude", { sdk_missing: true, has_driver: true }), row("muse", { last_error: { kind: "auth", message: "401", causes: [] } })] }));
+  setEngineHostApi(createEngineHostMock({ hosts: [row("claude", { sdk_missing: true, has_driver: true }), row("muse", { last_error_kind: "auth" })] }));
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={list} selected={{ engine: "claude", model: "claude-m" }} onPick={vi.fn()} />);
   await user.click(screen.getByRole("button", { name: "claude model" }));

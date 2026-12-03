@@ -562,3 +562,121 @@ async fn a_multi_repository_run_keeps_a_checkpoint_in_each_repository() {
         "a restore leaves the tracked files it did not change"
     );
 }
+
+/// A start body over `repos`, each on `main`.
+fn start_body(repos: &[String]) -> Value {
+    json!({
+        "repos": repos
+            .iter()
+            .map(|id| json!({ "repo_id": id, "base_branch": "main" }))
+            .collect::<Vec<_>>(),
+        "engine": "codex",
+        "model": null,
+        "permission_mode": "supervised",
+        "message": null,
+        "branch_name": null,
+    })
+}
+
+#[tokio::test]
+async fn a_task_folder_holds_eight_repositories_by_default_and_refuses_a_ninth() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), options());
+    let project = service.project(&dir.path().join("project"), true).await;
+    let mut ids = Vec::new();
+    let mut folders = Vec::new();
+    for n in 0..10 {
+        let repo = seed_repo(
+            &dir.path().join(format!("repo{n}")),
+            &[("a.txt", &format!("{n}\n"))],
+        );
+        ids.push(add_trusted(&service, &project, &repo).await);
+        folders.push(repo);
+    }
+    // Nine repositories are refused before anything is made: no thread and no task folder.
+    let (status, refused) = service
+        .send(
+            &format!("/api/projects/{project}/repo-threads"),
+            start_body(&ids[..9]),
+        )
+        .await;
+    assert_eq!(status, 409, "{refused}");
+    assert_eq!(refused["code"], "repo_limit", "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("at most 8")),
+        "{refused}"
+    );
+    let threads = dir.path().join("data/threads");
+    assert!(
+        !threads.exists() || std::fs::read_dir(&threads).unwrap().next().is_none(),
+        "a refused start leaves no task folder"
+    );
+    // Eight are the default limit and start.
+    let (status, thread) = service
+        .send(
+            &format!("/api/projects/{project}/repo-threads"),
+            start_body(&ids[..8]),
+        )
+        .await;
+    assert_eq!(status, 200, "{thread}");
+    let thread_id = thread["id"].as_str().unwrap().to_owned();
+    let task = service
+        .json(&format!("/api/threads/{thread_id}/task-folder"))
+        .await;
+    assert_eq!(task["max_per_thread"], 8, "{task}");
+    assert_eq!(task["repos"].as_array().unwrap().len(), 8, "{task}");
+    let root = PathBuf::from(task["root"].as_str().unwrap());
+    assert!(root.is_dir(), "the task folder exists on disk");
+    assert!(
+        root.starts_with(dir.path().join("data/threads")),
+        "{}",
+        root.display()
+    );
+    // One branch, on every repository's worktree, which Git itself reports.
+    let branch = task["branch"].as_str().unwrap().to_owned();
+    assert!(branch.starts_with("orbyn/"), "{branch}");
+    for (id, folder) in ids.iter().zip(&folders).take(8) {
+        let worktree = worktree_of(&task, id);
+        assert!(worktree.starts_with(&root), "{}", worktree.display());
+        let head = std::process::Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(&worktree)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), branch);
+        let listed = std::process::Command::new("git")
+            .args(["branch", "--list", &branch])
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&listed.stdout).contains(&branch),
+            "the branch is in {}",
+            folder.display()
+        );
+    }
+    // A ninth added later is refused with the same code, and nothing of it is made.
+    let (status, later) = service
+        .send(
+            &format!("/api/threads/{thread_id}/repos"),
+            json!({ "repo_id": ids[8] }),
+        )
+        .await;
+    assert_eq!(status, 409, "{later}");
+    assert_eq!(later["code"], "repo_limit", "{later}");
+    let listed = service
+        .json(&format!("/api/threads/{thread_id}/repos"))
+        .await;
+    assert_eq!(listed.as_array().unwrap().len(), 8, "{listed}");
+    let listed = std::process::Command::new("git")
+        .args(["branch", "--list", &branch])
+        .current_dir(&folders[8])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&listed.stdout).trim().is_empty(),
+        "the refused repository got no branch"
+    );
+}

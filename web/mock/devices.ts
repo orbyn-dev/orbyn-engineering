@@ -64,6 +64,8 @@ const STATUS: Record<string, [number, string]> = {
   invalid_action: [400, "That action is not valid."],
   device_not_found: [404, "That device is no longer there."],
   device_busy: [409, "Another action is running on this device."],
+  device_start_unsupported: [409, "Orbyn cannot start this device yet."],
+  device_start_rate_limited: [429, "That device was started a moment ago. Try again in a few seconds."],
   tool_missing: [409, "Android tools were not found. Install Android platform-tools and the emulator."],
   device_not_booted: [409, "Start the device first."],
   not_foldable: [422, "This device does not fold."],
@@ -110,6 +112,24 @@ export function createDevicesMock(init: { devices?: Device[] | null; platforms?:
     async tools() {
       await wait();
       return deviceTools.list();
+    },
+    async start(id) {
+      writes.push(`${id}:start`);
+      await wait();
+      const device = find(id);
+      if (fail !== null) { const code = fail; fail = null; refuse(code); }
+      const { unresponsive_secs: _a, exit_code: _b, ended_secs_ago: _c, ...rest } = device;
+      devices.set(id, { ...rest, state: "booted" });
+      return devices.get(id)!;
+    },
+    async restart(id) {
+      writes.push(`${id}:restart`);
+      await wait();
+      const device = find(id);
+      if (fail !== null) { const code = fail; fail = null; refuse(code); }
+      const { unresponsive_secs: _a, exit_code: _b, ended_secs_ago: _c, ...rest } = device;
+      devices.set(id, { ...rest, state: "booted" });
+      return devices.get(id)!;
     },
     async installAgentDevice() {
       return deviceTools.install();
@@ -216,8 +236,6 @@ export interface DevicesPlannedMock extends DevicesPlannedApi, DevicesLivePlanne
   checks: number;
   /** Every setup-hub access write, in order. */
   accessWrites: boolean[];
-  /** Every restart request, by device id. */
-  restarts: string[];
   /** How many agent-device installs started. */
   installs: number;
   /** How many live screen streams started. */
@@ -286,7 +304,6 @@ export function createDevicesPlannedMock(init: {
   return {
     checks: 0,
     accessWrites: [],
-    restarts: [],
     installs: 0,
     liveStarts: 0,
     framesSent: 0,
@@ -341,11 +358,6 @@ export function createDevicesPlannedMock(init: {
       access = on;
       this.accessWrites.push(on);
       return access;
-    },
-    async restart(id) {
-      await wait();
-      this.restarts.push(id);
-      return true;
     },
     async versions(): Promise<ToolVersions> {
       await wait();

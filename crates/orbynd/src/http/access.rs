@@ -88,6 +88,8 @@ pub struct Access {
     /// `None` until the service hands core's check in, and then no frame token opens
     /// anything.
     frames: Option<FrameCheck>,
+    /// The multiplexed streams this service holds open (`GET /api/stream`).
+    pub streams: Arc<super::mux::Hub>,
     /// SHA-256 of this launch's person key. `None` unless a desktop shell owns the service, and then no
     /// request can present a valid key. The key itself is never stored here.
     person_key_sha256: Option<String>,
@@ -151,6 +153,7 @@ impl Access {
                 sessions: Mutex::new(HashMap::new()),
             }),
             frames: None,
+            streams: Arc::default(),
             person_key_sha256: None,
             refusals: None,
             #[cfg(debug_assertions)]
@@ -317,6 +320,24 @@ impl Access {
 
     fn token_valid(&self, candidate: &str) -> bool {
         secrets_match(candidate, &self.token_sha256)
+    }
+
+    /// Who holds this request: a digest of the credential that `authorized` accepted (the bearer token, else the remote session),
+    /// never of a header the request merely carries. A stream is bound to this, so a caller cannot take a new identity, and with
+    /// it a new stream allowance, by adding a made-up header beside a valid cookie. `None` when no credential of these two holds.
+    pub fn credential_id(&self, headers: &HeaderMap) -> Option<String> {
+        let bearer = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "));
+        if bearer.is_some_and(|token| self.token_valid(token)) {
+            return Some("bearer".to_owned());
+        }
+        if self.cookie_valid(headers) {
+            return cookie_value(headers)
+                .map(|value| format!("session:{}", sha256_hex(value.as_bytes())));
+        }
+        None
     }
 
     fn cookie_valid(&self, headers: &HeaderMap) -> bool {
@@ -851,6 +872,39 @@ mod tests {
         assert!(access.cookie_valid(&headers));
         headers.insert(header::COOKIE, "orbyn_session=forged".parse().unwrap());
         assert!(!access.cookie_valid(&headers));
+    }
+
+    #[test]
+    fn a_credential_is_identified_by_what_was_accepted_not_by_what_the_request_carries() {
+        let access = access();
+        let (first, second) = (
+            access.open_session("key").unwrap(),
+            access.open_session("key").unwrap(),
+        );
+        let cookie = |session: &str, extra: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::COOKIE,
+                format!("orbyn_session={session}").parse().unwrap(),
+            );
+            if let Some(extra) = extra {
+                headers.insert(header::AUTHORIZATION, extra.parse().unwrap());
+            }
+            headers
+        };
+        let plain = access.credential_id(&cookie(&first, None)).unwrap();
+        // A made-up Authorization header beside a valid cookie does not make a new identity.
+        assert_eq!(
+            access.credential_id(&cookie(&first, Some("junk-1"))),
+            Some(plain.clone())
+        );
+        assert_eq!(
+            access.credential_id(&cookie(&first, Some("Bearer not-the-token"))),
+            Some(plain.clone())
+        );
+        assert_ne!(access.credential_id(&cookie(&second, None)), Some(plain));
+        assert_eq!(access.credential_id(&cookie("forged", None)), None);
+        assert_eq!(access.credential_id(&HeaderMap::new()), None);
     }
 
     fn with_person(value: Option<&str>) -> HeaderMap {

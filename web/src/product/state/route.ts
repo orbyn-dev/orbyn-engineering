@@ -84,8 +84,8 @@ export type Route =
   | { name: "tasks" }
   /** Crew Preview: drawn only while the service says Crew is on. */
   | { name: "crew"; tab: CrewTab; task?: string }
-  /** The list, or one pull request of one project. */
-  | { name: "pulls"; project?: string; number?: number }
+  /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. */
+  | { name: "pulls"; project?: string; number?: number; branch?: string }
   /** The issues of the connected trackers, or one issue by its tracker, scope and key (a key is unique only within a scope). Drawn only while the service reports issues. */
   | { name: "issues"; tracker?: string; scope?: string; key?: string };
 
@@ -144,7 +144,10 @@ export function routeHref(route: Route): string {
       if (route.task !== undefined) return route.tab === "flow" && isCrewTaskId(route.task) ? `#/crew/flow/task/${enc(route.task)}` : "#/";
       return `#/crew/${route.tab}`;
     case "pulls":
-      return route.project !== undefined && route.number !== undefined ? `#/pulls/${enc(route.project)}/${route.number}` : "#/pulls";
+      if (route.project !== undefined && route.number !== undefined) return `#/pulls/${enc(route.project)}/${route.number}`;
+      // A branch with no pull request: `branch/<name>` cannot be read as a number, so it never collides with the pull-request form.
+      if (route.project !== undefined && route.branch !== undefined) return `#/pulls/${enc(route.project)}/branch/${enc(route.branch)}`;
+      return "#/pulls";
     case "issues":
       return route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? `#/issues/${enc(route.tracker)}/${enc(route.scope)}/${enc(route.key)}` : "#/issues";
     case "settings": {
@@ -228,7 +231,10 @@ export function parseRoute(hash: string): Route {
       return { name: "crew", tab: CREW_TABS.find((tab) => tab === first) ?? "approvals" };
     case "pulls": {
       const number = Number(second);
-      return first && Number.isInteger(number) && number > 0 ? { name: "pulls", project: first, number } : { name: "pulls" };
+      if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number };
+      // `pulls/<project>/branch/<name>`: the branch that has no pull request yet.
+      if (first && second === "branch" && third) return { name: "pulls", project: first, branch: third };
+      return { name: "pulls" };
     }
     case "issues":
       return first && second && third ? { name: "issues", tracker: first, scope: second, key: third } : { name: "issues" };

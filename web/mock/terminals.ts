@@ -14,6 +14,13 @@ import type { MockResponse } from "./api.ts";
 
 const LIMITS = { max_blocks: 500, max_block_bytes: 1_048_576, max_total_bytes: 8_388_608 };
 
+/** One answer the mock took (`POST .../terminals/{terminal}/answer`): where it went and the body exactly as sent. */
+interface RecordedAnswer {
+  threadId: string;
+  terminalId: string;
+  body: unknown;
+}
+
 const notFound = (): MockResponse => ({ status: 404, body: { code: "not_found", message: "Not found." } });
 
 export function createTerminalsMock() {
@@ -21,6 +28,8 @@ export function createTerminalsMock() {
   let scripts = new Map<string, ProjectScript[]>();
   let blocks = new Map<string, { blocks: CommandBlock[]; outputs: Record<string, string> }>();
   let opened = 0;
+  let answers: RecordedAnswer[] = [];
+  let waiting = new Map<string, unknown[]>();
 
   const list = (threadId: string) => lists.get(threadId) ?? [];
 
@@ -30,6 +39,16 @@ export function createTerminalsMock() {
       scripts = new Map();
       blocks = new Map();
       opened = 0;
+      answers = [];
+      waiting = new Map();
+    },
+    /** The answers taken so far, oldest first. */
+    answered(): readonly RecordedAnswer[] {
+      return answers;
+    },
+    /** The items `GET /api/threads/{id}/terminal-attention` lists for a thread from now on (`waiting` values of the event). */
+    setWaiting(threadId: string, items: unknown[]) {
+      waiting.set(threadId, items);
     },
     /** What the service lists for a thread from now on. */
     seed(threadId: string, terminals: TerminalInfo[]) {
@@ -67,6 +86,7 @@ export function createTerminalsMock() {
         }
         return undefined;
       }
+      if (seg[3] === "terminal-attention" && method === "GET") return { status: 200, body: { items: waiting.get(threadId) ?? [] } };
       if (seg[3] !== "terminals") return undefined;
       if (!seg[4]) {
         if (method === "GET") return { status: 200, body: list(threadId) };
@@ -86,6 +106,11 @@ export function createTerminalsMock() {
         if (method !== "DELETE") return undefined;
         if (!list(threadId).some((entry) => entry.id === terminalId)) return notFound();
         lists.set(threadId, list(threadId).filter((entry) => entry.id !== terminalId));
+        return { status: 204 };
+      }
+      if (seg[5] === "answer" && method === "POST" && !seg[6]) {
+        // The service writes the answer to the pty and keeps nothing; the mock records the call so a test can read it back.
+        answers.push({ threadId, terminalId, body });
         return { status: 204 };
       }
       if (seg[5] === "blocks" && method === "DELETE") {

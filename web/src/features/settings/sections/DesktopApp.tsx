@@ -40,6 +40,11 @@ export function DesktopApp() {
         <SettingRow
           title={settingsLabel("general-command-line-tool")}
           description={cli.installed ? `Installed at ${cli.path}.` : `Not installed. Installs orbyn into ${cli.path}.`}
+          note={
+            cli.installed && cli.on_path === false && cli.folder
+              ? `${cli.folder} isn't on your PATH yet, so a new terminal won't find orbyn. Add it to PATH, then open a new terminal.`
+              : undefined
+          }
         >
           <Button small onClick={() => act(cli.installed ? "remove_cli" : "install_cli")}>
             {cli.installed ? "Remove" : "Install"}
@@ -65,7 +70,9 @@ export function DesktopApp() {
         );
       })}
     </SettingGroup>
-    <p className="banner"><Info size={13} aria-hidden />macOS asks the first time a thread needs one. Changes in System Settings can need the app to restart.</p>
+    {permissions.some((permission) => Object.hasOwn(PERMISSIONS, permission.id)) ? (
+      <p className="banner"><Info size={13} aria-hidden />macOS asks the first time a thread needs one. Changes in System Settings can need the app to restart.</p>
+    ) : null}
     </>
   );
 }

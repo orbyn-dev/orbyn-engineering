@@ -470,6 +470,38 @@ fn error_kind(text: &str) -> String {
         .collect()
 }
 
+/// The first error kind in an `errors` array, normalised: `extensions.type` is read before `extensions.code`.
+fn first_kind(rows: &[Value]) -> Option<String> {
+    rows.iter().find_map(|error| {
+        let extensions = error.get("extensions")?;
+        ["type", "code"].iter().find_map(|key| {
+            extensions
+                .get(*key)
+                .and_then(Value::as_str)
+                .filter(|kind| !kind.is_empty())
+                .map(error_kind)
+        })
+    })
+}
+
+/// The failure of a WRITE: Linear answered (HTTP 200) that it did not accept the input, so nothing was stored and the person
+/// sees a refusal (`invalid_input`), not the "did not answer, possibly created" of a lost reply. Every other kind keeps the
+/// read mapping (rate limit, authentication, forbidden, and the fixed generic failure for timeouts, 5xx-like and unknown kinds).
+fn write_failure(headers: &HeaderMap, value: &Value) -> Option<CoreError> {
+    let refused = value
+        .get("errors")
+        .and_then(Value::as_array)
+        .and_then(|rows| first_kind(rows))
+        .is_some_and(|kind| kind == "invalidinput");
+    if refused {
+        return Some(CoreError::Invalid(NOT_ACCEPTED.into()));
+    }
+    graphql_failure(headers, value, false)
+}
+
+/// What a write Linear refused as invalid says; Linear's own text is never shown.
+const NOT_ACCEPTED: &str = "Linear did not accept the issue.";
+
 /// Linear answers HTTP 200 with an `errors` array on failure. `extensions.type` is read before `extensions.code`;
 /// the tracker's `message` is never used, and any kind this reader does not know is the fixed generic failure.
 fn graphql_failure(headers: &HeaderMap, value: &Value, detail: bool) -> Option<CoreError> {
@@ -480,16 +512,7 @@ fn graphql_failure(headers: &HeaderMap, value: &Value, detail: bool) -> Option<C
     if rows.is_empty() {
         return None;
     }
-    let kind = rows.iter().find_map(|error| {
-        let extensions = error.get("extensions")?;
-        ["type", "code"].iter().find_map(|key| {
-            extensions
-                .get(*key)
-                .and_then(Value::as_str)
-                .filter(|kind| !kind.is_empty())
-                .map(error_kind)
-        })
-    });
+    let kind = first_kind(rows);
     Some(match kind.as_deref() {
         Some("authenticationerror" | "authentication") => CoreError::TrackerNotConnected(
             "Linear did not accept the saved token. Connect again with a new one.".into(),
@@ -712,6 +735,18 @@ impl Linear {
             .fetch(&json!({ "query": query, "variables": variables }))
             .await?;
         Self::answer(&got, detail)
+    }
+
+    /// One GraphQL WRITE: like `graph`, but an input Linear says is invalid is a refusal (`write_failure`).
+    pub(super) async fn graph_write(&self, query: &str, variables: Value) -> Result<Value> {
+        let got = self
+            .fetch(&json!({ "query": query, "variables": variables }))
+            .await?;
+        let value: Value = serde_json::from_slice(&got.body).map_err(|_| unreadable())?;
+        if let Some(error) = write_failure(&got.headers, &value) {
+            return Err(error);
+        }
+        Ok(value)
     }
 
     /// The team's own id, which every write names.
@@ -977,7 +1012,7 @@ impl IssueSource for Linear {
             input["assigneeId"] = json!(assignee);
         }
         let value = self
-            .graph(ISSUE_CREATE_MUTATION, json!({ "input": input }), false)
+            .graph_write(ISSUE_CREATE_MUTATION, json!({ "input": input }))
             .await
             .map_err(|error| super::possibly_created("Linear", error))?;
         if value
@@ -1012,10 +1047,9 @@ impl IssueSource for Linear {
     async fn comment(&self, scope: &str, key: &str, body: &str) -> Result<IssueComment> {
         let issue = self.issue_internal_id(scope, key).await?;
         let value = self
-            .graph(
+            .graph_write(
                 COMMENT_CREATE_MUTATION,
                 json!({ "input": { "issueId": issue, "body": body } }),
-                false,
             )
             .await?;
         if value
@@ -1059,7 +1093,7 @@ impl IssueSource for Linear {
                 None => json!({ "issueId": issue.clone(), "emoji": emoji }),
             };
             let value = self
-                .graph(REACTION_CREATE_MUTATION, json!({ "input": input }), false)
+                .graph_write(REACTION_CREATE_MUTATION, json!({ "input": input }))
                 .await?;
             if value
                 .pointer("/data/reactionCreate/success")
@@ -1072,7 +1106,7 @@ impl IssueSource for Linear {
             }
         } else if let Some(id) = self.own_reaction(key, comment, emoji).await? {
             let value = self
-                .graph(REACTION_DELETE_MUTATION, json!({ "id": id }), false)
+                .graph_write(REACTION_DELETE_MUTATION, json!({ "id": id }))
                 .await?;
             if value
                 .pointer("/data/reactionDelete/success")
@@ -1232,3 +1266,7 @@ mod tests;
 #[cfg(test)]
 #[path = "linear_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "linear_write_failure_tests.rs"]
+mod write_failure_tests;

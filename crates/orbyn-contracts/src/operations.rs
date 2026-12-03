@@ -295,6 +295,11 @@ pub struct ServerInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub crew_preview: Option<bool>,
+    /// The version of the one-stream-per-window route (`GET /api/stream`), when this service has it. Absent: only the separate
+    /// event streams exist, and a client keeps using them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stream: Option<u8>,
 }
 }
 

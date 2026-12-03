@@ -5,7 +5,9 @@ import { join, resolve } from "node:path";
 import { openDetails, openExplorer, openPanelTab, send, settled, startProject, threadIdOf, type Service } from "./service";
 
 /** Smaller flows that cross the UI and the service: presets, servers, scripts, editors, stops. */
-const FAKE = resolve(import.meta.dirname, `../../../target/debug/orbyn-fake-engine${process.platform === "win32" ? ".exe" : ""}`);
+// The fake engine sits beside the service binary the run uses (ORBYN_BIN, as service.ts resolves it), wherever cargo put it.
+const BIN = process.env.ORBYN_BIN ?? resolve(import.meta.dirname, "../../../target/debug/orbynd");
+const FAKE = resolve(BIN, `../orbyn-fake-engine${process.platform === "win32" ? ".exe" : ""}`);
 
 let service: Service;
 let projectId = "";

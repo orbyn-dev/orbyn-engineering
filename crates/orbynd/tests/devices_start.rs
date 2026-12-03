@@ -1,5 +1,5 @@
 //! `POST /api/devices/{id}/start` and `/restart` through the real service with the fake platform tools: the person key,
-//! the id check, the answer shape, the Android refusal, the rate cap and one audit row per call.
+//! the id check, the answer shape, the rate cap and one audit row per call.
 
 mod support;
 
@@ -151,7 +151,7 @@ async fn a_second_call_inside_the_cap_is_429_and_restart_is_ordered() {
 }
 
 #[tokio::test]
-async fn an_unknown_id_is_404_with_no_audit_row_and_android_is_409() {
+async fn an_unknown_id_is_404_with_no_audit_row() {
     let dir = TempDir::new();
     let service = service(&dir);
     let (status, body) = call(&service, "/api/devices/ios:NOPE/start", true).await;
@@ -159,13 +159,6 @@ async fn an_unknown_id_is_404_with_no_audit_row_and_android_is_409() {
     assert_eq!(body["code"], "device_not_found");
     assert!(audit_rows(&service, "devices.start").await.is_empty());
 
-    let (status, body) = call(&service, "/api/devices/android:Pixel_8/start", true).await;
-    assert_eq!(status, 409, "{body}");
-    assert_eq!(body["code"], "device_start_unsupported");
-    assert_eq!(
-        body["message"],
-        "Starting an Android emulator is not built yet."
-    );
     assert!(!calls(&dir).contains(r#""simctl","boot""#));
     assert!(!calls(&dir).contains(r#""emu","kill""#));
 }

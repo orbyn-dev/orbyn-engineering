@@ -26,10 +26,10 @@ the last section. The Rust types live in `orbyn-contracts` and generate the web 
   never returned by any route. No OAuth.
 - The host is not secret. It is stored with the connection and must be `https://` (no `http`, no user info, no
   query or fragment). Redirects are followed only within the same host.
-- A debug build started with `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO>=http://127.0.0.1:<port>` (or
+- A debug build started with `ORBYN_E2E_TRACKER_ORIGIN_<LINEAR|AZURE|FORGEJO|GITLAB>=http://127.0.0.1:<port>` (or
   `localhost` or `[::1]`, a port, no path, user info or query) sends that tracker's requests to the loopback origin
   over plain http, so a real run can use a stand-in server. Any other value is ignored. The code is compiled out of
-  release builds, which keep `https://` only. GitLab and GitHub are not covered.
+  release builds, which keep `https://` only. GitHub is not covered.
 - A debug build started with `ORBYN_E2E_MEMORY_CREDENTIALS=1` keeps tracker tokens in memory only (no keychain),
   for real-service runs; the switch is compiled out of release builds and is never used for provider or account
   credentials.
@@ -54,7 +54,7 @@ write is, and goes in `ENFORCED` and `PERSON_ROUTES` (`personKey.ts`).
 | `GET /api/issues` | no | `IssueList`. Query: `tracker`, `state`, `label` (repeat), `assignee`, `q`, `sort`, `limit`, `cursors` (below) |
 | `GET /api/issues/item` | no | `IssueDetail`. Query: `tracker`, `scope`, `key` |
 | `GET /api/issues/links` | no | `Record<thread_id, IssueRef[]>`, oldest link first |
-| `GET /api/issues/find` | no | `IssueRef[]`. Query `q`: a number, words or a pasted issue link |
+| `GET /api/issues/find` | no | `IssueRef[]`. Query `q`: a number, words or a pasted issue link. With `detail=1` the answer is `IssueFind`: `issues` (the same list) and `failed` (`IssueListFailure[]`, one per tracker that could not be read while others answered; "no such issue" is an answer, not a failure) |
 | `GET /api/issues/draft` | no | `{ message }`. Query: `tracker`, `scope`, `key` (see "Issue text") |
 | `POST /api/threads/{id}/issue-links` | **yes** | `204`. Body `{ tracker, scope, key }` |
 | `POST /api/threads/{id}/issue-links/remove` | **yes** | `204`. Removes this thread's link only |
@@ -486,7 +486,9 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` option is a
   too, even at HTTP 200: `extensions.type` is read before `extensions.code`, and case, spaces, underscores and
   hyphens are ignored; authentication is `tracker_not_connected`, forbidden is `forbidden`, ratelimited is
   `rate_limited` with the headers, and on a detail `invalid input`, `not found` or `entity not found` is `not_found`;
-  everything else is `tracker_unavailable`. The message is always the service's sentence, never Linear's `message`.
+  on a write (create, comment, reaction, edit, state move) `invalid input` is `invalid_input` (400, "Linear did not accept the issue."):
+  Linear answered and stored nothing, so a create is not "possibly created"; everything else is `tracker_unavailable`. The message is
+  always the service's sentence, never Linear's `message`.
   A detail whose `data.issue` is null is `not_found`. A list that fails for any other reason goes in
   `IssueList.failed` while other trackers answer; an invalid cursor, scope or label filter is the usual `400 invalid_input`
   and no list at all.
@@ -710,6 +712,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 | `POST /api/issues/item/comment` | **yes** | `IssueComment`. Body `{ tracker, scope, key, body }` |
 | `POST /api/issues/item/react` | **yes** | `IssueDetail`. Body `{ tracker, scope, key, comment_id?, reaction, on }` |
 | `GET /api/issues/templates` | no | `IssueTemplate[]`. Query `tracker`, `scope` |
+| `GET /api/projects/{id}/issue-tracker` | no | `ProjectIssueBindingRead`: `{ binding: { tracker, scope, host, connected } }`, or `{ binding: null }`. `host` is the address the service reads the tracker from (`https://api.linear.app` for Linear) and `null` for GitHub. Stored state only: no tracker is asked |
+| `GET /api/issues/trackers/{tracker}/scopes` | no | `TrackerScopes { tracker, scopes, can_list, truncated }`. The scopes `POST .../issue-tracker` takes for that connection (saved scopes, the repositories of the person's own projects for a forge, a workspace's teams for Linear: one cached request), `search` optional (case-insensitive, 64 characters), at most 100; `can_list` is `true` for all five trackers today; a tracker that is not connected is `409 tracker_not_connected` |
 | `POST /api/projects/{id}/issue-tracker` | **yes** | `200 { tracker, scope }`, or `204` to unbind. Body `{ tracker, scope }` or `{ tracker: null }` |
 
 - `create` (**built, GitHub**): `title` is one line, 1 to 256 characters; `body` at most 64 KiB; `labels` (at most 50) are names, `assignees`
@@ -729,10 +733,10 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   (`IssueDetail.reactions`).
 - `templates` (**built, PR2**): the tracker's own issue templates for the scope, read-only:
   `{ id, name, description?, body, labels[] }`, at most 50, bodies cut at 16 KiB. A tracker with none answers `[]`,
-  never `404`. GitLab, Linear and GitHub answer their own; Forgejo and Azure DevOps answer none. GitHub and Forgejo
+  never `404`. GitLab, Linear, GitHub and Forgejo answer their own; Azure DevOps answers none. GitHub and Forgejo
   have no issue-template endpoint: their templates are repository files (`.github/ISSUE_TEMPLATE` on GitHub,
-  `.gitea`/`.forgejo` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
-  `.md` template does not). GitHub's markdown templates are read (#1548); Forgejo's files are not yet. Azure DevOps
+  `.forgejo`/`.gitea` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
+  `.md` template does not). Both read their markdown templates (#1548). Azure DevOps
   has no issue template source at all (its work item types are not templates).
   Template text is the tracker's text and as untrusted as any other (see "Issue text is untrusted"); it only ever
   fills the person's own create form.
@@ -820,10 +824,10 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   (`IssueDetail.reactions`).
 - `templates` (**built, PR2**): the tracker's own issue templates for the scope, read-only:
   `{ id, name, description?, body, labels[] }`, at most 50, bodies cut at 16 KiB. A tracker with none answers `[]`,
-  never `404`. GitLab, Linear and GitHub answer their own; Forgejo and Azure DevOps answer none. GitHub and Forgejo
+  never `404`. GitLab, Linear, GitHub and Forgejo answer their own; Azure DevOps answers none. GitHub and Forgejo
   have no issue-template endpoint: their templates are repository files (`.github/ISSUE_TEMPLATE` on GitHub,
-  `.gitea`/`.forgejo` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
-  `.md` template does not). GitHub's markdown templates are read (#1548); Forgejo's files are not yet. Azure DevOps
+  `.forgejo`/`.gitea` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
+  `.md` template does not). Both read their markdown templates (#1548). Azure DevOps
   has no issue template source at all (its work item types are not templates).
   Template text is the tracker's text and as untrusted as any other (see "Issue text is untrusted"); it only ever
   fills the person's own create form.
@@ -961,13 +965,12 @@ create form; nothing feeds it to an engine.
   rather than failing the read. [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548) tracks making that
   visible.
 - **GitHub**: the repository's markdown issue templates, read through the person's own `gh` (below). **Forgejo** has
-  **no issue-template endpoint** either: its templates are repository files under `.gitea`/`.forgejo`
-  `ISSUE_TEMPLATE`, which its contents API can list cheaply, and a later row reads them with a YAML reader for a
-  `.yml` form: [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548). **Azure DevOps** has no issue
-  template source at all (work item types are not templates). Neither invents a template.
+  **no issue-template endpoint** either: its templates are repository files under `.forgejo`/`.gitea`
+  `ISSUE_TEMPLATE`, read through its contents API (below). **Azure DevOps** has no issue
+  template source at all (work item types are not templates). None of them invents a template.
 - **The web client reads this with the create dialog**: its Template row is drawn only when the read answers one, so
-  Forgejo and Azure DevOps (both `[]`) draw no row while GitLab, Linear and GitHub draw theirs. Forgejo's template
-  files stay [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548).
+  Azure DevOps (`[]`, which has no template source) draws no row while GitLab, Linear, GitHub and Forgejo draw
+  theirs.
 - **Not verified.** No real GitLab, Linear or GitHub template list was read; each is tested against its own fake, and
   the shapes (`templates/issues` entries and content, Linear's `templates` connection, `templateData` and
   `hasFormFields`, GitHub's contents listing and base64 body) are from the APIs as understood. No real `orbynd`
@@ -987,9 +990,10 @@ is one listing plus one body per markdown template, and a templated create re-ru
   line that is exactly `---`; a file whose block never closes is all body. Only three keys are read, one
   `key: value` line each: `name` (the template's name), `about` (its `description`) and `labels` (its label names,
   split on commas). A value in matching quotes is unquoted. This is not a YAML reader: an indented continuation, a
-  list, an escape, a block-scalar header (`|`, `>` and their modifiers such as `|-`, `>+` or `|2`, with or without an
-  inline comment, whose text is on the following lines) and every other key are dropped rather than guessed, and a
-  `name` the file does not give falls back to the file's own name.
+  flow collection (an unquoted flow list or map such as `labels: [bug, ui]` or `labels: {bug: ui}` included), an
+  escape, a block-scalar header (`|`, `>` and their modifiers such as `|-`, `>+` or `|2`, with or without an inline
+  comment, whose text is on the following lines) and every other key are dropped rather than guessed, and a `name`
+  the file does not give falls back to the file's own name.
 - **A form is skipped.** `.yml` and `.yaml` issue forms are not read at all, because their shape needs a YAML
   interpreter Orbyn does not carry and a form is not a body: a repository whose only templates are forms answers
   none (`[]`), which is honest but is not what GitHub's site offers. `config.yml`, a folder and anything else in the
@@ -999,6 +1003,45 @@ is one listing plus one body per markdown template, and a templated create re-ru
 - **A body GitHub did not send as base64** (a file over 1 MB, `encoding: "none"`, or content that does not decode)
   is skipped, so the list keeps the templates it can read; a `gh` failure is not skipped and answers the read.
 - Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route.
+
+### As built (#1548, Forgejo repository templates)
+
+Forgejo has no issue-template endpoint either, so `templates` for Forgejo is its contents API read: one
+`GET /api/v1/repos/{owner}/{repo}/contents/{folder}` lists a template folder and one
+`GET /api/v1/repos/{owner}/{repo}/contents/{path}` per markdown file answers its body. Forgejo looks for that folder
+in `.forgejo` first and then `.gitea`, under either spelling of `ISSUE_TEMPLATE`, so those paths are probed in that
+order and the first one that exists, which is the first whose listing answers, is the one read. Both reads resolve
+the folder that way, so they can only answer the same folder: a template's path is that folder's path and the file's
+own name, the list offers only the markdown files it holds, and a create naming an id it does not hold is an unknown
+template, never a file from a folder the list never offers. A `404` for a path the repository does not have is "no
+templates", never an error, and a repository with no such folder answers none. At most 50 templates, each body cut to
+16 KiB; one read is the listing of that first folder (four listings at most, when the repository has none) plus one
+body per markdown file. A templated create names one id, so it reads that one file instead: the same folder order is
+walked, asking each folder for the named file first and for its listing only when the file is not there, which is one
+read when the first folder holds it, two when that folder exists without it (its listing is then the folder test, and
+the id is no template), and eight at most (a file read and a listing for each of the four folders) when the
+repository has no template folder at all.
+
+- **The front matter is read exactly as GitHub's is** (see above, and `issues/template.rs`, where one reader serves
+  both): `name`, `about` and `labels` are read, one `key: value` line each, and the same non-YAML rules apply — a
+  matching pair of quotes is unquoted, while an escape, a flow collection (an unquoted flow list or map), a
+  block-scalar header and every other key are dropped rather than guessed. A `name` the file does not give falls back
+  to the file's own name.
+- **A form is skipped.** `.yml` and `.yaml` issue forms are not read at all, because their shape needs a YAML
+  interpreter Orbyn does not carry and a form is not a body: a repository whose only templates are forms answers
+  none (`[]`), which is honest but is not what Forgejo's site offers. `config.yml`, a folder, a symlink, a submodule
+  and anything else in the listing are skipped too.
+- **The id is the file's name** (`bug_report.md`): it is what `POST /api/issues/item/create` names as `template`, and
+  the same file answers the same id on every read.
+- **A body Forgejo did not send as base64** (`encoding` absent or not `base64`, or content that does not decode) is
+  skipped, so the list keeps the templates it can read. A refused folder read is not skipped: it answers the usual
+  `tracker_not_connected`, `forbidden`, `rate_limited` or `tracker_unavailable`, and one template's own body read
+  that answers 404 is `not_found`, answering no templates.
+- **Not read yet**: Forgejo also falls back to `.github` and `docs` for repositories migrated from those forges; only
+  the two Forgejo folders are read, so a repository that keeps its templates under `.github/ISSUE_TEMPLATE` answers
+  none here ([#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)).
+- Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route; the
+  contents listing and its base64 body are from Forgejo's API as understood.
 
 ### As built (R15 PR3)
 

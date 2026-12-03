@@ -121,6 +121,15 @@ export function useRouteFocus(
       return;
     }
     if (!root) return;
+    // A row the page itself revealed and focused (a settings search result, an address that names a row) keeps the focus:
+    // a lazily loaded screen turns ready after it, and taking the title then would drop the person off the row.
+    const kept = document.activeElement;
+    if (kept instanceof HTMLElement && kept !== root && root.contains(kept) && kept.hasAttribute("data-focus-kept")) {
+      previous.current = { key: routeKey, name: routeName };
+      first.current = false;
+      owed.current = false;
+      return;
+    }
     // The screen only became ready: the phone's sheet closed over the same page, so nothing moved and
     // focus stays where it was given (the title bar button, or the sheet's own Close). A page that
     // changed is followed below, and one the route left and came back to counts as changed even though
@@ -129,6 +138,14 @@ export function useRouteFocus(
     previous.current = { key: routeKey, name: routeName };
     // A page kept mounted behind settings is hidden, so it never takes the focus.
     const visible = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].find((element) => !element.closest("[hidden]")) ?? null;
+    // The very first handoff is the page the app opened on. Its screen is a lazy chunk and can arrive after the person has already
+    // put focus on a control (a thread row in the sidebar, the title bar): that focus stays, the page does not take it.
+    const held = document.activeElement;
+    if (first.current && held instanceof HTMLElement && held !== document.body && held !== root && !root.contains(held)) {
+      first.current = false;
+      owed.current = false;
+      return;
+    }
     const target = visible("[data-autofocus]") ?? (first.current ? null : visible("[data-page-title]"));
     first.current = false;
     owed.current = false;

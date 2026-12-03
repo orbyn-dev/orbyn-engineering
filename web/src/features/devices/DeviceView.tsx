@@ -3,12 +3,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
 import { Button, IconButton, Pill } from "../../ui/controls";
+import { Dialog } from "../../ui/Dialog";
 import { devicesApi, useApiVersion } from "./api";
 import { HINGE_MAX, HINGE_MIN, type ButtonName, type Device, type DeviceAction, type HingePreset } from "./contract";
 import { useDeviceAgent } from "./agent/useDeviceAgent";
 import { clampAngle, controlsFor, crashedNumbers, frozenSentence, hingeLabel, nextOrientation, orientationLabel, plain, postureLabel, screenshotSrc, stateLabel } from "./model";
 import { whenLiveIdle } from "./liveStream";
-import { devicesLivePlannedApi, devicesPlannedApi, liveScreenIsReal, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
+import { devicesLivePlannedApi, liveScreenIsReal, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
 import { DeviceToolsButton } from "./tools/DeviceTools";
 
 const PRESETS: readonly { preset: HingePreset; label: string }[] = [{ preset: "closed", label: "Closed" }, { preset: "half_open", label: "Half open" }, { preset: "open", label: "Open" }];
@@ -177,6 +178,8 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     }
   };
 
+  /** A frozen device is stopped and started again, so the person confirms first; a crashed one is only started. */
+  const [confirming, setConfirming] = useState(false);
   const restart = async () => {
     if (pending.current) return;
     pending.current = true;
@@ -185,12 +188,12 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     setFailure(null);
     try {
       await whenLiveIdle(device.id);
-      const answer = await devicesPlannedApi().restart(device.id);
-      if (answer === null) setFailure({ text: "Restarting a device is Planned. The service has no such action yet.", again: () => { void restart(); } });
-      else onRestart();
+      if (device.state === "crashed") await devicesApi().start(device.id);
+      else await devicesApi().restart(device.id);
+      onRestart();
     } catch (error) {
       const message = error instanceof ApiFailure ? plain(error.message, 200) : "Something went wrong.";
-      setFailure({ text: `Couldn’t restart ${plain(device.name, 40)}. ${message}`, again: () => { void restart(); } });
+      setFailure({ text: `Couldn’t ${device.state === "crashed" ? "start" : "restart"} ${plain(device.name, 40)}. ${message}`, again: () => { void restart(); } });
     } finally {
       pending.current = false;
       busyRef.current = false;
@@ -296,7 +299,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       <b>{device.state === "frozen" ? "Not responding" : "The device stopped"}</b>
       <p>{device.state === "frozen" ? frozenSentence(device.unresponsive_secs) : "The device process exited."}</p>
       {device.state === "crashed" && crashedNumbers(device) ? <p className="dev-note">{crashedNumbers(device)}</p> : null}
-      <Button small tone={device.state === "crashed" ? "danger" : "secondary"} disabled={busy} onClick={() => void restart()}>{restartLabel(device.state)}</Button>
+      <Button small tone={device.state === "crashed" ? "danger" : "secondary"} disabled={busy} onClick={() => (device.state === "crashed" ? void restart() : setConfirming(true))}>{restartLabel(device.state)}</Button>
     </div>
   ) : null;
   const agentDriving = agent?.status === "driving";
@@ -420,6 +423,19 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         <div className="dev-fail" role="alert"><span>{failure.text}</span><Button small tone="quiet" disabled={busy} onClick={failure.again}>Try again</Button></div>
       ) : null}
       <p className="dev-planned">{(streaming && liveScreenIsReal() ? PLANNED.filter((name) => name !== "Live screen") : PLANNED).map((name) => <Pill key={name}>{name} · Planned</Pill>)}<DeviceToolsButton device={device} live={streaming} /></p>
+      {confirming ? (
+        <Dialog
+          title="Restart this device?"
+          onClose={() => setConfirming(false)}
+          footer={<>
+            <Button onClick={() => setConfirming(false)} data-dialog-focus>Not now</Button>
+            <Button tone="primary" onClick={() => { setConfirming(false); void restart(); }}>Restart device</Button>
+          </>}
+        >
+          <p className="tw-name">{plain(device.name, 40)}</p>
+          <p>It is stopped and started again. Anything open on it is lost.</p>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

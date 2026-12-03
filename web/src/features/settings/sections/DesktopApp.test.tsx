@@ -26,17 +26,27 @@ describe("DesktopApp", () => {
   });
 
   it("offers to install a command line tool that is missing, and runs the action", async () => {
-    vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: { path: "/usr/local/bin/orbyn", installed: false }, permissions: [] }));
+    vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: { path: "/usr/local/bin/orbyn", installed: false, folder: null, on_path: null }, permissions: [] }));
     const run = vi.spyOn(api, "shellAction").mockResolvedValue(undefined);
     render(<DesktopApp />);
     expect(await screen.findByText("Not installed. Installs orbyn into /usr/local/bin/orbyn.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Install" }));
     expect(run).toHaveBeenCalledWith("install_cli");
-    expect(screen.getByText(/macOS asks the first time a thread needs one/)).toBeInTheDocument();
+    expect(screen.queryByText(/macOS asks the first time a thread needs one/)).not.toBeInTheDocument();
+  });
+
+  it("does not show macOS guidance for unknown permissions", async () => {
+    vi.spyOn(api, "shell").mockResolvedValue(status(true, {
+      cli: { path: "orbyn.exe", installed: true, folder: null, on_path: null },
+      permissions: [{ id: "camera", granted: false }],
+    }));
+    render(<DesktopApp />);
+    expect(await screen.findByText(/Installed at/)).toBeInTheDocument();
+    expect(screen.queryByText(/macOS asks the first time a thread needs one/)).not.toBeInTheDocument();
   });
 
   it("offers to remove an installed command line tool", async () => {
-    vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: { path: "/opt/orbyn", installed: true }, permissions: [] }));
+    vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: { path: "/opt/orbyn", installed: true, folder: null, on_path: null }, permissions: [] }));
     const run = vi.spyOn(api, "shellAction").mockResolvedValue(undefined);
     render(<DesktopApp />);
     await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
@@ -44,10 +54,49 @@ describe("DesktopApp", () => {
     expect(run).toHaveBeenCalledWith("remove_cli");
   });
 
+  it("tells the person when the installed command's folder is not on their PATH", async () => {
+    vi.spyOn(api, "shell").mockResolvedValue(
+      status(true, { cli: { path: "/h/.local/bin/orbyn", installed: true, folder: "/h/.local/bin", on_path: false }, permissions: [] }),
+    );
+    render(<DesktopApp />);
+    expect(await screen.findByText("Installed at /h/.local/bin/orbyn.")).toBeInTheDocument();
+    expect(
+      screen.getByText("/h/.local/bin isn't on your PATH yet, so a new terminal won't find orbyn. Add it to PATH, then open a new terminal."),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing about PATH when the folder is on it", async () => {
+    vi.spyOn(api, "shell").mockResolvedValue(
+      status(true, { cli: { path: "/h/.local/bin/orbyn", installed: true, folder: "/h/.local/bin", on_path: true }, permissions: [] }),
+    );
+    render(<DesktopApp />);
+    expect(await screen.findByText("Installed at /h/.local/bin/orbyn.")).toBeInTheDocument();
+    expect(screen.queryByText(/isn't on your PATH/)).not.toBeInTheDocument();
+  });
+
+  it("says nothing about PATH when the shell did not report it", async () => {
+    vi.spyOn(api, "shell").mockResolvedValue(
+      status(true, { cli: { path: "/h/.local/bin/orbyn", installed: true, folder: null, on_path: null }, permissions: [] }),
+    );
+    render(<DesktopApp />);
+    expect(await screen.findByText("Installed at /h/.local/bin/orbyn.")).toBeInTheDocument();
+    expect(screen.queryByText(/isn't on your PATH/)).not.toBeInTheDocument();
+  });
+
+  it("says nothing about PATH for a command that is not installed", async () => {
+    vi.spyOn(api, "shell").mockResolvedValue(
+      status(true, { cli: { path: "/h/.local/bin/orbyn", installed: false, folder: "/h/.local/bin", on_path: false }, permissions: [] }),
+    );
+    render(<DesktopApp />);
+    expect(await screen.findByText(/^Not installed/)).toBeInTheDocument();
+    expect(screen.queryByText(/isn't on your PATH/)).not.toBeInTheDocument();
+  });
+
   it("shows no command line row when the shell reports none", async () => {
     vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: null, permissions: [{ id: "accessibility", granted: true }] }));
     render(<DesktopApp />);
     expect(await screen.findByText("Granted")).toBeInTheDocument();
+    expect(screen.getByText(/macOS asks the first time a thread needs one/)).toBeInTheDocument();
     expect(screen.queryByText("Command line tool")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Install|Remove/ })).not.toBeInTheDocument();
   });
@@ -66,6 +115,7 @@ describe("DesktopApp", () => {
     const run = vi.spyOn(api, "shellAction").mockResolvedValue(undefined);
     render(<DesktopApp />);
     expect(await screen.findByText("Not granted. Needed to capture the screen for a thread.")).toBeInTheDocument();
+    expect(screen.getByText(/macOS asks the first time a thread needs one/)).toBeInTheDocument();
     expect(screen.getByText("Granted by macOS")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open System Settings" })).toHaveLength(1);
     expect(screen.queryByText("camera")).not.toBeInTheDocument();
@@ -83,7 +133,7 @@ describe("DesktopApp", () => {
   });
 
   it("tells the person when the shell refuses an action", async () => {
-    vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: { path: "/opt/orbyn", installed: false }, permissions: [] }));
+    vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: { path: "/opt/orbyn", installed: false, folder: null, on_path: null }, permissions: [] }));
     vi.spyOn(api, "shellAction").mockRejectedValue(new ApiFailure("denied", "Permission denied.", 403));
     render(<DesktopApp />);
     await userEvent.click(await screen.findByRole("button", { name: "Install" }));
@@ -93,8 +143,8 @@ describe("DesktopApp", () => {
   it("reads the shell again, past any read in flight, when the shell says it changed", async () => {
     const read = vi
       .spyOn(api, "shell")
-      .mockResolvedValueOnce(status(true, { cli: { path: "/opt/orbyn", installed: false }, permissions: [] }))
-      .mockResolvedValue(status(true, { cli: { path: "/opt/orbyn", installed: true }, permissions: [] }));
+      .mockResolvedValueOnce(status(true, { cli: { path: "/opt/orbyn", installed: false, folder: null, on_path: null }, permissions: [] }))
+      .mockResolvedValue(status(true, { cli: { path: "/opt/orbyn", installed: true, folder: null, on_path: null }, permissions: [] }));
     render(<DesktopApp />);
     expect(await screen.findByRole("button", { name: "Install" })).toBeInTheDocument();
     act(() => shellChanged());

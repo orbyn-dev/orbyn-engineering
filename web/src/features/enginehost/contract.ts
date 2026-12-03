@@ -1,6 +1,7 @@
 import type { EngineHostCrash } from "../../generated/EngineHostCrash";
 import type { EngineHostErrorKind } from "../../generated/EngineHostErrorKind";
 import type { EngineHostNotUsed } from "../../generated/EngineHostNotUsed";
+import type { EngineHostRunError } from "../../generated/EngineHostRunError";
 import type { EngineHostState } from "../../generated/EngineHostState";
 
 /**
@@ -18,9 +19,11 @@ import type { EngineHostState } from "../../generated/EngineHostState";
 /** The nine labels a host row can carry: the generated `EngineHostState`. A word the service adds later is shown as Unknown. */
 export type HostState = EngineHostState;
 
-/** PLANNED (not in slice 1): the closed set of run error kinds the host sends (protocol, Errors). Absent means unknown. */
-export type HostErrorKind =
-  | "auth" | "rate_limit" | "network" | "invalid_request" | "unsupported" | "cancelled" | "engine" | "host" | "session_lost";
+/**
+ * The closed set of run error kinds the host sends (protocol, Errors), the generated `EngineHostRunError`, carried on the wire as
+ * `last_error_kind`. Absent means unknown: no finished run of the family failed.
+ */
+export type HostErrorKind = EngineHostRunError;
 
 /** PLANNED: one link of an error's cause chain, outermost first. The stack is deliberately not here. */
 export interface HostCause {
@@ -30,7 +33,7 @@ export interface HostCause {
 }
 
 export interface HostError {
-  /** PLANNED: the run error kind, not the crash's `error_kind`. */
+  /** PLANNED: the run error kind, not the crash's `error_kind`. Only the mock fills it: a real row carries the kind as `HostRow.last_error_kind`. */
   kind?: HostErrorKind | null;
   /** The short, already redacted sentence. */
   message: string;
@@ -67,6 +70,11 @@ export interface HostRow {
   stopped_at?: string | null;
   /** The crash as a sentence plus (PLANNED) a cause chain; derived from `last_crash` for a real row. */
   last_error?: HostError | null;
+  /**
+   * What the family's latest finished run failed with (`last_error_kind`), from the closed set: `auth` is an expired sign-in.
+   * Separate from the crash's `error_kind`. Null after a run that completed, or when the service reports no run.
+   */
+  last_error_kind?: HostErrorKind | null;
   /** Only a family marked unavailable (`cant_start`) waits for the person: the real client sets it for that state. */
   can_retry: boolean;
   /** One host process serves every thread of the family. */

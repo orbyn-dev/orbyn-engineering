@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { authHeaders } from "../../../api/client";
 import { reserveStreamConnection } from "../../../api/lanes";
 import { serviceUrl } from "../../../api/origin";
+import { followTopic } from "../../../api/streamHub";
 import { dataChanged } from "../../../api/shell";
 import { SseParser } from "../../../api/sse";
 import type { Row } from "./model";
@@ -22,8 +23,69 @@ export function watchedWorktrees(rows: readonly Row[]): string {
   return JSON.stringify([...pairs.values()].slice(0, 32));
 }
 
-/** One connection per mounted explorer; blur closes it and releases server leases. */
+/** The ready hint the lease starts with, and later the shell's own hints for these worktrees: refresh what the explorer shows. */
+function refreshOnHint(event: unknown) {
+  if (typeof event === "object" && event !== null && "type" in event && event.type === "data_changed"
+    && "what" in event && typeof event.what === "string" && event.what.startsWith("explorer:")) {
+    dataChanged(event.what);
+  }
+}
+
+/**
+ * The explorer's lease on its unfolded worktrees, as the `explorer:<worktrees>` topic of the window's shared stream (the key is
+ * the same JSON the old route takes). Blur or a hidden window unfollows, which releases the lease; focus follows again. A watch
+ * the service says is gone is followed again after a backoff; a refusal is not retried.
+ */
 export function followExplorer(worktrees: string): () => void {
+  let stopHub: (() => void) | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let failures = 0;
+  const active = () => !document.hidden && document.hasFocus();
+  const disconnect = () => {
+    stopHub?.();
+    stopHub = undefined;
+    if (retry !== undefined) clearTimeout(retry);
+    retry = undefined;
+  };
+  const connect = () => {
+    if (stopped || !active() || stopHub || worktrees === "[]") return;
+    if (retry !== undefined) clearTimeout(retry);
+    retry = undefined;
+    stopHub = followTopic(
+      `explorer:${worktrees}`,
+      {
+        frames: (events) => events.forEach(refreshOnHint),
+        status: (status) => {
+          if (status === "live") failures = 0;
+        },
+        closed: (reason) => {
+          stopHub = undefined;
+          failures += 1;
+          if (reason !== "gone" || stopped || !active()) return;
+          const delay = Math.min(RETRY_BASE_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_MS);
+          retry = setTimeout(connect, delay);
+        },
+      },
+      () => followExplorerOnItsOwn(worktrees),
+    );
+  };
+  const focus = () => { if (active()) connect(); else disconnect(); };
+  window.addEventListener("focus", focus);
+  window.addEventListener("blur", disconnect);
+  document.addEventListener("visibilitychange", focus);
+  connect();
+  return () => {
+    stopped = true;
+    disconnect();
+    window.removeEventListener("focus", focus);
+    window.removeEventListener("blur", disconnect);
+    document.removeEventListener("visibilitychange", focus);
+  };
+}
+
+/** One connection per mounted explorer; blur closes it and releases server leases. For a service with no shared stream. */
+function followExplorerOnItsOwn(worktrees: string): () => void {
   let controller: AbortController | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;

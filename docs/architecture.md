@@ -1962,7 +1962,9 @@ the API or the network.
 The left explorer reads a project's worktrees and their files without a thread. It is a
 person's view: `GET /api/projects/:id/worktrees`, `.../worktrees/:worktree/tree`
 and `.../worktrees/:worktree/file`. `POST .../worktrees/:worktree/file-actions` applies
-a person's create, move (including rename), or delete request without a thread.
+a person's create, move (including rename), or delete request without a thread. A folder holding more
+than 20,000 entries, counted through every level and not counting the folder itself, is not moved: `400`
+`invalid_input` with `This folder is too large to move here.`, and nothing moves.
 `orbynd` only routes; Core
 (`project::explorer`) decides. The project must be trusted like any file route
 (`403 folder_untrusted`).
@@ -2354,6 +2356,30 @@ the log, so replay and live are one loop. `GET /api/threads/:id/events` is SSE: 
 replays from `Last-Event-ID`, then follows live. Events use AG-UI 1.0 names.
 Delivery to clients is a projection of the log; a client that reconnects loses
 nothing.
+
+### One stream per window
+
+A browser allows six HTTP/1.1 connections per origin, shared by every window, and a window used to hold one long-lived
+stream per topic. `GET /api/info` advertises `"stream": 1`, and a client that sees it opens one `GET /api/stream` per window
+and subscribes topics with plain POSTs. The old routes stay.
+
+- `GET /api/stream` (SSE) first sends `event: hello` with `{stream_id, version: 1}`. Then each frame is `event: topic`, with an `id`
+  that counts that stream's frames, and data `{topic, seq, event}`. `event` is exactly what the topic's separate route sends.
+  A control frame is `{topic, control: "resync"}` (reread, then subscribe from 0) or `{topic, control: "closed", reason}` with
+  `not_found` (the thread is gone) or `gone` (an explorer watch stopped).
+- `POST /api/stream/{id}/subscribe` `{topic, last_seq?}` and `POST /api/stream/{id}/unsubscribe` `{topic}` answer 204. A
+  subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
+  explorer pairs); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
+  `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
+- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}` and `explorer:{json [[project, worktree], ...]}` (the
+  worktree filter belongs to that subscription). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
+  newest answers `resync`. The other topics send a snapshot on subscribe and `seq: null`.
+- A stream belongs to the credential that opened it; another credential, or an id that ended or never was, is 410 `gone` (so a client can tell it from an unknown thread, 404 `not_found`).
+  Limits: 64 topics per stream (400), 16 open streams per credential (429 `rate_limited`), a queue of 1,024 frames. A client
+  that takes no frame for 30 seconds with the queue full has its whole stream closed, which ends every topic task and releases
+  the shell watch and explorer leases they held; it reconnects and resubscribes.
+- `GET /api/stream/connections` is a test hook: a debug build answers it only with `ORBYN_E2E_STREAM_CONNECTIONS=1`, and every other build answers 404.
+- All four routes are Local class: reads of this service's own state, no person key (`route_classes_golden`). Known limit: a Local credential reads every thread, as it does through the separate routes, and `POST /api/threads/{id}/files/open` is Local too: it checks the path only by name inside the checkout, so a symlink the checkout holds can make the person's editor show a file outside it on their own screen (nothing leaves the machine).
 
 A plan has two forms. Steps are a `plan` activity, from Codex's `turn/plan/updated` and
 Claude's `TodoWrite`, `TaskCreate`, `TaskUpdate` and `TaskList`. A proposed plan is an
@@ -2943,7 +2969,7 @@ browser-process exit whose callback is still registered; an exit whose callback 
 been removed is not observed and starts no sweep, and no attempt is guaranteed to
 succeed. A status-only check never enters that path, so it sweeps nothing. The window
 state the app keeps covers its own windows only, never a check window.
-Nothing else crosses back: no handle, no cookie, no page text. A device with no
+Nothing else crosses back: no handle, no cookie, no page text beyond the answer's `caps` and the fixed console, measure and probe results a job asked for (the service caps each and trusts a field only when its cap was declared). A device with no
 capture path (Linux, CI, a service started by hand) registers no browser host, so
 those checks stay `skipped`.
 
@@ -3175,6 +3201,14 @@ a device-local turn budget (`crew_turn_budget`, whole turns; 0 or unset is no bu
 has spent them, before anything is stored or sent, and never stops a task already running. That budget fails closed: a budget or a spend
 no read can settle refuses the start, so an unknown count is never read as under budget. A worker's file change is checked
 against its lease at the gate, before the write, and refused with the lease's own refusal; a command it runs is not read.
+Page checks that successfully save a capture or pixel-difference PNG now name that file in their core-written Evidence.
+The PNG is retained under its task in a content-addressed evidence folder: a later capture never replaces older bytes.
+Only the kind, constant logical name and exact content hash reach Flow; no image path or bytes are served.
+A skipped check, missing image or failed capture write names no artifact. Optional difference-image write failure names no difference artifact.
+A person's re-run keeps files in a separate namespace and still writes no verification Evidence or Gate.
+The payloads have no new reader or automatic retention/deletion policy; hash-only Flow does not claim that bytes were pruned.
+Unreferenced captures after an Evidence-write failure remain private files, never inferred into the ledger.
+
 After a run ends, member tools refuse (H7), but the core can verify again and add Evidence and Gates; no state reopens.
 A lease's expiry is read when it is used and a lapsed lease is recorded `expired` and blocks nobody. Its refusals use the Crew Protocol's error codes
 ([Crew group](../crates/orbyn-core/src/crew/README.md)).
@@ -3964,7 +3998,7 @@ network retrieval and publication require the person's approval.
 
 In the app, `GET /api/triage/playbook` returns the opening message for a triage
 thread: the running service's version, channel and platform, a link to its source
-(the build's `ORBYN_SOURCE_REVISION`, or the main branch, marked as possibly different)
+(the build's `ORBYN_SOURCE_REVISION`: the value in the build's environment if set, else the checkout's commit from `git rev-parse HEAD` read by `crates/orbyn-core/build.rs`; with neither, for example a source archive or a machine without `git`, the main branch, marked as possibly different; no network is used and the build never fails for it)
 and the same limits as the command line's prompt. About puts it in a new draft without
 a project; the person picks the agent and sends it, and the thread is an ordinary
 governed run. Orbyn fetches no source and reads no logs for it.

@@ -178,32 +178,44 @@ mod tests {
         }
     }
 
+    /// A search-path list built the way each platform writes one (a colon list on
+    /// Unix, a semicolon list on Windows), so the entries stay the same on both.
+    fn path_list(entries: &[&str]) -> String {
+        std::env::join_paths(entries)
+            .expect("a path list this platform can join")
+            .to_string_lossy()
+            .into_owned()
+    }
+
     #[test]
     fn a_configured_path_keeps_its_entries_after_the_shim_folder() {
         let mut base = vec![
-            ("PATH".to_owned(), "/opt/tools:/usr/bin".to_owned()),
+            ("PATH".to_owned(), path_list(&["/opt/tools", "/usr/bin"])),
             ("KEEP".to_owned(), "1".to_owned()),
         ];
         merge_env(
             &mut base,
             vec![
-                ("PATH".to_owned(), "/run/bin:/usr/local/bin".to_owned()),
+                (
+                    "PATH".to_owned(),
+                    path_list(&["/run/bin", "/usr/local/bin"]),
+                ),
                 ("KEEP".to_owned(), "2".to_owned()),
             ],
         );
         let path = &base.iter().find(|(name, _)| name == "PATH").unwrap().1;
-        assert_eq!(path, "/run/bin:/opt/tools:/usr/bin");
+        assert_eq!(path, &path_list(&["/run/bin", "/opt/tools", "/usr/bin"]));
         assert_eq!(base.iter().filter(|(name, _)| name == "KEEP").count(), 1);
         assert!(base.contains(&("KEEP".to_owned(), "2".to_owned())));
         // No configured PATH: the shim value stands.
         let mut bare = Vec::new();
         merge_env(
             &mut bare,
-            vec![("PATH".to_owned(), "/run/bin:/usr/bin".to_owned())],
+            vec![("PATH".to_owned(), path_list(&["/run/bin", "/usr/bin"]))],
         );
         assert_eq!(
             bare,
-            vec![("PATH".to_owned(), "/run/bin:/usr/bin".to_owned())]
+            vec![("PATH".to_owned(), path_list(&["/run/bin", "/usr/bin"]))]
         );
     }
 

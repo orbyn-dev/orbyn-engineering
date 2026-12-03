@@ -173,6 +173,14 @@ export const scenes = {
     ...unanswered("st2", "npm run build", "building\n"),
     { hold: true },
   ],
+  // Two commands, the second never answered, and the turn then ends failed (not stopped): the run's own
+  // outcome is failed, so the page reads the open call as unanswered, not as interrupted.
+  "tool-failed": [
+    ...command("tf1", "ls -la", "README.md\n", 0),
+    ...unanswered("tf2", "git fetch origin", "Fetching origin\n"),
+    ...message("tf-partial", "Fetching the remote."),
+    { end: "failed", error: { message: "The engine stopped: disk full" } },
+  ],
   deaf: [...command("d1", "sleep 100", "tick\n", 0), { deaf: true }],
   edit: [
     started(item("e1", "fileChange", { status: "inProgress", changes: [{ path: "notes.txt", kind: { type: "update" }, diff: "" }] })),

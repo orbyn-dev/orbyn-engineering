@@ -45,6 +45,17 @@ fn purpose(member: &CrewMember) -> Result<String, CrewError> {
 }
 
 impl Core {
+    /// Whether this start gives its worker a checkout of its own (issue #436): a brief whose lease
+    /// writes something, under the flag, and not a correction review, which keeps the checkout it
+    /// recorded for its subject. A start decides this before it records the protected-file and
+    /// index-flag baselines, because they are the ones the checkout its checks read holds: its own
+    /// when it has one, the lead's otherwise.
+    pub(super) fn writer_worktree_wanted(&self, brief: &Brief, correction: Option<&str>) -> bool {
+        self.config.crew_writer_worktrees
+            && correction.is_none()
+            && brief.write_paths().next().is_some()
+    }
+
     /// The worktree a writing worker runs in, or `None` for a brief whose lease writes nothing,
     /// which keeps a read-only worker in the lead's checkout. It starts at `base` when the start
     /// named a commit, and this clone's HEAD otherwise, as every other worktree does.
@@ -55,6 +66,8 @@ impl Core {
         member: &CrewMember,
         base: Option<&str>,
     ) -> Result<Option<WriterWorktree>, CrewError> {
+        // The caller asks `writer_worktree_wanted` first, so a start never reaches this with a
+        // brief that writes nothing; the guard keeps a direct call safe too.
         if brief.write_paths().next().is_none() {
             return Ok(None);
         }
