@@ -38,6 +38,7 @@ import { homedir } from "node:os";
 import { win32 } from "node:path";
 import { createInterface } from "node:readline";
 import { serializeError } from "../frame.mjs";
+import { makeCloudConfigFilter, makeSteeringNoteFilter } from "./kiroFilters.mjs";
 import {
   acpAgentHooks,
   KIRO_AGENT_CONFIG_ID,
@@ -1341,6 +1342,9 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         }
       };
 
+      const dropCloudConfig = makeCloudConfigFilter();
+      const kiroSteeringNotes = makeSteeringNoteFilter();
+
       const onAgentNotification = (session, method, params) => {
         if (method !== "session/update") {
           ctx.log({ type: "unknownAgentNotification", method });
@@ -1353,6 +1357,8 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           ctx.log({ type: "malformedSessionUpdate", method: "session/update" });
           return;
         }
+        // Kiro's startup cloud-config fetch is its own business, never a tool call of the person's turn.
+        if (isKiro(session) && dropCloudConfig(session.id, update)) return;
         if (update.sessionUpdate === "config_option_update") {
           refreshConfig(session, update.configOptions);
           if (isKiro(session)) {
@@ -1373,7 +1379,10 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           ctx.log({ type: "updateWithoutRun", sessionId: session.id, sessionUpdate: String(update.sessionUpdate) });
           return;
         }
-        emit(run, { type: "delta", sendId: run.sendId, update });
+        // Kiro's `[STEERING ...]` note ends a steered reply; it is cut out of the streamed text.
+        for (const shown of isKiro(session) ? kiroSteeringNotes.apply(session.id, update) : [update]) {
+          emit(run, { type: "delta", sendId: run.sendId, update: shown });
+        }
       };
 
       const trackTool = (session, update) => {

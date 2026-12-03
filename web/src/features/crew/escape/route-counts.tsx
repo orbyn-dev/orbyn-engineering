@@ -2,13 +2,14 @@ import { Planned } from "../capacity/Planned";
 import { Frame } from "../shared/Frame";
 import { Btn, Ic } from "../shared/parts";
 
-/** Why the per-area counts are not built, in the words their pill gives. */
-const WHY_COUNTS = "GET /api/crew/escapes/counts (per engine for a task’s area) is not built";
+/** Why this frame is still drawn, in the words its pill gives. */
+const WHY_COUNTS = "the per-area counts read (GET /api/crew/escapes/counts?project=&area=) is built; this frame is not wired to it yet";
 
 /**
  * Crew Designs v79, frame `escape-route-counts`: the Route card would show the escape counts it looked at for the task’s
- * area. The per-area counts route is not built, so both engines read Not measured and the card says they did not decide
- * the choice; the Router reads no escape count in v1. Engines, areas and task text here are the design’s sample.
+ * area. The per-area counts read is built (`GET /api/crew/escapes/counts?project=&area=`), but this frame still draws the
+ * design’s sample and is not wired to it, so both engines read Not measured and the card says they did not decide the
+ * choice; the Router reads no escape count in v1 either. Engines, areas and task text here are the design’s sample.
  */
 export function EscapeRouteCounts() {
   return (
