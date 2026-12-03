@@ -102,13 +102,14 @@ list's purpose, host, cadence and control:
   Control: the auto_pull preference, off by default
 
   Purpose: A thread's title, through the engine's own CLI
-  Host: the thread's engine
-  When: once, when a new thread gets its first message
+  Host: the thread's engine, for an engine that answers a one-off request
+  When: once, when a new thread gets its first message; never for an AG-UI thread
   Control: the auto_thread_titles preference
 
   Purpose: A new worktree's custom branch name, through the engine's own CLI
-  Host: the thread's engine
-  When: once, when a custom-named worktree is created with branch name instructions
+  Host: the thread's engine, for an engine that answers a one-off request
+  When: once, when a custom-named worktree is created with branch name instructions;
+    never for an AG-UI thread
   Control: branch_naming_mode set to custom, with branch_name_instructions set
 
   Purpose: Warnings, errors, resource samples and request timings, as OpenTelemetry
@@ -127,8 +128,10 @@ list's purpose, host, cadence and control:
   Control: leave it unconfigured
 
 The two rows that name the thread's engine ask the engine you chose for a thread, so
-that text reaches whichever provider that engine is signed in to. The "Check for updates
-automatically" switch in Settings, About is the same background_update_checks setting.
+that text reaches whichever provider that engine is signed in to. Only an engine that
+answers a one-off request makes these two calls; an AG-UI thread makes neither, so it
+sends no title or branch-name request. The "Check for updates automatically" switch in
+Settings, About is the same background_update_checks setting.
 
 5. OPEN TELEMETRY EXPORT (OPTIONAL)
 
@@ -184,6 +187,10 @@ produced are covered by the browser artifacts retention above.
     docs/architecture.md:400, 835.
   AG-UI endpoint posting: crates/orbyn-contracts/src/engines.rs (CustomEngine.target);
     crates/orbyn-core/src/agents/driver/agui.rs:70-91, 173-179.
+  Titles and branch names need a one-off reply, which AG-UI does not give:
+    crates/orbyn-core/src/agents/driver/mod.rs:638-645 (supports_one_shot defaults false,
+    not overridden by agui.rs); crates/orbyn-core/src/agents/titles.rs:57;
+    crates/orbyn-core/src/app.rs:774.
   Automatic requests: crates/orbyn-core/src/governance/network.rs:1-2, 9-99;
     web/src/features/settings/sections/AboutSection.tsx (AutomaticUpdateChecks).
   OpenTelemetry: crates/orbyn-core/src/governance/network.rs:16, 81-86;
