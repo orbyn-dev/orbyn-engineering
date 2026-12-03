@@ -13,6 +13,7 @@ describe("routes", () => {
     { name: "skills", skill: "a/b x?#" },
     { name: "pulls" },
     { name: "pulls", project: "p/1 x", number: 42 },
+    { name: "pulls", project: "p/1 x", number: 42, run: true },
     { name: "pulls", project: "p/1 x", branch: "feat/log in x?#" },
     { name: "issues" },
     { name: "issues", tracker: "github", scope: "orbyn-dev/orbyn engineering", key: "ORB 87/#1" },
@@ -131,6 +132,13 @@ describe("routes", () => {
   it("falls back to the list for a pull request link without a number", () => {
     expect(parseRoute("#/pulls/p1")).toEqual({ name: "pulls" });
     expect(parseRoute("#/pulls/p1/abc")).toEqual({ name: "pulls" });
+  });
+
+  it("names the Run tab the list's marker asked for, and only that word", () => {
+    expect(routeHref({ name: "pulls", project: "p1", number: 42, run: true })).toBe("#/pulls/p1/42?run=1");
+    expect(routeHref({ name: "pulls", project: "p1", number: 42 })).toBe("#/pulls/p1/42");
+    // Any other search names no tab: the detail page opens on its first one.
+    expect(parseRoute("#/pulls/p1/42?run=0")).toEqual({ name: "pulls", project: "p1", number: 42 });
   });
 
   it("reads a branch that has no pull request yet", () => {
