@@ -121,26 +121,24 @@ pub async fn clear_scratch(root: &Path) -> usize {
         // locked record — a crash inside `worktree add` leaves exactly that, and its folder must not outlive the record.
         // The Git directory is named explicitly: a `--separate-git-dir` repository is not discovered implicitly under
         // `safe.bareRepository=explicit`.
-        let unregistered = unregister(&dir, git_dir.as_deref(), &dir).await;
+        let unregistered = unregister(&dir, git_dir.as_deref()).await;
+        if !unregistered {
+            // Git refuses to unregister a record left without a HEAD (a `worktree add` that stopped early) while its
+            // folder exists, and unregisters one whose folder is gone; so the folder goes below either way. The lock is
+            // dropped first: git never prunes a locked record, so a sweep stopped between that removal and the prune
+            // below would otherwise leave a record no later sweep has a folder to find it by, and no prune removes.
+            unlock(&dir, git_dir.as_deref()).await;
+        }
         let gone = unregistered || std::fs::remove_dir_all(&dir).is_ok() || !dir.exists();
         if !gone {
             continue;
         }
         removed += 1;
-        // Git refuses to unregister a checkout whose record has no HEAD (a `worktree add` that stopped early), but it
-        // unregisters a checkout that is absent even when its record is locked. So once the folder is gone, try again
-        // from the common Git directory, which still exists.
-        let retry = if unregistered {
-            None
-        } else {
-            git_dir.as_deref()
-        };
-        if let Some(git_dir) = retry {
-            let _ = unregister(git_dir, Some(git_dir), &dir).await;
-        }
         git_dirs.extend(git_dir);
     }
-    // A folder that git could not remove leaves its record behind; pruning names it for removal on the next read.
+    // The record of a checkout git unregistered above went with it. One whose folder this removed is pruned here, which
+    // git does for an unlocked record whose checkout is absent; a folder it could not remove leaves its record behind,
+    // and pruning names it for removal on the next read.
     for git_dir in git_dirs {
         let _ = git(
             &git_dir,
@@ -151,16 +149,16 @@ pub async fn clear_scratch(root: &Path) -> usize {
     removed
 }
 
-/// Asks git to unregister the checkout at `dir`, run from `cwd` with the Git directory named when it is known. Two forces
+/// Asks git to unregister the checkout at `dir`, run there with the Git directory named when it is known. Two forces
 /// remove a record locked as `initializing`.
-async fn unregister(cwd: &Path, git_dir: Option<&Path>, dir: &Path) -> bool {
+async fn unregister(dir: &Path, git_dir: Option<&Path>) -> bool {
     let Some(git_dir) = git_dir else {
         return false;
     };
     let git_dir = git_dir.to_string_lossy();
-    let dir = dir.to_string_lossy();
+    let checkout = dir.to_string_lossy();
     git(
-        cwd,
+        dir,
         &[
             "--git-dir",
             &git_dir,
@@ -168,11 +166,27 @@ async fn unregister(cwd: &Path, git_dir: Option<&Path>, dir: &Path) -> bool {
             "remove",
             "--force",
             "--force",
-            &dir,
+            &checkout,
         ],
     )
     .await
     .is_ok()
+}
+
+/// Drops the lock on the record of the checkout at `dir`, so that the prune below may remove it once the folder is
+/// gone: git prunes an unlocked record whose checkout is absent, and never a locked one. A record that is not locked
+/// is already what that prune removes, so a failure here needs no second attempt.
+async fn unlock(dir: &Path, git_dir: Option<&Path>) {
+    let Some(git_dir) = git_dir else {
+        return;
+    };
+    let git_dir = git_dir.to_string_lossy();
+    let checkout = dir.to_string_lossy();
+    let _ = git(
+        dir,
+        &["--git-dir", &git_dir, "worktree", "unlock", &checkout],
+    )
+    .await;
 }
 
 /// The Git directory a scratch checkout belongs to: a linked checkout carries a `.git` file naming its record, and that
@@ -731,6 +745,43 @@ mod tests {
                 .unwrap(),
         );
         assert!(!listing.contains(&held_dir), "git forgot it");
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// A crash inside `worktree add` leaves a checkout git locked as `initializing` and its record without a HEAD. Git
+    /// will not let go of that record while the folder exists, so the sweep drops the lock before removing the folder:
+    /// the record is then what the prune it runs anyway removes, which is also what a sweep stopped at that point leaves.
+    #[tokio::test]
+    async fn a_checkout_a_crash_locked_while_initializing_is_removed_with_its_record() {
+        let repo = repo("locked");
+        let root = repo.join("scratch-root");
+        let scratch = Scratch::at(&repo, &root, "HEAD").await.unwrap();
+        let dir = scratch.dir.clone();
+        // The owner is gone without its `finish`, as a killed task leaves it.
+        scratch.retain();
+        let git_dir = scratch_git_dir(&dir)
+            .await
+            .expect("the checkout names its Git directory");
+        let gitfile = std::fs::read_to_string(dir.join(".git")).unwrap();
+        let record = dir.join(gitfile.trim().trim_start_matches("gitdir: "));
+        assert!(record.exists(), "git registered the checkout");
+        // The record as `worktree add` leaves it when it stops early: locked, and with no HEAD yet.
+        std::fs::write(record.join("locked"), "initializing").unwrap();
+        std::fs::remove_file(record.join("HEAD")).unwrap();
+        // Git refuses that unregistration while the folder is there, which is why the folder has to go first.
+        assert!(
+            !unregister(&dir, Some(&git_dir)).await,
+            "git will not unregister a record left without a HEAD"
+        );
+        assert_eq!(clear_scratch(&root).await, 1);
+        assert!(!dir.exists(), "the folder a crash left is gone");
+        assert!(!record.exists(), "and so is the record git kept for it");
+        let listing = text(
+            &git(&repo, &["worktree", "list", "--porcelain"])
+                .await
+                .unwrap(),
+        );
+        assert!(!listing.contains("scratch-root"), "git forgot it");
         let _ = std::fs::remove_dir_all(&repo);
     }
 
