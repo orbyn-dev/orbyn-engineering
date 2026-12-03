@@ -38,10 +38,12 @@ export type CrewTab = (typeof CREW_TABS)[number];
 
 /**
  * The sub-views of the Review tab (`#/crew/review/dashboard`), the row the designs draw inside that tab (Crew Designs "20. Review
- * queue" names them; "23. Dashboard" draws this one). Only the Dashboard is built: the Merge queue, Digest, Trust and Background
- * sub-views are not drawn by the app, so no address names them.
+ * queue" names them; each frame below draws its own). The Merge queue is drawn by the `mergequeue-*` frames, the Digest by
+ * `digest-daily` and `digest-empty`, and the Dashboard by the `dash-*` frames. The Trust and Background sub-views the row also
+ * names have no frame of their own (the `background-*` frames draw the Crew Background tab, which is built), so no address names
+ * them yet.
  */
-export const CREW_REVIEW_VIEWS = ["dashboard"] as const;
+export const CREW_REVIEW_VIEWS = ["merge-queue", "digest", "dashboard"] as const;
 export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
 
 export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
