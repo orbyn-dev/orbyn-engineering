@@ -8,7 +8,6 @@ import type { PullCheck, PullRequestDetail } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { setRunLinkClient } from "../../crew";
-import { flowApi } from "../../crew/flow/live/api";
 import { resetMergeOptions } from "../model/mergeOptions";
 import { PullDetail } from "./PullDetail";
 
@@ -67,6 +66,14 @@ const showOnRun = async (response: PullRequestDetail = detail()) => {
   await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
   await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 };
+
+/** The run link read names a run; the Run page's own read has no service here, which is not what these tests are about. */
+const runLinkRead = () =>
+  vi.fn((input: unknown) =>
+    String(input).includes("/api/crew/flow/run-link")
+      ? Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 }))
+      : Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 })),
+  );
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -752,10 +759,7 @@ describe("the Run tab", () => {
   });
 
   it("opens the run page when the header's marker is pressed", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
-    vi.stubGlobal("fetch", fetch);
-    // The Run page's own read: this test is about which page the marker opens, not what that page then reads.
-    vi.spyOn(flowApi, "task").mockRejectedValue(new ApiFailure("not_found", "no run read here", 404));
+    vi.stubGlobal("fetch", runLinkRead());
     useConnection.setState({ crewPreview: true });
     await show(detail());
     expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "false");
@@ -767,9 +771,7 @@ describe("the Run tab", () => {
   });
 
   it("opens on the run page when the way in asked for it", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
-    vi.stubGlobal("fetch", fetch);
-    vi.spyOn(flowApi, "task").mockRejectedValue(new ApiFailure("not_found", "no run read here", 404));
+    vi.stubGlobal("fetch", runLinkRead());
     useConnection.setState({ crewPreview: true });
     await showOnRun();
     expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
