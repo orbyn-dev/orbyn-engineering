@@ -73,13 +73,13 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | H10 | partial | Browser profiles: named profiles, clear profile | the profile settings surface is missing |
 | H16 | partial | Take control: agent/human handover, read-only watch | agent control of a preview is missing |
 | H17 | partial | Remote clipboard, file picker, downloads: bridged to device | not observed in the packaged desktop app, where the clipboard and a blob download go through the system web view |
-| H20 | open | Device panel: live iOS Simulator or Android Emulator |  |
-| H21 | open | Device setup: three-step hub, platform, agent access |  |
-| H22 | open | Device tabs and float: multiple tabs, rename, float over chat |  |
-| H23 | open | Device input: touch, type, Home, Back, Recents, rotate, power |  |
+| H20 | partial | Device panel: live iOS Simulator or Android Emulator | the panel, its per-device view and tabs and its live screen are built, the live screen polling the service's own `frame` action; it has not run against a real adb, emulator or simulator |
+| H21 | partial | Device setup: three-step hub, platform, agent access | the three-step hub, the platform choice, the agent-device row and its one install, and the agent-access switch are built; the adb, emulator and xcrun rows show no vendor steps because the service sends none, and the agent-device CLI stays with H27 |
+| H22 | partial | Device tabs and float: multiple tabs, rename, float over chat | tabs, rename, close, the `+` picker and the float over chat are built and mounted in the app shell, and the tabs ran on a real Mac; the service was exercised for listing only, so no device action ran on a real device |
+| H23 | partial | Device input: touch, type, Home, Back, Recents, rotate, power | Back, Home, Recents, Rotate and Power off are built, and Android tap, swipe, scroll and typing send the service's own actions; iOS Home and Rotate stay Planned, and no real device received touch or text |
 | H24 | open | 3D device view: model with fold and hinge controls |  |
 | H25 | open | Android fold controls: fold or unfold |  |
-| H26 | open | Device tools drawer: appearance, text, accessibility, location, permissions, push |  |
+| H26 | partial | Device tools drawer: appearance, text, accessibility, location, permissions, push | the drawer, its six tabs and the service's read, write and push routes are built and ran on a real iOS simulator; the accessibility tree is still Planned and Android ran only against a stand-in adb |
 | H27 | open | Agent devices: `agent-device` CLI, permission toggle |  |
 | H31 | open | Device tool versions: check and auto install |  |
 | H33 | open | SnapShots: window capture to draft with app metadata |  |
