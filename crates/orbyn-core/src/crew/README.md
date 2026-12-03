@@ -133,8 +133,10 @@ measures each and guards a budget with 25% headroom. Re-measure with
   starts a binary.
 - An attachment tool takes a thread id; a worker may name only its own. `computer_*` and every `orbyn_*` tool
   off the allow list are refused to a worker.
-- A worker's shell command is not read, so it can still write outside its lease; the gate sees the engine's
-  file-change tools, not files a command writes (#441).
+- A worker's shell command is not read: the gate sees the engine's file-change tools, not files a command writes. On macOS
+  the worker's profile makes every tracked file outside the brief's write files read-only to its whole process
+  (`host/confine/read_only.rs`, #441); a new untracked file outside the lease is left to `file_scope`, and Windows and
+  Linux refuse the worker.
 - A key with protected paths and no record of them from the start fails closed (`needs_person`).
 
 ## Follow-ups

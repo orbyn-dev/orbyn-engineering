@@ -74,6 +74,12 @@ pub(super) fn profile(confinement: &Confinement) -> String {
             "(deny file-read* file-write* (subpath (param \"C{index}\")))\n"
         ));
     }
+    // Read-only paths come last of the writes: a file the brief does not name can be read but not changed, renamed over or removed.
+    for index in 0..confinement.read_only.len() {
+        text.push_str(&format!(
+            "(deny file-write* (subpath (param \"O{index}\")))\n"
+        ));
+    }
     // The folders on the way down to an allowance may be looked at (not listed or read), so
     // a path through them can be walked, such as `cd` into the checkout.
     for index in 0..route(confinement).len() {
@@ -133,7 +139,8 @@ fn above(confinement: &Confinement) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     let roots = std::iter::once(&confinement.data)
         .chain(confinement.transcripts.iter().map(|t| &t.root))
-        .chain(confinement.closed.iter());
+        .chain(confinement.closed.iter())
+        .chain(confinement.read_only.iter());
     for root in roots {
         for folder in root.ancestors() {
             if !found.iter().any(|f| f == folder) {
@@ -209,6 +216,13 @@ fn parameters(confinement: &Confinement) -> Vec<(String, PathBuf)> {
             .iter()
             .enumerate()
             .map(|(index, path)| (format!("C{index}"), path.clone())),
+    );
+    all.extend(
+        confinement
+            .read_only
+            .iter()
+            .enumerate()
+            .map(|(index, path)| (format!("O{index}"), path.clone())),
     );
     for (prefix, paths) in [("M", route(confinement)), ("A", above(confinement))] {
         all.extend(

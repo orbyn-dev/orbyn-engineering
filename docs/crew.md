@@ -514,8 +514,11 @@ Guards, all enforced in code:
   workers share the lead's checkout either way.
 - **Today, with the flag off:** workers run in the lead's checkout. There is no merge gate for a single worker, and diff checks see the lead's uncommitted changes too.
 - The brief's file lease prevents two writers on the same files, and a worker's file-change tool outside it is refused
-  at the gate with the lease's own words, before the write; the verifier's `file_scope` is no longer what catches it. A
-  shell command is not read, so a command can still write outside the lease (issue #441's sandbox). A refused write is
+  at the gate with the lease's own words, before the write; the verifier's `file_scope` is no longer what catches it. On
+  macOS the worker's process also cannot write a tracked file outside the brief's write files, whatever tool it uses
+  (`host/confine/read_only.rs`, issue #441); Windows and Linux workers are refused, so there a shell command is not read
+  and nothing stops it. A new untracked file outside the lease, and a tracked file inside the brief's write files but
+  outside the lease the worker asked for, are still left to the verifier's `file_scope` and the gate. A refused write is
   recorded as a denial. It counts toward the trip wires (3 in a row, 20 in a run) only when Autopilot's chain is bound;
   otherwise the refusal is an `action.deny` audit row and does not count. The gate asks the lease whether or not
   Autopilot's chain was bound, and a lease it cannot read is a refusal: no rule, permission mode or person's approval

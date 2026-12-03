@@ -36,6 +36,7 @@ use super::process::ResolvedCommand;
 use crate::error::{CoreError, Result};
 
 mod codex;
+pub(crate) mod read_only;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use codex::home_path;
 pub(crate) use codex::{remove_codex_home, sweep_codex_homes};
@@ -85,6 +86,9 @@ pub struct Confinement {
     /// Other folders closed whole, such as the real Codex home. Denied after every allowance,
     /// and every folder above them is protected from a rename, as for the data folder.
     pub closed: Vec<PathBuf>,
+    /// Paths the worker may read but not write, such as the checkout's tracked files outside the brief's write files (#441).
+    /// Denied after every allowance, and every folder above them is protected from a rename, as for the data folder.
+    pub read_only: Vec<PathBuf>,
     /// The worker's own Codex home, when this is a Codex worker: inside `data`, writable, and
     /// the only Codex home the engine may see.
     pub codex_home: Option<PathBuf>,
@@ -130,6 +134,7 @@ impl Confinement {
             allow_exec: Vec::new(),
             transcripts: None,
             closed: Vec::new(),
+            read_only: Vec::new(),
             codex_home: None,
         };
         for path in allow_read {
@@ -174,6 +179,51 @@ impl Confinement {
     /// a link); one that exists resolves as for a Claude worker.
     pub fn with_closed_claude_folder(self, projects: &Path) -> Result<Self> {
         self.with_transcripts(Transcripts::closed(projects)?)
+    }
+
+    /// Makes these paths of `checkout` (relative, `/`-separated) unwritable to the worker: the tracked files outside its brief's
+    /// write files. A path that climbs out of the checkout, one the worker needs (its run folder, its allowances) or one that
+    /// overlaps what is already closed is an error, and so is a list longer than [`read_only::MAX_PATHS`]: a rule that names
+    /// less than was asked would leave a file open.
+    pub fn with_read_only(mut self, checkout: &Path, relative: &[String]) -> Result<Self> {
+        let refuse = |why: String| {
+            CoreError::EngineUnavailable(format!(
+                "A crew worker could not be restricted to its files: {why}."
+            ))
+        };
+        if relative.len() > read_only::MAX_PATHS {
+            return Err(refuse(format!(
+                "its brief leaves {} paths of the checkout outside its files, more than a profile can name",
+                relative.len()
+            )));
+        }
+        let checkout = canonical(checkout)?;
+        for path in relative {
+            let escapes = Path::new(path)
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)));
+            if escapes || path.is_empty() {
+                return Err(refuse(format!("{path} is not a path inside the checkout")));
+            }
+            let full = checkout.join(path);
+            let shared = std::iter::once(&self.run_dir)
+                .chain(&self.allow_read)
+                .chain(&self.allow_exec)
+                .chain(&self.closed)
+                .chain(self.transcripts.iter().map(|t| &t.root));
+            for other in shared {
+                if full.starts_with(other) || other.starts_with(&full) {
+                    return Err(refuse(format!(
+                        "{} overlaps a place the worker needs",
+                        full.display()
+                    )));
+                }
+            }
+            if !self.read_only.contains(&full) {
+                self.read_only.push(full);
+            }
+        }
+        Ok(self)
     }
 
     /// Closes another folder whole. The real Codex home is one: the worker's own home is
@@ -721,5 +771,7 @@ pub fn worker_refusal(tier: EngineTier, family: &str) -> Option<WorkerRefusal> {
 mod codex_tests;
 #[cfg(test)]
 mod env_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod read_only_tests;
 #[cfg(test)]
 mod tests;
