@@ -115,6 +115,19 @@ describe("the PR comment once a file was saved", () => {
   it("keeps the comment inside its cap with the line added", () => {
     expect(runPageMarkdown(model, 142, true).length).toBeLessThanOrEqual(RUN_COMMENT_CAP);
   });
+
+  it("keeps the saved line at the end when the head alone would fill the cap", () => {
+    // A permitted 2000-character prompt plus one run's checks fills the cap before a single finding is added.
+    const checks: FlowRunCheck[] = Array.from({ length: 50 }, (_unused, at) => ({
+      label: `pnpm check ${at}`, outcome: "pass", exit_code: 0, duration_ms: 1000, proves: "y".repeat(280), commit: "a41c9e2",
+    }));
+    const long = runPageModel(taskDetail(), NOW, runPage({ prompt: { text: "x".repeat(2000), hidden: false, truncated: false }, checks }));
+    const md = runPageMarkdown(long, 142, true);
+    // The footer is measured first and the body is bounded to what it leaves, so the saved line is never cut off.
+    expect(md.length).toBeLessThanOrEqual(RUN_COMMENT_CAP);
+    expect(md.endsWith(SAVED_ON_DEVICE)).toBe(true);
+    expect(md).toContain("Made on the device that ran the crew");
+  });
 });
 
 describe("a page check's evidence in the saved page", () => {

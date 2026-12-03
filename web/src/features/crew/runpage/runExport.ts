@@ -360,18 +360,37 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null, savedO
     "",
   ];
   const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`, ...(savedOnDevice ? [SAVED_ON_DEVICE] : [])];
-  let size = [...head, ...foot].join("\n").length;
+  // The footer is measured first and kept whole, so a long prompt or one run's checks can never push the saved-on-device
+  // line off the end: the body above it is what gets bounded to the room the footer leaves (1 for the join's newline).
+  const room = RUN_COMMENT_CAP - foot.join("\n").length - 1;
+  const body = fitLines(head, room);
+  let size = body.join("\n").length;
   const rows: string[] = [];
+  const pushRow = (line: string) => {
+    if (size + line.length + 1 > room) return false;
+    rows.push(line);
+    size += line.length + 1;
+    return true;
+  };
   for (const [at, one] of model.findings.entries()) {
     const line = `- ${m(one.claim)} (${m(one.where)}, ${m(one.check)}, ${m(one.status)}${one.blocks ? ", blocks" : ""})`;
     const rest = `- …and ${model.findings.length - at + model.findingsOmitted} more findings`;
-    if (size + line.length + 1 + rest.length + 1 > RUN_COMMENT_CAP) {
-      rows.push(rest);
+    // Room is kept for the "…and N more" line, so a list cut by the cap always says how much it left out.
+    if (size + line.length + 1 + rest.length + 1 > room) {
+      pushRow(rest);
       break;
     }
-    rows.push(line);
-    size += line.length + 1;
+    pushRow(line);
   }
-  if (rows.length === model.findings.length && model.findingsOmitted > 0) rows.push(`- …and ${model.findingsOmitted} more findings`);
-  return [...head, ...rows, ...foot].join("\n").slice(0, RUN_COMMENT_CAP);
+  if (rows.length === model.findings.length && model.findingsOmitted > 0) pushRow(`- …and ${model.findingsOmitted} more findings`);
+  return [...body, ...rows, ...foot].join("\n");
+}
+
+/** The leading lines that fit in `room`, joined by newlines: whole lines while they fit, and the first line clipped when even
+ * it does not, so the footer measured after them is always drawn. */
+function fitLines(lines: string[], room: number): string[] {
+  const kept = [...lines];
+  while (kept.length > 1 && kept.join("\n").length > room) kept.pop();
+  const first = kept[0] ?? "";
+  return first.length > room ? [first.slice(0, Math.max(0, room))] : kept;
 }
