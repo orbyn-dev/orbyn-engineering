@@ -24,6 +24,8 @@ A local build is ad-hoc signed the same way by `scripts/sign-adhoc-macos.sh` (ru
 
 `scripts/sign-macos-release.sh` is the per-binary release signer (the host with `engine-host/entitlements.plist`, everything else with none); no release job runs it yet. The desktop build runs the signer's and the check's tests on the macOS leg, and `scripts/macos-signing-config.test.mjs` guards the per-binary config on every platform.
 
+Do not wire the signer between Tauri builds. With the pinned Tauri CLI (`@tauri-apps/cli` in `desktop/package.json`), `tauri build --bundles app,dmg` and a later `tauri bundle --bundles dmg` each recreate and re-sign the `.app`, with no entitlements. A `scripts/sign-macos-release.sh` step between them, or after a single `app,dmg` build, is silently undone: the seal verifies, but the engine host has no entitlements and crashes at launch. `scripts/macos-signing-config.test.mjs` fails if `release.yml` has that shape. The split that avoids it (steps 1-6 in [#2418](https://github.com/orbyn-dev/orbyn-engineering/issues/2418); background in [#877](https://github.com/orbyn-dev/orbyn-engineering/issues/877)) has not been run: it needs a macOS runner, a Developer ID and Apple credentials. The Tauri behavior above comes from reading the dependency's source (#2418), not from a run.
+
 In both macOS cases `codesign --verify --deep --strict` runs on the `.app` and the dmg's `.app`, and a failure fails the job.
 
 There is no Apple Developer account, so no Developer ID and no notarization. Expect a Gatekeeper block on a downloaded Mac build and SmartScreen on the Windows installer. Tester steps: [first run on an unsigned build](setup.md#first-run-on-an-unsigned-build).
