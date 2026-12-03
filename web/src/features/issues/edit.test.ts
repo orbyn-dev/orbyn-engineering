@@ -45,7 +45,7 @@ describe("a route that is not there, and a thing that is not there", () => {
  */
 describe("an assignee id a write sends", () => {
   /** No candidate row for riley: she is a current assignee past the 200 the read keeps, or gone from the scope. */
-  const ids = new Map([["sam", "42"]]);
+  const ids = [{ login: "sam", id: "42" }];
 
   it("stands a login in for the id on the three trackers that address a person by login", () => {
     for (const tracker of ["github", "forgejo", "azure_devops"] as const) {
@@ -63,6 +63,32 @@ describe("an assignee id a write sends", () => {
   it("writes those two when every person resolved, so the refusal is only for one it cannot address", () => {
     expect(assigneeChoice("gitlab", ["sam"], ids)).toEqual({ people: [{ login: "sam", id: "42" }] });
     expect(assigneeChoice("linear", [], ids)).toEqual({ people: [] });
+  });
+
+  it("refuses a display name more than one candidate carries, on Linear and on GitLab", () => {
+    // On Linear a candidate's `login` is the display name a read reports (linear_edit.rs, `candidates`), so two members can carry
+    // "sam" and different workspace user ids; the last one the map kept is not the one the person picked.
+    const shared = [{ login: "sam", id: "3f1a7c2e-8b4d-4f6a-9c0e-2d5b7a9f1c3e" }, { login: "sam", id: "7d2e4b6a-1c3f-4a5b-8d9e-0f1a2b3c4d5e" }];
+    for (const tracker of ["linear", "gitlab"] as const) {
+      const built = assigneeChoice(tracker, ["sam"], shared);
+      expect("problem" in built ? built.problem : null).toMatch(/more than one sam/i);
+    }
+    // The three that address people by login are unmoved: `id` is the login there, the same for both, so no id is ambiguous.
+    const byLogin = [{ login: "sam", id: "sam" }, { login: "sam", id: "sam" }];
+    for (const tracker of ["github", "forgejo", "azure_devops"] as const) {
+      expect(assigneeChoice(tracker, ["sam"], byLogin)).toEqual({ people: [{ login: "sam", id: "sam" }] });
+    }
+  });
+
+  it("refuses an id resolved from a shared display name where the wire body is built, when it has the candidates", () => {
+    const shared = [{ login: "sam", id: "3f1a7c2e-8b4d-4f6a-9c0e-2d5b7a9f1c3e" }, { login: "sam", id: "7d2e4b6a-1c3f-4a5b-8d9e-0f1a2b3c4d5e" }];
+    // Both ids are well formed: only the people list says which name each of them came from.
+    expect(assigneeIdsProblem("linear", [shared[0]!.id], shared)).toMatch(/more than one sam/i);
+    expect(assigneeIdsProblem("linear", [shared[1]!.id], shared)).toMatch(/more than one sam/i);
+    // A name only one of them carries still goes out.
+    expect(assigneeIdsProblem("linear", [shared[0]!.id], [shared[0]!])).toBeNull();
+    // Without the people list this side knows their shape only.
+    expect(assigneeIdsProblem("linear", [shared[0]!.id])).toBeNull();
   });
 
   it("refuses an id shaped like a login where the wire body is built, for any caller that skipped the picker", () => {

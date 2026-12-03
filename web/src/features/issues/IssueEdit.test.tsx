@@ -472,6 +472,61 @@ it("on GitLab refuses an apply that would have to send a login as an id, instead
   expect(sent).toEqual([{ assignees: ["42"] }]);
 });
 
+/** A Linear issue with one assignee, in a scope the candidates below are read for. Linear holds one assignee at most. */
+const linearIssue = {
+  tracker: "linear" as const, scope: "ORB", key: "ORB-7", display_key: "ORB-7", title: "A Linear issue", url: "https://linear.app/orbyn/issue/ORB-7",
+  author: { login: "mika" }, state: { category: "open" as const, name: "Open" }, created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-02T00:00:00Z",
+  closed_at: null, assignees: [{ login: "riley" }], labels: [], comment_count: 0,
+};
+const linearMock = (candidates: IssueCandidates) => createIssuesMock({
+  trackers: [{ tracker: "linear", connected: true, scope: "ORB", host: null, detail: null }], issues: [linearIssue], candidates,
+});
+
+it("on Linear refuses an apply for a display name two members carry, instead of assigning one of them", async () => {
+  const sent: unknown[] = [];
+  // On Linear a candidate's `login` is the display name a read reports (`crates/orbyn-core/src/issues/linear_edit.rs:283-284`),
+  // so two members can carry "sam" with different workspace user ids, and neither id can say which of them the person picked.
+  const candidates: IssueCandidates = {
+    labels: [],
+    assignees: [
+      { login: "sam", name: "sam", id: "6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b" },
+      { login: "sam", name: "sam", id: "9c8b7a65-4d3e-42f1-8a09-7b6c5d4e3f2a" },
+    ],
+    truncated: false,
+  };
+  const mock = linearMock(candidates);
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open("#/issues/linear/ORB/ORB-7");
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Assign one person" });
+  await user.click(await within(picker).findByRole("radio", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  // Nothing is sent: one of those two ids is a different member, and the whole set the write replaces would assign them.
+  expect(sent).toEqual([]);
+  expect(await within(picker).findByRole("alert")).toHaveTextContent(/more than one sam/i);
+  expect(screen.getByRole("group", { name: "Assign one person" })).toBeVisible();
+});
+
+it("on Linear still applies a display name only one candidate carries", async () => {
+  const sent: unknown[] = [];
+  const candidates: IssueCandidates = { labels: [], assignees: [{ login: "sam", name: "sam", id: "6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b" }], truncated: false };
+  const mock = linearMock(candidates);
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open("#/issues/linear/ORB/ORB-7");
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Assign one person" });
+  await user.click(await within(picker).findByRole("radio", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b"] }]);
+});
+
 it("draws hostile candidate names as text and survives a login called __proto__", async () => {
   const candidates: IssueCandidates = {
     labels: [{ name: "<img src=x onerror=alert(1)>" }, { name: "x".repeat(400) }],

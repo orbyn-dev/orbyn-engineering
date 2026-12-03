@@ -558,10 +558,15 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   address a person by login, so a current assignee the candidate read did not carry still goes out by it, while GitLab
   and Linear key a person by another id — GitLab's numeric member id, Linear's workspace user id — and a login is not
   one, so that apply stops with a sentence naming her instead of dropping her from the set or sending her login as an
-  id (`assigneeChoice`, `web/src/features/issues/edit.ts`). `update` and `create` also refuse an id of the shape those
-  two trackers cannot take — not all digits on GitLab, not a workspace user id on Linear (`assigneeIdsProblem`) — which
-  catches a login shaped unlike an id; a GitLab username of digits only is shaped like a member id, so that check cannot
-  tell the two apart and only the picker, which refuses a person the candidate read did not carry, avoids sending it.
+  id (`assigneeChoice`, `web/src/features/issues/edit.ts`). A display name the people list carries more than once is
+  refused the same way: Linear's candidate `login` is the display name a read reports
+  (`crates/orbyn-core/src/issues/linear_edit.rs`, `candidates`), so two members can share one and no id on this side
+  can say which of them was picked, and that apply stops with a sentence naming them rather than sending either
+  member's id. `update` and `create` also refuse an id of the shape those two trackers cannot take — not all digits on
+  GitLab, not a workspace user id on Linear (`assigneeIdsProblem`) — and, when the caller hands them the people list
+  the ids were resolved from, an id whose name that list carries more than once. The shape check catches a login
+  shaped unlike an id; a GitLab username of digits only is shaped like a member id, so that check cannot tell the two
+  apart and only the picker, which refuses a person the candidate read did not carry, avoids sending it.
   A body with none present is
   `400 invalid_input`. `title` is one line, at most 256 characters; `body` at most 64 KiB. One write covers the
   description pencil and the label and assignee "+" controls: the page sends the full new set.
@@ -577,7 +582,10 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   filters already exist in the read route above and are built; the web side sends T3's `labels[]` as repeated `label`.
 - `candidates` is read when a picker opens, not with every issue: `{ labels: { name, color? }[], assignees:
   { login, name?, id }[], truncated }`. `id` is how the tracker addresses the person on a write, which is not
-  always the login; at most 200 of each are read, `truncated: true` when there were more, so a missing
+  always the login; on Linear the `login` is the display name a read reports, so two candidates can carry the same
+  one and only `id` tells them apart, and a picker that cannot tell refuses the write rather than sending either
+  id. At most 200 of
+  each are read, `truncated: true` when there were more, so a missing
   name is not proof the person is ineligible. A scope outside the connection is refused as everywhere else.
 - **How the web decides a route is offered** (`web/src/features/issues/edit.ts`, `http.ts`): one
   `GET /api/issues/candidates` with no query, a read that changes nothing, and the answer decides. A `400` or `409` is the route

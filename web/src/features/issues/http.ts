@@ -114,9 +114,10 @@ export function createHttpIssuesApi(): IssuesApi {
       const body = await request<unknown>("GET", `/api/issues/candidates?${new URLSearchParams({ tracker: issue.tracker, scope: issue.scope })}`, undefined, signal);
       return readCandidates(body);
     },
-    update: async (issue, input) => {
-      // Over a limit, empty, or an id this tracker cannot take: refused here, before anything is sent. Only the fields present are written.
-      const problem = updateProblem(input) ?? assigneeIdsProblem(issue.tracker, input.assignees ?? []);
+    update: async (issue, input, candidates) => {
+      // Over a limit, empty, an id this tracker cannot take, or one it cannot tell from a same-named person's: refused here,
+      // before anything is sent. Only the fields present are written.
+      const problem = updateProblem(input) ?? assigneeIdsProblem(issue.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
       const fields: Record<string, unknown> = {};
       for (const name of ["title", "body", "labels", "assignees"] as const) if (input[name] !== undefined) fields[name] = input[name];
@@ -133,9 +134,10 @@ export function createHttpIssuesApi(): IssuesApi {
       const query = new URLSearchParams({ tracker: target.tracker, scope: target.scope });
       return readTemplates(await request<unknown>("GET", `/api/issues/templates?${query}`, undefined, signal));
     },
-    create: async (input: CreateIssueInput) => {
-      // Over a limit, a title that is not one line, or an id this tracker cannot take: refused here, before anything is sent. One call creates one issue.
-      const problem = createProblem(input) ?? assigneeIdsProblem(input.tracker, input.assignees ?? []);
+    create: async (input: CreateIssueInput, candidates) => {
+      // Over a limit, a title that is not one line, an id this tracker cannot take, or one it cannot tell from a same-named
+      // person's: refused here, before anything is sent. One call creates one issue.
+      const problem = createProblem(input) ?? assigneeIdsProblem(input.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
       const body: Record<string, unknown> = { tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [] };
       if (input.body !== undefined) body.body = input.body;

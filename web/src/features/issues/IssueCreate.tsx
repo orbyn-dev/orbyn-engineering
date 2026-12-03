@@ -9,7 +9,7 @@ import { Dialog } from "../../ui/Dialog";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { issuesApi, markNotOffered, useApiVersion, useCreateRefused } from "./api";
-import { TRACKER_NAMES, type TrackerKind, type TrackerRow } from "./contract";
+import { TRACKER_NAMES, type IssuePerson, type TrackerKind, type TrackerRow } from "./contract";
 import { BODY_MAX, byteLength, createProblem, outcomeUnknown, routeAbsent } from "./edit";
 import { Person } from "./IssuePerson";
 import { Picker, type PickChoice } from "./IssueEdit";
@@ -143,6 +143,8 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     setBusy(true);
     setError(null);
     try {
+      // The candidates the assignees were resolved from go with the write, so the wire body checks them again (`assigneeIdsProblem`).
+      const people = candidates.status === "ready" ? candidates.data.assignees : [];
       const created = await issuesApi().create({
         tracker: picked.tracker,
         scope,
@@ -151,7 +153,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
         ...(labels.length > 0 ? { labels } : {}),
         ...(assignees.length > 0 ? { assignees: assignees.map((who) => who.id) } : {}),
         ...(template !== "" ? { template } : {}),
-      });
+      }, people);
       onClose();
       navigate({ name: "issues", tracker: created.tracker, scope: created.scope, key: created.key });
     } catch (failure) {
@@ -170,7 +172,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     }
   };
 
-  const choose = (kind: "labels" | "assignees", save: (pick: PickChoice) => boolean | Promise<boolean>, current: string[]) => (
+  const choose = (kind: "labels" | "assignees", save: (pick: PickChoice, candidates: readonly IssuePerson[]) => boolean | Promise<boolean>, current: string[]) => (
     <Picker
       kind={kind}
       target={{ tracker: picked.tracker, scope }}

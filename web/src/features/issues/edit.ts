@@ -1,5 +1,5 @@
 import { ApiFailure } from "../../api/client";
-import type { IssueCandidates, IssueComment, IssueDetail, IssueReactionCount, IssueState, IssueTemplate, IssueUpdateInput, TrackerKind } from "./contract";
+import type { IssueCandidates, IssueComment, IssueDetail, IssuePerson, IssueReactionCount, IssueState, IssueTemplate, IssueUpdateInput, TrackerKind } from "./contract";
 
 /**
  * The limits docs/issues.md ("Issue writes and list controls") puts on `POST /api/issues/item/update`, and the checks that keep the
@@ -60,6 +60,24 @@ const TRACKER_ID: Partial<Record<TrackerKind, RegExp>> = {
 };
 
 /**
+ * The logins among `logins` that the candidates carry more than once, each once: a display name two people share. Linear's
+ * candidate `login` is the display name a read reports (`crates/orbyn-core/src/issues/linear_edit.rs`, `candidates`), so one
+ * name can stand for two workspace user ids, and the id this side picked would be one of them, whichever the map kept last.
+ */
+const sharedNames = (logins: Iterable<string>, candidates: readonly IssuePerson[]): string[] => {
+  const carried = new Map<string, number>();
+  for (const who of candidates) carried.set(who.login, (carried.get(who.login) ?? 0) + 1);
+  return [...new Set([...logins].filter((login) => (carried.get(login) ?? 0) > 1))];
+};
+
+/**
+ * The refusal for a name more than one candidate carries, naming the people: one sentence for the two places an assignee id is
+ * built, so the picker and the wire body refuse in the same words.
+ */
+const sharedProblem = (names: readonly string[]): string =>
+  `The list the tracker gave has more than one ${names.join(", ")}, so this write cannot tell which of them to assign: uncheck them to remove them, or change the assignees in the tracker.`;
+
+/**
  * What a replacement write sends for the people chosen in a picker, or why it cannot be built: `{ problem }`.
  *
  * A candidate's `id` is what a write takes, and it is not always the login (docs/issues.md, "candidates"). A current assignee
@@ -68,10 +86,16 @@ const TRACKER_ID: Partial<Record<TrackerKind, RegExp>> = {
  * by another id, and the issue read carries only logins, so there is no id to keep her with: sending her login as one would be
  * refused or address someone else, and leaving her out of the whole set the write replaces would remove her from the issue.
  * Those two answer `problem` instead, and the person decides (uncheck her to remove her, or change the assignees in the tracker).
+ * Neither one can resolve a name the candidates carry more than once either: that id would belong to one of the people who share
+ * it, so the apply stops and names them rather than assigning one of them (`sharedNames`).
  */
-export function assigneeChoice(tracker: TrackerKind, chosen: readonly string[], ids: ReadonlyMap<string, string>): { people: { login: string; id: string }[] } | { problem: string } {
+export function assigneeChoice(tracker: TrackerKind, chosen: readonly string[], candidates: readonly IssuePerson[]): { people: { login: string; id: string }[] } | { problem: string } {
+  // A `Map`, not an object: a login comes from the tracker and could be `__proto__`.
+  const ids = new Map(candidates.map((who) => [who.login, who.id] as const));
   const people = chosen.map((login) => ({ login, id: ids.get(login) ?? login }));
   if (LOGIN_IS_ID.includes(tracker)) return { people };
+  const shared = sharedNames(chosen, candidates);
+  if (shared.length > 0) return { problem: sharedProblem(shared) };
   const unresolved = chosen.filter((login) => !ids.has(login));
   if (unresolved.length === 0) return { people };
   const names = unresolved.join(", ");
@@ -80,12 +104,19 @@ export function assigneeChoice(tracker: TrackerKind, chosen: readonly string[], 
 
 /**
  * Why these assignee ids cannot be a write of this tracker's, or `null` when they can: the guard where the wire body is built
- * (`http.ts`), so a caller that builds an id list itself cannot send a login where GitLab and Linear take an id. The three
- * trackers that address a person by login take any non-empty id, as `updateProblem` checks the rest.
+ * (`http.ts`), so a caller that builds an id list itself cannot send a login where GitLab and Linear take an id, nor an id it
+ * resolved from a name the candidates carry more than once. The three trackers that address a person by login take any non-empty
+ * id, as `updateProblem` checks the rest. `candidates` is the people list the ids were resolved from: without it this side knows
+ * only their shape, and the same-name check has nothing to read.
  */
-export function assigneeIdsProblem(tracker: TrackerKind, ids: readonly string[]): string | null {
+export function assigneeIdsProblem(tracker: TrackerKind, ids: readonly string[], candidates: readonly IssuePerson[] = []): string | null {
   const shape = TRACKER_ID[tracker];
   if (shape === undefined) return null;
+  // Each id says which name it was resolved from; a name the candidates carry twice leaves the id belonging to one of two people.
+  const loginOf = new Map(candidates.map((who) => [who.id, who.login] as const));
+  const named = ids.map((id) => loginOf.get(id)).filter((login): login is string => login !== undefined);
+  const shared = sharedNames(named, candidates);
+  if (shared.length > 0) return sharedProblem(shared);
   const bad = ids.find((id) => !shape.test(id));
   if (bad === undefined) return null;
   return tracker === "gitlab"

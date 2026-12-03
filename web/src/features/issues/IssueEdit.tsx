@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { Button } from "../../ui/controls";
 import { issuesApi, markNotOffered } from "./api";
-import type { IssueCandidates, IssueDetail, TrackerKind } from "./contract";
+import type { IssueCandidates, IssueDetail, IssuePerson, TrackerKind } from "./contract";
 import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, assigneeChoice, byteLength, routeAbsent, updateProblem } from "./edit";
 import { capText, reasonOf, trackerName } from "./model";
 import { PlannedControl } from "./Planned";
@@ -209,8 +209,8 @@ interface PickerProps {
   /** The plus's accessible name and the picker's heading, in the frame's words ("Change labels", "Choose labels"). */
   label: string;
   heading: string;
-  /** Called with the whole new set on Apply; a rejection is shown as the page does and keeps the picker open. */
-  save(choice: PickChoice): Promise<boolean> | boolean;
+  /** Called with the whole new set on Apply and the candidates it was resolved from; a rejection is shown as the page does and keeps the picker open. */
+  save(choice: PickChoice, candidates: readonly IssuePerson[]): Promise<boolean> | boolean;
 }
 
 /**
@@ -265,8 +265,6 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
   const items = itemsFor(kind, mine, candidates);
   const wanted = filter.trim().toLowerCase();
   const shown = items.filter((item) => item.name.toLowerCase().includes(wanted)).slice(0, 250);
-  // A `Map`, not an object: a login comes from the tracker and could be `__proto__`.
-  const ids = new Map((candidates?.assignees ?? []).map((who) => [who.login, who.id] as const));
   const chosen = items.filter((item) => picked.has(item.id));
   const tooMany = picked.size > limit;
   const unchanged = picked.size === current.length && current.every((id) => picked.has(id));
@@ -283,13 +281,14 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
     } else {
       // A person goes out by the candidate's `id`, never by a login typed by hand. A current assignee the candidates do not
       // carry has no id here: GitHub, Forgejo and Azure DevOps take her login as one, while GitLab and Linear key a person by
-      // another id, so that apply is refused here rather than dropping her or sending her login as an id (`assigneeChoice`).
-      const built = assigneeChoice(target.tracker, chosen.flatMap((item) => item.login === undefined ? [] : [item.login]), ids);
+      // another id, so that apply is refused here rather than dropping her or sending her login as an id. A display name two
+      // candidates carry is refused by the same call, and the candidates go with the ids so the wire body can check them again.
+      const built = assigneeChoice(target.tracker, chosen.flatMap((item) => item.login === undefined ? [] : [item.login]), candidates?.assignees ?? []);
       if ("problem" in built) { setError(built.problem); return; }
       choice = { assignees: built.people };
     }
     try {
-      if (await save(choice)) setOpen(false);
+      if (await save(choice, candidates?.assignees ?? [])) setOpen(false);
     } catch (failure) {
       setError(failureWords(failure));
     }
@@ -356,9 +355,9 @@ export function PickerEditor({ kind, issue, offered, write, writing }: EditProps
       busy={writing}
       label={kind === "labels" ? "Change labels" : "Change assignees"}
       heading={kind === "labels" ? "Change labels" : "Change assignees"}
-      save={async (choice) => {
+      save={async (choice, candidates) => {
         const input = kind === "labels" ? { labels: choice.labels ?? [] } : { assignees: (choice.assignees ?? []).map((who) => who.id) };
-        return (await write(() => issuesApi().update(issue, input))) !== null;
+        return (await write(() => issuesApi().update(issue, input, candidates))) !== null;
       }}
     />
   );
