@@ -315,9 +315,17 @@ describe("lessons-edit-narrow", () => {
 
   it("declares the 840 px sheet rule and the full-width, wrapping edit form", () => {
     const css = stylesheet("src/features/crew/shared/design.css");
-    const sheet = narrowBlock(css, "@media (max-width:840px)", ".cx-frame.cx-sheetpage");
-    expect(sheet).toMatch(/\.cx-frame\.cx-sheetpage\s*\{\s*padding:16px 12px/);
+    const sheet = narrowBlock(css, "@media (max-width:840px)", ".cx-sheetpage .cx-cwsheet");
     expect(sheet).toMatch(/\.cx-sheetpage \.cx-cwsheet\s*\{\s*padding:12px 8px/);
+    // The page's own padding narrows in the file that sets it, after the base rule: the two weigh the same, so a rule
+    // in another file would win or lose by which stylesheet a build loads last.
+    const frame = stylesheet("src/features/crew/shared/frame.css");
+    const base = frame.indexOf(".cx-frame.cx-sheetpage {");
+    const narrow = frame.indexOf("@media (max-width: 840px)");
+    expect(base).toBeGreaterThanOrEqual(0);
+    expect(narrow).toBeGreaterThan(base);
+    expect(frame.slice(narrow)).toMatch(/^@media \(max-width: 840px\)\s*\{\s*\.cx-frame\.cx-sheetpage\s*\{\s*padding: 16px 12px/);
+    expect(css).not.toMatch(/\.cx-frame\.cx-sheetpage\s*\{/);
     // The sheet is the edit form's query container, so the 480 px stacking rules below it can match the page width.
     expect(css).toMatch(/\.cx-cwsheet\s*\{[^}]*container-type:\s*inline-size/s);
     const lessons = stylesheet("src/features/crew/lessons/lessons.css");
