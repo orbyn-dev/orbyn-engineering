@@ -296,6 +296,50 @@ it("an ordinary thread's line comment names no repository, as before", async () 
   expect(chipLabel(chip!)).toBe("auth/redirect.ts:15");
 });
 
+// #1055: a selection names the repository just as a review comment does.
+const sendSelection = async (user: ReturnType<typeof userEvent.setup>) => {
+  const patch = await screen.findByRole("group", { name: "Patch" });
+  await user.pointer([
+    { keys: "[MouseLeft>]", target: within(patch).getByRole("button", { name: "Comment on line 15" }) },
+    { target: within(patch).getByRole("button", { name: "Comment on line 16" }) },
+    { keys: "[/MouseLeft]", target: within(patch).getByRole("button", { name: "Comment on line 16" }) },
+  ]);
+  await user.click(within(await screen.findByRole("toolbar", { name: "Selection" })).getByRole("button", { name: "Send selection to engine" }));
+};
+
+it("sends same-path selections from both repositories with their own identity", async () => {
+  const user = userEvent.setup();
+  useComposerChips.setState({ chips: {}, sent: {} });
+  setReposApi(createReposMock({ threads: { t: repos } }));
+  setup();
+  render(<DiffPanel threadId="t" />);
+  await pickFile(user, "app");
+  await sendSelection(user);
+  await pickFile(user, "orbyn-planner");
+  await sendSelection(user);
+  const chips = useComposerChips.getState().chips.t!;
+  expect(chips).toHaveLength(2);
+  expect(chips[0]).toMatchObject({ kind: "file", path: "auth/redirect.ts", line: 15, endLine: 16, repoName: "app" });
+  expect("repoId" in chips[0]!).toBe(false);
+  expect(chips[1]).toMatchObject({ kind: "file", path: "auth/redirect.ts", line: 15, endLine: 16, repoId: "planner", repoName: "orbyn-planner" });
+  expect(chipPrompt(chips[0]!)).toContain("app/auth/redirect.ts:15");
+  expect(chipPrompt(chips[1]!)).toContain("orbyn-planner/auth/redirect.ts:15");
+});
+
+it("sends an ordinary thread selection without repository metadata", async () => {
+  const user = userEvent.setup();
+  useComposerChips.setState({ chips: {}, sent: {} });
+  setReposApi(createReposMock({ threads: {} }));
+  setup();
+  render(<DiffPanel threadId="t" />);
+  await sendSelection(user);
+  const chip = useComposerChips.getState().chips.t![0]!;
+  expect(chip).toMatchObject({ kind: "file", path: "auth/redirect.ts", line: 15, endLine: 16 });
+  expect("repoId" in chip).toBe(false);
+  expect("repoName" in chip).toBe(false);
+  expect(chipPrompt(chip)).toContain("auth/redirect.ts:15");
+});
+
 // #1060 follow-up: a changed file of the thread's primary repository opens as its tab too, which names the repository
 // and still resolves and reads as the thread's own: opening it sends no repo_id.
 it("opens a file of the primary repository as its own named tab, resolving it as the thread's own", async () => {
