@@ -335,7 +335,7 @@ frames; the service contract has `booted` and `shutdown` only.
 
 ## As built
 
-**Web (Beta, hidden until the service reports devices; built against the mock and the service contract, not run against a real service).**
+**Web (Beta; the Devices entry and panel are drawn from the service's answer, not from the list having rows — see Launcher and Tab host below; built against the mock and the service contract, not run against a real service).**
 `web/src/features/devices` holds the typed client interface (`contract.ts`), the real HTTP client (`api.ts`), the planned client
 (`planned.ts`), the production live screen (`liveStream.ts`), the panel (`DevicesPanel.tsx`), the per-device view (`DeviceView.tsx`), tabs (`DeviceTabs.tsx`), the float
 (`FloatingDevice.tsx`), the setup pages (`setup/`) and the dev-only live frames (`DevicesLivePreview.tsx`). The mock is
