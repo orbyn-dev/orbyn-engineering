@@ -72,7 +72,8 @@
   --color-diffDel: rgb(220 38 38 / 8%);
   --color-diffDelText: #b91c1c;
   --code-text: #262626;
-  --code-comment: #8a8a8a;
+  /* Measured against the code card's own surface, not a solid swatch: WCAG 2.2 SC 1.4.3 needs 4.5:1 for the 13px comments. */
+  --code-comment: #6d6d6d;
   --code-string: #9a5b00;
   --code-number: #9a5b00;
   --code-keyword: #000000;
@@ -270,7 +271,7 @@
   --color-diffDel: rgb(239 68 68 / 14%);
   --color-diffDelText: #f87171;
   --code-text: #ededed;
-  --code-comment: #7a7a7a;
+  --code-comment: #878787;
   --code-string: #e3b34a;
   --code-number: #e3b34a;
   --code-keyword: #ffffff;
@@ -347,6 +348,8 @@
   --color-diffAddText: rgb(255 255 255 / 92%);
   --color-diffDel: hsl(4 72% 54% / 14%);
   --color-diffDelText: hsl(4 82% 70%);
+  /* Dim's card sits a touch lighter than Dark's, so its comment takes one more step to hold 4.5:1. */
+  --code-comment: #939393;
   --color-warnText: hsl(40 78% 63%);
   --color-green: #6ee7b7;
   --color-greenSoft: rgb(16 185 129 / 12%);

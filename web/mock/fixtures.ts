@@ -593,6 +593,7 @@ const longAnswer = `The log is the source of truth. Every run event is stored in
 Nothing is lost, because a live subscriber is added **before** the replay query runs. Duplicates are possible at that seam, which is why the client drops a \`seq\` it has already seen.
 
 \`\`\`rust
+// Replay first, then follow live, so a reconnecting client misses nothing.
 let mut live = bus.subscribe(thread_id);
 let replay = store.events_after(thread_id, last_seq)?;
 for event in replay.into_iter().chain(live.dedupe_after(last_seq)) {
