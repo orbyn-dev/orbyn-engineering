@@ -89,6 +89,10 @@ impl Kinds {
         log: true,
     };
 
+    fn is_all(self) -> bool {
+        self.worktree && self.artifact && self.log
+    }
+
     fn parse(kinds: Option<&[String]>) -> Result<Self> {
         let Some(kinds) = kinds else {
             return Ok(Self::ALL);
@@ -322,7 +326,8 @@ impl Core {
     /// Applies the retention rules, or with `dry_run` only says what they would do.
     ///
     /// `kinds` limits the pass to `worktree`, `artifact` and `log` entries; `None` covers all
-    /// three. A kind left out is not read, removed or written into the report.
+    /// three. A kind left out is not read or removed, and a filtered real run is returned but not
+    /// stored, so it neither replaces the full report nor moves its `ran_at`.
     pub async fn storage_cleanup(
         &self,
         dry_run: bool,
@@ -359,7 +364,9 @@ impl Core {
             ran_at: now(),
             entries,
         };
-        if !dry_run {
+        // Only a pass over every kind is the stored report; a filtered run is returned alone so
+        // it cannot replace the full report or move the `ran_at` that schedules the next pass.
+        if !dry_run && kinds.is_all() {
             self.store
                 .set_setting(REPORT_SETTING, &serde_json::to_string(&report)?)?;
         }

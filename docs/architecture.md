@@ -1672,8 +1672,9 @@ least that many days old, and records the report like a manual run. A pass alrea
 running makes it skip, a failure is logged at debug and retried on the next tick, and
 a stored preference that is not valid never starts one. `?dry_run=true` only reports.
 `kinds` (`worktree`, `artifact`, `log`; a JSON body list on the POST or `?kinds=a,b` on
-either route) limits a pass to those kinds, which alone are read, removed and recorded in the
-report; absent means all, and an unknown or empty list is a 400. A worktree entry names its
+either route) limits a pass to those kinds, which alone are read and removed. A filtered real run is
+returned but not stored: only a pass over all three kinds replaces the stored report, so a
+filtered run never moves the `ran_at` that schedules the next automatic pass. Absent means all, and an unknown or empty list is a 400. A worktree entry names its
 owning `project` (`id`, `name`).
 Database repair is a `VACUUM`, refused during a run, and suggested at
 1 GiB reclaimable. The OTLP check posts an empty export to the entered absolute
