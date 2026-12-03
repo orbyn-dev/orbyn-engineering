@@ -338,6 +338,8 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
       serviceId: "task-merge",
       dismissible: false,
       project: "p-app",
+      // The queue's own risk is the row's risk, so the Inbox ranks the merge by what the queue states.
+      risk: "medium",
       actions: [{ key: "open-review", label: "Open in the Review queue", primary: true }],
     });
     // The risk word the frame draws on the row's own line; the field's item carries no name, engine or model.
@@ -347,11 +349,17 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
   it("names the engine and model the queue read carries beside the risk", () => {
     const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", candidate: "crew/next-redirect", engine: "claude", model: "Sonnet 5.5", risk: "high" })]);
     expect(row[0]!.from).toBe("claude · Sonnet 5.5 · High risk");
+    expect(row[0]!.risk).toBe("high");
+  });
+
+  it("ranks the merge by the risk the queue states, ahead of a row that states none", () => {
+    const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", risk: "high" })])[0]!;
+    expect(rank([make("unstated", {}), row]).map((one) => one.id)).toEqual([row.id, "unstated"]);
   });
 
   it("keeps the task's id when the queue does not list the merge, so the row still opens the Review queue", () => {
     const row = mergeWaitItems({ items: [wait()] }, []);
-    expect(row[0]).toMatchObject({ title: "Task task-merge", from: "Task task-merge", cost: MERGE_WAITING });
+    expect(row[0]).toMatchObject({ title: "Task task-merge", from: "Task task-merge", cost: MERGE_WAITING, risk: null });
   });
 
   it("draws nothing for another kind, and never the field's own reason as the row's line", () => {

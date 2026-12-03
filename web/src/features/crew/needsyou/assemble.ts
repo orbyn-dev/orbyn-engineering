@@ -187,13 +187,15 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
     .filter((item) => item.kind === "merge_waiting")
     .map((item) => {
       const merge = queue.find((one) => one.task_id === item.id);
-      const risk = merge?.risk && RISK_WORDS[merge.risk] ? RISK_WORDS[merge.risk] : null;
-      const named = [merge?.engine, merge?.model, risk].filter(Boolean).join(" · ");
+      // The queue's own risk is the row's risk, so a high-risk merge ranks ahead of a low-risk row instead of beside the
+      // rows that state none. Only a word this inbox draws counts; an unknown one stays null, as a missing queue entry does.
+      const risk: NeedsItem["risk"] = merge?.risk && RISK_WORDS[merge.risk] ? merge.risk : null;
+      const named = [merge?.engine, merge?.model, risk ? RISK_WORDS[risk] : null].filter(Boolean).join(" · ");
       return {
         id: `merge-wait:${item.id}`,
         kind: "merge" as const,
         title: merge?.candidate?.trim() || `Task ${item.id}`,
-        risk: null,
+        risk,
         undo: null,
         from: named || `Task ${item.id}`,
         cost: MERGE_WAITING,
