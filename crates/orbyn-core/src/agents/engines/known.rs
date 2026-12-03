@@ -292,6 +292,25 @@ fn inside_any(file: &std::path::Path, packages: &[&str]) -> bool {
     })
 }
 
+/// An agent whose effort is a launch flag rather than an ACP option: the thread's effort, when it is
+/// one of `levels`, becomes `flag level` on that run's command line.
+pub struct EffortLaunch {
+    pub flag: &'static str,
+    pub levels: &'static [&'static str],
+}
+
+/// Cline's `--thinking [none|low|medium|high|xhigh]`, from its npm README (cline 3.0.76). Without the flag
+/// Cline keeps the level the person last chose, so no level here is the default. The real `cline` has not
+/// been observed: the launch is proved with the fake agent only.
+const CLINE_THINKING: EffortLaunch = EffortLaunch {
+    flag: "--thinking",
+    levels: &["none", "low", "medium", "high", "xhigh"],
+};
+
+pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
+    (id == "cline").then_some(&CLINE_THINKING)
+}
+
 pub fn known_engine(id: &str) -> Option<&'static KnownEngine> {
     KNOWN_ENGINES.iter().find(|engine| engine.id == id)
 }

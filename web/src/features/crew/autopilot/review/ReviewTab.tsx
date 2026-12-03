@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import "../../shared/design.css";
+import "./review.css";
 import { routeHref, useRoute, type CrewReviewView } from "../../../../product/state/route";
 import { useAsync } from "../../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../../product/ui/states";
@@ -7,7 +9,9 @@ import { LiveDashboard } from "../../dashboard/LiveDashboard";
 import { needsApi } from "../../needsyou/api";
 import { useRepo } from "../approvals/AutonomyAreas";
 import { CapacityBanner } from "./CapacityBanner";
+import { DigestView } from "./DigestView";
 import { queueOf } from "./liveQueue";
+import { MergeQueueView } from "./MergeQueueView";
 import { EmptyState } from "./Parts";
 import { ReviewQueue } from "./ReviewQueue";
 import { WatchSection } from "./WatchSection";
@@ -23,14 +27,19 @@ function CapacityNotice({ project }: { project: string }) {
 }
 
 /**
- * The sub-views of the Review tab, in the designs' order (Crew Designs "20. Review queue" names the row; "23. Dashboard" draws its
- * Dashboard sub-view). Only the Review queue and the Dashboard are built: the Merge queue, Digest, Trust and Background sub-views the
- * designs also draw are not drawn by the app yet, so the row holds no entry for them. Each is an address of its own, so a sub-view is
- * linkable and a reload keeps it. The row is a labelled nav of ordinary links, not a tab widget: each swaps the route, so there is no
- * tabpanel to own and no arrow keys to answer, and the address in view is named with `aria-current`.
+ * The sub-views of the Review tab, in the designs' order: "20. Review queue" names the row and draws it as Review queue · N, Merge
+ * queue · N, Digest, Trust, Dashboard and Background. Four are drawn and built: the Review queue (the live tab), the Merge queue
+ * (`mergequeue-main`, `mergequeue-removed`, `mergequeue-empty`), the Digest (`digest-daily`, `digest-empty`) and the Dashboard
+ * ("23. Dashboard", `dash-*`). Trust and Background name no frame of their own — the `background-*` frames draw the Crew Background
+ * tab, which the tab strip already holds — so the row draws no entry for them rather than a shell with numbers the read cannot back.
+ * Each is an address of its own, so a sub-view is linkable and a reload keeps it. The row is a labelled nav of ordinary links, not a
+ * tab widget: each swaps the route, so there is no tabpanel to own and no arrow keys to answer, and the address in view is named
+ * with `aria-current`.
  */
 const VIEWS: { view: CrewReviewView | undefined; label: string }[] = [
   { view: undefined, label: "Review queue" },
+  { view: "merge-queue", label: "Merge queue" },
+  { view: "digest", label: "Digest" },
   { view: "dashboard", label: "Dashboard" },
 ];
 
@@ -97,9 +106,10 @@ function ReviewQueueView() {
 }
 
 /**
- * The Crew tab "Review", which is where the designs put the dashboard: the tab's own sub-view row, then the Review queue, or the
- * Dashboard sub-view (`#/crew/review/dashboard`, Crew Designs "23. Dashboard", which draws it inside this tab). The Dashboard is the
- * same built page Settings › Crew used to hold; `repo` is the project an old address names, and it falls back to the person's choice.
+ * The Crew tab "Review": the tab's own sub-view row, then the Review queue (the live tab), or the sub-view the address names — the
+ * Merge queue, the Digest, or the Dashboard (`#/crew/review/dashboard`, Crew Designs "23. Dashboard", which draws it inside this
+ * tab). The Dashboard is the same built page Settings › Crew used to hold; `repo` is the project an old address names, and it falls
+ * back to the person's choice.
  */
 export function ReviewTab() {
   const route = useRoute();
@@ -108,7 +118,14 @@ export function ReviewTab() {
   return (
     <>
       <ReviewViews view={view} repo={repo} />
-      {view === "dashboard" ? <LiveDashboard wanted={repo} /> : <ReviewQueueView />}
+      <ReviewView view={view} repo={repo} />
     </>
   );
+}
+
+function ReviewView({ view, repo }: { view: CrewReviewView | undefined; repo: string | undefined }) {
+  if (view === "merge-queue") return <MergeQueueView />;
+  if (view === "digest") return <DigestView />;
+  if (view === "dashboard") return <LiveDashboard wanted={repo} />;
+  return <ReviewQueueView />;
 }

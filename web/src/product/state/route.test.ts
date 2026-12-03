@@ -13,6 +13,7 @@ describe("routes", () => {
     { name: "skills", skill: "a/b x?#" },
     { name: "pulls" },
     { name: "pulls", project: "p/1 x", number: 42 },
+    { name: "pulls", project: "p/1 x", number: 42, run: true },
     { name: "pulls", project: "p/1 x", branch: "feat/log in x?#" },
     { name: "issues" },
     { name: "issues", tracker: "github", scope: "orbyn-dev/orbyn engineering", key: "ORB 87/#1" },
@@ -39,6 +40,8 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "coverage", from: "escapes" },
     { name: "settings", section: "crew", crewPage: "capacity", repo: "p/app" },
     { name: "crew", tab: "review" },
+    { name: "crew", tab: "review", view: "merge-queue" },
+    { name: "crew", tab: "review", view: "digest" },
     { name: "crew", tab: "review", view: "dashboard" },
     { name: "crew", tab: "review", view: "dashboard", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escapes" },
@@ -84,8 +87,14 @@ describe("routes", () => {
     expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
     expect(parseRoute("#/crew/review/dashboard")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
     expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "review" });
+    // The Merge queue and the Digest are the tab's other two built sub-views.
+    expect(routeHref({ name: "crew", tab: "review", view: "merge-queue" })).toBe("#/crew/review/merge-queue");
+    expect(routeHref({ name: "crew", tab: "review", view: "digest" })).toBe("#/crew/review/digest");
+    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "review", view: "merge-queue" });
+    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "review", view: "digest" });
     // A sub-view belongs only to the tab that holds it.
     expect(parseRoute("#/crew/board/dashboard")).toEqual({ name: "crew", tab: "board" });
+    expect(parseRoute("#/crew/board/merge-queue")).toEqual({ name: "crew", tab: "board" });
     expect(parseRoute("#/crew/review/nope")).toEqual({ name: "crew", tab: "review" });
     // The Dashboard left Settings: the page is gone, and its old address opens the sub-view with the project it named.
     expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
@@ -123,6 +132,13 @@ describe("routes", () => {
   it("falls back to the list for a pull request link without a number", () => {
     expect(parseRoute("#/pulls/p1")).toEqual({ name: "pulls" });
     expect(parseRoute("#/pulls/p1/abc")).toEqual({ name: "pulls" });
+  });
+
+  it("names the Run tab the list's marker asked for, and only that word", () => {
+    expect(routeHref({ name: "pulls", project: "p1", number: 42, run: true })).toBe("#/pulls/p1/42?run=1");
+    expect(routeHref({ name: "pulls", project: "p1", number: 42 })).toBe("#/pulls/p1/42");
+    // Any other search names no tab: the detail page opens on its first one.
+    expect(parseRoute("#/pulls/p1/42?run=0")).toEqual({ name: "pulls", project: "p1", number: 42 });
   });
 
   it("reads a branch that has no pull request yet", () => {
