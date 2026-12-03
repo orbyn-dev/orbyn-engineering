@@ -8,9 +8,10 @@ import { ToolRow, ToolStepsView } from "./ToolRow";
 
 /**
  * Tool versions (H31): each tool's installed and latest tested version. The service reads installed versions but has no
- * latest-tested comparison, and the web has no production client for this page, so in production it says it is Planned
- * and shows no rows. The mock answers Ready, Update available and Not checked (offline). Orbyn downloads nothing: the
- * vendor's steps open here and Check now re-reads.
+ * latest-tested comparison, so a row carries no `latest` and the page draws no comparison; the route is built and the
+ * web reads it, and a `404` means an older service, where the page says Planned and shows no rows. The mock answers
+ * Ready, Update available and Not checked (offline). Orbyn downloads nothing: the vendor's steps open here and Check
+ * now re-reads.
  */
 export function ToolVersions({ onBack, initialOpenSteps = [] }: { onBack(): void; initialOpenSteps?: readonly string[] }) {
   const seen = usePlannedApiVersion();

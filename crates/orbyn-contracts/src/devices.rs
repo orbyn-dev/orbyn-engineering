@@ -5,8 +5,9 @@
 //! names the device.
 //!
 //! The Device tools drawer's read, typed change and iOS push are contracted
-//! below for routes that are Person-only and not built yet. No real `adb` or
-//! `simctl` run backs any of it.
+//! below, and their routes are built and tested: the read is Local, the change
+//! and the push are Person-only. Not verified: no real `adb` or `simctl` run
+//! backs any of it.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -545,9 +546,9 @@ pub struct ToolsAppearance {
 wire! {
 /// The device's text size on the one 12-step scale both platforms share: step 1
 /// is smallest, step 12 largest, and step 3 is Default. The service maps the
-/// step to the platform's own value; the Android `font_scale` table is core
-/// work not built yet. Not verified: no real `adb` or `simctl` run backs this
-/// control.
+/// step to the platform's own value through fixed tables: Android's
+/// `font_scale` values and iOS's content-size categories. Not verified: no real
+/// `adb` or `simctl` run backs this control.
 #[serde(deny_unknown_fields)]
 pub struct ToolsText {
     /// The step, 1 to 12.
@@ -612,11 +613,10 @@ pub struct ToolsPush {
 
 wire! {
 /// `GET /api/devices/{id}/tools`: the device's own tools settings, read back.
-/// This route is Person-only and not built yet; this type is its contract.
-/// `controls` lists what the device offers, so a row the platform cannot do is
-/// hidden, never disabled. A field the platform cannot read is `None`, drawn as
-/// Unknown, never guessed. Not verified: no real `adb` or `simctl` run backs
-/// these controls.
+/// A Local read; the web drawer reads it. `controls` lists what the device
+/// offers, so a row the platform cannot do is hidden, never disabled. A field
+/// the platform cannot read is `None`, drawn as Unknown, never guessed. Not
+/// verified: no real `adb` or `simctl` run backs these controls.
 #[serde(deny_unknown_fields)]
 pub struct DeviceToolsState {
     /// The controls this device offers. A control not listed is hidden.
@@ -639,18 +639,19 @@ pub struct DeviceToolsState {
 
 wire! {
 /// `PUT /api/devices/{id}/tools`: one typed change, after which the service
-/// reads the state back. This route is Person-only and not built yet; this type
-/// is its contract. `location` names a preset or carries free coordinates; the
-/// service validates the ranges in core, and Android answers
-/// `action_unsupported` for a clear. `app` is an installed bundle or package id,
-/// so no client text reaches argv. Not verified: no real `adb` or `simctl` run
-/// backs these changes.
+/// reads the state back. Person-only, and the web drawer sends each press here.
+/// `location` names a preset or carries free coordinates; the service validates
+/// the ranges in core, and Android answers `action_unsupported` for a clear.
+/// `app` is an installed bundle or package id, so no client text reaches argv.
+/// Not verified: no real `adb` or `simctl` run backs these changes.
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeviceToolChange {
     Appearance { mode: AppearanceMode },
     IncreaseContrast { on: bool },
     ReduceMotion { on: bool },
     TextSize { step: u8 },
+    /// Contracted and not implemented: neither platform offers a bold control,
+    /// so no drawer sends this and core answers `action_unsupported`.
     Bold { on: bool },
     // Show elements stays Planned on both platforms. When a live accessibility
     // tree exists, add `ShowElements { on: bool }` here.
@@ -672,11 +673,11 @@ pub enum DeviceToolChange {
 }
 
 wire! {
-/// `POST /api/devices/{id}/push`: the body of the iOS-only push. This route is
-/// Person-only and not built yet; this type is its contract. `app` is an
-/// installed bundle id from the state's push list, and `payload` is APNs JSON
-/// with an `aps` dictionary, capped at 4000 characters in core. Not verified:
-/// no real `simctl` run backs this request.
+/// `POST /api/devices/{id}/push`: the body of the iOS-only push. Person-only,
+/// and the web drawer sends it. `app` is an installed bundle id from the
+/// state's push list, and `payload` is APNs JSON with an `aps` dictionary,
+/// capped at 4000 characters in core. Not verified: no real `simctl` run backs
+/// this request.
 #[serde(deny_unknown_fields)]
 pub struct PushRequest {
     /// An installed bundle id from `ToolsPush::apps`, never free text.

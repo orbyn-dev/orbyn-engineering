@@ -65,9 +65,9 @@ const openLabel = (tool: DeviceTool): string => (tool.state === "ready" ? "Hide 
 /**
  * The setup hub (H21): Platform, Tools, Agent access, then a short ready summary. Orbyn installs no toolchain: the
  * vendor's steps are shown and Check again re-reads. The one install is agent-device: its row and state come from
- * GET /api/devices/tools and the button sends the one Person-class POST. The rest of the tool rows and the access
- * toggle stay on the Planned client. Auto-opened when the service reports no available platform; reachable later
- * from the device tab menu.
+ * GET /api/devices/tools and the button sends the one Person-class POST. The platform tool rows fall back to the same
+ * route when the typed Planned client does not answer, and the access step reads and writes the agent-access routes
+ * (H27). Auto-opened when the service reports no available platform; reachable later from the device tab menu.
  */
 export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlatform, initialInstall = null, host, onOpen, onClose }: {
   platforms: readonly PlatformStatus[];
