@@ -27,7 +27,7 @@ const freePort = () =>
 /** Starts `vite` (the mock API is part of its dev server) and waits until it answers. Returns the origin and a stop function. */
 export async function startMockApp(web) {
   const port = await freePort();
-  const child = spawn(process.execPath, [join(web, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
+  const child = spawn(process.execPath, [join(web, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--bypass-lock", "--host", "127.0.0.1"], {
     cwd: web,
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, ORBYN_API: "" },
