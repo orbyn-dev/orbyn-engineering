@@ -928,27 +928,38 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
         "Cline keeps the level the person last chose, so Orbyn names no default"
     );
 
+    // Each thread's own launch is what the launch file gained while it ran, so the catalog request's
+    // launch above cannot stand in for either of them.
+    let acp_launches_since = |before: usize| -> Vec<Value> {
+        launches(&launch)
+            .into_iter()
+            .skip(before)
+            .filter(|entry| entry["mode"] == "acp")
+            .collect()
+    };
+    let before = launches(&launch).len();
     let plain = service.thread(&project, "cline").await;
     service.admit(&plain, "hello").await;
     assert_eq!(service.finished(&plain).await, "completed");
+    let plain_runs = acp_launches_since(before);
+    assert_eq!(plain_runs.len(), 1, "{plain_runs:?}");
+    assert_eq!(
+        plain_runs[0]["args"],
+        json!(["--acp"]),
+        "no level chosen: no flag, so Cline keeps its own"
+    );
+
+    let before = launches(&launch).len();
     let chosen = service.thread(&project, "cline").await;
     let (code, saved) = service.patch(&chosen, json!({ "effort": "high" })).await;
     assert_eq!(code, 200, "{saved}");
     service.admit(&chosen, "hello").await;
     assert_eq!(service.finished(&chosen).await, "completed");
-
-    let runs: Vec<Value> = launches(&launch)
-        .into_iter()
-        .filter(|entry| entry["mode"] == "acp")
-        .collect();
-    let args: Vec<&Value> = runs.iter().map(|entry| &entry["args"]).collect();
+    let chosen_runs = acp_launches_since(before);
+    assert_eq!(chosen_runs.len(), 1, "{chosen_runs:?}");
     assert_eq!(
-        args.last().unwrap(),
-        &&json!(["--acp", "--thinking", "high"])
-    );
-    assert!(
-        args.iter().any(|args| **args == json!(["--acp"])),
-        "no level chosen: no flag, so Cline keeps its own: {args:?}"
+        chosen_runs[0]["args"],
+        json!(["--acp", "--thinking", "high"])
     );
     service.stop().await;
 }
