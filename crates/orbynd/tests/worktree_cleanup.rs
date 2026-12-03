@@ -767,7 +767,7 @@ async fn a_tag_named_like_the_branch_does_not_hide_the_merge() {
             .stdout,
     )
     .unwrap();
-    git_ident(&root, &["tag", &format!("heads/{}", checked_out.trim())]);
+    git_ident(&root, &["tag", checked_out.trim()]);
     custom(&service, &project, json!({"merged_after_days":0})).await;
     let report = clean(&service).await;
     assert!(!path.exists(), "{report}");
