@@ -634,8 +634,7 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   keeps (`web/src/features/issues/edit.ts`), because the picker keys a person by that login and sends the id it looks
   up by it: two members whose kept login is the same cannot be told apart, so neither is offered and `truncated` says
   the answer is partial, rather than one of them standing for both and a write reassigning the issue to the other.
-- **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`. The
-  Linear answers `None` and keeps its State row as Planned.
+- **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`.
 
 ### As built, Forgejo (R15 PR5)
 
