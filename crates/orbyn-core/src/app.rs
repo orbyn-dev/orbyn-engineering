@@ -449,7 +449,7 @@ impl Core {
             crew_bisect: std::sync::Mutex::new(None),
             crew_backtest: Default::default(),
             credentials: Self::system_credentials(),
-            env_sets: crate::credentials::EnvSets::system(crate::credentials::default_env_service()),
+            env_sets: Self::issue_env_sets(),
             _lock: lock,
         };
         // No verification is alive yet, so a Crew claim found now is from one that died. Cleared
