@@ -169,6 +169,33 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     });
 }
 
+/** The service's own sentence for a merge that landed and waits for the person, when its item carries none. */
+export const MERGE_WAITING = "A merge needs your decision.";
+
+/**
+ * A merge that already landed and waits for the person's review decision (`merge_waiting`, needs-one-source-inbox row 3): a Reviews
+ * row with the service's own line and one action, Open in the Review queue, which answers it. Nothing is sent and the row is not
+ * dismissible. The item carries no name, risk or path, so the row says only the task id; the Review queue holds the rest.
+ */
+export function mergeWaitingItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "merge_waiting")
+    .map((item) => ({
+      id: `merge-waiting:${item.id}`,
+      kind: "review" as const,
+      title: "A merge that waits",
+      risk: null,
+      undo: null,
+      from: `Task ${item.id}`,
+      cost: item.reason?.trim() || MERGE_WAITING,
+      since: time(item.since),
+      ...shared(item),
+      actions: [{ key: "open-review" as const, label: "Open in the Review queue", primary: true }],
+      ref: item.id,
+      ...(item.project_id ? { project: item.project_id } : {}),
+    }));
+}
+
 /** The design's words for a Stops row's Dismiss: the stop from the stops read hides here; a shared stopped-twice row asks the service. */
 export const STOP_HINT = "Dismiss hides this stop on this device.";
 

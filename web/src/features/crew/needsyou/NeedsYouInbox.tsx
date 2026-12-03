@@ -68,6 +68,7 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
         if (action.key === "stop-again") void runWrite("cancel", item.ref, "", state.retry);
         else navigate({ name: "crew", tab: "flow", task: item.ref });
       }
+      else if (item.kind === "review") navigate({ name: "crew", tab: "review" });
       else if (item.kind === "merge") navigate({ name: "crew", tab: "flow", task: item.ref });
       else if (item.kind === "autonomy") {
         // The demotion's own actions (needsyou-demoted): the row's Review opens the area, Override… the page's menu, Dismiss is remembered here.
