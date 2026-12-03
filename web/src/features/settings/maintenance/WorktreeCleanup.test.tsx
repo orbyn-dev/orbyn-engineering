@@ -196,6 +196,52 @@ it("gives each project in All projects its own Off, Custom or Inherit and its ow
   expect(screen.getAllByRole("combobox", { name: /^Merged for / })).toHaveLength(1);
 });
 
+/** What each save sent: the checkout or group it was scoped to, and its edit. */
+const savedScopes = () => saves().map((call) => {
+  const body = call.body as ScopedPreferencesChange;
+  return { selection: body.scope.selection, edit: body.edits.worktree_cleanup };
+});
+const OFF_RULES = { settled_after_days: null, merged_after_days: null, unchanged_after_days: null };
+const ownOf = (id: string, value: unknown) => { mock.handle("PUT", `/api/projects/${id}/preferences`, { values: { worktree_cleanup: value } }); };
+const GROUP = "mock:group:p-app+p-site";
+const checkoutSelection = (id: string) => ({ kind: "checkout", group_key: GROUP, project_id: id });
+
+it("writes each checkout's own rules when a Mixed group moves to Custom, never an empty rule set", async () => {
+  mock.groupProjects(["p-app", "p-site"]);
+  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  // A is Off but keeps a zero-day Merged rule; B is Custom with Settled 14.
+  ownOf("p-app", { mode: "off", rules: { merged_after_days: 0 } });
+  ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
+  const user = userEvent.setup();
+  render(page());
+  const select = await ready(MODE);
+  expect(select).toHaveValue("mixed");
+  await user.selectOptions(select, "custom");
+  await waitFor(() => expect(saves()).toHaveLength(2));
+  expect(savedScopes()).toEqual([
+    { selection: checkoutSelection("p-app"), edit: { op: "set", value: { mode: "custom", rules: OFF_RULES } } },
+    { selection: checkoutSelection("p-site"), edit: { op: "set", value: { mode: "custom", rules: { ...OFF_RULES, settled_after_days: 14 } } } },
+  ]);
+});
+
+it("reads every checkout of a group in All projects: Mixed when they differ, then writes each one's own rules", async () => {
+  window.location.hash = "#/settings/worktrees";
+  mock.groupProjects(["p-app", "p-site"]);
+  ownOf("p-app", { mode: "off" });
+  ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
+  const user = userEvent.setup();
+  render(page());
+  const table = await screen.findByRole("table", { name: "Automatic worktree cleanup by project" });
+  const mixedSelect = within(table).getAllByRole("combobox").find((entry) => (entry as HTMLSelectElement).value === "mixed") as HTMLSelectElement;
+  await waitFor(() => expect(mixedSelect).toBeEnabled());
+  await user.selectOptions(mixedSelect, "custom");
+  await waitFor(() => expect(saves()).toHaveLength(2));
+  expect(savedScopes()).toEqual([
+    { selection: checkoutSelection("p-app"), edit: { op: "set", value: { mode: "custom", rules: OFF_RULES } } },
+    { selection: checkoutSelection("p-site"), edit: { op: "set", value: { mode: "custom", rules: { ...OFF_RULES, settled_after_days: 14 } } } },
+  ]);
+});
+
 it("lets each rule row wrap its controls under its name in a narrow window without a container query", () => {
   const css = readFileSync(join(process.cwd(), "src/features/settings/settingsDesign.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   expect(css).toMatch(/\.set-tbl\.cleanup \.set-tr\.cleanup-rule\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap;/s);

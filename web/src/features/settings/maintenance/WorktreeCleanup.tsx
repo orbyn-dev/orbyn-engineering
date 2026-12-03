@@ -122,6 +122,19 @@ function RuleRows({ mode, rules, scopeLabel, disabled, setRule }: {
 const modeEdit = (mode: Mode, rules: Rules | null): PreferenceEdit =>
   mode === "off" ? { op: "set", value: { mode: "off" } } : mode === "inherit" ? { op: "inherit" }
     : { op: "set", value: rules ? { mode: "custom", rules } : { mode: "custom" } };
+type MemberState = { mode: Mode; rules: Rules };
+/** Whether the checkouts of one project are not all under the same policy. */
+const differs = (states: MemberState[]): boolean => states.some((state) => state.mode !== states[0]!.mode
+  || (state.mode !== "off" && RULES.some(({ key }) => state.rules[key] !== states[0]!.rules[key])));
+/**
+ * Moving a Mixed project to Custom saves each checkout's own rules, one save per checkout: a single save would give every
+ * checkout the same rules. A checkout that is Off gets every rule Off, even when an earlier Custom policy left rules behind,
+ * so choosing Custom never starts a cleanup that is not running now.
+ */
+const customPerCheckout = (members: { id: string; state: MemberState }[]): CleanupStep[] =>
+  members.map(({ id, state }) => ({ projectId: id, edit: modeEdit("custom", state.rules) }));
+/** One save: its edit and the checkout it is for, or null for the whole selection. */
+type CleanupStep = { projectId: string | null; edit: PreferenceEdit };
 /** One rule's edit; the service merges it into the project's rules and leaves the others as they are. */
 const ruleEdit = (key: RuleKey, days: number | null): PreferenceEdit => ({ op: "set", value: { mode: "custom", rules: { [key]: days } } });
 
@@ -174,17 +187,37 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
       scope: target, membership_version: version, if_match: { [current.key]: current.revision }, edits: { [current.key]: edit } });
   const retry = error ? <p role="alert" className="field-error">{error} <Button small disabled={disabled} onClick={read.reload}>Retry</Button></p> : null;
   if (all) return <ProjectsTable row={row} groups={snapshot.catalog.groups} rulesOf={rulesOf} from={from} disabled={disabled} retry={retry}
-    write={(group, edit) => guard(async () => {
-      const target: ProjectScopesQuery = { selection: { kind: "project_group", group_key: group.key } };
-      const fresh = await queryPreferences({ scope: target, keys: [row.key] });
-      const current = fresh.rows.find((entry) => entry.key === row.key);
-      if (current) await put(target, fresh.catalog.version, current, edit);
+    write={(group, steps) => guard(async () => {
+      for (const step of steps) {
+        const target: ProjectScopesQuery = { selection: step.projectId === null ? { kind: "project_group", group_key: group.key }
+          : { kind: "checkout", group_key: group.key, project_id: step.projectId } };
+        const fresh = await queryPreferences({ scope: target, keys: [row.key] });
+        const current = fresh.rows.find((entry) => entry.key === row.key);
+        if (current) await put(target, fresh.catalog.version, current, step.edit);
+      }
     })} />;
   const states = row.members.map((member) => ({ mode: modeOf(member.view.value, member.view.source === "project"), rules: rulesOf(member.view.value) }));
   const first = states[0] ?? { mode: "inherit" as Mode, rules: rulesOf(environment) };
-  const mixed = states.some((state) => state.mode !== first.mode || (state.mode !== "off" && RULES.some(({ key }) => state.rules[key] !== first.rules[key])));
+  const mixed = differs(states);
   const view = row.members[0]?.view ?? row.environment;
   const save = (edit: PreferenceEdit) => { void guard(async () => { await put(query, snapshot.catalog.version, row, edit); }); };
+  const groupKey = snapshot.catalog.selection.kind === "project_group" ? snapshot.catalog.selection.group_key : null;
+  const saveEach = (steps: CleanupStep[]) => {
+    if (groupKey === null) return;
+    void guard(async () => {
+      for (const step of steps) {
+        const target: ProjectScopesQuery = { selection: { kind: "checkout", group_key: groupKey, project_id: step.projectId ?? "" } };
+        const fresh = await queryPreferences({ scope: target, keys: [row.key] });
+        const current = fresh.rows.find((entry) => entry.key === row.key);
+        if (current) await put(target, fresh.catalog.version, current, step.edit);
+      }
+    });
+  };
+  const change = (next: Mode) => {
+    if (mixed && next === "custom") {
+      saveEach(customPerCheckout(row.members.flatMap((member, index) => member.project_id ? [{ id: member.project_id, state: states[index]! }] : [])));
+    } else save(modeEdit(next, mixed ? null : first.rules));
+  };
   return <SettingGroup>
     {retry}
     <SettingRow title={TITLE} actions={
@@ -192,7 +225,7 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
         <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} members={row.members} mixed={mixed}
           disabled={disabled} onResetOverrides={() => undefined} />
         <ModeSelect label={TITLE} mode={first.mode} mixed={mixed} disabled={disabled}
-          set={(next) => save(modeEdit(next, mixed ? null : first.rules))} />
+          set={change} />
         {!mixed && first.mode === "inherit" ? <span className="t3">from {from}</span> : null}
       </div>} />
     {!mixed ? <div role="table" aria-label="Worktree cleanup rules" className="set-tbl cleanup">
@@ -208,7 +241,7 @@ function ProjectsTable({ row, groups, rulesOf, from, write, disabled, retry }: {
   groups: ProjectScopeGroup[];
   rulesOf(value: unknown): Rules;
   from: string;
-  write(group: ProjectScopeGroup, edit: PreferenceEdit): Promise<boolean>;
+  write(group: ProjectScopeGroup, steps: CleanupStep[]): Promise<boolean>;
   disabled: boolean;
   retry: React.ReactNode;
 }) {
@@ -217,24 +250,36 @@ function ProjectsTable({ row, groups, rulesOf, from, write, disabled, retry }: {
     <div role="table" aria-label="Automatic worktree cleanup by project" className="set-tbl cleanup">
       <div role="row" className="set-tr h"><span role="columnheader">Project and cleanup rules</span><span role="columnheader">{TITLE}</span></div>
       {groups.map((group) => {
-        const override = row.overrides.find((entry) => group.members.some((member) => member.project_id === entry.project_id));
-        const value: JsonValue = override ? override.value : row.environment.value;
-        const mode = modeOf(value, override !== undefined);
-        const rules = rulesOf(value);
+        // Every checkout of the group is read on its own: its override, else the environment's policy.
+        const overrides = group.members.map((member) => row.overrides.find((entry) => entry.project_id === member.project_id));
+        const states = overrides.map((entry): MemberState => {
+          const value: JsonValue = entry ? entry.value : row.environment.value;
+          return { mode: modeOf(value, entry !== undefined), rules: rulesOf(value) };
+        });
+        const mixed = differs(states);
+        const first = states[0] ?? { mode: "inherit" as Mode, rules: rulesOf(row.environment.value) };
+        const override = overrides[0];
+        const mode = first.mode;
+        const rules = first.rules;
         const view = override ? { ...row.environment, value: override.value, source: "project" } : row.environment;
         return <Fragment key={group.key}>
           <div role="row" className="set-tr">
             <span role="cell">{group.label}</span>
             <span role="cell" className="set-inline-control">
               <span className="setting-inheritance-actions">
-                <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} disabled={disabled}
+                <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} mixed={mixed} disabled={disabled}
                   onResetOverrides={() => undefined} />
               </span>
-              <ModeSelect label={`${TITLE} for ${group.label}`} mode={mode} disabled={disabled} set={(next) => { void write(group, modeEdit(next, rules)); }} />
-              {mode === "inherit" ? <span className="t3">from {from}</span> : null}
+              <ModeSelect label={`${TITLE} for ${group.label}`} mode={mode} mixed={mixed} disabled={disabled} set={(next) => {
+                void write(group, mixed && next === "custom"
+                  ? customPerCheckout(group.members.map((member, index) => ({ id: member.project_id, state: states[index]! })))
+                  : [{ projectId: null, edit: modeEdit(next, mixed ? null : rules) }]);
+              }} />
+              {!mixed && mode === "inherit" ? <span className="t3">from {from}</span> : null}
             </span>
           </div>
-          <RuleRows mode={mode} rules={rules} scopeLabel={group.label} disabled={disabled} setRule={(key, days) => { void write(group, ruleEdit(key, days)); }} />
+          {!mixed ? <RuleRows mode={mode} rules={rules} scopeLabel={group.label} disabled={disabled}
+            setRule={(key, days) => { void write(group, [{ projectId: null, edit: ruleEdit(key, days) }]); }} /> : null}
         </Fragment>;
       })}
     </div>
