@@ -10,6 +10,7 @@ import { NotVerifiedLabel, useNotVerified } from "../../product/engines/notVerif
 import { UnmanagedLabel } from "../../product/engines/UnmanagedLabel";
 import { ProjectBadge } from "../../product/ui/badges";
 import { Button } from "../../ui/controls";
+import { AppDataNoticeButton, AppDataNoticePanel } from "../../product/dataNotice/AppDataNotice";
 import { useTrackers, WelcomeTrackers } from "../issues";
 import { SkillsNotice } from "./SkillsNotice";
 import { useDefaultEngine } from "./useDefaultEngine";
@@ -77,6 +78,7 @@ export function WelcomePage() {
   const threads = useWorkspace((state) => state.threads);
   const trackers = useTrackers();
   const defaults = useDefaultEngine();
+  const [notice, setNotice] = useState(false);
   const rows = listedAgents(engines ?? []).map(agentRow);
   const notVerified = useNotVerified(rows.map((row) => row.engine));
   const recent = recentProjects(projects ?? [], threads);
@@ -97,6 +99,10 @@ export function WelcomePage() {
         <p>Open a project{trackers.rows !== null ? ", connect a tracker" : ""} and pick the engine your threads start with.</p>
       </header>
       <SkillsNotice />
+      <div className="welcome-quiet">
+        <AppDataNoticeButton open={notice} onToggle={() => setNotice(!notice)} label="Read the app data notice" />
+      </div>
+      {notice ? <AppDataNoticePanel /> : null}
       {noEngineReady(engines) ? (
         <div className="welcome-banner" role="status">
           <TriangleAlert size={15} aria-hidden />
