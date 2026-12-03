@@ -351,38 +351,34 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null, savedO
     }
     if (model.runTruncated) runHead.push("_A list was cut at its cap._");
   }
+  const count = `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`;
   const head = [
     `### Crew run${pull != null ? ` for #${pull}` : ""}: ${m(model.title)}`,
     `Result: **${model.stateWord}** · round ${model.round} · ${m(model.madeAt)}`,
     ...(model.hasRun ? runHead : model.checks ? [`Checks: ${m(model.checks)}`] : []),
     ...(model.route ? [`Route: ${m(model.route)}`] : []),
-    `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`,
-    "",
   ];
   const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`, ...(savedOnDevice ? [SAVED_ON_DEVICE] : [])];
-  // The footer is measured first and kept whole, so a long prompt or one run's checks can never push the saved-on-device
-  // line off the end: the body above it is what gets bounded to the room the footer leaves (1 for the join's newline).
-  const room = RUN_COMMENT_CAP - foot.join("\n").length - 1;
-  const body = fitLines(head, room);
+  const listed = model.findings.length + model.findingsOmitted;
+  /** The line that says how much of the list the cap left out. */
+  const omittedLine = (shown: number) => `- …and ${listed - shown} more findings`;
+  const footLen = foot.join("\n").length;
+  // The footer, the notice that findings were left out and the count of findings are each measured before the body is fitted:
+  // a long prompt or one run's checks bounds the body, and none of those three can be pushed off by it. The notice's room is
+  // its longest form, so whichever count it ends up naming still fits.
+  const noticeRoom = listed > 0 ? omittedLine(0).length + 1 : 0;
+  const budget = RUN_COMMENT_CAP - footLen - 1;
+  const body = [...fitLines(head, budget - noticeRoom - count.length - 2), count, ""];
   let size = body.join("\n").length;
   const rows: string[] = [];
-  const pushRow = (line: string) => {
-    if (size + line.length + 1 > room) return false;
+  for (const one of model.findings) {
+    const line = `- ${m(one.claim)} (${m(one.where)}, ${m(one.check)}, ${m(one.status)}${one.blocks ? ", blocks" : ""})`;
+    // Room stays for the notice, so a list cut by the cap always says how much it left out.
+    if (size + line.length + 1 + noticeRoom > budget) break;
     rows.push(line);
     size += line.length + 1;
-    return true;
-  };
-  for (const [at, one] of model.findings.entries()) {
-    const line = `- ${m(one.claim)} (${m(one.where)}, ${m(one.check)}, ${m(one.status)}${one.blocks ? ", blocks" : ""})`;
-    const rest = `- …and ${model.findings.length - at + model.findingsOmitted} more findings`;
-    // Room is kept for the "…and N more" line, so a list cut by the cap always says how much it left out.
-    if (size + line.length + 1 + rest.length + 1 > room) {
-      pushRow(rest);
-      break;
-    }
-    pushRow(line);
   }
-  if (rows.length === model.findings.length && model.findingsOmitted > 0) pushRow(`- …and ${model.findingsOmitted} more findings`);
+  if (rows.length < listed) rows.push(omittedLine(rows.length));
   return [...body, ...rows, ...foot].join("\n");
 }
 

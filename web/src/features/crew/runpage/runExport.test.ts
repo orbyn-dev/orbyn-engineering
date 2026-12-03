@@ -127,6 +127,28 @@ describe("the PR comment once a file was saved", () => {
     expect(md.length).toBeLessThanOrEqual(RUN_COMMENT_CAP);
     expect(md.endsWith(SAVED_ON_DEVICE)).toBe(true);
     expect(md).toContain("Made on the device that ran the crew");
+    // The count of findings is kept too, so a bounded body never stops before saying how many there were.
+    expect(md).toContain("Findings: 2 (1 confirmed)");
+  });
+
+  it("keeps the count of findings, and the notice that some were left out, when the body is bounded", () => {
+    // Forty long findings behind a 2000-character prompt: the cap runs out mid-list, and the reader must still be told how many
+    // were left out and how many there were, not be handed a body that silently stops.
+    const many = Array.from({ length: 40 }, (_unused, at) => ({
+      id: `f${at}`, lane: "code", round: 1, severity: "low", path: "auth/redirect.ts", line: at,
+      claim: "z".repeat(200), evidence: "", check: "unconfirmed", status: "open", blocks: false,
+    }));
+    const long = runPageModel(taskDetail({ findings: many }), NOW, runPage({ prompt: { text: "x".repeat(2000), hidden: false, truncated: false } }));
+    const md = runPageMarkdown(long, 142, true);
+    expect(md.length).toBeLessThanOrEqual(RUN_COMMENT_CAP);
+    expect(md).toContain(`Findings: ${many.length} (0 confirmed)`);
+    expect(md.endsWith(SAVED_ON_DEVICE)).toBe(true);
+    // The list is cut, so the notice has to say how many rows it did not draw: the drawn rows plus that count are all of them.
+    const drawn = md.split("\n").filter((line) => line.startsWith(`- ${"z".repeat(10)}`)).length;
+    const notice = /^- …and (\d+) more findings$/m.exec(md);
+    expect(notice).not.toBeNull();
+    expect(drawn).toBeGreaterThan(0);
+    expect(drawn + Number(notice![1])).toBe(many.length);
   });
 });
 
