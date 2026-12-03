@@ -113,13 +113,13 @@ pub async fn clear_scratch(root: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(root) else {
         return 0;
     };
-    let mut repos = std::collections::BTreeSet::new();
+    let mut git_dirs = std::collections::BTreeSet::new();
     let mut removed = 0;
     for dir in entries.flatten().map(|entry| entry.path()) {
-        let repo = scratch_repo(&dir);
-        let unregistered = match &repo {
-            Some(repo) => git(
-                repo,
+        let git_dir = scratch_git_dir(&dir).await;
+        let unregistered = match &git_dir {
+            Some(git_dir) => git(
+                git_dir,
                 &["worktree", "remove", "--force", &dir.to_string_lossy()],
             )
             .await
@@ -128,24 +128,33 @@ pub async fn clear_scratch(root: &Path) -> usize {
         };
         if unregistered || std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
             removed += 1;
-            repos.extend(repo);
+            git_dirs.extend(git_dir);
         }
     }
     // A folder that git could not remove leaves its record behind; pruning names it for removal on the next read.
-    for repo in repos {
-        let _ = git(&repo, &["worktree", "prune"]).await;
+    for git_dir in git_dirs {
+        let _ = git(&git_dir, &["worktree", "prune"]).await;
     }
     removed
 }
 
-/// The repository a scratch checkout belongs to: the `.git` file a linked checkout carries, `gitdir: <repo>/.git/worktrees/<name>`,
-/// names the record whose folder is in that repository. `None` for anything that is not a registered checkout, which is removed
-/// as a plain folder.
-fn scratch_repo(dir: &Path) -> Option<PathBuf> {
-    let gitfile = std::fs::read_to_string(dir.join(".git")).ok()?;
-    let record = gitfile.trim().strip_prefix("gitdir: ")?;
-    let (repo, _) = record.rsplit_once("/.git/worktrees/")?;
-    Some(PathBuf::from(repo))
+/// The Git directory a scratch checkout belongs to: a linked checkout carries a `.git` file naming its record, and git
+/// resolves the common directory that record lives in. Asking git keeps both layouts working: `<repo>/.git/worktrees/<name>`
+/// for a plain repository, and `<git dir>/worktrees/<name>` for one created with `--separate-git-dir`, where the record's
+/// path names no `.git` segment at all. `None` for anything that is not a registered checkout, which is removed as a plain
+/// folder.
+async fn scratch_git_dir(dir: &Path) -> Option<PathBuf> {
+    // Only a linked checkout carries this file; a full repository's `.git` is a directory, and a plain folder has none.
+    std::fs::read_to_string(dir.join(".git")).ok()?;
+    let path = text(
+        &git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .await
+        .ok()?,
+    );
+    (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
 /// The commit a name points at.

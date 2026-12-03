@@ -237,6 +237,56 @@ async fn a_scratch_checkout_a_crash_left_is_removed_with_its_worktree_record() {
 }
 
 #[tokio::test]
+async fn a_scratch_checkout_of_a_separate_git_directory_is_removed_with_its_record() {
+    let m = merging(Mode::Full, |_| vec![("docs/note.md", "A note.\n")]).await;
+    let root = m.w.core.config.data_dir.join("crew-merge");
+    std::fs::create_dir_all(&root).unwrap();
+    // `git init --separate-git-dir` leaves the record at `<git dir>/worktrees/<name>`, a path that names no `.git`
+    // segment: the checkout a crash left belongs to a repository whose Git directory lives elsewhere.
+    let holder = TempDir::new();
+    let work = holder.path().join("work");
+    let checkout = root.join("left-by-a-crash");
+    run_git(
+        holder.path(),
+        &[
+            "init",
+            "--separate-git-dir",
+            &holder.path().join("meta").to_string_lossy(),
+            &work.to_string_lossy(),
+        ],
+    );
+    std::fs::write(work.join("note.md"), "x").unwrap();
+    run_git(&work, &["add", "."]);
+    run_git(
+        &work,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            "one",
+        ],
+    );
+    run_git(
+        &work,
+        &["worktree", "add", "--detach", &checkout.to_string_lossy()],
+    );
+    // Nothing is left `merging`, so the sweep is the whole of this recovery.
+    assert_eq!(m.w.core.recover_crew_merging(NOW + 5).await.unwrap(), 0);
+    assert!(
+        !checkout.exists(),
+        "the checkout a crash left was not removed"
+    );
+    let records = gitq(&work, &["worktree", "list", "--porcelain"]).await;
+    assert!(
+        !records.contains("left-by-a-crash"),
+        "git still holds the record of the checkout that was removed:\n{records}"
+    );
+}
+
+#[tokio::test]
 async fn a_state_write_never_overwrites_what_another_writer_decided() {
     let (m, id) = queued().await;
     let store = &m.w.core.store;
