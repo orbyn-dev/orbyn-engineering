@@ -78,6 +78,8 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
+  /* The cell's width, so a long title is cut with the ellipsis below rather than widening the column. */
+  width: 100%;
   min-width: 0;
   padding: 0;
   border: 0;
