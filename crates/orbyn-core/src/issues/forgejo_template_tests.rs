@@ -511,6 +511,56 @@ async fn a_refused_read_answers_the_usual_refusal_not_an_empty_list() {
 }
 
 #[tokio::test]
+async fn invalid_listing_names_are_skipped_before_the_template_limit() {
+    let server = Server::start(|req| {
+        if req.path() == folder(".forgejo/ISSUE_TEMPLATE") {
+            let mut entries = Vec::new();
+            for name in ["nested/bug.md", "./bug.md", "../bug.md"] {
+                let mut item = entry(name, "file");
+                item["name"] = json!(name);
+                entries.push(item);
+            }
+            for at in 0..50 {
+                let mut item = entry("nested/ignored.md", "file");
+                item["name"] = json!(format!("nested/{at}.md"));
+                entries.push(item);
+            }
+            entries.push(entry(".forgejo/ISSUE_TEMPLATE/bug.md", "file"));
+            return Reply::json(&Value::Array(entries));
+        }
+        Reply::json(&file(req.path(), "Body"))
+    })
+    .await;
+    let templates = reader(&server).templates("grp/proj").await.unwrap();
+    assert_eq!(
+        templates
+            .iter()
+            .map(|template| template.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["bug.md"]
+    );
+    assert_eq!(
+        paths(&server),
+        vec![
+            folder(".forgejo/ISSUE_TEMPLATE"),
+            folder(".forgejo/ISSUE_TEMPLATE/bug.md"),
+        ],
+        "invalid names are never requested and do not consume the template limit"
+    );
+    let before = paths(&server).len();
+    for id in ["nested/bug.md", "./bug.md", "../bug.md"] {
+        assert!(
+            reader(&server)
+                .template("grp/proj", id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(paths(&server).len(), before);
+}
+
+#[tokio::test]
 async fn documented_fallback_folders_list_and_read_the_same_file() {
     for selected in [
         ".github/ISSUE_TEMPLATE",
