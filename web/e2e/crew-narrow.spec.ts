@@ -31,7 +31,6 @@ const PAGES = [
   { name: "the review coverage page", route: "#/settings/crew/capacity/coverage?repo=p-app", scenario: "crew-capacity", wideColumns: 3, wraps: true, oneRowWide: true },
   { name: "the escape log", route: "#/settings/crew/escapes?repo=p-app", scenario: "crew-escapes", wideColumns: 4, wraps: false, oneRowWide: true },
   { name: "the reviewer backtest report", route: "#/settings/crew/backtest/report?id=run-4n", scenario: "crew-backtest-report", wideColumns: 3, wraps: true, oneRowWide: false },
-  { name: "the crew dashboard", route: "#/crew/review/dashboard?repo=p-app", scenario: "crew", wideColumns: 0, wraps: true, oneRowWide: true },
 ] as const;
 
 async function openCrew(page: Page, route: string, scenario: string) {
@@ -130,8 +129,42 @@ for (const { name, route, scenario, wideColumns, wraps, oneRowWide } of PAGES) {
   });
 }
 
-test(`a Crew sheet page drops its nested padding at ${NARROW}px and keeps it at ${WIDE}px`, async ({ page }) => {
+/**
+ * The dashboard is not a Settings page: it is the Dashboard sub-view of the Crew Review tab, so at a 640 px window it has the whole
+ * page instead of the Settings sheet's ~324 px, and its own narrow frame draws it that way ("Below 640 px the tiles are two across,
+ * then one column", Crew Designs "23. Dashboard", dash-narrow-window). One column at 640 px was the Settings container's rule, so
+ * this measures the tab's own drawing: the tile rows two across at 640 px, every row one column below it.
+ */
+test(`the crew dashboard in the Review tab draws two across at ${NARROW}px and one column below it`, async ({ page }) => {
   await page.setViewportSize({ width: NARROW, height: 900 });
+  await openCrew(page, "#/crew/review/dashboard?repo=p-app", "crew");
+  await expect(page.locator(".cx-t10g").first()).toBeVisible();
+
+  const columns = async () => {
+    const measured = await boxes(page);
+    expectNoSidewaysScroll(measured);
+    expectHeaders(measured.headers);
+    for (const tile of measured.tiles) {
+      for (const child of tile.children) expect(child.width, "a tile narrower than 150 px").toBeGreaterThanOrEqual(150);
+    }
+    return measured.tiles.map((tile) => new Set(tile.children.map((child) => Math.round(child.left))).size);
+  };
+
+  // The tile rows carry two across at 640 px; the "Right now" row above them stacks, as it draws at every width.
+  const narrow = await columns();
+  expect(Math.max(...narrow), "the tile rows at 640 px").toBe(2);
+
+  await page.setViewportSize({ width: 480, height: 900 });
+  await expect(page.locator(".cx-t10g").first()).toBeVisible();
+  expect(await columns(), "every row below 640 px").toEqual(narrow.map(() => 1));
+
+  // At a wide window the tile rows draw their figures again, with no sideways scroll and the tile floor kept.
+  await page.setViewportSize({ width: WIDE, height: 900 });
+  await expect(page.locator(".cx-t10g").first()).toBeVisible();
+  expect(Math.max(...(await columns())), "the tile rows at 1280 px").toBeGreaterThanOrEqual(2);
+});
+
+test(`a Crew sheet page drops its nested padding at ${NARROW}px and keeps it at ${WIDE}px`, async ({ page }) => {  await page.setViewportSize({ width: NARROW, height: 900 });
   await openCrew(page, "#/settings/crew/backtest", "crew-backtest");
   await expect(page.locator(".cx-frame.cx-sheetpage")).toBeVisible();
   const narrow = await boxes(page);
