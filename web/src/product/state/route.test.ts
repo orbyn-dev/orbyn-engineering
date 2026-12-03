@@ -94,6 +94,8 @@ describe("routes", () => {
     // The old parser dropped empty segments, so an address it normalized still names the Dashboard rather than Settings.
     expect(parseRoute("#/settings/crew/dashboard/?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
     expect(parseRoute("#/settings//crew/dashboard/")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
+    // The segments are decoded the way the parser decoded them before the page moved, so an escaped legacy address still names it.
+    expect(parseRoute("#/settings/crew/%64ashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
   });
 
   it("names the new escape pages and where the coverage map was opened from, and nothing else", () => {
