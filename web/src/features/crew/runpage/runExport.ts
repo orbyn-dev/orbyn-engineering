@@ -14,6 +14,9 @@ import { pageEvidence } from "./pageEvidence";
 export const WITHHELD = "Withheld until the run finishes.";
 /** A final task whose check text the service does not carry still gets a value, never a blank. */
 export const NOT_RECORDED = "Not recorded.";
+/** The line the PR comment adds once a file was saved, and never a path: a path would carry the person's name and folders
+ * into the pull request (frame `runpage-publish-menu`). */
+export const SAVED_ON_DEVICE = "Run page saved on this device";
 
 /** The most characters of one cleaned text, by where it is shown. */
 const CAP = { title: 120, line: 300, short: 60, check: 300, prompt: 2000, commit: 80 } as const;
@@ -194,13 +197,21 @@ function checkOf(check: FlowRunCheck, finished: boolean): RunPageCheck {
   };
 }
 
+/** A check that broke: it failed or could not run, so it did not pass. The core's own rule (`flow::cells`), and a skipped
+ * check is neither a pass nor a break. */
+const broke = (one: RunPageCheck): boolean => one.outcome === "fail" || one.outcome === "error";
+
+/** The checks in the order the page lists them: the ones that broke lead, then the rest in the read's own order, so a
+ * failed run never makes a reader scroll past a passing check to find the one that stopped it (frame `runpage-failed`). */
+const brokeFirst = (checks: RunPageCheck[]): RunPageCheck[] => [...checks.filter(broke), ...checks.filter((one) => !broke(one))];
+
 /** What the page and the comment say, from one Flow task read and, when the service answers it, the run read. */
 export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage): RunPageModel {
   const { row } = detail;
   const state = STATES[row.state] ?? { word: "In progress", tone: "run" as const };
   const checks = cellOf(row, "checks");
   const confirmed = detail.findings.filter((one) => one.check === "confirmed").length;
-  const runChecks = run ? run.checks.slice(0, LIST_CAP).map((check) => checkOf(check, run.finished)) : null;
+  const runChecks = run ? brokeFirst(run.checks.slice(0, LIST_CAP).map((check) => checkOf(check, run.finished))) : null;
   const promptText = run?.prompt ? cleanText(run.prompt.text ?? "", CAP.prompt) : "";
   const pull = run?.pull
     ? {
@@ -311,8 +322,9 @@ ${notVerified}
 `;
 }
 
-/** The pull request comment: a short summary in Markdown, at most `RUN_COMMENT_CAP` characters. It is never posted by Orbyn. */
-export function runPageMarkdown(model: RunPageModel, pull: number | null): string {
+/** The pull request comment: a short summary in Markdown, at most `RUN_COMMENT_CAP` characters. It is never posted by Orbyn.
+ * `savedOnDevice` adds the one line that says a file was saved, and never the path it was saved to. */
+export function runPageMarkdown(model: RunPageModel, pull: number | null, savedOnDevice = false): string {
   const m = escapeMd;
   const runHead: string[] = [];
   if (model.hasRun) {
@@ -347,7 +359,7 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null): strin
     `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`,
     "",
   ];
-  const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`];
+  const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`, ...(savedOnDevice ? [SAVED_ON_DEVICE] : [])];
   let size = [...head, ...foot].join("\n").length;
   const rows: string[] = [];
   for (const [at, one] of model.findings.entries()) {

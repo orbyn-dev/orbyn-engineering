@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
+import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
 import { HOSTILE, runPage, runningRunPage, taskDetail } from "./fixture";
-import { RUN_COMMENT_CAP, WITHHELD, cleanText, fileNameOf, runPageHtml, runPageMarkdown, runPageModel } from "./runExport";
+import { RUN_COMMENT_CAP, SAVED_ON_DEVICE, WITHHELD, cleanText, fileNameOf, runPageHtml, runPageMarkdown, runPageModel } from "./runExport";
 
 const NOW = "2026-11-07T15:03:00Z";
 afterEach(() => vi.restoreAllMocks());
@@ -42,9 +43,10 @@ describe("the model with a run read", () => {
   it("fills the prompt, checks, not-verified lines, commit and pull request instead of Planned", () => {
     expect(model.hasRun).toBe(true);
     expect(model.prompt?.text).toBe("Return people to the page they came from. Add tests.");
-    expect(model.checkList?.map((one) => one.command)).toEqual(["pnpm lint", "pnpm test auth"]);
-    expect(model.checkList?.[0]).toMatchObject({ outcome: "pass", exitCode: 0, duration: "4 s", proves: "The changed files follow the style rules.", commit: "a41c9e2" });
-    expect(model.checkList?.[1]).toMatchObject({ outcome: "fail", exitCode: 1, duration: "22 s", proves: "next=//evil.com is rejected." });
+    // The failing check leads (frame `runpage-failed`), so the order is the page's, not the read's.
+    expect(model.checkList?.map((one) => one.command)).toEqual(["pnpm test auth", "pnpm lint"]);
+    expect(model.checkList?.[0]).toMatchObject({ outcome: "fail", exitCode: 1, duration: "22 s", proves: "next=//evil.com is rejected." });
+    expect(model.checkList?.[1]).toMatchObject({ outcome: "pass", exitCode: 0, duration: "4 s", proves: "The changed files follow the style rules.", commit: "a41c9e2" });
     expect(model.notVerified).toEqual(["The mobile app’s redirect: no check covers it."]);
     expect(model.commit).toBe("a41c9e2");
     expect(model.pull).toEqual({ number: 142, branch: "crew/task-redirect", commit: "a41c9e2" });
@@ -74,6 +76,44 @@ describe("the model with a run read", () => {
       .toBe("Your words. The brief was cut at this page’s length.");
     expect(runPageModel(taskDetail(), NOW, runPage({ prompt: { text: "Both.", hidden: true, truncated: true } })).prompt?.note)
       .toMatch(/hidden.*cut/);
+  });
+});
+
+describe("the order the checks are drawn in", () => {
+  const one = (label: string, outcome: string): FlowRunCheck => ({ label, outcome, duration_ms: 0, proves: "", commit: "a41c9e2" });
+  const order = (checks: FlowRunCheck[]) => runPageModel(taskDetail(), NOW, runPage({ checks })).checkList!.map((check) => `${check.outcome}:${check.command}`);
+
+  it("leads with the checks that broke, then keeps the read's own order", () => {
+    // Frame `runpage-failed`: the failing check is first in Checks, so a failed run never makes a reader scroll for it.
+    expect(order([one("a", "pass"), one("b", "skipped"), one("c", "error"), one("d", "fail")]))
+      .toEqual(["error:c", "fail:d", "pass:a", "skipped:b"]);
+  });
+
+  it("leaves a run that broke nothing in the read's own order", () => {
+    expect(order([one("a", "pass"), one("b", "skipped"), one("c", "pass")])).toEqual(["pass:a", "skipped:b", "pass:c"]);
+  });
+
+  it("draws that order in the saved page and in the PR comment too", () => {
+    const model = runPageModel(taskDetail(), NOW, runPage());
+    const html = runPageHtml(model);
+    expect(html.indexOf("pnpm test auth")).toBeLessThan(html.indexOf("pnpm lint"));
+    const md = runPageMarkdown(model, 142);
+    expect(md.indexOf("pnpm test auth")).toBeLessThan(md.indexOf("pnpm lint"));
+  });
+});
+
+describe("the PR comment once a file was saved", () => {
+  const model = runPageModel(taskDetail(), NOW, runPage());
+  it("says the run page was saved on this device, and never the path", () => {
+    // Frame `runpage-publish-menu`: the comment carries no local path; it says the page was saved on this device.
+    expect(runPageMarkdown(model, 142)).not.toContain(SAVED_ON_DEVICE);
+    const saved = runPageMarkdown(model, 142, true);
+    expect(saved.endsWith(SAVED_ON_DEVICE)).toBe(true);
+    expect(saved).not.toMatch(/[A-Za-z]:\\|\/Users\/|~\/|\/home\/|\/tmp\//);
+  });
+
+  it("keeps the comment inside its cap with the line added", () => {
+    expect(runPageMarkdown(model, 142, true).length).toBeLessThanOrEqual(RUN_COMMENT_CAP);
   });
 });
 
@@ -124,7 +164,7 @@ describe("a check the read withheld", () => {
   it("shows the texts of a final task", () => {
     const model = runPageModel(taskDetail(), NOW, runPage());
     expect(model.checkList!.every((one) => !one.withheld)).toBe(true);
-    expect(model.checkList![0]!.command).toBe("pnpm lint");
+    expect(model.checkList![0]!.command).toBe("pnpm test auth");
   });
 
   it("tolerates empty strings in a final read without inventing a value", () => {

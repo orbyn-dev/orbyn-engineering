@@ -1,11 +1,12 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MOTION } from "../../../lib/motion";
 import { useUi } from "../../../product/state/ui";
 import { HOSTILE, runPage, runningRunPage, taskDetail } from "./fixture";
-import { RunPage } from "./RunPage";
+import { RunPage, RunTab } from "./RunPage";
 import { REVOKE_AFTER_MS } from "./download";
-import { WITHHELD } from "./runExport";
+import { SAVED_ON_DEVICE, WITHHELD } from "./runExport";
 
 const created: Blob[] = [];
 let clicks: HTMLAnchorElement[] = [];
@@ -192,5 +193,57 @@ describe("the Run page", () => {
     expect(screen.getByText("fail")).toBeInTheDocument();
     expect(screen.getAllByText("4 s").length).toBeGreaterThan(0);
     expect(screen.getAllByText("22 s").length).toBeGreaterThan(0);
+  });
+
+  it("draws a check that broke before the ones that passed (frame `runpage-failed`)", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage()))));
+    const { container } = render(<RunPage detail={taskDetail()} pull={142} />);
+    await screen.findByText("pnpm test auth");
+    const drawn = [...container.querySelectorAll(".rp-sec li code")].map((one) => one.textContent);
+    expect(drawn.indexOf("pnpm test auth")).toBeLessThan(drawn.indexOf("pnpm lint"));
+  });
+
+  it("says the run page was saved on this device in the PR comment, and never the path", async () => {
+    const write = vi.fn((_text: string) => Promise.resolve());
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    expect(write.mock.calls[0]![0]).not.toContain(SAVED_ON_DEVICE);
+    await user.click(screen.getByRole("button", { name: "Save as file" }));
+    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]![0]).toContain(SAVED_ON_DEVICE);
+    expect(write.mock.calls[1]![0]).not.toMatch(/[A-Za-z]:\\|\/Users\/|\/home\//);
+  });
+});
+
+describe("the Run tab while it reads (frame `runpage-loading`)", () => {
+  it("draws no page for the first 400 ms, then the shape with the proof being checked", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    const { container } = render(<RunTab task="task-redirect" pull={142} />);
+    // The label is read at once; the page itself is not drawn before the wait, so a quick read does not flash.
+    expect(screen.getByRole("status")).toHaveTextContent("Reading the run");
+    expect(container.querySelectorAll(".rp-skel")).toHaveLength(0);
+    expect(screen.queryByText("Signed proof")).toBeNull();
+    act(() => { vi.advanceTimersByTime(MOTION.wait); });
+    expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
+    expect(screen.getByText("Signed proof")).toBeInTheDocument();
+    expect(screen.getByText("Checking…")).toBeInTheDocument();
+    // The labels that do not change stay, and no control the page cannot answer yet is drawn.
+    expect(screen.getByText("On this device. Nothing is uploaded.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("draws the page itself, and no skeleton at all, when the read answers inside the wait", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(answer(String(url).endsWith("/run") ? runPage() : taskDetail()))));
+    const { container } = render(<RunTab task="task-redirect" pull={142} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByRole("heading", { name: "Use next in the auth redirect" })).toBeInTheDocument();
+    expect(container.querySelectorAll(".rp-skel")).toHaveLength(0);
+    act(() => { vi.advanceTimersByTime(MOTION.wait); });
+    expect(container.querySelectorAll(".rp-skel")).toHaveLength(0);
   });
 });
