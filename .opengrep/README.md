@@ -79,13 +79,14 @@ non-required. The parser set below is enlarged by the 2026-12-02 run.
   `https` needs the configured endpoint, which a rule cannot see) and the cross-file flow where request data reaches
   a filesystem path across the route/core boundary (needs `--enable-interfile` and `taint_interfile: true`, a workflow
   change neither made nor measured). Decision needed: accept the gap or fund those rules.
-- **Gap 4 — the side-by-side run has not happened.** Decision needed: choose the stretch in advance, then record what
-  each scanner reports and the other misses (the CI-gate method in the `orbyn-opengrep` skill).
+- **Gap 4 — done for one stretch.** The 2026-12-02 run (above) covers `crates`, `desktop` and `web/src`, chosen in
+  advance, and records what each scanner reports and the other misses. Nothing is open here unless the owner wants the
+  run repeated for a different stretch before CodeQL is turned off.
 - **Gap 5 — the session-storage question.** Ten test files write the launch token with
   `sessionStorage.setItem("orbyn.token", ...)` (the issue counted seven). Decision needed: whether the product should
   keep it there; it is a design decision, not a rule.
 
-Do not turn CodeQL off until gap 4 has run for that stretch and the owner has accepted gaps 1, 2 and 5.
+Do not turn CodeQL off until the owner has accepted gaps 1, 2 and 5.
 
 ## Findings are leads
 
