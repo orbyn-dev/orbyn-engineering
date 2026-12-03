@@ -10,6 +10,7 @@ import licenses from "../licenses.json";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { navigate } from "../../../product/state/route";
+import { AppDataNoticeButton, AppDataNoticePanel } from "../../../product/dataNotice/AppDataNotice";
 import { LogoTile } from "../../../product/ui/Logo";
 import { DRAFT_KEY, SCRATCH } from "../../../product/state/draftStore";
 import { Toggle } from "./parts";
@@ -136,6 +137,7 @@ function useDownloadedUpdate() {
 export function AboutSection() {
   const info = useAsync("about-info", (signal) => api.info(signal), { keep: true });
   const [licences, setLicences] = useState(false);
+  const [notice, setNotice] = useState(false);
   const update = useDownloadedUpdate();
   if (licences) return <LicenceLists onBack={() => setLicences(false)} />;
   return (
@@ -166,6 +168,10 @@ export function AboutSection() {
         <SettingRow title="Open-source licences">
           <Button small onClick={() => setLicences(true)}>View</Button>
         </SettingRow>
+        <SettingRow title="App data notice" description="What this app stores, requests and keeps on this computer, and what is optional">
+          <AppDataNoticeButton open={notice} onToggle={() => setNotice(!notice)} />
+        </SettingRow>
+        {notice ? <AppDataNoticePanel /> : null}
         <SettingRow title="orbyn.dev" description="Website, documentation and release notes">
           <a className="btn btn-secondary btn-small" href="https://orbyn.dev" target="_blank" rel="noopener noreferrer">Open</a>
         </SettingRow>
