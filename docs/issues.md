@@ -558,8 +558,11 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   address a person by login, so a current assignee the candidate read did not carry still goes out by it, while GitLab
   and Linear key a person by another id — GitLab's numeric member id, Linear's workspace user id — and a login is not
   one, so that apply stops with a sentence naming her instead of dropping her from the set or sending her login as an
-  id (`assigneeChoice`, `web/src/features/issues/edit.ts`). `update` and `create` refuse a login sent as one of those
-  ids anyway (`assigneeIdsProblem`). A body with none present is
+  id (`assigneeChoice`, `web/src/features/issues/edit.ts`). `update` and `create` also refuse an id of the shape those
+  two trackers cannot take — not all digits on GitLab, not a workspace user id on Linear (`assigneeIdsProblem`) — which
+  catches a login shaped unlike an id; a GitLab username of digits only is shaped like a member id, so that check cannot
+  tell the two apart and only the picker, which refuses a person the candidate read did not carry, avoids sending it.
+  A body with none present is
   `400 invalid_input`. `title` is one line, at most 256 characters; `body` at most 64 KiB. One write covers the
   description pencil and the label and assignee "+" controls: the page sends the full new set.
 - `state`: a name taken from `IssueDetail.states`, a list the detail then carries (name, category). A closed
