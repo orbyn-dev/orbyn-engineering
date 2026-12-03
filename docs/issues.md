@@ -1087,9 +1087,7 @@ this row they were list, read, link, unlink and thread list; now `orbyn_issue_cr
   `POST /api/issues/item/state`: `state` is the `name` of one of the issue's `states` (the detail is read first),
   and `close_reason` is `completed` or `not_planned`, only for a closed state and `completed` when omitted. It
   answers the issue as the other issue tools do: the summary fields, the body cleaned of the framing markers and cut at
-  16 KiB, and the note. Only GitHub's, GitLab's and Forgejo's edits are built, so in a project on another connected
-  tracker the call answers the route's `422 unsupported` refusal verbatim as a plain tool failure, and nothing is
-  read or sent.
+  16 KiB, and the note.
 - **Permission and approval.** All three writes are acting tools: each call goes through the run's own tool approval
   policy (`ActionKind::Tool`) exactly as the project and pull acting tools do, and no tool uses the person key. A Crew
   worker's allow list names no issue tool, so a worker is refused by default; the allow list was not widened.
