@@ -24,8 +24,9 @@ describe("the Merge queue sub-view of the Review tab", () => {
     mock.reset("crew-review-queue");
     window.location.hash = "#/crew/review/merge-queue";
     render(<ReviewTab />);
-    const row = await screen.findByRole("tablist", { name: "Review views" });
-    expect(within(row).getByRole("tab", { name: "Merge queue" })).toHaveAttribute("aria-selected", "true");
+    const row = await screen.findByRole("navigation", { name: "Review views" });
+    expect(within(row).getByRole("link", { name: "Merge queue" })).toHaveAttribute("aria-current", "page");
+    expect(within(row).getByRole("link", { name: "Review queue" })).not.toHaveAttribute("aria-current");
     const queue = await screen.findByRole("region", { name: "Merge queue" });
     expect(queue).toHaveTextContent("3 candidates · 1 merged");
     const [merged, rechecking, waiting] = within(queue).getAllByRole("listitem") as [HTMLElement, HTMLElement, HTMLElement];
@@ -58,8 +59,9 @@ describe("the Digest sub-view of the Review tab", () => {
     mock.reset("crew-review-queue");
     window.location.hash = "#/crew/review/digest";
     render(<ReviewTab />);
-    const row = await screen.findByRole("tablist", { name: "Review views" });
-    expect(within(row).getByRole("tab", { name: "Digest" })).toHaveAttribute("aria-selected", "true");
+    const row = await screen.findByRole("navigation", { name: "Review views" });
+    expect(within(row).getByRole("link", { name: "Digest" })).toHaveAttribute("aria-current", "page");
+    expect(within(row).getByRole("link", { name: "Merge queue" })).not.toHaveAttribute("aria-current");
     const merged = await screen.findByRole("region", { name: "Merged" });
     expect(merged).toHaveTextContent("1 High · 1 Low");
     expect(merged).toHaveTextContent("task-keys");
@@ -93,14 +95,15 @@ describe("the Review tab's sub-view row", () => {
     mock.reset("crew-review-queue");
     window.location.hash = "#/crew/review";
     render(<ReviewTab />);
-    const row = await screen.findByRole("tablist", { name: "Review views" });
-    expect(within(row).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Review queue", "Merge queue", "Digest", "Dashboard"]);
-    expect(within(row).getByRole("tab", { name: "Review queue" })).toHaveAttribute("aria-selected", "true");
-    expect(within(row).getByRole("tab", { name: "Merge queue" })).toHaveAttribute("href", "#/crew/review/merge-queue");
-    expect(within(row).getByRole("tab", { name: "Digest" })).toHaveAttribute("href", "#/crew/review/digest");
-    expect(within(row).getByRole("tab", { name: "Dashboard" })).toHaveAttribute("href", "#/crew/review/dashboard");
+    const row = await screen.findByRole("navigation", { name: "Review views" });
+    expect(within(row).getAllByRole("link").map((link) => link.textContent)).toEqual(["Review queue", "Merge queue", "Digest", "Dashboard"]);
+    expect(within(row).getByRole("link", { name: "Review queue" })).toHaveAttribute("aria-current", "page");
+    expect(within(row).getByRole("link", { name: "Merge queue" })).not.toHaveAttribute("aria-current");
+    expect(within(row).getByRole("link", { name: "Merge queue" })).toHaveAttribute("href", "#/crew/review/merge-queue");
+    expect(within(row).getByRole("link", { name: "Digest" })).toHaveAttribute("href", "#/crew/review/digest");
+    expect(within(row).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "#/crew/review/dashboard");
     // The Trust and Background sub-views have no frame of their own: the `background-*` frames draw the Crew Background tab.
-    expect(within(row).queryByRole("tab", { name: "Trust" })).toBeNull();
-    expect(within(row).queryByRole("tab", { name: "Background" })).toBeNull();
+    expect(within(row).queryByRole("link", { name: "Trust" })).toBeNull();
+    expect(within(row).queryByRole("link", { name: "Background" })).toBeNull();
   });
 });

@@ -32,7 +32,9 @@ function CapacityNotice({ project }: { project: string }) {
  * (`mergequeue-main`, `mergequeue-removed`, `mergequeue-empty`), the Digest (`digest-daily`, `digest-empty`) and the Dashboard
  * ("23. Dashboard", `dash-*`). Trust and Background name no frame of their own — the `background-*` frames draw the Crew Background
  * tab, which the tab strip already holds — so the row draws no entry for them rather than a shell with numbers the read cannot back.
- * Each is an address of its own, so a sub-view is linkable and a reload keeps it.
+ * Each is an address of its own, so a sub-view is linkable and a reload keeps it. The row is a labelled nav of ordinary links, not a
+ * tab widget: each swaps the route, so there is no tabpanel to own and no arrow keys to answer, and the address in view is named
+ * with `aria-current`.
  */
 const VIEWS: { view: CrewReviewView | undefined; label: string }[] = [
   { view: undefined, label: "Review queue" },
@@ -44,19 +46,21 @@ const VIEWS: { view: CrewReviewView | undefined; label: string }[] = [
 function ReviewViews({ view }: { view: CrewReviewView | undefined }) {
   return (
     <div style={{ display: "flex" }}>
-      <span className="cx-cwseg" role="tablist" aria-label="Review views">
-        {VIEWS.map((entry) => (
-          <a
-            key={entry.label}
-            role="tab"
-            aria-selected={view === entry.view}
-            className={view === entry.view ? "cx-on" : ""}
-            href={routeHref({ name: "crew", tab: "review", ...(entry.view === undefined ? {} : { view: entry.view }) })}
-          >
-            {entry.label}
-          </a>
-        ))}
-      </span>
+      <nav className="cx-cwseg" aria-label="Review views">
+        {VIEWS.map((entry) => {
+          const current = view === entry.view;
+          return (
+            <a
+              key={entry.label}
+              aria-current={current ? "page" : undefined}
+              className={current ? "cx-on" : ""}
+              href={routeHref({ name: "crew", tab: "review", ...(entry.view === undefined ? {} : { view: entry.view }) })}
+            >
+              {entry.label}
+            </a>
+          );
+        })}
+      </nav>
     </div>
   );
 }

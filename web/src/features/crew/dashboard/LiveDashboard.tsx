@@ -27,7 +27,9 @@ export function LiveDashboard({ wanted }: { wanted?: string }) {
   if (repos.length === 0) return <Card><Empty title="No project to show" /></Card>;
   return (
     <Card>
-      <Dashboard key={repos.map((entry) => entry.id).join(",")} projects={repos} wanted={wanted} />
+      {/* `Dashboard` reads `wanted` once, in its selection's initializer, so the key carries it: a change to the address's
+          project remounts the page and its selection follows the address instead of staying on the project it opened with. */}
+      <Dashboard key={`${wanted ?? ""}:${repos.map((entry) => entry.id).join(",")}`} projects={repos} wanted={wanted} />
     </Card>
   );
 }
