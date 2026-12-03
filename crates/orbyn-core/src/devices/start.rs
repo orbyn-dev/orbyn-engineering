@@ -20,6 +20,7 @@ pub(super) const START_CAP: Duration = Duration::from_secs(10);
 /// `simctl` answers 149 when the device is already in the state asked for.
 const ALREADY_IN_STATE: i32 = 149;
 
+pub const NOT_SHUTDOWN_MESSAGE: &str = "Only a shut down device can be started.";
 pub const START_RATE_LIMITED_MESSAGE: &str = "That device was just started. Wait a few seconds.";
 
 /// When each device last had a start or restart accepted, kept in memory only.
@@ -87,9 +88,37 @@ impl Kind {
 }
 
 impl Devices {
+    /// Test seam for callers outside this module: the same service with a real start cap.
+    #[cfg(test)]
+    pub(crate) fn with_start_cap(mut self, cap: Duration) -> Self {
+        self.starts.set_cap(cap);
+        self
+    }
+
     /// Boots a simulator and answers its row after the call.
     pub async fn start(&self, id: &str) -> Result<Device> {
         self.bring_up(id, Kind::Start).await
+    }
+
+    /// The agent tool's start: boots only a listed device that is shut down, and answers the row
+    /// as it is when the device is already booted or booting. The same guards as [`Self::start`].
+    pub async fn open(&self, id: &str) -> Result<Device> {
+        let reference = DeviceRef::parse(id).ok_or_else(device_not_found)?;
+        let listed = self.listed().await;
+        if let Some(error) = unavailable_error(&listed.platforms, reference.platform) {
+            return Err(error);
+        }
+        let device = listed
+            .devices
+            .into_iter()
+            .find(|listed| listed.device.id == reference.id)
+            .map(|listed| listed.device)
+            .ok_or_else(device_not_found)?;
+        match device.state {
+            DeviceState::Booted | DeviceState::Booting => Ok(device),
+            DeviceState::Shutdown => self.start(id).await,
+            _ => Err(refusal(409, "device_not_shutdown", NOT_SHUTDOWN_MESSAGE)),
+        }
     }
 
     /// Shuts a simulator down, boots it again and answers its row.
