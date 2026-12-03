@@ -28,7 +28,8 @@ ORBYN_DATA_DIR overrides that folder. Inside it, among its other working files:
   keybindings.json    the key bindings.
   orbynd.lock         the running service's lock.
 
-The projects, checkouts and worktrees you work on stay where you put them.
+Your project folders are not in it. The worktrees Orbyn makes sit beside each
+project's clone, in a `<repo>-wt` folder.
 
 Keys are not in that folder: the device signing key and agreement key, the session
 token and the vault key live in the operating system's keychain.
@@ -174,6 +175,7 @@ produced are covered by the browser artifacts retention above.
   Retention: crates/orbyn-core/src/operations/maintenance.rs:253, 280-288;
     web/src/features/settings/maintenance/Maintenance.tsx:38-42, 166-167;
     docs/architecture.md:1656-1664.
+  Where worktrees are made: crates/orbyn-core/src/source_control/git.rs:1, 299-309.
   Chosen recipients: web/src/features/onboarding/WelcomeWizard.tsx:28-32;
     web/src/features/settings/providers/ProviderParts.tsx:149-206;
     crates/orbyn-core/src/governance/network.rs:57-80;
