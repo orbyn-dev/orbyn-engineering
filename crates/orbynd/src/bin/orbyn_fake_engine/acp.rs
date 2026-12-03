@@ -56,6 +56,16 @@ pub(crate) fn acp() {
         }
 
         match message["method"].as_str().unwrap_or_default() {
+            "initialize"
+                if std::env::var_os("ORBYN_FAKE_ACP_REJECT_V2").is_some()
+                    && message["params"]["protocolVersion"] != 1 =>
+            {
+                // An agent that errors on an offer of version 2 and works on version 1.
+                record_launch("acp-initialize", &[message["params"].to_string()]);
+                acp_send(json!({ "id": id, "error": {
+                    "code": -32602, "message": "unsupported protocol version" } }));
+            }
+
             "initialize" if std::env::var("ORBYN_FAKE_ACP_VERSION").is_ok_and(|v| v == "2") => {
                 // Version 2's own shape: `info` and `capabilities.session`.
                 record_launch("acp-initialize", &[message["params"].to_string()]);
@@ -73,7 +83,9 @@ pub(crate) fn acp() {
             }
 
             "initialize" => {
-                if std::env::var_os("ORBYN_FAKE_ACP_RECORD_INIT").is_some() {
+                if std::env::var_os("ORBYN_FAKE_ACP_RECORD_INIT").is_some()
+                    || std::env::var_os("ORBYN_FAKE_ACP_REJECT_V2").is_some()
+                {
                     record_launch("acp-initialize", &[message["params"].to_string()]);
                 }
 

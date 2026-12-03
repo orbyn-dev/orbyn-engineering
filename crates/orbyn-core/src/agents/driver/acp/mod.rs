@@ -881,11 +881,44 @@ fn agent_label_for((name, version): &(String, String), path: &str) -> String {
 }
 
 async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure> {
-    let init = rpc
+    let mut refused = false;
+    let first = match rpc
         .call_detailed("initialize", sessions::initialize_params(), CALL_TIMEOUT)
         .await
-        .map_err(|error| StartFailure::agent(error, "the agent did not answer its handshake"))?;
-    sessions::accept_version(init).map_err(StartFailure::core)
+    {
+        Ok(init) => sessions::accept_version(init).map_err(|error| {
+            refused = true;
+            StartFailure::core(error)
+        }),
+        Err(error) => {
+            // Only an answer that refused the offer is worth a second try: a closed pipe or a
+            // timeout would fail again.
+            refused = error.code.is_some();
+            Err(StartFailure::agent(
+                error,
+                "the agent did not answer its handshake",
+            ))
+        }
+    };
+    match first {
+        Ok(init) => {
+            tracing::debug!(version = ?init.get("protocolVersion"), "ACP handshake");
+            Ok(init)
+        }
+        Err(failure) if !refused => Err(failure),
+        Err(_) => {
+            // An agent that errors on an offer of version 2 (an unknown field or version) gets
+            // the plain version 1 handshake once, as it did before version 2 was offered.
+            tracing::info!("the agent refused ACP version 2; trying version 1");
+            let init = rpc
+                .call_detailed("initialize", sessions::initialize_params_v1(), CALL_TIMEOUT)
+                .await
+                .map_err(|error| {
+                    StartFailure::agent(error, "the agent did not answer its handshake")
+                })?;
+            sessions::accept_version(init).map_err(StartFailure::core)
+        }
+    }
 }
 
 fn mcp_servers(init: &Value, url: Option<&str>, run_dir: &std::path::Path) -> Value {

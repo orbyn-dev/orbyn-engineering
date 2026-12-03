@@ -963,6 +963,19 @@ async fn an_acp_agent_that_answers_version_one_still_runs_unchanged() {
 }
 
 #[tokio::test]
+async fn an_acp_agent_that_rejects_version_two_is_started_again_with_version_one() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(vec![("ORBYN_FAKE_ACP_REJECT_V2".into(), "1".into())], &dir).await;
+    assert_eq!(inits[0]["protocolVersion"], 2);
+    assert_eq!(inits[1]["protocolVersion"], 1);
+    assert!(
+        inits[1].get("info").is_none(),
+        "the retry is plain version 1"
+    );
+    assert_eq!(inits[1]["clientInfo"]["name"], "orbyn");
+}
+
+#[tokio::test]
 async fn an_acp_agent_without_http_mcp_reaches_tools_through_the_stdio_bridge() {
     let dir = TempDir::new();
     let options = Options {

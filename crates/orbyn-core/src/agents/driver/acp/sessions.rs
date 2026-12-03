@@ -51,6 +51,20 @@ pub(super) fn initialize_params() -> Value {
             "auth":{"terminal":true}}})
 }
 
+/// Whether an `initialize` failure is the agent's own refusal (an error reply or a version
+/// Orbyn does not speak), as opposed to a closed pipe or a timeout, which a retry would repeat.
+fn refused_offer(error: &CoreError) -> bool {
+    matches!(error, CoreError::Unsupported(_))
+        || matches!(error, CoreError::EngineUnavailable(text) if text == "The agent rejected initialize.")
+}
+
+/// The plain version 1 handshake, sent once more to an agent that refused the offer of 2.
+pub(super) fn initialize_params_v1() -> Value {
+    json!({"protocolVersion":1,"clientInfo":{"name":"orbyn","version":env!("CARGO_PKG_VERSION")},
+        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
+            "auth":{"terminal":true}}})
+}
+
 /// An agent answers with the version it will use: 1, 2, or a newer one Orbyn does not
 /// speak. A version 1 reply, and a 2 in version 1's shape (`agentInfo`, `agentCapabilities`,
 /// as Kiro answers), pass unchanged. A reply in version 2's own shape, with `info`, is
@@ -432,8 +446,24 @@ pub(super) async fn perform(
     let dir = ProbeDir::new()?;
     let mut connection = Connection::start(&command, engine, env, dir.path())?;
     let result = async {
-        let (init, _) = connection.call("initialize", initialize_params(), None, None).await?;
-        let init = accept_version(init)?;
+        let first = match connection.call("initialize", initialize_params(), None, None).await {
+            Ok((init, _)) => accept_version(init),
+            Err(error) => Err(error),
+        };
+        let init = match first {
+            Ok(init) => {
+                tracing::debug!(version = ?init.get("protocolVersion"), "ACP handshake");
+                init
+            }
+            Err(error) if !refused_offer(&error) => return Err(error),
+            Err(error) => {
+                tracing::info!(%error, "the agent refused ACP version 2; trying version 1");
+                let (init, _) = connection
+                    .call("initialize", initialize_params_v1(), None, None)
+                    .await?;
+                accept_version(init)?
+            }
+        };
         let caps = capabilities(&init);
         match op {
             Operation::Capabilities => Ok(Output::Capabilities(caps)),

@@ -679,3 +679,11 @@ fn initialize_offers_version_two_with_both_shapes() {
     assert_eq!(params["clientCapabilities"]["terminal"], false);
     assert_eq!(params["clientCapabilities"]["fs"]["readTextFile"], false);
 }
+
+#[test]
+fn the_retry_handshake_is_plain_version_one() {
+    let params = initialize_params_v1();
+    assert_eq!(params["protocolVersion"], 1);
+    assert!(params.get("info").is_none() && params.get("capabilities").is_none());
+    assert_eq!(params["clientInfo"]["name"], "orbyn");
+}
