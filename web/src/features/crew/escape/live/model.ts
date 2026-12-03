@@ -10,7 +10,7 @@ export const WHY = {
   forge: "v1 reads this device’s own repository checks only; a forge’s CI status is not read",
   undo: "there is no undo in v1; confirmed and dismissed are final",
   model: "the merge does not record a model or a lane yet, so a row names the engine and the area only",
-  counts: "GET /api/crew/escapes/counts (per engine for a task’s area) is not built",
+  counts: "the escape read does not break its engine counts down by area; the per-area counts read is built and this screen does not call it",
   tooling: "a created check only adds test files in v1; a tooling gap is logged with no proposal",
   retention: "the log read does not say how many escapes are kept or whether room was made",
   openItself: "a choice to open the check task by itself is not built",

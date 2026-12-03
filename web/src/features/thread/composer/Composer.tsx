@@ -1,7 +1,7 @@
 import { useCompacting } from "../ThreadStates";
 import { steerWithMark } from "../../../product/state/steerMarks";
 import { composerMarkup } from "./composerMarkup";
-import { MentionMenu, type Suggestion } from "./MentionMenu";
+import { MentionMenu, NoSlashMatch, type Suggestion } from "./MentionMenu";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { useComposerDrop } from "./useComposerDrop";
 import { CodeBar } from "./CodeBar";
@@ -182,6 +182,7 @@ export function Composer({
   );
   const matches = useMemo(() => (trigger ? (lookup.data ?? []).slice(0, MENU_ROWS) : []), [trigger, lookup.data]);
   const menuOpen = matches.length > 0;
+  const noSlashMatch = trigger?.char === "/" && trigger.query !== "" && lookup.status === "ready" && matches.length === 0 ? trigger.query : null; // x-chat-slash-none
   const active = Math.min(highlight, Math.max(matches.length - 1, 0));
 
   useLayoutEffect(() => {
@@ -480,6 +481,7 @@ export function Composer({
             />
           ) : null}
         </Presence>
+        {noSlashMatch !== null ? <NoSlashMatch name={noSlashMatch} /> : null}
         <ComposerChipShelf
           threadId={thread.id}
           chips={chips}

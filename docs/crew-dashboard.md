@@ -15,7 +15,7 @@ PR says so. Row: G18 in [parity](parity.md).
 | The mode each area is on, its record and the changes of mode | `GET /api/crew/autopilot/areas`, `.../areas/history`, `.../thresholds` | Live. Window 14 days. Escapes are not measured. |
 | Autonomy rate, cycle time, cost per engine, merges per week, who reverted, the merges of a small repo | `GET /api/crew/dashboard` below | **Served** by the service; the production client sends it (a `404` falls back to the trust record and Planned tiles). |
 
-Until that read exists the page draws Autonomy, Cycle time and Cost as Planned tiles (a dash, never a zero), the bars as a Planned "Over time" heading,
+Against a service without that read (a `404`) the page draws Autonomy, Cycle time and Cost as Planned tiles (a dash, never a zero), the bars as a Planned "Over time" heading,
 the 30 and 90 day periods as disabled and Planned, and the Autonomy and Cost columns of the engine table as Planned. The revert rate, the engine and area
 rows and Autopilot by area are real. All projects reads `trust` once per repository (at most 24) and says in the row of one it could not read.
 

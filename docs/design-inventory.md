@@ -129,7 +129,7 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 79 | `pr-list-review` | Pull requests, every state | List: review requested | `features/pulls/list/PullsPage.tsx:34` | built | P2 | |
 | 80 | `pr-list-changes` | Pull requests, every state | List: changes requested | `features/pulls/list/PullsPage.tsx:316` | built | P2 | |
 | 81 | `pr-list-approved` | Pull requests, every state | List: approved and ready to merge | `features/pulls/list/PullsPage.tsx:34` | built | P2 | |
-| 82 | `pr-list-conflict` | Pull requests, every state | List: merge conflict | `features/pulls/list/PullRows.tsx:8 (no conflict word; the list does not carry mergeable yet)` | missing | P2 | |
+| 82 | `pr-list-conflict` | Pull requests, every state | List: merge conflict | `features/pulls/list/PullRows.tsx:8 stateWord; test web/src/features/pulls/list/PullsCells.test.tsx "says Conflicts from the row's details instead of Ready to merge, and offers no Merge"` | built | P2 | |
 | 83 | `pr-list-merged` | Pull requests, every state | List: merged | `features/pulls/list/PullsPage.tsx:28` | built | P2 | |
 | 84 | `pr-list-closed` | Pull requests, every state | List: closed | `features/pulls/list/PullsPage.tsx:27` | built | P2 | |
 | 85 | `pr-list-draft` | Pull requests, every state | List: draft | `features/pulls/list/PullsPage.tsx:155,302` | built | P2 | |
@@ -432,3 +432,5 @@ The startup layout shift is the largest miss: CLS 0.51 against a budget of 0.1, 
 the draft layout and `BODY`. At 10,000 items scrolling drops to under 5 fps, which is
 the case the virtualised thread list in Phase 2 has to fix. Startup figures were not
 measured in the 10,000-item run.
+
+**Superseded in part.** The virtualised thread list (#321, `useRowWindow.ts`, `useHeldRows.ts`) and the startup layout-shift fix (d4fb9182a, the draft keeps its frame from first paint) have merged since this baseline, so the CLS and the 10,000-item scroll rows above are the numbers before them, not the current state. Re-measure before comparing.
