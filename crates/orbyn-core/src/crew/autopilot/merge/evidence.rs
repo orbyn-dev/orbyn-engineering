@@ -50,7 +50,7 @@ impl Core {
             ))
             .map_err(CoreError::Invalid)?,
             excerpt: redact(&tail(&ran.log, 4000)),
-            artifacts: Vec::new(),
+            artifacts: ran.artifacts.clone(),
             proves: short("The named check's observed outcome at the recorded commit.")
                 .map_err(invalid)?,
             does_not_prove: short(

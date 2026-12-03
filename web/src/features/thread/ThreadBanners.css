@@ -53,3 +53,14 @@
   color: var(--color-textSoft);
   font-size: var(--text-nav);
 }
+
+/* Context nearly full is not a failure: the frame draws it ink, so it drops the danger surface for a quiet raised one.
+   This file loads from the component, not with the global thread-overlays.css that defines .thread-error, so the
+   override cannot lean on load order: the extra .thread-error class raises specificity above the base rule it beats. */
+.thread-error.thread-context-full {
+  border: 1px solid var(--color-border);
+  background: var(--color-raised);
+}
+.thread-error.thread-context-full > svg:first-child {
+  color: var(--color-muted);
+}

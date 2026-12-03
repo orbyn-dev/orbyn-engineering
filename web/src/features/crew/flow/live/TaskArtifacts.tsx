@@ -23,6 +23,19 @@ const noDiff = (reason: string | null | undefined): string =>
   (reason ? DIFF_ABSENT[reason] : undefined) ?? "There is no change to read.";
 
 /**
+ * A row pinned to `pinned` is stale once the checkout has moved on to a different `head`. Only a real, differing head
+ * marks one: with no head served (`head_absent`), or a row with no commit, nothing is claimed — the read never says the
+ * checkout moved, only which commit it is on, so an absent head is "unknown", not "stale".
+ */
+const isStale = (pinned: string | null | undefined, head: string | null | undefined): boolean =>
+  !!head && !!pinned && pinned !== head;
+
+/** The mark a stale row carries: the commit it is pinned to no longer matches the checkout's head. */
+const StaleMark = ({ head }: { head: string }) => (
+  <span className="fv-label fv-stale" title={`The checkout has moved on to ${shortCommit(head)}; this is pinned to an earlier commit.`}>Stale</span>
+);
+
+/**
  * The artifacts view of one Flow task (Crew Designs, frame `flow-artifacts`): the checks the build under way ran, the
  * artifacts those rows named and the change the checks read, pinned to the commit the task started from. Each value comes
  * from `GET /api/crew/flow/tasks/{id}/artifacts`; a field the read does not carry stays Planned with the read that would,
@@ -56,6 +69,7 @@ export function TaskArtifacts({ id, name, onBack }: { id: string; name?: string;
 
 /** The frame's five artifacts and its rules, as far as this read carries them. */
 function ArtifactsBody({ read }: { read: FlowTaskArtifacts }) {
+  const head = read.head ?? null;
   return (
     <>
       {read.truncated ? <p className="fv-note" role="note">A list was cut at this read’s cap; the newest are shown.</p> : null}
@@ -67,7 +81,7 @@ function ArtifactsBody({ read }: { read: FlowTaskArtifacts }) {
           </p>
         </section>
         <DiffCard read={read} />
-        <ChecksCard checks={read.checks} />
+        <ChecksCard checks={read.checks} head={head} />
         <section className="fv-box" aria-label="Findings">
           <h3>Findings · Code review → Security review</h3>
           <p className="fv-muted">
@@ -84,7 +98,9 @@ function ArtifactsBody({ read }: { read: FlowTaskArtifacts }) {
           <h3>Rules for every artifact</h3>
           <p>Pinned to a commit. Reviewers are given the diff, the purpose and the check results; not the author’s transcript or verdict.</p>
           <p className="fv-muted">
-            Stale when the commit moves on, and marked so. <Planned why="The read reports the checkout’s head and each row’s commit, so a row can be marked stale; this view does not mark one yet" />
+            {read.head
+              ? <>Stale when the commit moves on, and marked so: the checkout is on <code className="fv-path">{shortCommit(read.head)}</code>, and a check that ran on an earlier commit carries a Stale mark.</>
+              : <>Stale when the commit moves on, and marked so. <span className="fv-label fv-plan" title="The read did not report the checkout’s head this time, so no row can be marked stale">Head not read</span></>}
           </p>
         </section>
       </div>
@@ -121,7 +137,7 @@ function DiffCard({ read }: { read: FlowTaskArtifacts }) {
 }
 
 /** The checks bar: each row by its kind and id (never a check's own text) and the artifacts that row named. */
-function ChecksCard({ checks }: { checks: FlowCheck[] }) {
+function ChecksCard({ checks, head }: { checks: FlowCheck[]; head: string | null }) {
   const commits = [...new Set(checks.map((one) => one.commit).filter((one) => one !== ""))];
   const named = checks.some((one) => one.artifacts.length > 0);
   return (
@@ -139,7 +155,7 @@ function ChecksCard({ checks }: { checks: FlowCheck[] }) {
             {checks.map((check, at) => (
               <li key={`${check.id}:${at}`}>
                 <span className="fv-check-n">Check {at + 1} of {checks.length}</span>
-                <span className="fv-check-run"><b>{checkName(check)}</b> · {check.outcome}</span>
+                <span className="fv-check-run"><b>{checkName(check)}</b> · {check.outcome}{isStale(check.commit, head) ? <> <StaleMark head={head!} /></> : null}</span>
                 {check.artifacts.length > 0 ? (
                   <ul className="fv-artifacts" aria-label="Artifacts this check named">
                     {check.artifacts.map((artifact, index) => (

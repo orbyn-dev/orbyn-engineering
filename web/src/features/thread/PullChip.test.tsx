@@ -1,10 +1,12 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
 import { pullsApi } from "../../api/pulls";
 import type { PullRequest, Thread } from "../../api/types";
 import { useConnection } from "../../product/state/connection";
+import { usePopover } from "../../ui/usePopover";
 import { PullChip, PullsRow } from "./PullChip";
 import { useThreadPulls } from "../pulls";
 import { WATCH_TIP } from "../../product/pulls/labels";
@@ -352,6 +354,74 @@ describe("details card Pull requests row", () => {
     render(<PullsRow thread={thread} />);
     expect(await screen.findByText("The host didn’t answer")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+});
+
+/**
+ * The details card as `ThreadView` places it: a popover the card's own rows re-render, holding the
+ * Pull requests row. The link dialog is a portal opened from a button inside it, so it is nested.
+ */
+function DetailsCard({ thread, revision, onClose }: { thread: Thread; revision: number; onClose(): void }) {
+  const root = useRef<HTMLDivElement>(null);
+  usePopover({ kind: "fields", root, trigger: () => null, onClose });
+  return (
+    <div ref={root} role="dialog" aria-label="Thread details">
+      <b>Read {revision}</b>
+      <PullsRow thread={thread} />
+    </div>
+  );
+}
+
+function CardHost({ thread, revision }: { thread: Thread; revision: number }) {
+  const [open, setOpen] = useState(true);
+  return open ? <DetailsCard thread={thread} revision={revision} onClose={() => setOpen(false)} /> : <p>Details closed</p>;
+}
+
+describe("the link dialog inside the details card", () => {
+  it("keeps the 404 when the card renders again between opening the dialog and pressing Link", async () => {
+    // The shared cleanup resets the route after every test, and a route change closes open popovers.
+    // Let that queued change land before the card opens; nothing is open yet, so it closes nothing.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    serve([]);
+    vi.spyOn(pullsApi, "link").mockRejectedValue(new ApiFailure("not_found", "gone", 404));
+    const user = userEvent.setup();
+    const view = render(<CardHost thread={thread} revision={0} />);
+    await user.click(await screen.findByRole("button", { name: "Link by number" }));
+    const link = await screen.findByRole("dialog", { name: "Link by number" });
+    const input = within(link).getByRole("textbox", { name: "Pull request number" });
+    await user.type(input, "9999");
+    // The card's other rows answer while the dialog is up, so it renders again under the dialog: the
+    // nested dialog must keep being counted as inside the card, or the card takes it for a press outside.
+    view.rerender(<CardHost thread={thread} revision={1} />);
+    expect(screen.queryByText("Details closed"), "the card stays open through its own render").not.toBeInTheDocument();
+    await user.click(within(link).getByRole("button", { name: "Link" }));
+    expect(await screen.findByText("No pull request #9999 in this repository.")).toBeInTheDocument();
+    expect(screen.queryByText("Details closed"), "the card outlives the press that links").not.toBeInTheDocument();
+    expect(input).toHaveValue("9999");
+  });
+
+  it("keeps the 404 when a read of the same list lands after it", async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    let late!: (pulls: PullRequest[]) => void;
+    vi.spyOn(pullsApi, "linked")
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise<PullRequest[]>((resolve) => (late = resolve)))
+      .mockResolvedValue([]);
+    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
+    vi.spyOn(pullsApi, "link").mockRejectedValue(new ApiFailure("not_found", "gone", 404));
+    const user = userEvent.setup();
+    render(<PullsRow thread={thread} />);
+    await user.click(await screen.findByRole("button", { name: "Link by number" }));
+    // Another consumer of this thread reads the list again; its answer has not come back yet.
+    act(() => void useThreadPulls.getState().load(thread));
+    await user.type(screen.getByRole("textbox", { name: "Pull request number" }), "9999");
+    await user.click(screen.getByRole("button", { name: "Link" }));
+    expect(await screen.findByText("No pull request #9999 in this repository.")).toBeInTheDocument();
+    // That read now lands, with the list as it truly is: it must not take the failure off the dialog.
+    await act(async () => late([]));
+    expect(screen.getByText("No pull request #9999 in this repository.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Pull request number" })).toHaveValue("9999");
   });
 });
 

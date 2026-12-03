@@ -420,3 +420,30 @@ it("a sorted list that the service turns down puts Sort back to Planned and asks
   expect(await screen.findByRole("button", { name: "Login sends people back to /home" })).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("a page the service answers with the tracker in failed keeps the rows, says why, and Load more is the retry with the same cursor", async () => {
+  const mock = createIssuesMock({ pageSize: 4 });
+  const read = mock.list;
+  let broken = true;
+  const sent: Array<Record<string, string> | undefined> = [];
+  mock.list = async (query, signal, cursors) => {
+    const answer = await read(query, signal, cursors);
+    if (!cursors) return answer;
+    sent.push(cursors);
+    return broken ? { ...answer, issues: [], next_cursors: {}, failed: [{ tracker: "github", message: "GitHub did not answer." }] } : answer;
+  };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Login sends people back to /home" });
+  await user.click(loadMore()!);
+  expect(await screen.findByRole("alert")).toHaveTextContent("GitHub can’t be reached: GitHub did not answer.");
+  expect(rows()).toHaveLength(4);
+  expect(loadMore()).not.toBeNull();
+  broken = false;
+  await user.click(loadMore()!);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  expect(screen.queryByText(/can’t be reached/)).toBeNull();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+});

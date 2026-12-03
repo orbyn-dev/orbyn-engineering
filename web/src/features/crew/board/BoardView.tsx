@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FlowCard } from "../../../generated/FlowCard";
 import type { FlowColumnId } from "../../../generated/FlowColumnId";
 import { useConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
 import { ErrorState, Empty, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { RESUMED_CARD, wasResumed } from "../flow/live/model";
@@ -71,6 +72,9 @@ function Board() {
 }
 
 function CrewBoard({ crew }: { crew: string }) {
+  // Reassign offers every engine the service reports as installed (the composer picker's list), not only the engines the board routes cards to.
+  const engineList = useWorkspace((state) => state.engines.data);
+  const usable = useMemo(() => (engineList ?? []).filter((entry) => entry.installed).map((entry) => entry.id), [engineList]);
   const [engine, setEngine] = useState<string | null>(null);
   const [kind, setKind] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Partial<Record<FlowColumnId, boolean>>>({});
@@ -159,7 +163,7 @@ function CrewBoard({ crew }: { crew: string }) {
                   <>
                     <ul className="bd-cards">
                       {cards.map((card) => (
-                        <Card key={card.id} card={card} engines={board.engines.map((one) => one.name)} onChanged={() => void first.reload()} />
+                        <Card key={card.id} card={card} engines={usable} onChanged={() => void first.reload()} />
                       ))}
                     </ul>
                     {spec.id === "needs_you" && count === 0 ? (

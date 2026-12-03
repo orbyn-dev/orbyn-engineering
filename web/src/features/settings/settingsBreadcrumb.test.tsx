@@ -1,6 +1,8 @@
 import { act, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AccountView } from "../../generated/AccountView";
+import { writeKept } from "../../lib/keptData";
 import { useConnection } from "../../product/state/connection";
 import { installMockFetch } from "../../test-support";
 import { holdFetch } from "../../wire.test-support";
@@ -123,7 +125,15 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
 
   it("says the same for Account while sign-in is off, and Dismiss only closes the note", async () => {
     const user = userEvent.setup();
+    installMockFetch();
+    // The note waits for this mount own read, so the read has to answer before it may draw.
+    const account = holdFetch("GET", "/api/account");
     render(<SettingsPage section="account" onClose={() => undefined} />);
+    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
+    await act(async () => {
+      account.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(await screen.findByRole("status")).toHaveTextContent("That page is off on this device: “Account”.");
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/That page is off/)).toBeNull();
@@ -153,6 +163,68 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     });
     // It answered Crew is off: the note says so, once.
     expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Crew”.");
+  });
+
+  it("holds the Account note until the account read answers", async () => {
+    installMockFetch();
+    const account = holdFetch("GET", "/api/account");
+    render(<SettingsPage section="account" onClose={() => undefined} />);
+    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
+    // Nothing says the page is off while the account read is in flight: its gate may be on.
+    expect(screen.queryByText(/off on this device/)).toBeNull();
+    expect(screen.queryByText(/There is no setting called/)).toBeNull();
+    // The read was only held for that check; letting it answer leaves no read in flight for the next test.
+    await act(async () => {
+      account.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  });
+
+  it("shows the Account note once the account read answers the gate is off", async () => {
+    installMockFetch();
+    // The default mock has the sign-in gate off: the read answers `available: false` and only then may the note draw.
+    const account = holdFetch("GET", "/api/account");
+    render(<SettingsPage section="account" onClose={() => undefined} />);
+    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
+    expect(screen.queryByText(/off on this device/)).toBeNull();
+    await act(async () => {
+      account.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Account”.");
+  });
+
+  it("does not draw the Account note from a kept answer a previous mount left", async () => {
+    const mock = installMockFetch();
+    // A previous visit's read answered and `useAsync` kept it for a revisit: a mount starts `ready` with this answer and
+    // only then reads again. What it keeps says the gate is off, so nothing here may be called off before its own read.
+    writeKept("account", mock.handle("GET", "/api/account").body as AccountView);
+    const account = holdFetch("GET", "/api/account");
+    render(<SettingsPage section="account" onClose={() => undefined} />);
+    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
+    expect(screen.queryByText(/off on this device/)).toBeNull();
+    expect(screen.queryByText(/There is no setting called/)).toBeNull();
+    // Its own read answers the same fact: only now may the note say the page is off.
+    await act(async () => {
+      account.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Account”.");
+  });
+
+  it("keeps the Account note hidden when its own read fails, even with a kept answer", async () => {
+    const mock = installMockFetch();
+    writeKept("account", mock.handle("GET", "/api/account").body as AccountView);
+    mock.fail("/api/account", 1, 503, "account_offline");
+    render(<SettingsPage section="account" onClose={() => undefined} />);
+    expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/account").length;
+    await waitFor(() => expect(reads()).toBeGreaterThan(0));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    // Unknown is not off: a failed read draws no note, and an answer kept before this mount may not stand in for it.
+    expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 
   it("never calls a Crew page off when the connection info says Crew is on, even before the flag catches up", async () => {

@@ -1,33 +1,11 @@
 import { serviceUrl } from "./origin";
 import { ApiFailure, authHeaders } from "./client";
 import type { WireThreadEvent } from "./types";
+import { followTopic } from "./streamHub";
 
-/** Incremental `text/event-stream` parser. Only `data:` carries information here. */
-export class SseParser {
-  private buffer = "";
-  private data: string[] = [];
+import { SseParser } from "./sseParser";
 
-  push(chunk: string): string[] {
-    this.buffer += chunk;
-    const out: string[] = [];
-    for (;;) {
-      const match = /\r\n|\n|\r/.exec(this.buffer);
-      if (!match) break;
-      // A lone trailing CR might be the first half of CRLF in the next chunk.
-      if (match[0] === "\r" && match.index === this.buffer.length - 1) break;
-      const line = this.buffer.slice(0, match.index);
-      this.buffer = this.buffer.slice(match.index + match[0].length);
-      if (line === "") {
-        if (this.data.length > 0) out.push(this.data.join("\n"));
-        this.data = [];
-      } else if (line.startsWith("data:")) {
-        const value = line.slice(5);
-        this.data.push(value.startsWith(" ") ? value.slice(1) : value);
-      }
-    }
-    return out;
-  }
-}
+export { SseParser };
 
 export type StreamStatus = "connecting" | "live" | "reconnecting" | "failed";
 
@@ -37,6 +15,8 @@ export interface StreamHandlers {
   onStatus(status: StreamStatus, failure?: ApiFailure): void;
   /** The highest seq this client holds, read on every (re)connect. */
   lastSeq(): number;
+  /** The service's log is another one than the client holds (shared stream only): forget the held log, the replay starts over. */
+  onResync?(): void;
 }
 
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
@@ -47,6 +27,24 @@ const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
  * across every kind of reconnect. Returns a stop function.
  */
 export function followThread(threadId: string, handlers: StreamHandlers): () => void {
+  return followTopic(
+    `thread:${threadId}`,
+    {
+      frames: (events) => handlers.onEvents(events as WireThreadEvent[]),
+      status: (status) => handlers.onStatus(status === "down" ? "reconnecting" : status),
+      closed: (reason) => {
+        const status = reason === "unauthorized" ? 401 : reason === "forbidden" ? 403 : reason === "rate_limited" ? 429 : 404;
+        handlers.onStatus("failed", new ApiFailure(`http_${status}`, "This thread can't be read.", status));
+      },
+      resync: handlers.onResync,
+      lastSeq: handlers.lastSeq,
+    },
+    () => followThreadOnItsOwn(threadId, handlers),
+  );
+}
+
+/** A thread's own stream, for a service that has no shared stream. */
+function followThreadOnItsOwn(threadId: string, handlers: StreamHandlers): () => void {
   const controller = new AbortController();
   let attempt = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;

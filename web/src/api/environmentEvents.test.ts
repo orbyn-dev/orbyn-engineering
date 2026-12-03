@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetStreamHub, withoutSharedStream } from "./streamHub";
 import type { EnvironmentTheme } from "../generated/EnvironmentTheme";
 import { followEnvironmentTheme } from "./environmentEvents";
 
@@ -16,6 +17,8 @@ const streamOf = (text: string) =>
   );
 
 describe("followEnvironmentTheme", () => {
+  beforeEach(() => withoutSharedStream());
+  afterEach(() => resetStreamHub());
   it("calls back with each readable theme and skips a malformed frame", async () => {
     const themes: EnvironmentTheme[] = [];
     const fetchMock = vi

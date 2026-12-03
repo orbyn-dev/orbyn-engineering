@@ -56,13 +56,23 @@ escaped endpoint, skipped rather than classified, which can hide a real finding;
 its own, including through a range such as `[A-z]` or `[[-^]`, which needs no backslash-specific fix, though other
 regex metacharacters in that class may still need their own escaping.
 
-The other four gaps are **open** and need the owner's decision. None is accepted here, and the advisory workflow stays
-non-required. The parser set below is the 2026-11-23 re-check; this change did not re-run the full scan.
+Gap 4 (a side-by-side run) was done on 2026-12-02: Opengrep v2.0.0 against CodeQL's open alerts over `crates`,
+`desktop` and `web/src`, recorded with raw JSON in [evidence/side-by-side-2026-12-02.md](evidence/side-by-side-2026-12-02.md).
+It found 240 findings in 70 files, **11 files that would not parse** (five more than gap 1's six), and confirmed the two
+misses: Opengrep does not look in test/tooling/script files (where all 11 CodeQL alerts are) and has no rule for
+`cleartext-transmission` or multi-character sanitization, and covers `reflected-xss` only for `req.url` reaching
+`res.end`, `res.send` or `res.write`.
 
-- **Gap 1 — parser limits, not rules.** Opengrep v2.0.0 could not parse five files under `crates/orbyn-core/src`
-  (`host/process.rs:557`, `host/process/unix_tree.rs:85`, `governance/computer/mod.rs:323`,
-  `governance/computer/cdp.rs:560`, `crew/cancel.rs:156`) or `web/src/api/client.ts:262`; the issue also names
-  `crates/orbynd/src/bin/orbyn_fake_engine/acp.rs` and `desktop/src-tauri/src/system.rs`. A clean scan says nothing
+Gaps 1, 2 and 5 stay **open** and need the owner's decision; none is accepted here, and the advisory workflow stays
+non-required. The parser set below is enlarged by the 2026-12-02 run.
+
+- **Gap 1 — parser limits, not rules.** The 2026-12-02 run found **eleven** files Opengrep v2.0.0 could not parse,
+  the six the issue names plus five more: `crates/orbyn-code-sandbox/src/quickjs.rs`,
+  `crates/orbyn-core/src/crew/cancel.rs`, `crates/orbyn-core/src/governance/computer/cdp.rs`,
+  `crates/orbyn-core/src/governance/computer/mod.rs`, `crates/orbyn-core/src/host/process.rs`,
+  `crates/orbyn-core/src/host/process/unix_tree.rs`, `crates/orbynd/src/bin/orbyn_fake_engine/acp.rs`,
+  `desktop/src-tauri/src/snapshot/ax.rs`, `desktop/src-tauri/src/snapshot/macos.rs`, `desktop/src-tauri/src/system.rs`,
+  `web/src/api/client.ts`. Several are process, sandbox, governance and snapshot code; a clean scan says nothing
   about them. Decision needed: wait for a parser fix, rewrite the constructs, or keep CodeQL's Rust analysis for them.
 - **Gap 2 — no rule for what CodeQL's Rust queries find.** `rust/path-injection`, `rust/sql-injection` and
   `rust/cleartext-logging` have taint rules with tests. Still missing: cleartext transmission (telling `http` from

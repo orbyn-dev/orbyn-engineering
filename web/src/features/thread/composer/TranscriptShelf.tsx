@@ -29,6 +29,7 @@ export function TranscriptShelf({
                 <span title={entry.title}>{entry.title}</span>
                 <span className="transcript-count">
                   · {entry.messageCount.toLocaleString()} {entry.messageCount === 1 ? "message" : "messages"}
+                  {entry.leftOut > 0 ? ` · ${entry.leftOut.toLocaleString()} left out` : ""}
                 </span>
                 <button type="button" aria-label={`Remove ${entry.title}`} onClick={() => remove(entry.key)}>
                   <X size={12} aria-hidden />

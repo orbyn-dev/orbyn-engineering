@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../api/client";
 import type { Approval } from "../../api/types";
+import { clockTime } from "../../lib/format";
+import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { ApprovalCard } from "./ApprovalCard";
 
@@ -82,6 +84,23 @@ describe("ApprovalCard", () => {
     expect(useWorkspace.getState().receipts.a1?.state).toBe("allowed");
     decide.mockRestore();
     refresh.mockRestore();
+  });
+
+  it.each([
+    ["denied", "Declined"],
+    ["allowed", "Approved"],
+  ] as const)("draws a %s approval as %s with the time it was decided (frame tc-denied-resolved)", (state, word) => {
+    const decidedAt = "2026-10-31T14:02:07Z";
+    render(<ApprovalCard approval={{ ...approval, state, decided_by: "you", decided_at: decidedAt }} />);
+    const line = screen.getByText(word).closest("p")!;
+    expect(line).toHaveTextContent(`${word} · ${clockTime(decidedAt, useUi.getState().timestampFormat)}`);
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+  });
+
+  it("draws a decided approval with no time when the service sent none (frame tc-denied-resolved)", () => {
+    render(<ApprovalCard approval={{ ...approval, state: "denied", decided_at: null }} />);
+    const line = screen.getByText("Declined").closest("p")!;
+    expect(line.textContent?.trim()).toBe("Declined");
   });
 
   it("offers no decisions on a closed approval", () => {

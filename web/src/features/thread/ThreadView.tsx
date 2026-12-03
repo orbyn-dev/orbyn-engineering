@@ -46,7 +46,7 @@ import { runningTools } from "../../product/timeline/timeline";
 import { SideChatPanel } from "./SideChatPanel";
 import { openSideChat } from "./sideChat";
 import { SubagentBar } from "./SubagentBar";
-import { ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
+import { ContextFullBanner, ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
 import { ConnectionStatus, ServiceDownBanner } from "./ConnectionStatus";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { ThreadFind } from "./ThreadFind";
@@ -54,6 +54,7 @@ import { Transcript } from "./Transcript";
 import { EarlierMessages } from "./earlier/EarlierMessages";
 import { FavoriteEditorShortcut } from "./OpenInEditor";
 import { ProjectActionShortcuts } from "./ProjectActionShortcuts";
+import { ThreadEngineMarks } from "./ThreadEngineMarks";
 
 export function TopBar({
   thread,
@@ -96,6 +97,7 @@ export function TopBar({
               {branch}
             </span>
           ) : null}
+          <ThreadEngineMarks thread={thread} />
           {project ? (
             <span className="page-sub-item" title={project.path}>
               {project.name}
@@ -363,6 +365,7 @@ export function ThreadView({ id }: { id: string }) {
     !hasContent &&
     stream === "live" &&
     thread !== undefined &&
+    thread.imported_at === undefined &&
     thread.active_run === null &&
     thread.last_run_state === null;
   const { mover, anchor, recordStart } = useComposerDock(hero, motion.enabled, motion.durationMs);
@@ -474,6 +477,7 @@ export function ThreadView({ id }: { id: string }) {
           <WorktreeSetupCard thread={thread} />
           <ThreadErrorBanner thread={thread} />
           <LimitBanner thread={thread} />
+          <ContextFullBanner thread={thread} />
           <CompactingStep thread={thread} />
           <ServiceDownBanner />
           <div className="composer-lane">

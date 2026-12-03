@@ -433,3 +433,15 @@ it("keeps a removed built-in key as a Not set row with its default, enables Rese
   });
   expect(keybindingResets()).toEqual([]);
 });
+
+it("does not call a rule custom when it sits on its own built-in key, as after Undo, and offers no Reset for it", async () => {
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [viewRule("mod+b", "sidebar.toggle", { custom: true })],
+  });
+  render(<KeybindingsSection />);
+  expect(within(await rowOf("Toggle sidebar")).queryByText("Custom")).toBeNull();
+  const menu = await openMenu("Toggle sidebar");
+  expect(within(menu).getByRole("menuitem", { name: "Remove shortcut" })).toBeEnabled();
+  expect(within(menu).getByRole("menuitem", { name: /Reset to default/ })).toBeDisabled();
+});

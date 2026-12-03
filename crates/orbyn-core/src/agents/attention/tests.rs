@@ -442,7 +442,7 @@ fn a_waiting_value_stays_under_four_kibibytes() {
     );
 }
 
-fn core_with_thread(dir: &TempDir) -> (Arc<Core>, String) {
+pub(super) fn core_with_thread(dir: &TempDir) -> (Arc<Core>, String) {
     let path = dir.path().join("repo");
     std::fs::create_dir_all(&path).unwrap();
     let core = Arc::new(
@@ -1046,7 +1046,7 @@ fn set_enabled(core: &Core, on: bool) {
 }
 
 /// The fake console's program as the absolute path a new pty is spawned from.
-fn console_program_absolute() -> std::path::PathBuf {
+pub(super) fn console_program_absolute() -> std::path::PathBuf {
     let program = console_program();
     crate::host::process::resolve(&program.to_string_lossy())
         .map_or(program, |command| command.program)

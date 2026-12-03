@@ -51,6 +51,7 @@ mod shell;
 mod skills;
 mod source_control;
 mod stream;
+pub mod stream_mux;
 mod terminal;
 mod text_generators;
 mod threads;
@@ -107,6 +108,8 @@ mod crew_notify_tests;
 mod crew_rerun_tests;
 #[cfg(test)]
 mod crew_retry_tests;
+#[cfg(test)]
+mod crew_self_stop_tests;
 #[cfg(test)]
 mod crew_skill_proposals_tests;
 #[cfg(test)]
@@ -194,6 +197,7 @@ pub fn router(state: AppState) -> Router {
         .merge(skills::routes())
         .merge(governance::routes())
         .merge(stream::routes())
+        .merge(stream_mux::routes())
         .merge(terminal::routes())
         .merge(text_generators::routes())
         .route_layer(from_fn_with_state(state.clone(), note_activity))

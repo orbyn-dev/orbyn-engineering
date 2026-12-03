@@ -8,11 +8,23 @@ import { Button } from "../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { IssueTrackersSettings } from "../../issues";
+import { useWorkspace } from "../../../product/state/workspace";
+import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { SourceControlWriting } from "./SourceControlWriting";
 import { HostRow } from "./HostRow";
 import { useHostSwitch } from "./useHostSwitch";
 
+/** The project the Repository row speaks for: the one the settings scope names, or the only project there is. No picker. */
+function useOpenProjectId(): string | null {
+  const selection = useSettingsScope()?.catalog?.selection;
+  const projects = useWorkspace((state) => state.projects.data);
+  if (selection?.kind === "checkout") return selection.project_id;
+  if (selection?.kind === "project_group" && selection.project_ids.length === 1) return selection.project_ids[0]!;
+  return projects?.length === 1 ? projects[0]!.id : null;
+}
+
 export function SourceControlSection() {
+  const projectId = useOpenProjectId();
   const forges = useAsync("forges", (signal) => listForges(signal));
   const offline = useConnection((state) => state.offline);
   const hosts = useHostSwitch(forges.reload);
@@ -25,7 +37,7 @@ export function SourceControlSection() {
         key: "auto_pull", title: settingsLabel("source-control-automatic-pull"),
         description: "Keep tracked branches up to date in the background",
       }] }]} />
-      <IssueTrackersSettings />
+      <IssueTrackersSettings projectId={projectId} />
       <div className="set-hosts-head">
         <b>Hosts</b>
         <Button small disabled={offline} icon={<RefreshCw size={13} aria-hidden />} onClick={forges.reload}>Rescan</Button>

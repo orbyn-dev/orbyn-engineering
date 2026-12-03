@@ -1,6 +1,6 @@
 /**
  * PROVISIONAL: the pieces the Devices frames need that this web client has no production method for (tool checks and
- * versions, the setup hub's access sample and restarting a device). There is NO production web implementation: the
+ * versions, the setup hub's access sample). There is NO production web implementation: the
  * default client below answers `null` and calls nothing, so the UI draws the frame's Planned or unavailable state. The
  * dev-only mock (`web/mock/devices.ts`) installs a typed client for tests and `#/preview/devices`. H26's tools and H27's
  * agent permission have their own real clients (`toolsApi.ts` and `agentApi.ts`).
@@ -8,7 +8,8 @@
 
 import { useEffect, useState } from "react";
 import type { DeviceToolsState } from "../../generated/DeviceToolsState";
-import type { Device, Platform } from "./contract";
+import { ApiFailure } from "../../api/client";
+import type { Device, DeviceToolList, Platform } from "./contract";
 import { pointerDevice, typeDevice, type DevicePoint, type DevicePointerInput } from "./liveInput";
 import { streamDeviceFrames, type LiveStreamOptions } from "./liveStream";
 
@@ -79,20 +80,53 @@ export interface DevicesPlannedApi extends DeviceToolsPlannedApi {
     signal?: AbortSignal,
   ): Promise<ToolSnapshot | null>;
   setAccess(on: boolean): Promise<boolean | null>;
-  /** Ask the platform tool to start a device the person did not shut down. `null` is Planned. */
-  restart(id: string): Promise<boolean | null>;
   versions(signal?: AbortSignal): Promise<ToolVersions | null>;
 }
 
-/** No production implementation: every read answers `null` and no request leaves the app. */
+/** The production tools read, supplied by `api.ts` so this file never imports it (the api -> planned graph stays acyclic). */
+let readServiceTools: ((signal?: AbortSignal) => Promise<DeviceToolList>) | null = null;
+export function setServiceToolsSource(read: (signal?: AbortSignal) => Promise<DeviceToolList>): void {
+  readServiceTools = read;
+}
+
+const checkedClock = (stamp: string): string | null => {
+  const at = new Date(stamp);
+  return Number.isNaN(at.getTime()) ? null : at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+};
+
+/** The installed versions the service reports (`GET /api/devices/tools`). A `404` is an older service: Planned (`null`). */
+async function serviceVersions(signal?: AbortSignal): Promise<ToolVersions | null> {
+  if (!readServiceTools) return null;
+  try {
+    const list = await readServiceTools(signal);
+    if (typeof list !== "object" || list === null || !Array.isArray(list.tools)) return null;
+    return {
+      tools: list.tools.map((row) => ({
+        id: row.id,
+        name: row.name,
+        required: row.required,
+        state: row.state === "update" ? "ready" : row.state,
+        version: row.version ?? null,
+        latest: null,
+        note: row.state === "failed" ? row.note ?? undefined : undefined,
+      })),
+      checkedAt: checkedClock(list.checked_at),
+      offline: false,
+    };
+  } catch (error) {
+    if (error instanceof ApiFailure && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** Production: every read but the tool versions answers `null` and sends nothing; versions read the service's tools route. */
 const absent: DevicesPlannedApi = {
   status: async () => null,
   tools: async () => null,
   check: async () => null,
   install: async () => null,
   setAccess: async () => null,
-  restart: async () => null,
-  versions: async () => null,
+  versions: serviceVersions,
   deviceTools: async () => null,
 };
 

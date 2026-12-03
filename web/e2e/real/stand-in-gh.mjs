@@ -278,6 +278,11 @@ function apiCall() {
   if ((match = /^issues\/(\d+)$/.exec(namedRoute)) && method === "PATCH") {
     const entry = issue(match[1]);
     const patch = JSON.parse(readFileSync(0, "utf8"));
+    // A write that fails the way real gh does while the state says so (set and cleared through `ghEdit(0, …)`, like
+    // `issueListError`); nothing is stored and nothing is recorded.
+    if (state.issueEditError) fail(state.issueEditError);
+    // Each stored PATCH body, so a spec can tell which fields one write carried.
+    state.issueEdits = [...(state.issueEdits ?? []), { number: entry.number, patch }];
     if (typeof patch.title === "string") entry.title = patch.title;
     if (typeof patch.body === "string") entry.body = patch.body;
     if (Array.isArray(patch.labels)) entry.labels = patch.labels.map((name) => ({ name }));
@@ -370,6 +375,8 @@ switch (route) {
   }
   // The issue reads the service makes through `gh`: a listing with its four filters, and one issue as a detail.
   case "issue list": {
+    // A listing that fails the way real gh does (its message on stderr, a non-zero exit), while the state says so.
+    if (state.issueListError) fail(state.issueListError);
     const labels = args.reduce((all, arg, at) => (arg === "--label" && at + 1 < args.length ? [...all, args[at + 1]] : all), []);
     const wanted = flag("--state") ?? "open";
     const assignee = flag("--assignee");

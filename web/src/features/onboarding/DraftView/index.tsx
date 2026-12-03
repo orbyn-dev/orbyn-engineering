@@ -119,10 +119,13 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
 
-  // The frame is mounted before projects and engines arrive, so the composer takes focus once it shows.
+  // The frame is mounted before projects and engines arrive, so the composer takes focus once it shows. Only when nothing else
+  // holds it: a person who put focus on a sidebar row meanwhile (and is about to press F2 there) keeps it.
   const pending = !projects || !engines;
   useLayoutEffect(() => {
-    if (!pending) field.current?.focus();
+    if (pending) return;
+    const held = document.activeElement;
+    if (!held || held === document.body || held.tagName === "MAIN" || held.closest(".draft-layout")) field.current?.focus();
   }, [pending]);
   useEffect(() => {
     setPrefs({ draftProject: chosenProject });

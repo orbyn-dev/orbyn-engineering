@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../../ui/controls";
+import { AnswerActions, AnswerError } from "./AnswerControls";
 import { useAttention, type AttentionEntry } from "./store";
 import { clearedLine, engineName, itemTitle, whyLine } from "./text";
 
@@ -41,13 +42,18 @@ function Lines({ entry }: { entry: AttentionEntry }) {
 }
 
 function Cleared({ entry }: { entry: AttentionEntry }) {
-  return <p className="ta-cleared" role="status">{clearedLine(entry)}</p>;
+  return (
+    <>
+      <p className="ta-cleared" role="status">{clearedLine(entry)}</p>
+      <AnswerError id={entry.id} />
+    </>
+  );
 }
 
 /**
  * The Needs you item of a thread for engine consoles that wait for the person (docs/cli-agent-attention.md). With no client (the
- * production default) it draws nothing. Open terminal only moves focus; nothing here types into a terminal, and Answer here, Yes and No
- * are not built. One item lists every waiting terminal of the thread.
+ * production default) it draws nothing. Open terminal only moves focus. The person's own press of Yes, No or Send answers through the
+ * service (`AnswerControls`); nothing here types for them. One item lists every waiting terminal of the thread.
  */
 export function TerminalAttention({ threadId, onOpen }: { threadId: string; onOpen(target: AttentionTarget): void }) {
   const entries = useAttention((state) => state.entries);
@@ -66,11 +72,8 @@ export function TerminalAttention({ threadId, onOpen }: { threadId: string; onOp
           <p className="ta-title">{itemTitle(waiting[0])}</p>
           <Lines entry={waiting[0]} />
           <p className="ta-why">{whyLine(waiting[0], now)}</p>
-          <div className="ta-acts">
-            <Button onClick={() => open(waiting[0] as AttentionEntry)}>Open terminal</Button>
-            <Button tone="quiet" onClick={() => dismiss((waiting[0] as AttentionEntry).id)}>Dismiss</Button>
-            <span className="ta-told">Told you at {new Date(waiting[0].toldAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-          </div>
+          <AnswerActions key={waiting[0].id} entry={waiting[0]} onOpen={() => open(waiting[0] as AttentionEntry)} onDismiss={() => dismiss((waiting[0] as AttentionEntry).id)} />
+          <AnswerError id={waiting[0].id} />
         </div>
       ) : waiting.length > 1 ? (
         <div className="ta-item" data-many>

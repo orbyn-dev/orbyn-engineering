@@ -166,6 +166,7 @@ fn refused_check(check: &orbyn_contracts::CrewCheck, rule: &str) -> Ran {
         reason: Some(why),
         names: Vec::new(),
         page: None,
+        artifacts: Vec::new(),
     }
 }
 
@@ -196,6 +197,7 @@ fn manual_check(
         reason: None,
         names: Vec::new(),
         page: None,
+        artifacts: Vec::new(),
     };
     match decided {
         ManualCheckState::Passed => Ok(ran(
@@ -510,7 +512,11 @@ impl Core {
                         // forge watch, so it sits on a small stack (a 2 MiB thread overflowed there).
                         let page = self.browser_host().map(|host| super::browser::PageHost {
                             host,
-                            evidence: self.crew_page_evidence_dir(&task.id),
+                            evidence: if rerun.is_some() {
+                                self.crew_page_evidence_dir(&task.id).join("reruns")
+                            } else {
+                                self.crew_page_evidence_dir(&task.id)
+                            },
                         });
                         Box::pin(super::checks::run_check_with(check, &site, page.as_ref())).await
                     }
@@ -537,7 +543,7 @@ impl Core {
                 .map_err(|why| CrewError::new(ErrorCode::InvalidObject, why))?,
                 // Only the excerpt is redacted; a secret in any other field is refused.
                 excerpt: redact(&tail(&ran.log, 4000)),
-                artifacts: Vec::new(),
+                artifacts: ran.artifacts.clone(),
                 proves: check.proves.clone(),
                 does_not_prove: {
                     let own = check

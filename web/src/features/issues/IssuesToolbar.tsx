@@ -8,7 +8,7 @@ import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useSortOffered } from "./api";
 import { PlannedControl } from "./Planned";
-import { activeChips, noQuery, parseSearch, shownLine, sortWord } from "./model";
+import { activeChips, noQuery, parseSearch, shownLine, sortWord, TRACKER_BADGES } from "./model";
 
 const STATES = [["open", "Open"], ["closed", "Closed"], ["all", "All"]] as const;
 const ASSIGNEES = [["any", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]] as const;
@@ -24,7 +24,7 @@ export interface ToolbarProps {
   loading: boolean;
 }
 
-const badge = (tracker: TrackerKind | null) => (tracker === null ? "All" : TRACKER_NAMES[tracker].slice(0, 2).toUpperCase());
+const badge = (tracker: TrackerKind | null) => (tracker === null ? "All" : TRACKER_BADGES[tracker]);
 const countText = (value: number | undefined) => (value === undefined ? "–" : String(value));
 
 function TrackerGroup({ query, trackers, onPick, dismiss }: { query: IssueQuery; trackers: TrackerRow[]; onPick(tracker: TrackerKind | null): void; dismiss?(): void }) {

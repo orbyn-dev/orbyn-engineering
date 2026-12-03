@@ -5,7 +5,7 @@ import { looksLikeTranscript, MAX_TRANSCRIPT_BYTES, transcriptsApi } from "./tra
 /** A transcript file dropped on the composer, from being read to being kept or refused. */
 export type TranscriptEntry =
   | { key: string; file: File; state: "reading" }
-  | { key: string; file: File; state: "ready"; id: string; title: string; messageCount: number }
+  | { key: string; file: File; state: "ready"; id: string; title: string; messageCount: number; leftOut: number }
   | { key: string; file: File; state: "refused"; reason: string; canAddAsFile: boolean };
 
 const DESKTOP_ONLY = "This action is only available in the desktop app.";
@@ -51,7 +51,7 @@ export function useTranscripts(thread: { id: string }) {
       running.current.set(entry.key, control);
       client.read(thread.id, entry.file, control.signal).then(
         (kept) => {
-          if (!control.signal.aborted) settle(entry.key, { key: entry.key, file: entry.file, state: "ready", id: kept.id, title: kept.title, messageCount: kept.message_count });
+          if (!control.signal.aborted) settle(entry.key, { key: entry.key, file: entry.file, state: "ready", id: kept.id, title: kept.title, messageCount: kept.message_count, leftOut: kept.dropped ?? 0 });
         },
         (failure: unknown) => {
           if (control.signal.aborted) return;

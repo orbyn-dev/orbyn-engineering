@@ -21,6 +21,7 @@ use crate::http::{ApiJson, ApiResult, AppState};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/issues/trackers", get(trackers))
+        .route("/api/issues/trackers/{tracker}/scopes", get(scopes))
         .route("/api/issues/trackers/{tracker}/connect", post(connect))
         .route(
             "/api/issues/trackers/{tracker}/disconnect",
@@ -54,6 +55,26 @@ pub(crate) fn on(state: &AppState) -> Result<(), CoreError> {
 async fn trackers(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     on(&state)?;
     Ok(Json(state.core.issue_trackers().await?))
+}
+
+#[derive(Deserialize)]
+struct ScopesQuery {
+    search: Option<String>,
+}
+
+/// The scopes a binding to this tracker may name (docs/issues.md, "Choosing a project's tracker and scope").
+async fn scopes(
+    State(state): State<AppState>,
+    Path(tracker): Path<TrackerKind>,
+    Query(q): Query<ScopesQuery>,
+) -> ApiResult<impl IntoResponse> {
+    on(&state)?;
+    Ok(Json(
+        state
+            .core
+            .tracker_scopes(tracker, q.search.as_deref())
+            .await?,
+    ))
 }
 
 async fn connect(
@@ -134,6 +155,8 @@ async fn links(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
 #[derive(Deserialize)]
 struct FindQuery {
     q: String,
+    /// `1` or `true`: answer `IssueFind` (the issues and the trackers that did not answer) instead of the plain list.
+    detail: Option<String>,
 }
 
 async fn find(
@@ -141,7 +164,10 @@ async fn find(
     Query(q): Query<FindQuery>,
 ) -> ApiResult<impl IntoResponse> {
     on(&state)?;
-    Ok(Json(state.core.find_issues(&q.q).await?))
+    if matches!(q.detail.as_deref(), Some("1" | "true")) {
+        return Ok(Json(state.core.find_issues_detailed(&q.q).await?).into_response());
+    }
+    Ok(Json(state.core.find_issues(&q.q).await?).into_response())
 }
 
 async fn draft(

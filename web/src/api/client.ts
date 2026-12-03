@@ -344,6 +344,16 @@ export const api = {
       undefined,
       signal,
     ),
+  /**
+   * The person's answer to one waiting item, typed into that terminal for them (docs/cli-agent-attention.md). Person-class: it
+   * carries the person key. Exactly one of `text` and `yes_no`; the service answers 204 and keeps neither.
+   */
+  answerTerminalAttention: (
+    threadId: string,
+    terminalId: string,
+    answer: Pick<import("../generated/TerminalAttentionAnswer").TerminalAttentionAnswer, "item_id"> &
+      ({ text: string } | { yes_no: import("../generated/TerminalAnswerYesNo").TerminalAnswerYesNo }),
+  ) => request<void>("POST", `/api/threads/${q(threadId)}/terminals/${q(terminalId)}/answer`, answer),
   regenerateTitle: (id: string) => request<Thread>("POST", `/api/threads/${q(id)}/title`),
   reorderThreads: (ids: string[]) => request<void>("POST", "/api/threads/order", { ids }),
   /** Every archived thread, including those of a project that was removed. */

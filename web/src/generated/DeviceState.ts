@@ -4,7 +4,7 @@
  * The state of a device. `Booted` and `Shutdown` come straight from the platform tool. `Booting` is a device the tool
  * lists as starting up (iOS `Booting`) or an Android emulator that answers but has not finished starting. `Frozen` is an
  * Android emulator `adb` lists that has not answered a read for some seconds (`unresponsive_secs` says how many). `Crashed`
- * is a device that ended with a failure (`exit_code` and `ended_secs_ago` when known); the service does not start devices
- * yet, so nothing sends it today. T3 has `booted: boolean`.
+ * is an Android emulator the service started that ended with a failure it was not asked to cause (`exit_code` and
+ * `ended_secs_ago` when known); iOS never sends it. T3 has `booted: boolean`.
  */
 export type DeviceState = "booted" | "shutdown" | "booting" | "frozen" | "crashed";

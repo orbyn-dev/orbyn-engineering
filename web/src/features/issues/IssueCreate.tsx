@@ -13,7 +13,7 @@ import { TRACKER_NAMES, type TrackerKind, type TrackerRow } from "./contract";
 import { BODY_MAX, byteLength, createProblem, outcomeUnknown, routeAbsent } from "./edit";
 import { Person } from "./IssuePerson";
 import { Picker, type PickChoice } from "./IssueEdit";
-import { reasonOf } from "./model";
+import { reasonOf, TRACKER_BADGES } from "./model";
 import { PlannedControl } from "./Planned";
 
 /**
@@ -37,8 +37,13 @@ export function NewIssue({ trackers, preferred, onCheckList }: { trackers: Track
   const refused = useCreateRefused();
   const [open, setOpen] = useState(false);
   const rows = trackers.filter((row) => row.connected && (row.scope ?? "") !== "");
-  // A Person-class write: where the page has no shell to send the key, the control is not offered. No connected scope, no dialog.
-  if (!canSendPersonKey() || rows.length === 0) return null;
+  // A Person-class write: where the page has no shell to send the key, the control is not offered.
+  if (!canSendPersonKey()) return null;
+  // A connected tracker with no stored scope has nowhere to file: the button stays in its place, dimmed, and NewIssueNote says where
+  // to fix it (issue-write-new-no-scope). Nothing here is a tracker error, so no alert.
+  if (rows.length === 0) {
+    return needsScope(trackers) ? <Button tone="primary" icon={<Plus size={14} aria-hidden />} disabled aria-describedby={NO_SCOPE_ID}>New issue</Button> : null;
+  }
   if (refused) {
     return <PlannedControl label="New issue" what="Creating issues" className="btn btn-primary"><Plus size={14} aria-hidden />New issue</PlannedControl>;
   }
@@ -58,7 +63,18 @@ export function NewIssue({ trackers, preferred, onCheckList }: { trackers: Track
 }
 
 const scopeOf = (row: TrackerRow): string => row.scope ?? "";
-const badgeOf = (tracker: TrackerKind): string => TRACKER_NAMES[tracker].slice(0, 2).toUpperCase();
+
+const NO_SCOPE_ID = "iss-new-no-scope";
+
+/** A tracker is connected but none has a stored scope. GitHub does not count: its scope comes from the project's remote. */
+const needsScope = (trackers: TrackerRow[]): boolean =>
+  !trackers.some((row) => row.connected && scopeOf(row) !== "") && trackers.some((row) => row.connected && row.tracker !== "github");
+
+/** The quiet line under the page bar that goes with the dimmed New issue button; nothing when the button is live or not offered. */
+export function NewIssueNote({ trackers }: { trackers: TrackerRow[] }) {
+  if (!canSendPersonKey() || !needsScope(trackers)) return null;
+  return <p id={NO_SCOPE_ID} className="iss-quiet iss-noscope">Choose a repository in Settings › Source control to create issues here.</p>;
+}
 
 /** Whether a candidates read means this tracker has no label and people list (`422 unsupported`) or no route at all. */
 const noCandidates = (failure: ApiFailure): boolean => failure.status === 422 || routeAbsent(failure.status, failure.code, failure.message);
@@ -186,7 +202,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
             const rect = event.currentTarget.getBoundingClientRect();
             setTrackerMenu(trackerMenu ? null : { x: rect.left, y: rect.bottom + 4 });
           }}>
-            <span className="iss-badge" aria-hidden>{badgeOf(picked.tracker)}</span>
+            <span className="iss-badge" aria-hidden>{TRACKER_BADGES[picked.tracker]}</span>
             <span className="iss-new-select-value">{TRACKER_NAMES[picked.tracker]} · {scope}</span>
             <ChevronDown size={12} aria-hidden />
           </button>

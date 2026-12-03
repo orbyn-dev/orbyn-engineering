@@ -112,4 +112,8 @@ export interface DevicesApi {
   tools(signal?: AbortSignal): Promise<DeviceToolList>;
   /** `POST /api/devices/tools/agent-device/install`, the one install Orbyn runs. Person-class, empty body, one answer, no progress. */
   installAgentDevice(): Promise<DeviceToolInstallResult>;
+  /** `POST /api/devices/{id}/start`: starts a device that is stopped or crashed; answers the device row after the call. Person-class, empty body. */
+  start(id: string): Promise<Device>;
+  /** `POST /api/devices/{id}/restart`: stops a running device and starts it again; answers the device row. Person-class, empty body. */
+  restart(id: string): Promise<Device>;
 }

@@ -1418,3 +1418,11 @@ mod tests;
 #[cfg(test)]
 #[path = "azure_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "azure_read_tests.rs"]
+mod read_tests;
+
+#[cfg(test)]
+#[path = "azure_write_tests.rs"]
+mod write_tests;

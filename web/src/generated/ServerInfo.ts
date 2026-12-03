@@ -25,4 +25,9 @@ database_upgrade?: DatabaseUpgrade,
  * `true` only when this service runs with the Crew Preview flag on. Absent means off. It is read-only here: the
  * flag is set by the service's own start (`ORBYN_CREW_PREVIEW`), never by a request.
  */
-crew_preview?: boolean, };
+crew_preview?: boolean, 
+/**
+ * The version of the one-stream-per-window route (`GET /api/stream`), when this service has it. Absent: only the separate
+ * event streams exist, and a client keeps using them.
+ */
+stream?: number, };
