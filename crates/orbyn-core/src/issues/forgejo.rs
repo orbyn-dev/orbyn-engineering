@@ -20,9 +20,10 @@ use super::{
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueAssigneeCandidate, IssueCandidateLabel, IssueCandidates, IssueCloseReason,
-    IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction, IssueReactionCount,
-    IssueState, IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
+    IssueActivity, IssueActivityKind, IssueActor, IssueAssigneeCandidate, IssueCandidateLabel,
+    IssueCandidates, IssueCloseReason, IssueComment, IssueCounts, IssueDetail, IssueLabel,
+    IssueReaction, IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, IssueTemplate,
+    TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -473,6 +474,37 @@ impl Forgejo {
         Ok((present, complete))
     }
 
+    /// The issue's close and reopen events from its timeline, oldest first and at most 50 (the newest when more),
+    /// best effort: a timeline Forgejo will not answer, answers unreadably or holds more than [`ACTIVITY_PAGES`] pages
+    /// leaves the issue shown with no event known (docs/issues.md).
+    async fn timeline(&self, issue_path: &str) -> Vec<IssueActivity> {
+        let mut events = Vec::new();
+        for page in 1..=ACTIVITY_PAGES {
+            let Ok(fetched) = self
+                .fetch(
+                    &format!("{issue_path}/timeline"),
+                    &[
+                        ("page", page.to_string()),
+                        ("limit", PAGE_LIMIT.to_string()),
+                    ],
+                    "issue",
+                )
+                .await
+            else {
+                return Vec::new();
+            };
+            let Some(Value::Array(rows)) = parse(&fetched.body).ok() else {
+                return Vec::new();
+            };
+            events.extend(activity(&rows));
+            if rows.len() < PAGE_LIMIT {
+                let skip = events.len().saturating_sub(MAX_ACTIVITY);
+                return events.split_off(skip);
+            }
+        }
+        Vec::new()
+    }
+
     /// The issue's reactions as Forgejo reports them, each under its own content word. `None` when the read fails:
     /// the reaction is already written, so its answer is the issue without counts rather than an error.
     async fn issue_reactions(
@@ -917,6 +949,38 @@ fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
     })
 }
 
+/// How many events one issue read keeps (docs/issues.md); a hostile answer is cut here again.
+const MAX_ACTIVITY: usize = 50;
+/// The timeline pages one read takes. Forgejo lists the whole timeline (comments and all) oldest first with no way
+/// to ask for the newest, so a timeline past these pages is not read at all rather than shown without its end.
+const ACTIVITY_PAGES: u32 = 4;
+
+/// The state changes in one `timeline` answer: a close and a reopen, as Forgejo's own timeline dates them, in the
+/// order the answer lists them. Every other entry (comments, labels, references, commits) and an entry nothing dates
+/// is not shown. Forgejo keeps no reason for a close, so none is carried.
+fn activity(entries: &[Value]) -> Vec<IssueActivity> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let kind = match entry.get("type").and_then(Value::as_str) {
+                Some("close") => IssueActivityKind::Closed,
+                Some("reopen") => IssueActivityKind::Reopened,
+                _ => return None,
+            };
+            let at = text(entry, "created_at");
+            if at.is_empty() {
+                return None;
+            }
+            Some(IssueActivity {
+                kind,
+                actor: entry.get("user").and_then(actor),
+                at,
+                close_reason: None,
+            })
+        })
+        .collect()
+}
+
 /// The people's comments from this answer, oldest first as Forgejo returns them.
 fn comments_from(rows: &[Value]) -> Vec<IssueComment> {
     rows.iter()
@@ -1272,13 +1336,14 @@ impl IssueSource for Forgejo {
             .await?;
         let parsed = parse(&comments.body)?;
         let rows = parsed.as_array().ok_or_else(unreadable)?;
+        let activity = self.timeline(&issue_path).await;
         Ok(IssueDetail {
             summary,
             body: cut(&text(&value, "body"), MAX_BODY_BYTES).to_owned(),
             comments: comments_from(rows),
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
-            activity: Vec::new(),
+            activity,
             reactions: None,
             states: Some(forgejo_states()),
         })
@@ -1473,3 +1538,7 @@ mod tests;
 #[cfg(test)]
 #[path = "forgejo_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "forgejo_activity_tests.rs"]
+mod activity_tests;
