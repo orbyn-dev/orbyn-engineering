@@ -84,8 +84,8 @@ export type Route =
   | { name: "tasks" }
   /** Crew Preview: drawn only while the service says Crew is on. */
   | { name: "crew"; tab: CrewTab; task?: string }
-  /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. */
-  | { name: "pulls"; project?: string; number?: number; branch?: string }
+  /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
+  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean }
   /** The issues of the connected trackers, or one issue by its tracker, scope and key (a key is unique only within a scope). Drawn only while the service reports issues. */
   | { name: "issues"; tracker?: string; scope?: string; key?: string };
 
@@ -144,7 +144,7 @@ export function routeHref(route: Route): string {
       if (route.task !== undefined) return route.tab === "flow" && isCrewTaskId(route.task) ? `#/crew/flow/task/${enc(route.task)}` : "#/";
       return `#/crew/${route.tab}`;
     case "pulls":
-      if (route.project !== undefined && route.number !== undefined) return `#/pulls/${enc(route.project)}/${route.number}`;
+      if (route.project !== undefined && route.number !== undefined) return `#/pulls/${enc(route.project)}/${route.number}${route.run ? "?run=1" : ""}`;
       // A branch with no pull request: `branch/<name>` cannot be read as a number, so it never collides with the pull-request form.
       if (route.project !== undefined && route.branch !== undefined) return `#/pulls/${enc(route.project)}/branch/${enc(route.branch)}`;
       return "#/pulls";
@@ -231,7 +231,7 @@ export function parseRoute(hash: string): Route {
       return { name: "crew", tab: CREW_TABS.find((tab) => tab === first) ?? "approvals" };
     case "pulls": {
       const number = Number(second);
-      if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number };
+      if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number, ...(params.get("run") === "1" ? { run: true } : {}) };
       // `pulls/<project>/branch/<name>`: the branch that has no pull request yet.
       if (first && second === "branch" && third) return { name: "pulls", project: first, branch: third };
       return { name: "pulls" };

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { RouteView, type PageRoute } from "../../../app/shell/routes";
 import { pullsApi } from "../../../api/pulls";
 import type { PullList } from "../../../api/types";
 import { dataChanged } from "../../../api/shell";
@@ -7,6 +8,7 @@ import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
 import { forgetKept } from "../../../lib/keptData";
 import { MOTION } from "../../../lib/motion";
 import { useConnection } from "../../../product/state/connection";
+import { useRoute } from "../../../product/state/route";
 import { setViewportWidth } from "../../../test-support";
 import { PullsPage } from "./PullsPage";
 
@@ -14,6 +16,8 @@ let finish!: (list: PullList) => void;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // Every test here starts on the list, whatever address an earlier test navigated to.
+  window.history.replaceState(null, "", "#/pulls");
   vi.spyOn(pullsApi, "list").mockReturnValue(new Promise<PullList>((resolve) => { finish = resolve; }));
 });
 
@@ -123,20 +127,50 @@ describe("the Crew run marker on a row", () => {
     expect(screen.getByText("Pull 143").closest("li")).not.toHaveTextContent("Crew run");
   });
 
+  // The app's own route shell: it keys the screen by the address, so moving to another screen remounts it. Rendering it
+  // is what lets these tests see the remount the page's own state does not survive.
+  function Shell() {
+    const route = useRoute();
+    return <RouteView route={route as PageRoute} needsProject={false} onScreen={() => {}} />;
+  }
+
+  const opened = async () => {
+    render(<Shell />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  };
+
+  const detailRead = (number: number) =>
+    ({ pull: { number, title: `Pull ${number}`, url: `https://github.com/o/r/pull/${number}`, state: "open", head: "fix/login", base: "main", author: "riley", draft: false, updated_at: null, labels: [], review_state: null, checks_state: "pass" }, body: "", checks: [], comments: [], mergeable: "mergeable", reviewers: [], head_sha: "abc", base_sha: "def", additions: 0, deletions: 0, changed_files: 0, maintainer_can_modify: null, auto_merge: false }) as never;
+
   it("opens the run page when the row's marker is pressed", async () => {
     vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142)], failed: [] });
-    // The row's own button opens the pull request: this is the read that draws that page.
-    vi.spyOn(pullsApi, "detail").mockResolvedValue({ pull: { number: 142, title: "Pull 142", url: "https://github.com/o/r/pull/142", state: "open", head: "fix/login", base: "main", author: "riley", draft: false, updated_at: null, labels: [], review_state: null, checks_state: "pass" }, body: "", checks: [], comments: [], mergeable: "mergeable", reviewers: [], head_sha: "abc", base_sha: "def", additions: 0, deletions: 0, changed_files: 0, maintainer_can_modify: null, auto_merge: false } as never);
+    // The detail page's own read: this test is about which page the marker opens, not what that page then reads.
+    vi.spyOn(pullsApi, "detail").mockResolvedValue(detailRead(142));
     vi.stubGlobal("fetch", linkRead(142));
     useConnection.setState({ crewPreview: true });
-    render(<PullsPage />);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await opened();
     fireEvent.click(screen.getByRole("button", { name: /^Crew run/ }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(window.location.hash).toBe("#/pulls/p/142");
-    // The row's marker is not the row: it opens the run page, not the pull request's first tab.
+    // The address names the tab, so the page the shell mounts for that address opens on the Run page.
+    expect(window.location.hash).toBe("#/pulls/p/142?run=1");
     expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens a plain row on the Summary, naming no tab", async () => {
+    vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142)], failed: [] });
+    vi.spyOn(pullsApi, "detail").mockResolvedValue(detailRead(142));
+    vi.stubGlobal("fetch", linkRead(142));
+    useConnection.setState({ crewPreview: true });
+    await opened();
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".pull-open")!);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    // Every other way in names no tab, so the page opens on the Summary.
+    expect(window.location.hash).toBe("#/pulls/p/142");
+    expect(screen.getByRole("tab", { name: /^Summary/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("takes the marker away when Crew Preview turns off", async () => {
