@@ -154,7 +154,10 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
   (`live.test.tsx`) asserts the request and the fallback.
 - Mock: `web/mock/crewDashboard.ts`, used by tests and the dev-only Preview frames (`#/preview/crew/dash-*`). Guard markers in
   `web/scripts/assert-no-previews.mjs` fail a production build that holds it.
-- Page: Settings › Crew › Dashboard at `#/settings/crew/dashboard?repo=<project>`, behind Crew Preview. The project and period are remembered per person
+- Page: the Dashboard sub-view of the Crew Review tab, at `#/crew/review/dashboard?repo=<project>` (Crew Designs "23. Dashboard" draws it
+  inside that tab), behind Crew Preview. The Review tab's own row holds the four sub-views the app draws: the Review queue, the Merge queue, the Digest and the Dashboard. The
+  page is the same one Settings › Crew used to hold: that row and its `#/settings/crew/dashboard` address are gone, and an old address
+  opens this sub-view with the project it named (`parseRoute`). The project and period are remembered per person
   in browser storage (`orbyn.crew-dashboard`), with a fallback when storage is off.
 - The project menu draws each repository's merges beside its name from `GET /api/crew/dashboard/projects?days=` (the count read above). It reads
   once when the menu opens and keeps the answer for that period for the life of the page (a new period reads once too); while the read runs, and

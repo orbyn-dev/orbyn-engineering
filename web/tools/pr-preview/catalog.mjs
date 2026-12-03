@@ -1070,6 +1070,8 @@ export const FRAMES = {
   /** KC3: the Map's Working word, the why line under the task and the summary line (needs-one-source-working-not-idle). */
   "needs-one-source-working-not-idle": { route: "#/crew/map", scenario: "crew-map-working" },
   "kc8-resumed-inbox": { route: "#/crew/inbox", scenario: "crew-worker-stopped-twice" },
+  /** KC3: the live inbox's Merges row for a merge that landed and waits for the review (needs-one-source-inbox row 3). */
+  "kc3-merge-waiting": { route: "#/crew/inbox", scenario: "crew-merge-waiting" },
 
   /** Crew, the escape log (Crew Designs v79), on the real escape routes over the mock's crew-escapes scenarios. A detail
    *  frame names its escape in the hash; escape-gap opens the same escape with its Set-the-gap dialog. */

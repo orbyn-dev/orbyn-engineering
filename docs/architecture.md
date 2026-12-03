@@ -1593,8 +1593,9 @@ Mixed modes require an explicit choice. Project rules display only for Custom;
 the settled-age rule accepts zero and uses an independent on/off switch. Environment edits keep
 project overrides. Numeric conflicts refresh saved policy while preserving the
 person's draft for explicit retry, and late responses stay with their original
-scope. Unsupported cleanup rules are not exposed; inactive, merged, deleted and
-unchanged-worktree cleanup remain unimplemented.
+scope. Unsupported cleanup rules are not exposed; the form does not yet show the merged and
+unchanged rules below, and inactive and deleted-worktree cleanup remain unimplemented (a settled
+thread is the inactive one).
 
 The Maintenance artifacts/log retention controls and Delete now action are visible
 only for the local environment. Their scoped snapshot supplies the membership and
@@ -1619,8 +1620,16 @@ Its default `{}` inherits: an empty project object first uses the new environmen
 policy, and an empty environment object falls back only to global
 `storage_cleanup.worktree_settled_after_days`. Legacy project `storage_cleanup`
 rows remain stored and never activate worktree cleanup. `mode: "off"` disables it;
-`mode: "custom"` uses `rules.settled_after_days`, an integer from 0 through 3650 or
-null. Zero is immediate; absent/null custom age is Off, not an inherited age.
+`mode: "custom"` uses `rules.settled_after_days`, `rules.merged_after_days` and
+`rules.unchanged_after_days`, each an integer from 0 through 3650 or null. The two new rules
+are served by the service and set through the preferences; they have no legacy global fallback
+and are Off unless a project or the environment sets them. Each counts from the thread's settled
+time and reads only the worktree's own Git state, with no forge read: `merged` needs work of its
+own whose tip is an ancestor of the branch the project's own folder has checked out (a squash or
+rebase merge is not), and `unchanged` needs the tip to still be the commit it was cut from. Both
+remove the folder only, through `git worktree remove` with no force, so a dirty tree, a live
+thread in the folder and the branch itself are all kept, and the dry-run preview names the reason
+("Merged into <branch>" or "Unchanged since it was made"). Zero is immediate; absent/null custom age is Off, not an inherited age.
 Inherit deletes the new project override. Scoped rules patches merge per physical
 member, preserving unknown top-level and rule fields. Selecting Custom without an
 explicit age captures each member's transaction-current effective age: inherited
@@ -2553,8 +2562,11 @@ the beta states its gap and offers no action, since both actions it could draw
 (Open, Sign in again) are rows of that page. OpenCode reports its version through
 the bounded CLI probe; compatibility still comes only from the authenticated
 manifest. Without an OpenCode entry its support stays Unknown. Its detail page
-shows reported version, login, location and models; Crew tier mapping remains
-Planned.
+shows reported version, login, location and models, and its Crew tier mapping row
+opens Settings › Crew: the mapping is built there (the `GET` and save routes under
+`/api/crew/settings/engine-tiers`), and both the row and that Settings page exist
+only while Crew Preview is on, so the row is left out when the service says Crew is
+off rather than linking to a page this device lacks.
 
 The ACP driver offers protocol version 1, the only one it speaks. An agent that answers 2
 in version 1's shape (`agentInfo`, `agentCapabilities`), as some shipped agents do, runs as

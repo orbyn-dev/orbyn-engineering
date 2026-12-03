@@ -584,26 +584,27 @@ Decided 2026-11-12: a block is one command or script the app itself runs (projec
 | `reduced` | sheet translateY 100% to 0; scrim opacity; drag follows the pointer 1:1 | missing | P1 |
 | `reduced` | sheet translateY 100% to 0; scrim opacity; drag follows the pointer 1:1 | missing | P1 |
 
-## Appendix C: unfinished rows that have no design yet
+## Appendix C: unfinished rows and the frames that now draw them
 
-Checked 2026-11-11 against the 573 frame ids in `engineer-designs.html` in `orbyn-designs`. The Designer has this list. Build these only from merged frames.
+Checked 2026-11-11 against the 573 frame ids in `engineer-designs.html` in `orbyn-designs`, when none of these groups had a frame. Updated 2026-12-04: the Designer confirms all 15 groups now have frames (Engineer Designs v420), and each prefix below was checked against the frame ids in `engineer-designs.html`, `engineer-designs-2.html` and `crew-designs.html` in `orbyn-designs`. Build these only from merged frames, and ask the Designer whether a group's by-eye pass has merged first.
 
-| Rows | Needs designing | Closest existing frames |
+| Rows | What the frames draw | Frame ids |
 | --- | --- | --- |
-| H20–H27, H31, N11 | Device panel: setup hub (platform, agent access), live iOS Simulator / Android Emulator, device tabs and float over chat, touch/type/Home/Back/Recents/rotate/power, 3D view with fold and hinge, tools drawer (appearance, text, accessibility, location, permissions, push), agent-device permission toggle, tool versions check and install | `x-browser-device` only |
-| H33, H34, K49 | SnapShots: window capture to a draft with app metadata, per-platform setup, Settings (shortcut, sound, flash, animations) | none |
-| H35 | Preview more menu: hard reload, DevTools, separate window, move to another panel, device tools | partial in preview frames |
-| I10 | MCP app access approvals (elicitation) | none |
-| I17, I20, I22, I25–I27, I46–I50, I62 | Per-provider states: Cursor per-instance sign-in and API key override; Grok, Antigravity, Pi, Muse, fx, Kimi and the extra engines (sign-in, models, limited-support label, unobserved-platform notes) | generic `s-x-provider-*` |
-| I31 | ACP v1/v2 negotiation: "Preview protocol" label and fallback notice | none |
-| I38, I39 | Provider install (start, progress, cancel, remove) and Update all | `s-x-provider-add`, `s-x-provider-detail-update` |
-| J4, J12, J14 | Usage: environment filter with scanning and stale figures; Claude subscription windows; Antigravity, OpenCode Go, Cursor and Grok limits | `usage-*`, `thread-details-limit-*` |
-| K35 | Welcome wizard steps for computers and agents | `welcome-*` (project steps only) |
-| F3 | Multi-account host picker (an account per host, host off) | none |
-| L27 | Scoped access: the 16 permission scopes and guarded actions | none |
-| C10, C40 | Claude task lists row; rich question content (Markdown, Mermaid, checkout images, remote images as links; raw HTML and SVG stay text, no charts; Mermaid SVG renders inline; no other SVG or HTML is rendered) | `question`, `tc-plan` |
-| C4 | Orchestrator summaries: action-specific wording, failures not counted | `tc-group-counts` |
-| P6 | Update tracks: Stable and Nightly switching | `update-*`, `s-x-maint-updates*` |
-| K25, P23, P24 | Dock badge and native View/Edit/Window menus: a short spec sheet, not full frames | none |
+| H20–H27, H31, N11 | Device panel: setup hub, live iOS Simulator / Android Emulator, input, fold and hinge, tools drawer, agent-device permission, Windows device list | `device-setup-*`, `device-input-android*`, `device-fold-hinge`, `device-tools-*`, `device-agent-permission*`, `devices-list-windows` |
+| H33, H34, K49 | SnapShots: capture to a draft, per-platform setup, Settings | `snapshot-*`, `snapshot-settings-*`, `snapshot-setup-*` |
+| H35 | Preview more menu | `preview-more-*` |
+| I10 | MCP app access approvals (elicitation) | `mcpaccess-*`, `mcp-appinfo-*` |
+| I17, I20, I22, I25–I27, I46–I50, I62 | Per-provider states for Cursor, Grok, Antigravity, Pi, Muse, fx, OpenCode, Kimi and the extra engines | `provider-cursor`, `provider-grok`, `provider-antigravity`, `provider-pi`, `provider-muse`, `provider-fx`, `provider-opencode`, `provider-extras`, `engine-acp-kimi-states` |
+| I31 | ACP v1/v2 negotiation: label, fallback notice, detail | `acp-label`, `acp-fallback`, `acp-detail` |
+| I38, I39 | Provider install and Update all | `install-*`, `s-x-provider-add` |
+| J4, J12, J14 | Usage: environment filter, Claude subscription windows, provider limits | `usage-env-*`, `usage-claude-windows-*`, `usage-providers` |
+| K35 | Welcome wizard steps for computers and agents | `welcome-agents*`, `t3gap-welcome-page*` |
+| F3 | Multi-account host picker | `host-picker-*` |
+| L27 | Scoped access: the permission scopes and guarded actions | `scopes-*` |
+| C10, C40 | Claude task lists row; rich question content | `tasklist-*`, `question-rich-*` |
+| C4 | Orchestrator summaries | `summary-work-group` |
+| P6 | Update tracks: Stable and Nightly switching | `update-tracks-*` |
+| K25, P23, P24 | Dock badge and native View/Edit/Window menus (spec sheets) | `spec-native-dock`, `spec-native-menus` |
+| KC3 | One needs-you source across the board, dashboard, inbox and review queue | `needs-one-source-*` (ten, in `crew-designs.html`), `needsyou-empty` |
 
 No design needed (behaviour, packaging or protocol only): B8, O-rows, P3 engine side, P22, P25, P26, P35, R1–R14. Not doable stays as recorded: A54, P20, I24.

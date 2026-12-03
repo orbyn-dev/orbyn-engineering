@@ -11,6 +11,7 @@ import { checkWord, findingStatusWord, laneFacts } from "../../map/model";
 import { useTaskWrite, WriteStatus } from "../../writes/TaskWrite";
 import { useFlowTask, useRefresh } from "./useFlow";
 import { ReviewConsent, consentKey } from "./ReviewConsent";
+import { LaneRule } from "./LaneRule";
 import { RequiredLanes } from "./RemoveLane";
 import { flowApi } from "./api";
 import { RunPage } from "../../runpage/RunPage";
@@ -134,7 +135,7 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
               {lanes.length > 0 || consents.length > 0 ? (
                 <ul className="fv-lanes">
                   {lanes.map((lane) => (
-                    <LaneRow key={`${lane.lane}-${lane.task}`} lane={lane} />
+                    <LaneRow key={`${lane.lane}-${lane.task}`} lane={lane} task={row.id} />
                   ))}
                   {consents.map((consent) => <ReviewConsent key={consentKey(consent)} consent={consent} onChanged={onChanged} />)}
                 </ul>
@@ -285,7 +286,7 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
   );
 }
 
-function LaneRow({ lane }: { lane: FlowLane }) {
+function LaneRow({ lane, task }: { lane: FlowLane; task: string }) {
   const facts = laneFacts(lane).filter((fact) => fact !== "Same engine as author");
   return (
     <li>
@@ -300,6 +301,7 @@ function LaneRow({ lane }: { lane: FlowLane }) {
       {lane.same_engine_allowed_by ? <p className="fv-lane-facts">{lane.same_engine_allowed_by === "autopilot_full"
         ? "Autopilot Full: no other vendor is signed in. Separate lead-tier run. High risk."
         : "Allowed by you, once. Separate read-only run."}</p> : null}
+      <LaneRule task={task} lane={lane.lane} />
     </li>
   );
 }

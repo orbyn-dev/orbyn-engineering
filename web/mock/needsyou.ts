@@ -12,8 +12,11 @@
  * answer 404).
  *
  * `crew-inbox-question` is the Inbox's two question rows: one task with its lead thread and one without; every other
- * inbox source is empty.
+ * inbox source is empty. `crew-merge-waiting` is the Inbox's row for a merge that landed and waits for the person's review
+ * (`merge_waiting`), with the Review queue's own entry for that merge and nothing else waiting.
  */
+import type { AutopilotDigest } from "../src/generated/AutopilotDigest.ts";
+import type { AutopilotMergeQueue } from "../src/generated/AutopilotMergeQueue.ts";
 import type { AutopilotReviewItem } from "../src/generated/AutopilotReviewItem.ts";
 import type { AutopilotWatch } from "../src/generated/AutopilotWatch.ts";
 import type { AutopilotReviewQueue } from "../src/generated/AutopilotReviewQueue.ts";
@@ -208,6 +211,37 @@ const mergeGateRows = (): NeedsYouItem[] => [
   },
 ];
 
+/**
+ * The one item of `crew-merge-waiting` (needs-one-source-inbox row 3): a merge that landed and waits for the person's review. The
+ * field carries the wait and the task's id; the branch, engine, model and risk come from the Review queue read below.
+ */
+const mergeWaitRows = (): NeedsYouItem[] => [
+  {
+    id: "task-merge",
+    kind: "merge_waiting",
+    project_id: "p-app",
+    crew_id: MOCK_CREW,
+    since: "2026-11-07T14:40:00Z",
+    dismissible: false,
+    reason: "A merge needs your decision.",
+    question_hidden: false,
+  },
+];
+
+/** The merge the Review queue lists for that item: its branch, engine, model and risk. */
+const mergeWaitReviewItem = (): AutopilotReviewItem => ({
+  ...reviewItem(),
+  task_id: "task-merge",
+  candidate: "crew/next-redirect",
+  risk: "medium",
+  engine: "claude",
+  model: "Sonnet 5.5",
+  watch: "green",
+  needs_person: null,
+  overdue: false,
+  due_unix: null,
+});
+
 /** One KC10 item, with every field the card reads. */
 const notifyItem = (over: Partial<NeedsYouItem> & Pick<NeedsYouItem, "id" | "kind" | "since">): NeedsYouItem => ({
   project_id: "p-app",
@@ -264,6 +298,53 @@ function notifyRows(scenario: string): NeedsYouItem[] {
   return [];
 }
 
+/**
+ * The Review tab's Merge queue sub-view (`mergequeue-main`, `mergequeue-removed`, `mergequeue-empty`): one candidate already merged,
+ * one being re-checked on the combined state and one waiting behind two others. The queue's own read carries no branch, no conflict
+ * risk and no candidate check line, so the mock sends none of them either.
+ */
+const mergeQueueBody = (empty: boolean): AutopilotMergeQueue => ({
+  entries: empty
+    ? []
+    : [
+        { task_id: "task-keys", crew_id: MOCK_CREW, state: "merged", risk: "high", reasons: [], areas: [], samples: [], engine: "claude", files: 6, lines: 412, mode: "full", note: null, released: false, queued_unix: NOW - 7200, ahead: 0, forge: null },
+        { task_id: "task-redirect", crew_id: MOCK_CREW, state: "merging", risk: "medium", reasons: [], areas: [], samples: [], engine: "claude", files: 2, lines: 22, mode: "full", note: null, released: false, queued_unix: NOW - 5400, ahead: 0, forge: null },
+        { task_id: "task-docs", crew_id: MOCK_CREW, state: "queued", risk: "low", reasons: [], areas: [], samples: [], engine: "codex", files: 1, lines: 8, mode: "full", note: null, released: false, queued_unix: NOW - 3600, ahead: 2, forge: null },
+      ],
+  total: empty ? 0 : 3,
+  next_offset: null,
+  forecast: { next_task_id: empty ? null : "task-docs", queued: empty ? 0 : 1, blocked: 0, waiting_for_person: 0, checked: 0, conflict_forecast: false, conflicts: [] },
+});
+
+/**
+ * The Review tab's Digest sub-view (`digest-daily`, `digest-empty`): what merged, what waits for review and what was reverted in the
+ * day, the areas whose mode moved, and the quiet day the frame draws instead of a blank page.
+ */
+const digestBody = (empty: boolean): AutopilotDigest => {
+  const merged = empty ? [] : [
+    { task_id: "task-keys", risk: "high" as const, merge_commit: "9be4410c0ffee0123456789abcdef0123456789a", merged_unix: NOW - 1800 },
+    { task_id: "task-docs", risk: "low" as const, merge_commit: "a1b2c3d4e5f60123456789abcdef0123456789ab", merged_unix: NOW - 9000 },
+  ];
+  const reverted = empty ? [] : [{ task_id: "task-returnTo", risk: "medium" as const, merge_commit: "0f9e8d7c6b5a0123456789abcdef0123456789ab", merged_unix: NOW - 2400 }];
+  return {
+    since_unix: NOW - 86_400,
+    until_unix: NOW,
+    merged,
+    merged_count: merged.length,
+    reverted,
+    reverted_count: reverted.length,
+    waiting_review: empty ? 0 : 2,
+    overdue: empty ? 0 : 1,
+    needs_person: 0,
+    denied: empty ? 0 : 1,
+    tripwires: 0,
+    areas_changed: empty ? [] : [{ project: "p-app", area: "auth/", kind: "demoted", from_mode: "full", to_mode: "on", decided_by: "breaker", at: NOW - 1200 }],
+    waited: 0,
+    still_open: 0,
+    quiet: empty,
+  };
+};
+
 /** The Needs you mock of one API instance: the tellings it has already answered live no longer than the instance. */
 export function createNeedsYouMock() {
   const announced = new Set<string>();
@@ -274,7 +355,7 @@ export function createNeedsYouMock() {
   function itemsOf(scenario: string): NeedsYouItem[] {
     if (scenario.startsWith("crew-notify-")) return notifyRows(scenario);
     if (scenario === "crew-inbox-question") return inboxQuestionRows();
-    return scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : [];
+    return scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : scenario === "crew-merge-waiting" ? mergeWaitRows() : [];
   }
 
   /** The answer for a Needs you read, or null when the route is not one of these (or Crew is off) and the Crew mock answers. */
@@ -314,15 +395,18 @@ export function createNeedsYouMock() {
       const items = itemsOf(scenario).filter((one) => !dismissed.has(keyOf(one)));
       return { status: 200, body: { items, count: items.length } };
     }
-    const empty = scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting";
+    const empty = scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting";
     if (path === "/api/crew/autopilot/watch") return { status: 200, body: watchBody(scenario) };
     if (path === "/api/crew/autopilot/review") {
       const many = scenario === "crew-review-queue";
-      const list = many ? reviewQueueItems() : empty ? [] : [reviewItem()];
+      // `crew-merge-waiting` lists the one merge the Inbox's own row names, and nothing waits elsewhere.
+      const list = scenario === "crew-merge-waiting" ? [mergeWaitReviewItem()] : many ? reviewQueueItems() : empty ? [] : [reviewItem()];
       const elsewhere = scenario === "crew-review-queue" || scenario === "crew-review-queue-elsewhere-only" ? [{ kind: "task_needs_person" as const, count: 3 }, { kind: "watch_failing" as const, count: 2 }] : [];
       const body: AutopilotReviewQueue = { items: scenario === "crew-review-queue-elsewhere-only" ? [] : list, total: scenario === "crew-review-queue-elsewhere-only" ? 0 : list.length, next_offset: null, waiting_elsewhere: elsewhere, now_unix: NOW };
       return { status: 200, body };
     }
+    if (path === "/api/crew/autopilot/merge-queue") return { status: 200, body: mergeQueueBody(empty) };
+    if (path === "/api/crew/autopilot/digest") return { status: 200, body: digestBody(empty) };
     if (path === "/api/crew/background") {
       const body: BackgroundCrewList = { crews: empty ? [] : [crew()], total: empty ? 0 : 1, next_offset: null };
       return { status: 200, body };

@@ -18,3 +18,15 @@
 .rp-muted { color: var(--color-muted); font-size: 12px; }
 @media (max-width: 480px) { .rp { padding: 12px; } .rp-sec dl { grid-template-columns: 1fr; } }
 .rp-evidence { margin: 2px 0 0; padding-left: 16px; }
+
+/* Crew Designs, frame `runpage-loading`: the page's shape, drawn past the 400 ms wait and never before. */
+.rp-skel { display: block; height: 14px; width: 62%; border-radius: var(--radius-sm); background: var(--color-chip); }
+.rp-skel-head { display: flex; flex-direction: column; }
+.rp-skel-title { width: 200px; height: 13px; }
+.rp-skel-sub { width: 340px; max-width: 100%; margin-top: 6px; }
+.rp-skel-secs { display: flex; flex-direction: column; gap: 16px; }
+.rp-skel-sec { display: flex; flex-direction: column; gap: 6px; }
+.rp-skel-sechead { width: 90px; height: 12px; }
+.rp-skel-wide { width: 92%; }
+.rp-skel-mid { width: 76%; }
+.rp-skel-most { width: 84%; }

@@ -14,6 +14,9 @@ import { pageEvidence } from "./pageEvidence";
 export const WITHHELD = "Withheld until the run finishes.";
 /** A final task whose check text the service does not carry still gets a value, never a blank. */
 export const NOT_RECORDED = "Not recorded.";
+/** The line the PR comment adds once a file was saved, and never a path: a path would carry the person's name and folders
+ * into the pull request (frame `runpage-publish-menu`). */
+export const SAVED_ON_DEVICE = "Run page saved on this device";
 
 /** The most characters of one cleaned text, by where it is shown. */
 const CAP = { title: 120, line: 300, short: 60, check: 300, prompt: 2000, commit: 80 } as const;
@@ -194,13 +197,21 @@ function checkOf(check: FlowRunCheck, finished: boolean): RunPageCheck {
   };
 }
 
+/** A check that broke: it failed or could not run, so it did not pass. The core's own rule (`flow::cells`), and a skipped
+ * check is neither a pass nor a break. */
+const broke = (one: RunPageCheck): boolean => one.outcome === "fail" || one.outcome === "error";
+
+/** The checks in the order the page lists them: the ones that broke lead, then the rest in the read's own order, so a
+ * failed run never makes a reader scroll past a passing check to find the one that stopped it (frame `runpage-failed`). */
+const brokeFirst = (checks: RunPageCheck[]): RunPageCheck[] => [...checks.filter(broke), ...checks.filter((one) => !broke(one))];
+
 /** What the page and the comment say, from one Flow task read and, when the service answers it, the run read. */
 export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage): RunPageModel {
   const { row } = detail;
   const state = STATES[row.state] ?? { word: "In progress", tone: "run" as const };
   const checks = cellOf(row, "checks");
   const confirmed = detail.findings.filter((one) => one.check === "confirmed").length;
-  const runChecks = run ? run.checks.slice(0, LIST_CAP).map((check) => checkOf(check, run.finished)) : null;
+  const runChecks = run ? brokeFirst(run.checks.slice(0, LIST_CAP).map((check) => checkOf(check, run.finished))) : null;
   const promptText = run?.prompt ? cleanText(run.prompt.text ?? "", CAP.prompt) : "";
   const pull = run?.pull
     ? {
@@ -311,8 +322,9 @@ ${notVerified}
 `;
 }
 
-/** The pull request comment: a short summary in Markdown, at most `RUN_COMMENT_CAP` characters. It is never posted by Orbyn. */
-export function runPageMarkdown(model: RunPageModel, pull: number | null): string {
+/** The pull request comment: a short summary in Markdown, at most `RUN_COMMENT_CAP` characters. It is never posted by Orbyn.
+ * `savedOnDevice` adds the one line that says a file was saved, and never the path it was saved to. */
+export function runPageMarkdown(model: RunPageModel, pull: number | null, savedOnDevice = false): string {
   const m = escapeMd;
   const runHead: string[] = [];
   if (model.hasRun) {
@@ -339,27 +351,42 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null): strin
     }
     if (model.runTruncated) runHead.push("_A list was cut at its cap._");
   }
+  const count = `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`;
   const head = [
     `### Crew run${pull != null ? ` for #${pull}` : ""}: ${m(model.title)}`,
     `Result: **${model.stateWord}** · round ${model.round} · ${m(model.madeAt)}`,
     ...(model.hasRun ? runHead : model.checks ? [`Checks: ${m(model.checks)}`] : []),
     ...(model.route ? [`Route: ${m(model.route)}`] : []),
-    `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`,
-    "",
   ];
-  const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`];
-  let size = [...head, ...foot].join("\n").length;
+  const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`, ...(savedOnDevice ? [SAVED_ON_DEVICE] : [])];
+  const listed = model.findings.length + model.findingsOmitted;
+  /** The line that says how much of the list the cap left out. */
+  const omittedLine = (shown: number) => `- …and ${listed - shown} more findings`;
+  const footLen = foot.join("\n").length;
+  // The footer, the notice that findings were left out and the count of findings are each measured before the body is fitted:
+  // a long prompt or one run's checks bounds the body, and none of those three can be pushed off by it. The notice's room is
+  // its longest form, so whichever count it ends up naming still fits.
+  const noticeRoom = listed > 0 ? omittedLine(0).length + 1 : 0;
+  const budget = RUN_COMMENT_CAP - footLen - 1;
+  const body = [...fitLines(head, budget - noticeRoom - count.length - 2), count, ""];
+  let size = body.join("\n").length;
   const rows: string[] = [];
-  for (const [at, one] of model.findings.entries()) {
+  for (const one of model.findings) {
     const line = `- ${m(one.claim)} (${m(one.where)}, ${m(one.check)}, ${m(one.status)}${one.blocks ? ", blocks" : ""})`;
-    const rest = `- …and ${model.findings.length - at + model.findingsOmitted} more findings`;
-    if (size + line.length + 1 + rest.length + 1 > RUN_COMMENT_CAP) {
-      rows.push(rest);
-      break;
-    }
+    // Room stays for the notice, so a list cut by the cap always says how much it left out.
+    if (size + line.length + 1 + noticeRoom > budget) break;
     rows.push(line);
     size += line.length + 1;
   }
-  if (rows.length === model.findings.length && model.findingsOmitted > 0) rows.push(`- …and ${model.findingsOmitted} more findings`);
-  return [...head, ...rows, ...foot].join("\n").slice(0, RUN_COMMENT_CAP);
+  if (rows.length < listed) rows.push(omittedLine(rows.length));
+  return [...body, ...rows, ...foot].join("\n");
+}
+
+/** The leading lines that fit in `room`, joined by newlines: whole lines while they fit, and the first line clipped when even
+ * it does not, so the footer measured after them is always drawn. */
+function fitLines(lines: string[], room: number): string[] {
+  const kept = [...lines];
+  while (kept.length > 1 && kept.join("\n").length > room) kept.pop();
+  const first = kept[0] ?? "";
+  return first.length > room ? [first.slice(0, Math.max(0, room))] : kept;
 }
