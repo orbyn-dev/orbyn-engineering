@@ -26,7 +26,8 @@ function CapacityNotice({ project }: { project: string }) {
  * The sub-views of the Review tab, in the designs' order (Crew Designs "20. Review queue" names the row; "23. Dashboard" draws its
  * Dashboard sub-view). Only the Review queue and the Dashboard are built: the Merge queue, Digest, Trust and Background sub-views the
  * designs also draw are not drawn by the app yet, so the row holds no entry for them. Each is an address of its own, so a sub-view is
- * linkable and a reload keeps it.
+ * linkable and a reload keeps it. The row is a labelled nav of ordinary links, not a tab widget: each swaps the route, so there is no
+ * tabpanel to own and no arrow keys to answer, and the address in view is named with `aria-current`.
  */
 const VIEWS: { view: CrewReviewView | undefined; label: string }[] = [
   { view: undefined, label: "Review queue" },
@@ -36,19 +37,21 @@ const VIEWS: { view: CrewReviewView | undefined; label: string }[] = [
 function ReviewViews({ view }: { view: CrewReviewView | undefined }) {
   return (
     <div style={{ display: "flex" }}>
-      <span className="cx-cwseg" role="tablist" aria-label="Review views">
-        {VIEWS.map((entry) => (
-          <a
-            key={entry.label}
-            role="tab"
-            aria-selected={view === entry.view}
-            className={view === entry.view ? "cx-on" : ""}
-            href={routeHref({ name: "crew", tab: "review", ...(entry.view === undefined ? {} : { view: entry.view }) })}
-          >
-            {entry.label}
-          </a>
-        ))}
-      </span>
+      <nav className="cx-cwseg" aria-label="Review views">
+        {VIEWS.map((entry) => {
+          const current = view === entry.view;
+          return (
+            <a
+              key={entry.label}
+              aria-current={current ? "page" : undefined}
+              className={current ? "cx-on" : ""}
+              href={routeHref({ name: "crew", tab: "review", ...(entry.view === undefined ? {} : { view: entry.view }) })}
+            >
+              {entry.label}
+            </a>
+          );
+        })}
+      </nav>
     </div>
   );
 }
