@@ -64,6 +64,15 @@
   margin: 0;
   accent-color: var(--color-text);
 }
+/* The title cell: the button that opens the pull request, and the metadata line under it. The line sits outside the
+   button because the Crew run marker on it is a control of its own. */
+.pull-titleline {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+}
 .pull-open {
   display: flex;
   flex-direction: column;
@@ -78,7 +87,7 @@
   text-align: left;
   cursor: pointer;
 }
-.pull-open small {
+.pull-row-meta {
   max-width: 100%;
   overflow: hidden;
   color: var(--color-muted);
@@ -102,15 +111,27 @@
 }
 /* The Crew run marker (Engineer Designs pr-row-actions-hover): which crew run made this pull request, from the local
    run link. The frame's own values: a 12 px flow glyph, a 4 px gap and the label size, in the muted colour the row's
-   metadata line already uses. It leads a row's metadata line, so its gap sits after it. */
+   metadata line already uses. It leads a row's metadata line, so its gap sits after it. The frame's tooltip promises the
+   run page, so the marker is the button that opens it: a control with the text's own look, the pointer cursor and the
+   page's focus ring, never a styled chip. */
 .pull-crewrun {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--color-muted);
+  font: inherit;
   font-size: var(--text-label);
   white-space: nowrap;
+  cursor: pointer;
+}
+.pull-crewrun:hover {
+  color: var(--color-text);
+  text-decoration: underline;
 }
 .pull-crewrun > svg {
   width: 12px;
@@ -485,7 +506,7 @@
     row-gap: 3px;
     padding-block: 12px;
   }
-  .pull-rows > li > .pull-open {
+  .pull-rows > li > .pull-titleline {
     grid-column: 1;
     grid-row: 1;
   }

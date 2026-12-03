@@ -15,7 +15,7 @@ import { Button, IconButton, Pill } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { RunTab, runLinkClient, useCrewFlag } from "../../crew";
+import { RunTab } from "../../crew";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
@@ -24,7 +24,7 @@ import { checkConnectionNow, useConnectionKind } from "../../../product/state/co
 import { forgeName, numberLabel } from "../../../product/pulls/labels";
 import { useVisibleProjects } from "../../../product/state/workspace";
 import { PullsBanner } from "../list/PullStates";
-import { RunMark } from "../list/RunMark";
+import { useRunTab } from "./useRunTab";
 import { RequestChangesCard, RequestedChangesEntry } from "./RequestChanges";
 import { MergeDialog } from "./MergeDialog";
 import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
@@ -43,6 +43,7 @@ export function PullDetail({
   projectId,
   number,
   layout = "panel",
+  initialTab,
   onClose,
   onOpen,
 }: {
@@ -50,6 +51,8 @@ export function PullDetail({
   number: number;
   /** A page of its own, or the compact view inside a thread's side panel. */
   layout?: "page" | "panel";
+  /** The tab to open on, when the way in named one: the list's Crew run marker asks for the Run page. */
+  initialTab?: Tab;
   /** In the panel: back to the thread's linked pull requests. */
   onClose?(): void;
   /** Moves to another pull request in the same stack. */
@@ -79,15 +82,8 @@ export function PullDetail({
   const { auto, setAuto, deleteBranch: deleteAfter, setDeleteBranch: setDeleteAfter } = useMergeOptions(projectId, number);
   const [mergeMenu, setMergeMenu] = useState<{ x: number; y: number } | null>(null);
   const loadedAt = useMemo(() => (detail.data ? Date.now() : null), [detail.data]);
-  const [tab, setTab] = useState<Tab>("summary");
-  // The Run tab is drawn only when the client says a Crew run made this pull request; the flag is in the key, so turning it on reads again.
-  const crewPreview = useCrewFlag();
-  const runTask = useAsync(`pull-run:${projectId}:${number}:${page}:${crewPreview}`, (signal) => (page ? runLinkClient().forPull(projectId, number, signal) : Promise.resolve(null))).data?.task ?? null;
-  // The header's marker and the Run tab read the same answer, so a page that draws no tab draws no marker.
-  const runMark = runTask !== null ? <RunMark /> : null;
-  useEffect(() => {
-    if (tab === "run" && runTask === null) setTab("summary");
-  }, [tab, runTask]);
+  // The pull request's Crew run: the Run tab and the header's marker are the run link read's one answer.
+  const { tab, setTab, runTask, mark: runMark } = useRunTab({ projectId, number, page, initialTab });
   const [merging, setMerging] = useState(false);
   // The project's merge method is the default; a choice in the merge menu wins for this visit.
   const mergeSetting = useMergeMethodSetting(projectId);

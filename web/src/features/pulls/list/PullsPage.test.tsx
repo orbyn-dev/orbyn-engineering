@@ -115,9 +115,28 @@ describe("the Crew run marker on a row", () => {
     // First on the row's metadata line, as the frame draws it, with the frame's own tooltip.
     const line = marked.querySelector("small")!;
     expect(line.firstElementChild).toBe(marks[0]);
-    expect(marks[0]).toHaveAttribute("title", "Made by a crew.");
+    // The frame's tooltip promises the run page, so the marker is the control that opens it, named for it.
+    expect(marks[0]).toHaveAttribute("title", "Made by a crew. Opens its run page.");
+    expect(marks[0]!.tagName).toBe("BUTTON");
+    expect(marks[0]).toHaveAttribute("aria-label", "Crew run. Opens the run page for #142.");
     expect(marks[0]!.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByText("Pull 143").closest("li")).not.toHaveTextContent("Crew run");
+  });
+
+  it("opens the run page when the row's marker is pressed", async () => {
+    vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(142)], failed: [] });
+    // The row's own button opens the pull request: this is the read that draws that page.
+    vi.spyOn(pullsApi, "detail").mockResolvedValue({ pull: { number: 142, title: "Pull 142", url: "https://github.com/o/r/pull/142", state: "open", head: "fix/login", base: "main", author: "riley", draft: false, updated_at: null, labels: [], review_state: null, checks_state: "pass" }, body: "", checks: [], comments: [], mergeable: "mergeable", reviewers: [], head_sha: "abc", base_sha: "def", additions: 0, deletions: 0, changed_files: 0, maintainer_can_modify: null, auto_merge: false } as never);
+    vi.stubGlobal("fetch", linkRead(142));
+    useConnection.setState({ crewPreview: true });
+    render(<PullsPage />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    fireEvent.click(screen.getByRole("button", { name: /^Crew run/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(window.location.hash).toBe("#/pulls/p/142");
+    // The row's marker is not the row: it opens the run page, not the pull request's first tab.
+    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("takes the marker away when Crew Preview turns off", async () => {

@@ -66,8 +66,12 @@ export function PullsPage() {
   const [filters, setFilters] = useState<PullFilters>(noFilters);
   const route = useRoute();
   const selected = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number } : null;
-  const setSelected = (next: { project: string; number: number } | null) =>
+  // A row's Crew run marker asks for the Run page; every other way in opens the page on its first tab.
+  const [openOnRun, setOpenOnRun] = useState(false);
+  const setSelected = (next: { project: string; number: number } | null) => {
+    if (next === null) setOpenOnRun(false);
     navigate(next ? { name: "pulls", project: next.project, number: next.number } : { name: "pulls" });
+  };
   const [picked, setPicked] = useState<PullListEntry[]>([]);
   const [merging, setMerging] = useState<PullListEntry | null>(null);
   const [closing, setClosing] = useState<PullListEntry | null>(null);
@@ -218,7 +222,11 @@ export function PullsPage() {
           key={`${selected.project}:${selected.number}`}
           projectId={selected.project}
           number={selected.number}
-          onOpen={(number) => setSelected({ project: selected.project, number })}
+          initialTab={openOnRun ? "run" : undefined}
+          onOpen={(number) => {
+            setOpenOnRun(false);
+            setSelected({ project: selected.project, number });
+          }}
         />
       </div>
     );
@@ -413,7 +421,14 @@ export function PullsPage() {
             ? picked.filter((one) => !(one.project_id === entry.project_id && one.pull.number === entry.pull.number))
             : [...picked, entry],
         ),
-      onOpen: (entry: PullListEntry) => setSelected({ project: entry.project_id, number: entry.pull.number }),
+      onOpen: (entry: PullListEntry) => {
+        setOpenOnRun(false);
+        setSelected({ project: entry.project_id, number: entry.pull.number });
+      },
+      onOpenRun: (entry: PullListEntry) => {
+        setOpenOnRun(true);
+        setSelected({ project: entry.project_id, number: entry.pull.number });
+      },
       onReopen: (entry: PullListEntry) => quick(pullsApi.action(entry.project_id, entry.pull.number, "reopen"), "Reopened"),
       onReady: (entry: PullListEntry) => quick(pullsApi.update(entry.project_id, entry.pull.number, { draft: false }), "Ready for review"),
       onMerge: (entry: PullListEntry) => setMerging(entry),
