@@ -67,6 +67,6 @@ it("deletes only when the red button is pressed", async () => {
 it("words the row with the count and size, and what is kept", () => {
   expect(deleteWorktreesLine(preview(three, 1))).toBe("Removes 3 worktrees that match a cleanup rule (2.1 GB) from disk. 1 more has uncommitted changes and is kept.");
   expect(deleteWorktreesLine(preview([entry("only", "Merged into main")]))).toBe("Removes 1 worktree that matches a cleanup rule (2.1 GB) from disk.");
-  expect(deleteWorktreesLine(preview(three, 0, true))).toBe("Removes 3 worktrees that match a cleanup rule (at least 2.1 GB) from disk.");
+  expect(deleteWorktreesLine(preview(three, 0, true))).toBe("Removes 3 worktrees that match a cleanup rule (at least 2.1 GB) from disk; measured only in part.");
   expect(deleteWorktreesLine(preview([], 0))).toBeNull();
 });

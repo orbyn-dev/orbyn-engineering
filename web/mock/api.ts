@@ -65,7 +65,7 @@ import * as fixtures from "./fixtures.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "./multiRepo.ts";
 import { acpRegistry, historyScan } from "./history.ts";
 import { customModels, instanceEngines, providerInstances } from "./instances.ts";
-import { cleanupPreview, cleanupSummary, diagnostics } from "./maintenance.ts";
+import { cleanupPreview, cleanupSummary, diagnostics, onlyKinds } from "./maintenance.ts";
 import { providerList } from "./providers.ts";
 import { preferenceCatalog, projectPreferenceKeys } from "./preferenceCatalog.ts";
 
@@ -1104,10 +1104,16 @@ export function createMockApi(options: MockOptions = {}) {
       case "GET /api/shell":
         return { status: 200, body: { attached: false, windows: 0, facts: { cli: null, permissions: [] }, background: { paused: false, rule: null, profile: "balanced" } } satisfies ShellStatus };
       case "GET /api/storage":
-        if (seg[2] === "cleanup" && seg[3] === "preview") return { status: 200, body: cleanupPreviewOverride ?? cleanupSummary() };
+        if (seg[2] === "cleanup" && seg[3] === "preview") return { status: 200, body: onlyKinds(cleanupPreviewOverride ?? cleanupSummary(), query.get("kinds")?.split(",") ?? null) };
         return { status: 200, body: null };
       case "POST /api/storage":
-        return { status: 200, body: query.get("dry_run") === "true" ? cleanupPreview(Date.now()) : { ...cleanupPreview(Date.now()), dry_run: false } };
+        {
+          // Like the service: a `kinds` list, in the body or the query, limits what the run touches; none means every kind.
+          const kinds = Array.isArray(data.kinds) ? data.kinds.map(String) : query.get("kinds")?.split(",") ?? null;
+          const report = cleanupPreview(Date.now());
+          const kept = { ...report, entries: kinds ? report.entries.filter((entry) => kinds.includes(entry.kind)) : report.entries };
+          return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
+        }
       case "GET /api/settings":
         return { status: 200, body: settings };
       // Where a kept attachment came from (docs/snapshots.md): the service answers for a Local image route.

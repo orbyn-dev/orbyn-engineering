@@ -118,8 +118,9 @@ export function readCleanupReport(signal?: AbortSignal) {
   return request<CleanupReport | null>("GET", "/api/storage/cleanup", undefined, signal);
 }
 
-export function runCleanup() {
-  return request<CleanupReport>("POST", "/api/storage/cleanup");
+/** Runs the cleanup; `kinds` limits it to those entry kinds (worktree, artifact, log), none means every kind. */
+export function runCleanup(kinds?: string[]) {
+  return request<CleanupReport>("POST", "/api/storage/cleanup", kinds ? { kinds } : undefined);
 }
 
 export function scanHistory() {
