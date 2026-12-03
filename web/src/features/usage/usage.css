@@ -378,10 +378,6 @@
   border-radius: var(--radius-xs);
   background: var(--color-textSoft);
 }
-.limit-bar[data-dim] {
-  min-width: 90px;
-  opacity: 0.5;
-}
 .limit-pct {
   min-width: 70px;
   color: var(--color-textSoft);
