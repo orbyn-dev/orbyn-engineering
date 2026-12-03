@@ -2925,8 +2925,8 @@ value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
 There are no default core/plugin command permissions. Of the six app-owned commands,
-the product document may call only `crew_presence`, `person_key` and `pick_folder` (the native folder dialog for the add-repository field;
-it returns the chosen path or null and reads nothing); the main window
+the product document may call only `crew_presence`, `person_key` and `pick_folder` (the native folder dialog for folder path fields;
+it accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing); the main window
 capability and each command's runtime origin check enforce that split. The explicit
 macOS title-bar capability grants only dragging and toggle-maximize. The startup document is embedded,
 has no frames or external resources, and displays errors as text. Product actions ask
