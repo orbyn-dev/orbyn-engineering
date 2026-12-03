@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import { installMockFetch } from "../../../../test-support";
@@ -78,6 +79,27 @@ describe("the Digest sub-view of the Review tab", () => {
     expect(screen.getByText("Also today")).toBeVisible();
     expect(screen.getByText("auth/: full → on, lowered by the circuit breaker")).toBeVisible();
     expect(screen.getByText("1 request that needed a person was denied")).toBeVisible();
+  });
+
+  it("says the waiting group's rows could not be listed when the queue read fails, and reads it again on Try again", async () => {
+    mock.reset("crew-review-queue");
+    window.location.hash = "#/crew/review/digest";
+    const answer = globalThis.fetch;
+    let failing = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) =>
+      failing && input.startsWith("/api/crew/autopilot/review")
+        ? new Response(JSON.stringify({ code: "internal", message: "Broke." }), { status: 500 })
+        : answer(input, init)));
+    render(<ReviewTab />);
+    const waiting = await screen.findByRole("region", { name: "Waiting for your review" });
+    // The count stays (the digest read states it); the rows are not drawn, and the page says why.
+    expect(waiting).not.toHaveTextContent("crew/keys-rotate");
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("The merges waiting for your review could not be listed.");
+    failing = false;
+    await userEvent.setup().click(within(notice).getByRole("button", { name: "Try again" }));
+    expect(await within(screen.getByRole("region", { name: "Waiting for your review" })).findByText("crew/keys-rotate")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("draws the quiet day the frame draws, with its one line and the queue one click away", async () => {

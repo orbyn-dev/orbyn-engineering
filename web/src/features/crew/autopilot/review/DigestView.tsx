@@ -1,10 +1,14 @@
 import { useMemo } from "react";
 import { useAsync } from "../../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../../product/ui/states";
+import { Button } from "../../../../ui/controls";
 import { navigate } from "../../../../product/state/route";
 import { needsApi } from "../../needsyou/api";
 import { DigestBody } from "./Digest";
 import { digestOf } from "./liveDigest";
+
+/** The heading of the group whose rows the queue read supplies (`liveDigest.ts`). */
+const WAITING = "Waiting for your review";
 
 /** The digest is a day: the service's own window is 1 to 720 hours and its default is 24. */
 const HOURS = 24;
@@ -26,5 +30,18 @@ export function DigestView() {
   if (read.status === "loading") return <Loading label="Reading the digest" rows={3} />;
   if (read.status === "error") return <ErrorState title="Can’t read the digest" failure={read.error} onRetry={() => void read.reload()} />;
   if (!data) return null;
-  return <DigestBody data={data} withDate onReview={() => navigate({ name: "crew", tab: "review" })} />;
+  // The waiting group's rows are the queue's: when that read failed the group keeps the digest's count, so say the rows are missing
+  // and let the person read them again, rather than leave a count over an empty list. A read still on its way draws no notice.
+  const rowsMissing = queue.status === "error" && data.groups.some((group) => group.heading === WAITING && group.count > 0);
+  return (
+    <>
+      {rowsMissing ? (
+        <p className="crew-muted crew-pad" role="alert">
+          The merges waiting for your review could not be listed.{" "}
+          <Button small onClick={() => void queue.reload()}>Try again</Button>
+        </p>
+      ) : null}
+      <DigestBody data={data} withDate onReview={() => navigate({ name: "crew", tab: "review" })} />
+    </>
+  );
 }
