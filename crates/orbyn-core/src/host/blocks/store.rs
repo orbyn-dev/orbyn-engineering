@@ -117,6 +117,10 @@ struct Block {
     dropped_lines: usize,
     truncated: bool,
     fullscreen: bool,
+    /// Values the redactor hid in the command and the working directory.
+    hidden_head: usize,
+    /// Values it hid in the output kept so far. Not lowered when the top is dropped.
+    hidden_text: usize,
 }
 
 impl Block {
@@ -136,6 +140,7 @@ impl Block {
             truncated: self.truncated,
             dropped_lines: self.dropped_lines,
             fullscreen: self.fullscreen,
+            hidden_count: Some(self.hidden_head + self.hidden_text).filter(|count| *count > 0),
         }
     }
 }
@@ -383,11 +388,16 @@ impl Inner {
     fn start(&mut self, command: Option<String>, cwd: Option<String>, redactor: &Redactor) {
         self.end_running(None, redactor);
         self.cleaner = TextCleaner::default();
-        let command = command
-            .and_then(|raw| clean_command(&raw))
-            .map(|line| redact(redactor, &line));
+        let mut hidden_head = 0;
+        let command = command.and_then(|raw| clean_command(&raw)).map(|line| {
+            hidden_head += redactor.spans(&line).len();
+            redact(redactor, &line)
+        });
         // The working directory is program-controlled text too (OSC 7, OSC 633;P): redacted like the command.
-        let cwd = cwd.map(|dir| redact(redactor, &dir));
+        let cwd = cwd.map(|dir| {
+            hidden_head += redactor.spans(&dir).len();
+            redact(redactor, &dir)
+        });
         let block = Block {
             seq: self.next_seq,
             id: util::new_id(),
@@ -402,6 +412,8 @@ impl Inner {
             dropped_lines: 0,
             truncated: false,
             fullscreen: self.alternate_screen,
+            hidden_head,
+            hidden_text: 0,
         };
         self.next_seq += 1;
         self.blocks.push_back(block);
@@ -490,6 +502,7 @@ impl Inner {
         block.dropped_bytes = block.dropped_bytes.saturating_add(cleared);
         block.dropped_lines = 0;
         block.truncated = false;
+        block.hidden_text = 0;
         self.total_bytes = self.total_bytes.saturating_sub(cleared);
     }
 }
@@ -526,6 +539,7 @@ fn flush_pending(block: &mut Block, redactor: &Redactor, force: bool) -> usize {
         return 0;
     }
     let head = block.pending[..commit].to_owned();
+    block.hidden_text += redactor.spans(&head).len();
     let redacted = redact(redactor, &head);
     block.pending.drain(..commit);
     block.text.push_str(&redacted);
@@ -684,6 +698,31 @@ mod tests {
 
     fn text_of(blocks: &TerminalBlocks, id: &str) -> String {
         blocks.output(id, None, MAX_OUTPUT_BYTES).unwrap().text
+    }
+
+    #[test]
+    fn a_block_counts_the_values_it_hid_and_says_nothing_when_none() {
+        let blocks = redacting();
+        let token = format!("sk-{}", "a".repeat(24));
+        let other = format!("npm_{}", "b".repeat(36));
+        push_command(
+            &blocks,
+            Some(&format!("deploy --key {token}")),
+            &format!("one {token}\ntwo {other}\nplain\n"),
+            Some(0),
+        );
+        push_command(&blocks, Some("ls"), "nothing secret\n", Some(0));
+        let list = blocks.list(None, 10).unwrap();
+        assert_eq!(
+            list.blocks[0].hidden_count,
+            Some(3),
+            "one in the command, two in the output"
+        );
+        assert_eq!(list.blocks[1].hidden_count, None);
+        let json = serde_json::to_value(&list.blocks[1]).unwrap();
+        assert!(json.get("hidden_count").is_none(), "absent, not zero");
+        let text = text_of(&blocks, &list.blocks[0].id);
+        assert!(!text.contains(&token) && !text.contains(&other));
     }
 
     #[test]

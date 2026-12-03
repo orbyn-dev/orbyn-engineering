@@ -113,6 +113,7 @@ export function RunPage({ detail, pull = null, onBack }: { detail: FlowTaskDetai
                       {one.commit ? <> · <span>commit {one.commit}</span></> : null}
                     </div>
                     <div className="rp-muted">Proves: <span>{one.proves}</span></div>
+                    {one.evidence.length > 0 ? <ul className="rp-evidence" aria-label="What the page check saw">{one.evidence.map((line, index) => <li key={index} className="rp-muted">{line}</li>)}</ul> : null}
                   </li>
                 ))}
               </ul>

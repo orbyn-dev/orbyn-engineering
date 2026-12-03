@@ -13,4 +13,9 @@ by?: AgentGrantBy,
 /**
  * The mode the answer was made under, when the service records it.
  */
-mode?: string, };
+mode?: string, 
+/**
+ * The person has taken the device over (frame device-agent-paused): the agent's requests are refused until they
+ * hand it back.
+ */
+paused: boolean, };

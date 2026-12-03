@@ -23,6 +23,9 @@ mod crew_autopilot;
 mod crew_background;
 #[cfg(test)]
 mod crew_background_tests;
+mod crew_background_watch;
+#[cfg(test)]
+mod crew_background_watch_tests;
 mod crew_backtest;
 #[cfg(test)]
 mod crew_backtest_tests;
@@ -33,6 +36,7 @@ mod crew_cancel;
 mod crew_capacity;
 #[cfg(test)]
 mod crew_capacity_tests;
+mod crew_digest_claims;
 mod crew_escape_checks;
 #[cfg(test)]
 mod crew_escape_checks_tests;
@@ -93,6 +97,7 @@ mod crew_review_migration_tests;
 mod crew_review_publications;
 mod crew_runs;
 mod crew_schema;
+mod crew_task_ledger;
 #[cfg(test)]
 mod crew_tests;
 mod crew_tier_settings;
@@ -146,6 +151,8 @@ pub use account_sync::{MergeReport, SyncConflict};
 mod setup;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_lifecycle_tests;
 mod threads;
 
 pub use billed_events::{AccountRead, BilledEvent, BilledTotal, Recorded, parse_billed_events};
@@ -155,9 +162,11 @@ pub use crew_autonomy::{AreaChange, AreaEvent, AreaMode, AreaWrite};
 pub use crew_autonomy_person::{PersonWrite, Seen};
 pub use crew_autopilot::{AutopilotEvent, EVENT_KINDS};
 pub use crew_background::{
-    BackgroundReviewRow, BackgroundRow, BackgroundRunRow, NewBackground, NewWatchChange,
-    PER_PROJECT_MAX as BACKGROUND_PER_PROJECT_MAX, RunEnd, Unwound, WATCHES_PER_PROJECT_MAX,
-    WatchChangeRow, WatchRaisedRow, WatchStateRow,
+    BackgroundReviewRow, BackgroundRow, BackgroundRunRow, NewBackground,
+    PER_PROJECT_MAX as BACKGROUND_PER_PROJECT_MAX, RunEnd, Unwound,
+};
+pub use crew_background_watch::{
+    NewWatchChange, WATCHES_PER_PROJECT_MAX, WatchChangeRow, WatchRaisedRow, WatchStateRow,
 };
 pub use crew_backtest::{
     BacktestLaneRow, BacktestResultRow, BacktestRunRow, BacktestState, LaneState,

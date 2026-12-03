@@ -4,6 +4,7 @@
 
 use crate::core_process::ShellAction;
 use serde_json::json;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
@@ -117,9 +118,66 @@ mod permissions {
         "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 }
 
+/// Compares two folders, ignoring trailing separators. On Windows case does not
+/// matter and `/` and `\` are alike; elsewhere the match is exact.
+fn same_folder(a: &str, b: &str, windows: bool) -> bool {
+    let clean = |text: &str| {
+        let text = if windows {
+            text.replace('/', "\\").to_lowercase()
+        } else {
+            text.to_owned()
+        };
+        let trimmed = text.trim_end_matches(if windows { &['\\'][..] } else { &['/'][..] });
+        // A root such as `/` trims to nothing; keep it comparable.
+        if trimmed.is_empty() {
+            text
+        } else {
+            trimmed.to_owned()
+        }
+    };
+    clean(a) == clean(b)
+}
+
+fn folder_on_path_for(folder: &Path, path_var: Option<&OsStr>, windows: bool) -> bool {
+    let Some(path_var) = path_var else {
+        return false;
+    };
+    let folder = folder.to_string_lossy();
+    std::env::split_paths(path_var).any(|entry| {
+        let entry = entry.to_string_lossy();
+        !entry.is_empty() && same_folder(&entry, &folder, windows)
+    })
+}
+
+/// Whether `folder` is one of the folders in the `PATH` value.
+fn folder_on_path(folder: &Path, path_var: Option<&OsStr>) -> bool {
+    folder_on_path_for(folder, path_var, cfg!(windows))
+}
+
+/// The command's facts for the service. `on_path` is only said for an installed command.
+/// `path_known` is false where this process's `PATH` is not the person's terminal `PATH` (a macOS app started from
+/// Finder gets launchd's short list, not the login shell's): then `on_path` is left out rather than guessed.
+fn cli_facts(
+    path: &Path,
+    installed: bool,
+    path_var: Option<&OsStr>,
+    path_known: bool,
+) -> serde_json::Value {
+    let mut cli = json!({ "installed": installed, "path": path });
+    if let Some(folder) = path.parent() {
+        cli["folder"] = json!(folder.to_string_lossy());
+        if installed && path_known {
+            cli["on_path"] = json!(folder_on_path(folder, path_var));
+        }
+    }
+    cli
+}
+
 /// Tells the service what it can't see for itself.
 pub fn report(app: &AppHandle) {
-    let cli = locations(app).map(|path| json!({ "installed": is_ours(&path), "path": path }));
+    let path_var = std::env::var_os("PATH");
+    let cli = locations(app)
+        .map(|path| cli_facts(&path, is_ours(&path), path_var.as_deref(), cfg!(windows)));
     #[cfg(target_os = "macos")]
     let permissions = permissions::read();
     #[cfg(not(target_os = "macos"))]
@@ -198,6 +256,92 @@ mod tests {
         assert!(is_ours(&path));
         remove_cli(&path).unwrap();
         assert!(std::fs::symlink_metadata(&path).is_err());
+    }
+
+    fn joined(parts: &[&str]) -> std::ffi::OsString {
+        std::env::join_paths(parts).unwrap()
+    }
+
+    #[test]
+    fn a_folder_in_path_is_found_and_one_outside_it_is_not() {
+        let path = joined(&["/usr/bin", "/home/me/.local/bin"]);
+        assert!(folder_on_path_for(
+            Path::new("/home/me/.local/bin"),
+            Some(&path),
+            false
+        ));
+        assert!(!folder_on_path_for(
+            Path::new("/home/me/bin"),
+            Some(&path),
+            false
+        ));
+        assert!(!folder_on_path_for(
+            Path::new("/home/me/.local"),
+            Some(&path),
+            false
+        ));
+    }
+
+    #[test]
+    fn trailing_separators_do_not_matter() {
+        let path = joined(&["/home/me/.local/bin/"]);
+        assert!(folder_on_path_for(
+            Path::new("/home/me/.local/bin"),
+            Some(&path),
+            false
+        ));
+        let path = joined(&["/home/me/.local/bin"]);
+        assert!(folder_on_path_for(
+            Path::new("/home/me/.local/bin/"),
+            Some(&path),
+            false
+        ));
+    }
+
+    #[test]
+    fn an_empty_or_missing_path_holds_nothing() {
+        assert!(!folder_on_path_for(Path::new("/x"), None, false));
+        assert!(!folder_on_path_for(
+            Path::new("/x"),
+            Some(OsStr::new("")),
+            false
+        ));
+        assert!(!folder_on_path_for(
+            Path::new(""),
+            Some(OsStr::new("")),
+            false
+        ));
+    }
+
+    #[test]
+    fn unix_matching_is_exact_and_windows_matching_ignores_case_and_slash_direction() {
+        assert!(!same_folder("/Home/Me/bin", "/home/me/bin", false));
+        assert!(same_folder("C:\\Users\\Me\\Bin\\", "c:/users/me/bin", true));
+        assert!(!same_folder(
+            "C:\\Users\\Me\\Bin",
+            "c:/users/me/other",
+            true
+        ));
+        assert!(same_folder("/", "/", false));
+    }
+
+    #[test]
+    fn on_path_is_only_said_for_an_installed_command() {
+        let path = joined(&["/x"]);
+        let command = Path::new("/x/orbyn");
+        let installed = cli_facts(command, true, Some(&path), true);
+        assert_eq!(installed["folder"], "/x");
+        assert_eq!(installed["on_path"], true);
+        assert_eq!(cli_facts(command, true, None, true)["on_path"], false);
+        // Where the process PATH is not the person's, nothing is said.
+        assert!(
+            cli_facts(command, true, Some(&path), false)
+                .get("on_path")
+                .is_none()
+        );
+        let missing = cli_facts(command, false, Some(&path), true);
+        assert_eq!(missing["folder"], "/x");
+        assert!(missing.get("on_path").is_none());
     }
 
     #[test]

@@ -50,13 +50,14 @@ impl Core {
             ))
             .map_err(CoreError::Invalid)?,
             excerpt: redact(&tail(&ran.log, 4000)),
-            artifacts: Vec::new(),
+            artifacts: ran.artifacts.clone(),
             proves: short("The named check's observed outcome at the recorded commit.")
                 .map_err(invalid)?,
             does_not_prove: short(
                 "Coverage, future branch state, or checks that were not observed.",
             )
             .map_err(invalid)?,
+            page: ran.page.clone().map(crate::crew::page_detail::capped),
         };
         evidence.id = CrewObject::Evidence(evidence.clone())
             .computed_id()

@@ -13,6 +13,37 @@ import { useCrewSkills, type AddedSkill, type ProposedSkill } from "./crewSkills
 import { ADDED_EMPTY_LINE, ADDED_GROUP_NOTE, AVAILABLE, PROPOSED_GROUP_NOTE, lessonsWord, skillText } from "../crew";
 import "./skills.css";
 
+/**
+ * The card that opened the page a person is on, and where the list stood when they pressed it, kept with
+ * the history entry rather than in this page: the shell's screen boundary is keyed by the address, so a
+ * skill's own address remounts the page, and a ref would forget the card the moment it was opened. Back
+ * then landed on the page title instead of the card, and the list came back at its top.
+ */
+const OPENED_CARD = "orbynSkillsOpenedCard";
+const LIST_SCROLL = "orbynSkillsListScroll";
+
+interface ListMemory {
+  /** The card that was pressed, or null when this entry was not reached by pressing one. */
+  card: string | null;
+  /** Where the list stood when that card was pressed. */
+  scroll: number;
+}
+
+function listMemory(): ListMemory {
+  const state: unknown = window.history.state;
+  const held: Record<string, unknown> = typeof state === "object" && state !== null ? (state as Record<string, unknown>) : {};
+  const card = held[OPENED_CARD];
+  const scroll = held[LIST_SCROLL];
+  return { card: typeof card === "string" ? card : null, scroll: typeof scroll === "number" ? scroll : 0 };
+}
+
+/** Noted at the press, not when the page opens: going back may come before the page has drawn. */
+function rememberOpened(card: string, scroll: number): void {
+  const state: unknown = window.history.state;
+  const held: Record<string, unknown> = typeof state === "object" && state !== null ? (state as Record<string, unknown>) : {};
+  window.history.replaceState({ ...held, [OPENED_CARD]: card, [LIST_SCROLL]: scroll }, "");
+}
+
 /** The categories the library itself defines, in the order its catalog lists them. A skill with none shows only under All. */
 export const categoriesOf = (skills: readonly SkillSummary[]): string[] => [
   ...new Set(skills.map((skill) => skill.category.trim()).filter((category) => category !== "")),
@@ -36,11 +67,11 @@ export function SkillsPage({ skill }: { skill?: string }) {
   const [category, setCategory] = useState<string>("All");
   const [search, setSearch] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  /** The card that was pressed, so going back lands on it. */
-  const opened = useRef<string | null>(null);
+  // Read once, from the entry this page starts on: the shell remounts the page when the address moves,
+  // which is where the card that opened it is known again.
+  const [opened] = useState(listMemory);
   const grid = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const listScrollTop = useRef(0);
   const entries = result.data?.skills;
   const personal = crew.status === "ready" ? crew.added.find((entry) => entry.name === skill) : undefined;
   const known = entries?.some((entry) => entry.name === skill) || personal !== undefined;
@@ -54,10 +85,10 @@ export function SkillsPage({ skill }: { skill?: string }) {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }, [entries, skill, known, crewSettled]);
   // The shell moves focus into every new page after its own effects run, and prefers an element marked
-  // data-autofocus: the card that was opened is marked, so the shell and this page agree on where focus lands.
-  // Focus follows the route, once the library is there: into a skill's heading, or back to the card that was opened.
-  // It does not depend on the library's data itself: a later read of the same library (a slow workspace read changes its
-  // revision) must not pull focus away from where the person is.
+  // data-autofocus: the card this entry remembers is marked, so the shell and this page agree on where focus
+  // lands. Focus follows the route, once the library is there: into a skill's heading, or back to the card
+  // that was pressed. It does not depend on the library's data itself: a later read of the same library
+  // (a slow workspace read changes its revision) must not pull focus away from where the person is.
   const ready = entries !== undefined;
   useEffect(() => {
     if (!ready) return;
@@ -66,11 +97,11 @@ export function SkillsPage({ skill }: { skill?: string }) {
       heading.current?.focus();
       return;
     }
-    const card = opened.current ? grid.current?.querySelector<HTMLElement>(`[data-skill="${CSS.escape(opened.current)}"]`) : null;
+    const card = opened.card ? grid.current?.querySelector<HTMLElement>(`[data-skill="${CSS.escape(opened.card)}"]`) : null;
     (card ?? heading.current)?.focus({ preventScroll: true });
-    if (opened.current && content.current) {
+    if (opened.card && content.current) {
       const scroller = content.current;
-      scroller.scrollTop = listScrollTop.current;
+      scroller.scrollTop = opened.scroll;
       if (card) {
         const bounds = scroller.getBoundingClientRect();
         const target = card.getBoundingClientRect();
@@ -78,7 +109,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
         else if (target.bottom > bounds.bottom) scroller.scrollTop += target.bottom - bounds.bottom;
       }
     }
-  }, [skill, ready, known]);
+  }, [skill, ready, known, opened]);
 
   // The phone has no persistent sidebar: keep a way out even while the catalog cannot load.
   if (phone && !result.data) {
@@ -255,10 +286,10 @@ export function SkillsPage({ skill }: { skill?: string }) {
         </div>
         <div className="skills-grid" ref={grid}>
           {shown.map((entry) => (
-            <button type="button" className="skills-card" key={entry.name} data-skill={entry.name} data-autofocus={entry.name === opened.current || undefined} onClick={() => {
-                // Noted at the press, not when the page opens: going back may come before the page has drawn.
-                opened.current = entry.name;
-                listScrollTop.current = content.current?.scrollTop ?? 0;
+            <button type="button" className="skills-card" key={entry.name} data-skill={entry.name} data-autofocus={entry.name === opened.card || undefined} onClick={() => {
+                // The card rides with the history entry, so Back finds it again after the shell has
+                // remounted the page; the list position rides with it, so the row is where it was.
+                rememberOpened(entry.name, content.current?.scrollTop ?? 0);
                 navigate({ name: "skills", skill: entry.name });
               }}>
               <strong>{entry.name}</strong>

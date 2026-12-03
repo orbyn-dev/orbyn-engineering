@@ -110,6 +110,7 @@ mod access;
 mod browse;
 mod hardening;
 mod membership;
+mod move_cap;
 mod remove;
 mod subfolder;
 mod worktrees;

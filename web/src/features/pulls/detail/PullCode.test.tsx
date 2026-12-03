@@ -1,0 +1,281 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../api/client";
+import { pullsApi } from "../../../api/pulls";
+import type { PullFile } from "../../../api/types";
+import { useAsync } from "../../../lib/useAsync";
+import { useUi } from "../../../product/state/ui";
+import { numberedPatch, PullCode } from "./PullCode";
+
+const file = (over: Partial<PullFile> = {}): PullFile => ({
+  path: "auth/login.ts",
+  previous_path: null,
+  status: "modified",
+  additions: 2,
+  deletions: 1,
+  patch: "@@ -1,3 +1,3 @@\n const next = query.next\n-old\n+new\n return next",
+  viewed: false,
+  viewed_synced: false,
+  ...over,
+});
+
+const files = () => [
+  file(),
+  file({
+    path: "auth/logout.ts",
+    additions: 0,
+    deletions: 1,
+    patch: null,
+    viewed: true,
+    viewed_synced: true,
+  }),
+];
+
+function Shared({ load, onReviewed = vi.fn() }: { load: () => Promise<PullFile[]>; onReviewed?: () => void }) {
+  const read = useAsync("pull-code-test-files", load);
+  return <PullCode projectId="p" number={7} shared={read} onReviewed={onReviewed} />;
+}
+
+const flush = () => act(async () => void (await Promise.resolve()));
+
+beforeEach(() => {
+  useUi.setState({ toasts: [] });
+  vi.spyOn(pullsApi, "revisions").mockResolvedValue([]);
+  vi.spyOn(pullsApi, "files").mockResolvedValue([]);
+  vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
+  vi.spyOn(pullsApi, "setViewed").mockResolvedValue(undefined);
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("numbering a patch", () => {
+  it("numbers the new file's lines and leaves the hunk headers and removed lines unnumbered", () => {
+    expect(numberedPatch("@@ -1,3 +10,3 @@\n context\n-old\n+new\n tail")).toEqual([
+      { text: "@@ -1,3 +10,3 @@", line: null },
+      { text: " context", line: 10 },
+      { text: "-old", line: null },
+      { text: "+new", line: 11 },
+      { text: " tail", line: 12 },
+    ]);
+  });
+
+  it("starts at zero when a patch opens without a hunk header", () => {
+    expect(numberedPatch("+first\n+second")).toEqual([
+      { text: "+first", line: 0 },
+      { text: "+second", line: 1 },
+    ]);
+  });
+});
+
+describe("the changed files", () => {
+  it("shows each file's diff and counts, the viewed marks and the files with no diff", async () => {
+    render(<Shared load={async () => files()} />);
+    expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Viewed 1 of 2");
+    const table = screen.getByRole("table", { name: "Changes in auth/login.ts" });
+    expect(within(table).getByText("+new")).toBeInTheDocument();
+    expect(within(table).getByText("-old")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Comment on line 1 of auth/login.ts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Comment on line 2 of auth/login.ts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Comment on line 3 of auth/login.ts" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Comment on line .* auth\/logout\.ts/ })).toBeNull();
+    expect(screen.getByText("No diff available")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Viewed auth/logout.ts" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" })).not.toBeChecked();
+  });
+
+  it("marks a file viewed and reads the files back", async () => {
+    const load = vi.fn(async () => files());
+    const user = userEvent.setup();
+    render(<Shared load={load} />);
+    await screen.findByText("auth/login.ts");
+    await user.click(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" }));
+    expect(pullsApi.setViewed).toHaveBeenCalledWith("p", 7, ["auth/login.ts"], true);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  });
+
+  it("says it could not mark the file, and reads the kept mark back", async () => {
+    vi.mocked(pullsApi.setViewed).mockRejectedValue(
+      new ApiFailure("viewed_unsynced", "GitHub did not save the viewed mark.", 502),
+    );
+    const load = vi.fn(async () => files());
+    const user = userEvent.setup();
+    render(<Shared load={load} />);
+    await screen.findByText("auth/login.ts");
+    await user.click(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" }));
+    await waitFor(() =>
+      expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
+        "Couldn't mark that. GitHub did not save the viewed mark.",
+      ]),
+    );
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  });
+
+  it("filters the files, says what the pull request changes when none match, and clears the filter", async () => {
+    const user = userEvent.setup();
+    render(<Shared load={async () => files()} />);
+    await screen.findByText("auth/login.ts");
+    const filter = screen.getByRole("textbox", { name: "Filter files" });
+    await user.type(filter, "login");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 2 files");
+    expect(screen.queryByText("auth/logout.ts")).toBeNull();
+    await user.clear(filter);
+    await user.type(filter, "migrations");
+    expect(screen.getByRole("status")).toHaveTextContent("0 of 2 files");
+    expect(screen.getByRole("heading", { name: "No files match “migrations”" })).toBeInTheDocument();
+    expect(screen.getByText("This pull request changes auth/login.ts and auth/logout.ts.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filter" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Viewed 1 of 2");
+    expect(screen.getByText("auth/logout.ts")).toBeInTheDocument();
+  });
+
+  it("holds line comments for one review, discards one, and submits the rest with the summary", async () => {
+    const onReviewed = vi.fn();
+    const user = userEvent.setup();
+    render(<Shared load={async () => [file()]} onReviewed={onReviewed} />);
+    await screen.findByText("auth/login.ts");
+
+    await user.click(screen.getByRole("button", { name: "Comment on line 1 of auth/login.ts" }));
+    const first = screen.getByRole("textbox", { name: "Comment for line 1" });
+    expect(screen.getByRole("button", { name: "Add to review" })).toBeDisabled();
+    await user.type(first, "Guard this.");
+    await user.click(screen.getByRole("button", { name: "Add to review" }));
+    expect(screen.getByRole("heading", { name: "Review, 1 comment" })).toBeInTheDocument();
+    expect(screen.getByText("Guard this.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Comment on line 2 of auth/login.ts" }));
+    await user.type(screen.getByRole("textbox", { name: "Comment for line 2" }), "And this.");
+    await user.click(screen.getByRole("button", { name: "Add to review" }));
+    expect(screen.getByRole("heading", { name: "Review, 2 comments" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Discard comment on line 1" }));
+    expect(screen.getByRole("heading", { name: "Review, 1 comment" })).toBeInTheDocument();
+    expect(screen.queryByText("Guard this.")).toBeNull();
+
+    await user.type(screen.getByRole("textbox", { name: "Review summary" }), "One place to fix.");
+    await user.click(screen.getByRole("button", { name: "Submit comments" }));
+    expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "comment", "One place to fix.", [
+      { path: "auth/login.ts", line: 2, body: "And this." },
+    ]);
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Review submitted"]);
+    expect(onReviewed).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("heading", { name: /Review,/ })).toBeNull();
+  });
+
+  it("cancels a line comment without adding it", async () => {
+    const user = userEvent.setup();
+    render(<Shared load={async () => [file()]} />);
+    await screen.findByText("auth/login.ts");
+    await user.click(screen.getByRole("button", { name: "Comment on line 2 of auth/login.ts" }));
+    await user.type(screen.getByRole("textbox", { name: "Comment for line 2" }), "Never mind.");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Comment for line 2" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Review,/ })).toBeNull();
+  });
+
+  it("approves and requests changes with the held line comments", async () => {
+    const user = userEvent.setup();
+    render(<Shared load={async () => [file()]} />);
+    await screen.findByText("auth/login.ts");
+    await user.click(screen.getByRole("button", { name: "Comment on line 1 of auth/login.ts" }));
+    await user.type(screen.getByRole("textbox", { name: "Comment for line 1" }), "Needs a guard.");
+    await user.click(screen.getByRole("button", { name: "Add to review" }));
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "", [
+      { path: "auth/login.ts", line: 1, body: "Needs a guard." },
+    ]);
+    await waitFor(() => expect(screen.queryByRole("heading", { name: /Review,/ })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Comment on line 1 of auth/login.ts" }));
+    await user.type(screen.getByRole("textbox", { name: "Comment for line 1" }), "Still needs a guard.");
+    await user.click(screen.getByRole("button", { name: "Add to review" }));
+    await user.type(screen.getByRole("textbox", { name: "Review summary" }), "Please fix this.");
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+    expect(pullsApi.review).toHaveBeenLastCalledWith("p", 7, "request_changes", "Please fix this.", [
+      { path: "auth/login.ts", line: 1, body: "Still needs a guard." },
+    ]);
+  });
+
+  it("says it could not submit the review, and keeps the comments", async () => {
+    vi.mocked(pullsApi.review).mockRejectedValue(new ApiFailure("forbidden", "GitHub refused.", 403));
+    const onReviewed = vi.fn();
+    const user = userEvent.setup();
+    render(<Shared load={async () => [file()]} onReviewed={onReviewed} />);
+    await screen.findByText("auth/login.ts");
+    await user.click(screen.getByRole("button", { name: "Comment on line 1 of auth/login.ts" }));
+    await user.type(screen.getByRole("textbox", { name: "Comment for line 1" }), "Keep me.");
+    await user.click(screen.getByRole("button", { name: "Add to review" }));
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
+      "Couldn't submit the review. GitHub refused.",
+    ]);
+    expect(screen.getByRole("heading", { name: "Review, 1 comment" })).toBeInTheDocument();
+    expect(onReviewed).not.toHaveBeenCalled();
+  });
+});
+
+describe("the commits of a pull request", () => {
+  const commits = [
+    { sha: "abc1234def", message: "Guard the redirect", author: "sam", committed_at: null },
+    { sha: "fed5678abc", message: "Add the test", author: "sam", committed_at: null },
+  ];
+
+  it("offers each commit, shows its files read-only and counts them", async () => {
+    vi.mocked(pullsApi.revisions).mockResolvedValue(commits);
+    const commitFiles = vi.spyOn(pullsApi, "commitFiles").mockResolvedValue([file({ viewed: false })]);
+    const user = userEvent.setup();
+    render(<Shared load={async () => files()} />);
+    const select = await screen.findByRole("combobox", { name: "Revision" });
+    expect([...select.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
+      "All changes",
+      "1. Guard the redirect (abc1234)",
+      "2. Add the test (fed5678)",
+    ]);
+    await user.selectOptions(select, "abc1234def");
+    expect(commitFiles).toHaveBeenCalledWith("p", "abc1234def", expect.anything());
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 file in this commit"));
+    expect(screen.queryByRole("checkbox", { name: /Viewed/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Comment on line/ })).toBeNull();
+  });
+
+  it("draws no revision select when there is only one commit", async () => {
+    vi.mocked(pullsApi.revisions).mockResolvedValue([commits[0]!]);
+    render(<Shared load={async () => files()} />);
+    await screen.findByText("auth/login.ts");
+    expect(screen.queryByRole("combobox", { name: "Revision" })).toBeNull();
+  });
+});
+
+describe("reading the files", () => {
+  it("shows a loading row while the files are read, then the files", async () => {
+    let finish: (value: PullFile[]) => void = () => undefined;
+    vi.mocked(pullsApi.files).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<PullCode projectId="p" number={7} onReviewed={vi.fn()} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading files");
+    await act(async () => finish([file()]));
+    expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
+    expect(pullsApi.files).toHaveBeenCalledWith("p", 7, expect.anything());
+  });
+
+  it("says the files could not load, and Retry asks again", async () => {
+    const read = vi
+      .mocked(pullsApi.files)
+      .mockRejectedValueOnce(new ApiFailure("bad_gateway", "GitHub did not send the file list.", 502))
+      .mockResolvedValue([file()]);
+    const user = userEvent.setup();
+    render(<PullCode projectId="p" number={7} onReviewed={vi.fn()} />);
+    expect(await screen.findByText("Couldn't load the files")).toBeInTheDocument();
+    expect(screen.getByText("GitHub did not send the file list.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats a whitespace filter as no filter at all", async () => {
+    render(<Shared load={async () => [file()]} />);
+    await screen.findByText("auth/login.ts");
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter files" }), { target: { value: "   " } });
+    expect(screen.getByRole("status")).toHaveTextContent("Viewed 0 of 1");
+    expect(screen.getByText("auth/login.ts")).toBeInTheDocument();
+    await flush();
+  });
+});

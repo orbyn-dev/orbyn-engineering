@@ -345,3 +345,103 @@ it("gives Action and When their own minimum widths and scrolls the table below t
   expect(css).toMatch(/\.kb-scroll\s*\{[^}]*overflow-x:\s*auto/);
   expect(css).toMatch(/\.kb-table \.set-tr > \*\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/);
 });
+
+it("offers Remove shortcut on a built-in key, between Copy id and Reset to default, and not on the person's own rule", async () => {
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [
+      viewRule("mod+b", "sidebar.toggle"),
+      viewRule("mod+shift+p", "commandPalette.toggle", { when: "!terminalFocus", custom: true, default_keys: ["mod+k"] }),
+    ],
+  });
+  render(<KeybindingsSection />);
+  const builtIn = await openMenu("Toggle sidebar");
+  expect(within(builtIn).getAllByRole("menuitem").map((item) => item.textContent?.replace(/\s+/g, " ").trim().replace(/ ⌘.*$/, ""))).toEqual(["Copy id", "Remove shortcut", "Reset to default"]);
+  await closeMenu(builtIn);
+  const own = await openMenu("Command palette");
+  expect(within(own).queryByRole("menuitem", { name: "Remove shortcut" })).toBeNull();
+});
+
+it("removes a built-in key with one save, no confirm, and a toast with Undo", async () => {
+  mock.setKeybindings({ path: "keys.json", issues: [], conflicts: [], rules: [viewRule("mod+b", "sidebar.toggle"), viewRule("mod+j", "terminal.toggle")] });
+  render(<><KeybindingsSection /><Toasts /></>);
+  const menu = await openMenu("Toggle sidebar");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove shortcut" }));
+
+  await waitFor(() => expect(keybindingSaves()).toEqual([{ key: "mod+b", command: "sidebar.toggle", when: null, remove: true }]));
+  expect(await screen.findByText("Not set")).toBeVisible();
+  expect(screen.getByText("Toggle terminal")).toBeVisible();
+  expect(await screen.findByText("Removed the shortcut for Toggle sidebar")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("puts the key back with one save when the removal is undone", async () => {
+  mock.setKeybindings({ path: "keys.json", issues: [], conflicts: [], rules: [viewRule("mod+b", "sidebar.toggle")] });
+  render(<><KeybindingsSection /><Toasts /></>);
+  const menu = await openMenu("Toggle sidebar");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove shortcut" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+  await waitFor(() => expect(keybindingSaves()).toEqual([
+    { key: "mod+b", command: "sidebar.toggle", when: null, remove: true },
+    { key: "mod+b", command: "sidebar.toggle", when: null, remove: false },
+  ]));
+  expect(await screen.findByText("Toggle sidebar")).toBeVisible();
+});
+
+it("shows the service's refusal and keeps the row when the removal is refused", async () => {
+  mock.setKeybindings({ path: "keys.json", issues: [], conflicts: [], rules: [viewRule("mod+b", "sidebar.toggle")] });
+  render(<><KeybindingsSection /><Toasts /></>);
+  const menu = await openMenu("Toggle sidebar");
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    String(input) === "/api/keybindings" && init?.method === "POST"
+      ? new Response(JSON.stringify({ code: "invalid_input", message: "Fix the keybindings file before changing it here." }), { status: 400 })
+      : real(input, init));
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove shortcut" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Fix the keybindings file before changing it here.");
+  expect(screen.getByText("Toggle sidebar")).toBeVisible();
+  expect(screen.queryByText("Removed the shortcut for Toggle sidebar")).toBeNull();
+});
+
+it("keeps a removed built-in key as a Not set row with its default, enables Reset to default to put it back, and offers no second Remove", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  mock.setKeybindings({ path: "keys.json", issues: [], conflicts: [], rules: [viewRule("mod+b", "sidebar.toggle"), viewRule("mod+j", "terminal.toggle")] });
+  render(<><KeybindingsSection /><Toasts /></>);
+  fireEvent.click(within(await openMenu("Toggle sidebar")).getByRole("menuitem", { name: "Remove shortcut" }));
+
+  const row = await waitFor(async () => {
+    const found = await rowOf("Toggle sidebar");
+    expect(within(found).getByText("Not set")).toBeVisible();
+    return found;
+  });
+  expect(within(row).getByText("Default: ⌘B")).toBeVisible();
+  expect(within(row).queryByLabelText("⌘B")).toBeNull();
+
+  const menu = await openMenu("Toggle sidebar");
+  expect(within(menu).queryByRole("menuitem", { name: "Remove shortcut" })).toBeNull();
+  const reset = within(menu).getByRole("menuitem", { name: /Reset to default/ });
+  expect(reset).toBeEnabled();
+  fireEvent.click(reset);
+
+  await waitFor(() => expect(keybindingSaves().at(-1)).toEqual({ key: "mod+b", command: "sidebar.toggle", when: null, remove: false }));
+  await waitFor(async () => {
+    const back = await rowOf("Toggle sidebar");
+    expect(within(back).queryByText("Not set")).toBeNull();
+    expect(within(back).getByLabelText("⌘B")).toBeVisible();
+  });
+  expect(keybindingResets()).toEqual([]);
+});
+
+it("does not call a rule custom when it sits on its own built-in key, as after Undo, and offers no Reset for it", async () => {
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [viewRule("mod+b", "sidebar.toggle", { custom: true })],
+  });
+  render(<KeybindingsSection />);
+  expect(within(await rowOf("Toggle sidebar")).queryByText("Custom")).toBeNull();
+  const menu = await openMenu("Toggle sidebar");
+  expect(within(menu).getByRole("menuitem", { name: "Remove shortcut" })).toBeEnabled();
+  expect(within(menu).getByRole("menuitem", { name: /Reset to default/ })).toBeDisabled();
+});

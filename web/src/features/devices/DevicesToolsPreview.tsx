@@ -1,15 +1,18 @@
 import { Circle, Loader2, RefreshCw, Shield, Smartphone, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { canSendPersonKey } from "../../api/personKey";
 import { IconButton, Pill } from "../../ui/controls";
-import { useAsync } from "../../lib/useAsync";
 import { useUi } from "../../product/state/ui";
 import { DevicesPanel } from "./DevicesPanel";
 import { setDevicesApi } from "./api";
 import type { Device } from "./contract";
 import { stateLabel } from "./model";
-import { devicesPlannedApi, setDevicesPlannedApi, usePlannedApiVersion, type AgentAccessState, type AgentRequestDecision } from "./planned";
+import { setDevicesPlannedApi } from "./planned";
+import { agentApi, setAgentApi, type AgentDeviceDecision, type AgentDeviceGrant, type AgentDeviceRequest } from "./agentApi";
 import { AgentDeviceChip, AgentPermissionCard } from "./agent/AgentDevice";
+import { useAgentAccess } from "./agent/useAgentAccess";
 import { DeviceToolsDrawer, DeviceToolsPlatforms, type ToolTab } from "./tools/DeviceTools";
+import { setDeviceToolsApi } from "./toolsApi";
 import "./DevicesToolsPreview.css";
 
 /** The preview frames this file owns. `DevicesPreview` adds them to its frame list in one line. */
@@ -22,6 +25,7 @@ export const TOOLS_FRAMES = [
   "device-tools-push",
   "device-tools-push-android",
   "device-tools-platforms",
+  "device-tools-unavailable",
   "device-agent-permission",
   "device-agent-permission-lead",
   "device-agent-permission-granted",
@@ -37,27 +41,28 @@ const TOOL_TABS: Record<string, ToolTab> = {
   "device-tools-permissions": "permissions",
   "device-tools-push": "push",
   "device-tools-push-android": "push",
+  "device-tools-unavailable": "appearance",
 };
 
 const isAgentFrame = (frame: string): boolean => frame.startsWith("device-agent-");
 
 interface Seed {
   access: boolean;
-  request: AgentAccessState["request"];
-  grant: AgentAccessState["grant"];
+  request: AgentDeviceRequest | null;
+  grant: AgentDeviceGrant | null;
 }
 
 function agentSeed(frame: string, device: Device): Seed {
   // These are the frame's own states: the permission frames show a person who has already turned access on. The default
-  // mock stays off; no render calls setAgentAccess, so drawing a frame never grants anything.
+  // mock stays off; drawing a frame seeds the state but never writes, so no render grants anything.
   if (frame === "device-agent-permission") {
     return { access: true, request: { id: "req-1", agent: "Claude Code", device: device.name, thread: "preview-thread" }, grant: null };
   }
   if (frame === "device-agent-permission-lead") {
-    return { access: true, request: null, grant: { agent: "Claude Code", device: device.name, scope: "thread", thread: "preview-thread", by: "lead", mode: "Autopilot Full" } };
+    return { access: true, request: null, grant: { agent: "Claude Code", device: device.name, scope: "thread", thread: "preview-thread", by: "lead", mode: "Autopilot Full", paused: false } };
   }
   if (frame === "device-agent-permission-granted") {
-    return { access: true, request: null, grant: { agent: "Claude Code", device: device.name, scope: "thread", thread: "preview-thread", by: "person" } };
+    return { access: true, request: null, grant: { agent: "Claude Code", device: device.name, scope: "thread", thread: "preview-thread", paused: false } };
   }
   return { access: false, request: null, grant: null };
 }
@@ -79,11 +84,15 @@ export function DevicesToolsPreview({ frame }: { frame: string }) {
       const chosen = frame === "device-tools-push-android" ? m.stateFixture("booted", "android") : m.stateFixture("booted");
       setDevice(chosen);
       setDevicesApi(m.createDevicesMock({ devices: [chosen] }));
+      const tools = m.createDeviceToolsApiMock({ platform: chosen.platform });
+      if (frame === "device-tools-unavailable") tools.failNextRead("not_found");
+      setDeviceToolsApi(tools);
+      setDevicesPlannedApi(m.createDevicesPlannedMock());
       if (isAgentFrame(frame)) {
         const seed = agentSeed(frame, chosen);
-        setDevicesPlannedApi(m.createDevicesPlannedMock({ access: seed.access, agentRequest: seed.request, agentGrant: seed.grant }));
+        setAgentApi(m.createAgentDeviceApiMock({ access: seed.access, request: seed.request, grant: seed.grant }));
       } else {
-        setDevicesPlannedApi(m.createDevicesPlannedMock());
+        setAgentApi(null);
       }
       useUi.setState({ devices: { open: [chosen.id], active: chosen.id, names: {}, float: null } });
       setReady(true);
@@ -91,7 +100,9 @@ export function DevicesToolsPreview({ frame }: { frame: string }) {
     return () => {
       live = false;
       setDevicesApi(null);
+      setDeviceToolsApi(null);
       setDevicesPlannedApi(null);
+      setAgentApi(null);
     };
   }, [frame]);
 
@@ -142,32 +153,41 @@ function AgentFrame({ frame, device }: { frame: string; device: Device }) {
 }
 
 function AgentThread({ frame, device }: { frame: string; device: Device }) {
-  const seen = usePlannedApiVersion();
-  const read = useAsync(`preview-agent:${seen}:${frame}`, (signal) => devicesPlannedApi().agentAccess(signal));
-  const state = read.status === "ready" ? read.data : null;
-  const planned = read.status === "ready" && state === null;
+  const read = useAgentAccess(frame);
+  const data = read.status === "ready" ? read.data : null;
+  const state = data?.state ?? null;
+  const planned = data?.planned === true;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const grant = state?.grant ?? null;
-  const request = state?.request ?? null;
+  // One answer, one write: the state disables the buttons, and this ref also stops a second click in the same tick.
+  const writing = useRef(false);
+  const active = state?.enabled === true;
+  const grant = active && state ? state.grant : null;
+  const request = active && state ? state.request : null;
   const permissionFrame = frame === "device-agent-permission";
+  const canWrite = canSendPersonKey();
+  const readError = read.status === "error" ? read.error.message : "";
+  const alert = failure || readError;
 
-  const answer = async (decision: AgentRequestDecision) => {
-    if (!request || busy) return;
+  const answer = async (decision: AgentDeviceDecision) => {
+    if (!request || writing.current || busy || !canWrite) return;
+    writing.current = true;
     setBusy(true);
     setFailure("");
     try {
-      const next = await devicesPlannedApi().answerAgentRequest(request.id, decision);
-      if (next === null) setFailure("Answering a device request is Planned. The service has no such route yet.");
-      else read.setData(next);
+      const next = await agentApi().answer(request.id, decision);
+      read.setData({ state: next, planned: false });
+      // The answer carries the new state; the quiet read after it is the panel's re-read of the next waiting request.
+      read.refreshQuietly();
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Couldn’t answer the request.");
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   };
 
-  const waiting = permissionFrame && !grant;
+  const waiting = permissionFrame && request !== null && !grant;
   const status = grant ? "running" : waiting ? "waiting" : null;
 
   return (
@@ -205,17 +225,17 @@ function AgentThread({ frame, device }: { frame: string; device: Device }) {
               <p className="dtp-step"><Smartphone size={13} aria-hidden /><span>Opened</span><span className="dtp-t2">{device.name}</span></p>
               <p className="dtp-step dtp-failed"><X size={13} aria-hidden /><span className="dtp-t2">device_screenshot</span><span className="dtp-t3">Access to devices was turned off</span></p>
             </div>
-            <p className="dtp-say">I lost access to the device, so I cannot take a screenshot. Turn access on in the Device tab if you want me to continue.</p>
+            <p className="dtp-say">I lost access to the device, so I cannot take a screenshot. Turn on Agent access in the Devices tab ⋯ › Agent access if you want me to continue.</p>
           </>
         ) : frame === "device-agent-off" ? (
           <>
             <div className="dtp-steps">
               <p className="dtp-step dtp-failed"><X size={13} aria-hidden /><span className="dtp-t2">device_open</span><span className="dtp-t3">Agent access is off</span></p>
             </div>
-            <p className="dtp-say">Devices are off for agents, so I cannot open the simulator. Turn on Agent access in the Device tab, or open the device yourself and I will read screenshots you attach.</p>
+            <p className="dtp-say">Devices are off for agents, so I cannot open the simulator. Turn on Agent access in the Devices tab ⋯ › Agent access, or open the device yourself and I will read screenshots you attach.</p>
           </>
         ) : null}
-        {failure ? <p className="dtp-error" role="alert">{failure}</p> : null}
+        {alert ? <p className="dtp-error" role="alert">{alert}</p> : null}
         <p className="dtp-note dtp-device-note">{`${device.name} · ${stateLabel(device.state)}`}</p>
       </div>
       <input className="dtp-composer" aria-label="Thread reply" readOnly placeholder={permissionFrame ? "Type a reply to decline with feedback" : "Ask anything. @ files, $ skills, / commands"} />

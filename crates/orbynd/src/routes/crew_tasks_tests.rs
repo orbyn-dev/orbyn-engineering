@@ -433,6 +433,7 @@ async fn a_remote_viewer_may_read_them() {
         "/api/crew/flow/tasks?crew=crew-1".to_owned(),
         format!("/api/crew/flow/tasks/{task}/artifacts"),
         format!("/api/crew/tasks/{task}/samples"),
+        format!("/api/crew/tasks/{task}/ledger"),
     ] {
         let (status, _) = app.get(&path).await;
         assert_eq!(status, 200, "{path}");
@@ -451,6 +452,7 @@ async fn with_the_flag_off_they_are_not_there() {
         "/api/crew/flow/tasks/sha256:abc/artifacts",
         "/api/crew/flow/tasks/sha256:abc/run",
         "/api/crew/tasks/sha256:abc/samples",
+        "/api/crew/tasks/sha256:abc/ledger",
     ] {
         let (status, body) = app.get(path).await;
         assert_eq!(status, 404, "{path}");
@@ -493,6 +495,27 @@ async fn a_task_sample_is_read_by_task_and_an_unknown_task_is_not_there() {
 
     // A task nothing stored is not found.
     let (status, body) = app.get("/api/crew/tasks/sha256:none/samples").await;
+    assert_eq!(
+        (status, &body["code"]),
+        (404, &json!("not_found")),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_ledger_is_read_by_task_and_an_unknown_task_is_not_there() {
+    let app = serve("ledger", true, false).await;
+    let (task, _) = seed_task(&app.core, "ledger");
+    let (status, body) = app.get(&format!("/api/crew/tasks/{task}/ledger")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["task_id"], task.as_str());
+    assert_eq!(body["lines"], json!([]));
+    assert_eq!(body["total"], 0);
+    let (status, body) = app
+        .get(&format!("/api/crew/tasks/{task}/ledger?limit=0"))
+        .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = app.get("/api/crew/tasks/sha256:none/ledger").await;
     assert_eq!(
         (status, &body["code"]),
         (404, &json!("not_found")),

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { authHeaders } from "../api";
 import { serviceUrl } from "../api";
 import { SseParser } from "../api";
+import { followTopic } from "../../../api/streamHub";
 import type { EngineUpdateProgress } from "../../../generated/EngineUpdateProgress";
 
 const RETRY_MS = 3000;
@@ -47,9 +48,27 @@ export const useEngineUpdates = create<EngineUpdates>((set) => ({
 
 /**
  * Follows engine updates while the providers page is open, so a running installer's
- * latest line shows. Returns a stop function.
+ * latest line shows. Returns a stop function. It is the window's shared stream's `engine-updates` topic, or the route's own
+ * stream for a service that has no shared one. Whatever was shown cannot be trusted after a gap, so it is cleared.
  */
 export function followEngineUpdates(): () => void {
+  const { apply, clear } = useEngineUpdates.getState();
+  return followTopic(
+    "engine-updates",
+    {
+      frames: (events) => events.forEach((event) => apply(event as EngineUpdateProgress)),
+      status: (status) => {
+        if (status === "down") clear();
+      },
+      closed: clear,
+      resync: clear,
+    },
+    followEngineUpdatesOnItsOwn,
+  );
+}
+
+/** The route's own stream, for a service that has no shared stream. */
+function followEngineUpdatesOnItsOwn(): () => void {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const { apply, clear } = useEngineUpdates.getState();

@@ -29,6 +29,8 @@ interface ThreadLogState {
   addPrompt(threadId: string, prompt: LocalPrompt): void;
   /** Marks the checkout changed, for work that leaves no event in the log. */
   touchDiff(threadId: string): void;
+  /** Forgets the held log, for a service whose log is another one: the replay from 0 fills it again. */
+  forget(threadId: string): void;
 }
 
 const refreshesThread = (event: WireThreadEvent) =>
@@ -87,6 +89,13 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
       streams: { ...state.streams, [threadId]: { status, failure: failure ?? null } },
     }));
   },
+  forget(threadId) {
+    set((state) => {
+      const logs = { ...state.logs };
+      delete logs[threadId];
+      return { logs };
+    });
+  },
   touchDiff(threadId) {
     set((state) => ({ diffVersion: { ...state.diffVersion, [threadId]: (state.diffVersion[threadId] ?? 0) + 1 } }));
   },
@@ -107,6 +116,7 @@ export function useThreadStream(threadId: string): void {
       followThread(threadId, {
         lastSeq: () => useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0,
         onEvents: (events) => useThreadLogs.getState().ingest(threadId, events),
+        onResync: () => useThreadLogs.getState().forget(threadId),
         onStatus: (status, failure) => useThreadLogs.getState().setStream(threadId, status, failure),
       }),
     [threadId],

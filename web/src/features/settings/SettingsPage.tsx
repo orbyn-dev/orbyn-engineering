@@ -15,7 +15,7 @@ import { routeHref, type SettingsSection, type SettingsSubPage } from "../../pro
 import { Button, IconButton } from "../../ui/controls";
 import { AppearanceSection } from "./pages/Appearance";
 import { KeybindingsSection } from "./pages/Keybindings";
-import { AccountSection, useAccountAvailable } from "../account";
+import { AccountSection, useAccountGate } from "../account";
 import { CrewSettingsSection, useCrewFlag } from "../crew";
 import { BrowserProfilesSection } from "./browser/BrowserProfiles";
 import { MaintenanceSection } from "./maintenance/Maintenance";
@@ -113,7 +113,12 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   // A row that exists only on macOS is left out of search elsewhere, so a result never lands on a missing row.
   const info = useAsync("environment-identity", (signal) => api.info(signal));
   // The Account category exists only while the sign-in gate is on: no dead entry, nothing disabled-looking.
-  const accountOn = useAccountAvailable();
+  const account = useAccountGate();
+  const accountOn = account.on;
+  // The Account branch's own read answers `available`. Its flag is false until that read answers, so before the answer
+  // that false is not yet a fact and the note waits: a gate that is on would flash an off Account. The same read settles
+  // it; what is drawn stays the flag's to decide. A failed read stays unknown, so it draws no note either.
+  const accountOffKnown = account.known && !accountOn;
   // Crew is Preview: its category exists only while the service says Crew is on.
   const crewOn = useCrewFlag();
   // This page reads the same connection info the Crew flag comes from. The flag is false until the app's start-time read
@@ -123,9 +128,11 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   // A page that is off on this device opens General with a note that says so (a page that does not exist has its own note).
   const off = (section === "account" && !accountOn) || (section === "crew" && !crewOn);
   const current = off ? "general" : (section ?? "general");
+  // Neither flag is off until its read has answered, so the note waits for that answer rather than flashing a page that is on.
+  const offKnown = section === "crew" ? crewOffKnown : section === "account" ? accountOffKnown : false;
   const note = unknown !== undefined
     ? { key: `unknown:${unknown}`, text: `There is no setting called “${shown(unknown)}” in this app. Showing General instead.` }
-    : off && section && (section !== "crew" || crewOffKnown) ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
+    : off && section && offKnown ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
   const View = views[current];
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;
@@ -193,6 +200,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         if (row.closest("[hidden]")) return;
         row.scrollIntoView?.({ block: "center" });
         row.focus({ preventScroll: true });
+        // The route's own focus handoff (useRouteFocus) runs when the lazily loaded screen turns ready, which can be after this:
+        // it leaves a focused row that says it was put there on purpose.
+        row.setAttribute("data-focus-kept", "true");
+        row.addEventListener("blur", () => row.removeAttribute("data-focus-kept"), { once: true });
         if (target.anchor) {
           // No timer: the ring stays while the row has focus, and goes with the next click or key.
           ringed = row;

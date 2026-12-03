@@ -182,6 +182,9 @@ fn launch_core(app: &AppHandle) {
                 viewport,
                 screenshot,
                 allowed_ms,
+                console_ms,
+                metrics,
+                probe,
             } => {
                 // A request from a service this shell no longer runs is answered by nobody: the
                 // next service asks again for the work it still has.
@@ -199,6 +202,9 @@ fn launch_core(app: &AppHandle) {
                             viewport,
                             screenshot,
                             allowed_ms,
+                            console_ms,
+                            metrics,
+                            probe,
                         },
                     );
                 }

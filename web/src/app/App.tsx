@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
+import { followEnvironmentTheme } from "../api/environmentEvents";
 import { followShell, readShellStatus } from "../api/shell";
 import { adoptEnvironmentTheme } from "./environmentTheme";
 import { toFailure } from "../lib/useAsync";
@@ -122,10 +123,14 @@ function BootedApp() {
   const ready = boot.state === "ready";
   useEffect(() => {
     if (!ready) return;
-    // A theme set from the command line, or Crew Preview switched by a restarted service, reaches an open window when it next takes focus. A re-check that fails turns the flag off.
+    // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
     const recheck = () => void api.info().then((info) => { adoptEnvironmentTheme(info.environment_theme); useConnection.setState({ crewPreview: info.crew_preview === true }); }, () => useConnection.setState({ crewPreview: false }));
+    const stopTheme = followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
     window.addEventListener("focus", recheck);
-    return () => window.removeEventListener("focus", recheck);
+    return () => {
+      window.removeEventListener("focus", recheck);
+      stopTheme();
+    };
   }, [ready]);
   useEffect(() => {
     if (!ready) return;

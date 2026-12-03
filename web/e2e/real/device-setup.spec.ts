@@ -7,8 +7,8 @@ import { openPanelTab, startProject, type Service } from "./service";
 /**
  * H21: the setup hub's optional agent-device row and its one install against the real orbynd. Stand-in `adb` and
  * `emulator` programs make Android available, so the Devices tab opens; a stand-in `agent-device` on PATH proves the
- * service never runs the PATH copy. The platform tool rows, the agent-access switch and the ready summary stay on the
- * Planned client, so this spec stops at the Tools step.
+ * service never runs the PATH copy. The Tools step reads every row from the service (#2157); the agent-access switch and
+ * the ready summary stay on the Planned client, so this spec stops at the Tools step.
  */
 
 let service: Service;
@@ -80,10 +80,13 @@ test("the setup hub reads the real tool rows and sends one agent-device install"
   await expect(android).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Continue" }).click();
 
-  // The Tools step's agent-device row is the one row read from the service; the platform rows stay Planned.
+  // The Tools step reads its platform rows and the agent-device row from the service, so no Planned notice shows.
   await expect(page.getByRole("heading", { name: "Tools for the Android Emulator" })).toBeVisible();
-  await expect(page.getByText(/Tool checks and setup are not available on this service yet/)).toBeVisible();
+  await expect(page.getByText(/Tool checks and setup are not available on this service yet/)).toHaveCount(0);
   const tools = page.getByRole("list", { name: "Tools" });
+  for (const id of ["adb", "emulator"]) {
+    await expect(tools.getByRole("listitem").filter({ hasText: id }).first()).toBeVisible();
+  }
   const agent = tools.getByRole("listitem").filter({ hasText: "agent-device" });
   await expect(agent).toBeVisible();
   await expect(agent.getByText("Missing")).toBeVisible();

@@ -12,7 +12,7 @@ const host = (id: string, patch: Partial<HostRow>): HostRow => ({ id, name: id, 
 const engines = [
   engine("claude", "Claude Code"), engine("cursor", "Cursor"), engine("codex", "Codex"), engine("opencode", "OpenCode", { installed: false }),
 ];
-const hosts = [host("claude", { sdk_missing: true, has_driver: true }), host("cursor", { sdk_missing: true }), host("codex", { last_error: { kind: "auth", message: "401", causes: [] } })];
+const hosts = [host("claude", { sdk_missing: true, has_driver: true }), host("cursor", { sdk_missing: true }), host("codex", { last_error_kind: "auth" })];
 
 it("draws nothing while the service answers 404 for the engine host", async () => {
   const fetching = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ code: "not_found", message: "No such route." }), { status: 404, headers: { "content-type": "application/json" } }));
@@ -45,7 +45,7 @@ it("lists SDK missing and Expired with the one action each offers, and leaves No
 });
 
 it("keeps the row but offers no action that would open a page the beta has not built, for an engine outside it", async () => {
-  setEngineHostApi(createEngineHostMock({ hosts: [host("cursor", { last_error: { kind: "auth", message: "401", causes: [] } })] }));
+  setEngineHostApi(createEngineHostMock({ hosts: [host("cursor", { last_error_kind: "auth" })] }));
   const onOpen = vi.fn();
   render(<NeedsAttentionGroup engines={[engine("cursor", "Cursor")]} onOpen={onOpen} />);
   const table = await screen.findByRole("table", { name: "Needs attention" });

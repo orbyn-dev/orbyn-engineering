@@ -3,13 +3,13 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { Button } from "../../ui/controls";
 import { issuesApi, markNotOffered } from "./api";
-import type { IssueCandidates, IssueDetail } from "./contract";
+import type { IssueCandidates, IssueDetail, TrackerKind } from "./contract";
 import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, byteLength, routeAbsent, updateProblem } from "./edit";
-import { capText, reasonOf } from "./model";
+import { capText, reasonOf, trackerName } from "./model";
 import { PlannedControl } from "./Planned";
 
 /**
- * The editors of an issue page (issue-write-description, -description-refused, -labels, -assignees, -not-offered): the description, and
+ * The editors of an issue page (issue-write-title, issue-write-description, -description-refused, -labels, -assignees, -not-offered): the title, the description, and
  * the label and assignee pickers the create dialog shares. Every one of them follows the same rules:
  *
  * - The text is the tracker's, and what the person types goes back as a field value. It is shown only through React text and a
@@ -97,7 +97,72 @@ export function useDescriptionEditor({ issue, offered, write, writing }: EditPro
   return { pencil, editor, editing };
 }
 
+/**
+ * The issue's title in its page bar: the heading, and the pencil that edits it. While the form is open it takes the heading's
+ * place in the bar, as the pull request page does; there is no separate card for it. It writes through the page's own guard,
+ * so it shares the one-write-at-a-time rule with the description and the pickers, and a draft stays beside its refusal.
+ * The panel tab stays read only: its comment says the tracker is where an issue is written.
+ */
+export function IssueTitle({ issue, offered, write, writing }: EditProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (editing) input.current?.focus(); }, [editing]);
+  const problem = updateProblem({ title: draft });
+  const unchanged = draft === issue.title;
+  const save = async () => {
+    if (writing || problem || unchanged) return;
+    setError(null);
+    try {
+      const done = await write(() => issuesApi().update(issue, { title: draft }));
+      if (done) setEditing(false);
+    } catch (failure) {
+      // The draft stays exactly as it was typed.
+      setError(failureWords(failure));
+    }
+  };
+  if (editing) {
+    return (
+      <form
+        className="iss-title-form"
+        onSubmit={(event) => { event.preventDefault(); void save(); }}
+        onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); setEditing(false); } }}
+      >
+        <input
+          ref={input}
+          aria-label="Title"
+          value={draft}
+          disabled={writing}
+          aria-invalid={problem !== null || undefined}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <Button small tone="primary" type="submit" busy={writing} disabled={problem !== null || unchanged}>Save</Button>
+        <Button small onClick={() => setEditing(false)} disabled={writing}>Cancel</Button>
+        {problem ? <p className="iss-edit-error" role="alert">{problem}</p> : null}
+        {error ? <p className="iss-edit-error" role="alert">{error}</p> : null}
+      </form>
+    );
+  }
+  const pencil = !offered ? (
+    <PlannedControl label="Edit title" what="Editing the title" className="iss-icb"><Pencil size={13} aria-hidden /></PlannedControl>
+  ) : (
+    <button type="button" className="iss-icb" aria-label="Edit title" aria-expanded={false} disabled={writing} onClick={() => { setDraft(issue.title); setError(null); setEditing(true); }}>
+      <Pencil size={13} aria-hidden />
+    </button>
+  );
+  return (
+    <span className="iss-title-line">
+      <h1 tabIndex={-1} data-page-title>{issue.title}</h1>
+      {pencil}
+    </span>
+  );
+}
+
 type Kind = "labels" | "assignees";
+
+/** The trackers whose issues hold one assignee at most (the core refuses a second with 400, which stays as a backstop). */
+const ONE_ASSIGNEE: readonly TrackerKind[] = ["azure_devops", "linear"];
 
 /** One row of a picker: the key the list checks it by, the words it shows, and an assignee's login when the row is a person. */
 interface Item {
@@ -162,7 +227,9 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
   const request = useRef<AbortController | null>(null);
   const group = useId();
   const noun = kind === "labels" ? "labels" : "assignees";
-  const limit = kind === "labels" ? LABELS_MAX : ASSIGNEES_MAX;
+  // Azure DevOps and Linear hold one assignee at most: a pick replaces the person, and Unassign clears it.
+  const single = kind === "assignees" && ONE_ASSIGNEE.includes(target.tracker);
+  const limit = kind === "labels" ? LABELS_MAX : single ? 1 : ASSIGNEES_MAX;
   useEffect(() => () => request.current?.abort(), []);
 
   const load = () => {
@@ -204,6 +271,8 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
   const tooMany = picked.size > limit;
   const unchanged = picked.size === current.length && current.every((id) => picked.has(id));
   const problem = tooMany ? `An issue can have at most ${limit} ${noun}.` : null;
+  const pickOne = (id: string | null) => setPicked(new Set(id === null ? [] : [id]));
+  const replaced = single && current.length === 1 && picked.size === 1 && !picked.has(current[0]!) ? { from: current[0]!, to: [...picked][0]! } : null;
   const toggle = (id: string) => setPicked((now) => { const next = new Set(now); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const apply = async () => {
     if (busy || problem || unchanged || read.status !== "ready") return;
@@ -224,7 +293,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
     <>
       {button}
       <form className="iss-edit iss-pick-form" role="group" aria-labelledby={group} onSubmit={(event) => { event.preventDefault(); void apply(); }} onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); close(); } }}>
-        <b id={group}>{heading}</b>
+        <b id={group}>{single ? "Assign one person" : heading}</b>
         {read.status === "loading" ? <p className="iss-quiet" role="status">Loading {noun}…</p> : null}
         {read.status === "error" ? (
           <div className="iss-start-fail" role="alert">
@@ -236,15 +305,26 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
           <>
             <input type="search" aria-label={`Filter ${noun}`} placeholder={`Filter ${noun}`} value={filter} onChange={(event) => setFilter(event.target.value)} />
             <ul className="iss-pick-items">
+              {single && current.length > 0 ? (
+                <li>
+                  <label>
+                    <input type="radio" name={group} checked={picked.size === 0} disabled={busy} onChange={() => pickOne(null)} />
+                    <span>Unassign</span>
+                  </label>
+                </li>
+              ) : null}
               {shown.length === 0 ? <li className="iss-quiet">{items.length === 0 ? `No ${noun} to choose from.` : `No ${noun} match.`}</li> : shown.map((item) => (
                 <li key={item.id}>
                   <label>
-                    <input type="checkbox" checked={picked.has(item.id)} disabled={busy} onChange={() => toggle(item.id)} />
+                    {single
+                      ? <input type="radio" name={group} checked={picked.has(item.id)} disabled={busy} onChange={() => pickOne(item.id)} />
+                      : <input type="checkbox" checked={picked.has(item.id)} disabled={busy} onChange={() => toggle(item.id)} />}
                     <span>{capText(item.name, 80)}</span>
                   </label>
                 </li>
               ))}
             </ul>
+            {replaced ? <p className="iss-quiet">Choosing {replaced.to} replaces {replaced.from}. Only one person can be assigned on {trackerName(target.tracker)}.</p> : null}
             {read.data.truncated ? <p className="iss-quiet">The list is cut short. One that is missing may still exist.</p> : null}
           </>
         ) : null}

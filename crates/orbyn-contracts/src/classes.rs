@@ -40,10 +40,15 @@ pub struct CrewClassesView {
     /// The file's blob id at that commit. Absent when the file is missing or unreadable.
     #[ts(optional = nullable)]
     pub blob: Option<String>,
-    /// A label for the checkout the rules are read for: its branch, or the folder's name. Absent when they were read by project,
-    /// which reads the project's own checkout.
+    /// A label for the checkout the rules are read for: a thread's worktree branch, or the folder's name (a thread outside a
+    /// worktree, and a read by project, which reads the project's own checkout). A page that has a thread open compares this
+    /// with the thread's own worktree to say the file is in another worktree.
     #[ts(optional = nullable)]
     pub worktree: Option<String>,
+    /// True when that checkout is a linked worktree of the repository, not the repository's own checkout.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub linked_worktree: bool,
     /// The class every path outside the rules belongs to.
     pub built_in: String,
     pub rules: Vec<CrewClassRule>,

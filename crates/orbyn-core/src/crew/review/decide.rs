@@ -93,6 +93,7 @@ impl Core {
             artifacts: Vec::new(),
             proves: short(said.proves)?,
             does_not_prove: short(said.does_not_prove)?,
+            page: None,
         };
         evidence.validate()?;
         evidence.id = CrewObject::Evidence(evidence.clone()).computed_id()?;

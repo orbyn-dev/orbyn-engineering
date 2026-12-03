@@ -4,7 +4,7 @@
 //! instructions, and an error is always the service's own sentence, never the tracker's reply.
 
 use super::frame::cut;
-use super::host::validate_host;
+use super::host::{tracker_origin_override, validate_host};
 use super::query::{AssigneeFilter, IssueQuery, MAX_LIMIT, StateFilter};
 use super::{
     IssueEdit, IssueSource, MAX_SCOPE_BYTES, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue,
@@ -129,8 +129,21 @@ fn shared_client() -> Result<Client> {
 }
 
 impl GitLab {
-    /// A reader of one connection. A host that is not `https://` is refused here, before any request.
+    /// A reader of one connection. A host that is not `https://` is refused here, before any request. A debug build may instead send every request to the loopback origin in `ORBYN_E2E_TRACKER_ORIGIN_<KIND>`.
     pub(crate) fn new(host: &str, token: Zeroizing<String>) -> Result<Self> {
+        Self::with_origin(host, token, tracker_origin_override("gitlab"))
+    }
+
+    /// `new` with the loopback origin already read (None in a release build), so a test needs no environment variable.
+    fn with_origin(host: &str, token: Zeroizing<String>, origin: Option<String>) -> Result<Self> {
+        if let Some(origin) = origin {
+            return Ok(Self {
+                host: origin,
+                token,
+                client: build_client(false)?,
+                timeout: TIMEOUT,
+            });
+        }
         Ok(Self {
             host: validate_host(host)?,
             token,
@@ -1265,3 +1278,7 @@ impl IssueSource for GitLab {
 #[cfg(test)]
 #[path = "gitlab_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gitlab_origin_tests.rs"]
+mod origin_tests;

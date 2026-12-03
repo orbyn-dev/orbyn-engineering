@@ -308,7 +308,7 @@ pub(super) async fn revert_merge(
 }
 
 /// `body` with the check that failed, when the watch observed one.
-fn with_failing_check(mut body: Value, failed: Option<&FailedRun>) -> Value {
+pub(super) fn with_failing_check(mut body: Value, failed: Option<&FailedRun>) -> Value {
     if let Some(failed) = failed {
         body["failing_check"] = json!({
             "command": failed.command,
@@ -321,7 +321,7 @@ fn with_failing_check(mut body: Value, failed: Option<&FailedRun>) -> Value {
 
 /// `body` with the run that made the cause certain. Only a `Found::Certain` break calls this, so an unsure break never
 /// carries it.
-fn with_certain_run(mut body: Value, failed: Option<&FailedRun>) -> Value {
+pub(super) fn with_certain_run(mut body: Value, failed: Option<&FailedRun>) -> Value {
     if let Some(failed) = failed {
         body["certain_run"] = json!({
             "run": failed.run,

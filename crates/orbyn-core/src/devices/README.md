@@ -12,6 +12,7 @@ are `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions
 | `agent_access` | The read-only agent-access state: the setting and install combiner, with no request or grant producer yet |
 | `agent_device` | Tool inspection and the one optional install: the pinned tarball, SHA-512 check, safe unpack and Node check |
 | `parse` | The tools' text and JSON: `adb devices`, AVDs, device-state names, `SurfaceOrientation`, `wm size`, simctl JSON and AVD `config.ini` |
+| `start` | Start and restart of an iOS simulator: `simctl boot`/`shutdown`, the one-at-a-time guard and the 10 s per-device cap; Android is a typed refusal until its emulator child is owned |
 | `tools` | The fixed argv table, including pixel-scaled tap/swipe and the per-run typing argv; no client text becomes a program, subcommand or flag |
 | `versions` | The installed `adb`, `emulator` and `xcrun` versions: fixed version argv under the list timeout, and a regex-free parser that keeps only a version token |
 

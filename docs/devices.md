@@ -1,7 +1,7 @@
 # Devices contract
 
 What the web Device panel needs from the service: a list of Android AVDs and iOS simulators, and typed controls for them (toolbar
-actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions; not the tools drawer or the agent permission flow) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
+actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions, the tools drawer and its one install, and the agent permission state and decisions) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
 PR says so. Rows: H20-H25 and H31 in [parity](parity.md) (H22 is the tabs and float, H24 and H25 the fold and hinge controls, H31 tool versions).
 
 Source: T3 Code at `9168ca73d` (MIT), ideas and field names only, no code copied. T3's contract is `packages/contracts/src/device.ts`
@@ -18,7 +18,7 @@ call (short cache allowed, at most 2 s); the service never stores it.
 | `id` | string, max 256 | Stable per platform: AVD name for Android, or `android:<serial>` when the tool cannot read the AVD name; simulator UDID for iOS. Prefixed `android:` or `ios:` so ids never collide. |
 | `name` | string | Display name, such as `Pixel 8` or `iPhone 17 Pro`. |
 | `platform` | `android` or `ios` | |
-| `state` | `booted` or `shutdown` | T3 has `booted: boolean`; this contract names the state so a transition can be added later. These are the only two the service sends: a freshly started device reads as `shutdown` until booted, and `booting` is never sent. |
+| `state` | `booted`, `shutdown`, `booting`, `frozen` or `crashed` | T3 has `booted: boolean`; this contract names the state so a transition can be added later. The service also sends `booting` (iOS lists the simulator as `Booting`, or an Android emulator `adb` lists answers but `sys.boot_completed` is not `1`; no version, orientation or fold is read then) and `frozen` (an Android emulator `adb` lists that has not answered `sys.boot_completed` for 10 seconds, with `unresponsive_secs`; one answer clears it; iOS has no such signal). `crashed` (with `exit_code` and `ended_secs_ago`) is sent for an Android emulator this service started and that ended without a stop it asked for, for ten minutes (see Start and restart, Android); iOS never reports it. Every action and tool change still needs `booted`. |
 | `version` | string | OS version, empty when unknown (T3 `version`). |
 | `orientation` | `portrait`, `landscape_left`, `portrait_upside_down` or `landscape_right`, or absent | The current orientation, when the device is booted and the tool reports it (T3 `setOrientation`); absent when it is not booted or cannot be read. The web shows it when present and assumes none when absent. |
 | `foldable` | boolean | See detection below. |
@@ -308,18 +308,19 @@ its fold actions are `not_foldable`.
 
 ## Planned service pieces
 
-Tool inspection and the one agent-device install are defined above and built. The frames also draw a latest-tested version
-comparison, an agent-access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may
-be driving a device. This document does not define those routes, so `web/src/features/devices/planned.ts` declares them as clearly
+Tool inspection and the one agent-device install are defined above and built, and the agent-access state and decisions have their
+own routes below and their own web client (`agentApi.ts`). The frames also draw a latest-tested version comparison, the setup hub's
+access toggle, restarting a frozen or crashed device, the live screen and its input, and the agent that may be driving a device.
+This document does not define those remaining routes, so `web/src/features/devices/planned.ts` declares them as clearly
 marked typed clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface
 is additive at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap,
 swipe and scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
-`hand_back`). For the latest-tested comparison, the agent-access writes, restart, pointer, typing and agent state **there is no
-production implementation**: the planned client answers `null` and sends nothing, so the UI draws the frame's Planned or
+`hand_back`). For the latest-tested comparison, the setup hub's access toggle, restart, pointer, typing and agent state **there is
+no production implementation**: the planned client answers `null` and sends nothing, so the UI draws the frame's Planned or
 unavailable state. The dev-only mock
 (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built, and
-the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the agent-access
-toggle still draw Planned.
+the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the setup hub's
+access step still draw Planned.
 
 `stream` now has a production implementation, `web/src/features/devices/liveStream.ts`. When the detail's `actions` list `frame` it
 polls `POST /api/devices/{id}/actions` with `{"type":"frame"}`: one capture per call, one request in flight, the next poll 400 ms after
@@ -411,46 +412,100 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   Unknown (or, for orientation, not shown). Vendor links are used only when they are `http(s)` URLs. Device ids come only from the list.
 
 - **Device tools drawer (H26; device-tools-appearance, -text, -accessibility, -location, -permissions, -push,
-  -push-android, -platforms).** The Device tools Planned pill under the device opens a drawer over the panel. It has the six tabs
+  -push-android, -platforms, -unavailable).** The Device tools pill under the device opens a drawer over the panel. It has the six tabs
   the frames draw (Appearance, Text, Accessibility, Location, Permissions, Push) and an info action with the "Device tools by
-  platform" table. Every control is labelled Not verified; Push on Android says "Not available on Android" and offers nothing to send,
-  while the rest of the tabs keep working. Appearance, text size, location, permissions and the push payload are typed changes on the
-  Planned client (`DeviceToolsPlannedApi`), and show elements is one too while the live screen runs: there is no service route, so the
-  production client answers `null` and the drawer draws one Planned note with no controls. The mock (`createDevicesPlannedMock`) supplies
-  the frame state for tests and the preview. Show elements stays in place but is disabled until the device's live stream runs, with
-  "Outlines need a live screen." as its row line and switch tooltip and "No screen is live." in place of the element rows; when the stream
-  goes away while it is on, the drawer turns it off once through the Planned client. Nothing here changes Orbyn's own appearance, and the
-  payload is kept per device.
+  platform" table. Opening it reads `GET /api/devices/{id}/tools` through `web/src/features/devices/toolsApi.ts`; once that answers, the
+  pill reads "Device tools" instead of "Device tools · Planned". Every control is labelled Not verified; Push on Android says "Not
+  available on Android" and offers nothing to send, while the rest of the tabs keep working. The drawer draws only the controls
+  `DeviceToolsState.controls` lists (a control a platform lacks is hidden, never disabled): an iPhone has no Reduce motion, Android has
+  no Bold text, and Android has no Push. Each press sends one typed `DeviceToolChange` on `PUT /api/devices/{id}/tools` behind a busy
+  guard, and the answer's state is what the drawer shows next; a field the service could not read is `null` and reads Unknown. Text is
+  the one 12-step scale with Default at step 3, and iOS step 12 says it is the same as step 11. Location keeps both coordinate fields
+  empty until something is remembered; Android refuses a clear with the service's sentence. Permission rows read `<app> · Unknown`
+  with "Orbyn can’t read these back from the device." Push counts the payload against 4,000, lists the installed apps the state reports,
+  checks for an `aps` object before sending, and shows only "Sent." or the fixed refusal. A `404` read means an older service: the drawer
+  keeps the Planned label and draws the unavailable note with no control. Without the person key every write control is absent. Nothing
+  here changes Orbyn's own appearance. Show elements stays Planned: the contract has no accessibility tree, so the tab draws its row and
+  reason with no control.
+- **Start and restart (built, not run against a real simulator or emulator).** `POST /api/devices/{id}/start` and `POST /api/devices/{id}/restart` take
+  an empty body and answer the `Device` row read back after the call. Person-only (the person key, like every device write), local only,
+  gated by the same flag as the other device routes, and never reachable through the agent shim: an agent gets no start or stop. The id is
+  matched to the list this call builds (unknown or gone is `device_not_found`, 404), and only the listed UDID reaches argv. iOS: start is
+  `xcrun simctl boot <udid>`; restart is `xcrun simctl shutdown <udid>` then the boot. Simctl's exit 149 ("already in that state") counts as
+  success. Orbyn never opens Simulator.app. Android is described below. One call runs per device at a time
+  (`device_busy`, shared with actions), and one start or restart per device is accepted every 10 seconds, kept in memory; a call inside
+  the window answers `429 device_start_rate_limited` ("That device was just started. Wait a few seconds."). Each call that reached a
+  listed device writes one audit row, `devices.start` or `devices.restart`, with the device id, platform and outcome only (no path or tool
+  text). **Unverified:** `simctl boot` and its exit 149 were run only against the fake tool in `crates/orbynd/tests/fixtures/devices-fake-tool.js`
+  (its `boot_fail` file picks the exit code), never a real simulator; the list may still read `Booting` right after the call.
+- **Android start and restart (slice 2, built, fake tool only).** The same routes, answers and guards (id matched to the live list, `device_busy`,
+  the 10 second cap, audit rows `devices.start` / `devices.restart`, person and local only, never from the agent shim). **Start** spawns
+  `emulator -avd <name> -no-snapshot-save` as a long-running child (`devices/android_start.rs`): null stdin, stdout and stderr to
+  `<data dir>/devices/emulators/<name>.log` (emptied at each start and again when it passes 4 MiB), its own process group and
+  `kill_on_drop(false)`, so a core restart leaves it running. `<name>` is never client text: it must be a line of the live
+  `emulator -list-avds` and match `^[A-Za-z0-9_.-]{1,64}$` (no leading `-`), else `404 device_not_found` and nothing runs. A start of an AVD
+  that is already running (ours or the person's) answers `409 device_already_running` ("That emulator is already running."); a start while
+  another emulator we own is still booting answers `409 emulator_still_booting` ("Another emulator is still starting. Wait for it to
+  finish."). The answer is the row read back: `booting` while our child is up and `adb` does not list it yet. **Restart** is stop then
+  start: `adb -s <serial> emu kill` (serial from the live `adb devices`), a bounded wait (4 s) for the emulator to end, and, only if we
+  own the child, SIGTERM then SIGKILL to our own pid (2 s each); an emulator that will not end answers `504 tool_timeout`.
+  **Ownership.** Each emulator we spawn is kept in memory as `{avd, pid, started_at_unix, expected_stop}` and in the sidecar
+  `<data dir>/devices/emulators/<name>.json` with the process start time the OS reports (`/proc/<pid>/stat`, else `ps -o lstart=`). A pid is
+  signalled only while the OS still reports that exact start time, so a reused pid is never touched; an emulator the person started has no
+  sidecar and is only ever stopped through `adb emu kill`. A restarted core reads the sidecars on its first list or start, adopts a
+  matching live pid and polls it every 3 s; a sidecar that no longer matches is deleted and never signalled. **Crash.** `expected_stop`
+  is set before any stop we ask for. An exit without it, other than exit code 0 (the person closing the window), is `crashed`: the
+  row is `state: "crashed"` with `exit_code` (a signal is 128 plus its number; absent after a core restart, where only the pid's
+  disappearance is seen) and `ended_secs_ago`, kept in memory until the next successful start of that AVD or ten minutes. Android
+  only; a simulator that shuts down on its own stays plain `shutdown`. **Unverified:** everything above ran only against the fake
+  tool (`emulator_exit`, `emulator_signal`, `emulator_boots`, `emulator_ignore_term`, `emu_kill_ignored` files in
+  `devices-fake-tool.js`), never a real emulator: the real `emulator` flags, how long it takes to release the AVD after `emu kill`
+  (a start right after may fail and read `crashed`), `ps -o lstart=` on macOS and `/proc` start times on Linux, and the exit codes
+  a real crash gives are all unconfirmed. Windows spawns the child but records no start time, so it is never signalled or adopted.
+- **Device tools routes (H26, built, wired in the web, not run against real tools).** `web/src/features/devices/toolsApi.ts` calls the three routes with the generated bodies (`DeviceToolsState`, `DeviceToolChange`, `PushOutcome`); `GET /api/devices/{id}/tools` (Local read) answers
+  `DeviceToolsState` for a booted device: `controls` lists what the platform offers (a control it lacks is hidden, never disabled) and a field
+  it cannot read is `null`. `PUT /api/devices/{id}/tools` takes one `DeviceToolChange` (JSON, max 4 KiB), writes it, and answers the state
+  read back; `POST /api/devices/{id}/push` (iOS only, JSON, max 32 KiB) takes `{app, payload}` and answers `{ok, reason?}`. Both writes are
+  Person-class, share the one-writer-per-device rule with the actions (`device_busy`) and are never reachable through the agent path.
+  Every value is looked up or validated (`invalid_action`), no client text reaches argv, and no tool text reaches a message. An app id must be
+  an installed user app the device itself lists; permission ids, places and text steps come from fixed tables. Text size is one 12-step scale
+  with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 11 to its categories `small` through
+  `accessibility-extra-extra-extra-large`, so step 12 repeats step 11 and `extra-small` reads as step 1. A simulated location cannot be read
+  back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Permission rows
+  read Unknown. Not verified: every command in `tool_settings_table.rs` is UNVERIFIED against a real `adb` or `simctl`. On a Mac where `xcode-select` points at the command-line tools, `xcrun simctl` fails; the service then retries that call once with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` when that folder exists, remembers that it worked, and never takes the folder from a client or overrides a `DEVELOPER_DIR` the environment already sets. A push checks the app id and the payload (4000 characters, a JSON object with an `aps` object) before it lists any device; both failures answer the same `invalid_action`, so they cannot be told apart from outside, and the web checks the payload itself before it sends.
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
-  person's switch turns it on; reading the Planned client never grants anything. The service routes now exist: the shim opens a
-  request, the person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running.
-  The shim and its `PATH` wiring are built too (below). The lead answer, the running-as Device chip ("Claude Code · this thread") and
-  the revoked and off messages are drawn from the same typed state. The production Planned client is still not wired to those routes,
-  and the setting still refuses `true`, so access resolves off today. The frames are preview-only; the setup hub keeps its access step.
+  person's switch turns it on; reading the client never grants anything. The service routes exist: the shim opens a request, the
+  person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running. The shim
+  and its `PATH` wiring are built too (below). The web has the real client (`web/src/features/devices/agentApi.ts`): the switch
+  reads and writes `GET`/`PUT /api/devices/agent-access`, the card sends one answer, and the client can `DELETE` the grant. The lead
+  answer, the running-as Device chip ("Claude Code · this thread") and the revoked and off messages are drawn from the same typed
+  state. The production app still mounts no screen for this real setting (the design leaves where it lives unsettled), and the release
+  switch still refuses `true`, so access resolves off today. The frames are preview-only; the setup hub keeps its Planned access step.
 - **Agent access state (H27).** `GET /api/devices/agent-access` is a Local read for the environment or one `?project=` scope,
   answering `AgentAccessState` (`enabled`, `request`, `grant` and an optional `reason`). Access is on only when
   `enable_agent_device_access` is on and the H21 agent-device install is `ready` (files present and Node works); a switch that is on without a working CLI answers
   `enabled: false` with "Install agent-device first.". `request` is the newest waiting request in scope and `grant` the newest thread
-  grant, each with its thread when there is one. The setting still refuses `true`, so the state is off today. The web Planned client
-  is not wired to the route and still answers `null`.
+  grant, each with its thread when there is one. The setting still refuses `true`, so the state is off today. A debug build started with `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` accepts `true` so the real end-to-end spec can run the agent path; the variable is compiled out of release builds, where the setting stays refused. The web client reads the route on open and on
+  focus/visibility, and a `404` is the older-service Planned note.
 
 **Planned.** iOS pointer and typing, agent
 driving and its permission (H27), the Devices settings frames, and the latest-tested half of the version check,
-restart, and the web wiring of the H26 tools route. The agent-access service routes are built but stay off: the setting still refuses
-`true`, and no web client calls them. The live screen itself is built: when
+restart. The agent-access service routes are built and the web client and preview now call them; the release switch still refuses
+`true`, so access stays off in a shipped build. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
 one capture per poll and no read-back, about 1 to 2 frames a second, with a hidden window paused. **It has not run against a real `adb`,
 `xcrun` or simulator.** Pointer, typing and agent state still answer `null` in production. The web draws the remaining live frames, the
-tools drawer and the agent permission frames only against the Planned client and its dev mock; production shows their Planned state.
+tools drawer from the built routes and the agent permission frames against the real client's dev mock; show elements and
+the agent permission flow's screen placement still show their Planned state.
 These services are not started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real
 device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
-For the H26 tools drawer and the H27 access writes there is no production web client; the H27 state read route exists but is not
-wired. Their state shape, the 12 text-size steps (Default is step 3), the short place list,
-Ask/Allow/Deny as reset/grant/deny, the 4000-character push cap, the once/thread agent scopes and the lead answer are the preview's own
-stand-ins. The accessibility element outlines need the live screen (phase 2): Show elements stays disabled with "Outlines need a live screen."
-until that stream runs, the element rows read "No screen is live." instead, and a stream that goes away turns the switch off once.
+The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3), the short place list,
+Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the service contract. H27's access writes now have a
+production web client (`agentApi.ts`) and its read/write/answer paths are jsdom-tested against a mock; the switch still resolves off
+until the service enables it. Show elements stays Planned: the accessibility tree needs a live
+screen the service does not read yet, so the tab draws its row with "Outlines need a live screen." and no control.
 Not verified: every route and field against a real service, `adb` and `simctl` behavior, the hinge preset values (0, 130, 180), the
 1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands (this Mac has no adb).
 
@@ -506,6 +561,7 @@ the run ends.
 | `POST /api/devices/agent-access/requests` | agent token | Opens one request for `{device, agent}` and returns `{id, status}`. The thread comes from the token, never the body. |
 | `GET /api/devices/agent-access/requests/{id}` | agent token | Returns `{status, reply?}`: `waiting`, `once`, `thread` or `denied`; it long-polls for up to 60 s, then answers `waiting`. A denied request of the caller's own thread carries the person's words in `reply` on the first read only; later reads have none. |
 | `POST /api/devices/agent-access/requests/{id}/answer` | Person | Answers `{decision: once \| thread \| deny, reply?}` and returns the new state. |
+| `PUT /api/devices/agent-access/grant/paused` | Person | Body `{thread, device, paused}`: the person takes a device over from the agent that holds a grant for it (`paused: true`, the grant stays and the agent's next request is refused with `409 device_taken_over`, "The person is using this device. Wait for them to hand it back.") or hands it back. The grant in `GET /api/devices/agent-access` carries `paused`. It survives a restart (migration 99), a new answer resets it, and `404 not_found` answers a grant that does not exist. Audit rows `device.agent.pause` and `device.agent.resume`. |
 | `DELETE /api/devices/agent-access/grant` | Person | Revokes one grant (`?thread=&device=`), a thread's grants (`?thread=`), or every grant. The device keeps running. |
 | `PUT /api/devices/agent-access` | Person | The switch. `true` is still refused while H27 is not enabled; `false` is accepted and clears every grant and waiting request. |
 

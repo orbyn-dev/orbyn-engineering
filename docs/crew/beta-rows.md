@@ -143,14 +143,14 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | K8 | partial | t3.json project file: scripts, icon, workspace defaults, submodules | final integrated Windows qualification of the new checked-read boundary and the remaining K7 icon controls |
 | K9 | partial | Project actions: run on worktree create, settle, async, preview URL | native GUI composer submission and native key-to-command execution, macOS hands-on interaction, and unmodified packaged-app qualification; editor and action-save auditing are done (#250) |
 | K25 | partial | Dock badge: unread count | service `activity` counts unread threads and the shell badge adds them to waiting runs (unit and real-service tests); the badge on a packaged macOS app was not observed |
-| K26 | partial | Background activity profiles: fetch and health cadence, pause rules | profiles and cadence values are stored without runtime consumers; lock, battery and low-power pause behavior is not implemented |
+| K26 | partial | Background activity profiles: fetch and health cadence, pause rules | cadence and pause are in the service (`host/background.rs`); `GET /api/shell` now reports `background` (paused, rule, profile); the web page text is the other half (the Settings › General text) |
 | K27 | partial | Quit confirmation: direct, hold, double-click | `quit_confirmation` reaches the shell, which keeps `Cmd+Q` on Quit only for direct; the page's hold and double-press overlay is unit-tested. A packaged macOS run, including whether WKWebView… |
 | K29 | partial | Diagnostics: processes, signals, traces, resource history | actual trace history and identity-fenced cross-platform signals beyond Stop are not implemented; native resource-history proof remains open |
 | K30 | partial | OpenTelemetry export: per-signal OTLP URL with test | traces have no producer because the service records no spans; native and Windows qualification |
 | K34 | partial | Triage: playbook thread with source for server version | no release tags or build revision exist yet, so the link is the main branch until releases set `ORBYN_SOURCE_REVISION`; the source is linked, not checked out |
 | K35 | partial | Welcome wizard: computers, agents, project import | not walked end to end against a real `orbynd` with real Claude or Codex history |
 | K36 | partial | Agent history import: scans Claude, Codex, Pi with limits | Pi is not an engine here; imported threads show no earlier messages; a real Claude or Codex resume of an imported session was not observed |
-| K38 | partial | GitHub star prompt: occasional prompt | desktop restart persistence across per-launch origins and packaged Windows/macOS walkthrough |
+| K38 | partial | GitHub star prompt: occasional prompt | one real restart in a packaged app (the page origin is the bundled one, not per launch, so storage is shared by design) and packaged Windows/macOS walkthrough |
 | K48 | partial | Reserved keys: mod+w never closes the desktop window; browsers need alt+w style rebind | the packaged desktop window was not observed with mod+w |
 | K49 | open | Snap Shot settings: shortcut (including both Shift keys), sound choice, flash, animations, include accessibility data, setup dialog |  |
 

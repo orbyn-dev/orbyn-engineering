@@ -260,7 +260,7 @@ function Rows({ estimate, startView, onStartViewRetry }: { estimate: BacktestEst
         />
       </div>
       <div className="cx-fbx">
-        <h6>What this tells you, and what it doesn’t</h6>
+        <h6 aria-level={4}>What this tells you, and what it doesn’t</h6>
         <p>
           It replays the review lanes and the checks on pull requests that already merged, as they were at merge time, and compares them with what happened next. It never replays the builder: building isn’t repeatable, so a replay of it would measure nothing. A model’s review can differ from one run to the next, so each replay is one sample, not a promise. Crew makes no claim that one engine, or one vendor, reviews better. This is what happened on this repo, with the sample under every figure.
         </p>

@@ -5,8 +5,12 @@
 //!
 //! Prompts carry scenario tags:
 //! `[approve]`, `[crash-in-approval]`, `[hang]`, `[late]`, `[fail]`,
-//! `[unknown-request]`, `[mcp-tools]`, `[question]`. With `ORBYN_FAKE_LOSE_SESSION`
-//! set, Claude and Codex refuse every resume.
+//! `[unknown-request]`, `[mcp-tools]`, `[question]`. In the core's own Crew worker
+//! prompt, `[crew-worker:<file>:<summary>]` writes, commits and reports a file. With
+//! `ORBYN_FAKE_LOSE_SESSION` set, Claude and Codex refuse every resume.
+//!
+//! The ACP agent answers three launch shapes as its first arguments: `acp`, `--acp` and
+//! `--profile acp`; the launch is recorded as mode `acp` with the arguments as given.
 //!
 //! Copied under the name `git` (or `git.exe`), it also stands in for Git: `version`
 //! answers an old release and every other call runs the real Git named by
@@ -19,6 +23,7 @@ mod agui;
 mod claude;
 mod codex;
 mod command_blocks;
+mod crew_worker;
 mod one_shot;
 mod pty;
 mod shared;
@@ -29,7 +34,7 @@ use claude::claude;
 use codex::codex;
 use one_shot::one_shot;
 use pty::pty;
-use shared::{console, probe_service, record_launch, record_pid};
+use shared::{command, console, probe_service, record_launch, record_pid};
 
 fn main() {
     // Windows resolves a bare `git` to `git.exe` only, so a `.cmd` shim cannot stand in for
@@ -90,7 +95,12 @@ fn main() {
             probe_service(&args);
             claude(&args);
         }
-        "acp" => {
+        // `acp` (most engines), `--acp` (Cline) and `--profile acp` (DeepSeek's `dsh`) all start the ACP agent.
+        "acp" | "--acp" => {
+            record_launch("acp", &args);
+            acp();
+        }
+        "--profile" if args.get(1).map(String::as_str) == Some("acp") => {
             record_launch("acp", &args);
             acp();
         }
@@ -158,7 +168,7 @@ fn git_stand_in() -> ! {
     }
     let real =
         std::env::var_os("ORBYN_FAKE_GIT_REAL").expect("a stand-in git needs ORBYN_FAKE_GIT_REAL");
-    let status = std::process::Command::new(real)
+    let status = command(real)
         .args(args)
         .status()
         .expect("the real Git runs");

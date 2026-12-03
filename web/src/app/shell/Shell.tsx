@@ -1,5 +1,5 @@
 import { useClearSelectionOnLeave } from "../../lib/clearSelection";
-import { CloseLeadDialog, NeedsYouShared, useCrewNotifications } from "../../features/crew";
+import { CloseLeadDialog, NeedsYouShared, useCrewDigestNotification, useCrewNotifications } from "../../features/crew";
 import { CloneJobs, CommandPalette, FoldersNotice, GitHubStarPrompt, QuitConfirmation, Sidebar } from "../../features/workspace";
 import { ChevronLeft } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
@@ -75,6 +75,7 @@ export function Shell() {
   useThreadNotifications(route.name === "thread" ? route.id : null);
   useTaskRunNotifications();
   useCrewNotifications();
+  useCrewDigestNotification();
   useTerminalAttention(route.name === "thread" ? route.id : null);
   usePanelMotionRoot(routeKey);
   useClearSelectionOnLeave(routeKey);

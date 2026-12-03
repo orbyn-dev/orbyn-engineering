@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::source_control::forge::{Forge, with_crew_input_fixture};
+use base64::Engine as _;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
