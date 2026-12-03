@@ -600,7 +600,8 @@ impl Store {
             let project: Option<String> = tx.query_row(
                 "SELECT t.project_id FROM crew_merges m JOIN crew_runs r ON r.task_id=m.task_id
                  JOIN threads t ON t.id=r.lead_thread_id
-                 WHERE m.task_id=?1 AND NOT EXISTS(SELECT 1 FROM crew_escapes e WHERE e.merge_task_id=?1)
+                 WHERE m.task_id=?1 AND m.review_state != 'reverted'
+                 AND NOT EXISTS(SELECT 1 FROM crew_escapes e WHERE e.merge_task_id=?1)
                  AND NOT EXISTS(SELECT 1 FROM crew_escape_tombstones x WHERE x.merge_task_id=?1)",
                 [task_id], |row| row.get(0),
             ).optional()?;
