@@ -85,10 +85,13 @@ evidence and stays partial.
 
 ## C31 panel surfaces
 
-The add-tab menu's Device entry is disabled, but the Device surface is built and
-hidden until the service lists devices (H20, H22 and H23; docs/devices.md): the
-panel, its tabs and the live view exist, and the entry stays disabled with the
-service's own reason when there is no devices route or no device tools on this
+The add-tab menu's Device entry is disabled, but the Device surface is built
+(H20, H22 and H23; docs/devices.md): the panel, its tabs and the live view exist.
+An unavailable device list is what keeps it shut: no devices route draws the entry
+disabled with the service's own reason and opens no tab, and a failed read leaves
+the entry out. An empty list with an unavailable platform is a different state —
+the panel stays visible and shows that platform's sentence, and the entry stays
+disabled with the service's own reason when there are no device tools on this
 machine. The only other Device control is the browser's viewport toolbar. The
 disabled entry was therefore correct, and this row built no part of it. The
 pre-existing tab-strip regression covers the add-tab menu
