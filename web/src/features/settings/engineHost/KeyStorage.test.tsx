@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -82,14 +82,23 @@ it("asks first, and Not now writes nothing", async () => {
 });
 
 it("Don’t store is one decline write, however fast the clicks", async () => {
-  const mock = createEngineHostMock({ delayMs: 20 });
+  const mock = createEngineHostMock();
+  const decline = mock.decline;
+  let finishWrite!: () => void;
+  const pendingWrite = new Promise<void>((resolve) => { finishWrite = resolve; });
+  const seen = vi.spyOn(mock, "decline").mockImplementation(async (id) => { await pendingWrite; return decline(id); });
   setEngineHostApi(mock);
   const user = userEvent.setup();
   render(<KeyStorageGroup />);
   await user.click(await within(await table()).findByRole("button", { name: "Choose…" }));
-  await user.dblClick(within(await screen.findByRole("dialog")).getByRole("button", { name: "Don’t store" }));
+  const button = within(await screen.findByRole("dialog")).getByRole("button", { name: "Don’t store" });
+  // Both clicks land before React re-renders the button as disabled, so the in-flight guard is the only thing that can stop a second write.
+  await act(async () => { fireEvent.click(button); fireEvent.click(button); });
+  expect(seen).toHaveBeenCalledTimes(1);
+  await act(async () => { finishWrite(); });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mock.writes).toEqual(["decline:antigravity"]);
+  expect(seen).toHaveBeenCalledTimes(1);
   expect(within(rowOf("Antigravity")).getByText("Declined")).toBeVisible();
 });
 
@@ -149,7 +158,10 @@ it("Enter in the field saves once, and Escape is blocked while the write runs", 
   render(<KeyStorageGroup />);
   await user.click(await within(await table()).findByRole("button", { name: "Choose…" }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Continue" }));
-  await user.type(within(await screen.findByRole("dialog")).getByLabelText("API key"), `${KEY}{Enter}`);
+  const field = within(await screen.findByRole("dialog")).getByLabelText("API key") as HTMLInputElement;
+  await user.type(field, KEY);
+  // Two Enters in one batch: React has not re-rendered yet, so the read-once field and the in-flight guard are the only things that can stop a second write.
+  await act(async () => { fireEvent.submit(field.closest("form") as HTMLFormElement); fireEvent.submit(field.closest("form") as HTMLFormElement); });
   expect(seen).toHaveBeenCalledTimes(1);
   expect(seen).toHaveBeenCalledWith("antigravity", KEY);
   await user.keyboard("{Escape}");
@@ -220,7 +232,11 @@ it("says a locked keychain and a denied one apart, and a retry asks for the key 
 });
 
 it("Remove… asks first with a red button, deletes only what Orbyn saved and keeps threads running", async () => {
-  const mock = createEngineHostMock({ delayMs: 40 });
+  const mock = createEngineHostMock();
+  const removeKey = mock.removeKey;
+  let finishWrite!: () => void;
+  const pendingWrite = new Promise<void>((resolve) => { finishWrite = resolve; });
+  const seen = vi.spyOn(mock, "removeKey").mockImplementation(async (id) => { await pendingWrite; return removeKey(id); });
   setEngineHostApi(mock);
   const user = userEvent.setup();
   render(<KeyStorageRow engineId="cursor" />);
@@ -232,9 +248,14 @@ it("Remove… asks first with a red button, deletes only what Orbyn saved and ke
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(mock.writes).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Remove…" }));
-  await user.dblClick(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove key" }));
+  const confirm = within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove key" });
+  // Both clicks land before React re-renders the button as disabled, so the in-flight guard is the only thing that can stop a second delete.
+  await act(async () => { fireEvent.click(confirm); fireEvent.click(confirm); });
+  expect(seen).toHaveBeenCalledTimes(1);
+  await act(async () => { finishWrite(); });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mock.writes).toEqual(["remove:cursor"]);
+  expect(seen).toHaveBeenCalledTimes(1);
   expect(await screen.findByText("Orbyn stores nothing; Cursor keeps its own sign-in.")).toBeVisible();
 });
 
