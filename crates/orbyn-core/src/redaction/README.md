@@ -24,8 +24,8 @@ decide where each applies (Settings › Secrets, W4).
 
 Terminal blocks are redacted: a block's command, working directory and output go through the Terminal set before
 they are stored and again before they are answered, a hidden value becoming a run of dots, one per character
-(`host/blocks/store.rs`). The set does not reach the terminal's own screen or its scrollback, and a command over
-4096 characters is cut before its values are read, so a value the cut splits can keep its front. A terminal that
+(`host/blocks/store.rs`). A command or working directory over 4096 characters is redacted whole and then cut, so a
+value the cut splits keeps no front. The set does not reach the terminal's own screen or its scrollback. A terminal that
 carries a library workflow run's environment sets keeps no blocks at all: its output hides those exact values
 (`literal`, docs/execution-profiles-and-library.md), by literal match across chunks, whatever these settings say.
 What agents read is masked once, where a run starts
