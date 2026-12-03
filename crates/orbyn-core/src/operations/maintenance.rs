@@ -40,7 +40,8 @@ const REPORT_SETTING: &str = "storage_cleanup_report";
 const DAY: i64 = 24 * 60 * 60;
 /// A preview stops measuring one worktree after this many files.
 const MEASURE_LIMIT: usize = 200_000;
-const PARTIAL_REASON: &str = "Settled; measured only in part";
+/// Added after the rule reason when a size could only be measured in part.
+const PARTIAL_NOTICE: &str = "; measured only in part";
 
 /// The bytes under `path`, counting files only and following no link, and whether
 /// the walk stopped early at `MEASURE_LIMIT` files.
@@ -328,7 +329,9 @@ impl Core {
         Ok(CleanupPreview {
             count: groups.iter().map(|group| group.count).sum(),
             bytes: groups.iter().map(|group| group.bytes).sum(),
-            partial: entries.iter().any(|entry| entry.reason == PARTIAL_REASON),
+            partial: entries
+                .iter()
+                .any(|entry| entry.reason.ends_with(PARTIAL_NOTICE)),
             groups,
             entries,
         })
@@ -339,6 +342,29 @@ impl Core {
             .store
             .setting(REPORT_SETTING)?
             .and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    /// Whether a live thread, other than the one that owns the worktree, or a run on it, uses the
+    /// folder. A selected subfolder can be a different project while its live thread still owns
+    /// files in this same physical worktree.
+    fn worktree_in_use(&self, root: &Path, owner_thread: &str) -> Result<bool> {
+        for owner in self.store.list_projects()? {
+            for other in self.store.list_all_threads(&owner.id)? {
+                let live = other.active_run.is_some()
+                    || (other.id != owner_thread
+                        && other
+                            .lifecycle
+                            .as_ref()
+                            .is_none_or(|l| l.settled_at.is_none()));
+                if live
+                    && crate::util::canonicalize(Path::new(&other.cwd))
+                        .is_ok_and(|cwd| cwd.starts_with(root))
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     async fn sweep_worktrees(
@@ -388,21 +414,7 @@ impl Core {
                 let Some(reason) = reason else { continue };
                 let from_git = is_git_rule(&reason);
                 let root = crate::util::canonicalize(Path::new(&worktree.path))?;
-                let mut shared = thread.active_run.is_some();
-                // A selected subfolder can be a different project while its live
-                // thread still owns files in this same physical worktree.
-                for owner in self.store.list_projects()? {
-                    shared |= self.store.list_all_threads(&owner.id)?.iter().any(|other| {
-                        other.id != thread.id
-                            && (other.active_run.is_some()
-                                || other
-                                    .lifecycle
-                                    .as_ref()
-                                    .is_none_or(|l| l.settled_at.is_none()))
-                            && crate::util::canonicalize(Path::new(&other.cwd))
-                                .is_ok_and(|cwd| cwd.starts_with(&root))
-                    });
-                }
+                let shared = self.worktree_in_use(&root, &thread.id)?;
                 let mut entry = CleanupEntry {
                     kind: "worktree".to_owned(),
                     path: worktree.path.clone(),
@@ -411,6 +423,7 @@ impl Core {
                     eligible: !shared,
                     bytes: None,
                 };
+                let mut partial = false;
                 if shared {
                     "Another active thread uses it".clone_into(&mut entry.reason);
                 } else if dry_run {
@@ -425,9 +438,10 @@ impl Core {
                     } else {
                         let (bytes, cut) = tree_size(Path::new(&worktree.path));
                         entry.bytes = Some(bytes);
-                        if cut {
-                            PARTIAL_REASON.clone_into(&mut entry.reason);
-                        }
+                        partial = cut;
+                    }
+                    if partial {
+                        entry.reason = with_partial_notice(&entry.reason);
                     }
                 } else if from_git
                     && git_rule_reason(
@@ -444,14 +458,23 @@ impl Core {
                     entry.eligible = false;
                     "Changed while it was being checked".clone_into(&mut entry.reason);
                 } else {
-                    let removed = git(
-                        Path::new(&project.path),
-                        &["worktree", "remove", &worktree.path],
-                    )
-                    .await;
-                    match removed {
-                        Ok(_) => entry.removed = true,
-                        Err(error) => entry.reason = error.public_message(),
+                    // No run can start in this folder from here until the remove ends, and the
+                    // scan above is repeated once the fence is up: an admission already under
+                    // way has written its run by then.
+                    let _fence = self.workspace.fence_removal(&root);
+                    if self.worktree_in_use(&root, &thread.id)? {
+                        entry.eligible = false;
+                        "Another active thread uses it".clone_into(&mut entry.reason);
+                    } else {
+                        let removed = git(
+                            Path::new(&project.path),
+                            &["worktree", "remove", &worktree.path],
+                        )
+                        .await;
+                        match removed {
+                            Ok(_) => entry.removed = true,
+                            Err(error) => entry.reason = error.public_message(),
+                        }
                     }
                 }
                 entries.push(entry);
@@ -459,6 +482,11 @@ impl Core {
         }
         Ok(())
     }
+}
+
+/// The rule's own reason, kept, with the note that its size is only partly known.
+fn with_partial_notice(reason: &str) -> String {
+    format!("{reason}{PARTIAL_NOTICE}")
 }
 
 /// Where a worktree stands, read from Git alone (no network, no forge).
@@ -607,6 +635,13 @@ mod tests {
             core.cleanup_report().unwrap().is_none(),
             "no report is kept"
         );
+    }
+
+    #[test]
+    fn a_partial_measurement_keeps_the_rule_reason() {
+        let reason = with_partial_notice("Merged into main");
+        assert!(reason.starts_with("Merged into main"));
+        assert!(reason.ends_with(PARTIAL_NOTICE));
     }
 
     fn cleanup_core(dir: &TempDir) -> Core {
