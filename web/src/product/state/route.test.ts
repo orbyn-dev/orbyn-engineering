@@ -91,6 +91,9 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
     expect(parseRoute("#/settings/crew/dashboard")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
     expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew" });
+    // The old parser dropped empty segments, so an address it normalized still names the Dashboard rather than Settings.
+    expect(parseRoute("#/settings/crew/dashboard/?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/settings//crew/dashboard/")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
   });
 
   it("names the new escape pages and where the coverage map was opened from, and nothing else", () => {

@@ -216,8 +216,11 @@ export function parseRoute(hash: string): Route {
     return task !== null && isCrewTaskId(task) ? { name: "crew", tab: "flow", task } : { name: "not-found", path: address };
   }
   // The Dashboard was a Settings page (`#/settings/crew/dashboard?repo=`) before it moved into the Review tab. An old link or a
-  // bookmark opens the sub-view it named, with the project it named, instead of landing on Settings.
-  if (path === "#/settings/crew/dashboard") {
+  // bookmark opens the sub-view it named, with the project it named, instead of landing on Settings. The segments are compared the
+  // way the parser below reads them, so an address it normalized (a trailing slash, an empty segment) still names the Dashboard,
+  // while an extra nonempty segment names nothing and falls through to Settings.
+  const legacy = address.split("/").filter(Boolean);
+  if (legacy.length === 3 && legacy[0] === "settings" && legacy[1] === "crew" && legacy[2] === "dashboard") {
     return { name: "crew", tab: "review", view: "dashboard", ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}) };
   }
   const parts = address
