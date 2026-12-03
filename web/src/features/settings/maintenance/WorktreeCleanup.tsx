@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { queryPreferences, updatePreferences } from "../api";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { api, queryPreferences, updatePreferences } from "../api";
 import type { JsonValue } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import type { ProjectScopeGroup } from "../../../generated/ProjectScopeGroup";
@@ -24,33 +24,106 @@ const TITLE = "Automatic worktree cleanup";
 export const daysWhenTurnedOn = (current: number | null, draft: string): number =>
   current === null ? DEFAULT_DAYS : Number(draft) || DEFAULT_DAYS;
 
-type Policy = { mode?: string; rules?: { settled_after_days?: unknown } };
+type Policy = { mode?: string; rules?: Record<string, unknown> };
 const policy = (value: unknown): Policy => value !== null && typeof value === "object" ? value as Policy : {};
 
-/** Off or On, with the days a worktree stays after it settles (7 until set) beside it while On. */
-function CleanupSelect({ label, current, disabled, mixed, set }: { label: string; current: number | null; disabled: boolean; mixed?: boolean; set(days: number | null): void }) {
+type RuleKey = "settled_after_days" | "merged_after_days" | "unchanged_after_days";
+type Rules = Record<RuleKey, number | null>;
+type Mode = "off" | "custom" | "inherit";
+/**
+ * The three rules, in the order the page shows them. Merged's helper names the project's checked-out branch in the frame
+ * ("main"); the page does not know that branch, so it says it in general words.
+ */
+const RULES: { key: RuleKey; name: string; help?: string }[] = [
+  { key: "settled_after_days", name: "Settled" },
+  { key: "merged_after_days", name: "Merged", help: "Needs the work merged into the checked-out branch with Git. A squash merge does not count." },
+  { key: "unchanged_after_days", name: "Unchanged", help: "Nothing was done in the worktree since it was made." },
+];
+const NOTE = "Each rule counts its days from when the thread settled. 0 removes a worktree right after its thread settles.";
+const DAYS_ERROR = "Enter a whole number from 0 to 3650.";
+const OFF: Rules = { settled_after_days: null, merged_after_days: null, unchanged_after_days: null };
+
+const validDays = (draft: string) => /^\d+$/.test(draft.trim()) && Number(draft) <= 3650;
+const asDays = (value: unknown): number | null => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 3650 ? value : null;
+
+/** The rules a policy value puts in force. Only Settled falls back to the older global age; Merged and Unchanged are Off unless a Custom policy sets them. */
+function resolveRules(value: unknown, environment: unknown, legacyAge: number | null): Rules {
+  const selected = policy(value);
+  const own = selected.mode ? selected : policy(environment);
+  if (own.mode === "off") return OFF;
+  if (own.mode === "custom") return {
+    settled_after_days: asDays(own.rules?.settled_after_days), merged_after_days: asDays(own.rules?.merged_after_days),
+    unchanged_after_days: asDays(own.rules?.unchanged_after_days) };
+  return { ...OFF, settled_after_days: legacyAge };
+}
+/** Whether a project has its own Off or Custom policy; an empty or absent one inherits. */
+const modeOf = (value: unknown, own: boolean): Mode => {
+  const selected = policy(value).mode;
+  return own && (selected === "off" || selected === "custom") ? selected : "inherit";
+};
+
+/** Off or On, with the days a worktree stays after the thread settles (7 until set) beside it while On. */
+function RuleSelect({ label, current, disabled, set }: { label: string; current: number | null; disabled: boolean; set(days: number | null): void }) {
   const [draft, setDraft] = useState(String(current ?? DEFAULT_DAYS));
-  useEffect(() => { setDraft(String(current ?? DEFAULT_DAYS)); }, [current]);
+  const [touched, setTouched] = useState(false);
+  useEffect(() => { setDraft(String(current ?? DEFAULT_DAYS)); setTouched(false); }, [current]);
+  const invalid = !validDays(draft) && (touched || draft.trim() !== "");
   const commit = () => {
-    if (current === null || draft.trim() === "" || !Number.isFinite(Number(draft))) { setDraft(String(current ?? DEFAULT_DAYS)); return; }
-    const next = Math.max(0, Math.min(3650, Math.round(Number(draft))));
+    if (current === null) return;
+    if (!validDays(draft)) { setTouched(true); return; }
+    const next = Number(draft);
     setDraft(String(next));
     if (next !== current) set(next);
   };
-  return <span className="set-inline-control">
-    <select aria-label={label} disabled={disabled} value={mixed ? "mixed" : current === null ? "off" : "on"}
-      onChange={(event) => set(event.target.value === "on" ? daysWhenTurnedOn(current, draft) : null)}>
-      {mixed ? <option value="mixed" disabled>Mixed</option> : null}
-      <option value="off">Off</option><option value="on">On</option>
-    </select>
-    {current !== null && !mixed ? <span className="unit-field">
-      <input type="number" min={0} max={3650} step={1} aria-label={`${label}: days`} disabled={disabled} value={draft}
-        onChange={(event) => setDraft(event.target.value)} onBlur={commit}
-        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
-      <span className="t3" aria-hidden>days</span>
-    </span> : null}
+  const errorId = `${label.replace(/\W+/g, "-")}-days-error`;
+  return <span className="cleanup-rule-control">
+    <span className="set-inline-control">
+      <select aria-label={label} disabled={disabled} value={current === null ? "off" : "on"}
+        onChange={(event) => set(event.target.value === "on" ? daysWhenTurnedOn(current, draft) : null)}>
+        <option value="off">Off</option><option value="on">On</option>
+      </select>
+      {current !== null ? <span className="unit-field">
+        <input type="number" min={0} max={3650} step={1} aria-label={`${label}: days`} disabled={disabled} value={draft}
+          aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
+          onChange={(event) => setDraft(event.target.value)} onBlur={commit}
+          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
+        <span className="t3" aria-hidden>days</span>
+      </span> : null}
+    </span>
+    {invalid ? <span id={errorId} role="alert" className="field-error">{DAYS_ERROR}</span> : null}
   </span>;
 }
+
+/** The mode of one project: Off, Custom or Inherit (Mixed while the checkouts of one project disagree). */
+function ModeSelect({ label, mode, mixed, disabled, set }: { label: string; mode: Mode; mixed?: boolean; disabled: boolean; set(next: Mode): void }) {
+  return <select aria-label={label} disabled={disabled} value={mixed ? "mixed" : mode} onChange={(event) => set(event.target.value as Mode)}>
+    {mixed ? <option value="mixed" disabled>Mixed</option> : null}
+    <option value="off">Off</option><option value="custom">Custom</option><option value="inherit">Inherit</option>
+  </select>;
+}
+
+/** The three rule rows under a project: editable under Custom, the environment's values in muted text under Inherit, none under Off. */
+function RuleRows({ mode, rules, scopeLabel, disabled, setRule }: {
+  mode: Mode; rules: Rules; scopeLabel?: string; disabled: boolean; setRule(key: RuleKey, days: number | null): void;
+}) {
+  if (mode === "off") return null;
+  return <>{RULES.map(({ key, name, help }) => <div key={key} role="row" className="set-tr cleanup-rule">
+    <span role="cell" className="cleanup-rule-name">
+      <span className={mode === "custom" ? "t2" : "t3"}>{name}</span>
+      {help ? <span className="t3 cleanup-rule-help">{help}</span> : null}
+    </span>
+    {mode === "custom"
+      ? <span role="cell"><RuleSelect label={scopeLabel ? `${name} for ${scopeLabel}` : name} current={rules[key]} disabled={disabled} set={(days) => setRule(key, days)} /></span>
+      : <span role="cell" className="t3">{rules[key] === null ? "Off" : `${rules[key]} ${rules[key] === 1 ? "day" : "days"}`}</span>}
+  </div>)}</>;
+}
+
+/** The edit a mode change saves. Custom keeps what is in force now, so choosing it removes nothing and starts nothing by surprise. */
+const modeEdit = (mode: Mode, rules: Rules | null): PreferenceEdit =>
+  mode === "off" ? { op: "set", value: { mode: "off" } } : mode === "inherit" ? { op: "inherit" }
+    : { op: "set", value: rules ? { mode: "custom", rules } : { mode: "custom" } };
+/** One rule's edit; the service merges it into the project's rules and leaves the others as they are. */
+const ruleEdit = (key: RuleKey, days: number | null): PreferenceEdit => ({ op: "set", value: { mode: "custom", rules: { [key]: days } } });
 
 export function WorktreeCleanup() {
   const scope = useSettingsScope();
@@ -62,6 +135,7 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
   const scope = useSettingsScope();
   const read = useAsync("worktree-cleanup", (signal) => queryPreferences(
     { scope: query, keys: ["worktree_cleanup", "storage_cleanup"] }, signal), { keep: true });
+  const device = useAsync("settings-environment-label", (signal) => api.info(signal), { keep: true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
@@ -73,17 +147,12 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
   const row = snapshot.rows.find((entry) => entry.key === "worktree_cleanup");
   if (!row) return null;
   const legacy = snapshot.rows.find((entry) => entry.key === "storage_cleanup")?.environment.value;
-  const legacyAge = legacy && typeof legacy === "object" && !Array.isArray(legacy) ? legacy.worktree_settled_after_days : null;
+  const legacyAge = asDays(legacy && typeof legacy === "object" && !Array.isArray(legacy) ? legacy.worktree_settled_after_days : null);
   const all = snapshot.catalog.selection.kind === "all_projects";
   const disabled = busy || read.refreshing || snapshot.catalog.selection.kind === "unavailable";
-  const age = (value: unknown, inherit: unknown = row.environment.value): number | null => {
-    const selected = policy(value);
-    const own = !selected.mode ? policy(inherit) : selected;
-    const candidate = own.mode === "off" ? null : own.mode === "custom" ? own.rules?.settled_after_days : legacyAge;
-    return typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 0 && candidate <= 3650 ? candidate : null;
-  };
-  const turn = (days: number | null): PreferenceEdit => ({ op: "set",
-    value: days !== null ? { mode: "custom", rules: { settled_after_days: days } } : { mode: "off" } });
+  const environment = row.environment.value;
+  const rulesOf = (value: unknown) => resolveRules(value, environment, legacyAge);
+  const from = device.data?.environment_label ?? "this device";
   const guard = async (write: () => Promise<void>): Promise<boolean> => {
     if (disabled || pending.current) return false;
     pending.current = true; setBusy(true); setError(null);
@@ -104,64 +173,71 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
     updatePreferences({
       scope: target, membership_version: version, if_match: { [current.key]: current.revision }, edits: { [current.key]: edit } });
   const retry = error ? <p role="alert" className="field-error">{error} <Button small disabled={disabled} onClick={read.reload}>Retry</Button></p> : null;
-  if (all) return <ProjectsTable row={row} groups={snapshot.catalog.groups} age={age} turn={turn} disabled={disabled} retry={retry}
+  if (all) return <ProjectsTable row={row} groups={snapshot.catalog.groups} rulesOf={rulesOf} from={from} disabled={disabled} retry={retry}
     write={(group, edit) => guard(async () => {
       const target: ProjectScopesQuery = { selection: { kind: "project_group", group_key: group.key } };
       const fresh = await queryPreferences({ scope: target, keys: [row.key] });
       const current = fresh.rows.find((entry) => entry.key === row.key);
-      if (current) await put(target, fresh.catalog.version, current, edit(current));
+      if (current) await put(target, fresh.catalog.version, current, edit);
     })} />;
-  const ages = row.members.map((member) => age(member.view.value));
-  const mixed = ages.some((value) => value !== ages[0]);
-  const current = ages[0] ?? null;
+  const states = row.members.map((member) => ({ mode: modeOf(member.view.value, member.view.source === "project"), rules: rulesOf(member.view.value) }));
+  const first = states[0] ?? { mode: "inherit" as Mode, rules: rulesOf(environment) };
+  const mixed = states.some((state) => state.mode !== first.mode || (state.mode !== "off" && RULES.some(({ key }) => state.rules[key] !== first.rules[key])));
   const view = row.members[0]?.view ?? row.environment;
+  const save = (edit: PreferenceEdit) => { void guard(async () => { await put(query, snapshot.catalog.version, row, edit); }); };
   return <SettingGroup>
     {retry}
-    <SettingRow title={TITLE} description="Merged or archived worktrees, untouched for the days set" actions={
+    <SettingRow title={TITLE} actions={
       <div className="setting-inheritance-actions">
         <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} members={row.members} mixed={mixed}
           disabled={disabled} onResetOverrides={() => undefined} />
-        {view.source === "project" ? <Button small tone="quiet" disabled={disabled} aria-label={`Reset ${TITLE} to default`} title="Reset to inherited value"
-          onClick={() => { void guard(async () => { await put(query, snapshot.catalog.version, row, { op: "inherit" }); }); }}>Inherit</Button> : null}
-      </div>}>
-      <CleanupSelect label={TITLE} current={mixed ? null : current} mixed={mixed} disabled={disabled}
-        set={(days) => { void guard(async () => { await put(query, snapshot.catalog.version, row, turn(days)); }); }} />
-    </SettingRow>
+        <ModeSelect label={TITLE} mode={first.mode} mixed={mixed} disabled={disabled}
+          set={(next) => save(modeEdit(next, mixed ? null : first.rules))} />
+        {!mixed && first.mode === "inherit" ? <span className="t3">from {from}</span> : null}
+      </div>} />
+    {!mixed ? <div role="table" aria-label="Worktree cleanup rules" className="set-tbl cleanup">
+      <RuleRows mode={first.mode} rules={first.rules} disabled={disabled} setRule={(key, days) => save(ruleEdit(key, days))} />
+    </div> : null}
+    <div className="t3 cleanup-note">{NOTE}</div>
   </SettingGroup>;
 }
 
-/** Every project with its own switch (s-x-worktrees-cleanup). The settled-worktree counts and sizes have no data yet, so that column is left out. */
-function ProjectsTable({ row, groups, age, turn, write, disabled, retry }: {
+/** Every project with its own mode and rules (s-x-worktrees-cleanup-rules). The settled-worktree counts and sizes have no data yet, so that column is left out. */
+function ProjectsTable({ row, groups, rulesOf, from, write, disabled, retry }: {
   row: ScopedPreferenceRow;
   groups: ProjectScopeGroup[];
-  age(value: unknown): number | null;
-  turn(days: number | null): PreferenceEdit;
-  write(group: ProjectScopeGroup, edit: (current: ScopedPreferenceRow) => PreferenceEdit): Promise<boolean>;
+  rulesOf(value: unknown): Rules;
+  from: string;
+  write(group: ProjectScopeGroup, edit: PreferenceEdit): Promise<boolean>;
   disabled: boolean;
   retry: React.ReactNode;
 }) {
-  const columns = "minmax(0, 1fr) 230px";
   return <SettingGroup>
     {retry}
-    <div role="table" aria-label="Automatic worktree cleanup by project" className="set-tbl">
-      <div role="row" className="set-tr h" style={{ gridTemplateColumns: columns }}><span role="columnheader">Project</span><span role="columnheader">Automatic worktree cleanup</span></div>
+    <div role="table" aria-label="Automatic worktree cleanup by project" className="set-tbl cleanup">
+      <div role="row" className="set-tr h"><span role="columnheader">Project and cleanup rules</span><span role="columnheader">{TITLE}</span></div>
       {groups.map((group) => {
         const override = row.overrides.find((entry) => group.members.some((member) => member.project_id === entry.project_id));
         const value: JsonValue = override ? override.value : row.environment.value;
-        const current = age(value);
+        const mode = modeOf(value, override !== undefined);
+        const rules = rulesOf(value);
         const view = override ? { ...row.environment, value: override.value, source: "project" } : row.environment;
-        return <div role="row" key={group.key} className="set-tr" style={{ gridTemplateColumns: columns }}>
-          <span role="cell">{group.label}</span>
-          <span role="cell" className="set-inline-control">
-            <span className="setting-inheritance-actions">
-              <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} disabled={disabled}
-                onResetOverrides={() => undefined} />
+        return <Fragment key={group.key}>
+          <div role="row" className="set-tr">
+            <span role="cell">{group.label}</span>
+            <span role="cell" className="set-inline-control">
+              <span className="setting-inheritance-actions">
+                <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} disabled={disabled}
+                  onResetOverrides={() => undefined} />
+              </span>
+              <ModeSelect label={`${TITLE} for ${group.label}`} mode={mode} disabled={disabled} set={(next) => { void write(group, modeEdit(next, rules)); }} />
+              {mode === "inherit" ? <span className="t3">from {from}</span> : null}
             </span>
-            <CleanupSelect label={`${TITLE} for ${group.label}`} current={current} disabled={disabled}
-              set={(days) => { void write(group, () => turn(days)); }} />
-          </span>
-        </div>;
+          </div>
+          <RuleRows mode={mode} rules={rules} scopeLabel={group.label} disabled={disabled} setRule={(key, days) => { void write(group, ruleEdit(key, days)); }} />
+        </Fragment>;
       })}
     </div>
+    <div className="t3 cleanup-note">{NOTE}</div>
   </SettingGroup>;
 }
