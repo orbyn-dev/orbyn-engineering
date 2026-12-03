@@ -95,7 +95,7 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
                     {notices.map((notice) => (
                       <div key={notice.file} className="set-notice-doc">
                         <span className="set-notice-file">{notice.file}</span>
-                        <pre>{notice.text}</pre>
+                        <pre tabIndex={0} aria-label={`${entry.name} ${notice.file} licence text`}>{notice.text}</pre>
                       </div>
                     ))}
                   </div>

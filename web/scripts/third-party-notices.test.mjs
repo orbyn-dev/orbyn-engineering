@@ -48,4 +48,16 @@ describe("third-party notices in the build", () => {
     expect(result.stderr).toContain("Licence notices missing from the build");
     expect(result.stderr).toContain("@fontsource-variable/geist LICENSE");
   });
+
+  it("fails when the app's code lost only one notice (mermaid notice removed)", () => {
+    // Mermaid's longest bundler-safe line is a shared MIT line other packages' notices carry, so a
+    // per-package check that trusted one line would still pass with mermaid's whole notice gone. Drop
+    // only mermaid's notice from the bundled app code and leave every other notice in place.
+    const dropped = JSON.parse(JSON.stringify(lists));
+    dropped.scripts.find((entry) => entry.name === "mermaid").notices = [];
+    const result = run(build(JSON.stringify(dropped)));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Licence notices missing from the build");
+    expect(result.stderr).toContain("mermaid LICENSE");
+  });
 });

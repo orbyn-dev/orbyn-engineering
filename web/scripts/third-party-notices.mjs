@@ -21,15 +21,17 @@ const BUNDLED = new Set([".js", ".css", ".html"]);
 const SAFE_LINE = /^[\w .,;:()[\]/&%+-]{32,}$/;
 
 /**
- * The longest line of a notice the built output can be searched for. Whitespace is ignored on both
- * sides, so a line the bundler indents or wraps still matches.
+ * Every line of a notice the built output can be searched for: the copyright line together with the
+ * licence body, each line long enough and plain enough to survive a bundler untouched. Whitespace is
+ * ignored on both sides, so a line the bundler indents or wraps still matches. A whole notice is
+ * present only when all of them are, so a shared licence line cannot stand in for a package whose own
+ * copyright line is gone.
  */
-export function noticeMarker(text) {
-  const lines = String(text)
+export function noticeMarkers(text) {
+  return String(text)
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => SAFE_LINE.test(line));
-  return lines.sort((a, b) => b.length - a.length)[0];
 }
 
 /** One heading and the whole notice text per package notice, in the order the licence list has them. */
@@ -80,8 +82,9 @@ export function missingNotices(lists, directory) {
   const missing = [];
   for (const entry of lists.scripts) {
     for (const notice of entry.notices ?? []) {
-      const marker = noticeMarker(notice.text);
-      if (!marker || !bundled.includes(marker.replace(/\s+/g, ""))) {
+      const markers = noticeMarkers(notice.text);
+      const present = markers.length > 0 && markers.every((marker) => bundled.includes(marker.replace(/\s+/g, "")));
+      if (!present) {
         missing.push(`${entry.name} ${notice.file} (bundled)`);
       }
     }
@@ -102,8 +105,8 @@ if (isMain()) {
   const lists = JSON.parse(readFileSync(join(web, "src", "features", "settings", "licenses.json"), "utf8"));
   const markdown = noticeMarkdown(lists);
   writeFileSync(join(directory, NOTICES_FILE), markdown);
-  // The written file must hold every notice word for word; the check above only proves the app kept one
-  // line of each.
+  // The written file must hold every notice word for word; the check above only proves the app kept the
+  // bundler-safe lines of each.
   const written = readFileSync(join(directory, NOTICES_FILE), "utf8").replace(/\s+/g, "");
   const missing = missingNotices(lists, directory);
   for (const entry of lists.scripts) {

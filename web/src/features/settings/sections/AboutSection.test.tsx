@@ -44,6 +44,18 @@ describe("Open-source licences", () => {
     expect(screen.queryAllByRole("button", { name: /notice for/ })).toHaveLength(0);
   });
 
+  it("lets a keyboard reach and scroll a long notice (licence text is keyboard reachable)", async () => {
+    const user = userEvent.setup();
+    list();
+    await user.click(screen.getByRole("button", { name: "Read the OFL-1.1 notice for @fontsource-variable/geist" }));
+    // Safari does not make a plain overflow container a tab stop, so the scrollable notice needs its own
+    // tabindex and an accessible name to be reachable and announced by keyboard.
+    const pre = screen.getByLabelText("@fontsource-variable/geist LICENSE licence text");
+    expect(pre.tagName).toBe("PRE");
+    expect(pre).toHaveAttribute("tabindex", "0");
+    expect(pre).toHaveAccessibleName("@fontsource-variable/geist LICENSE licence text");
+  });
+
   it("keeps filtering the list with a notice open", async () => {
     const user = userEvent.setup();
     list();
