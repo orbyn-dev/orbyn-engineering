@@ -198,7 +198,9 @@ async fn scratch_git_dir(dir: &Path) -> Option<PathBuf> {
 /// not a registered checkout, which is removed as a plain folder.
 fn scratch_metadata_git_dir(dir: &Path) -> Option<PathBuf> {
     let gitfile = std::fs::read_to_string(dir.join(".git")).ok()?;
-    let record = Path::new(gitfile.trim().strip_prefix("gitdir: ")?);
+    // Git may write the record path relative to the checkout (`worktree.useRelativePaths`). Joining an absolute path
+    // replaces the checkout, so both forms resolve.
+    let record = dir.join(gitfile.trim().strip_prefix("gitdir: ")?);
     let common = match std::fs::read_to_string(record.join("commondir")) {
         Ok(common) => record.join(common.trim()),
         // No `commondir` file: the record's own path names the Git directory. Git writes forward slashes; a test fixture
@@ -834,5 +836,21 @@ mod tests {
         );
         // A plain folder has no metadata, so it is removed as a folder.
         assert_eq!(scratch_metadata_git_dir(root.path()), None);
+        // Git may write the record path relative to the checkout (`worktree.useRelativePaths`): it resolves from there.
+        let relative_meta = root.path().join("relative-meta");
+        let relative_record = relative_meta.join("worktrees").join("co3");
+        std::fs::create_dir_all(&relative_record).unwrap();
+        std::fs::write(relative_record.join("commondir"), "../..\n").unwrap();
+        let relative = root.path().join("co3");
+        std::fs::create_dir_all(&relative).unwrap();
+        std::fs::write(
+            relative.join(".git"),
+            "gitdir: ../relative-meta/worktrees/co3\n",
+        )
+        .unwrap();
+        assert_eq!(
+            scratch_metadata_git_dir(&relative),
+            Some(crate::util::canonicalize(&relative_meta).unwrap())
+        );
     }
 }
