@@ -61,10 +61,12 @@ it("walks the overview, agents, projects and access, saving the chosen access mo
   expect(screen.getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("b")?.textContent)).toEqual(["Supervised", "Auto", "Full access"]);
   await user.click(screen.getByRole("radio", { name: /Full access/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  // With saved history to bring in, access leads to the import step rather than closing at once.
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  // With saved history to bring in, access leads to the import step's ready state rather than closing at once.
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   expect(wizardWrites()).toHaveLength(1);
   expect(wizardWrites()[0]).toMatchObject({ method: "PUT", body: { edits: { default_permission_mode: { op: "set", value: "full_access" } } } });
+  // Nothing is imported until Import is pressed; pressing it switches to the progress view.
+  await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   await vi.waitFor(() => expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Finish" }));
   await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -112,7 +114,7 @@ it("a project added in the Welcome flow makes its sessions importable at Continu
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
   // Continue reads the scan fresh; this read (call 1) finds the newly-importable session, so the import step opens.
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   expect(onClose).not.toHaveBeenCalled();
   expect(scanCall).toBe(2);
 });
@@ -150,9 +152,10 @@ it("Back then Continue while the import runs reopens the step on the same sessio
   const held = holdFetch("POST", "/api/history/import", { times: 1 });
   useUi.getState().setWelcomeStep(3);
   render(<WelcomeWizard onClose={() => undefined} />);
-  // Continue reads the scan fresh, opens the step, and the import task starts.
+  // Continue reads the scan fresh and opens the step's ready state; pressing Import starts the task.
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Import 2 sessions" }));
+  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
   await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
   // Back to the access step, then Continue again while the import runs on.
   await user.click(screen.getByRole("button", { name: "Back" }));
@@ -179,9 +182,10 @@ it("a wizard that remounts while the import runs observes the running task and n
   const held = holdFetch("POST", "/api/history/import", { times: 1 });
   useUi.getState().setWelcomeStep(3);
   const firstWizard = render(<WelcomeWizard onClose={() => undefined} />);
-  // Continue opens the import step over the default scan's sessions and starts the task.
+  // Continue opens the import step's ready state over the default scan's sessions; Import starts the task.
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Import 2 sessions" }));
+  expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
   await waitFor(() => expect(wireWrites().filter((call) => call.path === "/api/history/import")).toHaveLength(1));
   // WelcomeHost tears the wizard down and mounts a fresh one; the step stays open (welcomeStep is in the store),
   // so the new wizard renders the import step with its own empty toImport before any scan at Continue.
@@ -211,9 +215,9 @@ it("Back is unavailable while Continue is still reading the scan (frame welcome-
   // While the scan is pending, Back is disabled so a late scan cannot override the person's navigation.
   await waitFor(() => expect(scan.signals.length + wire().filter((call) => call.path === "/api/history/sessions").length).toBeGreaterThan(0));
   expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
-  // The scan returns importable sessions, so the flow completes on the access-step path: the import step opens.
+  // The scan returns importable sessions, so the flow completes on the access-step path: the import step's ready state opens.
   scan.release();
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   expect(onClose).not.toHaveBeenCalled();
 });
 
@@ -262,8 +266,8 @@ it("returning from the history step to a new choice writes it against the latest
   await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked());
   await user.click(screen.getByRole("radio", { name: /Full access/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  // The history step opens because the scan found importable sessions.
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  // The history step's ready state opens because the scan found importable sessions.
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   await vi.waitFor(() => expect(wizardWrites()).toHaveLength(1));
   // Back returns to the access step, after the first save.
   await user.click(screen.getByRole("button", { name: "Back" }));
@@ -290,13 +294,13 @@ it("continuing without changing the choice after returning does not write again 
   await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked());
   await user.click(screen.getByRole("radio", { name: /Full access/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  expect(await screen.findByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   await vi.waitFor(() => expect(wizardWrites()).toHaveLength(1));
   // Back, then Continue with the choice unchanged: the saved value now matches, so no second write.
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(await screen.findByRole("radio", { name: /Full access/ })).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  await screen.findByRole("heading", { name: "Bringing in your agent history" });
+  await screen.findByRole("heading", { name: "Bring in your agent history" });
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(wizardWrites()).toHaveLength(1);
 });

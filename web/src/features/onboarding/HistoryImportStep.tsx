@@ -5,23 +5,53 @@ import { Button } from "../../ui/controls";
 
 /**
  * The welcome flow's last step: bring the agent sessions the scan found in as threads,
- * one at a time, showing how far it has reached. The task lives outside this component in the
- * history-import store, so going Back and returning observes the one running import rather than
- * starting a second. The import runs client-side off the same per-session API that Settings uses,
- * so Run in background simply closes the welcome and lets the loop finish on its own; there is no
+ * one at a time, showing how far it has reached. Nothing is written until the person presses
+ * Import: the step opens on a ready state that names what will be brought in, and only the
+ * Import click starts the task. The task lives outside this component in the history-import
+ * store, so going Back and returning observes the one running import rather than starting a
+ * second. The import runs client-side off the same per-session API that Settings uses, so Run in
+ * background simply closes the welcome and lets the loop finish on its own; there is no
  * server-side progress to subscribe to.
  */
 export function HistoryImportStep({ sessions, onBack, onFinish }: { sessions: readonly HistorySession[]; onBack(): void; onFinish(): void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const task = useHistoryImport();
+  // The ready state and the progress state carry different headings; focus moves to whichever is shown.
+  const started = task !== null;
 
-  useEffect(() => heading.current?.focus(), []);
+  // Focus the heading of whichever state is on screen, for screen-reader and keyboard users, and again
+  // when pressing Import swaps the ready heading for the progress one.
+  useEffect(() => heading.current?.focus(), [started]);
 
-  // Start on mount, or observe the task a previous mount left running over the same scan. An empty
-  // sessions prop starts nothing, so a remount with no sessions observes the running task.
-  useEffect(() => {
-    startHistoryImport(sessions);
-  }, [sessions]);
+  // Before the person presses Import, no task exists: show what will be brought in and start nothing.
+  // An empty sessions prop would start nothing anyway, but a remount with no sessions must observe the
+  // running task, not show a ready state, so the empty-prop case is left to the progress view below.
+  if (task === null && sessions.length > 0) {
+    const engines = engineNames(sessions);
+    return (
+      <>
+        <h2 id="welcome-title" ref={heading} tabIndex={-1}>
+          Bring in your agent history
+        </h2>
+        <p className="welcome-quiet">
+          {sessions.length} saved {sessions.length === 1 ? "session" : "sessions"} from {engines} will become threads in your trusted projects.
+        </p>
+        <div className="welcome-wizard-actions">
+          <Button small onClick={onBack}>
+            Back
+          </Button>
+          <span className="welcome-actions-end">
+            <Button small onClick={onFinish}>
+              Skip
+            </Button>
+            <Button small tone="primary" onClick={() => startHistoryImport(sessions)}>
+              Import {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
+            </Button>
+          </span>
+        </div>
+      </>
+    );
+  }
 
   // Render the running task's totals when one exists, so a remount with an empty prop still shows its
   // real progress; fall back to this mount's own sessions before any task has started.
@@ -71,4 +101,15 @@ export function HistoryImportStep({ sessions, onBack, onFinish }: { sessions: re
       </div>
     </>
   );
+}
+
+/** The distinct engines these sessions came from, display-cased and joined as a plain English list. */
+function engineNames(sessions: readonly HistorySession[]): string {
+  const seen: string[] = [];
+  for (const session of sessions) {
+    const name = session.engine.charAt(0).toUpperCase() + session.engine.slice(1);
+    if (!seen.includes(name)) seen.push(name);
+  }
+  if (seen.length <= 1) return seen[0] ?? "";
+  return `${seen.slice(0, -1).join(", ")} and ${seen[seen.length - 1]}`;
 }
