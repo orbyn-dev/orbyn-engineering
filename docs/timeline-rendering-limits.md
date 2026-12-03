@@ -94,7 +94,8 @@ service.") and opens no tab, and a failed read leaves the entry out. An empty li
 with an unavailable platform is a different state, and it draws only while the entry
 opens: with a platform still available the panel shows that platform's sentence
 above the empty list; with every reported platform unavailable, the setup hub
-answering opens the hub (Platform step, the sentence on Tools); with neither, the
+answering opens the hub (Platform step; that platform's sentence on the Tools step,
+for the platform chosen there); with neither, the
 entry stays disabled with that platform's sentence — or the client's "No device
 tools were found on this computer." when the service sends none — and no Devices
 tab opens. A list with no platform status at all stays offered. The only other
