@@ -2553,8 +2553,11 @@ the beta states its gap and offers no action, since both actions it could draw
 (Open, Sign in again) are rows of that page. OpenCode reports its version through
 the bounded CLI probe; compatibility still comes only from the authenticated
 manifest. Without an OpenCode entry its support stays Unknown. Its detail page
-shows reported version, login, location and models; Crew tier mapping remains
-Planned.
+shows reported version, login, location and models, and its Crew tier mapping row
+opens Settings › Crew: the mapping is built there (the `GET` and save routes under
+`/api/crew/settings/engine-tiers`), and both the row and that Settings page exist
+only while Crew Preview is on, so the row is left out when the service says Crew is
+off rather than linking to a page this device lacks.
 
 The ACP driver offers protocol version 1, the only one it speaks. An agent that answers 2
 in version 1's shape (`agentInfo`, `agentCapabilities`), as some shipped agents do, runs as

@@ -35,7 +35,7 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | C4 | partial | Orchestrator summaries: action-specific wording, failures not counted | native qualification on a provider other than the observed Codex 0.160.0, still needs a hands-on run in the packaged app; the packaged CI jobs start no turn and drive no webview; the same success,… |
 | C10 | partial | Claude task lists: Tasks row via env flag | a live Claude turn that actually calls the modern task tools; the text-only creation fixture has a null parent ID, so nested subagent traffic is not established; the engine opts into them itself,… |
 | C19 | partial | Media in messages: image gallery, video, save/copy path | a sent attachment opens in the dialog on its own instead of joining its message's gallery, remote video, HTTP images and unsupported remote image formats remain unavailable under the closed… |
-| C31 | partial | Right panel tabs: add-tab menu (Browser, Terminal, Files, Diff, Pull request, Linked pull requests, Device, Side chat), mute tab, close, maximize, resize handle, sheet on small screens | checked: no Device surface exists anywhere (H20 is open), so the disabled Device entry is correct and was not built; browser mute is refused because a previewed page is streamed JPEG frames with… |
+| C31 | partial | Right panel tabs: add-tab menu (Browser, Terminal, Files, Diff, Pull request, Linked pull requests, Device, Side chat), mute tab, close, maximize, resize handle, sheet on small screens | checked: the Devices panel, its tabs and its live view are built (`DevicesPanel.tsx`, `PanelHost.tsx`; docs/devices.md), and the add-menu entry is built (#1203), so the disabled entry seen there is the service's own reason, not a missing surface; on a phone the row is not drawn at all, whatever the device list answers; the two states stay apart: with no device list — a missing `GET /api/devices` route, which draws the entry disabled with the client's own sentence ("Devices are not available on this service.") and opens no tab, or a failed read, which leaves the entry out — the panel draws no list, while an empty list with an unavailable platform draws the panel with that platform's sentence only while a platform is still available, opens the setup hub instead when every reported platform is unavailable and the hub answers (Platform step; that platform's sentence on the Tools step, for the platform chosen there), and otherwise keeps the entry disabled with that platform's sentence, or the client's "No device tools were found on this computer." when the service sends none, and no Devices tab opens; a list with no platform status at all stays offered; browser mute is refused because a previewed page is streamed JPEG frames with… |
 | C37 | partial | Sentence tool trace: each tool call is a verb-object row with kind icon; calls group in fives with a count summary; live view bounded to 30 rows; turn folds to a summary at the end | native qualification on a provider other than the observed Codex 0.160.0, still needs a hands-on run in the packaged app; the packaged CI jobs start no turn and drive no webview; the real Codex… |
 | C40 | partial | Rich question content: agent questions render Markdown, strict Mermaid diagrams and checkout images through the thread's files route; remote images become links; raw HTML and SVG stay text (no charts; Mermaid SVG renders inline; no other SVG or HTML is rendered) | live-provider question and native qualification. A real Codex 0.166.0 turn through the real service on 5 November 2026 answered the request to ask a question with "I can't use AskUserQuestion here… |
 
@@ -73,13 +73,13 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | H10 | partial | Browser profiles: named profiles, clear profile | the profile settings surface is missing |
 | H16 | partial | Take control: agent/human handover, read-only watch | agent control of a preview is missing |
 | H17 | partial | Remote clipboard, file picker, downloads: bridged to device | not observed in the packaged desktop app, where the clipboard and a blob download go through the system web view |
-| H20 | open | Device panel: live iOS Simulator or Android Emulator |  |
-| H21 | open | Device setup: three-step hub, platform, agent access |  |
-| H22 | open | Device tabs and float: multiple tabs, rename, float over chat |  |
-| H23 | open | Device input: touch, type, Home, Back, Recents, rotate, power |  |
+| H20 | partial | Device panel: live iOS Simulator or Android Emulator | the panel, its per-device view and tabs and its live screen are built, the live screen polling the service's own `frame` action; it has not run against a real adb, emulator or simulator |
+| H21 | partial | Device setup: three-step hub, platform, agent access | the three-step hub, the platform choice, the agent-device row and its one install, and the agent-access switch are built; the adb, emulator and xcrun rows show no vendor steps because the service sends none, and the agent-device CLI stays with H27 |
+| H22 | partial | Device tabs and float: multiple tabs, rename, float over chat | tabs, rename, close, the `+` picker and the float over chat are built and mounted in the app shell, and the tabs ran on a real Mac; the service was exercised for listing only, so no device action ran on a real device |
+| H23 | partial | Device input: touch, type, Home, Back, Recents, rotate, power | Back, Home, Recents, Rotate and Power off are built, and Android tap, swipe, scroll and typing send the service's own actions; iOS Home and Rotate stay Planned, and no real device received touch or text |
 | H24 | open | 3D device view: model with fold and hinge controls |  |
 | H25 | open | Android fold controls: fold or unfold |  |
-| H26 | open | Device tools drawer: appearance, text, accessibility, location, permissions, push |  |
+| H26 | partial | Device tools drawer: appearance, text, accessibility, location, permissions, push | the drawer, its six tabs and the service's read, write and push routes are built and ran on a real iOS simulator; the accessibility tree is still Planned and Android ran only against a stand-in adb |
 | H27 | open | Agent devices: `agent-device` CLI, permission toggle |  |
 | H31 | open | Device tool versions: check and auto install |  |
 | H33 | open | SnapShots: window capture to draft with app metadata |  |
@@ -584,26 +584,27 @@ Decided 2026-11-12: a block is one command or script the app itself runs (projec
 | `reduced` | sheet translateY 100% to 0; scrim opacity; drag follows the pointer 1:1 | missing | P1 |
 | `reduced` | sheet translateY 100% to 0; scrim opacity; drag follows the pointer 1:1 | missing | P1 |
 
-## Appendix C: unfinished rows that have no design yet
+## Appendix C: unfinished rows and the frames that now draw them
 
-Checked 2026-11-11 against the 573 frame ids in `engineer-designs.html` in `orbyn-designs`. The Designer has this list. Build these only from merged frames.
+Checked 2026-11-11 against the 573 frame ids in `engineer-designs.html` in `orbyn-designs`, when none of these groups had a frame. Updated 2026-12-04: the Designer confirms all 15 groups now have frames (Engineer Designs v420), and each prefix below was checked against the frame ids in `engineer-designs.html`, `engineer-designs-2.html` and `crew-designs.html` in `orbyn-designs`. Build these only from merged frames, and ask the Designer whether a group's by-eye pass has merged first.
 
-| Rows | Needs designing | Closest existing frames |
+| Rows | What the frames draw | Frame ids |
 | --- | --- | --- |
-| H20–H27, H31, N11 | Device panel: setup hub (platform, agent access), live iOS Simulator / Android Emulator, device tabs and float over chat, touch/type/Home/Back/Recents/rotate/power, 3D view with fold and hinge, tools drawer (appearance, text, accessibility, location, permissions, push), agent-device permission toggle, tool versions check and install | `x-browser-device` only |
-| H33, H34, K49 | SnapShots: window capture to a draft with app metadata, per-platform setup, Settings (shortcut, sound, flash, animations) | none |
-| H35 | Preview more menu: hard reload, DevTools, separate window, move to another panel, device tools | partial in preview frames |
-| I10 | MCP app access approvals (elicitation) | none |
-| I17, I20, I22, I25–I27, I46–I50, I62 | Per-provider states: Cursor per-instance sign-in and API key override; Grok, Antigravity, Pi, Muse, fx, Kimi and the extra engines (sign-in, models, limited-support label, unobserved-platform notes) | generic `s-x-provider-*` |
-| I31 | ACP v1/v2 negotiation: "Preview protocol" label and fallback notice | none |
-| I38, I39 | Provider install (start, progress, cancel, remove) and Update all | `s-x-provider-add`, `s-x-provider-detail-update` |
-| J4, J12, J14 | Usage: environment filter with scanning and stale figures; Claude subscription windows; Antigravity, OpenCode Go, Cursor and Grok limits | `usage-*`, `thread-details-limit-*` |
-| K35 | Welcome wizard steps for computers and agents | `welcome-*` (project steps only) |
-| F3 | Multi-account host picker (an account per host, host off) | none |
-| L27 | Scoped access: the 16 permission scopes and guarded actions | none |
-| C10, C40 | Claude task lists row; rich question content (Markdown, Mermaid, checkout images, remote images as links; raw HTML and SVG stay text, no charts; Mermaid SVG renders inline; no other SVG or HTML is rendered) | `question`, `tc-plan` |
-| C4 | Orchestrator summaries: action-specific wording, failures not counted | `tc-group-counts` |
-| P6 | Update tracks: Stable and Nightly switching | `update-*`, `s-x-maint-updates*` |
-| K25, P23, P24 | Dock badge and native View/Edit/Window menus: a short spec sheet, not full frames | none |
+| H20–H27, H31, N11 | Device panel: setup hub, live iOS Simulator / Android Emulator, input, fold and hinge, tools drawer, agent-device permission, Windows device list | `device-setup-*`, `device-input-android*`, `device-fold-hinge`, `device-tools-*`, `device-agent-permission*`, `devices-list-windows` |
+| H33, H34, K49 | SnapShots: capture to a draft, per-platform setup, Settings | `snapshot-*`, `snapshot-settings-*`, `snapshot-setup-*` |
+| H35 | Preview more menu | `preview-more-*` |
+| I10 | MCP app access approvals (elicitation) | `mcpaccess-*`, `mcp-appinfo-*` |
+| I17, I20, I22, I25–I27, I46–I50, I62 | Per-provider states for Cursor, Grok, Antigravity, Pi, Muse, fx, OpenCode, Kimi and the extra engines | `provider-cursor`, `provider-grok`, `provider-antigravity`, `provider-pi`, `provider-muse`, `provider-fx`, `provider-opencode`, `provider-extras`, `engine-acp-kimi-states` |
+| I31 | ACP v1/v2 negotiation: label, fallback notice, detail | `acp-label`, `acp-fallback`, `acp-detail` |
+| I38, I39 | Provider install and Update all | `install-*`, `s-x-provider-add` |
+| J4, J12, J14 | Usage: environment filter, Claude subscription windows, provider limits | `usage-env-*`, `usage-claude-windows-*`, `usage-providers` |
+| K35 | Welcome wizard steps for computers and agents | `welcome-agents*`, `t3gap-welcome-page*` |
+| F3 | Multi-account host picker | `host-picker-*` |
+| L27 | Scoped access: the permission scopes and guarded actions | `scopes-*` |
+| C10, C40 | Claude task lists row; rich question content | `tasklist-*`, `question-rich-*` |
+| C4 | Orchestrator summaries | `summary-work-group` |
+| P6 | Update tracks: Stable and Nightly switching | `update-tracks-*` |
+| K25, P23, P24 | Dock badge and native View/Edit/Window menus (spec sheets) | `spec-native-dock`, `spec-native-menus` |
+| KC3 | One needs-you source across the board, dashboard, inbox and review queue | `needs-one-source-*` (ten, in `crew-designs.html`), `needsyou-empty` |
 
 No design needed (behaviour, packaging or protocol only): B8, O-rows, P3 engine side, P22, P25, P26, P35, R1–R14. Not doable stays as recorded: A54, P20, I24.

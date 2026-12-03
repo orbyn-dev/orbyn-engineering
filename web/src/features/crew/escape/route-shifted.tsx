@@ -2,13 +2,14 @@ import { Planned } from "../capacity/Planned";
 import { Frame } from "../shared/Frame";
 import { Btn, Ic } from "../shared/parts";
 
-/** Why the counts route and the tie-break are not built, in the words their pills give. */
-const WHY_COUNTS = "GET /api/crew/escapes/counts (per engine for a task’s area) is not built";
+/** Why this frame and its tie-break are still drawn, in the words their pills give. */
+const WHY_COUNTS = "the per-area counts read (GET /api/crew/escapes/counts?project=&area=) is built; this frame is not wired to it yet";
 
 /**
  * Crew Designs v79, frame `escape-route-shifted`: a tie between two engines, with the escape counts Not measured. The
- * counts route and the tie-break are Planned and the Router reads no escape count in v1, so the counts did not decide
- * between them. Engines, areas and task text here are the design’s sample.
+ * per-area counts read is built (`GET /api/crew/escapes/counts?project=&area=`) and this frame is not wired to it; the
+ * tie-break is Planned, and the Router reads no escape count in v1, so the counts did not decide between them. Engines,
+ * areas and task text here are the design’s sample.
  */
 export function EscapeRouteShifted() {
   return (

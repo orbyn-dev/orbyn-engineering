@@ -3,11 +3,11 @@ import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import { startProject, type Service } from "./service";
 
 /**
- * G18, the Crew dashboard on the real routes: Settings › Crew › Dashboard reads `GET /api/crew/dashboard` with the
- * project, the period and the person's UTC offset; on a repository with no merges the service answers real zero figures
- * and its own sample thresholds, the page draws those as "0 of 0 / too few for a rate", "Not measured" and "no merges"
- * rather than invented numbers, and the Right now row reads the one needs-you field. A project the service does not know
- * answers 404. The Review tab that holds this page in the designs is Planned, so it is a Settings page.
+ * G18, the Crew dashboard on the real routes: the Dashboard sub-view of the Crew Review tab (`#/crew/review/dashboard`) reads
+ * `GET /api/crew/dashboard` with the project, the period and the person's UTC offset; on a repository with no merges the service
+ * answers real zero figures and its own sample thresholds, the page draws those as "0 of 0 / too few for a rate", "Not measured"
+ * and "no merges" rather than invented numbers, and the Right now row reads the one needs-you field. A project the service does
+ * not know answers 404. The designs draw this page inside the Review tab (Crew Designs "23. Dashboard"), and so does the app.
  */
 
 const WINDOW = { width: 1500, height: 1000 };
@@ -50,7 +50,7 @@ test("the dashboard reads the real route with the period and offset, and draws i
   // The page's own read carries the project, the 60-day period and the person's offset.
   const reads: URL[] = [];
   dashboardReads(page, reads);
-  await page.goto(`${service.page}#/settings/crew/dashboard?repo=${projectId}`);
+  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible({ timeout: PAGE_READY });
   await expect.poll(() => reads.length).toBeGreaterThan(0);
   const asked = reads.at(-1)!;

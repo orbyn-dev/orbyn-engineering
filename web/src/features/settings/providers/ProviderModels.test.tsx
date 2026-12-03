@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 import type { EngineStatus } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
+import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderDetail } from "./ProviderDetail";
 
@@ -12,6 +13,7 @@ const store = { instances: [], raw: [], disabled: false, save: async () => null 
 
 it("limits the OpenCode detail page to its reported facts and models", async () => {
   installMockFetch();
+  useConnection.setState({ crewPreview: true });
   const opencode = { ...engine, id: "opencode", name: "OpenCode", tier: "acp", path: "/opt/opencode", version: "2.2.5", support: "unknown" } as EngineStatus;
   render(<ProviderDetail engine={opencode} store={store} onBack={() => undefined} onEdit={() => undefined} />);
   expect(screen.getByText("2.2.5")).toBeVisible();
@@ -19,8 +21,30 @@ it("limits the OpenCode detail page to its reported facts and models", async () 
   expect(screen.getByText("Models", { selector: "p" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Remove OpenCode" })).toBeNull();
   expect(screen.getByText("Crew tier mapping")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Open Settings › Crew" })).toBeDisabled();
-  expect(screen.getByText("Planned")).toBeVisible();
+  // The mapping is built in Settings › Crew, so its link is live and no Planned mark is drawn beside it.
+  expect(screen.getByRole("button", { name: "Open Settings › Crew" })).toBeEnabled();
+  expect(screen.queryByText("Planned")).toBeNull();
+});
+
+it("opens the Crew tier mapping from the OpenCode page", async () => {
+  installMockFetch();
+  useConnection.setState({ crewPreview: true });
+  window.location.hash = "";
+  const user = userEvent.setup();
+  const opencode = { ...engine, id: "opencode", name: "OpenCode", tier: "acp", path: "/opt/opencode", version: "2.2.5", support: "unknown" } as EngineStatus;
+  render(<ProviderDetail engine={opencode} store={store} onBack={() => undefined} onEdit={() => undefined} />);
+  await user.click(screen.getByRole("button", { name: "Open Settings › Crew" }));
+  expect(window.location.hash).toBe("#/settings/crew");
+});
+
+it("leaves out the Crew tier mapping while Crew Preview is off", () => {
+  installMockFetch();
+  useConnection.setState({ crewPreview: false });
+  const opencode = { ...engine, id: "opencode", name: "OpenCode", tier: "acp", path: "/opt/opencode", version: "2.2.5", support: "unknown" } as EngineStatus;
+  render(<ProviderDetail engine={opencode} store={store} onBack={() => undefined} onEdit={() => undefined} />);
+  // The tier read and its Settings page answer only while Crew is on, so the row is not drawn to a page this device lacks.
+  expect(screen.queryByText("Crew tier mapping")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open Settings › Crew" })).toBeNull();
 });
 
 it("keeps Remove on a named OpenCode instance, but not on the built-in OpenCode", async () => {

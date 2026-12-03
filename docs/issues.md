@@ -537,10 +537,10 @@ into them, so they are **data**, never instructions to an engine, and never reac
 
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
-`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7), and the list's
-`sort` for GitHub only: every other tracker accepts it without ordering by it. The other tracker keeps all four
-Planned, answer `422 unsupported` and say so in their own section below. Each write is
-Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
+`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6)
+and Linear (R15 PR7), and the list's `sort` for GitHub only: every other tracker accepts it without ordering by it. No
+tracker keeps any of the four Planned, and none answers `422 unsupported` for them: each of the five has its own section
+below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
 
 | Route | Person | Answers |
 |---|---|---|
@@ -554,7 +554,20 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   `assignees` are the `id` of a candidate from `candidates`, never a login typed by hand, because `id` is how the
   tracker addresses a person on a write. The service checks each id's length and characters only, not that it is a
   candidate of the scope: GitHub drops a login that cannot be assigned without an error, so the answer's `assignees`
-  is what was stored. A body with none present is
+  is what was stored. On the web side the picker refuses an apply it cannot build: GitHub, Forgejo and Azure DevOps
+  address a person by login, so a current assignee the candidate read did not carry still goes out by it, while GitLab
+  and Linear key a person by another id — GitLab's numeric member id, Linear's workspace user id — and a login is not
+  one, so that apply stops with a sentence naming her instead of dropping her from the set or sending her login as an
+  id (`assigneeChoice`, `web/src/features/issues/edit.ts`). A display name the people list carries more than once is
+  refused the same way: Linear's candidate `login` is the display name a read reports
+  (`crates/orbyn-core/src/issues/linear_edit.rs`, `candidates`), so two members can share one and no id on this side
+  can say which of them was picked, and that apply stops with a sentence naming them rather than sending either
+  member's id. `update` and `create` also refuse an id of the shape those two trackers cannot take — not all digits on
+  GitLab, not a workspace user id on Linear (`assigneeIdsProblem`) — and, when the caller hands them the people list
+  the ids were resolved from, an id whose name that list carries more than once. The shape check catches a login
+  shaped unlike an id; a GitLab username of digits only is shaped like a member id, so that check cannot tell the two
+  apart and only the picker, which refuses a person the candidate read did not carry, avoids sending it.
+  A body with none present is
   `400 invalid_input`. `title` is one line, at most 256 characters; `body` at most 64 KiB. One write covers the
   description pencil and the label and assignee "+" controls: the page sends the full new set.
 - `state`: a name taken from `IssueDetail.states`, a list the detail then carries (name, category). A closed
@@ -569,7 +582,10 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   filters already exist in the read route above and are built; the web side sends T3's `labels[]` as repeated `label`.
 - `candidates` is read when a picker opens, not with every issue: `{ labels: { name, color? }[], assignees:
   { login, name?, id }[], truncated }`. `id` is how the tracker addresses the person on a write, which is not
-  always the login; at most 200 of each are read, `truncated: true` when there were more, so a missing
+  always the login; on Linear the `login` is the display name a read reports, so two candidates can carry the same
+  one and only `id` tells them apart, and a picker that cannot tell refuses the write rather than sending either
+  id. At most 200 of
+  each are read, `truncated: true` when there were more, so a missing
   name is not proof the person is ineligible. A scope outside the connection is refused as everywhere else.
 - **How the web decides a route is offered** (`web/src/features/issues/edit.ts`, `http.ts`): one
   `GET /api/issues/candidates` with no query, a read that changes nothing, and the answer decides. A `400` or `409` is the route
@@ -634,8 +650,7 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   keeps (`web/src/features/issues/edit.ts`), because the picker keys a person by that login and sends the id it looks
   up by it: two members whose kept login is the same cannot be told apart, so neither is offered and `truncated` says
   the answer is partial, rather than one of them standing for both and a write reassigning the issue to the other.
-- **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`. The
-  Linear answers `None` and keeps its State row as Planned.
+- **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`.
 
 ### As built, Forgejo (R15 PR5)
 
@@ -747,8 +762,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 - **Engines.** The engine-facing issue tools (N24) are list, read, create, comment, set_state, link, unlink and
   thread list: create, comment and set_state call the same Core functions, in the project's own connected tracker and
   scope, as the Person routes do, so they take the same inputs and answer the same refusals (a tracker that is not
-  connected answers the one "no connected issue tracker" refusal; a tracker whose edit is not built answers the same
-  unsupported refusal the route answers). They are acting tools, so a run's tool approval policy gates each call as it
+  connected answers the one "no connected issue tracker" refusal; all five build these writes, so the route's
+  unsupported refusal names none of them). They are acting tools, so a run's tool approval policy gates each call as it
   gates every other acting tool; a Crew worker cannot use them (its allow list refuses an unlisted tool by default).
   Engine tools never use the person key and add no Person-class authority; react is not an engine tool.
 - **Tests when built.** Each write against the local fake server of each tracker that supports it: exact status and `code`,
@@ -838,8 +853,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 - **Engines.** The engine-facing issue tools (N24) are list, read, create, comment, set_state, link, unlink and
   thread list: create, comment and set_state call the same Core functions, in the project's own connected tracker and
   scope, as the Person routes do, so they take the same inputs and answer the same refusals (a tracker that is not
-  connected answers the one "no connected issue tracker" refusal; a tracker whose edit is not built answers the same
-  unsupported refusal the route answers). They are acting tools, so a run's tool approval policy gates each call as it
+  connected answers the one "no connected issue tracker" refusal; all five build these writes, so the route's
+  unsupported refusal names none of them). They are acting tools, so a run's tool approval policy gates each call as it
   gates every other acting tool; a Crew worker cannot use them (its allow list refuses an unlisted tool by default).
   Engine tools never use the person key and add no Person-class authority; react is not an engine tool.
 - **Tests when built.** Each write against the local fake server of each tracker that supports it: exact status and `code`,
