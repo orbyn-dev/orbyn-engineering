@@ -76,9 +76,9 @@ reconciliation.
 
 ## Where things stand now
 
-At product revision `8c7de43`, `python scripts/count-parity.py` reports 713 rows,
-467 source checkboxes ticked and 534 included rows: 396 declared checked,
-101 partial, 33 open and 4 not doable. There are 179 excluded rows and none with
+At product revision `81da5587a`, `python scripts/count-parity.py` reports 747 rows,
+459 source checkboxes ticked and 562 included rows: 409 declared checked,
+92 partial, 55 open and 6 not doable. There are 185 excluded rows and none with
 unresolved scope. These are checklist declarations, not fresh runtime evidence.
 
 ### Picking up work

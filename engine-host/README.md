@@ -359,10 +359,9 @@ Kiro 2.32.0 to 2.33.1 sessions (simple, multi-turn, queued turn, a read-only too
 tool, subagents, cloud config, compaction, effort, fork from a turn, steering, model switch, subagent interrupt and an
 unknown model) through the real family with `agent.id = "kiro"`. `test/acpAgents.test.mjs` covers the synthetic
 Droid/OMP forms, Kimi tool titles, Mistral Vibe levels, GLM/Kimi bare names, Kiro launch/config/autopilot, `/compact` and
-native steer. Nothing here has run against a real agent or model yet.
+native steer. For Kiro the host drops the cloud-config tool call (`fetch_cloud_config`) and cuts the `[STEERING steer-...]` note out of a steered reply (`src/families/kiroFilters.mjs`, from T3's provider-kiro; replayed with `kiro_message_steering` and `test/kiroFilters.test.mjs`). Nothing here has run against a real agent or model yet.
 
-Not done, so Planned: any run against a real agent or model; Kiro's cloud-config and `[STEERING ...]` note filters
-(the host streams the engine's updates untouched), its native session list/delete and `_session/steer` note handling;
+Not done, so Planned: any run against a real agent or model; Kiro's native session list/delete and `_session/steer` note handling;
 background work, `stopTask`, `background`, `rollback`, `readHistory` and a `usage` request (ACP has no background event;
 usage rides the update stream); `session/resume` for agents that do not advertise `loadSession`; `additionalDirectories`;
 T3's per-agent MCP transport preference (mcpTransport.ts) and its fs/terminal/URL-elicitation client policy (never
