@@ -846,8 +846,7 @@ async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure>
         .call_detailed("initialize", sessions::initialize_params(), CALL_TIMEOUT)
         .await
         .map_err(|error| StartFailure::agent(error, "the agent did not answer its handshake"))?;
-    sessions::check_version(&init).map_err(StartFailure::core)?;
-    Ok(init)
+    sessions::accept_version(init).map_err(StartFailure::core)
 }
 
 fn mcp_servers(init: &Value, url: Option<&str>, run_dir: &std::path::Path) -> Value {

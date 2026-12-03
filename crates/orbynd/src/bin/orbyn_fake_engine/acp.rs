@@ -56,35 +56,57 @@ pub(crate) fn acp() {
         }
 
         match message["method"].as_str().unwrap_or_default() {
-            "initialize" => acp_send(json!({ "id": id, "result": {
+            "initialize" if std::env::var("ORBYN_FAKE_ACP_VERSION").is_ok_and(|v| v == "2") => {
+                // Version 2's own shape: `info` and `capabilities.session`.
+                record_launch("acp-initialize", &[message["params"].to_string()]);
 
-                "protocolVersion": 1,
+                acp_send(json!({ "id": id, "result": {
+                    "protocolVersion": 2,
+                    "info": { "name": "fake-acp-v2", "version": "2.0.0" },
+                    "capabilities": { "session": {
+                        "prompt": { "image": {} },
+                        "mcp": if std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() { json!({ "http": {} }) } else { json!({}) },
+                        "delete": {},
+                    }},
+                    "authMethods": [],
+                }}));
+            }
 
-                "agentCapabilities": {
+            "initialize" => {
+                if std::env::var_os("ORBYN_FAKE_ACP_RECORD_INIT").is_some() {
+                    record_launch("acp-initialize", &[message["params"].to_string()]);
+                }
 
-                    "mcpCapabilities": { "http": std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() },
+                acp_send(json!({ "id": id, "result": {
 
-                    "loadSession": native_dir().is_some(),
+                    "protocolVersion": 1,
 
-                    "sessionCapabilities": if native_dir().is_some() {
+                    "agentCapabilities": {
 
-                        json!({ "list": {}, "delete": {} })
+                        "mcpCapabilities": { "http": std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() },
 
-                    } else if std::env::var_os("ORBYN_FAKE_ACP_SESSIONS").is_some() {
+                        "loadSession": native_dir().is_some(),
 
-                        json!({ "delete": {} })
+                        "sessionCapabilities": if native_dir().is_some() {
 
-                    } else {
+                            json!({ "list": {}, "delete": {} })
 
-                        json!({})
+                        } else if std::env::var_os("ORBYN_FAKE_ACP_SESSIONS").is_some() {
+
+                            json!({ "delete": {} })
+
+                        } else {
+
+                            json!({})
+
+                        },
 
                     },
 
-                },
+                    "authMethods": [],
 
-                "authMethods": [],
-
-            }})),
+                }}));
+            }
 
             "session/list" if native_dir().is_some() => {
                 record_launch("acp-list", &[message["params"].to_string()]);

@@ -39,27 +39,98 @@ pub(super) fn capabilities(init: &Value) -> AcpSessionCapabilities {
     }
 }
 
+/// What Orbyn sends to `initialize`: version 2's fields (`info`, `capabilities`) beside
+/// version 1's (`clientInfo`, `clientCapabilities`), the way the engine host does. An
+/// agent that speaks only version 1 answers 1 and reads the fields it knows, which are
+/// all optional there; a version 2 agent reads `info` and `capabilities`.
 pub(super) fn initialize_params() -> Value {
-    json!({"protocolVersion":1,"clientInfo":{"name":"orbyn","version":env!("CARGO_PKG_VERSION")},
+    let client = json!({"name":"orbyn","version":env!("CARGO_PKG_VERSION")});
+    json!({"protocolVersion":2,"info":client,"capabilities":{"auth":{"terminal":true}},
+        "clientInfo":client,
         "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
             "auth":{"terminal":true}}})
 }
 
-/// Orbyn offers ACP 1, the only version it speaks. An agent answers with the version it
-/// will use: 1, or its own newest. Some shipped agents answer 2 in version 1's shape,
-/// with `agentInfo` and `agentCapabilities`, and those run as version 1. A reply in
-/// version 2's own shape, with `info`, is refused rather than misread.
-pub(super) fn check_version(init: &Value) -> Result<()> {
+/// An agent answers with the version it will use: 1, 2, or a newer one Orbyn does not
+/// speak. A version 1 reply, and a 2 in version 1's shape (`agentInfo`, `agentCapabilities`,
+/// as Kiro answers), pass unchanged. A reply in version 2's own shape, with `info`, is
+/// rewritten to version 1's shape, so the rest of the driver reads one form. The
+/// mapping follows the engine host's `normalizeInitialize`.
+pub(super) fn accept_version(init: Value) -> Result<Value> {
     match init.get("protocolVersion").and_then(Value::as_u64) {
-        Some(1) => Ok(()),
-        Some(2) if init.get("info").is_none() => Ok(()),
-        Some(2) => Err(CoreError::Unsupported(
-            "This agent speaks only ACP version 2, which Orbyn does not run yet.".into(),
-        )),
+        Some(1) => Ok(init),
+        Some(2) if init.get("info").is_none() => Ok(init),
+        Some(2) => Ok(from_v2(&init)),
         _ => Err(CoreError::Unsupported(
-            "This agent does not speak ACP version 1.".into(),
+            "This agent does not speak ACP version 1 or 2.".into(),
         )),
     }
+}
+
+fn from_v2(init: &Value) -> Value {
+    let session = init
+        .pointer("/capabilities/session")
+        .filter(|session| session.is_object());
+    let offered = |group: &str, name: &str| {
+        session
+            .and_then(|session| session.pointer(&format!("/{group}/{name}")))
+            .is_some_and(|value| !value.is_null())
+    };
+    let has = |name: &str| {
+        session
+            .and_then(|session| session.get(name))
+            .is_some_and(|value| !value.is_null())
+    };
+    let mut sessions = serde_json::Map::new();
+    if session.is_some() {
+        for name in ["list", "resume", "close"] {
+            sessions.insert(name.into(), json!({}));
+        }
+        for name in ["delete", "fork", "additionalDirectories"] {
+            if has(name) {
+                sessions.insert(name.into(), json!({}));
+            }
+        }
+    }
+    let mut capabilities = json!({
+        "loadSession": session.is_some(),
+        "promptCapabilities": {
+            "image": offered("prompt", "image"),
+            "audio": offered("prompt", "audio"),
+            "embeddedContext": offered("prompt", "embeddedContext"),
+        },
+        "mcpCapabilities": {
+            "stdio": offered("mcp", "stdio"),
+            "http": offered("mcp", "http"),
+            "acp": offered("mcp", "acp"),
+        },
+        "sessionCapabilities": sessions,
+    });
+    if let Some(meta) = init.pointer("/capabilities/_meta") {
+        capabilities["_meta"] = meta.clone();
+    }
+    let methods: Vec<Value> = init
+        .get("authMethods")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|method| {
+            let id = method
+                .get("methodId")
+                .or_else(|| method.get("id"))
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())?;
+            let mut method = method.clone();
+            method["id"] = json!(id);
+            Some(method)
+        })
+        .collect();
+    json!({
+        "protocolVersion": 2,
+        "agentInfo": init.get("info").cloned().unwrap_or(Value::Null),
+        "agentCapabilities": capabilities,
+        "authMethods": methods,
+    })
 }
 
 fn bounded(value: &str, max: usize) -> bool {
@@ -362,7 +433,7 @@ pub(super) async fn perform(
     let mut connection = Connection::start(&command, engine, env, dir.path())?;
     let result = async {
         let (init, _) = connection.call("initialize", initialize_params(), None, None).await?;
-        check_version(&init)?;
+        let init = accept_version(init)?;
         let caps = capabilities(&init);
         match op {
             Operation::Capabilities => Ok(Output::Capabilities(caps)),
