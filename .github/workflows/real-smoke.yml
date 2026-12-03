@@ -1,0 +1,69 @@
+name: Real-spec smoke
+# A handful of real-service Playwright specs against a built orbynd, so a break in how the specs start
+# the service or the dev server (a Vite upgrade that refuses a second dev server, #2417) turns a pull
+# request red instead of main. Not a required check and not part of ci.yml: nothing in branch protection
+# waits for it. The full browser suite stays on main, the nightly run and the `full-ci` label.
+on:
+  pull_request:
+    paths:
+      - "web/**"
+      - "crates/orbynd/**"
+      - "crates/orbyn-core/**"
+      - "Cargo.lock"
+      - ".github/workflows/real-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-smoke-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    name: Real-spec smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # The cache the E2E build job saves on main; a pull request only restores it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: e2e-shard
+          save-if: false
+      - run: cargo build -p orbynd --bin orbynd --bin orbyn-fake-engine
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run test:e2e:install
+        working-directory: web
+      # Specs that each start their own orbynd and Vite: first run, project settings, a thread lifecycle,
+      # the library's first load, an action form, markdown in a question, the engine console and a catalog
+      # owner. About two minutes of running time.
+      - name: Run the smoke specs
+        working-directory: web
+        run: >
+          npm run test:e2e -- --reporter=dot
+          e2e/real/first-run.spec.ts
+          e2e/real/settings-inheritance.spec.ts
+          e2e/real/thread-lifecycle-parity.spec.ts
+          e2e/real/library-first-load.spec.ts
+          e2e/real/action-editor.spec.ts
+          e2e/real/question-markdown.spec.ts
+          e2e/real/engine-console.spec.ts
+          e2e/real/fixture-catalog-lifecycle.spec.ts
+      - name: Keep failure traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-smoke-results
+          path: web/test-results
+          retention-days: 7
