@@ -2,7 +2,8 @@
 //! sequences, no control characters except newline and tab, and a carriage
 //! return that keeps the last text of its line (docs/command-blocks.md).
 
-/// The longest command line a block keeps.
+/// The longest command line a block keeps; the block store cuts it to this after
+/// redaction, never before.
 pub const MAX_COMMAND_CHARS: usize = 4096;
 /// One line longer than this is dropped whole: keeping a tail could hide the
 /// front of a secret from the redactor, and an unfinished line must stay bounded.
@@ -149,14 +150,14 @@ pub fn clean(text: &str) -> String {
 }
 
 /// A shell's own command line as a block header keeps it: escapes removed, one
-/// line of spaces, at most 4096 characters. Empty is null.
+/// line of spaces. Empty is null. The block store redacts and then caps it.
 pub fn clean_command(command: &str) -> Option<String> {
     let cleaned = clean(command);
     let line = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.is_empty() {
         return None;
     }
-    Some(line.chars().take(MAX_COMMAND_CHARS).collect())
+    Some(line)
 }
 
 /// Removes OSC, DCS and other string sequences, CSI sequences and every other
@@ -318,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_becomes_one_capped_line() {
+    fn a_command_becomes_one_cleaned_line_for_the_store_to_cap() {
         assert_eq!(
             clean_command("\u{1b}[32mgit status\u{1b}[0m"),
             Some("git status".into())
@@ -327,13 +328,8 @@ mod tests {
             clean_command("  echo\n\thi\tthere  "),
             Some("echo hi there".into())
         );
-        assert_eq!(
-            clean_command("à".repeat(MAX_COMMAND_CHARS + 10).as_str())
-                .unwrap()
-                .chars()
-                .count(),
-            MAX_COMMAND_CHARS
-        );
+        let long = "à".repeat(MAX_COMMAND_CHARS + 10);
+        assert_eq!(clean_command(&long), Some(long));
         assert_eq!(clean_command(" \n\t"), None);
     }
 
