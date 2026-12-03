@@ -30,6 +30,14 @@ describe("the Welcome page's app data notice", () => {
     expect(screen.queryByText(/DRAFT AWAITING OWNER REVIEW/)).toBeNull();
   });
 
+  it("names the notice in its visible text, so the name matches what is on screen", () => {
+    render(<WelcomePage />);
+    const read = screen.getByRole("button", { name: "Read the app data notice" });
+    // The label prop carries the visible text, so the words a screen reader announces and the words drawn on
+    // the button are the same; the accessible name itself is unchanged.
+    expect(read).toHaveAccessibleName(read.textContent ?? "");
+  });
+
   it("opens the document on the welcome screen, so it reads without leaving setup", async () => {
     const user = userEvent.setup();
     render(<WelcomePage />);

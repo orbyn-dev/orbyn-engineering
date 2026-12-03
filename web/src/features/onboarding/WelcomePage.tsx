@@ -100,7 +100,7 @@ export function WelcomePage() {
       </header>
       <SkillsNotice />
       <div className="welcome-quiet">
-        <AppDataNoticeButton open={notice} onToggle={() => setNotice(!notice)} />
+        <AppDataNoticeButton open={notice} onToggle={() => setNotice(!notice)} label="Read the app data notice" />
       </div>
       {notice ? <AppDataNoticePanel /> : null}
       {noEngineReady(engines) ? (
