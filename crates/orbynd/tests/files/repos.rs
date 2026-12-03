@@ -274,6 +274,51 @@ async fn a_repo_id_names_the_repository_a_file_read_and_write() {
     // Only the repo_id is refused: the ordinary thread's own read is unchanged.
     let (code, _) = content_in(&fixture.service, &plain, "same.png", None).await;
     assert_eq!(code, 200);
+
+    // The write is refused the same way, and writes nothing: a hunk revert or line edit never
+    // lands in a repository that is not the thread's.
+    let (code, unknown) = write(
+        &fixture.service,
+        &fixture.thread,
+        json!({
+            "path": "same.txt",
+            "content": "x\n",
+            "base_revision": null,
+            "repo_id": "no-such-repository",
+        }),
+    )
+    .await;
+    assert_eq!(code, 404, "{unknown}");
+    assert_eq!(unknown["code"], "not_found", "{unknown}");
+    let (code, refused) = write(
+        &fixture.service,
+        &plain,
+        json!({
+            "path": "plain.txt",
+            "content": "x\n",
+            "base_revision": null,
+            "repo_id": fixture.project.clone(),
+        }),
+    )
+    .await;
+    assert_eq!(code, 404, "{refused}");
+    assert_eq!(refused["code"], "not_found", "{refused}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.primary_root.join("same.txt")).unwrap(),
+        "primary\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.other_root.join("same.txt")).unwrap(),
+        "edited in the other\n"
+    );
+    // Only the repo_id is refused: the ordinary thread's own write is unchanged.
+    let (code, created) = write(
+        &fixture.service,
+        &plain,
+        json!({ "path": "plain.txt", "content": "x\n", "base_revision": null }),
+    )
+    .await;
+    assert_eq!(code, 200, "{created}");
 }
 
 /// The command palette's "Go to file" and "Search in project" are one file search of a thread's
