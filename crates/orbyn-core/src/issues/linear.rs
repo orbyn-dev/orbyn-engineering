@@ -22,8 +22,9 @@ use super::{IssueEdit, IssueSource, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewI
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueCandidates, IssueCloseReason, IssueComment, IssueDetail, IssueReaction,
-    IssueReactionCount, IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
+    IssueActivity, IssueActivityKind, IssueActor, IssueCandidates, IssueCloseReason, IssueComment,
+    IssueDetail, IssueReaction, IssueReactionCount, IssueStateCategory, IssueSummary,
+    IssueTemplate, TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, StatusCode, Url, redirect};
@@ -82,6 +83,7 @@ const COMMENT_CREATE_MUTATION: &str = "mutation OrbynCommentCreate($input:Commen
 const VIEWER_QUERY: &str = "query OrbynViewer{viewer{id}}";
 const ISSUE_REACTIONS_QUERY: &str =
     "query OrbynIssueReactions($id:String!){issue(id:$id){reactions{id emoji user{id}}}}";
+const ISSUE_HISTORY_QUERY: &str = "query OrbynIssueHistory($id:String!,$after:String){issue(id:$id){history(first:50,after:$after){nodes{createdAt fromState{type} toState{type} actor{name displayName}} pageInfo{hasNextPage endCursor}}}}";
 const COMMENT_REACTIONS_QUERY: &str = "query OrbynCommentReactions($id:String!){comment(id:$id){issue{id} reactions{id emoji user{id}}}}";
 const REACTION_CREATE_MUTATION: &str = "mutation OrbynReactionCreate($input:ReactionCreateInput!){reactionCreate(input:$input){success}}";
 const REACTION_DELETE_MUTATION: &str =
@@ -631,6 +633,55 @@ fn summary(scope: &str, value: &Value, comment_count: u32) -> Option<IssueSummar
     })
 }
 
+/// How many events one issue read keeps (docs/issues.md); a hostile answer is cut here again.
+const MAX_ACTIVITY: usize = 50;
+/// How many history pages one detail read follows before it gives up: Linear's order is not relied on, so the whole
+/// history is read, and a history longer than this leaves the activity unknown rather than stale.
+const MAX_HISTORY_PAGES: usize = 5;
+
+/// Whether a Linear state type is a closed one, by the same rule as `state_of`.
+fn closed_type(state: Option<&Value>) -> bool {
+    matches!(
+        state
+            .and_then(|state| state.get("type"))
+            .and_then(Value::as_str),
+        Some("completed" | "canceled" | "duplicate")
+    )
+}
+
+/// The closes and reopens in the rows of an issue's `history`, oldest first: a move into a closed type from one that
+/// was not closed is a close, a move out of a closed type into another type is a reopen. A move between two closed
+/// types, a row with no new state, a row nothing dates and every other kind of change is not shown. Linear keeps no
+/// close reason apart from the state type, so none is carried.
+fn activity(rows: &[Value]) -> Vec<IssueActivity> {
+    let mut events: Vec<IssueActivity> = rows
+        .iter()
+        .filter_map(|row| {
+            let to = row.get("toState").filter(|to| to.is_object())?;
+            let kind = match (closed_type(row.get("fromState")), closed_type(Some(to))) {
+                (false, true) => IssueActivityKind::Closed,
+                (true, false) => IssueActivityKind::Reopened,
+                _ => return None,
+            };
+            let at = text(row, "createdAt");
+            if at.is_empty() {
+                return None;
+            }
+            Some(IssueActivity {
+                kind,
+                actor: row.get("actor").and_then(actor),
+                at,
+                close_reason: None,
+            })
+        })
+        .collect();
+    events.sort_by(|a, b| a.at.cmp(&b.at));
+    // The newest 50 stay, still oldest first.
+    let extra = events.len().saturating_sub(MAX_ACTIVITY);
+    events.drain(..extra);
+    events
+}
+
 /// The newest 50 comments the answer carries, shown oldest first. The sort is stable, so comments with the same
 /// `createdAt` keep Linear's order.
 fn comments_from(rows: &[Value]) -> Vec<IssueComment> {
@@ -904,6 +955,48 @@ impl Linear {
             .pointer("/data/issue/reactions")
             .and_then(Value::as_array)?;
         reaction_counts(rows)
+    }
+
+    /// The issue's close and reopen events, best effort. Linear's order for `history` is not relied on (UNVERIFIED:
+    /// no real workspace was read), so every page is followed, at most `MAX_HISTORY_PAGES`; a history that is not
+    /// read to its end, an answer that is unreadable or a page Linear will not give leaves no event known
+    /// (docs/issues.md), never a window that may hold the oldest changes instead of the newest.
+    async fn issue_activity(&self, key: &str) -> Vec<IssueActivity> {
+        let mut rows: Vec<Value> = Vec::new();
+        let mut after = Value::Null;
+        for _ in 0..MAX_HISTORY_PAGES {
+            let Ok(value) = self
+                .graph(
+                    ISSUE_HISTORY_QUERY,
+                    json!({ "id": key, "after": after }),
+                    false,
+                )
+                .await
+            else {
+                return Vec::new();
+            };
+            let Some(page) = value.pointer("/data/issue/history") else {
+                return Vec::new();
+            };
+            let Some(nodes) = page.get("nodes").and_then(Value::as_array) else {
+                return Vec::new();
+            };
+            rows.extend(nodes.iter().cloned());
+            match page
+                .pointer("/pageInfo/hasNextPage")
+                .and_then(Value::as_bool)
+            {
+                Some(false) => return activity(&rows),
+                Some(true) => match page.pointer("/pageInfo/endCursor").and_then(Value::as_str) {
+                    Some(end) if !end.is_empty() && end.len() <= MAX_CURSOR_BYTES => {
+                        after = json!(end);
+                    }
+                    _ => return Vec::new(),
+                },
+                None => return Vec::new(),
+            }
+        }
+        Vec::new()
     }
 }
 
@@ -1198,13 +1291,14 @@ impl IssueSource for Linear {
             return Err(CoreError::NotFound("issue".into()));
         }
         let states = states_from(node).ok();
+        let activity = self.issue_activity(&summary.key).await;
         Ok(IssueDetail {
             summary,
             body: cut(&text(node, "description"), MAX_BODY_BYTES).to_owned(),
             comments,
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
-            activity: Vec::new(),
+            activity,
             reactions: None,
             states,
         })
@@ -1262,6 +1356,10 @@ mod edit;
 #[cfg(test)]
 #[path = "linear_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "linear_activity_tests.rs"]
+mod activity_tests;
 
 #[cfg(test)]
 #[path = "linear_edit_tests.rs"]
