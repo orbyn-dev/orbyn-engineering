@@ -9,6 +9,7 @@ import { useConnection } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { BoardView } from "./board/BoardView";
+import { LiveCapacity } from "./capacity/live/LiveCapacity";
 import { LiveEscapes } from "./escape/live/LiveEscapes";
 import { LessonCard } from "./lessons/LessonCard";
 import { LiveLessons } from "./lessons/LiveLessons";
@@ -333,5 +334,59 @@ describe("lessons-edit-narrow", () => {
     expect(lessons).toMatch(/\.cx-t12ip\s*\{[^}]*width: 100%;[^}]*box-sizing: border-box;/s);
     expect(lessons).toMatch(/\.cx-t12ip\s*\{[^}]*resize: vertical;/s);
     expect(SHARED).toMatch(/\.cx-editfoot\{[^}]*flex-wrap:wrap\}/s);
+  });
+});
+
+/**
+ * The facts box (`.cx-fkv`) keeps the design's fixed key column on the wide page, which is what wraps a label over three lines
+ * once a 640 px window leaves the page about 320 px. Nothing in jsdom lays that out, so the real pages prove where the box sits
+ * and which column it is given inline, and the shared stylesheet proves the narrow rule above each one.
+ */
+describe("the facts box in a narrow page", () => {
+  it.each([320, 520, 640])("keeps Review coverage's keys and values readable at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew");
+    const { container } = render(<LiveCapacity view="coverage" />);
+
+    expect(await screen.findByText("How to read this")).toBeVisible();
+    const facts = container.querySelector(".cx-t14pg .cx-fbx .cx-fkv");
+    expect(facts).not.toBeNull();
+    // The longest key on the page, the one the sweep saw wrapped: its value is drawn beside it, never cut.
+    expect(within(facts as HTMLElement).getByText("Agent or unconfirmed")).toBeVisible();
+    expect(within(facts as HTMLElement).getByText(/^Lines the merges wrote/)).toBeVisible();
+    // The page is the query container the rule below reads, not the window.
+    expect(container.querySelector(".cx-t14pg")).toBe(facts!.closest(".cx-t14pg"));
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it.each([320, 520, 640])("keeps a lesson card's keys and values readable at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew-lessons");
+    const { container } = render(<LessonCard id="les-dates" repo="p-app" name="orbyn-engineering" />);
+
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeVisible();
+    const facts = container.querySelector(".cx-cwsheet .cx-fbx .cx-fkv") as HTMLElement | null;
+    expect(facts).not.toBeNull();
+    // The card names its own key column inline, so the narrow rule has to outrank it to stack the box.
+    expect(facts!.style.gridTemplateColumns).toBe("112px minmax(0, 1fr)");
+    expect(within(facts!).getByText("What happened")).toBeVisible();
+    // One key and one value per row: the box is drawn as a grid of pairs, whichever column it is given.
+    expect(facts!.children.length).toBeGreaterThan(4);
+    expect(facts!.children.length % 2).toBe(0);
+    // The sheet is above the box in the DOM and is its query container.
+    expect(container.querySelector(".cx-cwsheet")).toBe(facts!.closest(".cx-cwsheet"));
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("declares the one-column facts box in each container's existing narrow rule, not a new width", () => {
+    // The page stacks at 460 px and the sheet at 480 px: these are the widths the two containers already narrow at.
+    const page = narrowBlock(SHARED, "@container (max-width:460px)", ".cx-t14pg .cx-fbx .cx-fkv");
+    expect(page).toMatch(/\.cx-t14pg \.cx-fbx \.cx-fkv\{grid-template-columns:minmax\(0,1fr\)!important\}/);
+    const sheet = narrowBlock(SHARED, "@container (max-width:480px)", ".cx-cwsheet .cx-fbx .cx-fkv");
+    expect(sheet).toMatch(/\.cx-cwsheet \.cx-fbx \.cx-fkv\{grid-template-columns:minmax\(0,1fr\)!important\}/);
+    // Wide, the design's own fixed key column is still drawn, and both containers still declare the size their rule reads.
+    expect(SHARED).toMatch(/\.cx-fbx \.cx-fkv\{display:grid;grid-template-columns:96px minmax\(0,1fr\);/);
+    expect(SHARED).toMatch(/\.cx-t14pg\{[^}]*container-type:inline-size/);
+    expect(SHARED).toMatch(/\.cx-cwsheet\{[^}]*container-type:inline-size/);
   });
 });
