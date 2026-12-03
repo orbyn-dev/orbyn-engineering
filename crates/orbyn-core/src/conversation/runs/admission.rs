@@ -504,7 +504,10 @@ impl RunManager {
         {
             return Err(CoreError::ThreadBusy);
         }
-        Ok(())
+        // A cleanup pass fences a worktree before it removes it.
+        let thread = self.store.thread(thread_id)?;
+        self.workspace
+            .check_not_removing(std::path::Path::new(&thread.cwd))
     }
 
     /// Holds a thread for a rewind. Taken under the admission lock, so a run
