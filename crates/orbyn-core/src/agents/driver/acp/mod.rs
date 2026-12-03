@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AuthState, CustomEngine, EngineCapabilities, EngineStartIssueKind, EngineTier, SkillDelivery,
+    AuthState, CustomEngine, EngineCapabilities, EngineStartIssueKind, EngineTier, ModelOption,
+    ModelOptionValue, SkillDelivery,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -291,9 +292,47 @@ impl AcpDriver {
             tracing::debug!("an agent took too long to list its models' options");
         }
         delete_probe_session(&rpc, &init, &id).await;
+        let mut options = options;
+        options.extend(self.effort_option());
         Ok(ModelCatalog {
             options,
             ..ModelCatalog::engine(models)
+        })
+    }
+
+    /// The engine's own arguments, and its effort flag when it takes effort at launch and the level is one it knows.
+    fn launch_args(&self, effort: Option<&str>) -> Vec<OsString> {
+        let mut args: Vec<OsString> = self.engine.args.iter().map(OsString::from).collect();
+        let launch = self
+            .known
+            .and_then(|known| crate::agents::engines::known::effort_launch(known.id));
+        if let (Some(launch), Some(level)) = (launch, effort)
+            && launch.levels.contains(&level)
+        {
+            args.push(launch.flag.into());
+            args.push(level.into());
+        }
+        args
+    }
+
+    /// The effort choice for an engine that takes it as a launch flag, since it advertises none over ACP.
+    fn effort_option(&self) -> Option<ModelOption> {
+        let launch = self
+            .known
+            .and_then(|known| crate::agents::engines::known::effort_launch(known.id))?;
+        Some(ModelOption {
+            id: crate::agents::selection::EFFORT.to_owned(),
+            label: "Thinking".to_owned(),
+            values: launch
+                .levels
+                .iter()
+                .map(|level| ModelOptionValue {
+                    id: (*level).to_owned(),
+                    label: (*level).to_owned(),
+                    default: false,
+                    description: None,
+                })
+                .collect(),
         })
     }
 }
@@ -431,7 +470,7 @@ impl EngineDriver for AcpDriver {
             self.note_start_failure(&failure);
             *failure.error
         })?;
-        let args: Vec<OsString> = self.engine.args.iter().map(OsString::from).collect();
+        let args = self.launch_args(spec.effort.as_deref());
         let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
             worker_env(task, &self.engine.id, spec.model.as_deref())
         });

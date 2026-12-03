@@ -106,7 +106,10 @@ export interface PullRowsProps {
   online: boolean;
   projectName(id: string): string;
   onPick(entry: PullListEntry): void;
+  /** Opens the pull request on its first tab. */
   onOpen(entry: PullListEntry): void;
+  /** Opens the pull request at its Run page, which is the row's Crew run marker. */
+  onOpenRun(entry: PullListEntry): void;
   onReopen(entry: PullListEntry): void;
   onReady(entry: PullListEntry): void;
   onMerge(entry: PullListEntry): void;
@@ -146,18 +149,22 @@ export function PullRows(props: PullRowsProps) {
                 onChange={() => props.onPick(entry)}
               />
             </span>
-            <button type="button" className="pull-open" onClick={() => props.onOpen(entry)}>
-              <span className="pull-row-title">
-                <span className="pull-row-name" data-quiet={pull.draft || pull.state !== "open" || undefined}>
-                  {pull.title}
+            {/* The title opens the pull request; the metadata line sits beside it, so the marker on it is a control of
+                its own rather than a button inside the row's button. */}
+            <span className="pull-titleline">
+              <button type="button" className="pull-open" onClick={() => props.onOpen(entry)}>
+                <span className="pull-row-title">
+                  <span className="pull-row-name" data-quiet={pull.draft || pull.state !== "open" || undefined}>
+                    {pull.title}
+                  </span>
+                  {word ? <span className="pull-state-word">{word}</span> : null}
                 </span>
-                {word ? <span className="pull-state-word">{word}</span> : null}
-              </span>
-              <small>
-                {runs.has(detailsKey(project, pull.number)) ? <RunMark first /> : null}
+              </button>
+              <small className="pull-row-meta">
+                {runs.has(detailsKey(project, pull.number)) ? <RunMark first pull={pull.number} onOpen={() => props.onOpenRun(entry)} /> : null}
                 {[`#${pull.number}`, pull.head, props.projectName(project), pull.author].filter(Boolean).join(" · ")}
               </small>
-            </button>
+            </span>
             {phone ? <PhoneLine entry={entry} details={row} env={env} /> : null}
             <ChecksCell entry={entry} env={env} />
             <ReviewersCell entry={entry} details={row} env={env} />

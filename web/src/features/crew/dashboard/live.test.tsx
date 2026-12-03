@@ -278,7 +278,7 @@ describe("the dashboard in the Review tab", () => {
     window.location.hash = "#/crew/review/dashboard?repo=p-planner";
     render(<ReviewTab />);
     const row = await screen.findByRole("navigation", { name: "Review views" });
-    expect(within(row).getAllByRole("link").map((link) => link.textContent)).toEqual(["Review queue", "Dashboard"]);
+    expect(within(row).getAllByRole("link").map((link) => link.textContent)).toEqual(["Review queue", "Merge queue", "Digest", "Dashboard"]);
     expect(within(row).getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
     expect(within(row).getByRole("link", { name: "Review queue" })).not.toHaveAttribute("aria-current");
     // The link to the view already open keeps the project, or choosing it would drop the address's project and remount the page.

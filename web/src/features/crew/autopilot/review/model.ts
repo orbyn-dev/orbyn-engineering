@@ -182,14 +182,16 @@ export interface WatchData {
 export interface DigestGroup {
   count: number;
   heading: string;
-  summary: string;
+  /** The line under the count. Left out where the read states no sentence for the group rather than filling one in. */
+  summary?: string;
   rows: { tier: Tier; title: string; at: string }[];
 }
 
 export interface DigestData {
   date: string;
   groups: DigestGroup[];
-  also?: { heading: string; text: string };
+  /** What else the window held: one paragraph, or the read's own facts one per line. */
+  also?: { heading: string; text?: string; rows?: string[] };
   quiet?: { heading: string; text: string; action: string };
 }
 

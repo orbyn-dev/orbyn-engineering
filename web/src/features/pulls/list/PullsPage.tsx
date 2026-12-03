@@ -66,8 +66,12 @@ export function PullsPage() {
   const [filters, setFilters] = useState<PullFilters>(noFilters);
   const route = useRoute();
   const selected = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number } : null;
-  const setSelected = (next: { project: string; number: number } | null) =>
-    navigate(next ? { name: "pulls", project: next.project, number: next.number } : { name: "pulls" });
+  // A row's Crew run marker names the Run tab in the address, because the shell keys the page by that address and the
+  // navigation remounts it: a state held here would be gone by the time the detail page mounts. Every other way in
+  // names no tab, so it opens the page on its first one.
+  const openOnRun = route.name === "pulls" && route.run === true;
+  const setSelected = (next: { project: string; number: number; run?: boolean } | null) =>
+    navigate(next ? { name: "pulls", project: next.project, number: next.number, ...(next.run ? { run: true } : {}) } : { name: "pulls" });
   const [picked, setPicked] = useState<PullListEntry[]>([]);
   const [merging, setMerging] = useState<PullListEntry | null>(null);
   const [closing, setClosing] = useState<PullListEntry | null>(null);
@@ -218,6 +222,7 @@ export function PullsPage() {
           key={`${selected.project}:${selected.number}`}
           projectId={selected.project}
           number={selected.number}
+          initialTab={openOnRun ? "run" : undefined}
           onOpen={(number) => setSelected({ project: selected.project, number })}
         />
       </div>
@@ -414,6 +419,7 @@ export function PullsPage() {
             : [...picked, entry],
         ),
       onOpen: (entry: PullListEntry) => setSelected({ project: entry.project_id, number: entry.pull.number }),
+      onOpenRun: (entry: PullListEntry) => setSelected({ project: entry.project_id, number: entry.pull.number, run: true }),
       onReopen: (entry: PullListEntry) => quick(pullsApi.action(entry.project_id, entry.pull.number, "reopen"), "Reopened"),
       onReady: (entry: PullListEntry) => quick(pullsApi.update(entry.project_id, entry.pull.number, { draft: false }), "Ready for review"),
       onMerge: (entry: PullListEntry) => setMerging(entry),
