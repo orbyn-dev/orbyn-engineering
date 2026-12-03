@@ -386,7 +386,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     createInterface({ input: service.stdout }).once("line", (line) => done(JSON.parse(line) as never));
   });
   const port = ui ? null : await freePort();
-  const vite = ui ? null : spawn(process.execPath, [resolve(WEB, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort"], {
+  const vite = ui ? null : spawn(process.execPath, [resolve(WEB, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--bypass-lock"], {
     cwd: WEB,
     env: { ...process.env, ORBYN_API: ready.url, NO_COLOR: "1" },
     stdio: ["ignore", "pipe", "ignore"],

@@ -31,7 +31,7 @@ export default defineConfig({
     launchOptions: { args: ["--in-process-gpu"] },
   },
   webServer: {
-    command: `npx vite --port ${PORT} --strictPort`,
+    command: `npx vite --port ${PORT} --strictPort --bypass-lock`,
     url: `http://localhost:${PORT}`,
     reuseExistingServer: false,
   },
