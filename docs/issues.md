@@ -134,8 +134,10 @@ type IssueList = { issues: IssueSummary[]; counts: { open: number; closed: numbe
   (`timelineItems(last: 50, itemTypes: [CLOSED_EVENT, REOPENED_EVENT])`, through the person's own `gh`), best effort:
   a timeline the account cannot read, or a `gh` that does not answer, leaves `activity` empty — no event known, never
   "nothing happened" — and the issue is still shown. At most 50 events are kept. Forgejo's issue `timeline` (comments
-  and all, oldest first, 50 a page) is read up to four pages for its `close` and `reopen` entries, with no reason for a
-  close; a longer timeline is not shown without its end and leaves `activity` empty. The other three trackers report no
+  and all, oldest first, 50 a page) is read for its `close` and `reopen` entries, with no reason for a
+  close. With `X-Total-Count` the page size is what the first page held (an admin can cap a page below 50), and the
+  pages are read from the end for the newest 50; without it the pages are read forward up to four, and a longer
+  timeline then leaves `activity` empty. The other three trackers report no
   timeline, so the field is left out of their answer (an absent `activity` means no event known, never an empty `[]`).
   It rides on `IssueDetail`: no route and no stored field. These events are tracker text like the rest and never reach an
   engine ("Issue text is untrusted"). The issue page draws every event as one activity row, oldest first: a small dot,

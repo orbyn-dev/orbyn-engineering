@@ -474,35 +474,93 @@ impl Forgejo {
         Ok((present, complete))
     }
 
+    /// One page of the issue timeline: its entries and the total Forgejo says the timeline holds, when it says.
+    async fn timeline_page(
+        &self,
+        issue_path: &str,
+        page: u32,
+    ) -> Option<(Vec<Value>, Option<u64>)> {
+        let fetched = self
+            .fetch(
+                &format!("{issue_path}/timeline"),
+                &[
+                    ("page", page.to_string()),
+                    ("limit", PAGE_LIMIT.to_string()),
+                ],
+                "issue",
+            )
+            .await
+            .ok()?;
+        let Value::Array(rows) = parse(&fetched.body).ok()? else {
+            return None;
+        };
+        let total = fetched
+            .headers
+            .get("x-total-count")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        Some((rows, total))
+    }
+
     /// The issue's close and reopen events from its timeline, oldest first and at most 50 (the newest when more),
-    /// best effort: a timeline Forgejo will not answer, answers unreadably or holds more than [`ACTIVITY_PAGES`] pages
-    /// leaves the issue shown with no event known (docs/issues.md).
+    /// best effort: a timeline Forgejo will not answer or answers unreadably leaves the issue shown with no event known
+    /// (docs/issues.md). Forgejo lists the whole timeline (comments and all) oldest first, and an admin can cap a page
+    /// below the 50 asked for, so a short page is not the end. With `X-Total-Count` the page size is what the first page
+    /// held, the pages are counted from it and read from the end, so the newest events are found however long the
+    /// timeline is; without it the pages are read forward until one is empty, and a timeline longer than
+    /// [`ACTIVITY_PAGES`] pages is then unknown rather than shown without its end.
     async fn timeline(&self, issue_path: &str) -> Vec<IssueActivity> {
-        let mut events = Vec::new();
-        for page in 1..=ACTIVITY_PAGES {
-            let Ok(fetched) = self
-                .fetch(
-                    &format!("{issue_path}/timeline"),
-                    &[
-                        ("page", page.to_string()),
-                        ("limit", PAGE_LIMIT.to_string()),
-                    ],
-                    "issue",
-                )
-                .await
-            else {
-                return Vec::new();
-            };
-            let Some(Value::Array(rows)) = parse(&fetched.body).ok() else {
-                return Vec::new();
-            };
-            events.extend(activity(&rows));
-            if rows.len() < PAGE_LIMIT {
-                let skip = events.len().saturating_sub(MAX_ACTIVITY);
-                return events.split_off(skip);
+        let Some((first, total)) = self.timeline_page(issue_path, 1).await else {
+            return Vec::new();
+        };
+        let mut newest_first: Vec<Vec<IssueActivity>> = Vec::new();
+        match total {
+            Some(total) if !first.is_empty() => {
+                let size = first.len() as u64;
+                let pages = u32::try_from(total.div_ceil(size))
+                    .unwrap_or(u32::MAX)
+                    .max(1);
+                let mut kept = 0usize;
+                let mut page = pages;
+                let mut read = 0;
+                while page > 1 && kept < MAX_ACTIVITY && read < ACTIVITY_PAGES {
+                    let Some((rows, _)) = self.timeline_page(issue_path, page).await else {
+                        return Vec::new();
+                    };
+                    let events = activity(&rows);
+                    kept += events.len();
+                    newest_first.push(events);
+                    page -= 1;
+                    read += 1;
+                }
+                // The first page is the oldest one: it counts only when the pages above it did not fill the cap.
+                if page == 1 && kept < MAX_ACTIVITY {
+                    newest_first.push(activity(&first));
+                }
+            }
+            _ => {
+                let mut events = activity(&first);
+                let mut full = !first.is_empty();
+                let mut page = 2;
+                while full && page <= ACTIVITY_PAGES {
+                    let Some((rows, _)) = self.timeline_page(issue_path, page).await else {
+                        return Vec::new();
+                    };
+                    full = !rows.is_empty();
+                    events.extend(activity(&rows));
+                    page += 1;
+                }
+                // Every page read held something: more may follow, so the end of the timeline is unknown.
+                if full {
+                    return Vec::new();
+                }
+                newest_first.push(events);
+                newest_first.reverse();
             }
         }
-        Vec::new()
+        let mut events: Vec<IssueActivity> = newest_first.into_iter().rev().flatten().collect();
+        let skip = events.len().saturating_sub(MAX_ACTIVITY);
+        events.split_off(skip)
     }
 
     /// The issue's reactions as Forgejo reports them, each under its own content word. `None` when the read fails:
@@ -951,8 +1009,9 @@ fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
 
 /// How many events one issue read keeps (docs/issues.md); a hostile answer is cut here again.
 const MAX_ACTIVITY: usize = 50;
-/// The timeline pages one read takes. Forgejo lists the whole timeline (comments and all) oldest first with no way
-/// to ask for the newest, so a timeline past these pages is not read at all rather than shown without its end.
+/// The most timeline pages one read takes beyond the first. Forgejo lists the whole timeline (comments and all)
+/// oldest first with no way to ask for the newest, so a timeline whose length it does not state is read forward up to
+/// these pages, and one that states it is read from its end.
 const ACTIVITY_PAGES: u32 = 4;
 
 /// The state changes in one `timeline` answer: a close and a reopen, as Forgejo's own timeline dates them, in the

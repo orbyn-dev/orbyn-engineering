@@ -45,7 +45,10 @@ fn summarized(detail: &IssueDetail) -> Vec<(IssueActivityKind, String, Option<St
 
 #[tokio::test]
 async fn a_close_and_a_reopen_are_the_activity_oldest_first_and_nothing_else() {
-    let server = answering(|_| {
+    let server = answering(|page| {
+        if page > 1 {
+            return Reply::json(&json!([]));
+        }
         Reply::json(&json!([
             entry("comment", "2026-11-01T12:00:00Z", Some("ann")),
             entry("close", "2026-11-02T00:00:00Z", Some("ann")),
@@ -148,4 +151,85 @@ async fn a_timeline_forgejo_will_not_answer_leaves_the_issue_shown_with_no_event
         assert_eq!(detail.summary.key, "5");
         assert!(detail.activity.is_empty());
     }
+}
+
+/// A server holding `entries` timeline entries that pages them at `cap` whatever limit is asked for, and says how many
+/// there are in `X-Total-Count` when `with_total` is set. Entry `n` is a close at minute `n`, or a comment when `quiet(n)`.
+async fn paging(
+    entries: usize,
+    cap: usize,
+    with_total: bool,
+    quiet: impl Fn(usize) -> bool + Send + Sync + 'static,
+) -> Server {
+    answering(move |page| {
+        let rows: Vec<Value> = (0..entries)
+            .map(|n| {
+                let kind = if quiet(n) {
+                    "comment"
+                } else if n % 2 == 0 {
+                    "close"
+                } else {
+                    "reopen"
+                };
+                entry(
+                    kind,
+                    &format!("2026-11-01T{:02}:{:02}:00Z", n / 60, n % 60),
+                    Some("ann"),
+                )
+            })
+            .collect();
+        let start = ((page as usize).max(1) - 1) * cap;
+        let end = (start + cap).min(rows.len());
+        let reply = Reply::json(&Value::Array(rows[start.min(end)..end].to_vec()));
+        if with_total {
+            reply.header("x-total-count", &entries.to_string())
+        } else {
+            reply
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_250_entry_timeline_is_read_from_its_end_by_the_total() {
+    let server = paging(250, 50, true, |_| false).await;
+    let detail = reader(&server).get("grp/proj", "5").await.unwrap();
+    assert_eq!(detail.activity.len(), 50);
+    assert_eq!(detail.activity[0].at, "2026-11-01T03:20:00Z");
+    assert_eq!(detail.activity[49].at, "2026-11-01T04:09:00Z");
+    // The first page (for the total), then the last page; nothing in between is read.
+    let pages: Vec<_> = server
+        .seen()
+        .iter()
+        .filter(|req| req.path().ends_with("/timeline"))
+        .filter_map(|req| req.param("page"))
+        .collect();
+    assert_eq!(pages, vec!["1", "5"]);
+}
+
+#[tokio::test]
+async fn a_server_that_pages_below_fifty_still_gives_the_newest_events() {
+    // An admin capped a page at 25: a short page is not the end, and the total says how long the timeline is.
+    let server = paging(60, 25, true, |_| false).await;
+    let detail = reader(&server).get("grp/proj", "5").await.unwrap();
+    assert_eq!(detail.activity.len(), 50);
+    assert_eq!(detail.activity[0].at, "2026-11-01T00:10:00Z");
+    assert_eq!(detail.activity[49].at, "2026-11-01T00:59:00Z");
+}
+
+#[tokio::test]
+async fn a_server_cap_below_fifty_is_not_read_as_the_end_without_a_total() {
+    let server = paging(60, 25, false, |_| false).await;
+    let detail = reader(&server).get("grp/proj", "5").await.unwrap();
+    assert_eq!(detail.activity.len(), 50);
+    assert_eq!(detail.activity[49].at, "2026-11-01T00:59:00Z");
+}
+
+#[tokio::test]
+async fn the_newest_events_are_found_among_comments_from_the_end() {
+    // 250 entries, only the last three are state changes: the end of the timeline holds them.
+    let server = paging(250, 50, true, |n| n < 247).await;
+    let detail = reader(&server).get("grp/proj", "5").await.unwrap();
+    assert_eq!(detail.activity.len(), 3);
+    assert_eq!(detail.activity[0].at, "2026-11-01T04:07:00Z");
 }
