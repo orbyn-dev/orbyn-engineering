@@ -65,6 +65,8 @@ test("a dropped transcript is attached through the real route and rides the next
   const chips = page.getByRole("list", { name: "Transcripts" });
   await expect(chips.getByText(chipText, { exact: true })).toBeVisible();
   await expect(chips.getByText(`· ${body.message_count.toLocaleString()} ${body.message_count === 1 ? "message" : "messages"}`)).toBeVisible();
+  // Nothing was left out of a clean export, so the chip says nothing about it.
+  await expect(chips).not.toContainText("left out");
 
   // The kept transcript's id is one of the run's attachments.
   const started = page.waitForResponse(
@@ -98,4 +100,29 @@ test("an over-2 MiB transcript and a newer format are refused: only the oversize
   await expect(page.getByRole("list", { name: "Transcripts" })).toHaveCount(0);
   // The service was asked only for the newer one; the oversized file never left the page.
   await expect.poll(() => posts.length).toBe(1);
+});
+
+test("a transcript with entries the service cannot keep says how many it left out", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  const source = await finishedThread("Redirect with a tool entry");
+  const target = await finishedThread("Attach the cut one");
+  const doc = source.doc as { messages: unknown[] };
+  const kept = doc.messages.length;
+  // A role the service never takes and a message with no text: two entries it leaves out.
+  doc.messages.push({ role: "tool", text: "ran something" }, { role: "system", ts: "2026-11-20T10:00:01Z", text: "not a message" });
+  await page.goto(`${service.page}#/threads/${target.id}`);
+  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible({ timeout: 30_000 });
+
+  const attached = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${target.id}/transcripts`,
+    { timeout: 30_000 },
+  );
+  await dropFile(page, { name: "cut.orbyn.json", type: TRANSCRIPT_TYPE, text: JSON.stringify(doc) });
+  const answer = await attached;
+  expect(answer.status()).toBe(201);
+  const body = (await answer.json()) as { message_count: number; dropped: number };
+  expect(body.dropped).toBe(2);
+  expect(body.message_count).toBe(kept);
+  const chips = page.getByRole("list", { name: "Transcripts" });
+  await expect(chips.getByText(`· ${body.message_count.toLocaleString()} ${body.message_count === 1 ? "message" : "messages"} · 2 left out`)).toBeVisible();
 });
