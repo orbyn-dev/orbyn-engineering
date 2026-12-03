@@ -121,27 +121,24 @@ pub async fn clear_scratch(root: &Path) -> usize {
         // locked record — a crash inside `worktree add` leaves exactly that, and its folder must not outlive the record.
         // The Git directory is named explicitly: a `--separate-git-dir` repository is not discovered implicitly under
         // `safe.bareRepository=explicit`.
-        let unregistered = match &git_dir {
-            Some(git_dir) => git(
-                &dir,
-                &[
-                    "--git-dir",
-                    &git_dir.to_string_lossy(),
-                    "worktree",
-                    "remove",
-                    "--force",
-                    "--force",
-                    &dir.to_string_lossy(),
-                ],
-            )
-            .await
-            .is_ok(),
-            None => false,
-        };
-        if unregistered || std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
-            removed += 1;
-            git_dirs.extend(git_dir);
+        let unregistered = unregister(&dir, git_dir.as_deref(), &dir).await;
+        let gone = unregistered || std::fs::remove_dir_all(&dir).is_ok() || !dir.exists();
+        if !gone {
+            continue;
         }
+        removed += 1;
+        // Git refuses to unregister a checkout whose record has no HEAD (a `worktree add` that stopped early), but it
+        // unregisters a checkout that is absent even when its record is locked. So once the folder is gone, try again
+        // from the common Git directory, which still exists.
+        let retry = if unregistered {
+            None
+        } else {
+            git_dir.as_deref()
+        };
+        if let Some(git_dir) = retry {
+            let _ = unregister(git_dir, Some(git_dir), &dir).await;
+        }
+        git_dirs.extend(git_dir);
     }
     // A folder that git could not remove leaves its record behind; pruning names it for removal on the next read.
     for git_dir in git_dirs {
@@ -152,6 +149,30 @@ pub async fn clear_scratch(root: &Path) -> usize {
         .await;
     }
     removed
+}
+
+/// Asks git to unregister the checkout at `dir`, run from `cwd` with the Git directory named when it is known. Two forces
+/// remove a record locked as `initializing`.
+async fn unregister(cwd: &Path, git_dir: Option<&Path>, dir: &Path) -> bool {
+    let Some(git_dir) = git_dir else {
+        return false;
+    };
+    let git_dir = git_dir.to_string_lossy();
+    let dir = dir.to_string_lossy();
+    git(
+        cwd,
+        &[
+            "--git-dir",
+            &git_dir,
+            "worktree",
+            "remove",
+            "--force",
+            "--force",
+            &dir,
+        ],
+    )
+    .await
+    .is_ok()
 }
 
 /// The Git directory a scratch checkout belongs to: a linked checkout carries a `.git` file naming its record, and that
