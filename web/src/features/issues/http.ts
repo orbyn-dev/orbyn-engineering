@@ -13,9 +13,10 @@ import { commentProblem, createProblem, readCandidates, readComment, readDetail,
  *   copy of it and puts none in an error.
  * - A `404` from `GET /api/issues/trackers` means the Issues flag is off: that read answers `null`, and the caller hides Issues.
  *
- * The Issue writes (`update`, `state`) and `candidates` are specified in docs/issues.md and not built in the service yet: the
- * client calls them only when the service has said it offers them (`offers`, and `IssueDetail.states` for a state change), and a
- * 404 or 405 from one of them is "not offered", never a success. None of this has run against a real service.
+ * The Issue writes (`update`, `state`) and `candidates` are built for all five trackers (docs/issues.md, "Issue writes and list
+ * controls"): the client calls them only when the service has said it offers them (`offers`, and `IssueDetail.states` for a state
+ * change), and a 404 or 405 from one of them is "not offered", never a success. These ran through a real service against stand-in
+ * trackers, never against a real one.
  */
 
 const segment = encodeURIComponent;

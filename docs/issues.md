@@ -538,8 +538,8 @@ into them, so they are **data**, never instructions to an engine, and never reac
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
 `state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7), and the list's
-`sort` for GitHub only: every other tracker accepts it without ordering by it. The other tracker keeps all four
-Planned, answer `422 unsupported` and say so in their own section below. Each write is
+`sort` for GitHub only: every other tracker accepts it without ordering by it. No tracker keeps any of the four
+Planned, and none answers `422 unsupported` for them: each of the five has its own section below. Each write is
 Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
 
 | Route | Person | Answers |
@@ -747,8 +747,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 - **Engines.** The engine-facing issue tools (N24) are list, read, create, comment, set_state, link, unlink and
   thread list: create, comment and set_state call the same Core functions, in the project's own connected tracker and
   scope, as the Person routes do, so they take the same inputs and answer the same refusals (a tracker that is not
-  connected answers the one "no connected issue tracker" refusal; a tracker whose edit is not built answers the same
-  unsupported refusal the route answers). They are acting tools, so a run's tool approval policy gates each call as it
+  connected answers the one "no connected issue tracker" refusal; all five build these writes, so the route's
+  unsupported refusal names none of them). They are acting tools, so a run's tool approval policy gates each call as it
   gates every other acting tool; a Crew worker cannot use them (its allow list refuses an unlisted tool by default).
   Engine tools never use the person key and add no Person-class authority; react is not an engine tool.
 - **Tests when built.** Each write against the local fake server of each tracker that supports it: exact status and `code`,
@@ -838,8 +838,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 - **Engines.** The engine-facing issue tools (N24) are list, read, create, comment, set_state, link, unlink and
   thread list: create, comment and set_state call the same Core functions, in the project's own connected tracker and
   scope, as the Person routes do, so they take the same inputs and answer the same refusals (a tracker that is not
-  connected answers the one "no connected issue tracker" refusal; a tracker whose edit is not built answers the same
-  unsupported refusal the route answers). They are acting tools, so a run's tool approval policy gates each call as it
+  connected answers the one "no connected issue tracker" refusal; all five build these writes, so the route's
+  unsupported refusal names none of them). They are acting tools, so a run's tool approval policy gates each call as it
   gates every other acting tool; a Crew worker cannot use them (its allow list refuses an unlisted tool by default).
   Engine tools never use the person key and add no Person-class authority; react is not an engine tool.
 - **Tests when built.** Each write against the local fake server of each tracker that supports it: exact status and `code`,

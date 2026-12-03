@@ -280,8 +280,9 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
     const choice: PickChoice = kind === "labels"
       ? { labels: chosen.map((item) => item.name) }
       // A person goes out by the candidate's id, never by a login typed by hand. A current assignee the candidates do not
-      // carry has no id here; the candidates are built for GitHub only, and GitHub addresses a person by login, so the
-      // issue's own login is what the write sends for her (docs/issues.md, "As built, GitHub").
+      // carry has no id here, so her login stands in: GitHub, Forgejo and Azure DevOps address a person by login, which is what
+      // those writes take, while GitLab and Linear key a person by another id, so this cannot address her there
+      // (docs/issues.md, "candidates").
       : { assignees: chosen.flatMap((item) => item.login === undefined ? [] : [{ login: item.login, id: ids.get(item.login) ?? item.login }]) };
     try {
       if (await save(choice)) setOpen(false);

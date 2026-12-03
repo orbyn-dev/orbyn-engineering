@@ -28,8 +28,10 @@ import { PlannedControl } from "./Planned";
  *   it stands and Create issue sends it once more on the next click.
  * - A first "no such route" puts the New issue control back to its Planned pill for the life of the client.
  * - The dialog reads the templates and candidates only while it is open: the templates decide whether the Template row is drawn
- *   (GitHub, Forgejo and Azure DevOps answer none), and the candidates decide whether the label and assignee rows are (only GitHub
- *   builds them; GitLab, Forgejo, Azure DevOps and Linear answer 422 "… issue edits arrive in a later update.").
+ *   (Azure DevOps has no template source, and GitHub and Forgejo read repository template files, so a repository without them answers
+ *   none), and the candidates decide whether the label and assignee rows are (all five trackers answer them, because every one builds
+ *   issue edits and its candidates; a tracker whose edit is not built answers 422 "… issue edits arrive in a later update." and
+ *   draws no label or assignee row).
  */
 
 /** The New issue button of the page bar and its dialog. `preferred` is the list's current tracker, when that one is connected. */
