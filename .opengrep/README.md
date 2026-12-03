@@ -59,7 +59,7 @@ regex metacharacters in that class may still need their own escaping.
 Gap 4 (a side-by-side run) was run on 2026-12-02, and it is not a true side-by-side: Opengrep v2.0.0 (the pinned
 release) covered the stretch chosen in advance (`main` at `1dba9b717`, scoped to `crates`, `desktop` and `web/src`)
 with the repository's own rules and their tests passing 9/9 Rust and 7/7 web, while the CodeQL side is the open-alert
-set read from the code-scanning API — the last analysis of `main`, 2026-11-20, five days before the stretch. No CodeQL
+set read from the code-scanning API — the last analysis of `main`, 2026-11-20, twelve days before the stretch. No CodeQL
 run covered 2026-12-02, so only the Opengrep side did. The record is
 [evidence/side-by-side-2026-12-02.md](evidence/side-by-side-2026-12-02.md), with the raw JSON beside it
 ([side-by-side-2026-12-02.json](evidence/side-by-side-2026-12-02.json)).
