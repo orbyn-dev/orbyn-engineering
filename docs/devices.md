@@ -1,7 +1,8 @@
 # Devices contract
 
 What the web Device panel needs from the service: a list of Android AVDs and iOS simulators, and typed controls for them (toolbar
-actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions, the tools drawer and its one install, and the agent permission state and decisions) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
+actions, touch, typing, fold, unfold, hinge). **Built; the H26 device tools are the one part run against real tools** (a real iOS
+simulator, 1 Dec 2026, [parity](parity.md) H26): the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions, the tools drawer and its one install, and the agent permission state and decisions) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
 PR says so. Rows: H20-H25 and H31 in [parity](parity.md) (H22 is the tabs and float, H24 and H25 the fold and hinge controls, H31 tool versions).
 
 Source: T3 Code at `9168ca73d` (MIT), ideas and field names only, no code copied. T3's contract is `packages/contracts/src/device.ts`
@@ -462,7 +463,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   `devices-fake-tool.js`), never a real emulator: the real `emulator` flags, how long it takes to release the AVD after `emu kill`
   (a start right after may fail and read `crashed`), `ps -o lstart=` on macOS and `/proc` start times on Linux, and the exit codes
   a real crash gives are all unconfirmed. Windows spawns the child but records no start time, so it is never signalled or adopted.
-- **Device tools routes (H26, built, wired in the web, not run against real tools).** `web/src/features/devices/toolsApi.ts` calls the three routes with the generated bodies (`DeviceToolsState`, `DeviceToolChange`, `PushOutcome`); `GET /api/devices/{id}/tools` (Local read) answers
+- **Device tools routes (H26, built, wired in the web, run against a real iOS simulator, Android against the stand-in `adb`).** `web/src/features/devices/toolsApi.ts` calls the three routes with the generated bodies (`DeviceToolsState`, `DeviceToolChange`, `PushOutcome`); `GET /api/devices/{id}/tools` (Local read) answers
   `DeviceToolsState` for a booted device: `controls` lists what the platform offers (a control it lacks is hidden, never disabled) and a field
   it cannot read is `null`. `PUT /api/devices/{id}/tools` takes one `DeviceToolChange` (JSON, max 4 KiB), writes it, and answers the state
   read back; `POST /api/devices/{id}/push` (iOS only, JSON, max 32 KiB) takes `{app, payload}` and answers `{ok, reason?}`. Both writes are
@@ -472,7 +473,11 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 11 to its categories `small` through
   `accessibility-extra-extra-extra-large`, so step 12 repeats step 11 and `extra-small` reads as step 1. A simulated location cannot be read
   back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Permission rows
-  read Unknown. Not verified: every command in `tool_settings_table.rs` is UNVERIFIED against a real `adb` or `simctl`. On a Mac where `xcode-select` points at the command-line tools, `xcrun simctl` fails; the service then retries that call once with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` when that folder exists, remembers that it worked, and never takes the folder from a client or overrides a `DEVELOPER_DIR` the environment already sets. A push checks the app id and the payload (4000 characters, a JSON object with an `aps` object) before it lists any device; both failures answer the same `invalid_action`, so they cannot be told apart from outside, and the web checks the payload itself before it sends.
+  read Unknown. This ran on a real iOS simulator, 1 Dec 2026 (parity H26 records each answer): the tools read, appearance, increase
+  contrast, content size and location set and clear answered 200 with their state read back, and an independent `xcrun simctl ui` read
+  agreed on appearance, contrast and content size; reduce motion and bold answered 422 `action_unsupported`; a permission grant, revoke
+  or reset and a push write answered 200, but `simctl` reads neither a permission nor a location back, so neither state was observed, and
+  no notification was delivered. Not verified: every `adb` command in `tool_settings_table.rs` on a real emulator or device. On a Mac where `xcode-select` points at the command-line tools, `xcrun simctl` fails; the service then retries that call once with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` when that folder exists, remembers that it worked, and never takes the folder from a client or overrides a `DEVELOPER_DIR` the environment already sets. A push checks the app id and the payload (4000 characters, a JSON object with an `aps` object) before it lists any device; both failures answer the same `invalid_action`, so they cannot be told apart from outside, and the web checks the payload itself before it sends.
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
   person's switch turns it on; reading the client never grants anything. The service routes exist: the shim opens a request, the
   person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running. The shim
@@ -506,10 +511,11 @@ Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the
 production web client (`agentApi.ts`) and its read/write/answer paths are jsdom-tested against a mock; the switch still resolves off
 until the service enables it. Show elements stays Planned: the accessibility tree needs a live
 screen the service does not read yet, so the tab draws its row with "Outlines need a live screen." and no control.
-Not verified: every route and field against a real service, `adb` and `simctl` behavior, the hinge preset values (0, 130, 180), the
+Not verified: every route and field against a real service other than the device tools routes (parity H26), `adb` behavior and the
+`xcrun simctl` calls outside those tools, the hinge preset values (0, 130, 180), the
 1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands (this Mac has no adb).
 
-**Service (built, not run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
+**Service (built; its device tools ran against a real iOS simulator, parity H26, and nothing else has run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table, the one-writer set, tool inspection, the agent-device install, the agent-access state and the request/grant decisions;
 `crates/orbyn-core/src/agents/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
 `crates/orbynd/src/routes/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`, `GET
@@ -540,7 +546,8 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
   still answering. The shim's file is `0700`, its environment names `ORBYN_AGENT_SHIM_DIR`, and the shipped script, run with `sh`
   against a local stand-in service and a fake `agent-device` on `PATH`, runs the fake CLI on an `once` answer, prints the person's
   words and exits 4 on `denied`, and exits 1 without a token; the real CLI is a fake in every case.
-- **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, or the installed-version reads, on any platform. The
+- **Not verified:** any real `adb` or emulator console call, any `xcrun simctl` call other than the device tools run above (parity
+  H26), or the installed-version reads, on any platform. The
   hinge presets (0/130/180), the 1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The
   command tables in `tools` and `versions` mark every argv as unverified, and the new pointer and typing rows were not run on a real
   adb. The pinned tarball was not downloaded by the tests (they serve a local one with a test digest), and no installed agent-device
