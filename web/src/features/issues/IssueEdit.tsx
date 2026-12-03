@@ -4,7 +4,7 @@ import { ApiFailure } from "../../api/client";
 import { Button } from "../../ui/controls";
 import { issuesApi, markNotOffered } from "./api";
 import type { IssueCandidates, IssueDetail, TrackerKind } from "./contract";
-import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, byteLength, routeAbsent, updateProblem } from "./edit";
+import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, assigneeChoice, byteLength, routeAbsent, updateProblem } from "./edit";
 import { capText, reasonOf, trackerName } from "./model";
 import { PlannedControl } from "./Planned";
 
@@ -277,13 +277,17 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
   const apply = async () => {
     if (busy || problem || unchanged || read.status !== "ready") return;
     setError(null);
-    const choice: PickChoice = kind === "labels"
-      ? { labels: chosen.map((item) => item.name) }
-      // A person goes out by the candidate's id, never by a login typed by hand. A current assignee the candidates do not
-      // carry has no id here, so her login stands in: GitHub, Forgejo and Azure DevOps address a person by login, which is what
-      // those writes take, while GitLab and Linear key a person by another id, so this cannot address her there
-      // (docs/issues.md, "candidates").
-      : { assignees: chosen.flatMap((item) => item.login === undefined ? [] : [{ login: item.login, id: ids.get(item.login) ?? item.login }]) };
+    let choice: PickChoice;
+    if (kind === "labels") {
+      choice = { labels: chosen.map((item) => item.name) };
+    } else {
+      // A person goes out by the candidate's `id`, never by a login typed by hand. A current assignee the candidates do not
+      // carry has no id here: GitHub, Forgejo and Azure DevOps take her login as one, while GitLab and Linear key a person by
+      // another id, so that apply is refused here rather than dropping her or sending her login as an id (`assigneeChoice`).
+      const built = assigneeChoice(target.tracker, chosen.flatMap((item) => item.login === undefined ? [] : [item.login]), ids);
+      if ("problem" in built) { setError(built.problem); return; }
+      choice = { assignees: built.people };
+    }
     try {
       if (await save(choice)) setOpen(false);
     } catch (failure) {

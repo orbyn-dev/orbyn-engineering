@@ -554,7 +554,12 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   `assignees` are the `id` of a candidate from `candidates`, never a login typed by hand, because `id` is how the
   tracker addresses a person on a write. The service checks each id's length and characters only, not that it is a
   candidate of the scope: GitHub drops a login that cannot be assigned without an error, so the answer's `assignees`
-  is what was stored. A body with none present is
+  is what was stored. On the web side the picker refuses an apply it cannot build: GitHub, Forgejo and Azure DevOps
+  address a person by login, so a current assignee the candidate read did not carry still goes out by it, while GitLab
+  and Linear key a person by another id — GitLab's numeric member id, Linear's workspace user id — and a login is not
+  one, so that apply stops with a sentence naming her instead of dropping her from the set or sending her login as an
+  id (`assigneeChoice`, `web/src/features/issues/edit.ts`). `update` and `create` refuse a login sent as one of those
+  ids anyway (`assigneeIdsProblem`). A body with none present is
   `400 invalid_input`. `title` is one line, at most 256 characters; `body` at most 64 KiB. One write covers the
   description pencil and the label and assignee "+" controls: the page sends the full new set.
 - `state`: a name taken from `IssueDetail.states`, a list the detail then carries (name, category). A closed

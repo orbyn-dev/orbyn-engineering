@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_SUCH_ROUTE, routeAbsent } from "./edit";
+import { NO_SUCH_ROUTE, assigneeChoice, assigneeIdsProblem, routeAbsent } from "./edit";
 
 /**
  * Whether an answer means "this service has no such route" (docs/issues.md, "Issue writes and list controls"). The two `404`s that
@@ -34,5 +34,43 @@ describe("a route that is not there, and a thing that is not there", () => {
     for (const [status, code] of [[200, ""], [204, ""], [400, "invalid"], [409, "tracker_not_connected"], [403, "person_required"], [500, "internal"]] as const) {
       expect(routeAbsent(status, code, NO_SUCH_ROUTE), `${status} ${code}`).toBe(false);
     }
+  });
+});
+
+/**
+ * The assignee ids a write sends (docs/issues.md, "candidates": `id` is how the tracker addresses the person, and it is not
+ * always the login). GitHub, Forgejo and Azure DevOps address a person by login; GitLab's is the numeric member id
+ * (`crates/orbyn-core/src/issues/gitlab.rs`, `assignee_ids`) and Linear's is its workspace user id
+ * (`crates/orbyn-core/src/issues/linear.rs`, `uuid_ok`), so a login is not one there.
+ */
+describe("an assignee id a write sends", () => {
+  /** No candidate row for riley: she is a current assignee past the 200 the read keeps, or gone from the scope. */
+  const ids = new Map([["sam", "42"]]);
+
+  it("stands a login in for the id on the three trackers that address a person by login", () => {
+    for (const tracker of ["github", "forgejo", "azure_devops"] as const) {
+      expect(assigneeChoice(tracker, ["riley", "sam"], ids)).toEqual({ people: [{ login: "riley", id: "riley" }, { login: "sam", id: "42" }] });
+    }
+  });
+
+  it("refuses the apply on GitLab and Linear instead of sending a login as the id", () => {
+    for (const tracker of ["gitlab", "linear"] as const) {
+      const built = assigneeChoice(tracker, ["riley", "sam"], ids);
+      expect("problem" in built ? built.problem : null).toMatch(/no id for riley/i);
+    }
+  });
+
+  it("writes those two when every person resolved, so the refusal is only for one it cannot address", () => {
+    expect(assigneeChoice("gitlab", ["sam"], ids)).toEqual({ people: [{ login: "sam", id: "42" }] });
+    expect(assigneeChoice("linear", [], ids)).toEqual({ people: [] });
+  });
+
+  it("refuses an id shaped like a login where the wire body is built, for any caller that skipped the picker", () => {
+    expect(assigneeIdsProblem("gitlab", ["42"])).toBeNull();
+    expect(assigneeIdsProblem("gitlab", ["riley"])).toMatch(/numeric member id/i);
+    expect(assigneeIdsProblem("linear", ["3f1a7c2e-8b4d-4f6a-9c0e-2d5b7a9f1c3e"])).toBeNull();
+    expect(assigneeIdsProblem("linear", ["riley"])).toMatch(/workspace user id/i);
+    // The three that take a login: any id is theirs, and there is nothing else to check here.
+    for (const tracker of ["github", "forgejo", "azure_devops"] as const) expect(assigneeIdsProblem(tracker, ["riley"])).toBeNull();
   });
 });

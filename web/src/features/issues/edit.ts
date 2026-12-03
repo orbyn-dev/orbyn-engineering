@@ -1,5 +1,5 @@
 import { ApiFailure } from "../../api/client";
-import type { IssueCandidates, IssueComment, IssueDetail, IssueReactionCount, IssueState, IssueTemplate, IssueUpdateInput } from "./contract";
+import type { IssueCandidates, IssueComment, IssueDetail, IssueReactionCount, IssueState, IssueTemplate, IssueUpdateInput, TrackerKind } from "./contract";
 
 /**
  * The limits docs/issues.md ("Issue writes and list controls") puts on `POST /api/issues/item/update`, and the checks that keep the
@@ -44,6 +44,53 @@ export function updateProblem(input: IssueUpdateInput): string | null {
 /** Why this new issue cannot be sent, in words for the person, or `null` when it can. The title is the one field a create cannot do without. */
 export function createProblem(input: { title: string; body?: string; labels?: string[]; assignees?: string[] }): string | null {
   return updateProblem({ title: input.title, body: input.body, labels: input.labels, assignees: input.assignees });
+}
+
+/** The trackers that address a person by login, so a login is the `id` their write takes (docs/issues.md, "As built"). */
+const LOGIN_IS_ID: readonly TrackerKind[] = ["github", "forgejo", "azure_devops"];
+
+/**
+ * The shape of the `id` GitLab and Linear take, which is not a login: GitLab's is the numeric member id
+ * (`crates/orbyn-core/src/issues/gitlab.rs`, `assignee_ids`, which parses it as a `u64`) and Linear's is its workspace user
+ * id (`crates/orbyn-core/src/issues/linear.rs`, `uuid_ok`). Keep these in step with those two.
+ */
+const TRACKER_ID: Partial<Record<TrackerKind, RegExp>> = {
+  gitlab: /^\d+$/,
+  linear: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+};
+
+/**
+ * What a replacement write sends for the people chosen in a picker, or why it cannot be built: `{ problem }`.
+ *
+ * A candidate's `id` is what a write takes, and it is not always the login (docs/issues.md, "candidates"). A current assignee
+ * the candidate read did not carry has no id here: she is past the 200 the read keeps, or no longer in the scope. GitHub,
+ * Forgejo and Azure DevOps address a person by login, so her login is the id their write takes. GitLab and Linear key a person
+ * by another id, and the issue read carries only logins, so there is no id to keep her with: sending her login as one would be
+ * refused or address someone else, and leaving her out of the whole set the write replaces would remove her from the issue.
+ * Those two answer `problem` instead, and the person decides (uncheck her to remove her, or change the assignees in the tracker).
+ */
+export function assigneeChoice(tracker: TrackerKind, chosen: readonly string[], ids: ReadonlyMap<string, string>): { people: { login: string; id: string }[] } | { problem: string } {
+  const people = chosen.map((login) => ({ login, id: ids.get(login) ?? login }));
+  if (LOGIN_IS_ID.includes(tracker)) return { people };
+  const unresolved = chosen.filter((login) => !ids.has(login));
+  if (unresolved.length === 0) return { people };
+  const names = unresolved.join(", ");
+  return { problem: `The list the tracker gave has no id for ${names}, so this write cannot keep them assigned: uncheck them to remove them, or change the assignees in the tracker.` };
+}
+
+/**
+ * Why these assignee ids cannot be a write of this tracker's, or `null` when they can: the guard where the wire body is built
+ * (`http.ts`), so a caller that builds an id list itself cannot send a login where GitLab and Linear take an id. The three
+ * trackers that address a person by login take any non-empty id, as `updateProblem` checks the rest.
+ */
+export function assigneeIdsProblem(tracker: TrackerKind, ids: readonly string[]): string | null {
+  const shape = TRACKER_ID[tracker];
+  if (shape === undefined) return null;
+  const bad = ids.find((id) => !shape.test(id));
+  if (bad === undefined) return null;
+  return tracker === "gitlab"
+    ? `A GitLab assignee is a numeric member id, not “${bad}”.`
+    : `A Linear assignee is a workspace user id, not “${bad}”.`;
 }
 
 /**

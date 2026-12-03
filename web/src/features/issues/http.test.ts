@@ -199,6 +199,22 @@ describe("the routes", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("refuses a login sent where GitLab or Linear take an id, before anything is sent", async () => {
+    service(() => json({ ...REF, scope: "group/app", body: "b", states: [] }));
+    const api = createHttpIssuesApi();
+    const gitlab = { tracker: "gitlab", scope: "group/app", key: "7" } as const;
+    const linear = { tracker: "linear", scope: "Orbyn team", key: "ORB-87" } as const;
+    // A current assignee the candidate read did not carry has only a login here: GitLab's id is numeric and Linear's is a
+    // workspace user id, so a login is never sent as one (docs/issues.md, "candidates").
+    await expect(api.update(gitlab, { assignees: ["riley"] })).rejects.toThrow(/numeric member id/i);
+    await expect(api.update(linear, { assignees: ["riley"] })).rejects.toThrow(/workspace user id/i);
+    await expect(api.create({ tracker: "gitlab", scope: "group/app", title: "T", assignees: ["riley"] })).rejects.toThrow(/numeric member id/i);
+    expect(calls).toEqual([]);
+    // The id the tracker takes is sent.
+    await api.update(gitlab, { assignees: ["42"] });
+    expect(calls).toHaveLength(1);
+  });
+
   it("writes the state with the person key as the state's name", async () => {
     service(() => json({ ...REF, body: "b", states: [] }));
     await createHttpIssuesApi().setState(REF, { category: "closed", name: "Closed", close_reason: "completed" });
