@@ -51,10 +51,12 @@ Worktree retention is the separate project-scoped worktree_cleanup preference.
 
 3. WHAT YOU SEND BY CHOOSING IT
 
-A thread runs on the agent CLI you choose: Claude Code, Codex or any ACP agent. Your
-prompts, and the files an agent reads, go to that CLI, and that CLI reaches its model
-provider under its own account and sign-in. The app records which engine a run used as
-CUSTOM engine.selection in that run's log.
+A thread runs on the engine you choose. For an agent CLI - Claude Code, Codex or any ACP
+agent - your prompts, and the files an agent reads, go to that CLI, and that CLI reaches
+its model provider under its own account and sign-in. An AG-UI engine is different: the
+app posts your prompts over HTTP to the endpoint URL set for that engine, and the
+operator of that endpoint, not a CLI sign-in, decides how the prompts are handled. The
+app records which engine a run used as CUSTOM engine.selection in that run's log.
 
 Pushes, pulls and pull requests go to the forge of the repository you use, through its
 own CLI.
@@ -180,6 +182,8 @@ produced are covered by the browser artifacts retention above.
     web/src/features/settings/providers/ProviderParts.tsx:149-206;
     crates/orbyn-core/src/governance/network.rs:57-80;
     docs/architecture.md:400, 835.
+  AG-UI endpoint posting: crates/orbyn-contracts/src/engines.rs (CustomEngine.target);
+    crates/orbyn-core/src/agents/driver/agui.rs:70-91, 173-179.
   Automatic requests: crates/orbyn-core/src/governance/network.rs:1-2, 9-99;
     web/src/features/settings/sections/AboutSection.tsx (AutomaticUpdateChecks).
   OpenTelemetry: crates/orbyn-core/src/governance/network.rs:16, 81-86;
