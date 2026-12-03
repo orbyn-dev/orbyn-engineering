@@ -59,6 +59,22 @@ const show = async (response: PullRequestDetail | Promise<PullRequestDetail>) =>
   await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 };
 
+/** The page opened the way the list's Crew run marker opens it: on the Run tab. */
+const showOnRun = async (response: PullRequestDetail = detail()) => {
+  vi.mocked(pullsApi.detail).mockImplementation(() => Promise.resolve(response));
+  render(<PullDetail layout="page" projectId="p" number={142} initialTab="run" />);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+};
+
+/** The run link read names a run; the Run page's own read has no service here, which is not what these tests are about. */
+const runLinkRead = () =>
+  vi.fn((input: unknown) =>
+    String(input).includes("/api/crew/flow/run-link")
+      ? Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 }))
+      : Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 })),
+  );
+
 beforeEach(() => {
   vi.useFakeTimers();
   useConnection.setState({ offline: false, serviceDown: false });
@@ -734,11 +750,70 @@ describe("the Run tab", () => {
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
     await show(detail());
-    const mark = screen.getByText("Crew run");
-    expect(mark).toHaveAttribute("title", "Made by a crew.");
+    const mark = screen.getByRole("button", { name: /^Crew run/ });
+    // The frame's own tooltip: the marker says what pressing it does, and it is a control that does it.
+    expect(mark).toHaveAttribute("title", "Made by a crew. Opens its run page.");
     expect(document.querySelector(".page-bar")).toContainElement(mark);
     expect(mark.previousElementSibling?.tagName).toBe("H1");
     expect(mark.nextElementSibling).toHaveClass("pull-sub");
+  });
+
+  it("opens the run page when the header's marker is pressed", async () => {
+    vi.stubGlobal("fetch", runLinkRead());
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(screen.getByRole("button", { name: /^Crew run/ }));
+    const run = screen.getByRole("tab", { name: "Run" });
+    expect(run).toHaveAttribute("aria-selected", "true");
+    // The panel is the Run tab's own, so the run page is what the page shows now.
+    expect(document.querySelector(".pull-page-body")).toHaveAttribute("aria-labelledby", run.id);
+  });
+
+  it("opens on the run page when the way in asked for it", async () => {
+    vi.stubGlobal("fetch", runLinkRead());
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("leaves the requested Run tab for the Summary when the run link read fails, as the doc says", async () => {
+    const fetch = vi.fn((input: unknown) =>
+      Promise.resolve(
+        String(input).includes("/api/crew/flow/run-link")
+          ? new Response(JSON.stringify({ code: "unavailable", message: "The service is not answering." }), { status: 503 })
+          : new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    // A failed read names no run: the tab is left out, no empty page is drawn, and the Summary is what the page shows.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^Summary/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText("Opening the run page")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the requested Run tab drawn and selected while its lookup is pending", async () => {
+    // A run link read that never answers: the tab the way in asked for stays drawn, selected and tabbable meanwhile.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    const run = screen.getByRole("tab", { name: "Run" });
+    expect(run).toHaveAttribute("aria-selected", "true");
+    expect(run).toHaveAttribute("tabindex", "0");
+    expect(screen.getByText("Opening the run page")).toBeInTheDocument();
+  });
+
+  it("leaves the run page for the Summary when no run link names a run", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^Summary/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("draws no header mark when no crew task made the pull request", async () => {
