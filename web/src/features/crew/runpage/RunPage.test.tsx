@@ -28,9 +28,17 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(
 
 const toasts = () => useUi.getState().toasts.map((toast) => toast.text);
 
+/** The page is drawn only once both of its reads answered (frame `runpage-loading`), so a test waits for its header rather
+ * than asserting against the shape that stands in for it. */
+const renderPage = async (element: Parameters<typeof render>[0]) => {
+  const view = render(element);
+  await waitFor(() => expect(view.container.querySelector(".rp-head")).not.toBeNull());
+  return view;
+};
+
 describe("the Run page", () => {
-  it("draws the task's own records and says what is Planned", () => {
-    render(<RunPage detail={taskDetail()} pull={142} />);
+  it("draws the task's own records and says what is Planned", async () => {
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
     expect(screen.getByRole("heading", { name: "Use next in the auth redirect" })).toBeInTheDocument();
     expect(screen.getByText("3 of 3 passed")).toBeInTheDocument();
     expect(screen.getByText("next accepts //host as a path")).toBeInTheDocument();
@@ -39,15 +47,15 @@ describe("the Run page", () => {
     expect(screen.getByRole("button", { name: /Verify/ })).toBeDisabled();
   });
 
-  it("puts untrusted text on the page as text", () => {
-    const { container } = render(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={null} />);
+  it("puts untrusted text on the page as text", async () => {
+    const { container } = await renderPage(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={null} />);
     expect(container.querySelector("img, script")).toBeNull();
   });
 
   it("Save as file is one click and one download: a blob and an anchor, then the URL is revoked, nothing sent", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<RunPage detail={taskDetail()} pull={142} />);
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
     await user.click(screen.getByRole("button", { name: "Save as file" }));
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(clicks).toHaveLength(1);
@@ -71,7 +79,7 @@ describe("the Run page", () => {
     const write = vi.fn((_text: string) => Promise.resolve());
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
-    render(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={142} />);
+    await renderPage(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={142} />);
     await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
     expect(write).toHaveBeenCalledTimes(1);
     const text = write.mock.calls[0]![0];
@@ -85,14 +93,14 @@ describe("the Run page", () => {
   it("shows a clipboard failure instead of claiming a copy", async () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(() => Promise.reject(new Error("denied"))) }, configurable: true });
-    render(<RunPage detail={taskDetail()} pull={null} />);
+    await renderPage(<RunPage detail={taskDetail()} pull={null} />);
     await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
     expect(await screen.findByText(/Couldn.t copy/)).toBeInTheDocument();
     expect(screen.queryByText(/Copied to the clipboard/)).toBeNull();
   });
 
-  it("a failed run says so first", () => {
-    render(<RunPage detail={taskDetail({ row: { ...taskDetail().row, state: "failed", cells: [{ stage: "checks", state: "failed", passed: 2, of: 3 }] } })} pull={null} />);
+  it("a failed run says so first", async () => {
+    await renderPage(<RunPage detail={taskDetail({ row: { ...taskDetail().row, state: "failed", cells: [{ stage: "checks", state: "failed", passed: 2, of: 3 }] } })} pull={null} />);
     expect(screen.getByRole("alert")).toHaveTextContent("did not pass");
     expect(screen.getByText("2 of 3 passed")).toBeInTheDocument();
   });
@@ -207,7 +215,7 @@ describe("the Run page", () => {
     const write = vi.fn((_text: string) => Promise.resolve());
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
-    render(<RunPage detail={taskDetail()} pull={142} />);
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
     await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
     expect(write.mock.calls[0]![0]).not.toContain(SAVED_ON_DEVICE);
     await user.click(screen.getByRole("button", { name: "Save as file" }));
@@ -234,6 +242,20 @@ describe("the Run tab while it reads (frame `runpage-loading`)", () => {
     // The labels that do not change stay, and no control the page cannot answer yet is drawn.
     expect(screen.getByText("On this device. Nothing is uploaded.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps its shape while a quick task read waits on a slow run read", async () => {
+    vi.useFakeTimers();
+    // The task read answers at once; the run read never does. The page is built from both, so the shape stands in for it.
+    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/run") ? new Promise<Response>(() => {}) : Promise.resolve(answer(taskDetail()))));
+    const { container } = render(<RunTab task="task-redirect" pull={142} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    act(() => { vi.advanceTimersByTime(MOTION.wait); });
+    expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
+    // No page yet: none of its claims stand before the run read answers.
+    expect(screen.queryByText("No check result yet.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Checks" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save as file" })).toBeNull();
   });
 
   it("draws the page itself, and no skeleton at all, when the read answers inside the wait", async () => {

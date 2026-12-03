@@ -49,6 +49,10 @@ export function RunPage({ detail, pull = null, onBack }: { detail: FlowTaskDetai
       pushToast("Couldn’t copy. The clipboard is unavailable.");
     }
   };
+  // The page is built from two reads, so its shape covers both (frame `runpage-loading`): the task read above, and this
+  // task's run read. Drawn here too, or a quick task read beside a slow run read would draw the page over records it has
+  // not read yet ("No check result yet.", the Planned marks). A 404 still ends the wait and draws the page.
+  if (runRead.status === "loading") return <RunPageShape />;
   return (
     <section className="rp" aria-label="Run page">
       <div className="rp-head">
