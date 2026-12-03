@@ -56,9 +56,11 @@ escaped endpoint, skipped rather than classified, which can hide a real finding;
 its own, including through a range such as `[A-z]` or `[[-^]`, which needs no backslash-specific fix, though other
 regex metacharacters in that class may still need their own escaping.
 
-Gap 4 (a side-by-side run) was done on 2026-12-02: Opengrep v2.0.0 (the pinned release) against CodeQL's open alerts
-read from the code-scanning API, over a stretch chosen in advance (`main` at `1dba9b717`, scoped to `crates`, `desktop`
-and `web/src`), with the repository's own rules and their tests passing 9/9 Rust and 7/7 web. The record is
+Gap 4 (a side-by-side run) was run on 2026-12-02, and it is not a true side-by-side: Opengrep v2.0.0 (the pinned
+release) covered the stretch chosen in advance (`main` at `1dba9b717`, scoped to `crates`, `desktop` and `web/src`)
+with the repository's own rules and their tests passing 9/9 Rust and 7/7 web, while the CodeQL side is the open-alert
+set read from the code-scanning API — the last analysis of `main`, 2026-11-20, five days before the stretch. No CodeQL
+run covered 2026-12-02, so only the Opengrep side did. The record is
 [evidence/side-by-side-2026-12-02.md](evidence/side-by-side-2026-12-02.md), with the raw JSON beside it
 ([side-by-side-2026-12-02.json](evidence/side-by-side-2026-12-02.json)).
 It found 240 findings in 70 files, **11 files that would not parse** (five more than gap 1's six), and confirmed the two
@@ -82,16 +84,17 @@ non-required. The parser set below is enlarged by the 2026-12-02 run.
   `https` needs the configured endpoint, which a rule cannot see) and the cross-file flow where request data reaches
   a filesystem path across the route/core boundary (needs `--enable-interfile` and `taint_interfile: true`, a workflow
   change neither made nor measured). Decision needed: accept the gap or fund those rules.
-- **Gap 4 — the side-by-side run, done on 2026-12-02.** Recorded above with the raw JSON over the stretch chosen in
-  advance; there is nothing here to re-run. It does not by itself approve a replacement.
+- **Gap 4 — Opengrep ran on 2026-12-02; the CodeQL side is from 2026-11-20.** Recorded above with the raw JSON over
+  the stretch chosen in advance. Only Opengrep covered that stretch; no CodeQL run did, so nothing here re-runs on the
+  CodeQL side. It does not by itself approve a replacement.
 - **Gap 5 — the session-storage question.** Eleven test files write the launch token with
   `sessionStorage.setItem("orbyn.token", ...)` (the issue counted seven), and product code writes it at
   `web/src/api/token.ts:12`. Decision needed: whether the product should keep it there; it is a design decision, not a
   rule.
 
-Do not turn CodeQL off until gap 4 has run for that stretch and the owner has accepted gaps 1, 2 and 5. Gap 4 has run
-for the 2026-12-02 stretch, and gap 3 is closed; gaps 1, 2 and 5 are open, none is accepted, and the replacement is not
-approved.
+Do not turn CodeQL off until gap 4 has run for that stretch and the owner has accepted gaps 1, 2 and 5. Opengrep ran
+for the 2026-12-02 stretch and no CodeQL run covered it, so a comparison of the two scanners over one stretch has not
+happened. Gap 3 is closed; gaps 1, 2 and 5 are open, none is accepted, and the replacement is not approved.
 
 ## Findings are leads
 
