@@ -119,10 +119,14 @@ pub async fn clear_scratch(root: &Path) -> usize {
         let git_dir = scratch_git_dir(&dir).await;
         // Two forces: git locks a record as `initializing` while it populates the checkout, and one force cannot remove a
         // locked record — a crash inside `worktree add` leaves exactly that, and its folder must not outlive the record.
+        // The Git directory is named explicitly: a `--separate-git-dir` repository is not discovered implicitly under
+        // `safe.bareRepository=explicit`.
         let unregistered = match &git_dir {
             Some(git_dir) => git(
-                git_dir,
+                &dir,
                 &[
+                    "--git-dir",
+                    &git_dir.to_string_lossy(),
                     "worktree",
                     "remove",
                     "--force",
@@ -141,17 +145,22 @@ pub async fn clear_scratch(root: &Path) -> usize {
     }
     // A folder that git could not remove leaves its record behind; pruning names it for removal on the next read.
     for git_dir in git_dirs {
-        let _ = git(&git_dir, &["worktree", "prune"]).await;
+        let _ = git(
+            &git_dir,
+            &["--git-dir", &git_dir.to_string_lossy(), "worktree", "prune"],
+        )
+        .await;
     }
     removed
 }
 
-/// The Git directory a scratch checkout belongs to: a linked checkout carries a `.git` file naming its record, and git
-/// resolves the common directory that record lives in. Asking git keeps both layouts working: `<repo>/.git/worktrees/<name>`
-/// for a plain repository, and `<git dir>/worktrees/<name>` for one created with `--separate-git-dir`, where the record's
-/// path names no `.git` segment at all. `None` for anything that is not a registered checkout, which is removed as a plain
-/// folder.
+/// The Git directory a scratch checkout belongs to: a linked checkout carries a `.git` file naming its record, and that
+/// record's `commondir` file names the Git directory. Both are written before `HEAD` is, so this resolves a `worktree add`
+/// that stopped early, when asking git fails. Asking git stays the fallback for a layout this file does not know.
 async fn scratch_git_dir(dir: &Path) -> Option<PathBuf> {
+    if let Some(git_dir) = scratch_metadata_git_dir(dir) {
+        return Some(git_dir);
+    }
     // Only a linked checkout carries this file; a full repository's `.git` is a directory, and a plain folder has none.
     std::fs::read_to_string(dir.join(".git")).ok()?;
     let answer = git(
@@ -161,6 +170,24 @@ async fn scratch_git_dir(dir: &Path) -> Option<PathBuf> {
     .await
     .ok()?;
     git_dir_answer(&answer)
+}
+
+/// The Git directory named by a linked checkout's own metadata: the `.git` file points at the record, and the record's
+/// `commondir` file names the Git directory (a record without one names it by its own path). `None` for anything that is
+/// not a registered checkout, which is removed as a plain folder.
+fn scratch_metadata_git_dir(dir: &Path) -> Option<PathBuf> {
+    let gitfile = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let record = Path::new(gitfile.trim().strip_prefix("gitdir: ")?);
+    let common = match std::fs::read_to_string(record.join("commondir")) {
+        Ok(common) => record.join(common.trim()),
+        // No `commondir` file: the record's own path names the Git directory. Git writes forward slashes; a test fixture
+        // or another writer may not, so both separators are read.
+        Err(_) => {
+            let record = record.to_string_lossy().replace('\\', "/");
+            PathBuf::from(record.rsplit_once("/worktrees/")?.0)
+        }
+    };
+    crate::util::canonicalize(&common).ok()
 }
 
 /// Git's answer to `rev-parse --git-common-dir`, without the one line terminator Git ends it with. A repository folder
@@ -521,7 +548,7 @@ pub async fn repo_checks(repo: &Path, commit: &str) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::run_git;
+    use crate::testing::{TempDir, run_git};
 
     fn repo(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("orbyn-scratch-{name}-{}", new_id()));
@@ -748,5 +775,43 @@ mod tests {
         );
         assert_eq!(git_dir_answer(b""), None);
         assert_eq!(git_dir_answer(b"\n"), None);
+    }
+
+    #[test]
+    fn the_git_directory_comes_from_the_metadata_a_worktree_add_wrote() {
+        let root = TempDir::new();
+        let meta = root.path().join("meta");
+        let record = meta.join("worktrees").join("co");
+        std::fs::create_dir_all(&record).unwrap();
+        std::fs::write(record.join("commondir"), "../..\n").unwrap();
+        let checkout = root.path().join("co");
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(
+            checkout.join(".git"),
+            format!("gitdir: {}\n", record.display()),
+        )
+        .unwrap();
+        // The record has no HEAD: asking git would fail, and the metadata alone names the Git directory.
+        assert_eq!(
+            scratch_metadata_git_dir(&checkout),
+            Some(crate::util::canonicalize(&meta).unwrap())
+        );
+        // A record without a commondir file names the Git directory by its own path.
+        let bare = root.path().join("bare-meta");
+        let bare_record = bare.join("worktrees").join("co2");
+        std::fs::create_dir_all(&bare_record).unwrap();
+        let other = root.path().join("co2");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            other.join(".git"),
+            format!("gitdir: {}\n", bare_record.display()),
+        )
+        .unwrap();
+        assert_eq!(
+            scratch_metadata_git_dir(&other),
+            Some(crate::util::canonicalize(&bare).unwrap())
+        );
+        // A plain folder has no metadata, so it is removed as a folder.
+        assert_eq!(scratch_metadata_git_dir(root.path()), None);
     }
 }
