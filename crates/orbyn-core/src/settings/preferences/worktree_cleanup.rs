@@ -7,6 +7,30 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::store::scoped_settings::SettingsSnapshot;
 
+/// The age rules a Custom policy may carry; each is an integer from 0 through 3650 or null (Off).
+const RULE_KEYS: [&str; 3] = [
+    "settled_after_days",
+    "merged_after_days",
+    "unchanged_after_days",
+];
+
+/// What a project's worktrees are removed for, and how long after the thread settled. `settled` is
+/// the age rule that needs no Git state; `merged` and `unchanged` read the worktree's own Git state.
+/// Both new rules are Off unless a Custom policy sets them: they never fall back to the legacy
+/// global age.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WorktreeRules {
+    pub settled: Option<i64>,
+    pub merged: Option<i64>,
+    pub unchanged: Option<i64>,
+}
+
+impl WorktreeRules {
+    pub(crate) fn any(self) -> bool {
+        self.settled.is_some() || self.merged.is_some() || self.unchanged.is_some()
+    }
+}
+
 fn invalid() -> CoreError {
     CoreError::Invalid("That is not a valid value for worktree_cleanup.".into())
 }
@@ -20,11 +44,13 @@ pub(super) fn validate_patch(value: &Value) -> Result<()> {
     }
     if let Some(rules) = object.get("rules") {
         let rules = rules.as_object().ok_or_else(invalid)?;
-        if let Some(days) = rules.get("settled_after_days")
-            && !days.is_null()
-            && !days.as_u64().is_some_and(|days| days <= 3650)
-        {
-            return Err(invalid());
+        for key in RULE_KEYS {
+            if let Some(days) = rules.get(key)
+                && !days.is_null()
+                && !days.as_u64().is_some_and(|days| days <= 3650)
+            {
+                return Err(invalid());
+            }
         }
     }
     Ok(())
@@ -104,6 +130,50 @@ fn effective_age(snapshot: &SettingsSnapshot, project: Option<&str>) -> Result<O
     }
 }
 
+/// One new rule's age under an explicit policy: `Some` when the policy is Off or Custom, `None` when it inherits.
+fn explicit_days(value: &Value, key: &str) -> Result<Option<Option<i64>>> {
+    validate(value)?;
+    Ok(match value.get("mode").and_then(Value::as_str) {
+        Some("off") => Some(None),
+        Some("custom") => Some(
+            value
+                .pointer(&format!("/rules/{key}"))
+                .and_then(Value::as_i64),
+        ),
+        _ => None,
+    })
+}
+
+/// A rule that has no legacy fallback: the project's own policy, else the environment's, else Off.
+fn effective_rule(
+    snapshot: &SettingsSnapshot,
+    project: Option<&str>,
+    key: &str,
+) -> Result<Option<i64>> {
+    let environment: Value = snapshot
+        .globals
+        .get("pref:worktree_cleanup")
+        .map(|value| serde_json::from_str(value))
+        .transpose()?
+        .unwrap_or_else(|| json!({}));
+    let inherited = explicit_days(&environment, key)?.flatten();
+    let local = project
+        .and_then(|id| snapshot.overrides.get(id))
+        .and_then(|values| values.get("worktree_cleanup"));
+    match local {
+        Some(value) => Ok(explicit_days(&serde_json::from_str(value)?, key)?.unwrap_or(inherited)),
+        None => Ok(inherited),
+    }
+}
+
+fn effective_rules(snapshot: &SettingsSnapshot, project: Option<&str>) -> Result<WorktreeRules> {
+    Ok(WorktreeRules {
+        settled: effective_age(snapshot, project)?,
+        merged: effective_rule(snapshot, project, "merged_after_days")?,
+        unchanged: effective_rule(snapshot, project, "unchanged_after_days")?,
+    })
+}
+
 pub(super) fn scoped_merge(
     snapshot: &SettingsSnapshot,
     project: Option<&str>,
@@ -147,17 +217,17 @@ impl Core {
 
     /// Resolve every policy before any cleanup effects. Legacy project artifact
     /// objects are deliberately not read, even when their JSON is corrupt.
-    pub(crate) fn worktree_retention(&self) -> Result<BTreeMap<String, Option<i64>>> {
+    pub(crate) fn worktree_retention(&self) -> Result<BTreeMap<String, WorktreeRules>> {
         let snapshot = self.store.settings_snapshot()?;
         // Validate environment policy even before any project is registered.
-        effective_age(&snapshot, None)?;
+        effective_rules(&snapshot, None)?;
         snapshot
             .projects
             .iter()
             .map(|project| {
                 Ok((
                     project.id.clone(),
-                    effective_age(&snapshot, Some(&project.id))?,
+                    effective_rules(&snapshot, Some(&project.id))?,
                 ))
             })
             .collect()

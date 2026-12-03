@@ -11,6 +11,7 @@ use orbyn_contracts::{ModelSelection, PreferenceView};
 mod scoped;
 mod worktree_cleanup;
 use serde_json::{Value, json};
+pub(crate) use worktree_cleanup::WorktreeRules;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use crate::settings::preferences::WorktreeRules;
 use crate::source_control::git::{git, text};
 use crate::store::AuditRecord;
 use crate::util::{now, parse_time, unix_now};
@@ -342,14 +343,15 @@ impl Core {
 
     async fn sweep_worktrees(
         &self,
-        policies: &std::collections::BTreeMap<String, Option<i64>>,
+        policies: &std::collections::BTreeMap<String, WorktreeRules>,
         dry_run: bool,
         entries: &mut Vec<CleanupEntry>,
     ) -> Result<()> {
         for project in self.store.list_projects()? {
-            let Some(age) = policies.get(&project.id).copied().flatten() else {
+            let rules = policies.get(&project.id).copied().unwrap_or_default();
+            if !rules.any() {
                 continue;
-            };
+            }
             for thread in self.store.list_all_threads(&project.id)? {
                 let Some(worktree) = &thread.worktree else {
                     continue;
@@ -359,11 +361,31 @@ impl Core {
                     .as_ref()
                     .and_then(|l| l.settled_at.as_deref())
                     .and_then(parse_time);
-                if settled.is_none_or(|at| unix_now() - at < age * DAY)
-                    || !Path::new(&worktree.path).exists()
-                {
+                let Some(settled) = settled else { continue };
+                if !Path::new(&worktree.path).exists() {
                     continue;
                 }
+                let waited =
+                    |age: Option<i64>| age.is_some_and(|age| unix_now() - settled >= age * DAY);
+                // The settled rule needs no Git state. The two Git rules read the worktree itself.
+                let reason = if waited(rules.settled) {
+                    Some(format!(
+                        "Settled over {} days ago",
+                        rules.settled.unwrap_or_default()
+                    ))
+                } else if waited(rules.merged) || waited(rules.unchanged) {
+                    git_rule_reason(
+                        &rules,
+                        &worktree.path,
+                        &worktree.base,
+                        &project.path,
+                        settled,
+                    )
+                    .await
+                } else {
+                    None
+                };
+                let Some(reason) = reason else { continue };
                 let root = crate::util::canonicalize(Path::new(&worktree.path))?;
                 let mut shared = thread.active_run.is_some();
                 // A selected subfolder can be a different project while its live
@@ -384,7 +406,7 @@ impl Core {
                     kind: "worktree".to_owned(),
                     path: worktree.path.clone(),
                     removed: false,
-                    reason: format!("Settled over {age} days ago"),
+                    reason,
                     eligible: !shared,
                     bytes: None,
                 };
@@ -421,6 +443,80 @@ impl Core {
             }
         }
         Ok(())
+    }
+}
+
+/// Where a worktree stands, read from Git alone (no network, no forge).
+enum TreeState {
+    /// Its tip is still the commit it was cut from: it has no work of its own.
+    Unchanged,
+    /// It has work, and its tip is an ancestor of the branch the project's own folder has checked
+    /// out. A squash or rebase merge leaves the tip outside that branch, so it is not this.
+    Merged(String),
+    Neither,
+}
+
+async fn tree_state(path: &str, base: &str, project: &str) -> TreeState {
+    // A name that could be read as an option is never passed to Git.
+    if base.is_empty() || base.starts_with('-') {
+        return TreeState::Neither;
+    }
+    let tree = Path::new(path);
+    let rev = |name: String| async move {
+        git(tree, &["rev-parse", "--verify", "--quiet", &name])
+            .await
+            .map(|out| text(&out).trim().to_owned())
+            .ok()
+    };
+    let (Some(head), Some(cut)) = (
+        rev("HEAD^{commit}".into()).await,
+        rev(format!("{base}^{{commit}}")).await,
+    ) else {
+        return TreeState::Neither;
+    };
+    if head == cut {
+        return TreeState::Unchanged;
+    }
+    let Ok(branch) = git(Path::new(project), &["symbolic-ref", "--short", "HEAD"]).await else {
+        return TreeState::Neither;
+    };
+    let branch = text(&branch).trim().to_owned();
+    if branch.is_empty() || branch.starts_with('-') {
+        return TreeState::Neither;
+    }
+    match git(
+        tree,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            "HEAD",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .await
+    {
+        Ok(_) => TreeState::Merged(branch),
+        Err(_) => TreeState::Neither,
+    }
+}
+
+/// The reason a Git-state rule lets this worktree go, when one does and its age has passed.
+async fn git_rule_reason(
+    rules: &WorktreeRules,
+    path: &str,
+    base: &str,
+    project: &str,
+    settled: i64,
+) -> Option<String> {
+    let old_enough = |age: Option<i64>| age.is_some_and(|age| unix_now() - settled >= age * DAY);
+    match tree_state(path, base, project).await {
+        TreeState::Merged(branch) if old_enough(rules.merged) => {
+            Some(format!("Merged into {branch}"))
+        }
+        TreeState::Unchanged if old_enough(rules.unchanged) => {
+            Some("Unchanged since it was made".to_owned())
+        }
+        _ => None,
     }
 }
 

@@ -502,3 +502,246 @@ async fn mixed_custom_transition_uses_each_members_effective_rule() {
     );
     service.stop().await;
 }
+
+// Merged and unchanged worktrees: local Git state only, off unless a rule sets an age.
+
+const IDENT: [&str; 4] = [
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.test",
+];
+
+fn git_ident(path: &std::path::Path, args: &[&str]) {
+    let mut all = IDENT.to_vec();
+    all.extend_from_slice(args);
+    support::run_git(path, &all);
+}
+
+/// A settled worktree thread: its folder, its branch and the project's own folder.
+async fn own_tree(
+    service: &Service,
+    project: &str,
+    name: &str,
+) -> (String, PathBuf, String, PathBuf) {
+    let (id, path) = tree(service, project, name).await;
+    let thread = service.json(&format!("/api/threads/{id}")).await;
+    let branch = thread["worktree"]["branch"].as_str().unwrap().to_owned();
+    let projects = service.json("/api/projects").await;
+    let root = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == project)
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .into();
+    (id, path, branch, root)
+}
+
+fn branch_exists(root: &std::path::Path, branch: &str) -> bool {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["branch", "--list", branch])
+        .output()
+        .unwrap();
+    !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+}
+
+async fn custom(service: &Service, project: &str, rules: Value) {
+    assert_eq!(
+        put(
+            service,
+            Some(project),
+            json!({"worktree_cleanup":{"mode":"custom","rules":rules}})
+        )
+        .await,
+        200
+    );
+}
+
+async fn project_of(service: &Service, base: &str) -> String {
+    service.json(&format!("/api/threads/{base}")).await["project_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn a_merged_worktree_is_removed_by_its_rule_and_its_branch_stays() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let project = project_of(&service, &base).await;
+    let (_, path, branch, root) = own_tree(&service, &project, "merged-one").await;
+    std::fs::write(path.join("work.txt"), "work").unwrap();
+    git_ident(&path, &["add", "."]);
+    git_ident(&path, &["commit", "-qm", "Work"]);
+    custom(&service, &project, json!({"merged_after_days":0})).await;
+    clean(&service).await;
+    assert!(
+        path.exists(),
+        "not merged yet: its commit is not in the base"
+    );
+    git_ident(&root, &["merge", "-q", "--ff-only", &branch]);
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    assert_eq!(preview["count"], 1, "{preview}");
+    assert!(
+        preview["entries"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Merged into "),
+        "{preview}"
+    );
+    let report = clean(&service).await;
+    assert!(!path.exists(), "{report}");
+    assert!(
+        branch_exists(&root, &branch),
+        "only the folder goes, never the branch"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn a_squash_merged_worktree_does_not_count_as_merged() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let project = project_of(&service, &base).await;
+    let (_, path, branch, root) = own_tree(&service, &project, "squashed").await;
+    std::fs::write(path.join("work.txt"), "work").unwrap();
+    git_ident(&path, &["add", "."]);
+    git_ident(&path, &["commit", "-qm", "Work"]);
+    git_ident(&root, &["merge", "-q", "--squash", &branch]);
+    git_ident(&root, &["commit", "-qm", "Squashed"]);
+    custom(
+        &service,
+        &project,
+        json!({"merged_after_days":0,"unchanged_after_days":0}),
+    )
+    .await;
+    clean(&service).await;
+    assert!(
+        path.exists(),
+        "the squash commit is not the branch's tip: local ancestry says unmerged"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn a_merged_worktree_with_unsaved_files_or_a_live_thread_in_it_is_kept() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let project = project_of(&service, &base).await;
+    let (_, path, branch, root) = own_tree(&service, &project, "merged-busy").await;
+    std::fs::write(path.join("work.txt"), "work").unwrap();
+    git_ident(&path, &["add", "."]);
+    git_ident(&path, &["commit", "-qm", "Work"]);
+    git_ident(&root, &["merge", "-q", "--ff-only", &branch]);
+    custom(&service, &project, json!({"merged_after_days":0})).await;
+    std::fs::write(path.join("unsaved.txt"), "keep").unwrap();
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    assert_eq!(preview["entries"][0]["eligible"], false, "{preview}");
+    clean(&service).await;
+    assert!(path.exists(), "a dirty tree is never removed");
+    std::fs::remove_file(path.join("unsaved.txt")).unwrap();
+    let child = path.join("selected");
+    std::fs::create_dir_all(&child).unwrap();
+    let (code, added) = service
+        .send("/api/projects/add", json!({"path":child}))
+        .await;
+    assert_eq!(code, 201, "{added}");
+    let other = added["id"].as_str().unwrap();
+    assert_eq!(
+        service
+            .send(&format!("/api/projects/{other}/trust"), json!({}))
+            .await
+            .0,
+        200
+    );
+    let live = service.thread(other, "codex").await;
+    let report = clean(&service).await;
+    assert!(path.exists(), "{report}");
+    assert_eq!(
+        report["entries"][0]["reason"],
+        "Another active thread uses it"
+    );
+    assert_eq!(service.patch(&live, json!({"settled":true})).await.0, 200);
+    clean(&service).await;
+    assert!(!path.exists());
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn an_unchanged_worktree_is_removed_by_its_own_rule_and_a_changed_one_is_not() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let project = project_of(&service, &base).await;
+    let (_, fresh, _, _) = own_tree(&service, &project, "unchanged-one").await;
+    let (_, worked, _, _) = own_tree(&service, &project, "unchanged-two").await;
+    std::fs::write(worked.join("work.txt"), "work").unwrap();
+    git_ident(&worked, &["add", "."]);
+    git_ident(&worked, &["commit", "-qm", "Work"]);
+    custom(&service, &project, json!({"merged_after_days":0})).await;
+    clean(&service).await;
+    assert!(
+        fresh.exists(),
+        "the merged rule needs work that was merged, not no work"
+    );
+    custom(&service, &project, json!({"unchanged_after_days":0})).await;
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    let reasons: Vec<&str> = preview["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["eligible"] == true)
+        .map(|entry| entry["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["Unchanged since it was made"], "{preview}");
+    clean(&service).await;
+    assert!(!fresh.exists());
+    assert!(
+        worked.exists(),
+        "a worktree with its own commit is not unchanged"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_new_rules_are_off_by_default_validated_and_wait_for_their_age() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let project = project_of(&service, &base).await;
+    let (_, path, _, _) = own_tree(&service, &project, "defaults").await;
+    clean(&service).await;
+    assert!(path.exists(), "no rule set: nothing is removed");
+    assert_eq!(
+        put(
+            &service,
+            None,
+            json!({"worktree_cleanup":{"mode":"custom","rules":{"unchanged_after_days":0}}})
+        )
+        .await,
+        200
+    );
+    clean(&service).await;
+    assert!(
+        !path.exists(),
+        "the environment's rule applies to a project that inherits"
+    );
+    for bad in [
+        json!({"mode":"custom","rules":{"merged_after_days":-1}}),
+        json!({"mode":"custom","rules":{"unchanged_after_days":"7"}}),
+        json!({"mode":"custom","rules":{"merged_after_days":3651}}),
+    ] {
+        assert_eq!(
+            put(&service, Some(&project), json!({"worktree_cleanup":bad})).await,
+            400
+        );
+    }
+    let (_, waits, _, _) = own_tree(&service, &project, "waits").await;
+    custom(&service, &project, json!({"unchanged_after_days":30})).await;
+    clean(&service).await;
+    assert!(waits.exists(), "settled today, the rule says 30 days");
+    service.stop().await;
+}
