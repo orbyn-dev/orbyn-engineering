@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
+import { useWaited } from "../../../lib/motion";
 import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
@@ -23,7 +24,7 @@ const Planned = ({ why }: { why: string }) => (
  * other failure is reported beside the page without dropping it. What neither read carries (the plan, the pull request
  * URL and head, the signed proof, another device) stays Planned, never filled in.
  */
-export function RunPage({ detail, pull = null, onBack }: { detail: FlowTaskDetail; pull?: number | null; onBack?(): void }) {
+export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTaskDetail; pull?: number | null; onBack?(): void; slow?: boolean }) {
   const pushToast = useUi((state) => state.pushToast);
   const runRead = useRunPage(detail.row.id);
   const noRunRead = runRead.error instanceof ApiFailure && runRead.error.status === 404;
@@ -52,7 +53,7 @@ export function RunPage({ detail, pull = null, onBack }: { detail: FlowTaskDetai
   // The page is built from two reads, so its shape covers both (frame `runpage-loading`): the task read above, and this
   // task's run read. Drawn here too, or a quick task read beside a slow run read would draw the page over records it has
   // not read yet ("No check result yet.", the Planned marks). A 404 still ends the wait and draws the page.
-  if (runRead.status === "loading") return <RunPageShape />;
+  if (runRead.status === "loading") return <RunPageShape slow={slow} />;
   return (
     <section className="rp" aria-label="Run page">
       <div className="rp-head">
@@ -193,14 +194,16 @@ export function RunPage({ detail, pull = null, onBack }: { detail: FlowTaskDetai
 }
 
 /** The Run page of a task by id: reads the task, then draws it. While it reads, the page's own shape is drawn past a
- * 400 ms wait (frame `runpage-loading`), never before, so a quick read shows the page and no skeleton. */
+ * 400 ms wait (frame `runpage-loading`), never before, so a quick read shows the page and no skeleton. The wait is owned
+ * here, so the page taking over from the tab's shape does not start a second one. */
 export function RunTab({ task, pull, onBack }: { task: string; pull: number | null; onBack?(): void }) {
   const read = useFlowTask(task);
-  if (read.status === "loading") return <RunPageShape />;
+  const slow = useWaited(true);
+  if (read.status === "loading") return <RunPageShape slow={slow} />;
   if (!read.data) {
     return read.error instanceof ApiFailure && read.error.status === 404
       ? <Empty title="This run isn’t in Flow" />
       : <ErrorState title="Can’t read this run" failure={read.error} onRetry={() => void read.reload()} />;
   }
-  return <RunPage detail={read.data} pull={pull} onBack={onBack} />;
+  return <RunPage detail={read.data} pull={pull} onBack={onBack} slow={slow} />;
 }

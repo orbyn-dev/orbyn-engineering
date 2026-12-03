@@ -258,6 +258,21 @@ describe("the Run tab while it reads (frame `runpage-loading`)", () => {
     expect(screen.queryByRole("button", { name: "Save as file" })).toBeNull();
   });
 
+  it("keeps one 400 ms wait across both reads, so the shape does not restart when the page takes over", async () => {
+    vi.useFakeTimers();
+    let answerTask: (value: Response) => void = () => {};
+    const taskRead = new Promise<Response>((resolve) => { answerTask = resolve; });
+    // The task read answers by hand; the run read never does, so the page asks for the shape again for its own read.
+    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/run") ? new Promise<Response>(() => {}) : taskRead));
+    const { container } = render(<RunTab task="task-redirect" pull={142} />);
+    act(() => { vi.advanceTimersByTime(MOTION.wait + 200); });
+    expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
+    await act(async () => { answerTask(answer(taskDetail())); await Promise.resolve(); await Promise.resolve(); });
+    // The wait belongs to the tab and is not restarted by the swap, so the shape stays drawn past 400 ms.
+    expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
+    expect(screen.queryByText("No check result yet.")).toBeNull();
+  });
+
   it("draws the page itself, and no skeleton at all, when the read answers inside the wait", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(answer(String(url).endsWith("/run") ? runPage() : taskDetail()))));

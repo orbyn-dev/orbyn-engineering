@@ -16,8 +16,11 @@ const ShapeSection = () => (
  * the labels that do not change stay, and the signed proof card says it is being checked. Nothing here is a value: no
  * section, no count and no copy the page has not read yet.
  */
-export function RunPageShape() {
-  const slow = useWaited(true);
+export function RunPageShape({ slow: waited }: { slow?: boolean } = {}) {
+  // The Run tab owns the 400 ms wait while either of the page's reads is loading, so it hands the answer down: a shape mounted
+  // in the page after the task read answered follows the tab's wait instead of starting a second one, and never blinks away.
+  const own = useWaited(true);
+  const slow = waited ?? own;
   return (
     <section className="rp" aria-label="Run page" aria-busy="true">
       <span className="sr-only" role="status">Reading the run</span>
