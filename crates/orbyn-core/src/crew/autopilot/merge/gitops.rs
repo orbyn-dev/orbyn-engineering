@@ -146,14 +146,21 @@ pub async fn clear_scratch(root: &Path) -> usize {
 async fn scratch_git_dir(dir: &Path) -> Option<PathBuf> {
     // Only a linked checkout carries this file; a full repository's `.git` is a directory, and a plain folder has none.
     std::fs::read_to_string(dir.join(".git")).ok()?;
-    let path = text(
-        &git(
-            dir,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )
-        .await
-        .ok()?,
-    );
+    let answer = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .await
+    .ok()?;
+    git_dir_answer(&answer)
+}
+
+/// Git's answer to `rev-parse --git-common-dir`, without the one line terminator Git ends it with. A repository folder
+/// may legitimately end in spaces, so the answer is never trimmed: stripping the terminator is the whole of the read, as
+/// `checkout_root` does for the same reason.
+fn git_dir_answer(answer: &[u8]) -> Option<PathBuf> {
+    let path = String::from_utf8_lossy(answer);
+    let path = path.strip_suffix('\n').unwrap_or(&path);
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
@@ -718,5 +725,20 @@ mod tests {
         );
         scratch.finish().await;
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn a_git_directory_answer_keeps_a_path_that_ends_in_spaces() {
+        // Git ends its answer with one line terminator; anything before it is the path, spaces and all.
+        assert_eq!(
+            git_dir_answer(b"C:/repos/meta /\n"),
+            Some(PathBuf::from("C:/repos/meta /"))
+        );
+        assert_eq!(
+            git_dir_answer(b"/repo/.git\n"),
+            Some(PathBuf::from("/repo/.git"))
+        );
+        assert_eq!(git_dir_answer(b""), None);
+        assert_eq!(git_dir_answer(b"\n"), None);
     }
 }
