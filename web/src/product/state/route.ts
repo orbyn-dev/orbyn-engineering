@@ -36,7 +36,15 @@ const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const CREW_TABS = ["approvals", "trust", "background", "inbox", "review", "flow", "board", "map", "lanes"] as const;
 export type CrewTab = (typeof CREW_TABS)[number];
 
-export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "dashboard", "escapes", "possible", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
+/**
+ * The sub-views of the Review tab (`#/crew/review/dashboard`), the row the designs draw inside that tab (Crew Designs "20. Review
+ * queue" names them; "23. Dashboard" draws this one). Only the Dashboard is built: the Merge queue, Digest, Trust and Background
+ * sub-views are not drawn by the app, so no address names them.
+ */
+export const CREW_REVIEW_VIEWS = ["dashboard"] as const;
+export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
+
+export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
 export type CrewSettingsPage = (typeof CREW_SETTINGS_PAGES)[number];
 
 /** Where the coverage map was opened from. It comes from the address the link carried, never from history: no origin, no way back drawn. */
@@ -68,7 +76,8 @@ export type Route =
       edit?: boolean;
       /**
        * Settings › Crew › Autopilot by area (and its thresholds), for the repository `repo` (the first one when absent), or a
-       * page that picks its own project: Review capacity and its coverage map, the Crew dashboard (`repo` names the project each opens for), the escape log and one escape (`id`), the reviewer backtest, its estimate and one run's report (`id`), and the lessons list, one lesson (`id`) and the add page.
+       * page that picks its own project: Review capacity and its coverage map, the escape log and one escape (`id`), the reviewer
+       * backtest, its estimate and one run's report (`id`), and the lessons list, one lesson (`id`) and the add page.
        */
       crewPage?: CrewSettingsPage;
       repo?: string;
@@ -82,8 +91,8 @@ export type Route =
   | { name: "welcome" }
   | { name: "skills"; skill?: string }
   | { name: "tasks" }
-  /** Crew Preview: drawn only while the service says Crew is on. */
-  | { name: "crew"; tab: CrewTab; task?: string }
+  /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, and `repo` the project a sub-view that picks its own opens for. */
+  | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. */
   | { name: "pulls"; project?: string; number?: number; branch?: string }
   /** The issues of the connected trackers, or one issue by its tracker, scope and key (a key is unique only within a scope). Drawn only while the service reports issues. */
@@ -97,7 +106,6 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   thresholds: "areas/thresholds",
   capacity: "capacity",
   coverage: "capacity/coverage",
-  dashboard: "dashboard",
   escapes: "escapes",
   possible: "escapes/possible",
   "escape-settings": "escapes/settings",
@@ -110,7 +118,7 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   "lesson-add": "lessons/add",
   "skill-proposal": "lessons/proposal",
 };
-const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "dashboard", "escapes", "possible", "lessons", "lesson", "lesson-add", "skill-proposal"];
+const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "lessons", "lesson", "lesson-add", "skill-proposal"];
 const CREW_PAGES_WITH_ORIGIN: readonly CrewSettingsPage[] = ["coverage"];
 const CREW_PAGES_WITH_ID: readonly CrewSettingsPage[] = ["escape", "report", "lesson", "skill-proposal"];
 
@@ -140,9 +148,11 @@ export function routeHref(route: Route): string {
       return route.skill === undefined ? "#/skills" : `#/skills/${enc(route.skill)}`;
     case "tasks":
       return "#/tasks";
-    case "crew":
+    case "crew": {
       if (route.task !== undefined) return route.tab === "flow" && isCrewTaskId(route.task) ? `#/crew/flow/task/${enc(route.task)}` : "#/";
-      return `#/crew/${route.tab}`;
+      const base = route.view !== undefined ? `#/crew/${route.tab}/${route.view}` : `#/crew/${route.tab}`;
+      return route.repo !== undefined && route.view !== undefined ? `${base}?repo=${enc(route.repo)}` : base;
+    }
     case "pulls":
       if (route.project !== undefined && route.number !== undefined) return `#/pulls/${enc(route.project)}/${route.number}`;
       // A branch with no pull request: `branch/<name>` cannot be read as a number, so it never collides with the pull-request form.
@@ -205,6 +215,11 @@ export function parseRoute(hash: string): Route {
     const task = segment === undefined ? null : segmentOf(segment);
     return task !== null && isCrewTaskId(task) ? { name: "crew", tab: "flow", task } : { name: "not-found", path: address };
   }
+  // The Dashboard was a Settings page (`#/settings/crew/dashboard?repo=`) before it moved into the Review tab. An old link or a
+  // bookmark opens the sub-view it named, with the project it named, instead of landing on Settings.
+  if (path === "#/settings/crew/dashboard") {
+    return { name: "crew", tab: "review", view: "dashboard", ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}) };
+  }
   const parts = address
     .split("/")
     .filter(Boolean)
@@ -227,8 +242,13 @@ export function parseRoute(hash: string): Route {
       return first ? { name: "skills", skill: first } : { name: "skills" };
     case "tasks":
       return { name: "tasks" };
-    case "crew":
-      return { name: "crew", tab: CREW_TABS.find((tab) => tab === first) ?? "approvals" };
+    case "crew": {
+      const tab = CREW_TABS.find((entry) => entry === first) ?? "approvals";
+      // A sub-view names a view of the tab it belongs to; a second segment under any other tab names nothing.
+      const view = tab === "review" ? CREW_REVIEW_VIEWS.find((entry) => entry === second) : undefined;
+      if (view === undefined) return { name: "crew", tab };
+      return { name: "crew", tab, view, ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}) };
+    }
     case "pulls": {
       const number = Number(second);
       if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number };

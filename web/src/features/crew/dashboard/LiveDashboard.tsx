@@ -8,7 +8,8 @@ import { Dashboard } from "./Dashboard";
 const Card = ({ children }: { children: ReactNode }) => <Frame sheet live>{children}</Frame>;
 
 /**
- * Settings › Crew › Dashboard on the real reads. Nothing is drawn, and no Crew route is read, while the service's Crew Preview is off. The project list is
+ * The Dashboard sub-view of the Crew Review tab (`#/crew/review/dashboard`, Crew Designs "23. Dashboard", which draws it inside that
+ * tab), on the real reads. Nothing is drawn, and no Crew route is read, while the service's Crew Preview is off. The project list is
  * read here when the shell has not loaded it. `wanted` is the project the address named; it falls back to the one a person chose last, then the first listed.
  * Every control here is a read: choosing a project or a period reads again and sends nothing else.
  */

@@ -31,7 +31,7 @@ const PAGES = [
   { name: "the review coverage page", route: "#/settings/crew/capacity/coverage?repo=p-app", scenario: "crew-capacity", wideColumns: 3, wraps: true, oneRowWide: true },
   { name: "the escape log", route: "#/settings/crew/escapes?repo=p-app", scenario: "crew-escapes", wideColumns: 4, wraps: false, oneRowWide: true },
   { name: "the reviewer backtest report", route: "#/settings/crew/backtest/report?id=run-4n", scenario: "crew-backtest-report", wideColumns: 3, wraps: true, oneRowWide: false },
-  { name: "the crew dashboard", route: "#/settings/crew/dashboard?repo=p-app", scenario: "crew", wideColumns: 0, wraps: true, oneRowWide: true },
+  { name: "the crew dashboard", route: "#/crew/review/dashboard?repo=p-app", scenario: "crew", wideColumns: 0, wraps: true, oneRowWide: true },
 ] as const;
 
 async function openCrew(page: Page, route: string, scenario: string) {

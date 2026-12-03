@@ -5,7 +5,7 @@ import type { Project } from "../../../api/types";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
 import type { AutopilotTrust } from "../../../generated/AutopilotTrust";
 import { useWorkspace } from "../../../product/state/workspace";
-import { CrewSettingsSection } from "../autopilot/approvals/CrewSettings";
+import { ReviewTab } from "../autopilot/review/ReviewTab";
 import { LiveDashboard } from "./LiveDashboard";
 import { dashboardClient, setDashboardClient } from "./contract";
 
@@ -273,10 +273,29 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
   });
 });
 
-describe("the Settings › Crew page", () => {
-  it("opens the dashboard at its own address for the project the address names", async () => {
+describe("the dashboard in the Review tab", () => {
+  it("draws the Dashboard sub-view the designs put inside the tab, for the project the address names", async () => {
+    window.location.hash = "#/crew/review/dashboard?repo=p-planner";
+    render(<ReviewTab />);
+    const row = await screen.findByRole("tablist", { name: "Review views" });
+    expect(within(row).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Review queue", "Dashboard"]);
+    expect(within(row).getByRole("tab", { name: "Dashboard" })).toHaveAttribute("aria-selected", "true");
+    expect(within(row).getByRole("tab", { name: "Review queue" })).toHaveAttribute("aria-selected", "false");
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it("opens on the Review queue, with the Dashboard one link away", async () => {
+    window.location.hash = "#/crew/review";
+    render(<ReviewTab />);
+    const row = await screen.findByRole("tablist", { name: "Review views" });
+    expect(within(row).getByRole("tab", { name: "Review queue" })).toHaveAttribute("aria-selected", "true");
+    expect(within(row).getByRole("tab", { name: "Dashboard" })).toHaveAttribute("href", "#/crew/review/dashboard");
+  });
+
+  it("still opens the Dashboard, in the Review tab, from the Settings address it used to live at", async () => {
     window.location.hash = "#/settings/crew/dashboard?repo=p-planner";
-    render(<CrewSettingsSection />);
+    render(<ReviewTab />);
     await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
   });
