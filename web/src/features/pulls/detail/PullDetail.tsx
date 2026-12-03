@@ -25,6 +25,7 @@ import { forgeName, numberLabel } from "../../../product/pulls/labels";
 import { useVisibleProjects } from "../../../product/state/workspace";
 import { PullsBanner } from "../list/PullStates";
 import { useRunTab } from "./useRunTab";
+import { RunTabUnavailable } from "./RunTabUnavailable";
 import { RequestChangesCard, RequestedChangesEntry } from "./RequestChanges";
 import { MergeDialog } from "./MergeDialog";
 import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
@@ -83,7 +84,7 @@ export function PullDetail({
   const [mergeMenu, setMergeMenu] = useState<{ x: number; y: number } | null>(null);
   const loadedAt = useMemo(() => (detail.data ? Date.now() : null), [detail.data]);
   // The pull request's Crew run: the Run tab and the header's marker are the run link read's one answer.
-  const { tab, setTab, runTask, mark: runMark } = useRunTab({ projectId, number, page, initialTab });
+  const { tab, setTab, runTask, mark: runMark, runFailure, retryRun } = useRunTab({ projectId, number, page, initialTab });
   const [merging, setMerging] = useState(false);
   // The project's merge method is the default; a choice in the merge menu wins for this visit.
   const mergeSetting = useMergeMethodSetting(projectId);
@@ -398,7 +399,7 @@ export function PullDetail({
       Open on {forge === "The host" ? "the forge" : forge}
     </a>
   );
-  const pageOrder = (runTask === null ? ["summary", "guide", "timeline", "code", "checks"] : ["summary", "guide", "timeline", "code", "checks", "run"]) as readonly Tab[];
+  const pageOrder = (runTask === null && runFailure === null ? ["summary", "guide", "timeline", "code", "checks"] : ["summary", "guide", "timeline", "code", "checks", "run"]) as readonly Tab[];
   const counts: Partial<Record<Tab, number | null | undefined>> = {
     // What the tab lists: comments, reviews and commits alike. Until it has loaded, the comments alone.
     timeline: activity.data ? activity.data.length : mine?.comment_count,
@@ -486,7 +487,7 @@ export function PullDetail({
         {pageTabs}
       </div>
       <div className="pull-page-body" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
-        {tab === "guide" || tab === "code" || tab === "timeline" || tab === "checks" || (tab === "run" && runTask !== null) ? (
+        {tab === "guide" || tab === "code" || tab === "timeline" || tab === "checks" || (tab === "run" && (runTask !== null || runFailure !== null)) ? (
           <div className="pull-cols">
             <div className="pull-main">
               {tab === "guide" ? (
@@ -498,6 +499,8 @@ export function PullDetail({
                   <PullConversation projectId={projectId} number={number} />
                   <TimelineList events={activity as TimelineRead} />
                 </>
+              ) : tab === "run" && runFailure !== null ? (
+                <RunTabUnavailable failure={runFailure} onRetry={retryRun} />
               ) : tab === "run" && runTask !== null ? (
                 <RunTab task={runTask} pull={number} />
               ) : (
