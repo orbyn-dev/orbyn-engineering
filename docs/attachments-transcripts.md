@@ -6,7 +6,7 @@ attach, the routes under B43, are built and wired in the web (`web/src/features/
 transcript chip. The photo conversion route is built and its web client is wired (below): WebP is decoded and written
 again, while HEIC and HEIF are still refused by the service until a decoder is linked, so a HEIC photo shows that message
 instead of uploading as it is. The earlier-messages read is
-built, with its web wiring still pending. A dev-only preview
+built and wired in the web (K36). A dev-only preview
 (`#/preview/attachments`, `#/preview/earlier`) installs the clients from `web/mock/attachments.ts` and `web/mock/earlier.ts`; the
 transcript export and import mock lives in `web/mock/api.ts`. A name here changes only if the service pull request says so. Rows:
 B8, B43, K36 in [parity](parity.md).
@@ -190,7 +190,7 @@ creates an attachment**, as `POST /api/threads/{id}/attachments` does, and answe
 
 Built: `GET /api/threads/{id}/earlier?before=<cursor>` with the read in `orbyn-core`'s `agents/earlier.rs`, the route in
 `orbynd`'s `routes/threads.rs` and class `local`. The production web client is wired through `request()`, and it skips a thread whose
-record has no `imported_at`. Not observed against a real service.
+record has no `imported_at`. Observed against a real service (row K36 in [parity](parity.md)).
 
 `GET /api/threads/{id}/earlier?before=<cursor>` (the cursor is optional).
 

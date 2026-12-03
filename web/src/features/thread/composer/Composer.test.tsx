@@ -358,6 +358,36 @@ describe("Composer", () => {
     commands.mockRestore();
   });
 
+  // x-chat-slash-none: a / name that matches nothing says so and Enter still sends it as text.
+  it("x-chat-slash-none: says no command matched and sends it as text on Enter", async () => {
+    const mentions = vi.spyOn(api, "mentions").mockResolvedValue({ skills: [], files: [], threads: [] });
+    const commands = vi.spyOn(api, "commands").mockResolvedValue([{ name: "review", description: "Review the diff", source: "engine" } as SlashCommand]);
+    const start = vi.spyOn(api, "startRun").mockResolvedValue(run);
+    setup();
+    await userEvent.type(box(), "/deploy");
+    expect(await screen.findByText("No command called /deploy")).toBeInTheDocument();
+    expect(screen.getByText("Press Enter to send it as text.")).toBeInTheDocument();
+    expect(screen.queryByRole("listbox", { name: "Suggestions" })).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(start).toHaveBeenCalledWith("t1", "/deploy", []));
+    mentions.mockRestore();
+    commands.mockRestore();
+    start.mockRestore();
+  });
+
+  it("x-chat-slash-none: draws no no-match line for a bare / or while a command still matches", async () => {
+    const commands = vi.spyOn(api, "commands").mockResolvedValue([{ name: "review", description: "Review the diff", source: "engine" } as SlashCommand]);
+    vi.spyOn(api, "mentions").mockResolvedValue({ skills: [], files: [], threads: [] });
+    setup();
+    await userEvent.type(box(), "/");
+    await screen.findByRole("option", { name: /review/ });
+    expect(screen.queryByText(/No command called/)).toBeNull();
+    await userEvent.type(box(), "re");
+    await screen.findByRole("option", { name: /review/ });
+    expect(screen.queryByText(/No command called/)).toBeNull();
+    commands.mockRestore();
+  });
+
   it("picks a thread from @ as a labelled chip and sends its block with the draft", async () => {
     const mentions = vi.spyOn(api, "mentions").mockResolvedValue({
       skills: [], files: [], threads: [{ id: "t9", title: "Calendar feed token" }],

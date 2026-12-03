@@ -85,10 +85,23 @@ evidence and stays partial.
 
 ## C31 panel surfaces
 
-The add-tab menu's Device entry is disabled, and no Device surface exists: the
-only other Device control is the browser's viewport toolbar, and H20 (the device
-panel) is still open. The disabled entry is therefore correct and was not built
-here. The pre-existing tab-strip regression covers the add-tab menu
+The add-tab menu's Device entry is disabled, but the Device surface is built
+(docs/devices.md; `web/src/features/panels/PanelHost.tsx`,
+`web/src/features/devices/DevicesPanel.tsx`): the panel, its tabs and the live view
+exist. On a phone the row is not drawn at all, whatever the device list answers. An
+unavailable device list is what keeps it shut: no devices route draws the entry
+disabled with the client's own sentence ("Devices are not available on this
+service.") and opens no tab, and a failed read leaves the entry out. An empty list
+with an unavailable platform is a different state, and it draws only while the entry
+opens: with a platform still available the panel shows that platform's sentence
+above the empty list; with every reported platform unavailable, the setup hub
+answering opens the hub (Platform step; that platform's sentence on the Tools step,
+for the platform chosen there); with neither, the entry stays disabled with that
+platform's sentence — or the client's "No device tools were found on this
+computer." when the service sends none — and no Devices tab opens. A list with no
+platform status at all stays offered. The only other Device control is the browser's
+viewport toolbar. The disabled entry was therefore correct, and this row built no
+part of it. The pre-existing tab-strip regression covers the add-tab menu
 (`PanelHost.tabs.test.tsx`). Browser mute stays refused: the preview is a stream
 of JPEG frames with no audio track, so there is nothing to mute. Native
 qualification was not run
