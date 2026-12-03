@@ -93,10 +93,25 @@ it("in the desktop app Browse opens the native dialog and only fills the field w
   const { field, user } = await open();
   await user.click(await screen.findByRole("button", { name: /Browse this computer/ }));
   await waitFor(() => expect(field).toHaveValue("D:\\work\\"));
-  expect(invoke).toHaveBeenCalledWith("pick_folder");
+  expect(invoke).toHaveBeenCalledWith("pick_folder", { initialPath: "C:\\Users\\me\\" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(await screen.findByRole("button", { name: /D:\\work\\app/ })).toBeVisible();
   // Picking never adds: that is the person's Enter on the field.
+  expect(added).not.toHaveBeenCalled();
+});
+
+it("opens the native dialog at the typed drive's directory without adding it", async () => {
+  given("C:\\Users\\me", { "C:\\Users\\me": ["Documents"], "D:\\work": ["app"] });
+  const invoke = await inDesktop(null);
+  const added = vi.spyOn(client, "addProject");
+  const { field, user } = await open();
+  await screen.findByRole("button", { name: /Documents/ });
+  await user.clear(field);
+  await user.type(field, "D:\\work\\ap");
+  await screen.findByRole("button", { name: /app/ });
+  await user.click(screen.getByRole("button", { name: /Browse this computer/ }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledExactlyOnceWith("pick_folder", { initialPath: "D:\\work\\" }));
+  expect(field).toHaveValue("D:\\work\\ap");
   expect(added).not.toHaveBeenCalled();
 });
 

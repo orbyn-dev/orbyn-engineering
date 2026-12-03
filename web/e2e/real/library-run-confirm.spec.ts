@@ -123,3 +123,71 @@ test("the sheet shows the grants and env sets the service named, and only Run an
   expect(asked[2]?.thread_id).toBe(threadId);
   await expect.poll(terminals).toBe(before + 1);
 });
+
+test("an imported workflow asks before its command runs and remembers approval", async ({ page }) => {
+  test.setTimeout(90_000);
+  const answer = await service.api<{ created: number }>("POST", "/api/library/import", {
+    format: "orbyn-library", version: 1, exported_at: "2026-11-22T00:00:00Z", dry_run: false,
+    workflows: [{ name: "Imported safe workflow", command: "echo imported", params: [], env_set_names: [] }],
+    profiles: [], prompts: [], env_sets: [],
+  });
+  expect(answer.created).toBe(1);
+  type Workflow = { id: string; name: string; source: string; needs_ack: boolean };
+  const workflow = (await service.api<Workflow[]>("GET", "/api/library/workflows"))
+    .find((item) => item.name === "Imported safe workflow");
+  expect(workflow).toMatchObject({ source: "import", needs_ack: true });
+  if (!workflow) throw new Error("Imported fixture workflow missing");
+
+  const asked: RunBody[] = [];
+  const refused: RunRefusal[] = [];
+  const isRun = (url: string) => new URL(url).pathname === `/api/library/workflows/${workflow.id}/run`;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && isRun(request.url())) asked.push(request.postDataJSON() as RunBody);
+  });
+  page.on("response", (response) => {
+    if (response.request().method() !== "POST" || !isRun(response.url()) || response.status() !== 409) return;
+    void response.json().then((body: { detail: RunRefusal }) => refused.push(body.detail));
+  });
+  const terminals = async () => (await service.api<unknown[]>("GET", `/api/threads/${threadId}/terminals`)).length;
+  const current = async () => (await service.api<Workflow[]>("GET", "/api/library/workflows"))
+    .find((item) => item.id === workflow.id);
+
+  await page.goto(`${service.page}#/threads/${threadId}`);
+  const panel = await openPanelTab(page, "Library");
+  await panel.getByRole("tab", { name: /^Personal/ }).click();
+  await panel.getByRole("button", { name: /Imported safe workflow/ }).click();
+  await panel.getByRole("button", { name: /^Run\u2026$/ }).click();
+  const use = page.getByRole("dialog", { name: /^Run .Imported safe workflow.$/ });
+  await expect(use).toBeVisible();
+  const before = await terminals();
+  await use.getByRole("button", { name: "Run", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: /^Run .Imported safe workflow.\?$/ });
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("This command came from a file, a repository or a shared link, not from this device. Read it before it runs.");
+  await expect.poll(() => refused.length).toBe(1);
+  expect(refused[0]).toEqual({ grants: ["untrusted_source"], env_sets: [] });
+  expect(asked[0]?.ack_grants).toEqual([]);
+  expect(asked[0]?.thread_id).toBe(threadId);
+  expect(await terminals()).toBe(before);
+
+  await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(asked).toHaveLength(1);
+  expect(await terminals()).toBe(before);
+  expect((await current())?.needs_ack).toBe(true);
+
+  await use.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(sheet).toBeVisible();
+  await expect.poll(() => refused.length).toBe(2);
+  expect(refused[1]).toEqual(refused[0]);
+  expect(asked[1]?.ack_grants).toEqual([]);
+  expect(await terminals()).toBe(before);
+  await sheet.getByRole("button", { name: "Run anyway", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(use).toContainText("Started in a terminal. Its output is there.");
+  await expect.poll(() => asked.length).toBe(3);
+  expect(asked[2]?.ack_grants).toEqual(["untrusted_source"]);
+  expect(asked[2]?.thread_id).toBe(threadId);
+  await expect.poll(terminals).toBe(before + 1);
+  await expect.poll(async () => (await current())?.needs_ack).toBe(false);
+});

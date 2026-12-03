@@ -364,6 +364,16 @@ A set is a name and a list of key names. The values are in the keychain.
   `planned` (Windows and Linux in the beta: names only, no values). The UI shows a **Planned** pill on a `planned` set. On
   those platforms `keychain` is `unavailable`, `PUT .../keys/{key}` answers `503 keychain_unavailable`, and a workflow that
   lists the set can render and run, but the set contributes no values.
+- **A service with no keychain, on any OS.** A debug build started with `ORBYN_E2E_KEYCHAIN_UNAVAILABLE=1` opens two
+  stores as stand-ins that answer every call with `Failure::Unusable`, the same answer a platform with no keychain gives:
+  the tracker-token store (`Core::issue_credentials`) and the environment-set store (`Core::issue_env_sets`). A
+  real-service run on a machine that has a keychain then shows a `planned` set and the `503 keychain_unavailable`. It
+  reaches those two stores only: the engine API-key store is opened by `Core::system_credentials()`, reads neither
+  `ORBYN_E2E_KEYCHAIN_UNAVAILABLE` nor `ORBYN_E2E_MEMORY_CREDENTIALS`, and still uses the real system keychain while the
+  switch is on. The switch is read in debug builds only and compiled out of release builds; no normal run sets it.
+  Because the stand-in is memory, it proves the **answers** a keychain-less platform gives, not the storage: an operation
+  against it succeeds or fails on its own in-memory items, so a removal can report success while an item a real keychain
+  holds from an earlier run stays where it is. A run that needs to prove the real store changed must not use the switch.
 - **Attachment.** Env sets attach to **workflow runs only**. They never attach to an engine spawn (a thread's engine
   process, a Crew worker or a verifier). Attaching one to an engine would widen where a secret leaves the keychain.
 

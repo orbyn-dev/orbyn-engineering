@@ -169,6 +169,10 @@ async fn a_repository_without_any_template_folder_answers_none_without_an_error(
             folder(".forgejo/issue_template"),
             folder(".gitea/ISSUE_TEMPLATE"),
             folder(".gitea/issue_template"),
+            folder(".github/ISSUE_TEMPLATE"),
+            folder(".github/issue_template"),
+            folder("docs/ISSUE_TEMPLATE"),
+            folder("docs/issue_template"),
         ],
         "the folders are probed in Forgejo's own order and the probe stops at the first it has"
     );
@@ -268,6 +272,10 @@ async fn a_file_where_the_folder_should_be_holds_no_templates() {
             folder(".forgejo/issue_template"),
             folder(".gitea/ISSUE_TEMPLATE"),
             folder(".gitea/issue_template"),
+            folder(".github/ISSUE_TEMPLATE"),
+            folder(".github/issue_template"),
+            folder("docs/ISSUE_TEMPLATE"),
+            folder("docs/issue_template"),
         ],
         "a file at that path is not a folder, so the probe carries on"
     );
@@ -469,6 +477,14 @@ async fn an_id_no_template_folder_holds_is_no_template() {
             folder(".gitea/ISSUE_TEMPLATE"),
             folder(".gitea/issue_template/missing.md"),
             folder(".gitea/issue_template"),
+            folder(".github/ISSUE_TEMPLATE/missing.md"),
+            folder(".github/ISSUE_TEMPLATE"),
+            folder(".github/issue_template/missing.md"),
+            folder(".github/issue_template"),
+            folder("docs/ISSUE_TEMPLATE/missing.md"),
+            folder("docs/ISSUE_TEMPLATE"),
+            folder("docs/issue_template/missing.md"),
+            folder("docs/issue_template"),
         ],
         "the named file is looked for in Forgejo's own folder order, and each folder's listing settles that \
          the folder is not there before the next one is asked"
@@ -542,4 +558,78 @@ async fn invalid_listing_names_are_skipped_before_the_template_limit() {
         );
     }
     assert_eq!(paths(&server).len(), before);
+}
+
+#[tokio::test]
+async fn documented_fallback_folders_list_and_read_the_same_file() {
+    for selected in [
+        ".github/ISSUE_TEMPLATE",
+        ".github/issue_template",
+        "docs/ISSUE_TEMPLATE",
+        "docs/issue_template",
+    ] {
+        let directory = selected.to_owned();
+        let server = Server::start(move |req| {
+            if req.path() == folder(&directory) {
+                let mut item = entry("misleading/bug.md", "file");
+                item["path"] = json!("unrelated/other.md");
+                return Reply::json(&json!([item]));
+            }
+            if req.path() == folder(&format!("{directory}/bug.md")) {
+                return Reply::json(&file("unrelated/other.md", "Fallback body"));
+            }
+            Reply::status(404)
+        })
+        .await;
+        let listed = reader(&server).templates("grp/proj").await.unwrap();
+        assert_eq!(listed.len(), 1, "{selected}");
+        let read = reader(&server)
+            .template("grp/proj", "bug.md")
+            .await
+            .unwrap()
+            .expect("listed template can be read by id");
+        assert_eq!(listed[0].id, read.id);
+        assert_eq!(listed[0].body, read.body);
+        assert_eq!(read.body, "Fallback body");
+        assert!(paths(&server).contains(&folder(&format!("{selected}/bug.md"))));
+        assert!(!paths(&server).iter().any(|path| path.contains("unrelated")));
+    }
+}
+
+#[tokio::test]
+async fn existing_empty_form_or_config_folder_blocks_later_fallbacks() {
+    for entries in [
+        json!([]),
+        json!([entry(".gitea/issue_template/form.yml", "file")]),
+        json!([entry(".gitea/issue_template/config.yml", "file")]),
+    ] {
+        let server = Server::start(move |req| {
+            if req.path() == folder(".gitea/issue_template") {
+                return Reply::json(&entries);
+            }
+            if req.path() == folder(".github/ISSUE_TEMPLATE") {
+                return Reply::json(&json!([entry(".github/ISSUE_TEMPLATE/bug.md", "file")]));
+            }
+            if req.path() == folder(".github/ISSUE_TEMPLATE/bug.md") {
+                return Reply::json(&file(".github/ISSUE_TEMPLATE/bug.md", "Later body"));
+            }
+            Reply::status(404)
+        })
+        .await;
+        assert!(
+            reader(&server)
+                .templates("grp/proj")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            reader(&server)
+                .template("grp/proj", "bug.md")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(!paths(&server).iter().any(|path| path.contains(".github")));
+    }
 }
