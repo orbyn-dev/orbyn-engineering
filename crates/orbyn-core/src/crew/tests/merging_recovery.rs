@@ -203,6 +203,40 @@ async fn a_forge_entry_is_left_to_the_forge_reconcile() {
 }
 
 #[tokio::test]
+async fn a_scratch_checkout_a_crash_left_is_removed_with_its_worktree_record() {
+    let m = merging(Mode::Full, |_| vec![("docs/note.md", "A note.\n")]).await;
+    let root = m.w.core.config.data_dir.join("crew-merge");
+    std::fs::create_dir_all(&root).unwrap();
+    // What a crash leaves in the lane's root: a checkout git still holds a record for, and a folder that never got one.
+    let checkout = root.join("left-by-a-crash");
+    run_git(
+        &m.w.repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            &checkout.to_string_lossy(),
+            &m.tip().await,
+        ],
+    );
+    let folder = root.join("half-written");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("note.md"), "x").unwrap();
+    // Nothing is left `merging`, so the sweep is the whole of this recovery.
+    assert_eq!(m.w.core.recover_crew_merging(NOW + 5).await.unwrap(), 0);
+    assert!(
+        !checkout.exists(),
+        "the checkout a crash left was not removed"
+    );
+    assert!(!folder.exists(), "the folder a crash left was not removed");
+    let records = gitq(&m.w.repo, &["worktree", "list", "--porcelain"]).await;
+    assert!(
+        !records.contains("left-by-a-crash"),
+        "git still holds the record of the checkout that was removed:\n{records}"
+    );
+}
+
+#[tokio::test]
 async fn a_state_write_never_overwrites_what_another_writer_decided() {
     let (m, id) = queued().await;
     let store = &m.w.core.store;

@@ -21,7 +21,8 @@ const IDENTITY: [&str; 4] = [
     "user.email=crew@orbyn.invalid",
 ];
 
-/// A detached checkout used for one operation. `finish` removes it; a crash leaves a folder `git worktree prune` clears.
+/// A detached checkout used for one operation. `finish` removes it; a crash leaves a folder [`clear_scratch`] removes at the
+/// next recovery, together with the record git kept for it.
 pub struct Scratch {
     pub dir: PathBuf,
     repo: PathBuf,
@@ -101,6 +102,50 @@ impl Scratch {
     pub async fn head(&self) -> Result<String> {
         rev(&self.dir, "HEAD").await
     }
+}
+
+/// Removes the scratch checkouts a crash left under `root`, and the records git kept for them, and returns how many it
+/// removed. Nothing still in use is here: every lane operation creates its checkout under `root` while it holds the merge
+/// lane and removes it with `finish`, and the one checkout that outlives its operation (a forge correction's) is created
+/// beside the repository instead. So a folder in `root` belongs to an operation that ended without `finish` — a panic, a
+/// cancelled task or a SIGKILL — and the caller runs this holding the lane, where no live operation owns one.
+pub async fn clear_scratch(root: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut repos = std::collections::BTreeSet::new();
+    let mut removed = 0;
+    for dir in entries.flatten().map(|entry| entry.path()) {
+        let repo = scratch_repo(&dir);
+        let unregistered = match &repo {
+            Some(repo) => git(
+                repo,
+                &["worktree", "remove", "--force", &dir.to_string_lossy()],
+            )
+            .await
+            .is_ok(),
+            None => false,
+        };
+        if unregistered || std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+            removed += 1;
+            repos.extend(repo);
+        }
+    }
+    // A folder that git could not remove leaves its record behind; pruning names it for removal on the next read.
+    for repo in repos {
+        let _ = git(&repo, &["worktree", "prune"]).await;
+    }
+    removed
+}
+
+/// The repository a scratch checkout belongs to: the `.git` file a linked checkout carries, `gitdir: <repo>/.git/worktrees/<name>`,
+/// names the record whose folder is in that repository. `None` for anything that is not a registered checkout, which is removed
+/// as a plain folder.
+fn scratch_repo(dir: &Path) -> Option<PathBuf> {
+    let gitfile = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let record = gitfile.trim().strip_prefix("gitdir: ")?;
+    let (repo, _) = record.rsplit_once("/.git/worktrees/")?;
+    Some(PathBuf::from(repo))
 }
 
 /// The commit a name points at.
