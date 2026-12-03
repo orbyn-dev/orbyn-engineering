@@ -281,7 +281,7 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` option is a
 
 `azure_devops` reads work items in `crates/orbyn-core/src/issues/azure.rs`, behind the same `ORBYN_ISSUES` flag.
 List and detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state`
-writes and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
+writes and the `candidates` read are built (R15 PR6), and the list's `sort` option is accepted but not ordered by.
 
 - **Requests.** A listing is one `POST {host}/{org}/{project}/_apis/wit/wiql?api-version=7.1&$top=<n>` whose JSON
   body is a WIQL `SELECT` (below), then, when it names ids, one
@@ -408,7 +408,7 @@ writes and the `candidates` read are built (R15 PR5), and the list's `sort` opti
 
 `linear` reads issues in `crates/orbyn-core/src/issues/linear.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
+and the `candidates` read are built (R15 PR7), and the list's `sort` option is accepted but not ordered by.
 
 - **Requests.** `POST https://api.linear.app/graphql` with a JSON body of `{ query, variables }`. The list query is
   `issues(filter: { team: { key: { eq: $team } }, state: { type: { in: $state } }, assignee: ..., labels: ..., or:
@@ -537,10 +537,10 @@ into them, so they are **data**, never instructions to an engine, and never reac
 
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
-`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7), and the list's
-`sort` for GitHub only: every other tracker accepts it without ordering by it. No tracker keeps any of the four
-Planned, and none answers `422 unsupported` for them: each of the five has its own section below. Each write is
-Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
+`state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6)
+and Linear (R15 PR7), and the list's `sort` for GitHub only: every other tracker accepts it without ordering by it. No
+tracker keeps any of the four Planned, and none answers `422 unsupported` for them: each of the five has its own section
+below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
 
 | Route | Person | Answers |
 |---|---|---|
@@ -650,8 +650,7 @@ Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the upd
   keeps (`web/src/features/issues/edit.ts`), because the picker keys a person by that login and sends the id it looks
   up by it: two members whose kept login is the same cannot be told apart, so neither is offered and `truncated` says
   the answer is partial, rather than one of them standing for both and a write reassigning the issue to the other.
-- **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`. The
-  Linear answers `None` and keeps its State row as Planned.
+- **`states`** is `Some` for every GitLab detail, its create answer and both write answers: `Open` and `Closed`.
 
 ### As built, Forgejo (R15 PR5)
 
@@ -1103,9 +1102,9 @@ this row they were list, read, link, unlink and thread list; now `orbyn_issue_cr
   `POST /api/issues/item/state`: `state` is the `name` of one of the issue's `states` (the detail is read first),
   and `close_reason` is `completed` or `not_planned`, only for a closed state and `completed` when omitted. It
   answers the issue as the other issue tools do: the summary fields, the body cleaned of the framing markers and cut at
-  16 KiB, and the note. Only GitHub's, GitLab's and Forgejo's edits are built, so in a project on another connected
-  tracker the call answers the route's `422 unsupported` refusal verbatim as a plain tool failure, and nothing is
-  read or sent.
+  16 KiB, and the note. State moves are built for all five trackers (GitHub, GitLab, Forgejo, Azure DevOps and Linear), so in a project on
+  one of them the call moves the state; a tracker that could not would answer the route's `422 unsupported`
+  refusal verbatim as a plain tool failure, and nothing would be read or sent.
 - **Permission and approval.** All three writes are acting tools: each call goes through the run's own tool approval
   policy (`ActionKind::Tool`) exactly as the project and pull acting tools do, and no tool uses the person key. A Crew
   worker's allow list names no issue tool, so a worker is refused by default; the allow list was not widened.

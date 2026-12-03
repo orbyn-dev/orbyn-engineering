@@ -1,5 +1,5 @@
 ORBYN ENGINEERING - APP DATA-HANDLING NOTICE
-Version 2026-12-03, draft 1
+Version 2026-12-03, draft 2
 
 STATUS: DRAFT AWAITING OWNER REVIEW. This is not an approved policy and must not be
 read as one. It states what this version of the app does, and only what the source in
@@ -8,7 +8,7 @@ established here; see section 8.
 
 1. WHAT STAYS ON THIS COMPUTER
 
-The app keeps its data in one folder:
+The local service keeps its data in one folder:
   Windows  %LOCALAPPDATA%\Orbyn
   macOS    ~/Library/Application Support/Orbyn
   Linux    $XDG_DATA_HOME/orbyn, or ~/.local/share/orbyn
@@ -37,6 +37,24 @@ token and the vault key live in the operating system's keychain.
 Storing these files makes no request by itself. The requests the app makes on its own
 are listed in section 4, and the optional export in section 5 is off until it is
 configured.
+
+Browser and WebView storage
+
+The interface also uses storage belonging to the browser or desktop WebView. This is
+separate from the local service's data folder above:
+
+  localStorage   UI preferences and Terminal input history. History can hold the
+                 command, when it ran and a reported exit result. It keeps at most
+                 500 entries per terminal and 50 terminal histories, with an overall
+                 size limit; the oldest entries are dropped when a limit is reached.
+                 Secret-looking commands are filtered when recorded and loaded, but
+                 that filter is not a guarantee that all personal data is removed.
+  sessionStorage The local service's session token for this browser session. The app
+                 moves it out of the address bar before making its first request.
+
+These client-side records are not removed by Maintenance's log and browser-artifact
+age limits. Terminal history uses the count and size limits above, not a timed expiry.
+What remains available also depends on the browser or WebView's storage lifecycle.
 
 2. RETENTION AND DELETION
 
@@ -177,6 +195,10 @@ produced are covered by the browser artifacts retention above.
     345, 371, 920; crates/orbyn-core/src/agents/usage.rs:653-664;
     crates/orbyn-core/src/conversation/composer.rs:146-153;
     docs/account-threat-model.md:13-22.
+  Browser and WebView storage: web/src/product/state/ui/savedPrefs.ts:105-116;
+    web/src/features/panels/terminal/input/history.ts:22, 42-71, 74-130, 133-164;
+    web/src/api/token.ts:1-26. The service retention pass reaches only the folders
+    in crates/orbyn-core/src/operations/maintenance.rs:276-288.
   Retention: crates/orbyn-core/src/operations/maintenance.rs:253, 280-288;
     web/src/features/settings/maintenance/Maintenance.tsx:38-42, 166-167;
     docs/architecture.md:1656-1664.

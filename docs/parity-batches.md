@@ -83,7 +83,7 @@ of those declarations and supplies no new runtime evidence.
   is closed; C4/C10/C31/C37/C40 remain partial. [#127](https://github.com/kinqsradio/orbyn-engineering/issues/127)
   is closed with N21's `request_secret` refusal recorded through #262, not an
   implemented secret broker. Existing permission/tool stops remain stops.
-- **Behavior still missing:** open/partial rows include B8 and B43, F3,
+- **Behavior still missing:** open/partial rows include B8 (B43 is done), F3,
   local desktop devices H20–H27/H31 and their N11 tools, H33/H34, remaining I
   drivers/adapters, K49, L27 local access checks and P6/P23/P24. Read each row
   before scoping a successor issue; this is not an exhaustive replacement queue.
