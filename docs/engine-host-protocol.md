@@ -1,11 +1,11 @@
 # Engine host protocol
 
 The wire contract between the Rust core and `orbyn-engine-host`, the signed Node SEA binary that runs
-engine SDKs and libraries (Claude Agent SDK, Cursor SDK, OpenCode, Muse, ACP and Codex; later Pi).
+engine SDKs and libraries (Claude Agent SDK, Cursor SDK, OpenCode, Muse, ACP, Codex and Pi).
 The Rust `HostDriver{family}` implements `EngineDriver` against this document; the host implements
 the other side. Neither side reads the other's code.
 
-Status: slices 1 and 2 of the Rust side are built (spawn and handshake, runs, steer, cancel, restarts, status; then permissions, questions, stop, restart and the spawn secret); the Claude, Cursor and ACP families are behind their own flags and the Codex family is registered without one. The shape follows the
+Status: slices 1 and 2 of the Rust side are built (spawn and handshake, runs, steer, cancel, restarts, status; then permissions, questions, stop, restart and the spawn secret); the Claude, Cursor, ACP and Pi families are behind their own flags and the Codex family is registered without one; there is no Rust wiring for Pi yet. The shape follows the
 worker protocol of T3 Code's Cursor provider (MIT, `CursorAgentSdkWorkerProtocol.ts`), with three
 changes: a version handshake, `permission`/`question` frames so policy stays in Rust, and
 per-run confinement inputs supplied by Rust.
@@ -73,7 +73,7 @@ one `response` frame with the same `id`, except `send`, whose response comes whe
 | `respond` | `requestId`, `decision`: for a `permission`, `{"behavior":"allow"\|"deny","message"?}` and nothing else; for a `question`, `{"answers":{"<question text>":"<answer>"}}` (several selections joined by a comma) or `{"behavior":"deny"}` when the person skips it | `null` |
 | `stopTask` | `sessionId`, `taskId` (from a `background` `started` event, which also carries the originating `toolCallId`) | `{stopped: bool}` |
 | `background` | `sendId` | `{backgrounded: bool}` |
-| `rollback` | `sessionId`, `toTurn` (a `turnId` the host reported) | `{ok: bool}` |
+| `rollback` | `sessionId`, `toTurn` (a `turnId` the host reported) | `{ok: bool}`; Pi adds an optional `engineSessionId` (its fork is a new session file) |
 | `fork` | `sessionId`, `atTurn?` | `{engineSessionId}` |
 | `readHistory` | `sessionId` | list of messages (family-shaped, mapped by the core) |
 | `readSubagent` | `sessionId`, `agentId`, `limit?` (1 to 5000) | list of one subagent's messages (family-shaped, mapped by the core) |
@@ -357,6 +357,41 @@ host, and a real rewind was observed on 22 November 2026 on the packaged service
 
 `readSubagent` is announced and gated in the core (`GATED`), but the core has no method that sends it yet. It gets one after the
 beta, with a subagent transcript panel.
+
+## Pi family
+
+Family `pi` (`src/families/pi.mjs`) speaks Pi's own newline-delimited JSON RPC (`pi --mode rpc`; not ACP) to one `pi` process per open
+session, the person's own binary (`options.piPath`, default `pi`; never bundled). It is registered only when `ORBYN_ENGINE_HOST_PI=1`, and the
+core has no driver for it yet. Capabilities: `steer` and `rollback`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
+provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725430b515b44e1551544af`).
+
+- **No approval gate.** Pi has none of its own (T3 injects an extension for it; this host does not). The family never sends a `permission`
+  or `question` frame, `respond` is a no-op that logs, and Pi's extension dialogs (`select`, `confirm`, `input`, `editor`) are answered
+  `cancelled`. A Pi session therefore runs its tools unattended inside the confinement the core applies; the core must not present Supervised for
+  this family.
+- **Options.** `open.options`: `piPath?`, `model?` (`provider/model`), `effort?` (Pi thinking level: `off`, `minimal`, `low`, `medium`, `high`,
+  `xhigh`, `max`), `args?` (extra launch arguments as a list; `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`, `--approve`,
+  `--api-key` and positional prompts are `invalid_request`). `confinement.argvPrefix`, `.env` and `.cwd` apply to the process as for Muse. `open`
+  `operation` `create` starts Pi, `resume` starts it on `engineSessionId` (a session file path) and fails `session_lost` if Pi opens another file,
+  `fork` is `unsupported`. `engineSessionId` is the session file path. `model` and `effort` are applied at `open` and per `send` only when Pi's state
+  differs.
+- **Frames.** `delta.update` is Pi's own event untouched, except that `agent_end` carries only its `type` (its `messages` repeat the conversation
+  and could pass the frame limit). A run ends with exactly one `runDone` after Pi's `agent_settled` and an idle probe; `result.usage` is the sum over
+  the run's assistant messages. Before `runDone` a `session` frame names the turn: `turnId` is the id of the run's first user-message entry in Pi's
+  session (Pi has no native turn id), and `engineSessionId` if an extension moved the session file. A model error (`stopReason: "error"`) fails
+  the run unless Pi's own auto-retry succeeds; rate-limit and overload text adds `retry`.
+- **`send`.** Plain text; `/compact [instructions]` runs Pi's `compact` command as its own run (no turn id), and a refusal is a failed run.
+  Attachments are `unsupported`. **`steer`** sends the text as a steered prompt: `queued` when Pi queues it behind the running turn, else
+  `accepted`; `rejected` when no run is open or Pi refuses. **`cancel`** clears Pi's queue, sends `abort`, and ends the run `cancelled`; during a
+  compaction Pi is stopped instead and the result is `cancelled` with `threadDisposition: "broken"`.
+- **`rollback`** `{sessionId, toTurn}` keeps `toTurn` and drops every later turn by forking Pi before the next turn's first user message. Pi's fork
+  is a new session file, returned as an optional `engineSessionId` in the result `{ok, engineSessionId?}` (ignorable by a core that does not read it;
+  the core must store it, or the next `open` `resume` names the old file). `{ok: false}` when a Pi extension cancels the fork; an unknown turn is
+  `invalid_request`. After a reopen the turn list is rebuilt from Pi's entries with each user message as a turn.
+- **Loss.** A Pi process that exits, closes its output, never answers the idle probe, or starts agent work outside a run ends the open run
+  `failed` with `threadDisposition: "broken"` and the session must be opened again.
+
+Not run against a real Pi: every behaviour above comes from replayed T3 Code recordings (Pi 1.0.0) and synthetic frames; see `engine-host/README.md`.
 
 ## Errors
 
