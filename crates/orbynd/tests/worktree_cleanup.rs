@@ -822,10 +822,19 @@ fn kinds_of(report: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn a_worktree_only_run_leaves_logs_and_artifacts_and_reports_only_the_worktree() {
+async fn a_filtered_run_returns_its_report_but_keeps_the_stored_full_report() {
     let dir = TempDir::new();
     let (service, base) = setup(&dir, Options::default(), "codex").await;
-    let (_, path, log, artifact) = all_kinds_due(&dir, &service, &base, "only-trees").await;
+    let (project, _, log, artifact) = all_kinds_due(&dir, &service, &base, "stored-full").await;
+    let full = clean(&service).await;
+    assert_eq!(kinds_of(&full), ["artifact", "log", "worktree"]);
+    let stored = service.json("/api/storage/cleanup").await;
+    assert_eq!(stored, full);
+    // A second worktree is due and the old files are back, so the filtered run has work to do.
+    let (_, path) = tree(&service, &project, "only-trees").await;
+    std::fs::write(&log, "x").unwrap();
+    std::fs::write(&artifact, "x").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     let (code, report) = service
         .send("/api/storage/cleanup", json!({"kinds":["worktree"]}))
         .await;
@@ -833,8 +842,14 @@ async fn a_worktree_only_run_leaves_logs_and_artifacts_and_reports_only_the_work
     assert_eq!(kinds_of(&report), ["worktree"]);
     assert!(!path.exists());
     assert!(log.exists() && artifact.exists());
-    let saved = service.json("/api/storage/cleanup").await;
-    assert_eq!(kinds_of(&saved), ["worktree"], "the report is what ran");
+    assert_ne!(report["ran_at"], stored["ran_at"]);
+    let after = service.json("/api/storage/cleanup").await;
+    assert_eq!(after, stored, "a filtered run is returned, never stored");
+    assert_eq!(after.to_string(), stored.to_string());
+    // A full run still replaces the report.
+    let again = clean(&service).await;
+    assert_eq!(service.json("/api/storage/cleanup").await, again);
+    assert_ne!(again["ran_at"], stored["ran_at"]);
     service.stop().await;
 }
 
