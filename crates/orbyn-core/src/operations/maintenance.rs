@@ -386,6 +386,7 @@ impl Core {
                     None
                 };
                 let Some(reason) = reason else { continue };
+                let from_git = is_git_rule(&reason);
                 let root = crate::util::canonicalize(Path::new(&worktree.path))?;
                 let mut shared = thread.active_run.is_some();
                 // A selected subfolder can be a different project while its live
@@ -428,6 +429,20 @@ impl Core {
                             PARTIAL_REASON.clone_into(&mut entry.reason);
                         }
                     }
+                } else if from_git
+                    && git_rule_reason(
+                        &rules,
+                        &worktree.path,
+                        &worktree.base,
+                        &project.path,
+                        settled,
+                    )
+                    .await
+                    .is_none()
+                {
+                    // The state read a moment ago no longer holds: leave the folder.
+                    entry.eligible = false;
+                    "Changed while it was being checked".clone_into(&mut entry.reason);
                 } else {
                     let removed = git(
                         Path::new(&project.path),
@@ -477,27 +492,26 @@ async fn tree_state(path: &str, base: &str, project: &str) -> TreeState {
     if head == cut {
         return TreeState::Unchanged;
     }
-    let Ok(branch) = git(Path::new(project), &["symbolic-ref", "--short", "HEAD"]).await else {
+    // The full ref, never `--short`: a tag named like the branch makes the short form `heads/main`.
+    let Ok(head_ref) = git(Path::new(project), &["symbolic-ref", "HEAD"]).await else {
         return TreeState::Neither;
     };
-    let branch = text(&branch).trim().to_owned();
-    if branch.is_empty() || branch.starts_with('-') {
+    let head_ref = text(&head_ref).trim().to_owned();
+    let Some(branch) = head_ref
+        .strip_prefix("refs/heads/")
+        .filter(|name| !name.is_empty())
+    else {
         return TreeState::Neither;
-    }
-    match git(
-        tree,
-        &[
-            "merge-base",
-            "--is-ancestor",
-            "HEAD",
-            &format!("refs/heads/{branch}"),
-        ],
-    )
-    .await
-    {
-        Ok(_) => TreeState::Merged(branch),
+    };
+    match git(tree, &["merge-base", "--is-ancestor", "HEAD", &head_ref]).await {
+        Ok(_) => TreeState::Merged(branch.to_owned()),
         Err(_) => TreeState::Neither,
     }
+}
+
+/// Whether a reason came from one of the Git-state rules rather than the settled age.
+fn is_git_rule(reason: &str) -> bool {
+    reason.starts_with("Merged into ") || reason == "Unchanged since it was made"
 }
 
 /// The reason a Git-state rule lets this worktree go, when one does and its age has passed.

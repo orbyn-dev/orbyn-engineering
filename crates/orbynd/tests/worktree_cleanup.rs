@@ -745,3 +745,31 @@ async fn the_new_rules_are_off_by_default_validated_and_wait_for_their_age() {
     assert!(waits.exists(), "settled today, the rule says 30 days");
     service.stop().await;
 }
+
+#[tokio::test]
+async fn a_tag_named_like_the_branch_does_not_hide_the_merge() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let project = project_of(&service, &base).await;
+    let (_, path, branch, root) = own_tree(&service, &project, "tagged").await;
+    std::fs::write(path.join("work.txt"), "work").unwrap();
+    git_ident(&path, &["add", "."]);
+    git_ident(&path, &["commit", "-qm", "Work"]);
+    git_ident(&root, &["merge", "-q", "--ff-only", &branch]);
+    // `symbolic-ref --short HEAD` answers `heads/<name>` when a tag shares the branch's name.
+    let checked_out = String::from_utf8(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["symbolic-ref", "--short", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    git_ident(&root, &["tag", &format!("heads/{}", checked_out.trim())]);
+    custom(&service, &project, json!({"merged_after_days":0})).await;
+    let report = clean(&service).await;
+    assert!(!path.exists(), "{report}");
+    service.stop().await;
+}
