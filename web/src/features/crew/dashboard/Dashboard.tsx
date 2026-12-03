@@ -210,7 +210,7 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
       {!compact && model.live ? <RightNow live={model.live} /> : null}
       <Tiles model={model} onOpen={onMetric} compact={compact} />
       {compact ? (
-        <a className="cx-ghost" style={{ alignSelf: "flex-start" }} href={routeHref({ name: "settings", section: "crew", crewPage: "dashboard", repo: id })}>Open in Crew</a>
+        <a className="cx-ghost" style={{ alignSelf: "flex-start" }} href={routeHref({ name: "crew", tab: "review", view: "dashboard", repo: id })}>Open in Crew</a>
       ) : (
         <>
           {few ? <RecentMerges model={model} /> : null}

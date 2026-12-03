@@ -38,8 +38,9 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app", from: "capacity" },
     { name: "settings", section: "crew", crewPage: "coverage", from: "escapes" },
     { name: "settings", section: "crew", crewPage: "capacity", repo: "p/app" },
-    { name: "settings", section: "crew", crewPage: "dashboard" },
-    { name: "settings", section: "crew", crewPage: "dashboard", repo: "p/app" },
+    { name: "crew", tab: "review" },
+    { name: "crew", tab: "review", view: "dashboard" },
+    { name: "crew", tab: "review", view: "dashboard", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escapes" },
     { name: "settings", section: "crew", crewPage: "escapes", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "possible", repo: "p/app" },
@@ -69,13 +70,32 @@ describe("routes", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage" })).toBe("#/settings/crew/capacity/coverage");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape", id: "a b" })).toBe("#/settings/crew/escapes/detail?id=a+b");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "backtest" })).toBe("#/settings/crew/backtest");
-    expect(routeHref({ name: "settings", section: "crew", crewPage: "dashboard", repo: "p/app" })).toBe("#/settings/crew/dashboard?repo=p%2Fapp");
-    expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "dashboard" });
     expect(parseRoute("#/settings/crew/areas/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "areas" });
     expect(parseRoute("#/settings/crew/capacity/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "capacity" });
     expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew" });
     // An id belongs only to the pages that name one.
     expect(parseRoute("#/settings/crew/escapes?id=x")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
+  });
+
+  it("keeps the Dashboard in the Review tab, where the designs draw it, and sends an old Settings address there", () => {
+    expect(routeHref({ name: "crew", tab: "review" })).toBe("#/crew/review");
+    expect(routeHref({ name: "crew", tab: "review", view: "dashboard" })).toBe("#/crew/review/dashboard");
+    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" })).toBe("#/crew/review/dashboard?repo=p%2Fapp");
+    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
+    expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "review" });
+    // A sub-view belongs only to the tab that holds it.
+    expect(parseRoute("#/crew/board/dashboard")).toEqual({ name: "crew", tab: "board" });
+    expect(parseRoute("#/crew/review/nope")).toEqual({ name: "crew", tab: "review" });
+    // The Dashboard left Settings: the page is gone, and its old address opens the sub-view with the project it named.
+    expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/settings/crew/dashboard")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
+    expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew" });
+    // The old parser dropped empty segments, so an address it normalized still names the Dashboard rather than Settings.
+    expect(parseRoute("#/settings/crew/dashboard/?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/settings//crew/dashboard/")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
+    // The segments are decoded the way the parser decoded them before the page moved, so an escaped legacy address still names it.
+    expect(parseRoute("#/settings/crew/%64ashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
   });
 
   it("names the new escape pages and where the coverage map was opened from, and nothing else", () => {
