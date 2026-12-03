@@ -85,3 +85,72 @@ test("the release check allows the host exactly the keys its plist carries", () 
     "only the host's branch is given the host's allowed set, unchanged",
   );
 });
+
+// The release wiring that must not ship (#2418). With the pinned Tauri CLI, `tauri build --bundles app,dmg` and a
+// later `tauri bundle --bundles dmg` delete and recreate the .app, and Tauri signs it with no entitlements, so a
+// sign-macos-release.sh step in between (or after a single app,dmg build) is silently undone: the seal verifies and
+// the engine host crashes at launch. A job that runs the signer may therefore only build the app, with updater
+// artifacts off; the dmg and the updater archive have to be made from the signed app by other means.
+/**
+ * The problems with how a workflow's jobs combine the signer with `tauri build` / `tauri bundle`. A job that does
+ * not call the signer is not looked at, so today's workflow, which has no signer step, yields none.
+ * @param {string} workflow the workflow's YAML text
+ * @returns {string[]} one message per offending command, naming its job
+ */
+function signerBuildProblems(workflow) {
+  const lines = workflow.replaceAll(/\\\n\s*/g, " ").split("\n").filter((line) => !/^\s*#/.test(line));
+  const jobs = new Map();
+  let job;
+  let inJobs = false;
+  for (const line of lines) {
+    if (/^\S/.test(line)) inJobs = /^jobs:\s*$/.test(line);
+    else if (inJobs && /^ {2}[\w-]+:\s*$/.test(line)) jobs.set((job = line.trim().slice(0, -1)), []);
+    else if (inJobs && job) jobs.get(job).push(line);
+  }
+  const problems = [];
+  for (const [name, body] of jobs) {
+    if (!body.some((line) => line.includes("sign-macos-release.sh"))) continue;
+    for (const command of body.filter((line) => /\btauri\s+(build|bundle)\b/.test(line))) {
+      const [, bundles] = command.match(/--bundles\s+(\S+)/) ?? [];
+      // An expression such as ${{ matrix.bundles }} cannot be resolved here, so it counts as not `app`.
+      if (bundles !== "app") problems.push(`${name}: bundles ${bundles ?? "(default)"} recreates the signed app: ${command.trim()}`);
+      if (/createUpdaterArtifacts"?\s*:\s*(?!false\b)/.test(command)) {
+        problems.push(`${name}: the updater archive would be made from the unsigned app: ${command.trim()}`);
+      }
+    }
+  }
+  return problems;
+}
+
+const signerJob = (...steps) =>
+  `jobs:\n  package:\n    runs-on: macos-15\n    steps:\n${steps.map((run) => `      - run: ${run}`).join("\n")}\n`;
+const APP = "npx tauri build --bundles app";
+const DMG = "npx tauri bundle --bundles dmg";
+const SIGNER = 'scripts/sign-macos-release.sh --identity "$ID" app';
+
+test("release.yml does not wire the signer between Tauri builds that recreate the app", () => {
+  assert.deepEqual(signerBuildProblems(read(".github", "workflows", "release.yml")), []);
+});
+
+test("the guard rejects a signer step between an app build and a dmg build", () => {
+  const problems = signerBuildProblems(signerJob(APP, SIGNER, DMG));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^package: bundles dmg /);
+});
+
+test("the guard rejects a single app,dmg build followed by the signer", () => {
+  const problems = signerBuildProblems(signerJob("npx tauri build --bundles app,dmg \\\n  --target x", SIGNER));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^package: bundles app,dmg /);
+});
+
+test("the guard rejects a bundle list it cannot resolve, a default build and a build with updater files", () => {
+  assert.equal(signerBuildProblems(signerJob("npx tauri build --bundles ${{ matrix.bundles }}", SIGNER)).length, 1);
+  assert.equal(signerBuildProblems(signerJob(SIGNER, "npx tauri build")).length, 1);
+  assert.equal(signerBuildProblems(signerJob(`${APP} --config '{"bundle":{"createUpdaterArtifacts":true}}'`, SIGNER)).length, 1);
+});
+
+test("the guard allows an app-only build with the signer and any dmg build in a job without the signer", () => {
+  assert.deepEqual(signerBuildProblems(signerJob(`${APP} --config '{"bundle":{"createUpdaterArtifacts":false}}'`, SIGNER, "hdiutil create x.dmg")), []);
+  assert.deepEqual(signerBuildProblems(signerJob("npx tauri build --bundles app,dmg")), []);
+});
