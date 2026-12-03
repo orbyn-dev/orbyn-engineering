@@ -123,7 +123,7 @@ child.on("exit", (code) => process.exit(code ?? 1));
       const address = socket.address(); if (!address || typeof address === "string") throw new Error("No port");
       port = address.port;
     } finally { await new Promise<void>((done) => socket.close(() => done())); }
-    const vite = spawn(process.execPath, [resolve(web, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort"],
+    const vite = spawn(process.execPath, [resolve(web, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--bypass-lock"],
       { cwd: web, env: { ...env, ORBYN_API: ready.url, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "inherit"] });
     children.push(vite);
     await firstLine(vite, (line) => line.includes(`:${port}/`));
