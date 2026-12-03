@@ -12,7 +12,9 @@
 use super::frame::cut;
 use super::host::{tracker_origin_override, validate_host};
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
-use super::template::{MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template};
+use super::template::{
+    MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template, template_file,
+};
 use super::{
     IssueEdit, IssueSource, MAX_SCOPE_BYTES, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue,
     ScopeList,
@@ -745,13 +747,6 @@ fn next_page_from_link(headers: &HeaderMap) -> Option<u32> {
 
 fn clip(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
-}
-
-/// True when a name is a single markdown file name the list and per-id reader can both carry. A `.yml`/`.yaml` issue
-/// form needs a YAML reader Orbyn does not carry and is a form, not a body, and `config.yml` is not a template at all
-/// (docs/issues.md, "As built (#1548)").
-fn template_file(name: &str) -> bool {
-    !name.is_empty() && !name.contains('/') && name.to_ascii_lowercase().ends_with(".md")
 }
 
 /// One markdown issue template from one contents answer: its file name as both its id and its fallback name, plus the

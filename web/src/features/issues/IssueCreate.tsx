@@ -28,7 +28,7 @@ import { PlannedControl } from "./Planned";
  *   it stands and Create issue sends it once more on the next click.
  * - A first "no such route" puts the New issue control back to its Planned pill for the life of the client.
  * - The dialog reads the templates and candidates only while it is open: the templates decide whether the Template row is drawn
- *   (GitHub, Forgejo and Azure DevOps answer none), and the candidates decide whether the label and assignee rows are (only GitHub
+ *   (only Azure DevOps answers none: its work item types are not templates), and the candidates decide whether the label and assignee rows are (only GitHub
  *   builds them; GitLab, Forgejo, Azure DevOps and Linear answer 422 "… issue edits arrive in a later update.").
  */
 
