@@ -1,0 +1,72 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import type { CleanupPreview } from "../../../api/types";
+import { DeleteWorktreesDialog, deleteWorktreesLine } from "./DeleteWorktrees";
+
+const entry = (name: string, reason: string, eligible = true, bytes = 1_000_000) =>
+  ({ kind: "worktree", path: `/work/${name}`, removed: false, reason, eligible, bytes: BigInt(bytes) });
+const preview = (entries: ReturnType<typeof entry>[], held = 0, partial = false): CleanupPreview => ({
+  groups: [{ kind: "worktree", count: BigInt(entries.filter((one) => one.eligible).length), bytes: BigInt(2_100_000_000), held: BigInt(held) }],
+  count: BigInt(entries.length), bytes: BigInt(2_100_000_000), partial, entries,
+} as unknown as CleanupPreview);
+
+const three = [
+  entry("design-shell", "Settled over 7 days ago"),
+  entry("fix-login", "Merged into main"),
+  entry("icon-picker", "Unchanged since it was made"),
+];
+
+const open = (data: CleanupPreview, onConfirm = vi.fn(async () => undefined)) => {
+  render(<DeleteWorktreesDialog preview={data} onConfirm={onConfirm} onClose={() => undefined} />);
+  return { dialog: screen.getByRole("dialog"), onConfirm };
+};
+
+it("counts the worktrees in the title and on the red button, with Cancel focused", () => {
+  const { dialog } = open(preview(three, 1));
+  expect(within(dialog).getByRole("heading", { name: "Delete 3 worktrees?" })).toBeVisible();
+  expect(within(dialog).getByText("They are removed from disk. This can’t be undone.")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Delete 3 worktrees" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+});
+
+it("names the rule that matched beside each worktree", () => {
+  const { dialog } = open(preview(three));
+  for (const [name, reason] of three.map((one) => [one.path.slice("/work/".length), one.reason] as const)) {
+    const row = within(dialog).getByText(name).parentElement!;
+    expect(within(row).getByText(reason)).toBeVisible();
+  }
+});
+
+it("leaves out an entry the run would not remove, and counts only the rest", () => {
+  const { dialog } = open(preview([...three, entry("dirty", "Merged into main", false)], 1));
+  expect(within(dialog).queryByText("dirty")).toBeNull();
+  expect(within(dialog).getByRole("heading", { name: "Delete 3 worktrees?" })).toBeVisible();
+  expect(within(dialog).getByText("1 with uncommitted changes")).toBeVisible();
+});
+
+it("keeps the partial notice as part of the reason", () => {
+  const { dialog } = open(preview([entry("big", "Merged into main; measured only in part")], 0, true));
+  expect(within(dialog).getByText("Merged into main; measured only in part")).toBeVisible();
+});
+
+it("says one worktree in the singular", () => {
+  const { dialog } = open(preview([entry("only", "Merged into main")]));
+  expect(within(dialog).getByRole("heading", { name: "Delete 1 worktree?" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Delete 1 worktree" })).toBeVisible();
+});
+
+it("deletes only when the red button is pressed", async () => {
+  const user = userEvent.setup();
+  const { dialog, onConfirm } = open(preview(three));
+  expect(onConfirm).not.toHaveBeenCalled();
+  await user.click(within(dialog).getByRole("button", { name: "Delete 3 worktrees" }));
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+});
+
+it("words the row with the count and size, and what is kept", () => {
+  expect(deleteWorktreesLine(preview(three, 1))).toBe("Removes 3 worktrees that match a cleanup rule (2.1 GB) from disk. 1 more has uncommitted changes and is kept.");
+  expect(deleteWorktreesLine(preview([entry("only", "Merged into main")]))).toBe("Removes 1 worktree that matches a cleanup rule (2.1 GB) from disk.");
+  expect(deleteWorktreesLine(preview(three, 0, true))).toBe("Removes 3 worktrees that match a cleanup rule (at least 2.1 GB) from disk.");
+  expect(deleteWorktreesLine(preview([], 0))).toBeNull();
+});
