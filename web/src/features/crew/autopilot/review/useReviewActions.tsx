@@ -26,10 +26,12 @@ function revertText(title: string, answered: AutopilotAnswered): string {
 export function useReviewActions(reload: () => Promise<unknown>) {
   const [dialog, setDialog] = useState<{ entry: QueueEntry; kind: OpenDialog } | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [answers, setAnswers] = useState(0);
   const answering = useRef(false);
 
+  /** An answer was taken: say so, and read the queue and the watch on main again. It leaves any open dialog alone. */
   const done = (heading: string, text: string) => {
-    setDialog(null);
+    setAnswers((count) => count + 1);
     setOutcome({ tone: "plain", heading, text });
     void reload();
   };
@@ -49,10 +51,12 @@ export function useReviewActions(reload: () => Promise<unknown>) {
     }
   };
 
-  const sent = (entry: QueueEntry, kind: OpenDialog) => (answered: AutopilotAnswered) =>
-    kind === "comment"
-      ? done("Comment sent.", `${entry.title}: Crew opened a fix brief for it, and the result comes back to this queue.`)
-      : done("Revert opened.", revertText(entry.title, answered));
+  /** A dialog's own answer was taken: that dialog closes, and no other. */
+  const sent = (entry: QueueEntry, kind: OpenDialog) => (answered: AutopilotAnswered) => {
+    setDialog(null);
+    if (kind === "comment") done("Comment sent.", `${entry.title}: Crew opened a fix brief for it, and the result comes back to this queue.`);
+    else done("Revert opened.", revertText(entry.title, answered));
+  };
 
   const note: ReactNode = outcome ? <Banner tone={outcome.tone} heading={outcome.heading} text={outcome.text} /> : null;
   const dialogs: ReactNode = dialog ? (
@@ -65,6 +69,8 @@ export function useReviewActions(reload: () => Promise<unknown>) {
   return {
     note,
     dialogs,
+    /** Counts the answers taken; the watch on main reads again when it moves. */
+    answers,
     onLooksGood,
     onAnswer: (entry: QueueEntry, kind: OpenDialog) => {
       setOutcome(null);

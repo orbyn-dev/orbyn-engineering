@@ -82,7 +82,7 @@ function ReviewQueueView() {
   const elsewhere = read.data.waiting_elsewhere?.reduce((sum, row) => sum + (Number.isFinite(row.count) && row.count > 0 ? Math.floor(row.count) : 0), 0) ?? 0;
   const watch = (
     <>
-      <WatchSection />
+      <WatchSection refresh={actions.answers} />
       {actions.note}
     </>
   );

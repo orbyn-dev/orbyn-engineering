@@ -190,4 +190,40 @@ describe("M23: the Review queue answers", () => {
     expect(await screen.findByText("Nothing to review")).toBeVisible();
     expect(screen.getByText(/crew\/redirect-impl is marked as reviewed/)).toBeVisible();
   });
+
+  it("M23: review-queue: an answer reads Watch on main again, so a revert does not leave the strip as it was", async () => {
+    mock.reset("crew-review-queue");
+    const watchReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew/autopilot/watch")).length;
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    const card = await cardOf("crew/keys-rotate");
+    await screen.findByRole("region", { name: "Watch on main" });
+    const before = watchReads();
+    await user.click(within(card).getByRole("button", { name: "Revert" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revert this merge" });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Open the revert" })).toBeEnabled());
+    await user.click(within(dialog).getByRole("button", { name: "Open the revert" }));
+    await waitFor(() => expect(watchReads()).toBeGreaterThan(before));
+  });
+
+  it("M23: review-queue: Looks good on one card leaves a Comment dialog open on another, with its draft", async () => {
+    mock.reset("crew-review-queue");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/task-keys/looks-good")) await held;
+      return real(input, init);
+    });
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    await user.click(within(await cardOf("crew/keys-rotate")).getByRole("button", { name: "Looks good" }));
+    await user.click(within(await cardOf("crew/docs-login")).getByRole("button", { name: "Comment" }));
+    const dialog = await screen.findByRole("dialog", { name: "Comment on this merge" });
+    await user.type(within(dialog).getByRole("textbox", { name: "What should change?" }), "Link the old page");
+    release();
+    expect(await screen.findByText(/crew\/keys-rotate is marked as reviewed/)).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Comment on this merge" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "What should change?" })).toHaveValue("Link the old page");
+  });
 });
