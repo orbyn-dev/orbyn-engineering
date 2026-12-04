@@ -262,12 +262,17 @@ const AREA_MERGES: Record<string, Record<string, number>> = {
   "docs/guides": { claude: 3 },
 };
 
+/** The low-sample repo's merges per engine in its one area: every engine under the threshold. */
+const LOW_AREA_MERGES: Record<string, Record<string, number>> = { "web/app": { claude: 3, codex: 1 } };
+
 const UNREADABLE = { code: "unreadable", message: "The escape log on this device can’t be read." };
 
 export function createEscapesMock() {
   let rows: (Seed & { line?: string })[] = [];
   let engines: EscapeLog["engines"] = [];
   let merges = 0;
+  // Merges per engine and area for the active scenario: the low-sample repo has few, the repo with no escape has none in these areas.
+  let areaMerges = AREA_MERGES;
   let unreadable = false;
   let staleOnce = false;
   let atLimit = false;
@@ -275,6 +280,7 @@ export function createEscapesMock() {
   let thresholds: EscapeThresholds = { report_days: 60, follow_up_days: 14, min_merges: 10, rate_multiple: 2, stored: false };
 
   function reset(scenario: Scenario) {
+    areaMerges = AREA_MERGES;
     if (scenario === "crew-escapes" || scenario === "crew-escapes-checks" || scenario === "crew-escapes-limit") {
       rows = scenario === "crew-escapes-checks" ? checkSeeds() : seeds();
       engines = [
@@ -291,6 +297,7 @@ export function createEscapesMock() {
         { engine: "codex", merges: 2, possible: 0, confirmed: 0, dismissed: 0, low_sample: true },
       ];
       merges = 6;
+      areaMerges = LOW_AREA_MERGES;
     } else {
       rows = [];
       engines = [
@@ -298,6 +305,7 @@ export function createEscapesMock() {
         { engine: "codex", merges: 5, possible: 0, confirmed: 0, dismissed: 0, low_sample: true },
       ];
       merges = 14;
+      if (scenario === "crew-escapes-empty") areaMerges = {};
     }
     unreadable = scenario === "crew-escapes-unreadable";
     staleOnce = scenario === "crew-escapes-stale";
@@ -364,7 +372,7 @@ export function createEscapesMock() {
       const area = search.get("area") ?? "";
       if (!area.trim()) return { status: 400, body: { code: "invalid_input", message: "area is required" } };
       if (unreadable) return { status: 500, body: UNREADABLE };
-      const merged = AREA_MERGES[area] ?? {};
+      const merged = areaMerges[area] ?? {};
       // Busiest first, then by name, as the service orders them; escapes count in the area copied onto them.
       const list = Object.entries(merged)
         .map(([engine, n]) => {
