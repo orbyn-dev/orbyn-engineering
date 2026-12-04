@@ -296,7 +296,7 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
             <div className="ed-banner-end"><Button small onClick={() => void reloadWhole()}>Try again</Button></div>
           </div>
         ) : null}
-        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={whole === null ? file.reload : () => void reloadWhole()} readOnly={file.data.read_only === true} />
+        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={whole === null ? file.reload : () => void reloadWhole()} readOnly={worktreeLocked || file.data.read_only === true} />
         </>
       )}
     </div>

@@ -228,6 +228,17 @@ it("editor-large: a CSV opened in full that the service says is read_only keeps 
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
 });
 
+it("editor-large: a CSV opened in full in a locked worktree keeps Preview and Source and offers no Edit or Save", async () => {
+  serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
+  render(<Viewer threadId="t" tabId="tab" path="data/export.csv" line={null} locked />);
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Opened in full · 14.2 MiB.")).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Preview" })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Source" })).toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: "Edit" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+});
+
 it("editor-large: a file over 32 MiB is refused with file_too_large and offers nothing more", async () => {
   serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "This file is too large to open here: 50331648 bytes, over the 33554432 byte limit." } });
   open();
