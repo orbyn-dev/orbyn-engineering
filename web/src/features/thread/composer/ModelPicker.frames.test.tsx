@@ -103,11 +103,9 @@ it("model-picker-scroll-end: the list shows its top fade and no bottom fade at t
   expect(/\.model-rows \{([^}]*)\}/.exec(css())![1]).toMatch(/padding:\s*0 5px 8px/);
 });
 
-it("model-picker-narrow: keeps its chips on one scrolling row and is 320 px wide from 640 px down while Claude is listed", async () => {
+it("model-picker-narrow: keeps its chips on one scrolling row while Claude is listed (the 320 px width is measured in e2e/model-picker-width.spec.ts)", async () => {
   const picker = await open();
   const row = picker.getByRole("toolbar", { name: "Provider" });
   expect(row.parentElement).toHaveClass("model-chips-row");
   expect(row.querySelectorAll("button[aria-pressed]")).toHaveLength(4);
-  expect(css()).toMatch(/@media \(max-width: 640px\)[\s\S]*\.model-picker\.has-claude-paths \{[^}]*width: min\(320px, calc\(100vw - 12px\)\)/);
-  expect(css()).toMatch(/@media \(max-width: 640px\)[\s\S]*\.model-picker \{[^}]*width: min\(300px, calc\(100vw - 12px\)\)/);
 });

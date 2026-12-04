@@ -31,6 +31,8 @@ it("tasks: draws the Scheduled tasks page with its New task button and a table o
   }
   const daily = within(table).getByRole("button", { name: "Open Daily review" });
   expect(daily.closest("[role=row]")).toHaveTextContent("Every 30 min");
+  // The Last run column says "—" before a first run, then when a run started, or that it failed and why; the frame's "Today 09:00 · done" is not drawn.
+  for (const row of rows) expect(row.querySelector(".task-last")).toHaveTextContent(/^(—|Started|Failed · )/);
 });
 
 it("task-new: the New scheduled task form asks for a name, what to do, a project and a schedule, and At a time adds the time and the days", async () => {
