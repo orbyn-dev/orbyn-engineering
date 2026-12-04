@@ -16,7 +16,7 @@ import { GeneralSection } from "./GeneralSection";
  */
 const GIT = "Git fetch interval";
 const HEALTH = "Provider health interval";
-const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute; a time set to 0 turns that job off.";
+const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute.";
 let mock: MockApi;
 
 const stored = (key: string) =>
