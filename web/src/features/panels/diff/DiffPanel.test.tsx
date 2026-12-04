@@ -421,22 +421,27 @@ it("a Markdown file of a Commit scope has no Rendered, since the checkout is not
   await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull());
 });
 
-// changes-narrow, changes-wide, changes-split
-it("changes-narrow, changes-wide, changes-split: below 640 px the pair sits on its own row under the list and Split is off with its reason", async () => {
-  const user = userEvent.setup();
+it("changes-narrow: below 640 px the pair sits on its own row under the list and the patch stacks", async () => {
   setup(undefined, { width: 380 });
   useUi.getState().setPrefs({ diffLayout: "split" });
   await open();
   expect(document.querySelectorAll(".ch2 > .chrow")).toHaveLength(2);
   expect(document.querySelector(".x2cols")).toBeNull();
   expect(screen.getByRole("group", { name: "Patch" })).toHaveAttribute("data-layout", "stacked");
+});
+
+it("changes-split: below 640 px Split is off, with its reason", async () => {
+  const user = userEvent.setup();
+  setup(undefined, { width: 380 });
+  useUi.getState().setPrefs({ diffLayout: "split" });
+  await open();
   await user.click(screen.getByRole("button", { name: "View options" }));
   const split = await screen.findByRole("menuitemradio", { name: "Split" });
   expect(split).toBeDisabled();
   expect(split).toHaveAttribute("title", "Needs about 640 px");
 });
 
-it("from 640 px the pair joins the first row and the file list moves beside the diff", async () => {
+it("changes-wide: from 640 px the pair joins the first row and the file list moves beside the diff", async () => {
   setup(undefined, { width: 900 });
   await open();
   expect(document.querySelectorAll(".ch2 > .chrow")).toHaveLength(1);
