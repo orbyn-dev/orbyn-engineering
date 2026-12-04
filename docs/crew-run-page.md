@@ -11,7 +11,10 @@ device; nothing is uploaded; the signed proof and its verify step stay Planned.
 | Redaction | `cleanText` in the same file | Control and bidi characters, key-shaped words, `key=value` pairs and any path on the person's machine are hidden before escaping; each text is capped. The run read's prompt, check command, proves line, branch and commit pass it again after the service's own redaction. |
 | Run view | `runpage/RunPage.tsx` | Opened from the Flow task zoom ("Run page"). It reads `GET /api/crew/flow/tasks/{id}/run` through `useRunPage`; a 404 (an older service, or no run read) keeps today's Flow-based Planned marks, and any other failure shows the existing error with Retry beside the Flow page rather than losing it. When the read answers it fills the prompt (with the hidden and truncated notes), each check's outcome, exit code, duration, command and proves, the not-verified lines, the commit and the pull request number, branch and commit. A check's command and proves say "Withheld until the run finishes." until the task is final, never a blank or a made-up value. Save as file is a Blob and an anchor (object URL revoked after 1 s) with the "Download started" toast. Copy PR comment writes the Markdown once and shows a clipboard failure. One click, one action; neither action requests anything. |
 | Run tab on a pull request | `pulls/detail/PullDetail.tsx`, `runpage/link.ts` | Drawn when the service's run link read names the Crew task whose run published this pull request (`GET /api/crew/flow/run-link`, `Core::crew_run_link`), and shown as `RunTab`. No link is no tab: a `404` (no Crew task made it, or a service older than the read), Crew Preview off, and any other failure all leave the tab out rather than draw an empty one, and the pull request page's own read is never affected. The client asks nothing while Preview is off, where every Crew route is absent and the browser logs the 404 (`useCrewFlag`). No match by branch or title. |
-| The Crew run marker | `pulls/list/RunMark.tsx`, `pulls/model/usePullRuns.ts`, `pulls/detail/PullDetail.tsx` | Drawn from the same run link read, one pull request at a time: the marker leads the list row's metadata line and sits between the detail page's title and its sub line, as `pr-row-actions-hover`, `pr-detail-cards` and every other pull request frame draw it. The pull requests the read names are asked for once the rows are known, so a row it does not name keeps no marker rather than an empty one: a `404`, another device's ledger and a failed read all draw none. Crew Preview off asks no Crew route. The tooltip reads "Made by a crew."; the frame also names a click that opens the run page, which is not wired, because the row's title cell is a button (an anchor cannot nest in one) and no route opens a task's Run page view, so the Run tab above is still the way in. |
+| The Crew run marker | `pulls/list/RunMark.tsx`, `pulls/model/usePullRuns.ts`, `pulls/detail/useRunTab.tsx` | Drawn from the same run link read, one pull request at a time: the marker leads the list row's metadata line and sits between the detail page's title and its sub line, as `pr-row-actions-hover`, `pr-detail-cards` and every other pull request frame draw it. The pull requests the read names are asked for once the rows are known, so a row it does not name keeps no marker rather than an empty one: a `404`, another device's ledger and a failed read all draw none. Crew Preview off asks no Crew route. The marker is a button, and the frame's tooltip is what it does: "Made by a crew. Opens its run page." Pressing it opens the run page of that run: in the detail page it selects the Run tab, and on a row it opens the pull request with the Run tab already selected, which the address names (`?run=1`) so the intent survives the shell's remount, and the promise holds without a screen of its own. The row's metadata line sits outside the title button, so the marker is a control of its own rather than a button inside a button; a tab asked for by name waits for the run link read and falls back to the Summary once that answer names no run or the read fails, the same as a tab nobody asked for. Every other way in still opens the page on the Summary. |
+| The checks' order | `runPageModel` in `runExport.ts` | Frame `runpage-failed`: a check that failed or errored leads, then the rest in the read's own order, so a failed run never makes a reader scroll past a passing check to find the one that stopped it. A skipped check is neither a pass nor a break, the same rule the core's Flow cells use. The page, the saved file and the PR comment all draw that order. |
+| The saved-on-device line | `runPageMarkdown` in `runExport.ts`, `runpage/RunPage.tsx` | Frame `runpage-publish-menu`: once a file was saved, Copy PR comment ends with "Run page saved on this device", and never a path (a path would carry the person's name and folders into the pull request). Before a save the line is not there, and the saved file itself never carries it. |
+| The 400 ms shape | `runpage/shape.tsx` | Frame `runpage-loading`: the tab opens at once and no page is drawn for the first 400 ms, so a quick read draws the page and never flashes a skeleton. Past that the page's own shape is drawn: the header, the line that does not change ("On this device. Nothing is uploaded."), four placeholder sections and the signed proof card saying "Checking…". No value, count or copy the page has not read is drawn, and no control it cannot answer. Both of the page's reads hold that shape, the task and its run read, so a quick task read beside a slow run read draws the shape rather than "No check result yet." over records it has not read. |
 
 Planned and shown as such: signed proof, Verify (frame `runpage-verify`), opening the page from another device (frame
 `runpage-other-device`), the plan steps and the pull request URL and head.
@@ -75,6 +78,37 @@ invalid_input`.
 The web asks only while Crew Preview is on, where a Crew route would otherwise answer 404 (`useCrewFlag`); any other failure
 than a 404 is reported to its caller and draws no tab either, so the pull request page's own read is never affected.
 
+## Saving the page: host commands (built, host only)
+
+Built (host); the web drawing of Save as file, Show in Finder and the error line (frames `runpage-publish-menu`,
+`runpage-published`, `runpage-publish-error`) is pending. The page builds the HTML text; the shell shows the system save
+dialog and writes it. Only the product document's main window may call either command, and a page reaches a save dialog or
+the file manager through these two commands only (no dialog or opener capability is granted).
+
+`save_run_page` takes `{ name: string, contents: string }`:
+
+- The dialog is titled "Save run page", filters to HTML, pre-fills nothing but a plain suggested file name made from
+  `name` (separators, `..`, control characters and Windows-reserved characters removed, at most 100 characters, `.html`
+  forced; an empty name becomes `run-page.html`), and remembers the last folder.
+- Answers `"<chosen absolute path>"` once the file is written, or `null` when the person cancelled (nothing written).
+  A path chosen without an extension gets `.html`.
+- `contents` is UTF-8 text of at most 8 MiB (8388608 bytes), else `too_large` before any dialog opens.
+- The write goes to a temporary file beside the target and is renamed into place, so a failure leaves any older file as it
+  was and no partial file.
+- A failure rejects with `{ "code": "forbidden" | "unavailable" | "too_large" | "write_failed", "reason": string }`.
+  `forbidden`: not the product main window. `unavailable`: the dialog could not open. `write_failed`: `reason` is the
+  operating system's text (for example `Permission denied (os error 13)`), one line, at most 200 characters, with the
+  chosen path, its folder and the file name replaced by `…`, so no username or folder leaks; the page already knows the path
+  it chose. Reasons for the other codes are fixed English sentences.
+
+`reveal_saved_run_page` takes `{ path: string }` and answers `null` after showing the file in Finder, Explorer or the
+file manager. Only a path this process returned from `save_run_page` (the last 16) is accepted. It rejects with one of the
+bare strings `"forbidden"`, `"unknown_path"` (never saved by this process, or evicted), `"missing"` (the file is gone) or
+`"unavailable"` (the file manager did not open). The page can never reveal a path it names itself.
+
+The save dialog and the file-manager reveal cannot run in unit tests; the name, size cap, error shape, path allowlist and
+atomic write are unit-tested in `desktop/src-tauri/src/run_page_save.rs`, and the dialog and reveal need a by-hand try in a built app.
+
 ## Not built yet
 
 The page now uses the read for the prompt, each check (outcome, exit code, duration and, once final, command and proves),
@@ -85,5 +119,10 @@ have.
   them, so the page does not invent them.
 - Stale proof (`runpage-stale`) needs the pull request's head and the forge's own URL; the publish would have to record
   both first.
-- The section chooser before saving (`runpage-publish-menu`), the "Run page saved on this device" line, the 400 ms loading
-  shape (`runpage-loading`) and failing-check-first ordering are web work on the read above.
+- The section chooser before saving (`runpage-publish-menu`) is drawn for a page of Result, Plan, Route, Checks, Findings,
+  Diff and Prompt. Nothing stores a task's plan steps and no read carries the route's own table (which engine did what,
+  and why), while the diff is not on the run page at all, so a chooser cannot offer the sections the frame names. One
+  limited to the sections this page does have would be a different panel, so it waits on the plan rows and the route
+  table instead of inventing them.
+- Save as file, Show in Finder, Copy the path and the "Couldn't save the file" line (`runpage-published`,
+  `runpage-publish-error`) are not drawn: the host commands above are built, the web side is pending.

@@ -14,8 +14,9 @@ import { DeviceToolsButton } from "./tools/DeviceTools";
 
 const PRESETS: readonly { preset: HingePreset; label: string }[] = [{ preset: "closed", label: "Closed" }, { preset: "half_open", label: "Half open" }, { preset: "open", label: "Open" }];
 /**
- * What the frames draw that no code can do yet: the live screen's input (H22/H23), Record and typing. The live screen leaves this
- * list once its stream answers; the tools drawer (H26) opens but is Planned without its service route.
+ * The frames' Planned pills: Record is the only one with no code behind it. The live screen leaves the list once its
+ * stream answers, and `Type text` stays because the frame draws it, though the typing input is built (H22/H23). The
+ * tools drawer (H26) is not in this list: it reads its real route.
  */
 const PLANNED = ["Live screen", "Record", "Type text"];
 /** The live screen is a device pixel stream; a press shorter than this fraction of the screen is a tap, not a swipe. */
@@ -36,9 +37,9 @@ const fraction = (value: number): number => Math.min(1, Math.max(0, Number.isFin
 
 /**
  * One device's bar, stage and toolbar. It reads its own `GET /api/devices/{id}` and draws only the actions the
- * service lists. A `device_not_found` on that read or on a write tells the panel the device is gone. The live
- * screen, typing, Record and the tools drawer are Planned: the Planned client answers `null` in production, so the
- * stage keeps the frame's Planned note while the built toolbar works; only the dev-only mock supplies frames.
+ * service lists. A `device_not_found` on that read or on a write tells the panel the device is gone. The live screen
+ * polls the built `frame` action and its touch and typing send the built actions; Record is the one Planned control,
+ * and the tools drawer (H26) reads its real routes. The dev-only mock supplies the preview's frames.
  * `initialTyping` and `initialText` are used by the dev preview to open the typing frame; the app never passes them.
  */
 export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping = false, initialText = "" }: {

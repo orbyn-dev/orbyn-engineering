@@ -871,3 +871,95 @@ async fn codex_feedback_routes_native_instances_and_rejects_unknown_engines() {
             .any(|entry| entry["mode"] == "codex-thread" || entry["mode"] == "codex-turn")
     );
 }
+
+/// Cline takes its thinking level as a launch flag, not as an ACP option. The fake agent stands in for
+/// it: the real `cline` is not installed here, so the flag spelling comes from its npm README (3.0.76)
+/// and is unobserved.
+#[tokio::test]
+async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
+    let dir = TempDir::new();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = std::path::Path::new(env!("CARGO_BIN_EXE_orbyn-fake-engine"));
+    let name = format!("cline{}", std::env::consts::EXE_SUFFIX);
+    std::fs::copy(fake, bin.join(name)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let launch = dir.path().join("launches");
+    let options = Options {
+        env: vec![
+            ("PATH".into(), path.to_string_lossy().into_owned()),
+            (
+                "ORBYN_FAKE_LAUNCH_FILE".into(),
+                launch.to_string_lossy().into_owned(),
+            ),
+        ],
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+    service.post("/api/engines/refresh").send().await.unwrap();
+    let project = service.json("/api/projects").await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let catalog = service.json("/api/engines/cline/models").await;
+    let effort = catalog["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|option| option["id"] == "effort")
+        .unwrap_or_else(|| panic!("no effort option: {catalog}"));
+    let levels: Vec<&str> = effort["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(levels, ["none", "low", "medium", "high", "xhigh"]);
+    assert!(
+        effort["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|value| value["default"] == false),
+        "Cline keeps the level the person last chose, so Orbyn names no default"
+    );
+
+    // Each thread's own launch is what the launch file gained while it ran, so the catalog request's
+    // launch above cannot stand in for either of them.
+    let acp_launches_since = |before: usize| -> Vec<Value> {
+        launches(&launch)
+            .into_iter()
+            .skip(before)
+            .filter(|entry| entry["mode"] == "acp")
+            .collect()
+    };
+    let before = launches(&launch).len();
+    let plain = service.thread(&project, "cline").await;
+    service.admit(&plain, "hello").await;
+    assert_eq!(service.finished(&plain).await, "completed");
+    let plain_runs = acp_launches_since(before);
+    assert_eq!(plain_runs.len(), 1, "{plain_runs:?}");
+    assert_eq!(
+        plain_runs[0]["args"],
+        json!(["--acp"]),
+        "no level chosen: no flag, so Cline keeps its own"
+    );
+
+    let before = launches(&launch).len();
+    let chosen = service.thread(&project, "cline").await;
+    let (code, saved) = service.patch(&chosen, json!({ "effort": "high" })).await;
+    assert_eq!(code, 200, "{saved}");
+    service.admit(&chosen, "hello").await;
+    assert_eq!(service.finished(&chosen).await, "completed");
+    let chosen_runs = acp_launches_since(before);
+    assert_eq!(chosen_runs.len(), 1, "{chosen_runs:?}");
+    assert_eq!(
+        chosen_runs[0]["args"],
+        json!(["--acp", "--thinking", "high"])
+    );
+    service.stop().await;
+}

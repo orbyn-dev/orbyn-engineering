@@ -39,27 +39,133 @@ pub(super) fn capabilities(init: &Value) -> AcpSessionCapabilities {
     }
 }
 
+/// Version 2 negotiation is off unless `ORBYN_ACP_V2=1`: with it off Orbyn offers plain
+/// version 1 and refuses a reply in version 2's own shape, as before version 2 was added.
+pub(super) fn v2_enabled() -> bool {
+    std::env::var("ORBYN_ACP_V2").is_ok_and(|value| value == "1")
+}
+
+/// The `initialize` params for the current setting.
+pub(super) fn offer(v2: bool) -> Value {
+    if v2 {
+        initialize_params()
+    } else {
+        initialize_params_v1()
+    }
+}
+
+/// What Orbyn sends to `initialize` with version 2 on: version 2's fields (`info`, `capabilities`) beside
+/// version 1's (`clientInfo`, `clientCapabilities`), the way the engine host does. An
+/// agent that speaks only version 1 answers 1 and reads the fields it knows, which are
+/// all optional there; a version 2 agent reads `info` and `capabilities`.
 pub(super) fn initialize_params() -> Value {
+    let client = json!({"name":"orbyn","version":env!("CARGO_PKG_VERSION")});
+    json!({"protocolVersion":2,"info":client,"capabilities":{"auth":{"terminal":{}}},
+        "clientInfo":client,
+        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
+            "auth":{"terminal":true}}})
+}
+
+/// Whether an `initialize` failure is the agent's own refusal (an error reply or a version
+/// Orbyn does not speak), as opposed to a closed pipe or a timeout, which a retry would repeat.
+fn refused_offer(error: &CoreError) -> bool {
+    matches!(error, CoreError::Unsupported(_))
+        || matches!(error, CoreError::EngineUnavailable(text) if text == "The agent rejected initialize.")
+}
+
+/// The plain version 1 handshake, sent once more to an agent that refused the offer of 2.
+pub(super) fn initialize_params_v1() -> Value {
     json!({"protocolVersion":1,"clientInfo":{"name":"orbyn","version":env!("CARGO_PKG_VERSION")},
         "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
             "auth":{"terminal":true}}})
 }
 
-/// Orbyn offers ACP 1, the only version it speaks. An agent answers with the version it
-/// will use: 1, or its own newest. Some shipped agents answer 2 in version 1's shape,
-/// with `agentInfo` and `agentCapabilities`, and those run as version 1. A reply in
-/// version 2's own shape, with `info`, is refused rather than misread.
-pub(super) fn check_version(init: &Value) -> Result<()> {
+/// An agent answers with the version it will use: 1, 2, or a newer one Orbyn does not
+/// speak. A version 1 reply, and a 2 in version 1's shape (`agentInfo`, `agentCapabilities`,
+/// as Kiro answers), pass unchanged. A reply in version 2's own shape, with `info`, is
+/// rewritten to version 1's shape, so the rest of the driver reads one form. The
+/// mapping follows the engine host's `normalizeInitialize`.
+pub(super) fn accept_version(init: Value, v2: bool) -> Result<Value> {
     match init.get("protocolVersion").and_then(Value::as_u64) {
-        Some(1) => Ok(()),
-        Some(2) if init.get("info").is_none() => Ok(()),
+        Some(1) => Ok(init),
+        Some(2) if init.get("info").is_none() => Ok(init),
+        Some(2) if v2 => Ok(from_v2(&init)),
         Some(2) => Err(CoreError::Unsupported(
             "This agent speaks only ACP version 2, which Orbyn does not run yet.".into(),
+        )),
+        _ if v2 => Err(CoreError::Unsupported(
+            "This agent does not speak ACP version 1 or 2.".into(),
         )),
         _ => Err(CoreError::Unsupported(
             "This agent does not speak ACP version 1.".into(),
         )),
     }
+}
+
+fn from_v2(init: &Value) -> Value {
+    let session = init
+        .pointer("/capabilities/session")
+        .filter(|session| session.is_object());
+    let offered = |group: &str, name: &str| {
+        session
+            .and_then(|session| session.pointer(&format!("/{group}/{name}")))
+            .is_some_and(|value| !value.is_null())
+    };
+    let has = |name: &str| {
+        session
+            .and_then(|session| session.get(name))
+            .is_some_and(|value| !value.is_null())
+    };
+    let mut sessions = serde_json::Map::new();
+    if session.is_some() {
+        for name in ["list", "resume", "close"] {
+            sessions.insert(name.into(), json!({}));
+        }
+        for name in ["delete", "fork", "additionalDirectories"] {
+            if has(name) {
+                sessions.insert(name.into(), json!({}));
+            }
+        }
+    }
+    let mut capabilities = json!({
+        "loadSession": session.is_some(),
+        "promptCapabilities": {
+            "image": offered("prompt", "image"),
+            "audio": offered("prompt", "audio"),
+            "embeddedContext": offered("prompt", "embeddedContext"),
+        },
+        "mcpCapabilities": {
+            "stdio": offered("mcp", "stdio"),
+            "http": offered("mcp", "http"),
+            "acp": offered("mcp", "acp"),
+        },
+        "sessionCapabilities": sessions,
+    });
+    if let Some(meta) = init.pointer("/capabilities/_meta") {
+        capabilities["_meta"] = meta.clone();
+    }
+    let methods: Vec<Value> = init
+        .get("authMethods")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|method| {
+            let id = method
+                .get("methodId")
+                .or_else(|| method.get("id"))
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())?;
+            let mut method = method.clone();
+            method["id"] = json!(id);
+            Some(method)
+        })
+        .collect();
+    json!({
+        "protocolVersion": 2,
+        "agentInfo": init.get("info").cloned().unwrap_or(Value::Null),
+        "agentCapabilities": capabilities,
+        "authMethods": methods,
+    })
 }
 
 fn bounded(value: &str, max: usize) -> bool {
@@ -361,8 +467,25 @@ pub(super) async fn perform(
     let dir = ProbeDir::new()?;
     let mut connection = Connection::start(&command, engine, env, dir.path())?;
     let result = async {
-        let (init, _) = connection.call("initialize", initialize_params(), None, None).await?;
-        check_version(&init)?;
+        let v2 = v2_enabled();
+        let first = match connection.call("initialize", offer(v2), None, None).await {
+            Ok((init, _)) => accept_version(init, v2),
+            Err(error) => Err(error),
+        };
+        let init = match first {
+            Ok(init) => {
+                tracing::debug!(version = ?init.get("protocolVersion"), "ACP handshake");
+                init
+            }
+            Err(error) if !v2 || !refused_offer(&error) => return Err(error),
+            Err(error) => {
+                tracing::info!(%error, "the agent refused ACP version 2; trying version 1");
+                let (init, _) = connection
+                    .call("initialize", initialize_params_v1(), None, None)
+                    .await?;
+                accept_version(init, v2)?
+            }
+        };
         let caps = capabilities(&init);
         match op {
             Operation::Capabilities => Ok(Output::Capabilities(caps)),

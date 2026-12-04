@@ -591,13 +591,17 @@ impl Store {
         })
     }
 
-    /// The merge was reverted by `commit` on the branch.
+    /// The merge was reverted by `commit` on the branch. A row that already says `reverted` keeps the commit the first
+    /// write recorded, so a later caller cannot put another commit over the one that is on the branch; a task this store
+    /// holds no merge for records nothing at all. Either way the write is accepted, as it is for the escape store: a
+    /// repeated revert is idempotent and a repair never clears history.
     pub fn set_merge_reverted(&self, task_id: &str, commit: &str) -> Result<()> {
         self.commit(|tx, _| {
             let project: Option<String> = tx.query_row(
                 "SELECT t.project_id FROM crew_merges m JOIN crew_runs r ON r.task_id=m.task_id
                  JOIN threads t ON t.id=r.lead_thread_id
-                 WHERE m.task_id=?1 AND NOT EXISTS(SELECT 1 FROM crew_escapes e WHERE e.merge_task_id=?1)
+                 WHERE m.task_id=?1 AND m.review_state != 'reverted'
+                 AND NOT EXISTS(SELECT 1 FROM crew_escapes e WHERE e.merge_task_id=?1)
                  AND NOT EXISTS(SELECT 1 FROM crew_escape_tombstones x WHERE x.merge_task_id=?1)",
                 [task_id], |row| row.get(0),
             ).optional()?;
@@ -606,7 +610,8 @@ impl Store {
                 super::crew_escape_retention::room_for_revert(tx, &project, unix_now())?;
             }
             tx.execute(
-                "UPDATE crew_merges SET review_state = 'reverted', reverted_commit = ?2, needs_person = NULL, reviewed_unix = ?3 WHERE task_id = ?1",
+                "UPDATE crew_merges SET review_state = 'reverted', reverted_commit = ?2, needs_person = NULL, reviewed_unix = ?3
+                 WHERE task_id = ?1 AND review_state != 'reverted'",
                 params![task_id, commit, unix_now()],
             )?;
             Ok(())

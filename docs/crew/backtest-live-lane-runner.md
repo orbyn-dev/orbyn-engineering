@@ -16,7 +16,7 @@ Design note. Status: proposal, nothing built. Today `crew_backtest_start` (`crew
 
 ## 3. Confinement
 
-- Workers run in the lead's checkout today; per-worker worktrees are planned and not built. Workers are kept out of the data folder but keep the network, the keychain and write access to the project (`docs/crew.md`). That is too much for a replay.
+- Workers run in the lead's checkout today: per-worker worktrees are built and ship off (`crew_writer_worktrees`), so a writing worker still lands in the lead's checkout. Workers are kept out of the data folder but keep the network, the keychain and write access to the project (`docs/crew.md`). That is too much for a replay.
 - The closer precedent is the escape-check proof (`crew/escapes/check_proof.rs`): a tree from `git archive` of one commit in a fresh folder with no `.git`, a scrubbed environment and `wrap_proof` (no network, writes only in its own folder, credential folders denied).
 - A lane gets: the merge commit's tree (`MergeRecord.merge_commit`) and its diff from `before_commit`, read-only; its own run folder for writes; the engine login only. It gets no project checkout, no other secrets and no MCP tools that write. Not available today: `wrap_proof` denies all network, and an engine needs its provider. The build adds a profile that allows only the engine's own traffic, or the lane is refused.
 - Findings go to a backtest sink, never to `crew_findings`. The sink keeps the fingerprint and file list that `ReplayedFinding` carries.

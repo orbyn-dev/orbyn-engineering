@@ -1,10 +1,10 @@
 # orbyn-engine-host
 
-The Node host that runs engine SDKs (Claude, Cursor, OpenCode, Muse, ACP and Codex; later Pi) for the
+The Node host that runs engine SDKs (Claude, Cursor, OpenCode, Muse, ACP, Codex and Pi) for the
 Rust core over newline-JSON on stdio. The wire contract is [docs/engine-host-protocol.md](../docs/engine-host-protocol.md);
 change that document in the same PR as any frame change.
 
-Status: skeleton. The `fake` family drives the `HostDriver` tests; `claude` and `cursor` (each behind a flag), `opencode`, `muse`, `codex` and `acp` (with per-agent entries for droid, omp, kimi, kiro, mistral-vibe and glm) are the real ones. Not part of the Rust
+Status: skeleton. The `fake` family drives the `HostDriver` tests; `claude`, `cursor` and `pi` (each behind a flag), `opencode`, `muse`, `codex` and `acp` (with per-agent entries for droid, omp, kimi, kiro, mistral-vibe and glm) are the real ones. Not part of the Rust
 workspace or the web lint scope; it has its own `package.json`.
 
 ```bash
@@ -222,6 +222,41 @@ never ends in the recordings); `stopTask`, `readHistory`, `rollback`, fork; atta
 trampoline. Windows launchers (`.cmd` and `.bat` under cmd.exe, PATH and PATHEXT) and verbatim turn roots follow T3 and are unit tested
 with injected platform and file checks only; no Windows run.
 
+## Pi family (behind a flag)
+
+`src/families/pi.mjs` drives the person's own `pi` (`options.piPath`, default `pi`; never bundled, no SDK) over its own newline-JSON RPC
+(`pi --mode rpc`), not ACP. Start it with `ORBYN_ENGINE_HOST_PI=1 orbyn-engine-host pi`; without the flag the host answers `unknown family`.
+One `pi` process per open session. `confinement.argvPrefix` prefixes the command, `confinement.env` is its whole environment (without
+`confinement` the host's environment is used) and `confinement.cwd` its directory. `options.args` adds launch arguments after `--mode rpc [--session <file>]`
+(for example `--provider`, `--model`, `--no-extensions`); the host refuses `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`,
+`--approve` and `--api-key` (a key in argv is visible to every process: credentials come in the environment the core allows) and positional
+prompts. `options.model` (`provider/model`, resolved through the pairs Pi reports) and `options.effort` (Pi's thinking level) are applied at
+`open` and on each `send`, and only when Pi's own `get_state` says they differ. `fork` is `unsupported`.
+
+**Pi has no approval gate of its own.** T3 Code gets one by injecting an extension of its own (a permission hook over `ctx.ui.confirm`); this
+host injects nothing and invents nothing, so a Pi session runs its tools unattended inside the core's confinement. There are no `permission` or
+`question` frames from this family, `respond` has nothing to answer, and the core must not offer a Supervised mode for Pi. Extension dialogs
+(`select`, `confirm`, `input`, `editor`) are answered `cancelled`, never confirmed. Agent work Pi starts on its own outside a run stops the
+session (T3 does the same: it would run tools unseen).
+
+Done and tested against replayed T3 Code recordings of Pi 1.0.0 (MIT, `test/fixtures/NOTICE`; `test/replayPi.mjs` notes what the replay
+tolerates): open (create, resume from the session file), prompt with Pi's own events passed through as `delta` (only `agent_end` loses its
+message list, which repeats the conversation), the run ending once after `agent_settled` and an idle probe (`get_state`: not streaming, not
+compacting, nothing queued), token usage summed from the assistant `message_end` events, the turn id (the run's first user message entry, sent
+in a `session` frame before `runDone`), multi-turn, steer (`prompt` with `streamingBehavior: "steer"`: `queued` when Pi queues it),
+cancel (`clear_queue`, then `abort`), `/compact [instructions]` as its own run (Pi's `compact` command; a refusal such as "Nothing to
+compact" is a failed run), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
+list after a resume, model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
+
+Not done, so Planned: any run against a real `pi` or model turn (nothing here has run against one; the meaning of `--approve` in Pi is unobserved,
+which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
+unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
+bridge); `models` and `usage` (Pi's `get_available_models` is used only to resolve a model slug; `usage.ts`, `modelCapabilities.ts`, `status.ts`);
+text generation (`textGeneration.ts`); `readHistory` (`get_messages`); `fork` and `open` `operation: "fork"`; attachments and images; slash commands
+and skills discovery (`get_commands`); holding a prompt while Pi compacts on its own (Pi refuses prompts then; the send fails); subagent and async-run
+widgets; rollback targets inside a run (a steered message is a turn of its own after a resume); Windows launchers (`.cmd` under `cmd.exe`) are
+unit tested with injected platform checks only, no Windows run.
+
 ## Codex family
 
 `src/families/codex.mjs` is a plain-JS JSON-RPC client of the person's own `codex app-server` (never bundled;
@@ -359,16 +394,15 @@ Kiro 2.32.0 to 2.33.1 sessions (simple, multi-turn, queued turn, a read-only too
 tool, subagents, cloud config, compaction, effort, fork from a turn, steering, model switch, subagent interrupt and an
 unknown model) through the real family with `agent.id = "kiro"`. `test/acpAgents.test.mjs` covers the synthetic
 Droid/OMP forms, Kimi tool titles, Mistral Vibe levels, GLM/Kimi bare names, Kiro launch/config/autopilot, `/compact` and
-native steer. Nothing here has run against a real agent or model yet.
+native steer. For Kiro the host drops the cloud-config tool call (`fetch_cloud_config`) and cuts the `[STEERING steer-...]` note out of a steered reply (`src/families/kiroFilters.mjs`, from T3's provider-kiro; replayed with `kiro_message_steering` and `test/kiroFilters.test.mjs`). Nothing here has run against a real agent or model yet.
 
-Not done, so Planned: any run against a real agent or model; Kiro's cloud-config and `[STEERING ...]` note filters
-(the host streams the engine's updates untouched), its native session list/delete and `_session/steer` note handling;
+Not done, so Planned: any run against a real agent or model; Kiro's native session list/delete and `_session/steer` note handling;
 background work, `stopTask`, `background`, `rollback`, `readHistory` and a `usage` request (ACP has no background event;
 usage rides the update stream); `session/resume` for agents that do not advertise `loadSession`; `additionalDirectories`;
 T3's per-agent MCP transport preference (mcpTransport.ts) and its fs/terminal/URL-elicitation client policy (never
 ported); attachments against a real agent; Windows.
 
-## Differences from T3 Code on purpose (Muse, Cursor and Codex)
+## Differences from T3 Code on purpose (Muse, Cursor, Codex and Pi)
 
 Compared with T3 `packages/provider-muse` (`sdk.ts`, `adapter.ts`), `packages/provider-cursor` (`CursorAgentSdk.ts`,
 `CursorAgentSdkWorker.ts`, `adapter.ts`) and `packages/effect-codex-app-server` plus the Codex adapter files named in the section above,
@@ -376,7 +410,9 @@ commit 9168ca7. Kept different: policy stays in Rust, so Muse always starts aski
 access to `allowAll` and `:unrestricted`; Muse requests no `sessionMcp` capability (no session MCP yet); Cursor has no approvals; the pooled
 Cursor host takes no `argvPrefix`; the Cursor SDK is not bundled into the executable (it ships in the `sdk` folder) and is behind `ORBYN_ENGINE_HOST_CURSOR=1`; the API key is only
 `CURSOR_API_KEY` at spawn and is redacted; no keychain or stored key. Codex keeps T3's asking shape (`on-request`, read-only or
-workspace-write), never T3's full-access `never`/`dangerFullAccess`, and one app-server per confinement group rather than one per provider.
+workspace-write), never T3's full-access `never`/`dangerFullAccess`, and one app-server per confinement group rather than one per provider. Pi: no injected
+extension (so no approval gate and no MCP bridge, see the Pi section), no `--approve` or `--api-key` launch arguments, `agent_end` forwarded without its message
+list, reads of Pi's state only where a decision needs them (T3 also reads session stats after every turn and renames the session).
 
 Readers added (read-only, through the existing `models` and `usage` requests, capabilities `models` and `usage` on Cursor, Muse and Codex; not a
 protocol bump). Cursor, from `provider-cursor` `CursorSdkCatalog.ts` (`/v1/me`, `/v1/models`, 30 minute cache, account label dropped when a team

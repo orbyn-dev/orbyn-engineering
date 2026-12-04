@@ -9,7 +9,7 @@ import { Dialog } from "../../ui/Dialog";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { issuesApi, markNotOffered, useApiVersion, useCreateRefused } from "./api";
-import { TRACKER_NAMES, type TrackerKind, type TrackerRow } from "./contract";
+import { TRACKER_NAMES, type IssuePerson, type TrackerKind, type TrackerRow } from "./contract";
 import { BODY_MAX, byteLength, createProblem, outcomeUnknown, routeAbsent } from "./edit";
 import { Person } from "./IssuePerson";
 import { Picker, type PickChoice } from "./IssueEdit";
@@ -28,8 +28,10 @@ import { PlannedControl } from "./Planned";
  *   it stands and Create issue sends it once more on the next click.
  * - A first "no such route" puts the New issue control back to its Planned pill for the life of the client.
  * - The dialog reads the templates and candidates only while it is open: the templates decide whether the Template row is drawn
- *   (only Azure DevOps answers none: its work item types are not templates), and the candidates decide whether the label and assignee rows are (only GitHub
- *   builds them; GitLab, Forgejo, Azure DevOps and Linear answer 422 "… issue edits arrive in a later update.").
+ *   (Azure DevOps has no template source, and GitHub and Forgejo read repository template files, so a repository without them answers
+ *   none), and the candidates decide whether the label and assignee rows are (all five trackers answer them, because every one builds
+ *   issue edits and its candidates; a tracker whose edit is not built answers 422 "… issue edits arrive in a later update." and
+ *   draws no label or assignee row).
  */
 
 /** The New issue button of the page bar and its dialog. `preferred` is the list's current tracker, when that one is connected. */
@@ -86,6 +88,9 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
   const [body, setBody] = useState("");
   const [labels, setLabels] = useState<string[]>([]);
   const [assignees, setAssignees] = useState<{ login: string; id: string }[]>([]);
+  // The people list the assignees were picked from, as the picker read it: the create sends it with the ids so the wire body
+  // checks them against that same list (`assigneeIdsProblem`), not against a read that may have moved since.
+  const [assigneeCandidates, setAssigneeCandidates] = useState<readonly IssuePerson[]>([]);
   const [template, setTemplate] = useState("");
   // A template chosen over text the person already wrote: asked about, and nothing is replaced until they say so.
   const [replacing, setReplacing] = useState<string | null>(null);
@@ -118,6 +123,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     setReplacing(null);
     setLabels([]);
     setAssignees([]);
+    setAssigneeCandidates([]);
     setError(null);
     setUnknown(null);
   };
@@ -141,6 +147,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     setBusy(true);
     setError(null);
     try {
+      // The candidates the assignees were picked from go with the write, so the wire body checks the ids against that same list.
       const created = await issuesApi().create({
         tracker: picked.tracker,
         scope,
@@ -149,7 +156,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
         ...(labels.length > 0 ? { labels } : {}),
         ...(assignees.length > 0 ? { assignees: assignees.map((who) => who.id) } : {}),
         ...(template !== "" ? { template } : {}),
-      });
+      }, assigneeCandidates);
       onClose();
       navigate({ name: "issues", tracker: created.tracker, scope: created.scope, key: created.key });
     } catch (failure) {
@@ -168,7 +175,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     }
   };
 
-  const choose = (kind: "labels" | "assignees", save: (pick: PickChoice) => boolean | Promise<boolean>, current: string[]) => (
+  const choose = (kind: "labels" | "assignees", save: (pick: PickChoice, candidates: readonly IssuePerson[]) => boolean | Promise<boolean>, current: string[]) => (
     <Picker
       kind={kind}
       target={{ tracker: picked.tracker, scope }}
@@ -258,7 +265,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
             <span className="iss-new-label" id={`${ids}-assignees`}>Assignees</span>
             <div className="iss-new-chosen">
               {assignees.length === 0 ? <span className="iss-quiet">None</span> : assignees.map((who) => <Person key={who.login} login={who.login} />)}
-              {choose("assignees", (choice) => { setAssignees(choice.assignees ?? []); return true; }, assignees.map((who) => who.login))}
+              {choose("assignees", (choice, candidates) => { setAssignees(choice.assignees ?? []); setAssigneeCandidates(candidates); return true; }, assignees.map((who) => who.login))}
             </div>
           </div>
         ) : null}

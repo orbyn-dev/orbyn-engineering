@@ -56,35 +56,69 @@ pub(crate) fn acp() {
         }
 
         match message["method"].as_str().unwrap_or_default() {
-            "initialize" => acp_send(json!({ "id": id, "result": {
+            "initialize"
+                if std::env::var_os("ORBYN_FAKE_ACP_REJECT_V2").is_some()
+                    && message["params"]["protocolVersion"] != 1 =>
+            {
+                // An agent that errors on an offer of version 2 and works on version 1.
+                record_launch("acp-initialize", &[message["params"].to_string()]);
+                acp_send(json!({ "id": id, "error": {
+                    "code": -32602, "message": "unsupported protocol version" } }));
+            }
 
-                "protocolVersion": 1,
+            "initialize" if std::env::var("ORBYN_FAKE_ACP_VERSION").is_ok_and(|v| v == "2") => {
+                // Version 2's own shape: `info` and `capabilities.session`.
+                record_launch("acp-initialize", &[message["params"].to_string()]);
 
-                "agentCapabilities": {
+                acp_send(json!({ "id": id, "result": {
+                    "protocolVersion": 2,
+                    "info": { "name": "fake-acp-v2", "version": "2.0.0" },
+                    "capabilities": { "session": {
+                        "prompt": { "image": {} },
+                        "mcp": if std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() { json!({ "http": {} }) } else { json!({}) },
+                        "delete": {},
+                    }},
+                    "authMethods": [],
+                }}));
+            }
 
-                    "mcpCapabilities": { "http": std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() },
+            "initialize" => {
+                if std::env::var_os("ORBYN_FAKE_ACP_RECORD_INIT").is_some()
+                    || std::env::var_os("ORBYN_FAKE_ACP_REJECT_V2").is_some()
+                {
+                    record_launch("acp-initialize", &[message["params"].to_string()]);
+                }
 
-                    "loadSession": native_dir().is_some(),
+                acp_send(json!({ "id": id, "result": {
 
-                    "sessionCapabilities": if native_dir().is_some() {
+                    "protocolVersion": 1,
 
-                        json!({ "list": {}, "delete": {} })
+                    "agentCapabilities": {
 
-                    } else if std::env::var_os("ORBYN_FAKE_ACP_SESSIONS").is_some() {
+                        "mcpCapabilities": { "http": std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() },
 
-                        json!({ "delete": {} })
+                        "loadSession": native_dir().is_some(),
 
-                    } else {
+                        "sessionCapabilities": if native_dir().is_some() {
 
-                        json!({})
+                            json!({ "list": {}, "delete": {} })
+
+                        } else if std::env::var_os("ORBYN_FAKE_ACP_SESSIONS").is_some() {
+
+                            json!({ "delete": {} })
+
+                        } else {
+
+                            json!({})
+
+                        },
 
                     },
 
-                },
+                    "authMethods": [],
 
-                "authMethods": [],
-
-            }})),
+                }}));
+            }
 
             "session/list" if native_dir().is_some() => {
                 record_launch("acp-list", &[message["params"].to_string()]);

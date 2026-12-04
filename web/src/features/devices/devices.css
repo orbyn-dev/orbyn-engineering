@@ -120,7 +120,8 @@
 .dvp-thread { width: 100%; min-height: 600px; padding: 24px; border: 1px dashed var(--color-border); border-radius: var(--radius-lg); }
 
 /* The live screen (H22/H23): the stream frame, the touch ring, the agent's cursor and the typing field. The
-   stream and the input are Planned, so this only comes alive behind the dev-only Planned mock. */
+   stream polls the built `frame` action and the touch and typing send the built actions; the dev-only mock draws
+   the preview's states. */
 .dev-live { position: relative; display: inline-flex; max-width: 100%; max-height: 360px; overflow: hidden; border-radius: var(--radius-sm); cursor: crosshair; touch-action: none; }
 .dev-live-shot { pointer-events: none; user-select: none; -webkit-user-select: none; }
 .dev-touch-ring { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 1px solid var(--color-text); border-radius: var(--radius-pill); }
