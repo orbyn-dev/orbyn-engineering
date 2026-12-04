@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Checks that every required status check in ci.yml is produced by exactly one job.
+"""Checks that each CI check name in ci.yml is produced by exactly one job.
 
-Branch protection waits for these names. Pull requests run a light set, so the required
-names are `Cheap checks`, `Rust (linux)` and `Web`; the AI usage section, commit trailers
-and CLA checks come from other workflows. The heavier aggregators (`KEPT` below) are no
-longer required on pull requests, but main still waits for them, so they keep the same
-rules. A job that GitHub skips at the job level
+Nothing requires these names on GitHub: the ruleset on main asks for one code-owner
+approval and no status checks. They are the names the aggregate jobs report, so each has
+to resolve to a real result on every event. `REQUIRED` is the light set (`Cheap checks`,
+`Rust (linux)` and `Web`); the AI usage section, commit trailers and CLA checks come from
+other workflows. The heavier aggregators (`KEPT` below) pass on a light pull request by
+design, because the scope skips their heavy jobs, and report for real on main, so they
+keep the same rules. A job that GitHub skips at the job level
 reports its name unexpanded when it is a matrix job (`Rust (${{ matrix.os }})`), so
-the required name would never appear and the pull request could not merge. ci.yml
-therefore gives each required name to a small aggregator job that always runs, and
-this check keeps it that way:
+the name would never appear in the run. ci.yml therefore gives each of these names to a
+small aggregator job that always runs, and this check keeps it that way:
 
-- each required name is the `name:` of exactly one job;
+- each name is the `name:` of exactly one job;
 - that job has no `${{` in its name and runs with `if: always()` (`Cheap checks` is the
   one exception: it runs after the scope job and is reported skipped only when that failed);
-- no other job's name, with its `${{ ... }}` parts read as any text, can expand to a
-  required name.
+- no other job's name, with its `${{ ... }}` parts read as any text, can expand to one
+  of these names.
 
 Run `python3 scripts/check_ci_required_names.py [path]`; the exit status is 0 when
 the file fits and otherwise 1 with one line per problem. It reads job names with
@@ -28,7 +29,7 @@ import re
 import sys
 from pathlib import Path
 
-# The CI checks branch protection requires on a pull request. The AI usage section,
+# The check names a pull request reports in full. The AI usage section,
 # commit trailers and CLA checks come from other workflows.
 REQUIRED = (
     "Cheap checks",
@@ -36,12 +37,12 @@ REQUIRED = (
     "Web",
 )
 
-# Required names that are the plain `name:` of an ordinary job rather than an always-running
+# Names that are the plain `name:` of an ordinary job rather than an always-running
 # aggregator: the cheap checks run after the scope job and need no aggregator.
 UNCONDITIONAL = ("Cheap checks",)
 
-# No longer required on a pull request (the light set skips their heavy jobs by design), but
-# main and the nightly run still produce them, so they keep the aggregator rules.
+# Pass on a light pull request by design (it skips their heavy jobs), and report for real
+# on main and the nightly run, so they keep the aggregator rules.
 KEPT = (
     "Rust (macos-15)",
     "Rust (windows-2022)",

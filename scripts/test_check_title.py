@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the title check that CI runs on every pull request and issue."""
+"""Tests for the title check that the Title workflow runs on every pull request."""
 
 import unittest
 

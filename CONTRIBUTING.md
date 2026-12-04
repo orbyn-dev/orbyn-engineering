@@ -83,18 +83,21 @@ type(scope): summary
   AI usage section describes.
 - The issue forms start the title with its kind. If the work changes shape, edit
   the title rather than opening a second issue.
-- The [Title](.github/workflows/pr-title.yml) check fails a pull request whose
+- The [Title](.github/workflows/pr-title.yml) workflow fails a pull request whose
   title does not fit, and starts again when the title is edited. Dependabot opens
-  its own titles and is skipped.
+  its own titles and is skipped. That workflow is disabled on GitHub, so no title
+  is checked at the moment.
 
 ## Frames built
 
 A pull request that changes `web/` names the screens it draws in a line of its
 description, `Frames built: pr-list-failed, pr-detail-running @ v56` (the ids are in
 [docs/match-kit.md](docs/match-kit.md), then the design version), or says `Frames built: none`.
-A bot reads it and posts screenshots of those screens from the app's dev-only mock data,
-Light first, up to 12. It shows our screens only, never the private designs. It is
-informational: a missing line gets a comment asking for it, and nothing is blocked.
+The [UI preview](.github/workflows/ui-preview.yml) workflow reads it and posts
+screenshots of those screens from the app's dev-only mock data, Light first, up to 12.
+It shows our screens only, never the private designs. That workflow is disabled on
+GitHub, so nothing is posted at the moment, and nothing is blocked: the line is still
+how a `web/` change says what it draws.
 
 ## Credit
 
@@ -210,9 +213,11 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 cd web && npm run check && npm test
 ```
 
-Three CI checks are required on the current head before a merge, besides the AI usage
-section, the commit trailers and the CLA: `Cheap checks`, `Rust (linux)` and `Web`. A pull
-request runs only that light set; the full suite (browser suite, Rust on macOS and Windows,
+No status check is required on the current head before a merge: the ruleset on main asks
+for one code-owner approval, and the code-checking workflows are disabled on GitHub, so
+they report nothing. When they run, a pull request reports the light set, `Cheap checks`,
+`Rust (linux)` and `Web`, besides the AI usage section, the commit trailers and the CLA
+from their own workflows; the full suite (browser suite, Rust on macOS and Windows,
 the unsigned desktop builds, the packaged app) runs on every push to main, nightly and on
 manual runs. Add the `full-ci` label to a risky pull request to run the full suite on every
 OS for it. If a merge turns main red, the person who merged it fixes or reverts it in the
@@ -226,14 +231,14 @@ A job on pushes to main warms the `ci-release` cache, so a new pull request's fi
 
 With the `full-ci` label, a pull request runs everything on every OS, whatever it changes. On main, the Windows Rust tests
 are split into three shards plus a
-lint job, and the required `Rust (windows-2022)` check is the job that passes only when all of them did (or when the change needs none of them).
+lint job, and the `Rust (windows-2022)` check is the job that passes only when all of them did (or when the change needs none of them).
 On the light set, a heavy job a change cannot affect is skipped at the job level, so a docs-only or web-only pull
-request never starts the Rust, Windows or desktop jobs, and a docs-only one starts no browser job either. Each required check name
+request never starts the Rust, Windows or desktop jobs, and a docs-only one starts no browser job either. Each aggregate check name
 belongs to a small job that always runs and passes when its heavy job succeeded or was skipped by that
 scope (`Rust (linux)`, `Rust (macos-15)`, `Web`, `E2E`, `Unsigned desktop build (macos-15)` and `(windows-2022)` follow
-`Rust (windows-2022)`); the heavy jobs have other names, such as `Rust build (ubuntu-24.04)`. Only `Cheap checks`, `Rust (linux)` and `Web` are required on a pull request; the others pass there by design and run for real on main after the merge. A skipped matrix
-job reports an unexpanded name, so never give a required name to a matrix job:
-`scripts/check_ci_required_names.py` fails the cheap checks when a required name is missing, duplicated
+`Rust (windows-2022)`); the heavy jobs have other names, such as `Rust build (ubuntu-24.04)`. `Cheap checks`, `Rust (linux)` and `Web` are the light set a pull request reports in full; the others pass there by design and run for real on main after the merge. A skipped matrix
+job reports an unexpanded name, so never give one of these names to a matrix job:
+`scripts/check_ci_required_names.py` fails the cheap checks when one of these names is missing, duplicated
 or produced by a job that can skip.
 The Windows desktop build caches the NSIS download (`%LOCALAPPDATA%\tauri`), keyed on the Tauri CLI version.
 
@@ -248,8 +253,8 @@ has hidden a crash on startup before.
 - Say what you verified and what you did not. Mock data and the fake engines have
   hidden real bugs, so name any real engine or platform run.
 - Keep pull requests and issues short: bullets and fragments, under about 150 words
-  outside AI usage. Leave out repair rounds, retries and CI results, which GitHub
-  already shows. Link long logs instead of pasting them.
+  outside AI usage. Leave out repair rounds, retries and pasted check output. Link
+  long logs instead of pasting them.
 - Merge with a merge commit. Do not squash the per-row commits.
 - Never include secrets, engine credentials, personal data or files from your own
   machine. The repository is public.
@@ -259,8 +264,9 @@ has hidden a crash on startup before.
 `main` accepts changes only through pull requests, for everyone, maintainers
 included. Force pushes and deleting the branch are blocked.
 
-- Seven checks must pass, reported by GitHub Actions: Rust and the unsigned desktop
-  build on macOS and Windows, Web, E2E and the AI usage section.
+- No status check is required. GitHub Actions reports Rust and the unsigned desktop
+  build on macOS and Windows, Web, E2E and the AI usage section; those workflows are
+  disabled on GitHub at the moment, so none of them reports.
 - One approval from a code owner is required, and a new push dismisses it. Open
   review conversations must be resolved.
 - Only merge commits are allowed.
@@ -281,7 +287,8 @@ usage section of the template from what actually ran:
 - **Sources:** every outside project, document or page the change used, with its link,
   or "none".
 
-The PR check fails while the section is empty. Dependabot's pull requests are exempt.
+The PR AI usage workflow fails while the section is empty. Dependabot's pull requests are
+exempt. That workflow is disabled on GitHub, so nothing checks the section at the moment.
 Issue forms ask the same question, with "Human only" as an answer.
 
 ## Dependencies
