@@ -452,6 +452,18 @@ These are named so nobody assumes them. They arrive in later versions of this pr
     a Git work tree has nothing tracked to close. The protected list is the files in the index and in the last
     commit, so a file the worker drops from the index (`git rm --cached`) stays protected at the next start; one
     it removes in a commit of its own is left to the verifier's `file_scope`.
+  - The same profile closes the places that make Git run a program, in the checkout's real Git folders (for a linked
+    worktree, the main checkout's `.git` and `.git/worktrees/<name>`), so a hook or config key planted by the worker cannot
+    run as the person when the core later runs `git commit`, a check or a merge there unconfined: `hooks/` (whole, so a new
+    hook, a link or a replaced folder is refused, and the folder `core.hooksPath` names when it is outside the checkout),
+    `config`, `config.worktree` (both folders), and, for a linked worktree, `commondir` and the checkout's `.git` file, which
+    redirect Git to another folder's hooks and config. Writing, renaming over, linking or removing any of them is refused, and
+    so is renaming `.git`. A worker still runs `git add`, `commit`, `checkout -b`, `status`, `diff`, `stash`, `tag`, `reset`
+    and edits `info/exclude`; `git config`, `git remote` and `git push -u` fail with Git's "could not write config file", and
+    a branch started at a remote branch is made without its upstream. Not closed: `info/attributes` (a `filter` or `diff`
+    driver must be defined in the config, which is closed), refs and objects, a `core.hooksPath` inside the checkout (a
+    tracked or leased path), `.git/modules` (submodule hooks and config), and the person's global Git config and other files
+    outside the data folder, which this profile never closed.
   - Whatever the platform, a worker's environment carries no name whose value is that folder, and the
     search path it is given keeps only absolute folders outside the folder that offer no `orbyn`
     program, so a worker's shell finds neither the folder nor the command line by name. This is the

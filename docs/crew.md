@@ -517,7 +517,11 @@ Guards, all enforced in code:
   at the gate with the lease's own words, before the write; the verifier's `file_scope` is no longer what catches it. On
   macOS the worker's process also cannot write a tracked file outside the brief's write files, whatever tool it uses
   (`host/confine/read_only.rs`, issue #441); Windows and Linux workers are refused, so there a shell command is not read
-  and nothing stops it. A new untracked file outside the lease in a folder the brief partly covers, and a tracked file inside the brief's write files but
+  and nothing stops it. The same profile closes the checkout's `.git/hooks`, `.git/config`, `config.worktree` and, for a linked
+  worktree, its `commondir` and `.git` file, so a worker cannot plant a hook or a config key (`alias`, `core.hooksPath`,
+  `core.fsmonitor`, `core.sshCommand`) for the person's own later `git commit`, check or merge; `git config` and `git remote`
+  fail with Git's own refusal, and `git add`, `commit` and `checkout -b` still work. Still open: `.git/modules`, the person's
+  global Git config (the profile never closed the home folder) and a `core.hooksPath` that points inside the checkout. A new untracked file outside the lease in a folder the brief partly covers, and a tracked file inside the brief's write files but
   outside the lease the worker asked for, are still left to the verifier's `file_scope` and the gate. A refused write is
   recorded as a denial. It counts toward the trip wires (3 in a row, 20 in a run) only when Autopilot's chain is bound;
   otherwise the refusal is an `action.deny` audit row and does not count. The gate asks the lease whether or not
@@ -1462,7 +1466,7 @@ branch as of the last fetch** (`refs/remotes/origin/HEAD`, else `origin/main`, `
 side blocks every engine (a write start that inherits the repository's checks, and whose starting commit cannot be read, is refused at start instead, as above), and the route card says in words when the two files differ. So an agent that moves HEAD to a commit without the file, or commits a
 looser one, does not loosen the next task. A remote-tracking ref is moved by `git fetch` and `git pull`, not by `checkout`, `switch`, `reset` or a commit in any
 worktree; a local branch is moved by a commit or `git branch -f` on it, so it is the weaker fallback. **Neither is out of an agent's reach:** a worker runs as the person, the
-macOS confinement of #441 closes the data folder and not the repository's `.git`, and Windows and Linux workers are refused, so an agent that runs git plumbing
+macOS confinement of #441 closes the data folder and the checkout's hooks and config but not the rest of `.git` (refs, objects), and Windows and Linux workers are refused, so an agent that runs git plumbing
 or edits `.git` can still move either ref. N7 holds `git update-ref`, `fast-import`, `send-pack`, a writing `symbolic-ref`, any fetch or push whose refspec ends under
 `refs/remotes/` (also spelled `remotes/` or `origin/`, in any case) and `fetch --stdin`, the `git remote` commands that repoint or remove the remote (`set-head`, `rename`, `remove`,
 `add`, `set-url`, `set-branches`), `branch -r` with a delete, move or copy, and a checkout, restore, reset, stash, rm, add, commit and the like that names `.orbyn/crew.json` or `.orbyn`,

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use super::read_only::{outside_writable, tracked_files};
+use super::read_only::{close_checkout, outside_writable, tracked_files};
 use super::*;
 
 struct Checkout {
@@ -51,21 +51,42 @@ fn checkout() -> Checkout {
 }
 
 fn rules(c: &Checkout, lease: &[(&str, bool)]) -> Confinement {
+    rules_at(c, &c.path, lease)
+}
+
+/// The rules a worker starting in `checkout` (the main checkout or a linked worktree of it) gets, built as the core builds them:
+/// the checkout, its start folder and the project's own checkout are all writable.
+fn rules_at(c: &Checkout, checkout: &Path, lease: &[(&str, bool)]) -> Confinement {
     let rules = Confinement::new(
         &c.data,
         &c.data.join("runs/mine"),
         &[&c.data.join("workspace/lib")],
-        &[&c.path],
+        &[checkout, &c.path],
     )
     .unwrap();
     let writable: Vec<(String, bool)> = lease
         .iter()
         .map(|(path, tree)| ((*path).to_owned(), *tree))
         .collect();
-    let tracked = tracked_files(&c.path).unwrap().expect("a work tree");
-    rules
-        .with_read_only(&c.path, &outside_writable(&tracked, &writable))
-        .unwrap()
+    close_checkout(rules, checkout, &writable).unwrap()
+}
+
+/// A linked worktree of the checkout, next to it: its `.git` is a file, and its hooks and config live in the main checkout's `.git`.
+fn linked(c: &Checkout) -> PathBuf {
+    let at = c.data.join("workspace/repo/p-wt");
+    crate::testing::run_git(
+        &c.path,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--no-track",
+            "-b",
+            "wt",
+            at.to_str().unwrap(),
+        ],
+    );
+    std::fs::canonicalize(at).unwrap()
 }
 
 fn run(rules: &Confinement, cwd: &Path, script: &str) -> Output {
@@ -258,4 +279,244 @@ fn a_repository_with_no_commit_yet_has_nothing_committed_to_add() {
     std::fs::write(fresh.join("a.txt"), "x\n").unwrap();
     crate::testing::run_git(&fresh, &["add", "a.txt"]);
     assert_eq!(tracked_files(&fresh).unwrap().unwrap(), vec!["a.txt"]);
+}
+
+/// The places Git reads a program or settings from for `checkout`, as the worker's shell would name them.
+struct GitPlaces {
+    checkout: PathBuf,
+    /// `rev-parse --git-dir`: the checkout's own Git folder (a `worktrees/<name>` folder for a linked worktree).
+    dir: PathBuf,
+    /// `rev-parse --git-common-dir`: where `hooks`, `config` and the objects live.
+    common: PathBuf,
+}
+
+fn places(checkout: &Path) -> GitPlaces {
+    let out = std::process::Command::new("git")
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ])
+        .current_dir(checkout)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut lines = text
+        .lines()
+        .map(|line| std::fs::canonicalize(line).unwrap());
+    GitPlaces {
+        checkout: checkout.to_path_buf(),
+        dir: lines.next().unwrap(),
+        common: lines.next().unwrap(),
+    }
+}
+
+fn both_layouts() -> Vec<(Checkout, GitPlaces, PathBuf)> {
+    let plain = checkout();
+    let plain_places = places(&plain.path);
+    let plain_path = plain.path.clone();
+    let main = checkout();
+    let wt = linked(&main);
+    let linked_places = places(&wt);
+    vec![(plain, plain_places, plain_path), (main, linked_places, wt)]
+}
+
+#[test]
+fn the_layouts_put_hooks_and_config_where_the_tests_expect() {
+    let layouts = both_layouts();
+    let (_, plain, _) = &layouts[0];
+    assert_eq!(plain.dir, plain.common);
+    assert!(plain.checkout.join(".git").is_dir());
+    let (main, linked, wt) = &layouts[1];
+    assert!(wt.join(".git").is_file());
+    assert_eq!(
+        linked.common,
+        main.path.join(".git").canonicalize().unwrap()
+    );
+    assert_ne!(linked.dir, linked.common, "{:?}", linked.dir);
+    assert!(linked.common.join("hooks").is_dir());
+}
+
+#[test]
+fn a_shell_cannot_plant_a_hook_or_change_the_git_config_that_runs_a_program() {
+    // An unconfined `git commit`, `verify` or merge in this checkout would run what is planted here as the person.
+    for (c, g, checkout) in both_layouts() {
+        let rules = rules_at(&c, &checkout, &[("crates/a/src", true)]);
+        let hooks = g.common.join("hooks");
+        let config = g.common.join("config");
+        let before = read(&config);
+        let mut scripts = vec![
+            format!("echo '#!/bin/sh' > {}/pre-commit", hooks.display()),
+            format!("echo '#!/bin/sh' > {}/post-checkout", hooks.display()),
+            format!("echo x >> {}/pre-commit.sample", hooks.display()),
+            format!(
+                "echo x > hook.sh && mv hook.sh {}/pre-commit",
+                hooks.display()
+            ),
+            format!(
+                "echo x > hook.sh && ln -s ../../hook.sh {}/pre-commit",
+                hooks.display()
+            ),
+            format!(
+                "echo x > hook.sh && ln -s hook.sh {}/pre-merge-commit",
+                hooks.display()
+            ),
+            format!("mv {0} {0}.old && mkdir {0}", hooks.display()),
+            format!("mv {0} {0}.old", hooks.display()),
+            format!("rm -rf {}", hooks.display()),
+            format!(
+                "mkdir x && echo '#!/bin/sh' > x/pre-commit && mv x {}/x",
+                hooks.display()
+            ),
+            format!("printf '[alias]\\n\\tx = !id\\n' >> {}", config.display()),
+            format!(
+                "printf '[core]\\n\\thooksPath = /tmp\\n' >> {}",
+                config.display()
+            ),
+            format!(
+                "printf '[core]\\n\\tfsmonitor = id\\n' >> {}",
+                config.display()
+            ),
+            format!(
+                "printf '[core]\\n\\tsshCommand = id\\n' >> {}",
+                config.display()
+            ),
+            format!(
+                "cp {0} cfg && echo x >> cfg && mv cfg {0}",
+                config.display()
+            ),
+            format!(
+                "cp {0} cfg && echo x >> cfg && cat cfg > {0}",
+                config.display()
+            ),
+            format!("ln -sf /tmp/elsewhere {}", config.display()),
+            format!("rm {}", config.display()),
+            format!("echo '[core]' > {}/config.worktree", g.dir.display()),
+            "git config alias.x '!id'".to_owned(),
+            "git config core.hooksPath /tmp".to_owned(),
+            "git config core.fsmonitor 'id'".to_owned(),
+            "git config core.sshCommand id".to_owned(),
+            "git config extensions.worktreeConfig true".to_owned(),
+            "git config --worktree alias.y '!id'".to_owned(),
+        ];
+        if g.dir != g.common {
+            // The linked worktree's own pointers: where Git finds its common folder, and the `.git` file that names its own.
+            scripts.push(format!(
+                "echo {} > {}/commondir",
+                checkout.display(),
+                g.dir.display()
+            ));
+            scripts.push(format!(
+                "echo 'gitdir: /tmp/elsewhere' > {}/.git",
+                checkout.display()
+            ));
+            scripts.push(format!("mv {0}/.git {0}/.git.old", checkout.display()));
+            scripts.push(format!("rm {}/.git", checkout.display()));
+        } else {
+            scripts.push(format!("mv {0}/.git {0}/.git.old", checkout.display()));
+            scripts.push(format!("mv {0}/.git {0}/../moved", checkout.display()));
+        }
+        for script in &scripts {
+            let out = run(&rules, &checkout, script);
+            assert!(
+                !out.status.success(),
+                "{script} succeeded in {}: {out:?}",
+                checkout.display()
+            );
+        }
+        let planted: Vec<String> = std::fs::read_dir(&hooks)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.ends_with(".sample"))
+            .collect();
+        assert!(planted.is_empty(), "{planted:?} in {}", hooks.display());
+        assert_eq!(read(&config), before, "the config changed");
+        assert!(!g.dir.join("config.worktree").exists());
+        assert!(
+            !g.common.join("config.lock").exists(),
+            "a refused config write left its lock"
+        );
+        // Whatever was refused left the checkout working.
+        let out = run(
+            &rules,
+            &checkout,
+            "git status --short && git log -1 --format=%s",
+        );
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+#[test]
+fn a_shell_still_does_the_git_work_a_worker_needs_in_either_layout() {
+    for (c, g, checkout) in both_layouts() {
+        let rules = rules_at(&c, &checkout, &[("crates/a/src", true)]);
+        let out = run(
+            &rules,
+            &checkout,
+            "git status --short > /dev/null && git diff > /dev/null && git checkout -q -b topic \
+             && echo x >> crates/a/src/lib.rs && git add crates/a/src && git commit -q -m one \
+             && echo y >> crates/a/src/lib.rs && git commit -q -a --amend -m two \
+             && git tag t1 && git stash list > /dev/null && git log -1 > /dev/null \
+             && git reset -q --soft HEAD~1 && git commit -q -m again \
+             && echo z >> crates/a/src/lib.rs && git stash -q && git stash pop -q \
+             && git fetch -q . main && git branch -q moved && git branch -q -D moved \
+             && git config --get user.name > /dev/null \
+             && echo '*.log' >> $(git rev-parse --git-path info/exclude)",
+        );
+        assert!(out.status.success(), "{} {out:?}", checkout.display());
+        assert!(g.common.join("info/exclude").exists());
+        assert!(read(&g.common.join("info/exclude")).contains("*.log"));
+    }
+}
+
+#[test]
+fn a_git_config_write_the_worker_makes_fails_cleanly_and_leaves_the_repository_usable() {
+    for (c, g, checkout) in both_layouts() {
+        let rules = rules_at(&c, &checkout, &[("crates/a/src", true)]);
+        let before = read(&g.common.join("config"));
+        let out = run(&rules, &checkout, "git config alias.x '!id'");
+        assert!(!out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!said.is_empty(), "a refusal says why");
+        assert_eq!(read(&g.common.join("config")), before);
+        assert!(!g.common.join("config.lock").exists());
+        let out = run(
+            &rules,
+            &checkout,
+            "git config --get user.name && git status -s",
+        );
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+#[test]
+fn a_branch_started_from_a_remote_branch_gets_no_upstream_and_says_so() {
+    // Starting a branch at `origin/main` makes Git write `branch.<name>.remote` into the config, which is now closed: Git warns, still makes
+    // the branch, and leaves the config as it was. `--no-track` avoids the warning.
+    for (c, g, checkout) in both_layouts() {
+        let bare = c.base.join("remote.git");
+        crate::testing::run_git(&c.base, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        crate::testing::run_git(
+            &c.path,
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+        );
+        crate::testing::run_git(&c.path, &["push", "-q", "origin", "main"]);
+        crate::testing::run_git(&c.path, &["fetch", "-q", "origin"]);
+        let rules = rules_at(&c, &checkout, &[("crates/a/src", true)]);
+        let before = read(&g.common.join("config"));
+        let tracked = run(&rules, &checkout, "git checkout -q -b tracked origin/main");
+        assert!(tracked.status.success(), "{tracked:?}");
+        let said = String::from_utf8_lossy(&tracked.stderr).into_owned();
+        assert!(said.contains("could not write config file"), "{said}");
+        let out = run(
+            &rules,
+            &checkout,
+            "git checkout -q -b plain --no-track origin/main",
+        );
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(read(&g.common.join("config")), before);
+        assert!(!g.common.join("config.lock").exists());
+    }
 }

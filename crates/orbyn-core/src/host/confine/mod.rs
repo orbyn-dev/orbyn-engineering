@@ -57,6 +57,12 @@ use unsupported as platform;
 /// Orbyn's (it cannot nest). Flip this one line only after the real-Mac probe passes.
 pub const CODEX_WORKERS_ALLOWED: bool = false;
 
+fn read_only_refusal(why: String) -> CoreError {
+    CoreError::EngineUnavailable(format!(
+        "A crew worker could not be restricted to its files: {why}."
+    ))
+}
+
 /// The one line a person sees when a worker is refused because no restriction can be applied.
 pub const UNSUPPORTED_PLATFORM: &str = "Crew runs on macOS in the beta; Windows later.";
 pub(crate) const CODEX_REFUSED: &str = "Crew workers on Codex are not available yet.";
@@ -86,7 +92,8 @@ pub struct Confinement {
     /// Other folders closed whole, such as the real Codex home. Denied after every allowance,
     /// and every folder above them is protected from a rename, as for the data folder.
     pub closed: Vec<PathBuf>,
-    /// Paths the worker may read but not write, such as the checkout's tracked files outside the brief's write files (#441).
+    /// Paths the worker may read but not write, such as the checkout's tracked files outside the brief's write files (#441) and the
+    /// checkout's Git hooks and config (`read_only::close_checkout`).
     /// Denied after every allowance, and every folder above them is protected from a rename, as for the data folder.
     pub read_only: Vec<PathBuf>,
     /// The worker's own Codex home, when this is a Codex worker: inside `data`, writable, and
@@ -206,24 +213,61 @@ impl Confinement {
                 return Err(refuse(format!("{path} is not a path inside the checkout")));
             }
             let full = checkout.join(path);
-            let shared = std::iter::once(&self.run_dir)
-                .chain(&self.allow_read)
-                .chain(&self.allow_exec)
-                .chain(&self.closed)
-                .chain(self.transcripts.iter().map(|t| &t.root));
-            for other in shared {
-                if full.starts_with(other) || other.starts_with(&full) {
-                    return Err(refuse(format!(
-                        "{} overlaps a place the worker needs",
-                        full.display()
-                    )));
-                }
-            }
+            self.refuse_overlap(&full)?;
             if !self.read_only.contains(&full) {
                 self.read_only.push(full);
             }
         }
         Ok(self)
+    }
+
+    /// Makes these absolute paths (the checkout's hooks, config and the like) unwritable to the worker, with the same limits as
+    /// [`Self::with_read_only`], whose list they count against: more than [`read_only::MAX_PATHS`] in all is refused.
+    pub fn with_git_control(mut self, paths: &[PathBuf]) -> Result<Self> {
+        for path in paths {
+            let plain = path.is_absolute()
+                && path.components().all(|part| {
+                    !matches!(
+                        part,
+                        std::path::Component::ParentDir | std::path::Component::CurDir
+                    )
+                });
+            if !plain {
+                return Err(read_only_refusal(format!(
+                    "{} is not an absolute path",
+                    path.display()
+                )));
+            }
+            self.refuse_overlap(path)?;
+            if !self.read_only.contains(path) {
+                self.read_only.push(path.clone());
+            }
+        }
+        if self.read_only.len() > read_only::MAX_PATHS {
+            return Err(read_only_refusal(format!(
+                "its checkout needs {} read-only paths, more than a profile can name",
+                self.read_only.len()
+            )));
+        }
+        Ok(self)
+    }
+
+    /// A read-only path may not lie in, or hold, a place the worker needs or that is closed.
+    fn refuse_overlap(&self, full: &Path) -> Result<()> {
+        let shared = std::iter::once(&self.run_dir)
+            .chain(&self.allow_read)
+            .chain(&self.allow_exec)
+            .chain(&self.closed)
+            .chain(self.transcripts.iter().map(|t| &t.root));
+        for other in shared {
+            if full.starts_with(other) || other.starts_with(full) {
+                return Err(read_only_refusal(format!(
+                    "{} overlaps a place the worker needs",
+                    full.display()
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Closes another folder whole. The real Codex home is one: the worker's own home is
