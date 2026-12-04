@@ -308,6 +308,53 @@ async fn android_permission_rows_read_their_runtime_decision_from_dumpsys() {
 }
 
 #[tokio::test]
+async fn android_decisions_come_from_user_zero_whatever_the_block_order() {
+    let fake = Fake::new();
+    let user = |n: u32, rows: &str| {
+        format!("    User {n}: installed=true\n      runtime permissions:\n{rows}")
+    };
+    let zero = "        android.permission.CAMERA: granted=true\n";
+    let ten = "        android.permission.CAMERA: granted=false\n        android.permission.READ_CONTACTS: granted=true\n";
+    for text in [
+        format!("Packages:\n{}{}", user(0, zero), user(10, ten)),
+        format!("Packages:\n{}{}", user(10, ten), user(0, zero)),
+    ] {
+        fake.set("dumpsys_package", text);
+        let state = fake.devices().tools_state(ANDROID).await.unwrap();
+        assert_eq!(
+            decision(&state, APP, "camera"),
+            Some(PermissionDecision::Grant)
+        );
+        // Only user 10 decided contacts, and the writes never act on user 10.
+        assert_eq!(decision(&state, APP, "contacts"), None);
+    }
+}
+
+#[tokio::test]
+async fn hung_permission_reads_share_one_action_timeout() {
+    let fake = Fake::new();
+    fake.set(
+        "android_apps",
+        pm_apps(&[APP, "com.orbyn.preview", "com.b.c"]),
+    );
+    fake.set("dumpsys_package_timeout", 1);
+    let devices = fake.devices_with(fake.all_tools(), Fake::fast_timeouts());
+    let state = devices.tools_state(ANDROID).await.unwrap();
+    assert!(state.permissions.iter().all(|row| row.decision.is_none()));
+    // The first read used the whole budget; the other apps were not read.
+    let reads = fake
+        .calls()
+        .iter()
+        .filter(|call| {
+            call["args"].as_array().is_some_and(|args| {
+                args.iter().any(|arg| arg == "dumpsys") && args.iter().any(|arg| arg == "package")
+            })
+        })
+        .count();
+    assert_eq!(reads, 1);
+}
+
+#[tokio::test]
 async fn an_unparseable_or_failed_dumpsys_leaves_the_android_decisions_unknown() {
     let fake = Fake::new();
     let devices = fake.devices();

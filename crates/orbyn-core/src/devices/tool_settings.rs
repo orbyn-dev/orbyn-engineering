@@ -38,7 +38,7 @@ mod tool_settings_table;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use orbyn_contracts::{
     AppearanceMode, DevicePlatform, DeviceState, DeviceToolChange, DeviceToolsState,
@@ -349,10 +349,18 @@ impl Devices {
         argv: &[String],
         exit: &mut Option<i32>,
     ) -> Option<String> {
-        match self
-            .run_tool(tool, argv, self.timeouts.action, STDOUT_CAP)
+        self.read_value_within(tool, argv, self.timeouts.action, exit)
             .await
-        {
+    }
+
+    async fn read_value_within(
+        &self,
+        tool: &Tool,
+        argv: &[String],
+        timeout: Duration,
+        exit: &mut Option<i32>,
+    ) -> Option<String> {
+        match self.run_tool(tool, argv, timeout, STDOUT_CAP).await {
             Ok(output) => {
                 *exit = output.status.code();
                 if output.status.success() {
@@ -385,7 +393,9 @@ impl Devices {
 
     /// The runtime decision of each app's permissions, for the first 20 apps. Android reads
     /// `dumpsys package <pkg>` once per app; a failed or unparseable read leaves that app's
-    /// decisions out, so its rows stay Unknown. iOS has no `simctl` read, so it is always empty.
+    /// decisions out, so its rows stay Unknown. All the reads share one action timeout, so a
+    /// hung device costs at most that long (the writer slot is held for the read-back); apps
+    /// not reached in time stay Unknown. iOS has no `simctl` read, so it is always empty.
     async fn read_permission_decisions(
         &self,
         platform: DevicePlatform,
@@ -398,9 +408,14 @@ impl Devices {
         if platform != DevicePlatform::Android {
             return decisions;
         }
+        let deadline = Instant::now() + self.timeouts.action;
         for app in apps.iter().take(MAX_PERMISSION_APPS) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
             let argv = table::permission_read(tool_id, app);
-            if let Some(text) = self.read_value(tool, &argv, exit).await {
+            if let Some(text) = self.read_value_within(tool, &argv, remaining, exit).await {
                 let _ = decisions.insert(app.clone(), runtime_decisions(&text));
             }
         }
@@ -761,17 +776,33 @@ fn text_step(platform: DevicePlatform, text: &str) -> Option<u8> {
 /// Apps whose permission rows are listed, and so read.
 const MAX_PERMISSION_APPS: usize = 20;
 
+/// The Android user `pm grant` and `pm revoke` act on: they run without `--user`.
+const WRITE_USER: u32 = 0;
+
+/// The `N` of a `User N: ...` heading line in a `dumpsys package` document.
+fn user_heading(line: &str) -> Option<u32> {
+    let (number, _) = line.strip_prefix("User ")?.split_once(':')?;
+    number.parse().ok()
+}
+
 /// The decision of each runtime permission in a `dumpsys package` document, by permission constant.
-/// Only the lines directly under a `runtime permissions:` heading count, and a line that is not
+/// Only the `User 0` block counts (the user the writes act on), so another user's decision never
+/// overwrites it, whatever the block order. Only the lines directly under a `runtime permissions:` heading count, and a line that is not
 /// `<name>: granted=true|false` ends the block, so install permissions and other sections never
 /// leak in. `granted=true` is a grant and `granted=false` a revoke; anything else is left out.
 fn runtime_decisions(text: &str) -> HashMap<String, PermissionDecision> {
     let mut decisions = HashMap::new();
     let mut inside = false;
+    let mut user = None;
     for line in text.lines() {
         let line = line.trim();
+        if let Some(number) = user_heading(line) {
+            user = Some(number);
+            inside = false;
+            continue;
+        }
         if line == "runtime permissions:" {
-            inside = true;
+            inside = user == Some(WRITE_USER);
             continue;
         }
         if !inside {

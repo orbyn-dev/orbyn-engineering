@@ -36,6 +36,7 @@
 //   push_payload          the content of the file `simctl push` was handed
 //   read_exit             exit code for a new read (2 leaves its field Unknown)
 //   dumpsys_package       the `dumpsys package <pkg>` text; dumpsys_package_<pkg> answers for that package alone
+//   dumpsys_package_timeout  "1" hangs `dumpsys package` past the service's timeout
 //   uiautomator_dump      the text `exec-out uiautomator dump /dev/tty` answers (default: a small screen with a trailing notice)
 //   uiautomator_exit      exit code for the uiautomator dump (default 0)
 //   uiautomator_timeout   "1" hangs the uiautomator dump past the service's timeout
@@ -166,6 +167,10 @@ if (tool === 'adb') {
   }
   if (args.includes('dumpsys') && args.includes('package')) {
     maybeReadFail();
+    if (read('dumpsys_package_timeout', '0') === '1') {
+      sleep(30000);
+      process.exit(0);
+    }
     const pkg = args[args.length - 1];
     const fallback = [
       'Packages:',
