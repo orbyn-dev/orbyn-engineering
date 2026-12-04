@@ -195,6 +195,7 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
         .map(|host| {
             host.with_acp(std::env::var("ORBYN_ENGINE_HOST_ACP").ok().as_deref())
                 .with_cursor(std::env::var("ORBYN_ENGINE_HOST_CURSOR").ok().as_deref())
+                .with_pi(std::env::var("ORBYN_ENGINE_HOST_PI").ok().as_deref())
         }),
     };
     if let Ok(seconds) = std::env::var("ORBYN_APPROVAL_TIMEOUT_SECS") {
@@ -221,6 +222,15 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
         config
             .dev_agent_device_install_url
             .clone_from(&args.dev_agent_device_install_url);
+    }
+    // Debug builds only: a real-service test shortens the hourly cleanup check. A release build ignores it.
+    #[cfg(debug_assertions)]
+    if let Some(millis) = std::env::var("ORBYN_AUTO_CLEANUP_CHECK_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|millis| *millis > 0)
+    {
+        config.auto_cleanup_check = Duration::from_millis(millis);
     }
     config.code_mode = env_flag("ORBYN_CODE_MODE");
     config.issues = env_flag("ORBYN_ISSUES");

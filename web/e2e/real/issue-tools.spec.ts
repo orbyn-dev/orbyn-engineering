@@ -235,11 +235,18 @@ test("a blank comment and refused fields send no write to the tracker", async ()
   expect(unknownReason).toContain("close_reason must be completed or not_planned.");
   expect(service.ghCalls().slice(before)).toHaveLength(0);
 
-  // An unknown template id is the one refusal that must read the tracker first: the template list is the source of
-  // the ids. It reads that folder once and sends no create, so no issue is written.
-  const unknownTemplate = await run(thread, "orbyn_issue_create", { title: "Refused", template: "missing" });
+  // An unknown template id is refused by the tracker's template lookup, and no issue is written. A template is one
+  // `.md` file of `.github/ISSUE_TEMPLATE` (docs/issues.md, "As built (#1548, GitHub repository templates)"), so an id
+  // that is not a single `.md` name is no template before a request is sent: not one gh process is spawned.
+  const notAFile = await run(thread, "orbyn_issue_create", { title: "Refused", template: "missing" });
+  expect(notAFile).toContain("tool error=true");
+  expect(notAFile).toContain("Unknown issue template.");
+  expect(service.ghCalls().slice(before)).toHaveLength(0);
+
+  // A well-formed id the folder does not hold is asked of the tracker once: that one file, never the listing.
+  const unknownTemplate = await run(thread, "orbyn_issue_create", { title: "Refused", template: "missing.md" });
   expect(unknownTemplate).toContain("tool error=true");
   expect(unknownTemplate).toContain("Unknown issue template.");
-  expect(service.ghCalls().slice(before)).toEqual([["api", "repos/o/r/contents/.github/ISSUE_TEMPLATE"]]);
+  expect(service.ghCalls().slice(before)).toEqual([["api", "repos/o/r/contents/.github/ISSUE_TEMPLATE/missing.md"]]);
   expect(service.ghCalls().slice(before).filter((call) => call.includes("POST") || call.includes("PATCH"))).toHaveLength(0);
 });

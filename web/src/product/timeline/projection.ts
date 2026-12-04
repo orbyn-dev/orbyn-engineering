@@ -206,8 +206,8 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
   const base = { seq: wire.seq, ts: wire.ts, runId: wire.run_id };
   // Engines reuse ids between runs; each run keeps its own rows.
   const scoped = (kind: string, id: string) => `${kind}:${wire.run_id ?? ""}:${id}`;
-  const log = (label: string, detail: string | null, tone: TimelineEntry["tone"] = "neutral") =>
-    fold.timeline.push({ seq: wire.seq, ts: wire.ts, label, detail, tone });
+  const log = (label: string, detail: string | null, tone: TimelineEntry["tone"] = "neutral", call?: string) =>
+    fold.timeline.push({ seq: wire.seq, ts: wire.ts, label, detail, tone, ...(call ? { call } : {}) });
   const endRun = (outcome: RunSpan["outcome"]) => {
     const id = wire.run_id;
     if (!id) return;
@@ -301,7 +301,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         done: false,
         exitCode: null,
       });
-      log(`Tool: ${event.toolCallName}`, null);
+      log(`Tool: ${event.toolCallName}`, null, "neutral", scoped("tool", event.toolCallId));
       break;
     case "TOOL_CALL_ARGS":
       patch(fold, scoped("tool", event.toolCallId), "tool", (item) => ({

@@ -16,7 +16,7 @@ function serve(recording: boolean) {
     id: "first", thread_id: "thread", url: "http://fixture/", title: "Synthetic page",
     control: "none", recording, viewers: 0, width: 400, height: 200,
     can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-    mobile: false, private: false, profile: null, opened_by: "person", crashed: false,
+    mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
   };
   let readsFail = false;
   const writes: string[] = [];

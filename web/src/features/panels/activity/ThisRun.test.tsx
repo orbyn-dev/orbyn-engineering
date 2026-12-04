@@ -15,7 +15,7 @@ beforeEach(() => {
   useWorkspace.setState({ threads: { t: thread } });
 });
 
-it("lists the tool calls running now at the top of the Activity tab", () => {
+it("x-activity-running: lists the tool calls running now at the top of the Activity tab", () => {
   useThreadLogs.setState((state) => ({
     logs: { ...state.logs, t: { ...emptyLog, items: [tool], timeline: [{ seq: 1, ts: "2026-11-08T10:00:00Z", label: "Tool: Bash", detail: null, tone: "neutral" }] } },
   }));

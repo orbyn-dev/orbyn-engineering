@@ -29,7 +29,7 @@ const open = async (props: Partial<Parameters<typeof RowMergeDialog>[0]> = {}) =
 };
 
 describe("the merge dialog from a row", () => {
-  it("shows its controls, starts with the delete box off, and does not merge until Merge is pressed", async () => {
+  it("pr-list-merge-dialog: shows its controls, starts with the delete box off, and does not merge until Merge is pressed", async () => {
     await open();
     expect(screen.getByRole("combobox", { name: "Merge method" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Merge when checks pass" })).not.toBeChecked();
@@ -72,7 +72,7 @@ describe("the merge dialog from a row", () => {
     expect(vi.mocked(pullsApi.merge).mock.calls[0]?.[2]).toMatchObject({ expected_head: "abc" });
   });
 
-  it("when the head moved, shows the notice in place of the form, with Reload and no Merge", async () => {
+  it("pr-detail-merge-stale: when the head moved, shows the notice in place of the form, with Reload and no Merge", async () => {
     vi.mocked(pullsApi.merge).mockRejectedValueOnce(new ApiFailure("pull_head_changed", "This pull request changed.", 409));
     const { onStale, onClose } = await open();
     fireEvent.click(screen.getByRole("button", { name: "Merge" }));
@@ -157,15 +157,16 @@ describe("the method the dialog starts on", () => {
 describe("Remove agent credits", () => {
   const credits = () => screen.getByRole("switch", { name: "Remove agent credits" });
 
-  it("starts from the account setting: off keeps the credit lines", async () => {
+  it("pr-detail-merge-dialog-credits-readonly: starts from the account setting: off keeps the credit lines", async () => {
     await open();
     expect(credits()).not.toBeChecked();
+    expect(credits()).toHaveAccessibleDescription("Follows your account setting. Credit lines stay in this merge.");
     expect(credits()).not.toHaveAttribute("aria-readonly");
     expect(credits()).not.toHaveAttribute("aria-disabled");
     expect(pullsApi.creditsSetting).toHaveBeenCalledWith("p", expect.anything());
   });
 
-  it("shows the setting on, and says the credit lines are stripped, while untouched", async () => {
+  it("pr-detail-merge-dialog-credits-readonly-on: shows the setting on, and says the credit lines are stripped, while untouched", async () => {
     vi.mocked(pullsApi.creditsSetting).mockResolvedValue(true);
     await open();
     expect(credits()).toBeChecked();
@@ -216,7 +217,7 @@ describe("Remove agent credits", () => {
 });
 
 describe("the options shared with the merge menu", () => {
-  it("starts from the menu's choices and the commit message is the description in four rows", async () => {
+  it("pr-detail-merge-dialog-auto: starts from the menu's choices and the commit message is the description in four rows", async () => {
     const { result } = renderHook(() => useMergeOptions("p", 7));
     act(() => {
       result.current.setAuto(true);
@@ -247,7 +248,7 @@ describe("the options shared with the merge menu", () => {
     expect(screen.getByRole("checkbox", { name: "Merge when checks pass" })).not.toBeChecked();
   });
 
-  it("hides the message for a rebase, and the method select only where no menu chose the method", async () => {
+  it("pr-detail-merge-dialog-rebase: hides the message for a rebase, and the method select only where no menu chose the method", async () => {
     render(<MergeDialog projectId="p" detail={detail} initialMethod="rebase" fixedMethod onClose={vi.fn()} onMerged={vi.fn()} onStale={vi.fn()} />);
     expect(screen.queryByRole("textbox", { name: "Commit message" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Merge method" })).toBeNull();

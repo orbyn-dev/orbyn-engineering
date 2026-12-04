@@ -864,3 +864,103 @@ async fn with_the_flag_off_the_check_routes_are_not_there_and_a_remote_viewer_ca
     }
     assert!(remote.core.store.crew_escape_check(&id).unwrap().is_none());
 }
+
+#[tokio::test]
+async fn the_report_answers_one_projects_window_and_bad_input_is_refused() {
+    let app = serve("escapes-report", true, false).await;
+    let project = fixtures::add_project(
+        &app.core,
+        app.core.config.data_dir.join("p").to_str().unwrap(),
+    );
+    let (task, _) = seed_task(&app.core, "report");
+    app.core
+        .store
+        .add_crew_merge(&fixtures::merge_record(&task, "/repo", "main", "x"))
+        .unwrap();
+    app.core
+        .store
+        .link_merge_to_project_for_test(&project, &task)
+        .unwrap();
+    app.core
+        .store
+        .insert_escape_for_test(
+            "esc_one",
+            &project,
+            &task,
+            "revert",
+            "possible",
+            "The merge was reverted.",
+        )
+        .unwrap();
+
+    let (status, report) = app
+        .get(&format!("/api/crew/escapes/report?project={project}"))
+        .await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(
+        (
+            report["project"].as_str(),
+            report["days"].as_u64(),
+            report["min_merges"].as_u64(),
+            report["merges"].as_u64(),
+            report["possible"].as_u64(),
+            report["confirmed"].as_u64(),
+            report["reverted"].as_u64()
+        ),
+        (
+            Some(project.as_str()),
+            Some(60),
+            Some(10),
+            Some(1),
+            Some(1),
+            Some(0),
+            Some(1)
+        ),
+        "days defaults to 60"
+    );
+    for name in [
+        "weeks",
+        "by_engine",
+        "by_area",
+        "by_lane",
+        "gaps",
+        "checks",
+        "as_of",
+    ] {
+        assert!(!report[name].is_null(), "{name}: {report}");
+    }
+    let engine = &report["by_engine"]["rows"][0];
+    assert_eq!(
+        (
+            engine["key"].as_str(),
+            engine["merges"].as_u64(),
+            engine["rate"].is_null(),
+            engine["low_sample"].as_bool()
+        ),
+        (Some("claude"), Some(1), true, Some(true))
+    );
+    assert_eq!(report["by_engine"]["truncated"], false);
+    for days in [30, 90] {
+        let (status, report) = app
+            .get(&format!(
+                "/api/crew/escapes/report?project={project}&days={days}"
+            ))
+            .await;
+        assert_eq!((status, report["days"].as_u64()), (200, Some(days)));
+    }
+
+    for path in [
+        "/api/crew/escapes/report".to_owned(),
+        format!("/api/crew/escapes/report?project={project}&days=45"),
+        format!("/api/crew/escapes/report?project={project}&days=abc"),
+        format!("/api/crew/escapes/report?project={project}&days="),
+    ] {
+        let (status, body) = app.get(&path).await;
+        assert_eq!(status, 400, "{path}");
+        assert_eq!(body["code"], "invalid_input", "{path}");
+    }
+    assert_eq!(
+        app.get("/api/crew/escapes/report?project=nobody").await.0,
+        404
+    );
+}

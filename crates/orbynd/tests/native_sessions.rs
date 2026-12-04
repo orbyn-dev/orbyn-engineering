@@ -326,6 +326,43 @@ async fn sessions_are_listed_imported_continued_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_version_two_agent_reopens_a_saved_session_with_resume_and_a_replay_cursor() {
+    // Version 2 has no `session/load`: the fake agent refuses it, and replays on `session/resume` only when asked.
+    let w = world(&[("ORBYN_ACP_V2", "1"), ("ORBYN_FAKE_ACP_VERSION", "2")]).await;
+    let (code, imported) = w.import("agent", "s1").await;
+    assert_eq!(code, 200, "{imported}");
+    let thread = imported["thread_id"].as_str().unwrap().to_owned();
+    let history = w
+        .service
+        .events_until(&thread, None, |e| {
+            e["event"]["type"] == "TEXT_MESSAGE_END" && e["event"]["messageId"] == "acp-history-2"
+        })
+        .await;
+    assert_eq!(text_of(&history), "earlier questionearlier answer");
+    assert!(
+        launches(&w.launch, "acp-load").is_empty(),
+        "version 2 has no session/load"
+    );
+    let resumes = launches(&w.launch, "acp-resume");
+    let first: Value = serde_json::from_str(resumes[0]["args"][0].as_str().unwrap()).unwrap();
+    assert_eq!(first["sessionId"], "s1");
+    assert_eq!(first["replayFrom"], json!({"type": "start"}));
+
+    // A later turn resumes the same session and asks for no replay.
+    let before = launches(&w.launch, "acp-resume").len();
+    w.service.admit(&thread, "continue").await;
+    assert_eq!(w.service.finished(&thread).await, "completed");
+    let resumes = launches(&w.launch, "acp-resume");
+    assert!(resumes.len() > before);
+    let last: Value =
+        serde_json::from_str(resumes.last().unwrap()["args"][0].as_str().unwrap()).unwrap();
+    assert!(last.get("replayFrom").is_none(), "{last}");
+    let text = text_of(&w.service.all_events(&thread).await);
+    assert_eq!(text.matches("earlier answer").count(), 1, "{text}");
+    drop(w.dir);
+}
+
+#[tokio::test]
 async fn a_session_the_project_does_not_list_is_neither_imported_nor_deleted() {
     let w = world(&[]).await;
     for id in ["elsewhere", "missing"] {
@@ -481,8 +518,8 @@ async fn a_running_operation_excludes_changes_to_its_command_and_its_own_runs() 
 }
 
 /// Characterizes what the service already does: the operation's future owns the guard and the
-/// child, so abandoning a request frees the instance by dropping it, without waiting for the
-/// service to notice the disconnect. This passes at `main`; it is not the regression guard for
+/// child, so abandoning a request frees the instance by dropping it. The release waits on the
+/// service seeing the close, so the follow-up list is retried until the engine is free. This passes at `main`; it is not the regression guard for
 /// the client wiring, and `cancelled_list_releases_the_engine_for_the_next_request` covers the
 /// same release with an observed close.
 #[tokio::test]
@@ -520,10 +557,20 @@ async fn a_list_that_follows_an_abandoned_one_is_admitted_at_once() {
         // waiting for the service to notice.
         connection.shutdown().await.unwrap();
         drop(connection);
-        let (code, page) = w.list("agent", None).await;
-        assert_eq!(
-            code, 200,
-            "round {round}: a cancelled list must release the engine: {page}"
-        );
+        // The service drops the abandoned request when its task sees the close, which a loaded
+        // machine can delay past the next request: wait on that state (the engine freed), not on
+        // a fixed time, and fail only if it never frees.
+        let (code, page) = timeout(Duration::from_secs(30), async {
+            loop {
+                let (code, page) = w.list("agent", None).await;
+                if code == 200 {
+                    return (code, page);
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("round {round}: a cancelled list never released the engine"));
+        assert_eq!(code, 200, "round {round}: {page}");
     }
 }

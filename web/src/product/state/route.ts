@@ -38,13 +38,16 @@ export type CrewTab = (typeof CREW_TABS)[number];
 
 /**
  * The sub-views of the Review tab (`#/crew/review/dashboard`), the row the designs draw inside that tab (Crew Designs "20. Review
- * queue" names them; "23. Dashboard" draws this one). Only the Dashboard is built: the Merge queue, Digest, Trust and Background
- * sub-views are not drawn by the app, so no address names them.
+ * queue" names them; each frame below draws its own). The Merge queue is drawn by the `mergequeue-*` frames, the Digest by
+ * `digest-daily` and `digest-empty`, and the Dashboard by the `dash-*` frames. The Trust and Background sub-views the row also
+ * names have no address yet, for different reasons: the `background-*` frames draw the Crew Background tab, which is built, and
+ * Trust's frames (`trust-scores`, `trust-reviewers`, `trust-low-sample`, `trust-crew-vs-solo`) are drawn but wait on three missing
+ * reads — rework, per-finding reviewer precision and solo runs.
  */
-export const CREW_REVIEW_VIEWS = ["dashboard"] as const;
+export const CREW_REVIEW_VIEWS = ["merge-queue", "digest", "dashboard"] as const;
 export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
 
-export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
+export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
 export type CrewSettingsPage = (typeof CREW_SETTINGS_PAGES)[number];
 
 /** Where the coverage map was opened from. It comes from the address the link carried, never from history: no origin, no way back drawn. */
@@ -93,8 +96,8 @@ export type Route =
   | { name: "tasks" }
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, and `repo` the project a sub-view that picks its own opens for. */
   | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string }
-  /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. */
-  | { name: "pulls"; project?: string; number?: number; branch?: string }
+  /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
+  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean }
   /** The issues of the connected trackers, or one issue by its tracker, scope and key (a key is unique only within a scope). Drawn only while the service reports issues. */
   | { name: "issues"; tracker?: string; scope?: string; key?: string };
 
@@ -108,6 +111,7 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   coverage: "capacity/coverage",
   escapes: "escapes",
   possible: "escapes/possible",
+  "escape-dashboard": "escapes/dashboard",
   "escape-settings": "escapes/settings",
   escape: "escapes/detail",
   backtest: "backtest",
@@ -118,7 +122,7 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   "lesson-add": "lessons/add",
   "skill-proposal": "lessons/proposal",
 };
-const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "lessons", "lesson", "lesson-add", "skill-proposal"];
+const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "lessons", "lesson", "lesson-add", "skill-proposal"];
 const CREW_PAGES_WITH_ORIGIN: readonly CrewSettingsPage[] = ["coverage"];
 const CREW_PAGES_WITH_ID: readonly CrewSettingsPage[] = ["escape", "report", "lesson", "skill-proposal"];
 
@@ -154,7 +158,7 @@ export function routeHref(route: Route): string {
       return route.repo !== undefined && route.view !== undefined ? `${base}?repo=${enc(route.repo)}` : base;
     }
     case "pulls":
-      if (route.project !== undefined && route.number !== undefined) return `#/pulls/${enc(route.project)}/${route.number}`;
+      if (route.project !== undefined && route.number !== undefined) return `#/pulls/${enc(route.project)}/${route.number}${route.run ? "?run=1" : ""}`;
       // A branch with no pull request: `branch/<name>` cannot be read as a number, so it never collides with the pull-request form.
       if (route.project !== undefined && route.branch !== undefined) return `#/pulls/${enc(route.project)}/branch/${enc(route.branch)}`;
       return "#/pulls";
@@ -254,7 +258,7 @@ export function parseRoute(hash: string): Route {
     }
     case "pulls": {
       const number = Number(second);
-      if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number };
+      if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number, ...(params.get("run") === "1" ? { run: true } : {}) };
       // `pulls/<project>/branch/<name>`: the branch that has no pull request yet.
       if (first && second === "branch" && third) return { name: "pulls", project: first, branch: third };
       return { name: "pulls" };

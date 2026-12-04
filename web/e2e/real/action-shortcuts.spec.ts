@@ -3,6 +3,8 @@ import { projectSettingsUrl, send, settled, startProject } from "./service";
 import { writeFileSync } from "node:fs";
 
 test("an action shortcut survives rename and can be cleared", async ({ page }) => {
+  // It starts a project, a thread, a terminal and held reads; alone it nears the default 30 s budget.
+  test.setTimeout(90_000);
   const { service, projectId } = await startProject({ fakeEngines: true });
   const heldReads: (() => void)[] = [];
   try {

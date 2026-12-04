@@ -60,6 +60,8 @@ pub struct HostDriver {
     pool: Arc<Pool>,
     /// The person's own program (`claude`), which the SDK drives.
     program: String,
+    /// The launch arguments the person configured for `program`; only Pi sends them.
+    args: Vec<String>,
     /// The ACP agent this driver starts; `None` for every other family.
     acp: Option<HostAcpAgent>,
     path: PathSetting,
@@ -93,6 +95,7 @@ impl HostDriver {
             inner,
             pool,
             program,
+            args: Vec::new(),
             acp,
             path: always_sdk(),
             #[cfg(test)]
@@ -106,11 +109,19 @@ impl HostDriver {
             inner,
             pool,
             program: String::new(),
+            args: Vec::new(),
             acp: Some(agent),
             path: always_sdk(),
             #[cfg(test)]
             history_root: None,
         }
+    }
+
+    /// The launch arguments the person configured for the program.
+    #[must_use]
+    pub fn with_args(mut self, args: Vec<String>) -> Self {
+        self.args = args;
+        self
     }
 
     /// Lets the person's setting pick the path for each run.
@@ -144,9 +155,14 @@ impl HostDriver {
         Ok(None)
     }
 
-    /// The turn's text alone: Orbyn's context goes in the system prompt (`options`).
-    fn message(spec: &RunSpec) -> &str {
-        &spec.user_prompt
+    /// The turn's text. Orbyn's context goes in the system prompt (`options`) for the families that
+    /// carry one; Pi's options have no such channel, so its message is the whole prompt.
+    fn message<'a>(family: &str, spec: &'a RunSpec) -> &'a str {
+        if family == "pi" {
+            &spec.prompt
+        } else {
+            &spec.user_prompt
+        }
     }
 }
 
@@ -193,8 +209,10 @@ fn begin_failed(family: &str, resume: bool, engine_id: &str, error: RequestError
     refused(error)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn begin(
     connection: &Arc<Connection>,
+    family: &str,
     spec: &RunSpec,
     options: (Value, Value),
     confinement: Option<Value>,
@@ -234,7 +252,7 @@ async fn begin(
             "send",
             json!({
                 "sessionId": spec.run_id,
-                "message": HostDriver::message(spec),
+                "message": HostDriver::message(family, spec),
                 "messageId": message_id,
                 "options": send_options,
             }),
@@ -248,10 +266,16 @@ async fn begin(
 impl EngineDriver for HostDriver {
     fn descriptor(&self) -> EngineDescriptor {
         let mut descriptor = self.inner.descriptor();
-        // The Cursor SDK has no approval request: its one mode is No approvals, whatever the Rust driver offered.
-        if self.pool.family == "cursor" {
+        // The Cursor SDK and Pi have no approval request: the one mode is No approvals, whatever the Rust driver offered.
+        if matches!(self.pool.family.as_str(), "cursor" | "pi") {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
+        }
+        // Pi's options carry no MCP server, so the ACP driver's MCP skill tools never reach it. It
+        // advertises none, so the run's prompt names the library skills to read instead.
+        if self.pool.family == "pi" {
+            descriptor.capabilities.mcp = false;
+            descriptor.capabilities.skill_delivery.clear();
         }
         descriptor
     }
@@ -408,6 +432,7 @@ impl EngineDriver for HostDriver {
             "claude" => options::claude(&spec, claude_path.as_deref()),
             "cursor" => options::cursor(&spec),
             "muse" => options::muse(&spec),
+            "pi" => options::pi(&spec, &self.program, &self.args),
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
                 None => {
@@ -420,13 +445,14 @@ impl EngineDriver for HostDriver {
         };
         // Cursor's model and mode are per-send overrides as well as per-agent options; the
         // host hands them to `agent.send`. Muse takes the effort the same way.
-        let send_options = if matches!(family.as_str(), "cursor" | "muse") {
+        let send_options = if matches!(family.as_str(), "cursor" | "muse" | "pi") {
             options.clone()
         } else {
             json!({})
         };
         let (opened, accepted) = match begin(
             &connection,
+            &family,
             &spec,
             (options, send_options),
             confinement,
@@ -506,8 +532,8 @@ impl EngineDriver for HostDriver {
         refresh: bool,
         probe: &crate::agents::tools_report::ToolsProbe,
     ) -> Result<Option<orbyn_contracts::EngineTools>> {
-        // Muse Code has no ACP mode: the wrapped driver would start `muse` as an ACP agent, which it is not.
-        if self.pool.family == "muse" {
+        // Muse Code and Pi have no ACP mode: the wrapped driver would start them as ACP agents, which they are not.
+        if matches!(self.pool.family.as_str(), "muse" | "pi") {
             return Ok(None);
         }
         self.inner.tools(cwd, init, refresh, probe).await
@@ -518,7 +544,7 @@ impl EngineDriver for HostDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        if self.pool.family == "muse" {
+        if matches!(self.pool.family.as_str(), "muse" | "pi") {
             return Ok(None);
         }
         let Some(agent) = &self.acp else {

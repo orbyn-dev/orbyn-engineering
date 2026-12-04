@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "../../../api/client";
 import type { EngineModels, EngineStatus } from "../../../api/types";
 import type { ProviderEntry } from "../../../generated/ProviderEntry";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -42,6 +43,7 @@ beforeEach(() => {
   useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   setEngineHostApi(null);
   vi.unstubAllGlobals();
 });
@@ -134,4 +136,54 @@ it("leaves a signed-out or failed engine that is not ACP alone, and an installed
   expect(picker.queryByText("Start failed")).toBeNull();
   // The clean ACP engine keeps its model; the failed native engine gets no ACP "Start failed" row from this change.
   expect(picker.getByRole("option", { name: /kimi model/ })).toBeVisible();
+});
+
+/** The engine picker of the engine frames: Claude as two paths, then Codex, OpenCode, a signed-out Grok, Cursor and fx. */
+async function drawEnginePicker() {
+  // The picker loads each engine's models when it opens; answer with the fixture so a late load cannot replace the labels.
+  vi.spyOn(api, "models").mockImplementation(async (id: string) => models(id));
+  const managed = { managed: true } as EngineStatus["capabilities"];
+  const codex = engine("codex", "Codex", { tier: "native", capabilities: managed });
+  const opencode = engine("opencode", "OpenCode", { capabilities: managed });
+  const grok = engine("grok", "Grok", signedOut("Grok isn't signed in. Sign in with its own app, then try again.", { capabilities: managed }));
+  const cursor = engine("cursor", "Cursor", { capabilities: managed });
+  const fx = engine("fx", "fx");
+  serveProviders([entry("cursor", "Cursor", ["not_verified"]), entry("fx", "fx", ["unmanaged", "not_verified"]), entry("grok", "Grok", ["not_verified"])]);
+  const picker = await open([claude, codex, opencode, grok, cursor, fx]);
+  const group = (name: string) => picker.getByRole("group", { name });
+
+  // One chip per engine, Claude's as its two paths, and the picker is the wide one while Claude is listed.
+  for (const name of ["All", "Claude (SDK)", "Claude (CLI)", "Codex", "OpenCode", "Grok", "Cursor", "fx (Unmanaged)"]) {
+    expect(picker.getByRole("button", { name })).toBeVisible();
+  }
+  expect(screen.getByRole("dialog", { name: "Choose a model" })).toHaveClass("has-claude-paths");
+  // Claude: a state word and a helper line under each path, and the models carry no Ready line of their own.
+  const sdk = group("Claude (SDK)");
+  expect(within(sdk).getByText("Ready")).toBeVisible();
+  expect(within(sdk).getByText("Runs through Orbyn’s engine host with the Claude Agent SDK, using your own Claude Code. Default.")).toBeVisible();
+  expect(within(sdk).getByRole("option", { name: /claude model/ })).toBeVisible();
+  const cli = group("Claude (CLI)");
+  expect(within(cli).getByText("Ready")).toBeVisible();
+  expect(within(cli).getByText("Runs your Claude Code directly, without the engine host.")).toBeVisible();
+  expect(within(cli).getByRole("option", { name: /claude model/ })).toBeVisible();
+  // The other engines list their models; a signed-out engine shows one state row in place of its models.
+  expect(within(group("Codex")).getByRole("option", { name: /codex model/ })).toBeVisible();
+  expect(await within(group("OpenCode")).findByRole("option", { name: /opencode model/ })).toBeVisible();
+  expect(within(group("Grok")).getAllByText("Signed out").length).toBeGreaterThan(0);
+  expect(within(group("Grok")).getByText("Grok isn't signed in. Sign in with its own app, then try again.")).toBeVisible();
+  expect(within(group("Grok")).queryByRole("option")).toBeNull();
+  // Cursor asks, so it carries Not verified alone; fx cannot ask, so it says Unmanaged first and Not verified second.
+  expect(await within(group("Cursor")).findByText("Not verified")).toBeVisible();
+  expect(within(group("Cursor")).queryByText("Unmanaged")).toBeNull();
+  expect(await within(group("fx")).findByText("Not verified")).toBeVisible();
+  expect(within(group("fx")).getByText("Unmanaged")).toBeVisible();
+}
+
+it("provider-picker: lists every engine with its state, Claude as the SDK and CLI paths, a signed-out engine as one state row", async () => {
+  await drawEnginePicker();
+});
+
+it("provider-picker-narrow: keeps the same engines, states and notes in a 640 px window", async () => {
+  setViewportWidth(640);
+  await drawEnginePicker();
 });

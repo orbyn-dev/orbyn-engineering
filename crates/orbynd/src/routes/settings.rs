@@ -264,12 +264,51 @@ async fn check_otlp(
     Json(state.core.check_otlp(&body.url).await)
 }
 
+/// The entry kinds a cleanup is limited to: `?kinds=worktree,log` or, on the POST, a JSON
+/// body `{"kinds":["worktree"]}`. The body wins. Neither means every kind.
+fn cleanup_kinds(
+    query: &HashMap<String, String>,
+    body: Option<Vec<String>>,
+) -> Option<Vec<String>> {
+    body.or_else(|| {
+        query
+            .get("kinds")
+            .map(|list| list.split(',').map(|kind| kind.trim().to_owned()).collect())
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct CleanupBody {
+    kinds: Option<Vec<String>>,
+}
+
 async fn storage_cleanup(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
 ) -> ApiResult<impl IntoResponse> {
     let dry_run = query.get("dry_run").is_some_and(|value| value == "true");
-    Ok(Json(state.core.storage_cleanup(dry_run).await?))
+    // The web client sends no body, so an empty one is the whole-cleanup request.
+    let from_body = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        serde_json::from_slice::<CleanupBody>(&body)
+            .map_err(|_| {
+                ApiFailure::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    "The request body is not valid: `kinds` must be a list of names.",
+                )
+            })?
+            .kinds
+    };
+    let kinds = cleanup_kinds(&query, from_body);
+    Ok(Json(
+        state
+            .core
+            .storage_cleanup(dry_run, kinds.as_deref())
+            .await?,
+    ))
 }
 
 /// The last check at once; `?refresh=1` checks now.
@@ -281,8 +320,12 @@ async fn dependency_health(
     Ok(Json(state.core.dependency_health(refresh).await?))
 }
 
-async fn storage_preview(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.storage_preview().await?))
+async fn storage_preview(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let kinds = cleanup_kinds(&query, None);
+    Ok(Json(state.core.storage_preview(kinds.as_deref()).await?))
 }
 
 async fn cleanup_report(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {

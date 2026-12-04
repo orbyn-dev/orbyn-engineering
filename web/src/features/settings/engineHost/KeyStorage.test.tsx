@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { PERSON_HEADER } from "../../../api/personKey";
 import { createEngineHostMock, storageFixtures } from "../../../../mock/engineHost";
-import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, setEngineHostApi } from "../../enginehost";
+import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice, setEngineHostApi } from "../../enginehost";
 import { KeyStorageGroup, KeyStorageRow } from "./KeyStorage";
 
 afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -52,10 +52,11 @@ it("draws the Behind a setting pill beside the API key title once, with the capt
   expect(screen.getByText("Built behind a setting, off until you turn it on.")).toBeVisible();
 });
 
-it("lists each engine with its state and the one action that fits it", async () => {
+it("enginehost-keychain-list, enginehost-keychain-list-narrow: lists each engine with its state and the one action that fits it", async () => {
   setEngineHostApi(createEngineHostMock());
   render(<KeyStorageGroup />);
   await table();
+  expect(screen.getByText("API key storage", { selector: ".set-grp" })).toBeVisible();
   expect(screen.getByText(/Orbyn keeps an API key in the system keychain and does not show it again\. It goes to the engine’s own service\./)).toBeVisible();
   expect(screen.getByText("Behind a setting")).toBeVisible();
   expect(within(rowOf("Cursor")).getByText("Saved in your keychain. It goes to Cursor.")).toBeVisible();
@@ -68,7 +69,7 @@ it("lists each engine with its state and the one action that fits it", async () 
   expect(within(rowOf("Antigravity")).getByRole("button", { name: "Choose…" })).toBeVisible();
 });
 
-it("asks first, and Not now writes nothing", async () => {
+it("enginehost-keychain-ask: asks first, and Not now writes nothing", async () => {
   const mock = createEngineHostMock();
   setEngineHostApi(mock);
   const user = userEvent.setup();
@@ -76,6 +77,9 @@ it("asks first, and Not now writes nothing", async () => {
   await user.click(await within(await table()).findByRole("button", { name: "Choose…" }));
   const dialog = await screen.findByRole("dialog", { name: "Let Orbyn keep Antigravity’s API key in your keychain?" });
   expect(within(dialog).getByText(/Orbyn would keep the key in the system keychain and would not show it again\. It goes to Antigravity\./)).toBeVisible();
+  expect(within(dialog).getByText(/If you don’t, Orbyn stores nothing and Antigravity uses its own sign-in\. You can remove the key at any time\./)).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Don’t store" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Continue" })).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Not now" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mock.writes).toEqual([]);
@@ -102,7 +106,7 @@ it("Don’t store is one decline write, however fast the clicks", async () => {
   expect(within(rowOf("Antigravity")).getByText("Declined")).toBeVisible();
 });
 
-it("Continue writes nothing and opens one hidden field; Save key stays dimmed while it is empty", async () => {
+it("enginehost-keychain-enter: Continue writes nothing and opens one hidden field; Save key stays dimmed while it is empty", async () => {
   const mock = createEngineHostMock();
   setEngineHostApi(mock);
   const user = userEvent.setup();
@@ -115,6 +119,7 @@ it("Continue writes nothing and opens one hidden field; Save key stays dimmed wh
   const field = within(dialog).getByLabelText("API key") as HTMLInputElement;
   expect(field.type).toBe("password");
   expect(within(dialog).queryByRole("button", { name: /show|copy/i })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Save key" })).toBeDisabled();
   expect(mock.writes).toEqual([]);
   await user.type(field, "x");
@@ -187,7 +192,7 @@ it("Cancel on the key dialog writes nothing and keeps no key", async () => {
   expect(baseElement.innerHTML).not.toContain(KEY);
 });
 
-it("Replace… opens the same field with its own sentence, and saving swaps the key", async () => {
+it("enginehost-keychain-replace: Replace… opens the same field with its own sentence, and saving swaps the key", async () => {
   const mock = createEngineHostMock();
   setEngineHostApi(mock);
   const user = userEvent.setup();
@@ -197,6 +202,8 @@ it("Replace… opens the same field with its own sentence, and saving swaps the 
   expect(within(dialog).getByText("Paste the new key. The saved key stays until the new one is saved; then Orbyn keeps only the new one.")).toBeVisible();
   const field = within(dialog).getByLabelText("New API key") as HTMLInputElement;
   expect(field.value).toBe("");
+  expect(within(dialog).getByText("Hidden while you type. Never written to a file or a log.")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeVisible();
   await user.type(field, KEY);
   await user.click(within(dialog).getByRole("button", { name: "Save key" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -231,7 +238,7 @@ it("says a locked keychain and a denied one apart, and a retry asks for the key 
   expect(seen).toHaveBeenCalledTimes(2);
 });
 
-it("Remove… asks first with a red button, deletes only what Orbyn saved and keeps threads running", async () => {
+it("enginehost-keychain-revoke: Remove… asks first with a red button, deletes only what Orbyn saved and keeps threads running", async () => {
   const mock = createEngineHostMock();
   const removeKey = mock.removeKey;
   let finishWrite!: () => void;
@@ -242,9 +249,11 @@ it("Remove… asks first with a red button, deletes only what Orbyn saved and ke
   render(<KeyStorageRow engineId="cursor" />);
   expect(await screen.findByText("Saved in your keychain")).toBeVisible();
   expect(screen.getByText(/Built behind a setting, off until you turn it on\./)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Replace…" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Remove…" }));
   const dialog = await screen.findByRole("dialog", { name: "Remove Cursor’s API key from the keychain?" });
   expect(within(dialog).getByText("Orbyn deletes the key it saved. Cursor uses its own sign-in again, or asks you to sign in. Threads already running keep going.")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Remove key" })).toHaveClass("btn-danger");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(mock.writes).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Remove…" }));
@@ -274,7 +283,7 @@ it("a failed removal says the key is still saved and offers Try again", async ()
   expect(mock.writes).toEqual(["remove:cursor", "remove:cursor"]);
 });
 
-it("shows a rejected key with Replace… and Remove… and never the key", async () => {
+it("enginehost-keychain-rejected: shows a rejected key with Replace… and Remove… and never the key", async () => {
   const rejected: KeyStorage[] = [{ ...storageFixtures()[0]!, choice: "rejected" }];
   setEngineHostApi(createEngineHostMock({ storage: rejected }));
   render(<KeyStorageRow engineId="cursor" />);
@@ -413,13 +422,17 @@ function stubService(start: Record<string, unknown>, keyAnswer: () => Response) 
 const NO_KEY = { engine: "cursor", opted_in: true, present: false, state: "not_saved" };
 const writes = <T extends { method: string }>(sent: T[]) => sent.filter((entry) => entry.method !== "GET");
 
-it("opted in with no key: the state comes from the service, so a reload shows it, with Retry and Remove opt-in", async () => {
+it("enginehost-keychain-nokey-detail: opted in with no key: the state comes from the service, so a reload shows it, with Retry and Remove opt-in", async () => {
   stubService(NO_KEY, () => new Response("{}", { status: 200 }));
   render(<KeyStorageRow engineId="cursor" />);
   expect(await screen.findByText("Opted in, no key saved. Orbyn stores nothing yet.")).toBeVisible();
   expect(screen.getByText("Opted in, no key")).toBeVisible();
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove opt-in" })).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("The key wasn’t saved. Retype it to try again, or remove the opt-in.");
+  expect(screen.getByText("Built behind a setting, off until you turn it on.")).toBeVisible();
+  // The opt-in is on and there is no key: nothing to replace or remove, and Choose… is not offered.
+  for (const name of ["Replace…", "Remove…", "Choose…"]) expect(screen.queryByRole("button", { name })).toBeNull();
 });
 
 it("a key write that fails after the opt-in succeeded leaves the opted-in state; Retry asks for the key again and sends only the key PUT", async () => {
@@ -467,7 +480,7 @@ it("Remove opt-in sends one PUT with opted_in false and returns the row to not a
   expect(out[0]).toMatchObject({ method: "PUT", url: "/api/settings/engine-credentials/cursor", body: JSON.stringify({ opted_in: false }) });
 });
 
-it("a refused Remove opt-in changes nothing, says so, and Retry sends the same request and never asks for a key", async () => {
+it("enginehost-keychain-nokey-remove-failed: a refused Remove opt-in changes nothing, says so, and Retry sends the same request and never asks for a key", async () => {
   let fail = true;
   const sent: { method: string; url: string; body?: string }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
@@ -484,6 +497,7 @@ it("a refused Remove opt-in changes nothing, says so, and Retry sends the same r
   expect(await screen.findByText("Orbyn couldn’t remove the opt-in. Try again.")).toBeVisible();
   expect(screen.getByText("Opted in, no key saved. Orbyn stores nothing yet.")).toBeVisible();
   expect(screen.getByText("Opted in, no key")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Remove opt-in" })).toBeVisible();
   fail = false;
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Orbyn stores nothing until you choose.")).toBeVisible();
@@ -493,4 +507,86 @@ it("a refused Remove opt-in changes nothing, says so, and Retry sends the same r
     `/api/settings/engine-credentials/cursor ${JSON.stringify({ opted_in: false })}`,
     `/api/settings/engine-credentials/cursor ${JSON.stringify({ opted_in: false })}`,
   ]);
+});
+
+it("enginehost-keychain-saved: the saved row says only Saved in your keychain, with Replace… and Remove…, and shows no part of the key", async () => {
+  setEngineHostApi(createEngineHostMock());
+  const { container } = render(<KeyStorageRow engineId="cursor" />);
+  expect(await screen.findByText("API key", { selector: ".setting-line-title" })).toBeVisible();
+  expect(screen.getByText("Behind a setting")).toBeVisible();
+  expect(screen.getByText("Saved in your keychain")).toBeVisible();
+  expect(screen.getByText("Saved")).toBeVisible();
+  expect(screen.getByText("Built behind a setting, off until you turn it on.")).toBeVisible();
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Replace…", "Remove…"]);
+  expect(screen.queryByRole("alert")).toBeNull();
+  // No key, no part of it, no last four characters, no date and no last-used time.
+  expect(container.textContent).not.toMatch(/sk-|•|\*\*\*|2026|last used|last four/i);
+});
+
+const keyRow = (choice: StorageChoice): KeyStorage[] => [{ engine_id: "cursor", name: "Cursor", choice }];
+const ROW_STATES: { choice: StorageChoice; line: string | null; chip: string; banner: string | null; buttons: string[]; spins?: boolean }[] = [
+  { choice: "not_asked", line: "Orbyn stores nothing until you choose.", chip: "Not asked", banner: null, buttons: ["Choose…"] },
+  { choice: "saving", line: "Saving it in your keychain…", chip: "Saving", banner: null, buttons: [], spins: true },
+  { choice: "saved", line: "Saved in your keychain", chip: "Saved", banner: null, buttons: ["Replace…", "Remove…"] },
+  { choice: "declined", line: "Orbyn stores nothing; Cursor keeps its own sign-in.", chip: "Declined", banner: null, buttons: ["Use keychain…"] },
+  { choice: "removing", line: "Removing it from the keychain…", chip: "Removing", banner: null, buttons: [], spins: true },
+  { choice: "locked", line: "Not saved. Orbyn stores nothing.", chip: "Locked", banner: "The keychain is locked. Unlock it, then try again.", buttons: ["Try again"] },
+  { choice: "denied", line: "Not saved. Orbyn stores nothing.", chip: "Denied",
+    banner: "The system didn’t let Orbyn use the keychain. Allow it in the system’s keychain settings, then try again.", buttons: ["Try again"] },
+  { choice: "rejected", line: "Saved in your keychain. Cursor rejected it.", chip: "Rejected", banner: "Cursor didn’t accept the saved key. Replace it or remove it.", buttons: ["Replace…", "Remove…"] },
+  { choice: "remove_failed", line: "Still saved in your keychain", chip: "Saved", banner: "Orbyn couldn’t remove the key from the keychain. Try again.", buttons: ["Try again", "Replace…", "Remove…"] },
+  { choice: "opted_in_no_key", line: "Opted in, no key saved. Orbyn stores nothing yet.", chip: "Opted in, no key",
+    banner: "The key wasn’t saved. Retype it to try again, or remove the opt-in.", buttons: ["Retry", "Remove opt-in"] },
+  // A choice the service sends that the app does not know reads Unknown, in a plain chip, with no line and no action.
+  { choice: "mystery" as StorageChoice, line: null, chip: "Unknown", banner: null, buttons: [] },
+];
+
+it("enginehost-keychain-card-states, enginehost-keychain-row-states: the API key row reads right in every state: line, chip, banner and the actions that fit", async () => {
+  for (const state of ROW_STATES) {
+    setEngineHostApi(createEngineHostMock({ storage: keyRow(state.choice) }));
+    const { container, unmount } = render(<KeyStorageRow engineId="cursor" />);
+    const where = `state ${state.choice}`;
+    expect(await screen.findByText("API key", { selector: ".setting-line-title" }), where).toBeVisible();
+    expect(screen.getByText("Behind a setting"), where).toBeVisible();
+    expect(screen.getByText(state.chip, { selector: ".set-pill" }), where).toBeVisible();
+    if (state.line === null) expect(container.querySelectorAll(".setting-line-text > .setting-line-desc"), where).toHaveLength(0);
+    else expect(screen.getByText(state.line, { selector: ".setting-line-desc" }), where).toBeVisible();
+    if (state.banner === null) expect(screen.queryByRole("alert"), where).toBeNull();
+    else expect(screen.getByRole("alert"), where).toHaveTextContent(state.banner);
+    expect(screen.queryAllByRole("button").map((button) => button.textContent), where).toEqual(state.buttons);
+    expect(container.querySelector(".set-pill .spin") !== null, where).toBe(state.spins === true);
+    unmount();
+  }
+});
+
+it("enginehost-keychain-nokey, enginehost-keychain-nokey-narrow: an opted-in engine with no key says so with Remove opt-in, and its banner's Retry asks for the key again", async () => {
+  const mock = createEngineHostMock({ storage: [
+    { engine_id: "cursor", name: "Cursor", choice: "opted_in_no_key" },
+    { engine_id: "codex", name: "Codex", choice: "saved" },
+    { engine_id: "antigravity", name: "Antigravity", choice: "not_asked" },
+  ] });
+  setEngineHostApi(mock);
+  const user = userEvent.setup();
+  render(<KeyStorageGroup />);
+  await table();
+  expect(screen.getByText("API key storage", { selector: ".set-grp" })).toBeVisible();
+  expect(screen.getByText("Behind a setting")).toBeVisible();
+  expect(screen.getByText(/Orbyn keeps an API key in the system keychain and does not show it again\. It goes to the engine’s own service\./)).toBeVisible();
+  const cursor = within(rowOf("Cursor"));
+  expect(cursor.getByText("Opted in, no key saved. Orbyn stores nothing yet.")).toBeVisible();
+  expect(cursor.getByText("Opted in, no key")).toBeVisible();
+  expect(cursor.getAllByRole("button").map((button) => button.textContent)).toEqual(["Remove opt-in"]);
+  const banner = screen.getByRole("alert");
+  expect(banner).toHaveTextContent("The key wasn’t saved. Retype it to try again, or remove the opt-in.");
+  expect(within(banner).getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(within(rowOf("Codex")).getByText("Saved in your keychain. It goes to Codex.")).toBeVisible();
+  expect(within(rowOf("Codex")).getByText("Saved")).toBeVisible();
+  expect(within(rowOf("Codex")).getByRole("button", { name: "Replace…" })).toBeVisible();
+  expect(within(rowOf("Antigravity")).getByText("Not asked yet. Orbyn stores nothing until you choose.")).toBeVisible();
+  expect(within(rowOf("Antigravity")).getByText("Not asked")).toBeVisible();
+  expect(within(rowOf("Antigravity")).getByRole("button", { name: "Choose…" })).toBeVisible();
+  // Retry opens the same key dialog Choose… leads to, and writes nothing until a key is saved.
+  await user.click(within(banner).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("dialog", { name: "Cursor API key" })).toBeVisible();
+  expect(mock.writes).toEqual([]);
 });

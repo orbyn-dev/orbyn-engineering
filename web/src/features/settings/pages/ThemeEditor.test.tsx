@@ -27,7 +27,7 @@ async function openEditor() {
   return user;
 }
 
-it("keeps the previous colour and names the reason when a token value isn't a colour", async () => {
+it("s-x-theme-editor-error: keeps the previous colour and names the reason when a token value isn't a colour", async () => {
   useUi.setState({ customColors: { "--color-primary": "#3b82f6" } });
   const user = await openEditor();
   const field = screen.getByRole("textbox", { name: "Button" });
@@ -38,7 +38,7 @@ it("keeps the previous colour and names the reason when a token value isn't a co
   expect(useUi.getState().customColors["--color-primary"]).toBe("rgba(0,0,0,.5)");
 });
 
-it("says why an import can't be read and changes nothing", async () => {
+it("s-x-theme-editor-error: says why an import can't be read and changes nothing", async () => {
   useUi.setState({ customColors: {} });
   const user = await openEditor();
   const bad = new File(['{\n  "colors": {\n    "--color-primary": "nope"\n  }\n}'], "light.json", { type: "application/json" });
@@ -60,7 +60,7 @@ it("writes the colours the stylesheet holds the way the editor shows them", () =
   expect(displayColour("#f6f6f6")).toBe("#f6f6f6");
 });
 
-it("lists one row per colour token in the design's order, with the Button token on the page's button colour", async () => {
+it("s-x-theme-editor: lists one row per colour token in the design's order, with the Button token on the page's button colour", async () => {
   useUi.setState({ customColors: {} });
   await openEditor();
   const names = screen.getAllByRole("textbox").map((field) => field.getAttribute("aria-label"));

@@ -59,6 +59,22 @@ const show = async (response: PullRequestDetail | Promise<PullRequestDetail>) =>
   await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 };
 
+/** The page opened the way the list's Crew run marker opens it: on the Run tab. */
+const showOnRun = async (response: PullRequestDetail = detail()) => {
+  vi.mocked(pullsApi.detail).mockImplementation(() => Promise.resolve(response));
+  render(<PullDetail layout="page" projectId="p" number={142} initialTab="run" />);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+};
+
+/** The run link read names a run; the Run page's own read has no service here, which is not what these tests are about. */
+const runLinkRead = () =>
+  vi.fn((input: unknown) =>
+    String(input).includes("/api/crew/flow/run-link")
+      ? Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 }))
+      : Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 })),
+  );
+
 beforeEach(() => {
   vi.useFakeTimers();
   useConnection.setState({ offline: false, serviceDown: false });
@@ -192,16 +208,21 @@ describe("one pull request as a page", () => {
     }
   });
 
-  it("names the failing check in a banner, links its log and blocks Merge", async () => {
+  it("pr-detail-failed: names the failing check in a banner, links its log and blocks Merge", async () => {
     await show(detail({ checks_state: "fail", checks: { total: 4, passing: 3, failing: 1, running: 0, failing_names: ["e2e (macOS)"] } }));
     const banner = screen.getByText("e2e (macOS) failed", { selector: "b" }).closest(".pulls-banner") as HTMLElement;
     expect(banner).toHaveTextContent("login ignores unsafe next values");
     expect(within(banner).getByRole("link", { name: "View log" })).toHaveAttribute("href", "https://example.com/log");
     expect(merge()).toBeDisabled();
     expect(screen.getByText("Merge is blocked by a failing check.")).toBeInTheDocument();
+    // The side card names the count, and each job says how it ended.
+    expect(screen.getByText("Checks").nextElementSibling).toHaveTextContent("1 failed");
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Passed", { selector: "b" })).toBeInTheDocument();
+    expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("Requested from @sam");
   });
 
-  it("names a conflict in ink, saying only what the service says", async () => {
+  it("pr-detail-conflict: names a conflict in ink, saying only what the service says", async () => {
     await show(detail({ review_state: "approved" }, "conflicting"));
     const banner = screen.getByText("Conflicts with main", { selector: "b" }).closest(".pulls-banner") as HTMLElement;
     expect(banner).toHaveTextContent("Conflicts with main Merging is blocked.");
@@ -209,9 +230,10 @@ describe("one pull request as a page", () => {
     expect(screen.getByText("Conflicts").nextElementSibling).toHaveTextContent("Yes");
     expect(screen.getByText("Conflicts").nextElementSibling).not.toHaveAttribute("data-tone");
     expect(merge()).toBeDisabled();
+    expect(screen.getByText("Resolve the conflict to merge.")).toBeInTheDocument();
   });
 
-  it("is amber for changes requested on the person's own pull request, and ink on someone else's", async () => {
+  it("pr-detail-changes: is amber for changes requested on the person's own pull request, and ink on someone else's", async () => {
     await show(detail({ review_state: "changes_requested", author: "me" }));
     const mine = document.querySelector(".pulls-banner") as HTMLElement;
     expect(mine).toHaveTextContent("Changes requested");
@@ -222,6 +244,9 @@ describe("one pull request as a page", () => {
     expect(document.querySelector(".pulls-banner")).toHaveTextContent("Changes requested");
     expect(document.querySelector(".pulls-banner")).not.toHaveAttribute("data-tone");
     expect(screen.getByText("Review").nextElementSibling).not.toHaveAttribute("data-tone");
+    expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("Changes requested");
+    expect(screen.getByText("Merge needs an approval.")).toBeInTheDocument();
+    expect(merge()).toBeDisabled();
   });
 
   it("says Checks are still running under a Merge that waits for them", async () => {
@@ -230,9 +255,13 @@ describe("one pull request as a page", () => {
     expect(merge()).toBeDisabled();
   });
 
-  it("offers Ready for review on a draft, which marks it ready", async () => {
+  it("pr-detail-draft: offers Ready for review on a draft, which marks it ready", async () => {
     await show(detail({ draft: true }));
     expect(screen.getByText("Draft. Nobody is asked to review it yet.")).toBeInTheDocument();
+    expect(screen.getByText("Status").nextElementSibling).toHaveTextContent("Draft");
+    expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("Not requested");
+    expect(screen.getByText("Mark it ready for review to merge.")).toBeInTheDocument();
+    expect(merge()).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Ready for review" }));
     expect(pullsApi.update).toHaveBeenCalledWith("p", 142, { draft: false });
   });
@@ -245,7 +274,7 @@ describe("one pull request as a page", () => {
     expect(document.querySelector(".pull-summary > b")).toHaveTextContent("Summary");
   });
 
-  it("shapes the loading page like the frame: a title bar, two cards of lines and a side card, drawn after the wait", async () => {
+  it("pr-detail-loading: shapes the loading page like the frame: a title bar, two cards of lines and a side card, drawn after the wait", async () => {
     let finish: (value: PullRequestDetail) => void = () => {};
     await show(new Promise<PullRequestDetail>((resolve) => { finish = resolve; }));
     expect(document.querySelector(".pull-skel-card")).toBeNull();
@@ -349,7 +378,7 @@ describe("one pull request as a page", () => {
     expect(pullsApi.linkedThreads).toHaveBeenCalledTimes(1);
   });
 
-  it("chooses the merge method and options from the Merge method menu", async () => {
+  it("pr-detail-merge-menu: chooses the merge method and options from the Merge method menu", async () => {
     await show(detail({ review_state: "approved" }));
     fireEvent.click(screen.getByRole("button", { name: /Squash and merge/ }));
     const menu = screen.getByRole("menu", { name: "Merge method" });
@@ -406,7 +435,7 @@ describe("one pull request as a page", () => {
     expect(menu.querySelectorAll(".menu-check")).toHaveLength(2);
   });
 
-  it("says it is offline, with Retry, and Merge waits for a connection", async () => {
+  it("pr-detail-offline: says it is offline, with Retry, and Merge waits for a connection", async () => {
     useConnection.setState({ offline: true });
     await show(detail());
     expect(screen.getByText(/You’re offline\. Showing what was loaded/)).toBeInTheDocument();
@@ -414,7 +443,7 @@ describe("one pull request as a page", () => {
     expect(merge()).toBeDisabled();
   });
 
-  it("says the details did not load when nothing is cached, and Try again asks again", async () => {
+  it("pr-detail-error-uncached: says the details did not load when nothing is cached, and Try again asks again", async () => {
     vi.mocked(pullsApi.detail).mockRejectedValue(new ApiFailure("bad_gateway", "no", 502));
     render(<PullDetail layout="page" projectId="p" number={142} />);
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
@@ -525,7 +554,7 @@ describe("Request changes", () => {
   const send = () => card().getByRole("button", { name: /^(Request changes|Try again)$/ });
   const flushAll = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 
-  it("opens a card under the merge row, and sends only once there is a note", async () => {
+  it("pr-review-open, pr-review-filled: opens a card under the merge row, and sends only once there is a note", async () => {
     vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
     await open();
     expect(screen.getByText("Your note is sent to the author.")).toBeInTheDocument();
@@ -537,7 +566,7 @@ describe("Request changes", () => {
     expect(pullsApi.review).toHaveBeenCalledWith("p", 142, "request_changes", "Reject //evil.com");
   });
 
-  it("shows a spinner and Requesting… while it waits, with the note and Cancel locked", async () => {
+  it("pr-review-busy: shows a spinner and Requesting… while it waits, with the note and Cancel locked", async () => {
     vi.spyOn(pullsApi, "review").mockReturnValue(new Promise(() => {}));
     await open();
     fireEvent.change(note(), { target: { value: "x" } });
@@ -548,7 +577,7 @@ describe("Request changes", () => {
     expect(card().getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
-  it("becomes a timeline entry, labels the title, and says so on the merge row", async () => {
+  it("pr-review-done: becomes a timeline entry, labels the title, and says so on the merge row", async () => {
     vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
     await open();
     fireEvent.change(note(), { target: { value: "Fix this" } });
@@ -561,7 +590,7 @@ describe("Request changes", () => {
     expect(screen.queryByRole("textbox", { name: "What needs to change?" })).toBeNull();
   });
 
-  it("keeps the note and says nothing was sent when the forge refuses", async () => {
+  it("pr-review-error: keeps the note and says nothing was sent when the forge refuses", async () => {
     vi.spyOn(pullsApi, "review").mockRejectedValue(new ApiFailure("git_failed", "boom", 409));
     await open();
     fireEvent.change(note(), { target: { value: "Keep me" } });
@@ -581,7 +610,7 @@ describe("Request changes", () => {
     expect(screen.getByText("GitHub doesn’t provide that here.")).toBeInTheDocument();
   });
 
-  it("will not request changes on your own pull request, and Approve is off too", async () => {
+  it("pr-review-own: will not request changes on your own pull request, and Approve is off too", async () => {
     asked();
     await show(detail({ review_state: "review_required", author: "me" }));
     expect(screen.getByText("You opened this pull request.")).toBeInTheDocument();
@@ -691,7 +720,7 @@ describe("the Run tab", () => {
     expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
   });
 
-  it("is drawn from the service's own run link when Crew Preview is on", async () => {
+  it("runpage: is drawn from the service's own run link when Crew Preview is on", async () => {
     const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
@@ -713,7 +742,7 @@ describe("the Run tab", () => {
     expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
   });
 
-  it("is absent when the service says no Crew task made the pull request", async () => {
+  it("runpage-none: is absent when the service says no Crew task made the pull request", async () => {
     const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
@@ -734,11 +763,70 @@ describe("the Run tab", () => {
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
     await show(detail());
-    const mark = screen.getByText("Crew run");
-    expect(mark).toHaveAttribute("title", "Made by a crew.");
+    const mark = screen.getByRole("button", { name: /^Crew run/ });
+    // The frame's own tooltip: the marker says what pressing it does, and it is a control that does it.
+    expect(mark).toHaveAttribute("title", "Made by a crew. Opens its run page.");
     expect(document.querySelector(".page-bar")).toContainElement(mark);
     expect(mark.previousElementSibling?.tagName).toBe("H1");
     expect(mark.nextElementSibling).toHaveClass("pull-sub");
+  });
+
+  it("opens the run page when the header's marker is pressed", async () => {
+    vi.stubGlobal("fetch", runLinkRead());
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(screen.getByRole("button", { name: /^Crew run/ }));
+    const run = screen.getByRole("tab", { name: "Run" });
+    expect(run).toHaveAttribute("aria-selected", "true");
+    // The panel is the Run tab's own, so the run page is what the page shows now.
+    expect(document.querySelector(".pull-page-body")).toHaveAttribute("aria-labelledby", run.id);
+  });
+
+  it("opens on the run page when the way in asked for it", async () => {
+    vi.stubGlobal("fetch", runLinkRead());
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("leaves the requested Run tab for the Summary when the run link read fails, as the doc says", async () => {
+    const fetch = vi.fn((input: unknown) =>
+      Promise.resolve(
+        String(input).includes("/api/crew/flow/run-link")
+          ? new Response(JSON.stringify({ code: "unavailable", message: "The service is not answering." }), { status: 503 })
+          : new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    // A failed read names no run: the tab is left out, no empty page is drawn, and the Summary is what the page shows.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^Summary/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText("Opening the run page")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the requested Run tab drawn and selected while its lookup is pending", async () => {
+    // A run link read that never answers: the tab the way in asked for stays drawn, selected and tabbable meanwhile.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    const run = screen.getByRole("tab", { name: "Run" });
+    expect(run).toHaveAttribute("aria-selected", "true");
+    expect(run).toHaveAttribute("tabindex", "0");
+    expect(screen.getByText("Opening the run page")).toBeInTheDocument();
+  });
+
+  it("leaves the run page for the Summary when no run link names a run", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await showOnRun();
+    expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /^Summary/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("draws no header mark when no crew task made the pull request", async () => {
