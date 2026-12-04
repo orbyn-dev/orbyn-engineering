@@ -15,7 +15,15 @@ const leaf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? pat
 
 /** What a run would remove: the worktrees the service says it would touch, never one it names but keeps. */
 const removable = (preview: CleanupPreview) => preview.entries.filter((entry) => entry.kind === "worktree" && entry.eligible === true);
-const held = (preview: CleanupPreview) => Number(preview.groups.find((group) => group.kind === "worktree")?.held ?? 0);
+/** Kept worktrees split by why: uncommitted changes, or another live thread using the folder. The in-use count is clamped to 0..held. */
+const kept = (preview: CleanupPreview) => {
+  const group = preview.groups.find((one) => one.kind === "worktree");
+  const total = Math.max(0, Number(group?.held ?? 0));
+  const inUse = Math.min(total, Math.max(0, Number(group?.held_in_use ?? 0)));
+  return { changes: total - inUse, inUse };
+};
+const changesHalf = (count: number) => `${count} more ${count === 1 ? "has" : "have"} uncommitted changes`;
+const inUseHalf = (count: number) => `${count} more ${count === 1 ? "is" : "are"} in use by another thread`;
 
 /** The row's line under "Delete settled worktrees" (s-x-worktrees-delete-reasons); null when nothing matches a rule. */
 export function deleteWorktreesLine(preview: CleanupPreview): string | null {
@@ -25,16 +33,19 @@ export function deleteWorktreesLine(preview: CleanupPreview): string | null {
   const bytes = Number(group?.bytes ?? 0);
   // A worktree too large to measure in full makes the size a floor.
   const size = group === undefined || (preview.partial && bytes === 0) ? null : preview.partial ? `at least ${sizeWords(bytes)}` : sizeWords(bytes);
-  const kept = held(preview);
+  const { changes, inUse } = kept(preview);
   // The service's own suffix for a size it could only measure in part, as it writes it after a reason.
   return `Removes ${noun(entries.length)} that ${entries.length === 1 ? "matches" : "match"} a cleanup rule${size ? ` (${size})` : ""} from disk${preview.partial ? "; measured only in part" : ""}.`
-    + (kept > 0 ? ` ${kept} more ${kept === 1 ? "has" : "have"} uncommitted changes and ${kept === 1 ? "is" : "are"} kept.` : "");
+    + (changes > 0 && inUse > 0 ? ` ${changesHalf(changes)} and ${inUseHalf(inUse)}; all are kept.`
+      : changes > 0 ? ` ${changesHalf(changes)} and ${changes === 1 ? "is" : "are"} kept.`
+      : inUse > 0 ? ` ${inUseHalf(inUse)} and ${inUse === 1 ? "is" : "are"} kept.` : "");
 }
 
 /** The confirmation for Delete settled worktrees: each worktree with the rule that matched, in muted text (s-x-worktrees-delete-reasons). */
 export function DeleteWorktreesDialog({ preview, onConfirm, onClose }: { preview: CleanupPreview; onConfirm(): Promise<void>; onClose(): void }) {
   const entries = removable(preview);
-  const kept = held(preview);
+  const { changes, inUse } = kept(preview);
+  const keptWhy = [changes > 0 ? `${changes} with uncommitted changes` : null, inUse > 0 ? `${inUse} in use by another thread` : null].filter(Boolean).join(", ");
   // Projects in the order the service names them; a worktree with no project comes last, under no heading.
   const projects = [...new Set(entries.flatMap((entry) => entry.project ? [entry.project.name] : []))];
   const sections = [...projects.map((name) => ({ name, entries: entries.filter((entry) => entry.project?.name === name) })),
@@ -50,7 +61,7 @@ export function DeleteWorktreesDialog({ preview, onConfirm, onClose }: { preview
           <b className="t3">{entry.reason}</b>
         </div>)}
       </Fragment>)}
-      {kept > 0 ? <div className="set-dlg-kv"><span>Kept</span><b>{kept} with uncommitted changes</b></div> : null}
+      {keptWhy ? <div className="set-dlg-kv"><span>Kept: {keptWhy}</span></div> : null}
     </div>
   </ConfirmDialog>;
 }

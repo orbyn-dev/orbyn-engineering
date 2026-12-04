@@ -15,7 +15,7 @@ const entry = (name: string, reason: string, project?: string, eligible = true):
   ({ kind: "worktree", path: `/work/${name}`, removed: false, reason, eligible, bytes: 1_000_000,
     ...(project ? { project: { id: `p-${project}`, name: project } } : {}) });
 const preview = (entries: Entry[], options: { held?: number; partial?: boolean } = {}): CleanupPreview => ({
-  groups: [{ kind: "worktree", count: entries.filter((one) => one.eligible).length, bytes: 2_100_000_000, held: options.held ?? 0 }],
+  groups: [{ kind: "worktree", count: entries.filter((one) => one.eligible).length, bytes: 2_100_000_000, held: options.held ?? 0, held_in_use: 0 }],
   count: entries.length, bytes: 2_100_000_000, partial: options.partial ?? false, entries,
 });
 const four = [

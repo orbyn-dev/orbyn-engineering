@@ -6,8 +6,8 @@ import { DeleteWorktreesDialog, deleteWorktreesLine } from "./DeleteWorktrees";
 
 const entry = (name: string, reason: string, eligible = true, bytes = 1_000_000) =>
   ({ kind: "worktree", path: `/work/${name}`, removed: false, reason, eligible, bytes: BigInt(bytes) });
-const preview = (entries: ReturnType<typeof entry>[], held = 0, partial = false): CleanupPreview => ({
-  groups: [{ kind: "worktree", count: BigInt(entries.filter((one) => one.eligible).length), bytes: BigInt(2_100_000_000), held: BigInt(held) }],
+const preview = (entries: ReturnType<typeof entry>[], held = 0, partial = false, inUse = 0): CleanupPreview => ({
+  groups: [{ kind: "worktree", count: BigInt(entries.filter((one) => one.eligible).length), bytes: BigInt(2_100_000_000), held: BigInt(held), held_in_use: BigInt(inUse) }],
   count: BigInt(entries.length), bytes: BigInt(2_100_000_000), partial, entries,
 } as unknown as CleanupPreview);
 
@@ -42,7 +42,7 @@ it("leaves out an entry the run would not remove, and counts only the rest", () 
   const { dialog } = open(preview([...three, entry("dirty", "Merged into main", false)], 1));
   expect(within(dialog).queryByText("dirty")).toBeNull();
   expect(within(dialog).getByRole("heading", { name: "Delete 3 worktrees?" })).toBeVisible();
-  expect(within(dialog).getByText("1 with uncommitted changes")).toBeVisible();
+  expect(within(dialog).getByText("Kept: 1 with uncommitted changes")).toBeVisible();
 });
 
 it("keeps the partial notice as part of the reason", () => {
@@ -69,4 +69,25 @@ it("words the row with the count and size, and what is kept", () => {
   expect(deleteWorktreesLine(preview([entry("only", "Merged into main")]))).toBe("Removes 1 worktree that matches a cleanup rule (2.1 GB) from disk.");
   expect(deleteWorktreesLine(preview(three, 0, true))).toBe("Removes 3 worktrees that match a cleanup rule (at least 2.1 GB) from disk; measured only in part.");
   expect(deleteWorktreesLine(preview([], 0))).toBeNull();
+});
+
+it("names why worktrees are kept in one Kept row", () => {
+  expect(within(open(preview(three, 3, false, 2)).dialog).getByText("Kept: 1 with uncommitted changes, 2 in use by another thread")).toBeVisible();
+});
+
+it("names only the group that applies in the Kept row", () => {
+  expect(within(open(preview(three, 2, false, 2)).dialog).getByText("Kept: 2 in use by another thread")).toBeVisible();
+});
+
+const base = "Removes 3 worktrees that match a cleanup rule (2.1 GB) from disk.";
+it.each([
+  [1, 0, "1 more has uncommitted changes and is kept."],
+  [3, 0, "3 more have uncommitted changes and are kept."],
+  [1, 1, "1 more is in use by another thread and is kept."],
+  [3, 3, "3 more are in use by another thread and are kept."],
+  [3, 2, "1 more has uncommitted changes and 2 more are in use by another thread; all are kept."],
+  [5, 2, "3 more have uncommitted changes and 2 more are in use by another thread; all are kept."],
+  [2, 9, "2 more are in use by another thread and are kept."],
+])("says why held=%i in_use=%i are kept", (held, inUse, sentence) => {
+  expect(deleteWorktreesLine(preview(three, held, false, inUse))).toBe(`${base} ${sentence}`);
 });
