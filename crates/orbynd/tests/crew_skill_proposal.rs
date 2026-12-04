@@ -11,7 +11,7 @@ mod support;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use support::{Options, Service, TempDir};
+use support::{Options, Service, TempDir, setup, text_of};
 
 const SECRET_REFUSAL: &str =
     "Not saved: this looks like it holds a secret. Edit it and save again.";
@@ -186,4 +186,56 @@ async fn approve_writes_the_skill_once_refuses_a_taken_name_and_a_secret() {
     assert_eq!(writes[0].1["lessons"].as_array().unwrap().len(), 3);
     assert!(!writes[0].1.to_string().contains("Dev seed lesson"));
     assert_eq!(audit_rows(&data, "crew.proposal.approve").len(), 1);
+}
+
+/// KC9, the MCP read: once a proposal is approved, a Codex-style engine reaches the new local
+/// skill through `skill_search` and `skill_load` (it has no native skill route), over the real
+/// service's MCP endpoint, and loads the same bytes Approve wrote.
+#[tokio::test]
+async fn an_approved_local_skill_is_found_and_loaded_through_the_mcp_tools() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(
+        &dir,
+        Options {
+            env: vec![
+                ("ORBYN_CREW_PREVIEW".into(), "1".into()),
+                ("ORBYN_DEV_SEED_PROPOSALS".into(), "1".into()),
+            ],
+            ..Options::default()
+        },
+        "codex",
+    )
+    .await;
+    let projects = service.json("/api/projects").await;
+    let repo = projects[0]["id"].as_str().unwrap().to_owned();
+    let id = seed(&service, &repo, "src/alpha").await;
+    let proposed = proposal(&service, &repo, &id).await;
+    let (status, approved) = service
+        .send(
+            &format!("/api/crew/skill-proposals/{id}/approve"),
+            json!({ "text": proposed["text"], "rev": proposed["rev"] }),
+        )
+        .await;
+    assert_eq!(status, 200, "{approved}");
+    let name = "crew-escape-src-alpha";
+
+    // One thread per call, so each reply is read on its own.
+    let call = async |thread: &str, tool: &str, args: Value| {
+        service
+            .admit(thread, &format!("[mcp-call:{tool}]{args}[/mcp-call]"))
+            .await;
+        assert_eq!(service.finished(thread).await, "completed");
+        text_of(&service.all_events(thread).await)
+    };
+    let second = service.thread(&repo, "codex").await;
+    let found = call(&thread, "skill_search", json!({ "query": "alpha" })).await;
+    assert!(found.contains("tool error=false"), "{found}");
+    assert!(found.contains(name), "{found}");
+    let loaded = call(&second, "skill_load", json!({ "name": name })).await;
+    assert!(loaded.contains("tool error=false"), "{loaded}");
+    assert!(
+        loaded.contains("- Dev seed lesson 1 for src/alpha."),
+        "{loaded}"
+    );
+    service.stop().await;
 }
