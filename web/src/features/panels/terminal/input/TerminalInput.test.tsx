@@ -77,7 +77,7 @@ describe("terminal input", () => {
     expect(queued()[0]?.body).toEqual({ prompt: "why is it slow?", attachment_ids: [] });
     expect(prompts()).toHaveLength(0);
   });
-  it("Undo withdraws the prompt and puts the text back", async () => {
+  it("english-undo: Undo withdraws the prompt and puts the text back", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Enter}");
     await waitFor(() => expect(prompts()).toHaveLength(1));
@@ -92,7 +92,7 @@ describe("terminal input", () => {
     expect(write).toHaveBeenCalledWith("make sure the tests pass\r");
     expect(prompts()).toHaveLength(0);
   });
-  it("Esc keeps a suggested prompt in the shell", async () => {
+  it("english-detected: Esc keeps a suggested prompt in the shell", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Escape}");
     expect(screen.getByText(/Nothing is sent to Claude/)).toBeTruthy();
@@ -118,19 +118,27 @@ describe("terminal input", () => {
     expect(prompts()[0]?.body).toEqual({ prompt: "ls -la | grep x", purpose: "terminal_proposal" });
     expect(write).not.toHaveBeenCalled();
   });
-  it("does not run a question in the shell when the engine is signed out, and says so", async () => {
+  it("english-signedout: does not run a question in the shell when the engine is signed out, and says so", async () => {
     const { field, user } = setup({ auth: "logged_out" });
     await user.type(field, "why is it slow?{Enter}");
     expect(write).not.toHaveBeenCalled();
     expect(prompts()).toHaveLength(0);
     expect(screen.getByText(/not signed in/)).toBeTruthy();
+    expect(screen.getByText("Claude is not signed in, so this was not sent. It is not run in the shell either.")).toBeTruthy();
+    expect(document.querySelector(".term-input-chip")).toHaveTextContent("Not sent");
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run in the shell instead" })).toBeTruthy();
   });
-  it("does not run a question in the shell when offline", async () => {
+  it("english-offline: does not run a question in the shell when offline", async () => {
     useConnection.setState({ offline: true });
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Enter}");
     expect(write).not.toHaveBeenCalled();
     expect(screen.getByText(/can't be reached/)).toBeTruthy();
+    expect(screen.getByText("Claude can't be reached, so this was not sent. It is not run in the shell either.")).toBeTruthy();
+    expect(document.querySelector(".term-input-chip")).toHaveTextContent("Not sent");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run in the shell instead" })).toBeTruthy();
   });
   it("input-paste: holds a long paste aside and runs it only on a second Enter", async () => {
     const { field, user } = setup();
