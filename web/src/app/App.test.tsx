@@ -812,6 +812,68 @@ describe("App against the mock API", () => {
     search.mockRestore();
   });
 
+  /** Ctrl+P on a thread, then `redir` typed, with the checkout's search answering `answer`. */
+  async function goToFile(answer: () => ReturnType<typeof api.searchFiles>) {
+    const user = userEvent.setup();
+    const search = vi.spyOn(api, "searchFiles").mockImplementation(answer);
+    go("#/threads/t-done");
+    render(<App />);
+    await screen.findByRole("textbox", { name: /^Message/ });
+    await user.keyboard("{Control>}p{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.type(within(palette).getByRole("combobox", { name: "Search" }), "redir");
+    return { user, palette, search };
+  }
+
+  it("palette-go-to-file: each row is a file icon and the path, under the Go to file heading, and nothing else", async () => {
+    const { palette, search } = await goToFile(async () => [
+      { path: "auth/redirect.ts", line: 0, text: "" },
+      { path: "auth/redirect.test.ts", line: 0, text: "" },
+      { path: "web/pages/redirectNotice.tsx", line: 0, text: "" },
+    ]);
+    await within(palette).findByText("auth/redirect.ts");
+    expect(palette.querySelector(".palette-group")).toHaveTextContent("Go to file");
+    const rows = [...palette.querySelectorAll<HTMLButtonElement>("#palette-list button")];
+    expect(rows.map((row) => row.textContent)).toEqual(["auth/redirect.ts", "auth/redirect.test.ts", "web/pages/redirectNotice.tsx"]);
+    for (const row of rows) {
+      expect(row.querySelector("svg")).not.toBeNull();
+      expect(row.querySelectorAll("span")).toHaveLength(1);
+    }
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: Enter opens the highlighted file in a panel tab and closes the palette", async () => {
+    const { user, palette, search } = await goToFile(async () => [
+      { path: "auth/redirect.ts", line: 0, text: "" },
+      { path: "auth/redirect.test.ts", line: 0, text: "" },
+    ]);
+    await within(palette).findByText("auth/redirect.ts");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    const ui = useUi.getState();
+    expect(ui.panelOpen).toBe(true);
+    expect(ui.panelTab).toBe(fileTabId({ kind: "thread", path: "auth/redirect.test.ts" }));
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: a search that finds nothing says No results", async () => {
+    const { palette, search } = await goToFile(async () => []);
+    expect(await within(palette).findByText("No results")).toBeInTheDocument();
+    expect(palette.querySelectorAll("#palette-list button")).toHaveLength(0);
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: a repository that is not trusted gets a note instead of an empty list", async () => {
+    const { palette, search } = await goToFile(async () => {
+      throw new ApiFailure("repo_untrusted", "Trust this repository to search its files.", 409);
+    });
+    const note = await within(palette).findByRole("status");
+    expect(note).toHaveTextContent("Trust this repository to search its files.");
+    expect(within(palette).queryByText("No results")).toBeNull();
+    expect(palette.querySelectorAll("#palette-list button")).toHaveLength(0);
+    search.mockRestore();
+  });
+
   it("settles a thread from its menu", async () => {
     const user = userEvent.setup();
     render(<App />);
