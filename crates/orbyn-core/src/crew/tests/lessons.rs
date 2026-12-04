@@ -273,6 +273,7 @@ async fn a_person_who_reverts_a_merge_leaves_one_revert_lesson() {
                 merge_commit: record.merge_commit.clone(),
                 text: None,
                 reason: None,
+                scope: None,
             },
             Answering::Revert,
             NOW + 10,

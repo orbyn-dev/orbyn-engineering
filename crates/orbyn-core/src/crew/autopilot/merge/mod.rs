@@ -15,6 +15,7 @@ mod guard;
 mod holds;
 mod queue;
 mod recover;
+mod revert_scope;
 mod review_queue;
 mod risk;
 mod tool;

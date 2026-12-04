@@ -752,22 +752,27 @@ impl Core {
 
     /// The merges after this one on its branch, which a revert has to leave alone or ask about. A read: the check that decides is
     /// the revert's own.
-    pub fn autopilot_revert_check(&self, task_id: &str) -> Result<wire::AutopilotRevertCheck> {
+    pub async fn autopilot_revert_check(
+        &self,
+        task_id: &str,
+    ) -> Result<wire::AutopilotRevertCheck> {
         self.crew_preview_only()?;
         valid_id(task_id)?;
         let record = self
             .store
             .crew_merge(task_id)?
             .ok_or_else(|| CoreError::NotFound("merge".into()))?;
-        let later: Vec<wire::AutopilotLaterMerge> = self
-            .store
-            .crew_merges(&record.repo, &record.branch)?
+        let later_records = super::revert_scope::later_merges(self, &record)?;
+        // The same verdict the refusal uses, so the read and the answer always agree.
+        let verdicts = super::revert_scope::depends(&record, &later_records).await;
+        let later: Vec<wire::AutopilotLaterMerge> = later_records
             .into_iter()
-            .filter(|m| m.id > record.id && m.review_state != "reverted")
-            .map(|m| wire::AutopilotLaterMerge {
+            .zip(verdicts)
+            .map(|(m, depends)| wire::AutopilotLaterMerge {
                 risk: risk_wire(&m.risk),
                 task_id: m.task_id,
                 merge_commit: m.merge_commit,
+                depends,
             })
             .collect();
         let (later_merges, truncated) = cap(later, LATER_MAX);
@@ -804,8 +809,12 @@ impl Core {
                 "This merge changed since it was shown. Reload the Review queue.".into(),
             ));
         }
-        if body.reason.is_some() && !matches!(answering, Answering::Revert) {
-            return Err(CoreError::Invalid("Only a revert takes a reason.".into()));
+        if (body.reason.is_some() || body.scope.is_some())
+            && !matches!(answering, Answering::Revert)
+        {
+            return Err(CoreError::Invalid(
+                "Only a revert takes a reason or a scope.".into(),
+            ));
         }
         let mut reason = None;
         let answer = match answering {
@@ -839,14 +848,31 @@ impl Core {
             branch: record.branch.clone(),
             owed: None,
         };
-        let commit = self
-            .crew_answer_review(task_id, answer, &target, now)
-            .await?;
-        // A person's local revert is a lesson of its own (source 2), written after the branch moved; a forge revert
-        // only queues the corrective PR, so nothing is reverted yet and nothing is learned. Neither can fail the act.
-        if matches!(answering, Answering::Revert) && commit.is_some() {
-            self.learn_person_merge_revert(task_id);
+        let scope = body.scope.unwrap_or(wire::AutopilotRevertScope::Alone);
+        let forge = self.store.crew_forge_merge(task_id)?.is_some();
+        if forge && scope == wire::AutopilotRevertScope::WithLater {
+            return Err(CoreError::Invalid(
+                "A forge merge is reverted by its corrective PR, alone; it cannot be reverted with later merges.".into(),
+            ));
         }
+        // A local revert goes through the scoped path, which learns from each revert it makes; a forge revert only queues the
+        // corrective PR, so nothing is reverted yet and nothing is learned.
+        let (commit, revert_commits) = if matches!(answering, Answering::Revert) && !forge {
+            let made = self
+                .crew_revert_scoped(task_id, reason.as_deref(), scope, &target, now)
+                .await?;
+            let commits: Vec<String> = made.into_iter().map(|(_, commit)| commit).collect();
+            (commits.last().cloned(), commits)
+        } else {
+            let commit = self
+                .crew_answer_review(task_id, answer, &target, now)
+                .await?;
+            if matches!(answering, Answering::Revert) && commit.is_some() {
+                self.learn_person_merge_revert(task_id);
+            }
+            let commits = commit.iter().cloned().collect();
+            (commit, commits)
+        };
         // A forge revert queues a corrective PR: show exactly which commit will be pushed onto which base.
         let correction = if matches!(answering, Answering::Revert) {
             self.store.crew_forge_correction(task_id)?
@@ -862,6 +888,7 @@ impl Core {
                 .review_state,
             revert_commit: commit,
             reason,
+            revert_commits,
             candidate: correction.as_ref().map(|c| c.candidate.clone()),
             base: correction.map(|c| c.base),
         })

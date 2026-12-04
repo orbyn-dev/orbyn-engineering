@@ -161,6 +161,7 @@ async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr
                         merge_commit: original.merge_commit.clone(),
                         text: None,
                         reason: None,
+                        scope: None,
                     },
                     crate::crew::Answering::Revert,
                     NOW + 1,

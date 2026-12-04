@@ -839,6 +839,22 @@ reverted (`crew_merges.reverted_reason`, migration 100). The answer returns it a
 corrective PR is queued and read only after it merges. `GET .../revert-check` returns `revert_estimate: {usd?, tokens?, minutes?} | null`.
 It is `null` today: the core stores no duration or engine use for a revert, and the original task's cost is never reused.
 
+**Revert with later merges.** `GET .../revert-check` marks each later merge `depends: true|false`. A later merge depends on the one
+reverted when the files it changed intersect the files that merge changed: each merge's files are
+`git diff-tree -r --name-only --no-renames -z <before_commit> <merge_commit>` in the repository the merge record names. This
+file-level overlap is a deliberately conservative proxy, not a proof of a real dependency. When either merge's files cannot be read,
+the later merge depends (fail closed; there is no note field to say so). The revert body takes `scope`: `alone` (the default) or
+`with_later`. `alone` is refused with a 400 ("N later merges depend on this one ...") while any later merge depends, with no
+downgrade to a warning; the refusal and the check use the same function, so they agree. `with_later` reverts the merge together with
+every later non-reverted merge that depends on it, transitively (a merge that overlaps a dependent's files goes too), newest first,
+one revert commit per merge, each through the single-merge revert (its own checks, compare-and-swap and record) under the one merge
+lock; the same `reason` is stored on each. The answer's `revert_commits` lists the commits in the order made (one for `alone`),
+and `revert_commit` is the last, the revert of the merge asked about. If a revert in the run fails, the run stops and the answer is a
+400 naming the commits already made and the merge that stopped it; those reverts stand (the branch moved and those merges read
+`reverted`), none is undone, and the rest are not attempted. A forge merge takes `alone` only (its corrective PR is queued, not made),
+and `with_later` on one is refused. The guard is on this answer; the core's own `crew_answer_review` and the watch's automatic
+revert are unchanged. The check lists at most 50 later merges; the refusal counts all of them.
+
 The marker `crew::changes` lists the Crew routes that change state, as `account::changes` does for the account, and N1 refuses an agent's
 request to any of them (or to any path under `/api/crew` that is not a listed read) in every mode. The route-table test checks the list
 against the router. N1 reads a command word by word with the quotes off, and undoes `//`, `/./` and `/x/../` first; it does not see a path built from a variable, string pieces or a script the agent wrote, which is the sandbox's work (#441). The person's answers to a held command are in the next paragraph.
