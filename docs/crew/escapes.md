@@ -2,7 +2,7 @@
 
 Design note for the escape backend (beta item 4k, U2). Status: PRs 1 to 4 are built, the web screens of PR 5 (5a-5c) are built, and
 capacity-pressure retention (issue #686, built in #757, migration 58) is built, as the as-built sections below record.
-Not built: the report backend (so `escape-dashboard` stays drawn) and the web wiring of the per-area counts read, the Review
+Not built: the web wiring of the report and of the per-area counts read (so `escape-dashboard` stays drawn), the Review
 queue that would open `escape-report`'s mark dialog and the scan from the merge and revert paths. Retention
 is capacity-driven, not age-based: nothing is pruned until a project's log is full. The screens are Crew Designs v79 on the real reads
 (`escape-*`, [crew.md](../crew.md) "slice 4f, UI part C"); 22 of 28 frames are live and six are still drawn: four redrawn at v79 and
@@ -70,6 +70,31 @@ counts, checks added, being written and failed, and a per-week series, grouped b
 (`risk::area_of`) and **lane**. A group under 10 merges returns `rate: null`, `low_sample: true`; a rate uses confirmed escapes only. An escape counts
 against the engine, model and area copied from the merge **when logged**. A hard-deleted lead thread drops out, as for 4j.
 
+**As built: the report.** `GET /api/crew/escapes/report?project=<id>&days=<30|60|90>` (core: `crew/escapes/report.rs`; wire types
+`EscapeReport` and its parts in `crates/orbyn-contracts/src/crew_escapes.rs`, generated to `web/src/generated/EscapeReport.ts`). `days`
+defaults to 60; any other value is `400 invalid_input`; an unknown project is refused (404), never served as an empty report. A read:
+class **Local**, in `READS`, writes nothing, and **display only** (the Router and every gate ignore it). Answer, snake_case:
+
+- `project`, `days`, `as_of` (Unix s), `min_merges` (the stored threshold the log and the counts use), `merges`, `possible`, `confirmed`,
+  `dismissed` (never added together), `reverted` (escapes whose source is a revert, in any state: also counted in their own state).
+- `gaps` `{test_gap, tooling_gap, unset}`: confirmed escapes by gap. `checks` `{added, being_written, failed}` over the window's escapes,
+  from `crew_escape_checks.state`: `merged` is `added`; `proposed`, `writing` and `proven` (not yet merged) are `being_written`;
+  `failed` is `failed`; `withdrawn` is in none.
+- `weeks`: `[{week_start, merges, possible, confirmed}]`, every week the window touches, oldest first, empty weeks as zeros;
+  `week_start` is the UTC Monday 00:00 in Unix s. A merge and its escape are counted in the week the merge reached the branch; a
+  dismissed escape is in no weekly column.
+- `by_engine`, `by_area`, `by_lane`: each `{rows, truncated}`, a row `{key, model (string or null), merges (number or null), possible,
+  confirmed, dismissed, rate (number or null), low_sample}`. At most 16 rows (`ESCAPE_REPORT_ROWS_MAX`), busiest first (merges, then
+  escapes, then key); `truncated` says when more groups existed, and the top-level `merges` counts every group.
+- **Rate** = confirmed / merges as a fraction from 0 to 1; possible and dismissed are left out. `rate` is null and `low_sample` true
+  when `merges < min_merges` (the doc's 10 is the default) or `merges` is null.
+- **What merges record.** A merge row has an engine and areas, no model and no lane. So `by_engine` has one row per engine with its
+  merges and rate, plus one row per (engine, model) for an escape that carries a model: `merges` null, `rate` null, `low_sample`
+  true, `model` set. An escape with no model is in the engine row only. `by_area` counts a merge in each area it touched and an escape
+  in each area copied onto it. `by_lane` rows are escape counts alone (`merges` null, no rate); an escape with no lane is keyed
+  `unknown`. Escapes use the engine, model, area and lane copied onto them when they were logged.
+- Merges use the counts read's query, so a hard-deleted lead thread drops out as for 4j. A damaged log is `500 unreadable`.
+
 **As built: the per-area counts.** `GET /escapes/counts?project=&area=` answers one area of that report (built with the escape log's
 own window, `report_days`): the merges in the window that touched the area and the escapes logged against them, one row per engine,
 possible, confirmed and dismissed never added together and **no rate**. `low_sample` is the log's own test (fewer merges in the area
@@ -88,8 +113,8 @@ service. The table keeps the read each frame needs; `web/mock/` has no escape da
 (path in `docs/match-kit.md`).
 
 Still drawn on sample data, every button disabled: `escape-report`, `escape-dashboard`, `escape-route-counts`, `-route-shifted`,
-`escape-create-check` and `-tooling`. The per-area counts read the two route-counts frames draw is built (`/escapes/counts`); they
-stay drawn until they are wired to it.
+`escape-create-check` and `-tooling`. The per-area counts read the two route-counts frames draw is built (`/escapes/counts`), and so is
+the report the dashboard needs (`/escapes/report`); the frames stay drawn until they are wired to them.
 
 | Frame | Needs |
 | --- | --- |
@@ -97,7 +122,7 @@ stay drawn until they are wired to it.
 | `escape-possible` | `GET /escapes/possible`, `POST .../confirm`, `.../dismiss` |
 | `escape-create-check`, `-tooling`, `escape-report` | the Review queue's merge row, `POST /escapes/mark`, `POST .../check` |
 | `escape-detail`, `-detail-tooling`, `-check-invalid` | `GET /escapes/{id}`: events, the check and its proof results, counts against, area record |
-| `escape-dashboard`, `escape-narrow-*` | `GET /escapes/report` by week, engine, area, lane (narrow: layout only) |
+| `escape-dashboard`, `escape-narrow-*` | `GET /escapes/report` by week, engine, area, lane (**built**; narrow: layout only) |
 | `escape-route-counts`, `-route-shifted` | per-engine counts for the task's area (`GET /escapes/counts?project=&area=`, **built**); display only: the Router does not read them in v1 |
 | `escape-settings` | `GET /escapes/thresholds` (the stored config below); "ask each time" stays fixed in v1 |
 
@@ -146,8 +171,8 @@ Confirm, dismiss and gap take a `seen` token (a mismatch is `409 stale`, as area
 4. **Create a check.** Brief, proof, merge-queue path, `failed` state. Tests: passes-on-both refused; no lane removed; fake engine.
 5. **Report and screens.** `/report`, `/counts`, web client, bindings, mock, the 17 frames on real data. Tests: week buckets,
    low-sample boundary, web tests per frame state. Counts into the 4j breaker or Router tie-break are **not** in this plan.
-   Built so far: `/counts` only (its own paragraph under "Report", above). `/report`, the bindings of the two route-counts
-   frames and the 17-frames-on-real-data step are still open.
+   Built so far: `/counts` and `/report` (their own paragraphs under "Report", above). The web wiring of both (the dashboard and the
+   two route-counts frames) and the 17-frames-on-real-data step are still open.
 
 ## As built: PR 1, store and revert log
 
@@ -395,7 +420,7 @@ PR 1 to PR 4 already serve; 22 of the 28 frame ids in `web/src/features/crew/esc
   (5c) are the same log read in the design's 640 px window and its 320 px side panel.
 - **Still drawn samples, six.** `escape-report` (the Review item's mark dialog: the beta has no Review queue to open it from,
   and its how-found and the fix fields are Planned), `escape-dashboard` and `escape-route-counts` / `-shifted` (the report
-  route is not built; every figure is Not measured, never a zero; the per-area counts read those two frames draw **is** built,
+  route is built, only the wiring is missing; every figure is Not measured, never a zero; the per-area counts read those two frames draw **is** built,
   see "Report" above, and only the wiring is missing), and `escape-create-check*` (the
   v20 sample with the Review queue behind it; its dialog is built on the escape's own page, see Propose a check above).
   They are drawn at v79 with Planned pills, and `escape-create-check*` stays at v20.
@@ -413,8 +438,8 @@ PR 1 to PR 4 already serve; 22 of the 28 frame ids in `web/src/features/crew/esc
   The log read carries the total but no kept count and no retention result, so that figure reads Not measured with a Planned pill.
   The 20,000-event limit is not on the read, so the banner does not name it. The log's heading names the count the read returns; the narrow panel
   draws the frame's first four cards, the narrow window the page's rows. Rate, gap and check counts read Not measured while the
-  report route does not exist.
-- **Not built.** The report backend (`/escapes/report`; its per-area counts read is built, above) and the web wiring of either; a
+  report route is not wired to them.
+- **Not built.** The web wiring of the report (`/escapes/report`, built) and of the per-area counts read (built); a
   merged escape's "Merged to main" timeline row and the escape page's as-of line are absent because
   the detail read carries no `as_of` (the log read does, and its page shows it) and no read carries the merge row; the Review queue item that would open Propose a check is not in the beta, so the dialog opens from the escape's own page.
 

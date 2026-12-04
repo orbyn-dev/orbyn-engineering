@@ -606,6 +606,108 @@ fn header<'a>(response: &'a reqwest::Response, name: &str) -> &'a str {
         .unwrap_or("")
 }
 
+const READ_CAP: u64 = 4 * 1024 * 1024;
+const FULL_CAP: u64 = 32 * 1024 * 1024;
+
+/// A file read with `full=true` when `full` is set.
+async fn read_sized(service: &Service, thread: &str, path: &str, full: bool) -> (u16, Value) {
+    let mut request = service
+        .get(&format!("/api/threads/{thread}/files/content"))
+        .query(&[("path", path)]);
+    if full {
+        request = request.query(&[("full", "true")]);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+fn text_file(root: &std::path::Path, name: &str, size: u64) {
+    std::fs::write(root.join(name), vec![b'a'; usize::try_from(size).unwrap()]).unwrap();
+}
+
+#[tokio::test]
+async fn a_read_states_its_cap_and_whether_the_file_can_be_written() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    let root = checkout(&service, &thread).await;
+    std::fs::write(root.join("open.txt"), "hi").unwrap();
+    std::fs::write(root.join("locked.txt"), "hi").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            root.join("locked.txt"),
+            std::fs::Permissions::from_mode(0o444),
+        )
+        .unwrap();
+    }
+    let (_, open) = read_sized(&service, &thread, "open.txt", false).await;
+    assert_eq!(open["max_bytes"], READ_CAP, "{open}");
+    assert_eq!(open["read_only"], false, "{open}");
+    #[cfg(unix)]
+    {
+        let (_, locked) = read_sized(&service, &thread, "locked.txt", false).await;
+        assert_eq!(locked["read_only"], true, "{locked}");
+    }
+}
+
+#[tokio::test]
+async fn a_read_stops_at_the_cap_exactly_and_full_opens_what_it_stopped() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    let root = checkout(&service, &thread).await;
+    text_file(&root, "at.txt", READ_CAP);
+    text_file(&root, "over.txt", READ_CAP + 1);
+
+    let (code, at) = read_sized(&service, &thread, "at.txt", false).await;
+    assert_eq!(code, 200, "{at}");
+    assert_eq!(at["truncated"], false);
+    assert_eq!(at["content"].as_str().unwrap().len() as u64, READ_CAP);
+
+    let (code, over) = read_sized(&service, &thread, "over.txt", false).await;
+    assert_eq!(code, 200, "{over}");
+    assert_eq!(over["truncated"], true);
+    assert_eq!(over["size"], READ_CAP + 1);
+    assert_eq!(over["max_bytes"], READ_CAP);
+    assert_eq!(over["content"], "");
+
+    let (code, full) = read_sized(&service, &thread, "over.txt", true).await;
+    assert_eq!(code, 200, "{full}");
+    assert_eq!(full["truncated"], false);
+    assert_eq!(full["content"].as_str().unwrap().len() as u64, READ_CAP + 1);
+    assert!(!full["revision"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_full_read_has_a_hard_cap_and_refuses_above_it() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    let root = checkout(&service, &thread).await;
+    for (name, size) in [("cap.txt", FULL_CAP), ("past.txt", FULL_CAP + 1)] {
+        let file = std::fs::File::create(root.join(name)).unwrap();
+        file.set_len(size).unwrap();
+    }
+    let (code, at) = read_sized(&service, &thread, "cap.txt", true).await;
+    assert_eq!(code, 200, "{at}");
+    assert_eq!(at["truncated"], false);
+    assert_eq!(at["size"], FULL_CAP);
+
+    let (code, past) = read_sized(&service, &thread, "past.txt", true).await;
+    assert_eq!(code, 413, "{past}");
+    assert_eq!(past["code"], "file_too_large", "{past}");
+}
+
+#[tokio::test]
+async fn a_full_read_keeps_every_scope_check() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    let (code, body) = read_sized(&service, &thread, "../outside.txt", true).await;
+    assert_ne!(code, 200, "{body}");
+    let (code, body) = read_sized(&service, &thread, ".git/config", true).await;
+    assert_ne!(code, 200, "{body}");
+}
+
 async fn checkout(service: &Service, thread: &str) -> std::path::PathBuf {
     let body = service.json(&format!("/api/threads/{thread}")).await;
     body["cwd"].as_str().unwrap().into()

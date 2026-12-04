@@ -147,6 +147,95 @@ pub struct EscapeCounts {
 }
 
 wire! {
+/// The escape report of one project (`GET /api/crew/escapes/report?project=&days=`), for 30, 60 or 90 days (default 60). Display only:
+/// no gate, breaker or Router reads it. `possible`, `confirmed` and `dismissed` are never added together; a rate uses confirmed
+/// escapes only. An escape counts against the engine, model, area and lane copied onto it when it was logged, in the week its merge
+/// reached the branch.
+pub struct EscapeReport {
+    pub project: String,
+    /// The window asked for: 30, 60 or 90.
+    pub days: u32,
+    #[ts(type = "number")]
+    pub as_of: i64,
+    /// Merges a group needs in the window before a rate is shown (the stored threshold, as the log and the counts read it).
+    pub min_merges: u32,
+    /// Merges in the window.
+    pub merges: u32,
+    pub possible: u32,
+    pub confirmed: u32,
+    pub dismissed: u32,
+    /// Escapes whose source is a revert, in any state. Also counted in their own state above.
+    pub reverted: u32,
+    /// Confirmed escapes by gap.
+    pub gaps: EscapeReportGaps,
+    /// Created checks of the window's escapes.
+    pub checks: EscapeReportChecks,
+    /// Every week of the window, oldest first, empty weeks as zeros.
+    pub weeks: Vec<EscapeReportWeek>,
+    pub by_engine: EscapeReportList,
+    pub by_area: EscapeReportList,
+    pub by_lane: EscapeReportList,
+}
+}
+
+wire! {
+/// Confirmed escapes by gap. `unset` is a confirmed escape no one has classified.
+pub struct EscapeReportGaps {
+    pub test_gap: u32,
+    pub tooling_gap: u32,
+    pub unset: u32,
+}
+}
+
+wire! {
+/// Created checks by what they are now: `added` is merged, `being_written` is proposed, writing or proven (not yet merged), `failed` is
+/// failed. A withdrawn check is in none of them.
+pub struct EscapeReportChecks {
+    pub added: u32,
+    pub being_written: u32,
+    pub failed: u32,
+}
+}
+
+wire! {
+/// One week of the window, by when the merge reached the branch.
+pub struct EscapeReportWeek {
+    /// Unix seconds of the week's UTC Monday 00:00.
+    #[ts(type = "number")]
+    pub week_start: i64,
+    pub merges: u32,
+    pub possible: u32,
+    pub confirmed: u32,
+}
+}
+
+wire! {
+/// One grouped list of the report, busiest first, at most 16 rows.
+pub struct EscapeReportList {
+    pub rows: Vec<EscapeReportRow>,
+    /// True when more groups existed than `rows` lists.
+    pub truncated: bool,
+}
+}
+
+wire! {
+/// One group. `merges` is null where merges are not recorded for the grouping (a model, a lane); then `rate` is null and `low_sample`
+/// true. `rate` is confirmed escapes over merges, as a fraction from 0 to 1, and null under the sample threshold.
+pub struct EscapeReportRow {
+    /// The engine, area or lane; `unknown` for an escape with no lane recorded.
+    pub key: String,
+    /// The model, on a by-engine row for one (engine, model); null on every other row.
+    pub model: Option<String>,
+    pub merges: Option<u32>,
+    pub possible: u32,
+    pub confirmed: u32,
+    pub dismissed: u32,
+    pub rate: Option<f64>,
+    pub low_sample: bool,
+}
+}
+
+wire! {
 /// The possible escapes of one project (`GET /api/crew/escapes/possible`), newest found first: what the scan found and a person has
 /// not decided. Each row says why in its `line` and `reason`; none is confirmed, and none counts as an escape until a person confirms it.
 /// A dismissed escape is not listed and is not offered again.
