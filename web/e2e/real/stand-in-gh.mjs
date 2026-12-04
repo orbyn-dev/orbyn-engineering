@@ -44,11 +44,13 @@ const fail = (message) => {
   process.exit(1);
 };
 const out = (value) => process.stdout.write(typeof value === "string" ? `${value}\n` : `${JSON.stringify(value)}\n`);
-// A fixture may carry `repoDir`, the folder name of the one checkout it belongs to; the call's working directory picks it.
+// A fixture may carry `repoDir`, the end of the path of the one checkout it belongs to: a folder name, or more of the path
+// when two checkouts share a name. The call's working directory picks it, matched on whole path segments.
 // Without one, a number has a single fixture for every repository, as before.
-const callerDir = process.cwd().split("/").pop();
+const callerPath = process.cwd().split("\\").join("/");
+const ownedBy = (entry) => `/${callerPath}`.replace(/\/+/g, "/").endsWith(`/${String(entry.repoDir).replace(/^\/+/, "")}`);
 const pull = (number) =>
-  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir === callerDir) ??
+  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir !== undefined && ownedBy(entry)) ??
   state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir === undefined) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
 
 /** The fields only `gh pr view` shows, on top of a list row. */
