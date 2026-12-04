@@ -76,9 +76,7 @@ export function EditorHeld({ path, banner, children }: { path: string; banner: R
         <span>{children}</span>
       </div>
       <div className="ed-status">
-        <span>Ln 1, Col 1</span>
         <span className="ed-meta">{languageOf(path).label} · UTF-8</span>
-        <span />
       </div>
     </div>
   );

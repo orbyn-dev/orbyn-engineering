@@ -97,7 +97,7 @@ export function LargeFile({ threadId, path, file, repoId, onOpened }: { threadId
           <div className="ed-banner" data-tone="error" role="alert">
             <AlertTriangle size={14} aria-hidden />
             <div>
-              <b>Couldn’t open {path.split("/").at(-1) ?? path}.</b> {failure}
+              <b>Could not open the whole file</b> {failure}
             </div>
             <div className="ed-banner-end">
               <Button small disabled={phase === "opening"} onClick={() => void openInFull()}>

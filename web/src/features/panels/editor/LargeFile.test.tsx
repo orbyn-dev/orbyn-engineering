@@ -54,6 +54,9 @@ it("editor-large: a file over 4 MiB opens nothing, says so and offers Open anywa
   expect(screen.getByRole("button", { name: "Open anyway" })).toBeEnabled();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   expect(screen.queryByText(/\bMB\b/)).not.toBeInTheDocument();
+  // Nothing was read, so the bar says only what the path tells: no position, no line ending.
+  expect(screen.getByText("CSV · UTF-8")).toBeInTheDocument();
+  expect(screen.queryByText(/Ln 1, Col 1/)).not.toBeInTheDocument();
   // Nothing asks for the whole file until the person does.
   expect(urls.some((url) => url.includes("full=true"))).toBe(false);
 });
@@ -69,6 +72,7 @@ it("editor-large: Open anyway reads the whole file, says it may be slow and leav
   expect(screen.queryByRole("button", { name: "Open anyway" })).not.toBeInTheDocument();
   expect(urls.filter((url) => url.includes("full=true"))).toHaveLength(1);
   expect(screen.getByText("Saved")).toBeInTheDocument();
+  expect(screen.getByText(/Ln 1, Col 1/)).toBeInTheDocument();
 });
 
 it("editor-large: a file opened in full is read-only only when the service says read_only", async () => {
@@ -96,6 +100,8 @@ it("editor-large: a file over 32 MiB is refused with file_too_large and offers n
   expect(await screen.findByText("Too large to open here · 48 MiB.")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("Over the 32 MiB limit (413 file_too_large).");
   expect(screen.getByText("No content.")).toBeInTheDocument();
+  expect(screen.getByText("CSV · UTF-8")).toBeInTheDocument();
+  expect(screen.queryByText(/Ln 1, Col 1/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Open anyway" })).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 });
@@ -117,9 +123,10 @@ it("editor-large: an open in full that fails is shown with the reason and can be
   open(LOG);
   await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("Couldn’t open export.log.");
+  expect(alert).toHaveTextContent("Could not open the whole file");
   expect(alert).toHaveTextContent("The disk did not answer.");
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Ln 1, Col 1/)).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("textbox", { name: "Edit data/export.log" })).toHaveValue(CSV);
   await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
