@@ -4334,6 +4334,7 @@ every method, path and which routes need a credential.
 | `GET, POST /api/skills/profiles`, `DELETE /api/skills/profiles/:id` | Profiles |
 | `GET /api/usage?days=` | `UsageReport` from local history, rescanned on each read; each engine row names its `history_path` (`~/` under the person's home, absolute elsewhere, `null` with no local history) |
 | `POST /api/usage/refresh?days=` | Forgets scans and limits, then reports |
+| `GET /api/usage/scan` | `UsageScanProgress`: `running` and, per engine, `files_done` against `files_total` (0 until the files are listed). Reads atomics, never the scan cache, so it answers mid-scan. One scan at a time: a read or refresh that arrives while one runs joins it |
 | `GET /api/limits?force=` | `LimitsOverview`: pooled windows, each engine, and what could not be read |
 | `GET /api/engines/:id/limits?force=`, `GET /api/threads/:id/limits?force=` | `EngineLimits`; `422 unsupported` if the engine reports none |
 | `GET /api/engines/:id/models?refresh=` | `EngineModels`: models with their options, engine-wide options, agents, output styles, `remembered` |

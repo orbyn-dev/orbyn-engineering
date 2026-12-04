@@ -226,6 +226,51 @@ async fn usage_comes_from_history_alone_and_never_from_credentials() {
 }
 
 /// One Claude history with a standard and a fast message, through the real service.
+#[tokio::test]
+async fn the_scan_read_reports_files_done_against_the_total_and_settles() {
+    let dir = TempDir::new();
+    let claude = dir.path().join("claude-home");
+    for name in ["a", "b", "c"] {
+        write(
+            claude.join(format!("projects/{name}/s.jsonl")),
+            r#"{"timestamp":"2026-10-30T01:00:00Z","message":{"id":"m","model":"opus","usage":{"input_tokens":10,"output_tokens":2}}}"#,
+        );
+    }
+    let options = Options {
+        env: vec![(
+            "CLAUDE_CONFIG_DIR".into(),
+            claude.to_string_lossy().into_owned(),
+        )],
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+    let of = |scan: &Value, name: &str| {
+        scan["engines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["engine"] == name)
+            .unwrap()
+            .clone()
+    };
+    service.json("/api/usage").await;
+    let scan = service.json("/api/usage/scan").await;
+    assert_eq!(scan["running"], false);
+    let claude = of(&scan, "claude");
+    assert_eq!(
+        (
+            claude["files_done"].as_u64(),
+            claude["files_total"].as_u64()
+        ),
+        (Some(3), Some(3))
+    );
+    let codex = of(&scan, "codex");
+    assert_eq!(
+        (codex["files_done"].as_u64(), codex["files_total"].as_u64()),
+        (Some(0), Some(0))
+    );
+}
+
 async fn history_service(dir: &TempDir) -> support::Service {
     let claude = dir.path().join("claude-home");
     write(

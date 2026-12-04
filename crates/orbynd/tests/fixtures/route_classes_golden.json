@@ -267,6 +267,7 @@
     ["GET","/api/updates","local"],
     ["GET","/api/updates/events","local"],
     ["GET","/api/usage","local"],
+    ["GET","/api/usage/scan","local"],
     ["GET","/api/workspace","local"],
     ["GET","/ws/preview/{id}/{tab}","local"],
     ["GET","/ws/preview/{id}/{tab}/pointer","local"],

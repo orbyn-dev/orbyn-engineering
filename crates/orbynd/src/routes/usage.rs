@@ -15,6 +15,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/usage", get(usage).post(usage))
         .route("/api/usage/refresh", post(refresh_usage))
+        .route("/api/usage/scan", get(scan_progress))
         .route("/api/limits", get(limits_overview))
         .route("/api/threads/{id}/limits", get(thread_limits))
         .route("/api/engines/{id}/limits", get(engine_limits))
@@ -77,6 +78,11 @@ async fn refresh_usage(
             .report(Some(&state.core.store), &settings, days)
             .await?,
     ))
+}
+
+/// How far the usage scan has got, while it runs. It never waits on the scan.
+async fn scan_progress(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.core.usage.scan_progress())
 }
 
 fn forced(query: &HashMap<String, String>) -> bool {

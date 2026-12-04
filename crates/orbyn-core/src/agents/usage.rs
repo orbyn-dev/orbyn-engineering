@@ -16,12 +16,13 @@ use profile::{display_path, history_home};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use orbyn_contracts::{
-    DailyUsage, EngineLimits, EngineUsage, LimitWindow, ModelPrice, ModelUsage, PooledWindow,
-    ServerSettings, TierUsage, TokenCosts, UsageReport,
+    DailyUsage, EngineLimits, EngineScanProgress, EngineUsage, LimitWindow, ModelPrice, ModelUsage,
+    PooledWindow, ServerSettings, TierUsage, TokenCosts, UsageReport, UsageScanProgress,
 };
 use serde_json::Value;
 
@@ -359,22 +360,94 @@ struct ScanCache {
     files: HashMap<PathBuf, Cached>,
 }
 
+/// How far one engine's scan has got, readable while it runs. `total` is 0 until the engine's
+/// files are listed, so a reader can tell "not counted yet" from "counted, none left".
+#[derive(Default)]
+struct EngineProgress {
+    done: AtomicU32,
+    total: AtomicU32,
+}
+
+impl EngineProgress {
+    fn reset(&self) {
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(0, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> (u32, u32) {
+        (
+            self.done.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
+}
+
 fn scan_engine(
     engine: Engine,
     cache: &mut ScanCache,
     stop: Option<&tokio_util::sync::CancellationToken>,
+    progress: &EngineProgress,
 ) -> ScanResult {
     let Some(root) = history_root(engine).filter(|root| root.is_dir()) else {
+        progress.reset();
         return ("no_history".to_owned(), 0, 0, FileTotals::new(), None);
     };
-    let shown = display_path(&root, history_home().as_deref());
+    scan_root(engine, &root, cache, stop, progress, &mut || {})
+}
+
+/// One file's scan, from memory when its size and modified time are unchanged. `None` is a file
+/// that could not be read.
+fn read_file(engine: Engine, path: &Path, cache: &mut ScanCache) -> Option<Scan> {
+    let meta = std::fs::metadata(path).ok()?;
+    let (size, modified) = (meta.len(), meta.modified().ok());
+    let cached = cache
+        .files
+        .get(path)
+        .filter(|entry| entry.size == size && entry.modified == modified)
+        .map(|entry| entry.scan.clone());
+    if cached.is_some() {
+        return cached;
+    }
+    let reader = BufReader::new(std::fs::File::open(path).ok()?);
+    let scan = match engine {
+        Engine::Claude => Scan::Totals(scan_claude(reader)),
+        Engine::Codex => Scan::Totals(scan_codex(reader)),
+        Engine::Muse => Scan::Inferences(scan_muse(reader)),
+    };
+    cache.files.insert(
+        path.to_path_buf(),
+        Cached {
+            size,
+            modified,
+            scan: scan.clone(),
+        },
+    );
+    Some(scan)
+}
+
+/// Scans one history folder. `on_file` runs after each file is counted, which a test uses to
+/// look at the progress between files.
+fn scan_root(
+    engine: Engine,
+    root: &Path,
+    cache: &mut ScanCache,
+    stop: Option<&tokio_util::sync::CancellationToken>,
+    progress: &EngineProgress,
+    on_file: &mut dyn FnMut(),
+) -> ScanResult {
+    progress.reset();
+    let shown = display_path(root, history_home().as_deref());
     let mut files = Vec::new();
     // Muse names every session log `session.jsonl`, and its folders hold other
     // `.jsonl` files that are not inference history.
     jsonl_files(
-        &root,
+        root,
         (engine == Engine::Muse).then_some("session.jsonl"),
         &mut files,
+    );
+    progress.total.store(
+        u32::try_from(files.len()).unwrap_or(u32::MAX),
+        Ordering::Relaxed,
     );
     let (mut scanned, mut skipped) = (0, 0);
     let mut combined = FileTotals::new();
@@ -384,42 +457,15 @@ fn scan_engine(
         if stop.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
             break;
         }
-        let Ok(meta) = std::fs::metadata(&path) else {
-            skipped += 1;
-            continue;
-        };
-        let (size, modified) = (meta.len(), meta.modified().ok());
-        let cached = cache
-            .files
-            .get(&path)
-            .filter(|entry| entry.size == size && entry.modified == modified)
-            .map(|entry| entry.scan.clone());
-        let scan = match cached {
-            Some(scan) => scan,
-            None => {
-                let Ok(file) = std::fs::File::open(&path) else {
-                    skipped += 1;
-                    continue;
-                };
-                let reader = BufReader::new(file);
-                let scan = match engine {
-                    Engine::Claude => Scan::Totals(scan_claude(reader)),
-                    Engine::Codex => Scan::Totals(scan_codex(reader)),
-                    Engine::Muse => Scan::Inferences(scan_muse(reader)),
-                };
-                cache.files.insert(
-                    path,
-                    Cached {
-                        size,
-                        modified,
-                        scan: scan.clone(),
-                    },
-                );
-                scan
+        match read_file(engine, &path, cache) {
+            Some(scan) => {
+                scanned += 1;
+                scan.add(&mut combined, &mut counted);
             }
-        };
-        scanned += 1;
-        scan.add(&mut combined, &mut counted);
+            None => skipped += 1,
+        }
+        progress.done.fetch_add(1, Ordering::Relaxed);
+        on_file();
     }
     (
         "scanned".to_owned(),
@@ -678,9 +724,29 @@ fn summarize_billed(
     summarize_entries(engine, source, entries, settings, since)
 }
 
+/// The engines a scan reads, in the order a report lists them.
+const SCANNED: [(&str, Engine); 3] = [
+    ("claude", Engine::Claude),
+    ("codex", Engine::Codex),
+    ("muse", Engine::Muse),
+];
+
+/// What one scan read, shared by every read that joined it.
+type Scans = Arc<Vec<(&'static str, ScanResult)>>;
+type ScanFlight = tokio::sync::watch::Receiver<Option<std::result::Result<Scans, String>>>;
+
 pub struct UsageCenter {
     host_id: String,
     cache: Arc<Mutex<ScanCache>>,
+    /// The scan in flight, if any. A read that finds one waits for it instead of starting a
+    /// second; this lock is never held while scanning, so the progress read can take it.
+    inflight: Arc<Mutex<Option<ScanFlight>>>,
+    progress: Arc<[EngineProgress; 3]>,
+    #[cfg(test)]
+    scans_started: std::sync::atomic::AtomicU32,
+    /// Runs inside a scan, after it holds the cache, so a test can park it there.
+    #[cfg(test)]
+    scan_hold: Option<Arc<dyn Fn() + Send + Sync>>,
     limits: limits::LimitsReads,
     /// Replaces Cursor's own endpoint for a test with a fake server; `None` everywhere else.
     cursor_endpoint: Option<String>,
@@ -701,6 +767,12 @@ impl UsageCenter {
         Ok(Self {
             host_id,
             cache: Arc::default(),
+            inflight: Arc::default(),
+            progress: Arc::default(),
+            #[cfg(test)]
+            scans_started: AtomicU32::new(0),
+            #[cfg(test)]
+            scan_hold: None,
             limits: limits::LimitsReads::default(),
             cursor_endpoint: None,
         })
@@ -711,6 +783,103 @@ impl UsageCenter {
     pub fn with_cursor_endpoint(mut self, base: &str) -> Self {
         self.cursor_endpoint = Some(base.to_owned());
         self
+    }
+
+    #[cfg(test)]
+    fn with_scan_hold(mut self, hold: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.scan_hold = Some(hold);
+        self
+    }
+
+    #[cfg(test)]
+    fn scans_started(&self) -> u32 {
+        self.scans_started.load(Ordering::Relaxed)
+    }
+
+    /// How far the scan has got. It reads atomics and the in-flight marker only, never the
+    /// scan cache, so it answers while a scan holds the cache for gigabytes of history.
+    pub fn scan_progress(&self) -> UsageScanProgress {
+        let running = self
+            .inflight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some();
+        UsageScanProgress {
+            running,
+            engines: SCANNED
+                .iter()
+                .zip(self.progress.iter())
+                .map(|((name, _), progress)| {
+                    let (done, total) = progress.snapshot();
+                    EngineScanProgress {
+                        engine: (*name).to_owned(),
+                        files_done: done,
+                        files_total: total,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// The scan a read waits for: the one already running, or a new one. A scan runs on its own
+    /// task, so a read that gives up does not stop the others waiting on it.
+    async fn scans(&self) -> Result<Scans> {
+        let mut flight = {
+            let mut slot = self
+                .inflight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(flight) = slot.as_ref() {
+                flight.clone()
+            } else {
+                let (sender, flight) = tokio::sync::watch::channel(None);
+                *slot = Some(flight.clone());
+                #[cfg(test)]
+                self.scans_started.fetch_add(1, Ordering::Relaxed);
+                let cache = self.cache.clone();
+                let progress = self.progress.clone();
+                let inflight = self.inflight.clone();
+                #[cfg(test)]
+                let hold = self.scan_hold.clone();
+                tokio::spawn(async move {
+                    let scanned = tokio::task::spawn_blocking(move || {
+                        let mut cache = cache
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        #[cfg(test)]
+                        if let Some(hold) = hold {
+                            hold();
+                        }
+                        Arc::new(
+                            SCANNED
+                                .iter()
+                                .zip(progress.iter())
+                                .map(|((name, engine), progress)| {
+                                    (*name, scan_engine(*engine, &mut cache, None, progress))
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .await
+                    .map_err(|error| error.to_string());
+                    // Cleared before the answer goes out, so a read that comes after it starts
+                    // a new scan and one that was waiting still gets this one.
+                    *inflight
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                    let _ = sender.send(Some(scanned));
+                });
+                flight
+            }
+        };
+        let answer = flight
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| CoreError::Internal("the usage scan ended without an answer".into()))?
+            .clone();
+        answer
+            .unwrap_or_else(|| Err("no answer".to_owned()))
+            .map_err(CoreError::Internal)
     }
 
     pub(crate) fn cursor_endpoint(&self) -> Option<&str> {
@@ -727,23 +896,11 @@ impl UsageCenter {
         settings: &ServerSettings,
         days: Option<u32>,
     ) -> Result<UsageReport> {
-        let cache = self.cache.clone();
-        let scans = tokio::task::spawn_blocking(move || {
-            let mut cache = cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            [
-                ("claude", scan_engine(Engine::Claude, &mut cache, None)),
-                ("codex", scan_engine(Engine::Codex, &mut cache, None)),
-                ("muse", scan_engine(Engine::Muse, &mut cache, None)),
-            ]
-        })
-        .await
-        .map_err(|error| CoreError::Internal(error.to_string()))?;
+        let scans = self.scans().await?;
         let since = days.map(period_start);
         let mut engines: Vec<EngineUsage> = scans
-            .into_iter()
-            .map(|(name, scan)| summarize(name, scan, settings, since.as_deref()))
+            .iter()
+            .map(|(name, scan)| summarize(name, scan.clone(), settings, since.as_deref()))
             .collect();
         // Cursor's account reports its own billed events, which the store keeps, and the window of
         // its history the core has read, which the events alone cannot prove: a read that found no
@@ -776,9 +933,11 @@ impl UsageCenter {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
-            scan_engine(Engine::Claude, &mut local, Some(&stop));
-            scan_engine(Engine::Codex, &mut local, Some(&stop));
-            scan_engine(Engine::Muse, &mut local, Some(&stop));
+            // A warm-up is not a read anyone waits on, so it keeps its own count.
+            let progress = EngineProgress::default();
+            for (_, engine) in SCANNED {
+                scan_engine(engine, &mut local, Some(&stop), &progress);
+            }
             let mut shared = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -789,12 +948,17 @@ impl UsageCenter {
         .await;
     }
 
-    /// Forgets every scan and limit, so the next read goes back to the sources.
+    /// Forgets every scan and limit, so the next read goes back to the sources. While a scan
+    /// holds the cache it is already reading them, and a read that comes now joins it, so the
+    /// scans are left alone rather than waited for.
     pub fn forget(&self) {
-        *self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = ScanCache::default();
+        match self.cache.try_lock() {
+            Ok(mut cache) => *cache = ScanCache::default(),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                *poisoned.into_inner() = ScanCache::default();
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
         self.limits.forget();
     }
 
@@ -1511,5 +1675,111 @@ mod tests {
             .expect("a cancelled warm-up ends at once");
         // A request that arrives afterwards is not left waiting on the lock.
         assert!(center.cache.try_lock().is_ok());
+    }
+
+    fn seeded_history(files: usize) -> crate::testing::TempDir {
+        let dir = crate::testing::TempDir::new();
+        for index in 0..files {
+            let folder = dir.path().join(format!("p{index}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("s.jsonl"),
+                r#"{"timestamp":"2026-10-30T01:00:00Z","message":{"id":"m","model":"opus","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            )
+            .unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn scan_progress_rises_file_by_file_and_settles_at_the_total() {
+        let dir = seeded_history(3);
+        let progress = EngineProgress::default();
+        assert_eq!(progress.snapshot(), (0, 0), "nothing counted before a scan");
+        let mut seen = Vec::new();
+        scan_root(
+            Engine::Claude,
+            dir.path(),
+            &mut ScanCache::default(),
+            None,
+            &progress,
+            &mut || seen.push(progress.snapshot()),
+        );
+        // The total is known once the files are listed, then each file is counted as it ends.
+        assert_eq!(seen, [(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(progress.snapshot(), (3, 3));
+    }
+
+    #[test]
+    fn a_folder_named_like_a_log_is_not_counted() {
+        let dir = seeded_history(1);
+        let progress = EngineProgress::default();
+        let mut cache = ScanCache::default();
+        std::fs::remove_dir_all(dir.path().join("p0")).unwrap();
+        std::fs::create_dir_all(dir.path().join("p0/s.jsonl")).unwrap();
+        // A folder named like a log is not listed, so the total is zero and nothing is left over.
+        scan_root(
+            Engine::Claude,
+            dir.path(),
+            &mut cache,
+            None,
+            &progress,
+            &mut || {},
+        );
+        assert_eq!(progress.snapshot(), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn the_progress_read_never_waits_on_a_scan_and_a_second_read_joins_it() {
+        let dir = crate::testing::TempDir::new();
+        let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let center = Arc::new(
+            UsageCenter::new(dir.path())
+                .unwrap()
+                .with_scan_hold(Arc::new(move || {
+                    held_tx.send(()).unwrap();
+                    release_rx.lock().unwrap().recv().unwrap();
+                })),
+        );
+        let settings = crate::store::default_settings();
+        assert!(!center.scan_progress().running);
+        let first = {
+            let (center, settings) = (center.clone(), settings.clone());
+            tokio::spawn(async move { center.report(None, &settings, None).await })
+        };
+        // The scan holds the cache lock and is parked; the progress read still answers.
+        tokio::task::spawn_blocking(move || held_rx.recv().unwrap())
+            .await
+            .unwrap();
+        let progress = center.scan_progress();
+        assert!(progress.running);
+        assert_eq!(progress.engines.len(), 3);
+        // A refresh while it runs joins it.
+        let second = {
+            let (center, settings) = (center.clone(), settings.clone());
+            tokio::spawn(async move {
+                center.forget();
+                center.report(None, &settings, None).await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        release_tx.send(()).unwrap();
+        first.await.unwrap().unwrap();
+        second.await.unwrap().unwrap();
+        assert_eq!(
+            center.scans_started(),
+            1,
+            "the refresh joined, not rescanned"
+        );
+        let after = center.scan_progress();
+        assert!(!after.running);
+        assert!(
+            after
+                .engines
+                .iter()
+                .all(|engine| engine.files_done == engine.files_total)
+        );
     }
 }
