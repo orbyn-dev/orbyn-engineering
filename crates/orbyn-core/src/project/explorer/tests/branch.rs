@@ -119,6 +119,7 @@ async fn a_repository_with_no_commit_yet_reads_its_branch_and_an_empty_head() {
     assert!(!position.detached);
     assert_eq!(position.head, "");
     assert_eq!((position.ahead, position.behind), (0, 0));
+}
 
 /// A repository with `origin` as upstream of `main`, a follow on its main checkout, and the first frame consumed.
 async fn followed_with_upstream(
@@ -242,4 +243,21 @@ async fn a_switch_in_a_linked_worktree_is_seen_without_a_cue() {
             .await
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn a_switch_to_a_branch_at_the_same_commit_is_seen_though_no_file_changes() {
+    // Nothing in the working tree changes and no cue arrives: only HEAD moves.
+    let dir = TempDir::new();
+    let (_core, _project, root, _id, mut follow) = followed_with_upstream(&dir).await;
+    run_git(&root, &["switch", "-q", "-c", "same-commit"]);
+    let frame = next_within(&mut follow, Duration::from_secs(10))
+        .await
+        .expect("a frame for the switch");
+    assert_eq!(frame.branch.as_deref(), Some("same-commit"));
+    run_git(&root, &["switch", "-q", "main"]);
+    let back = next_within(&mut follow, Duration::from_secs(10))
+        .await
+        .expect("a frame for the switch back");
+    assert_eq!(back.branch.as_deref(), Some("main"));
 }
