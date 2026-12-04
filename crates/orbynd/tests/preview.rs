@@ -164,6 +164,11 @@ async fn a_page_nobody_answers_is_failed_with_its_reason_and_an_error_status_is_
     assert_eq!(failed["load_error"]["code"], "net::ERR_CONNECTION_REFUSED");
     assert_eq!(failed["load_error"]["reason"], REFUSED);
     assert_eq!(service.json(&base).await[0]["load"], "failed");
+    // The pump looks again after a second or so; the failure stays, naming the address asked for.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let later = service.json(&base).await;
+    assert_eq!(later[0]["load"], "failed", "{later}");
+    assert_eq!(later[0]["load_error"]["url"], dead.as_str(), "{later}");
 
     // An HTTP error page is a page: no card, no error.
     let (code, missing) = service

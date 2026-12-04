@@ -57,7 +57,12 @@ fn note_load(tab: &Tab, state: &serde_json::Value, loading: bool) {
     let ready = state["ready"].as_str().unwrap_or("complete");
     let at = state["at"].as_str().unwrap_or_default();
     let mut info = lock(&tab.info);
-    if at.starts_with(load::ERROR_PAGE) {
+    // A retry of a failed page leaves the browser's error page in place until the new one answers: loading first.
+    if loading {
+        if info.load != load::LOADING {
+            load::set(&mut info, load::LOADING, None);
+        }
+    } else if at.starts_with(load::ERROR_PAGE) {
         // The tab's address is the destination that failed once its history has been read; the code is the browser's.
         let asked = info.url.clone();
         let current = info.load_error.as_ref().map(|failure| failure.url.as_str());
@@ -70,7 +75,7 @@ fn note_load(tab: &Tab, state: &serde_json::Value, loading: bool) {
             };
             load::set(&mut info, load::FAILED, Some(load::error(&asked, &code)));
         }
-    } else if loading || ready != "complete" {
+    } else if ready != "complete" {
         if info.load != load::LOADING {
             load::set(&mut info, load::LOADING, None);
         }
