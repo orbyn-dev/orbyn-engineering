@@ -6,7 +6,7 @@ import { beforeEach, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { ScopedPreferencesChange } from "../../../generated/ScopedPreferencesChange";
 import { installMockFetch } from "../../../test-support";
-import { wireWrites } from "../../../wire.test-support";
+import { wire, wireWrites } from "../../../wire.test-support";
 import { seedPreference } from "../rows/seedPreference.test-support";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { daysWhenTurnedOn, WorktreeCleanup } from "./WorktreeCleanup";
@@ -240,6 +240,80 @@ it("reads every checkout of a group in All projects: Mixed when they differ, the
     { selection: checkoutSelection("p-app"), edit: { op: "set", value: { mode: "custom", rules: OFF_RULES } } },
     { selection: checkoutSelection("p-site"), edit: { op: "set", value: { mode: "custom", rules: { ...OFF_RULES, settled_after_days: 14 } } } },
   ]);
+});
+
+/** The revision of a setting as the service holds it now, read with the scope of the page's first read. */
+const revisionNow = async (): Promise<string> => {
+  const read = wire().find((call) => call.method === "POST" && call.path.endsWith("/preferences/query"))!;
+  const response = await fetch(read.path, { method: "POST", body: JSON.stringify(read.body) });
+  const result = await response.json() as { rows: { key: string; revision: string }[] };
+  return result.rows.find((entry) => entry.key === "worktree_cleanup")!.revision;
+};
+const CONFLICT = "Settings changed. Reload before saving.";
+
+it("saves against the revision the page rendered, so a change made elsewhere meanwhile is a conflict, not an overwrite", async () => {
+  own({ mode: "custom", rules: { settled_after_days: 14, merged_after_days: null, unchanged_after_days: null } });
+  const user = userEvent.setup();
+  render(page());
+  const select = await ready("Merged");
+  const rendered = await revisionNow();
+  // Another client changes the project's rules after the page rendered.
+  own({ mode: "custom", rules: { settled_after_days: 3, merged_after_days: null, unchanged_after_days: null } });
+  expect(await revisionNow()).not.toBe(rendered);
+  await user.selectOptions(select, "on");
+  expect(await screen.findByText(CONFLICT)).toBeVisible();
+  expect(saves()).toHaveLength(1);
+  expect((saves()[0]!.body as ScopedPreferencesChange).if_match).toEqual({ worktree_cleanup: rendered });
+  // The page read again: it now shows the other client's value.
+  await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Settled: days" })).toHaveValue(3));
+});
+
+it("sends no later checkout once one changed elsewhere, and keeps the steps already written", async () => {
+  mock.groupProjects(["p-app", "p-site"]);
+  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  ownOf("p-app", { mode: "off" });
+  ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
+  const user = userEvent.setup();
+  render(page());
+  const select = await ready(MODE);
+  expect(select).toHaveValue("mixed");
+  // The second checkout changes after the page rendered.
+  ownOf("p-site", { mode: "custom", rules: { settled_after_days: 30 } });
+  await user.selectOptions(select, "custom");
+  expect(await screen.findByText(CONFLICT)).toBeVisible();
+  expect(savedScopes()).toEqual([
+    { selection: checkoutSelection("p-app"), edit: { op: "set", value: { mode: "custom", rules: OFF_RULES } } },
+  ]);
+});
+
+it("sends nothing when the first checkout changed elsewhere", async () => {
+  mock.groupProjects(["p-app", "p-site"]);
+  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  ownOf("p-app", { mode: "off" });
+  ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
+  const user = userEvent.setup();
+  render(page());
+  const select = await ready(MODE);
+  ownOf("p-app", { mode: "custom", rules: { merged_after_days: 0 } });
+  await user.selectOptions(select, "custom");
+  expect(await screen.findByText(CONFLICT)).toBeVisible();
+  expect(saves()).toHaveLength(0);
+});
+
+it("in All projects, writes a group only while it still reads as rendered", async () => {
+  window.location.hash = "#/settings/worktrees";
+  mock.groupProjects(["p-app", "p-site"]);
+  ownOf("p-app", { mode: "off" });
+  ownOf("p-site", { mode: "custom", rules: { settled_after_days: 14 } });
+  const user = userEvent.setup();
+  render(page());
+  const table = await screen.findByRole("table", { name: "Automatic worktree cleanup by project" });
+  const mixedSelect = within(table).getAllByRole("combobox").find((entry) => (entry as HTMLSelectElement).value === "mixed") as HTMLSelectElement;
+  await waitFor(() => expect(mixedSelect).toBeEnabled());
+  ownOf("p-app", { mode: "custom", rules: { merged_after_days: 0 } });
+  await user.selectOptions(mixedSelect, "custom");
+  expect(await screen.findByText(CONFLICT)).toBeVisible();
+  expect(saves()).toHaveLength(0);
 });
 
 it("lets each rule row wrap its controls under its name in a narrow window without a container query", () => {
