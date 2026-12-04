@@ -1,5 +1,6 @@
 //! The `vcs-branch:` follower: the first read, a change after a cue, no frame for a cue that changes nothing, and the refusals.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::*;
@@ -118,4 +119,127 @@ async fn a_repository_with_no_commit_yet_reads_its_branch_and_an_empty_head() {
     assert!(!position.detached);
     assert_eq!(position.head, "");
     assert_eq!((position.ahead, position.behind), (0, 0));
+
+/// A repository with `origin` as upstream of `main`, a follow on its main checkout, and the first frame consumed.
+async fn followed_with_upstream(
+    dir: &TempDir,
+) -> (Arc<Core>, Project, PathBuf, String, BranchFollow) {
+    let core = Arc::new(core(dir).await);
+    let (project, root) = project(&core, dir, "app").await;
+    let id = main_id(&core, &project).await;
+    let origin = dir.path().join("origin.git");
+    run_git(
+        &dir.path().join("work"),
+        &["init", "-q", "--bare", &origin.to_string_lossy()],
+    );
+    run_git(
+        &root,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    run_git(&root, &["push", "-q", "-u", "origin", "main"]);
+    let mut follow = core
+        .vcs_branch_follow(&[(project.id.clone(), id.clone())])
+        .await
+        .unwrap();
+    assert_eq!(follow.next().await.unwrap().branch.as_deref(), Some("main"));
+    (core, project, root, id, follow)
+}
+
+#[tokio::test]
+async fn a_switch_made_outside_orbyn_is_seen_without_a_cue() {
+    let dir = TempDir::new();
+    let (_core, _project, root, _id, mut follow) = followed_with_upstream(&dir).await;
+    run_git(&root, &["switch", "-q", "-c", "other"]);
+    let switched = next_within(&mut follow, Duration::from_secs(10))
+        .await
+        .expect("a frame for the outside switch");
+    assert_eq!(switched.branch.as_deref(), Some("other"));
+    assert_eq!(switched.upstream, None);
+
+    // A commit on the new branch changes its head; the watch followed the switch to the new ref.
+    write(&root.join("c.txt"), "three\n");
+    commit_all(&root, "third");
+    let committed = next_within(&mut follow, Duration::from_secs(10))
+        .await
+        .expect("a frame for the commit on the new branch");
+    assert_eq!(committed.branch.as_deref(), Some("other"));
+    assert_ne!(committed.head, switched.head);
+
+    // Back to a branch whose ref was packed away.
+    run_git(&root, &["pack-refs", "--all"]);
+    run_git(&root, &["switch", "-q", "main"]);
+    let back = next_within(&mut follow, Duration::from_secs(10))
+        .await
+        .expect("a frame for the switch back");
+    assert_eq!(back.branch.as_deref(), Some("main"));
+}
+
+#[tokio::test]
+async fn a_commit_made_outside_orbyn_is_seen_without_a_cue() {
+    let dir = TempDir::new();
+    let (_core, _project, root, _id, mut follow) = followed_with_upstream(&dir).await;
+    write(&root.join("b.txt"), "two\n");
+    commit_all(&root, "second");
+    let ahead = next_within(&mut follow, Duration::from_secs(10))
+        .await
+        .expect("a frame for the outside commit");
+    assert_eq!(
+        (ahead.branch.as_deref(), ahead.ahead, ahead.behind),
+        (Some("main"), 1, 0)
+    );
+    // Nothing else happens: no further frame.
+    assert!(
+        next_within(&mut follow, Duration::from_millis(1500))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_switch_in_a_linked_worktree_is_seen_without_a_cue() {
+    let dir = TempDir::new();
+    let core = Arc::new(core(&dir).await);
+    let (project, root) = project(&core, &dir, "app").await;
+    let linked = dir.path().join("work/linked");
+    run_git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            &linked.to_string_lossy(),
+        ],
+    );
+    let listed = core
+        .explorer_worktrees(&project.id, None, false)
+        .await
+        .unwrap();
+    let id = listed
+        .worktrees
+        .iter()
+        .find(|worktree| !worktree.is_main)
+        .expect("the linked worktree is listed")
+        .id
+        .clone();
+    let mut follow = core
+        .vcs_branch_follow(&[(project.id.clone(), id)])
+        .await
+        .unwrap();
+    assert_eq!(follow.next().await.unwrap().branch.as_deref(), Some("side"));
+
+    run_git(&linked, &["switch", "-q", "-c", "side-two"]);
+    let switched = next_within(&mut follow, Duration::from_secs(10))
+        .await
+        .expect("a frame for the linked worktree's switch");
+    assert_eq!(switched.branch.as_deref(), Some("side-two"));
+
+    // The main checkout's own switch is not this worktree's.
+    run_git(&root, &["switch", "-q", "-c", "elsewhere"]);
+    assert!(
+        next_within(&mut follow, Duration::from_millis(1500))
+            .await
+            .is_none()
+    );
 }

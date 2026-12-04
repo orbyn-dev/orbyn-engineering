@@ -5,6 +5,7 @@
 //! known value and refresh in the background ([`ExplorerReads`]); writes recheck authority.
 
 mod branch;
+mod branch_files;
 mod guard;
 mod member;
 mod remove;
