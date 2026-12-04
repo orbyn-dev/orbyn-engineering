@@ -622,3 +622,53 @@ it("explorer-keyboard: Space opens a file and keeps focus in the tree, and Shift
   const menu = await screen.findByRole("menu", { name: "File actions" });
   expect(within(menu).getAllByRole("menuitem", { name: /^Open/ }).length).toBeGreaterThan(0);
 });
+
+it("explorer-filter: typing in the filter keeps matching files under their folders, Esc restores the tree, and no match says so with Clear", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findRow("src"));
+  expect(await screen.findByText("main.rs")).toBeInTheDocument();
+  expect(screen.getByText("README.md")).toBeInTheDocument();
+
+  const field = screen.getByRole("searchbox", { name: "Filter files in this worktree" });
+  expect(field).toHaveAttribute("placeholder", "Filter files in this worktree");
+  await user.type(field, "main.rs");
+  expect(maybeRow("README.md")).toBeNull();
+  expect(row("main.rs")).toBeInTheDocument();
+  // The folder that holds the match stays, open, with the worktree above it.
+  expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getAllByRole("treeitem", { name: /^main(?!\.)/ }).length).toBeGreaterThan(0);
+
+  await user.keyboard("{Escape}");
+  expect(field).toHaveValue("");
+  expect(row("README.md")).toBeInTheDocument();
+  expect(row("main.rs")).toBeInTheDocument();
+
+  await user.type(field, "redirx");
+  expect(await screen.findByText("No files match “redirx”")).toBeInTheDocument();
+  expect(maybeRow("README.md")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Clear" }));
+  expect(field).toHaveValue("");
+  expect(row("README.md")).toBeInTheDocument();
+});
+
+it("explorer-filter: Left or Enter on a folder the filter holds open leaves the saved tree as it was, and Left moves to its parent", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findRow("src"));
+  expect(await screen.findByText("main.rs")).toBeInTheDocument();
+  await user.type(screen.getByRole("searchbox", { name: "Filter files in this worktree" }), "main.rs");
+  row("src").focus();
+  await user.keyboard("{ArrowLeft}");
+  // The folder stays open and focus leaves it for the row above, not a fold of the saved tree.
+  expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  expect(row("src")).not.toHaveFocus();
+  // Collapse all is off while filtering, so it cannot save the forced-open folders as closed.
+  expect(screen.getByRole("button", { name: "Collapse all" })).toBeDisabled();
+  // Enter on it changes nothing saved either.
+  row("src").focus();
+  await user.keyboard("{Enter}");
+  await user.keyboard("{Escape}");
+  expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  expect(row("main.rs")).toBeInTheDocument();
+});
