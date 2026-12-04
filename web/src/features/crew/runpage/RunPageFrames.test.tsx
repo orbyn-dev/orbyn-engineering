@@ -120,7 +120,10 @@ it("runpage-copied: after Copy PR comment the page says when it was copied and t
   render(<RunPage detail={taskDetail()} pull={142} />);
   await screen.findByText("pnpm lint");
   expect(screen.queryByRole("status")).toBeNull();
+  // The page's Copy PR comment opens the save-or-copy panel first (frame `runpage-publish-menu`); the copy is the panel's.
   await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+  expect(write).not.toHaveBeenCalled();
+  await user.click(within(screen.getByRole("dialog", { name: "Save or copy this run" })).getByRole("button", { name: "Copy PR comment" }));
   expect(write).toHaveBeenCalledTimes(1);
   expect(write.mock.calls[0]![0]).toContain("#142");
   const status = await screen.findByRole("status");
