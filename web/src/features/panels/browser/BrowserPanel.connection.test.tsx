@@ -17,7 +17,7 @@ function serve(url: string) {
   const tab: PreviewTab = {
     id: "one", thread_id: "t", url, title: "page", control: "none", recording: false, viewers: 0,
     width: 1280, height: 800, can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-    mobile: false, private: false, profile: null, opened_by: "person", crashed: false,
+    mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
   };
   vi.stubGlobal("fetch", async (path: string) => {
     const body = path === "/api/shell" ? { attached: false, windows: 1, facts: {} } : path.endsWith("/previews") ? [tab] : {};
@@ -44,7 +44,7 @@ describe("which pages need the network or the service", () => {
 });
 
 describe("the Browser without the network", () => {
-  it("says the page needs the network, with Retry that looks again", async () => {
+  it("x-browser-offline, x-panel-offline: says the page needs the network, with Retry that looks again", async () => {
     serve("https://example.com/login");
     useConnection.setState({ offline: true });
     const user = userEvent.setup();
@@ -59,7 +59,7 @@ describe("the Browser without the network", () => {
     expect(await screen.findByRole("combobox", { name: "Search or enter URL" })).toBeInTheDocument();
   });
 
-  it("still opens a page on this machine", async () => {
+  it("x-browser-offline: still opens a page on this machine", async () => {
     serve("http://localhost:5173/login");
     useConnection.setState({ offline: true });
     render(<BrowserPanel threadId="t" />);
@@ -69,7 +69,7 @@ describe("the Browser without the network", () => {
 });
 
 describe("the Browser while the Orbyn service is away", () => {
-  it("stays usable and turns off only what sends to the thread, with a line that says why", async () => {
+  it("conn-service-down-browser: stays usable and turns off only what sends to the thread, with a line that says why", async () => {
     serve("http://localhost:5173/login");
     useConnection.setState({ serviceDown: true });
     render(<BrowserPanel threadId="t" />);

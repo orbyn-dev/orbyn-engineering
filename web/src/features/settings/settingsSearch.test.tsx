@@ -8,7 +8,7 @@ import { SETTINGS, searchSettings } from "./settingsSearch";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("finds a specific label regardless of word order and excludes desktop controls on web", () => {
+it("s-search: finds a specific label regardless of word order and excludes desktop controls on web", () => {
   expect(searchSettings("prefix BRANCH", false).map((item) => item.title)).toEqual(["Branch prefix"]);
   expect(searchSettings("command line tool", false)).toEqual([]);
   expect(searchSettings("command line tool", true)).toHaveLength(1);

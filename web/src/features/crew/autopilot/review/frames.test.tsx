@@ -28,7 +28,7 @@ const SHOWS: Record<ReviewFrameId, string[]> = {
   "review-empty": ["Nothing to review", "Open the daily digest"],
   "review-overdue": ["1 review is overdue.", "Review overdue"],
   "review-overdue-high": ["1 High review is overdue.", "Its 4-hour window ended at 19:02, 1 h ago."],
-  "review-reverted": ["Reverted automatically · the fix brief is queued", "Open the revert", "Create a check"],
+  "review-reverted": ["Reverted automatically · the fix brief is queued", "Open the revert", "Propose a check"],
   "review-batch": ["Batch review · 12 low-risk changes", "Untick all", "Looks good for 12", "12 changes · 160k tokens together · all checks passed"],
   "review-narrow-panel": ["Open in Crew", "top of queue"],
   "review-narrow-window": ["Rotate the signing key", "Use next in the auth redirect"],
@@ -102,7 +102,7 @@ describe("Autopilot review frames (Crew Designs v19)", () => {
       expect(control).toBeDisabled();
       expect(control).toHaveAttribute("aria-description", UNAVAILABLE_REASON);
     }
-    for (const label of ["Looks good", "Approve and merge", "Revert both together", "Revert the later one", "Open the revert", "Create a check"]) {
+    for (const label of ["Looks good", "Approve and merge", "Revert both together", "Revert the later one", "Open the revert", "Propose a check"]) {
       for (const button of screen.queryAllByRole("button", { name: label })) expect(button).toBeDisabled();
     }
   });

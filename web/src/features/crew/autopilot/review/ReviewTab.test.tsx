@@ -39,14 +39,16 @@ describe("the live Review queue", () => {
     expect(within(chips).getByRole("button", { name: "Overdue 1" })).toBeVisible();
   });
 
-  it("has no page to open and no write: titles are text and Looks good says it is not connected", async () => {
+  it("has no page to open: titles are text, and Looks good, Comment and Revert are drawn on every card and enabled", async () => {
     mock.reset("crew-review-queue");
     render(<ReviewTab />);
     const list = await screen.findByRole("list", { name: "Merges to review" });
     expect(within(list).queryByRole("button", { name: "crew/keys-rotate" })).toBeNull();
-    expect(within(list).queryByRole("button", { name: "Comment" })).toBeNull();
-    expect(within(list).queryByRole("button", { name: "Revert" })).toBeNull();
-    for (const button of within(list).getAllByRole("button", { name: "Looks good" })) expect(button).toBeDisabled();
+    for (const name of ["Looks good", "Comment", "Revert"]) {
+      const buttons = within(list).getAllByRole("button", { name });
+      expect(buttons).toHaveLength(2);
+      for (const button of buttons) expect(button).toBeEnabled();
+    }
   });
 
   it("says Nothing to review for an empty queue", async () => {

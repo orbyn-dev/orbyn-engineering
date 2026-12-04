@@ -841,7 +841,7 @@ async fn agent_device_access_cannot_be_turned_on_through_the_scope_routes() {
         refused["message"]
             .as_str()
             .unwrap_or_default()
-            .contains("not built"),
+            .contains("keeps it off"),
         "{refused}"
     );
     let after = query(&service, json!({}), &["enable_agent_device_access"]).await;

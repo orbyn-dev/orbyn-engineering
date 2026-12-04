@@ -16,7 +16,7 @@ beforeEach(() => {
 const serve = (mode: string, prefix = "orbyn") =>
   mock.handle("PUT", "/api/preferences", { values: { branch_naming_mode: mode, branch_name_prefix: prefix } });
 
-it("says what the chosen naming mode does, and shows the instructions only for Custom", async () => {
+it("s-x-worktrees-new: says what the chosen naming mode does, and shows the instructions only for Custom", async () => {
   serve("static");
   const { unmount } = render(<WorktreesSection />);
   expect(await screen.findByText("The prefix plus a fixed name.")).toBeVisible();
@@ -34,7 +34,7 @@ it("says what the chosen naming mode does, and shows the instructions only for C
   expect(screen.getByRole("textbox", { name: "Branch name instructions" })).toBeVisible();
 });
 
-it("keeps the prefix without a slash, says the branch name it makes, and saves it trimmed", async () => {
+it("s-x-worktrees-new: keeps the prefix without a slash, says the branch name it makes, and saves it trimmed", async () => {
   serve("static", "orbyn");
   const user = userEvent.setup();
   render(<WorktreesSection />);

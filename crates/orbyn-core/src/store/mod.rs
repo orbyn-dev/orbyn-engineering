@@ -78,6 +78,8 @@ mod crew_manual_checks;
 #[cfg(test)]
 mod crew_manual_checks_tests;
 mod crew_merges;
+#[cfg(test)]
+mod crew_merges_tests;
 mod crew_needs_you;
 mod crew_paused_starts;
 #[cfg(test)]
@@ -179,7 +181,8 @@ pub use crew_escape_checks::{CheckFinish, CheckProposal, EscapeCheckRecord};
 pub use crew_escape_person::{EVENTS_PER_PROJECT_MAX, EscapeDecision};
 pub use crew_escape_scan::{EscapesAdded, PossibleEscape};
 pub use crew_escapes::{
-    ESCAPES_PER_PROJECT_MAX, EVENTS_PER_ESCAPE_MAX, EscapeEventRecord, EscapeRecord, EscapeTally,
+    ESCAPES_PER_PROJECT_MAX, EVENTS_PER_ESCAPE_MAX, EscapeEventRecord, EscapeRecord,
+    EscapeReportData, EscapeReportMerge, EscapeTally,
 };
 pub use crew_eval_samples::CrewEvalSample;
 #[cfg(test)]

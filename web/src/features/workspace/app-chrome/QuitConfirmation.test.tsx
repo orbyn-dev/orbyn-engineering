@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../../test-support";
 import { wire } from "../../../wire.test-support";
@@ -49,4 +49,26 @@ it("shows no dialog when quitting is at once", async () => {
   render(<QuitConfirmation />);
   await press();
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("quit: Hold ⌘Q draws the key, the title, the working-agent note and the filling meter", async () => {
+  setMode("hold");
+  const { container } = render(<QuitConfirmation />);
+  await press();
+  const status = await screen.findByRole("status");
+  expect(status).toHaveTextContent("⌘ Q");
+  expect(within(status).getByText("Hold to quit")).toBeInTheDocument();
+  expect(within(status).getByText("2 agents are working. Keep holding ⌘Q.")).toBeInTheDocument();
+  expect(container.querySelector(".quit-progress")).not.toBeNull();
+});
+
+it("quit-twice: Press ⌘Q twice draws the key, the title and the stop note, with no meter", async () => {
+  setMode("double_press");
+  const { container } = render(<QuitConfirmation />);
+  await press();
+  const status = await screen.findByRole("status");
+  expect(status).toHaveTextContent("⌘ Q");
+  expect(within(status).getByText("Press ⌘Q again to quit")).toBeInTheDocument();
+  expect(within(status).getByText("2 agents are working and will stop.")).toBeInTheDocument();
+  expect(container.querySelector(".quit-progress")).toBeNull();
 });

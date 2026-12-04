@@ -334,7 +334,7 @@ test.describe("react", () => {
 
     let from = linear.requests.length;
     const added = await reactOn(issue.key, true);
-    expect(operationsSince(from)).toEqual(["OrbynIssueRef", "OrbynReactionCreate", "OrbynIssue", "OrbynIssueReactions"]);
+    expect(operationsSince(from)).toEqual(["OrbynIssueRef", "OrbynReactionCreate", "OrbynIssue", "OrbynIssueHistory", "OrbynIssueReactions"]);
     expect(withOperation(from, "OrbynReactionCreate")[0]?.variables).toEqual({ input: { issueId: issue.id, emoji: THUMBS_UP } });
     expect(added.key).toBe(issue.key);
     expect(added.reactions).toEqual([{ content: THUMBS_UP, count: 2 }]);
@@ -357,6 +357,7 @@ test.describe("react", () => {
       "OrbynViewer",
       "OrbynReactionDelete",
       "OrbynIssue",
+      "OrbynIssueHistory",
       "OrbynIssueReactions",
     ]);
     expect(withOperation(from, "OrbynReactionDelete")[0]?.variables).toEqual({ id: own?.id });
@@ -394,7 +395,7 @@ test.describe("react", () => {
 
     let from = linear.requests.length;
     const added = await reactOn(issue.key, true, { comment_id: commentId });
-    expect(operationsSince(from)).toEqual(["OrbynIssueRef", "OrbynCommentRef", "OrbynReactionCreate", "OrbynIssue", "OrbynIssueReactions"]);
+    expect(operationsSince(from)).toEqual(["OrbynIssueRef", "OrbynCommentRef", "OrbynReactionCreate", "OrbynIssue", "OrbynIssueHistory", "OrbynIssueReactions"]);
     expect(withOperation(from, "OrbynReactionCreate")[0]?.variables).toEqual({ input: { commentId, emoji: THUMBS_UP } });
     expect(rows().map((row) => [row.emoji, row.userId])).toEqual([[THUMBS_UP, VIEWER]]);
     // The answer's counts are the issue's, which a comment reaction does not change.
@@ -416,6 +417,7 @@ test.describe("react", () => {
       "OrbynViewer",
       "OrbynReactionDelete",
       "OrbynIssue",
+      "OrbynIssueHistory",
       "OrbynIssueReactions",
     ]);
     expect(withOperation(from, "OrbynReactionDelete")[0]?.variables).toEqual({ id: own?.id });

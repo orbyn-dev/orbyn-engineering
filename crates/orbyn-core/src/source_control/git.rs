@@ -246,6 +246,11 @@ pub(crate) fn command(cwd: &Path) -> Command {
     command
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        // The repository is the one `cwd` names, never one the service's own environment points at.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1303,6 +1308,28 @@ fn parse_numstat(bytes: &[u8]) -> std::collections::HashMap<String, (u32, u32)> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_git_process_never_inherits_the_service_repository_location() {
+        let command = super::command(std::path::Path::new("."));
+        let envs: std::collections::BTreeMap<_, _> = command
+            .as_std()
+            .get_envs()
+            .map(|(name, value)| (name.to_string_lossy().into_owned(), value.is_none()))
+            .collect();
+        for name in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+        ] {
+            assert_eq!(
+                envs.get(name),
+                Some(&true),
+                "{name} is removed from the child"
+            );
+        }
+    }
+
     use super::*;
     use crate::testing::TempDir;
 

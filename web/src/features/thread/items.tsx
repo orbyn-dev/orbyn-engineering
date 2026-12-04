@@ -217,8 +217,10 @@ function Notice({ item }: { item: NoticeItem }) {
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engine = useWorkspace((state) => (thread ? state.engines.data?.find((entry) => entry.id === thread.engine) : undefined));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
+  // A failed side question says so and offers Retry, which asks it again (x-side-error).
+  const sideQuestion = thread?.lifecycle?.relation === "side";
   // A failure with nothing to retry sends the message again instead.
-  const resendable = failureWantsResend(item.text);
+  const resendable = sideQuestion || failureWantsResend(item.text);
   const hostFailure = !!threadId && CLAUDE_HOST_FAILURES.has(item.code ?? "") && !!thread && isClaudeEngine(thread.engine, engine?.instance_of);
   if (item.code === "run_stopped") {
     return (
@@ -240,12 +242,12 @@ function Notice({ item }: { item: NoticeItem }) {
     <div className="notice-error" role="alert" data-minimap={item.key}>
       <OctagonAlert size={16} aria-hidden />
       <div>
-        <strong>Run failed</strong>
+        <strong>{sideQuestion ? "Couldn’t answer" : "Run failed"}</strong>
         <p>{item.text}</p>
         {item.code && !preparation && !resendable && !hostFailure ? <Pill>{item.code}</Pill> : null}
         {resendable && threadId ? (
           <div className="notice-actions">
-            <ResendButton threadId={threadId} seq={item.seq} />
+            <ResendButton threadId={threadId} seq={item.seq} label={sideQuestion ? "Retry" : "Resend"} />
           </div>
         ) : null}
         {hostFailure && threadId ? <ClaudeHostFailureActions threadId={threadId} code={item.code} /> : null}

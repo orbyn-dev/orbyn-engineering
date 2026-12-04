@@ -213,6 +213,18 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         asks: true,
         not_from: &[],
     },
+    KnownEngine {
+        id: "pi",
+        name: "Pi",
+        // Pi speaks its own RPC (`pi --mode rpc`), not ACP, so only the engine host starts it, behind
+        // `ORBYN_ENGINE_HOST_PI=1`. The person's own program; never bundled.
+        programs: &["pi"],
+        args: &[],
+        env: &[],
+        // Pi has no approval gate, and the host injects none: it runs its tools unattended.
+        asks: false,
+        not_from: &[],
+    },
 ];
 
 impl KnownEngine {
@@ -473,7 +485,8 @@ mod tests {
                 "glm",
                 "kiro",
                 "mistral-vibe",
-                "omp"
+                "omp",
+                "pi"
             ]
         );
     }
