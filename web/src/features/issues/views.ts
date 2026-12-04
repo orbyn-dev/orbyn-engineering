@@ -112,7 +112,7 @@ export function queryOf(view: SavedView, tracker: IssueQuery["tracker"], sortOff
   return { tracker, state: view.state, labels: [...view.labels], assignee: view.assignee, text: view.text, ...(sortOffered && view.sort === "created" ? { sort: "created" as const } : {}) };
 }
 
-/** Whether the current filters are what the view stores. The sort is compared only while the service offers it. */
+/** Whether the current filters are what the view stores, compared as saved (cut and deduped), so a view matches the query it was saved from. The sort is compared only while the service offers it. */
 export function matches(view: SavedView, query: IssueQuery, sortOffered: boolean): boolean {
   const now = viewOf(view.name, query);
   const labels = (list: string[]) => [...list].sort().join("\n");

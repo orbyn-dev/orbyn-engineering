@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { addView, forgetView, nameProblem, parseView, readViews, summary, viewOf, VIEWS_KEY } from "./views";
+import { addView, forgetView, matches, nameProblem, parseView, readViews, summary, viewOf, VIEWS_KEY } from "./views";
 
 afterEach(() => window.localStorage.removeItem(VIEWS_KEY));
 const good = { name: "A", state: "open", labels: ["bug"], assignee: "any", text: "", sort: "updated" };
@@ -41,4 +41,12 @@ it("issues-views-save: a search over the stored limits is cut so the saved view 
   expect(view.labels).toHaveLength(50);
   expect(view.text).toHaveLength(1000);
   expect(parseView(view)).not.toBeNull();
+});
+
+it("issues-views-save: a view cut or deduped on save still matches the query it was saved from, so it is not shown as edited", () => {
+  const long = { tracker: "all", state: "open", labels: ["a", "a", "", ...Array.from({ length: 60 }, (_, i) => `l${i}`)], assignee: "any", text: `  ${"x".repeat(1500)}  ` } as unknown as Parameters<typeof viewOf>[1];
+  const saved = viewOf("Big", long);
+  expect(matches(saved, long, true)).toBe(true);
+  expect(matches(saved, { ...long, state: "closed" }, true)).toBe(false);
+  expect(matches(saved, { ...long, text: "short" }, true)).toBe(false);
 });
