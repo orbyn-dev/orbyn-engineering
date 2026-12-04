@@ -13,7 +13,8 @@ import { Presence } from "../../ui/Presence";
 import { GitActionDialog, PublishDialog } from "../panels";
 import { plain as plainBranch, RepoChooser, repoLabel, useRepoChoice } from "../repos";
 import { PLANS, type Plan } from "../../product/git/plans";
-import { listedCurrent, useOnBranchChange } from "../workspace";
+import { useOnBranchChange } from "../workspace";
+import { listedCurrent } from "../../product/git/branchList";
 
 /** The `repo_id` argument, left out altogether for an ordinary thread and for the primary repository. */
 const only = (repoId: string | undefined): [] | [string] => (repoId === undefined ? [] : [repoId]);

@@ -7,4 +7,4 @@ export { canStartThreadIn, startThreadIn } from "./startThread";
 export { useFileTabNames } from "./names";
 export { levelKey, useExplorer } from "./store";
 export { ChangeLetter, MiddleName } from "./ChangeLetter";
-export { listedCurrent, useBranchWatch, useOnBranchChange, useThreadBranch } from "./liveBranch";
+export { useBranchWatch, useOnBranchChange, useThreadBranch } from "./liveBranch";

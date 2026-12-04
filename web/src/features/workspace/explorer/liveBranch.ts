@@ -49,9 +49,18 @@ export function useThreadBranch(thread: ThreadRef | undefined): string | null {
   });
 }
 
-/** The branch a branch list read says is current: undefined until read, null when none is (a detached HEAD). */
-export const listedCurrent = (read: { status: string; data: readonly { name: string; current: boolean }[] | null }): string | null | undefined =>
-  read.status === "ready" && read.data ? (read.data.find((branch) => branch.current)?.name ?? null) : undefined;
+/**
+ * Where the thread's checkout stands, HEAD included: a commit made outside the app moves it though the branch name stays. For
+ * telling that what was read earlier is old; `useThreadBranch` is what is drawn. Null until the explorer has read the worktree.
+ */
+function useCheckoutPrint(thread: ThreadRef | undefined): string | null {
+  const projectId = thread?.project_id ?? "";
+  const threadId = thread?.id ?? "";
+  return useExplorer((state) => {
+    const found = state.worktrees[projectId]?.data?.worktrees.find((worktree) => worktree.threads.some((one) => one.id === threadId));
+    return found ? JSON.stringify([found.branch, found.detached, found.head]) : null;
+  });
+}
 
 /**
  * Runs `refresh` when what was read earlier no longer matches the thread's checkout: the checkout moved to another branch after
@@ -60,17 +69,18 @@ export const listedCurrent = (read: { status: string; data: readonly { name: str
  */
 export function useOnBranchChange(thread: ThreadRef | undefined, refresh: () => unknown, listed?: string | null): void {
   const branch = useThreadBranch(thread);
+  const print = useCheckoutPrint(thread);
   const seen = useRef<string | null>(null);
   const handled = useRef<string | null>(null);
   const latest = useRef(refresh);
   latest.current = refresh;
   useEffect(() => {
     if (branch === null) return;
-    const moved = seen.current !== null && seen.current !== branch;
+    const moved = seen.current !== null && seen.current !== print;
     const stale = listed !== undefined && listed !== branch && handled.current !== branch;
-    seen.current = branch;
+    seen.current = print;
     if (!moved && !stale) return;
     handled.current = branch;
     void latest.current();
-  }, [branch, listed]);
+  }, [branch, print, listed]);
 }
