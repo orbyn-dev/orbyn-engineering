@@ -44,6 +44,8 @@ export function CrewSettingsSection() {
           <LiveEscapes view="log" initial={repo} />
         ) : page === "possible" ? (
           <LiveEscapes view="possible" initial={repo} />
+        ) : page === "escape-dashboard" ? (
+          <LiveEscapes view="dashboard" initial={repo} />
         ) : page === "escape-settings" ? (
           <LiveEscapeSettings />
         ) : page === "escape" ? (

@@ -16,6 +16,8 @@ function previewHref(place: CrewPlace): string {
       return "#/preview/crew/escape-log";
     case "possible":
       return "#/preview/crew/escape-possible";
+    case "escape-dashboard":
+      return "#/preview/crew/escape-dashboard";
     case "escape-settings":
       return "#/preview/crew/escape-settings";
     case "escape":

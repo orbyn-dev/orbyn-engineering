@@ -10,6 +10,7 @@ export type CrewPlace =
   | { page: "coverage"; project?: string; from?: CrewOrigin }
   | { page: "escapes"; project?: string }
   | { page: "possible"; project?: string }
+  | { page: "escape-dashboard"; project?: string }
   | { page: "escape-settings" }
   | { page: "escape"; id: string }
   | { page: "backtest" }
@@ -21,7 +22,7 @@ export function appHref(place: CrewPlace): string {
   if (place.page === "crew") return routeHref({ name: "settings", section: "crew" });
   const route: Route = { name: "settings", section: "crew", crewPage: place.page };
   if (place.page === "coverage") return routeHref({ ...route, ...(place.project !== undefined ? { repo: place.project } : {}), ...(place.from ? { from: place.from } : {}) });
-  if ((place.page === "capacity" || place.page === "escapes" || place.page === "possible") && place.project !== undefined) return routeHref({ ...route, repo: place.project });
+  if ((place.page === "capacity" || place.page === "escapes" || place.page === "possible" || place.page === "escape-dashboard") && place.project !== undefined) return routeHref({ ...route, repo: place.project });
   if (place.page === "escape" || place.page === "report") return routeHref({ ...route, id: place.id });
   return routeHref(route);
 }

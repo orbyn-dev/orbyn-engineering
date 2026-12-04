@@ -5,6 +5,7 @@ import type { EscapePossible } from "../src/generated/EscapePossible.ts";
 import type { EscapeRow } from "../src/generated/EscapeRow.ts";
 import type { EscapeThresholds } from "../src/generated/EscapeThresholds.ts";
 import type { MockResponse, Scenario } from "./api.ts";
+import { escapeReportOf, type ReportKind } from "./escapeReport.ts";
 
 /**
  * The escape log's mock (slice 4k): the routes the web client reads, with the Crew Designs v79 sample rows. Scenarios:
@@ -15,7 +16,8 @@ import type { MockResponse, Scenario } from "./api.ts";
  * confirmed, every group low sample), "crew-escapes-unreadable" (every read answers 500 "unreadable", as a damaged log
  * does), "crew-escapes-stale" (the first person write is refused stale, as an escape that changed since it was opened
  * is) and "crew-escapes-stored" (a person stored other thresholds, so the settings rows read their values, not the
- * defaults). A write moves its escape and its check like the service does and answers with them as they now stand.
+ * defaults). The report (`GET /api/crew/escapes/report`, ./escapeReport.ts) follows the scenario: the design's figures, the low-sample
+ * repo, or merges with no escape ("crew-escapes-empty"; "crew-escapes-unreadable" answers 500). A write moves its escape and its check like the service does and answers with them as they now stand.
  */
 
 /** Sat 7 Nov 2026, 00:00 UTC: the day the design's sample rows live on. */
@@ -263,6 +265,7 @@ export function createEscapesMock() {
   let unreadable = false;
   let staleOnce = false;
   let atLimit = false;
+  let reportKind: ReportKind = "figures";
   // The thresholds the service would read from its settings table: the defaults, or a person's stored values.
   let thresholds: EscapeThresholds = { report_days: 60, follow_up_days: 14, min_merges: 10, rate_multiple: 2, stored: false };
 
@@ -291,6 +294,7 @@ export function createEscapesMock() {
       ];
       merges = 14;
     }
+    reportKind = scenario === "crew-escapes-low" ? "low" : scenario === "crew-escapes-empty" || scenario === "crew-escapes-unreadable" ? "quiet" : "figures";
     unreadable = scenario === "crew-escapes-unreadable";
     staleOnce = scenario === "crew-escapes-stale";
     thresholds =
@@ -342,6 +346,15 @@ export function createEscapesMock() {
     if (method === "GET" && pathname === "/api/crew/escapes/thresholds") {
       if (unreadable) return { status: 500, body: UNREADABLE };
       return { status: 200, body: { ...thresholds } satisfies EscapeThresholds };
+    }
+    if (method === "GET" && pathname === "/api/crew/escapes/report") {
+      const known = project(search);
+      if (known) return known;
+      if (unreadable) return { status: 500, body: UNREADABLE };
+      const asked = search.get("days");
+      const days = asked === null ? 60 : Number(asked);
+      if (![30, 60, 90].includes(days) || !/^\d+$/.test(asked ?? "60")) return { status: 400, body: { code: "invalid_input", message: "The window is 30, 60 or 90 days." } };
+      return { status: 200, body: escapeReportOf(reportKind, days, T + hours(17)) };
     }
     if (method === "GET" && pathname === "/api/crew/escapes/possible") {
       const known = project(search);

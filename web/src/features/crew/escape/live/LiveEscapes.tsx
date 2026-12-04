@@ -3,6 +3,7 @@ import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { useCrewPreview } from "../../autopilot/approvals/useCrew";
 import { Frame } from "../../shared/Frame";
+import { LiveEscapeDashboard } from "./LiveEscapeDashboard";
 import { LiveEscapeDetail } from "./LiveEscapeDetail";
 import { LiveEscapeLog } from "./LiveEscapeLog";
 import { LiveEscapePossible } from "./LiveEscapePossible";
@@ -22,7 +23,7 @@ function Card({ children }: { children: ReactNode }) {
  * one counts card, a card per escape and an Open in Crew button that only navigates). `initial` is the project the address names (the
  * links of the log and the coverage map carry it), falling back to the first one listed when it is not visible.
  */
-export function LiveEscapes({ view, id, panel = false, initial }: { view: "log" | "possible" | "detail"; id?: string; panel?: boolean; initial?: string }) {
+export function LiveEscapes({ view, id, panel = false, initial }: { view: "log" | "possible" | "dashboard" | "detail"; id?: string; panel?: boolean; initial?: string }) {
   const on = useCrewPreview();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
@@ -38,5 +39,6 @@ export function LiveEscapes({ view, id, panel = false, initial }: { view: "log" 
   if (!project) return <Card><Empty title="No project to show" /></Card>;
   if (view === "log") return <LiveEscapeLog key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} panel={panel} />;
   if (view === "possible") return <LiveEscapePossible key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} panel={panel} />;
+  if (view === "dashboard") return <LiveEscapeDashboard key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} />;
   return <LiveEscapeDetail id={id ?? ""} />;
 }

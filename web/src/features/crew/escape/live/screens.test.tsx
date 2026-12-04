@@ -60,6 +60,12 @@ describe("ESCAPE_LIVE_SCREENS", () => {
     expect(screen.getByTestId("escapes")).toHaveTextContent("log||panel");
   });
 
+  it("draws the dashboard frame as the dashboard view", () => {
+    const Screen = ESCAPE_LIVE_SCREENS["escape-dashboard"];
+    render(<Screen />);
+    expect(screen.getByTestId("escapes")).toHaveTextContent("dashboard||full");
+  });
+
   it("draws the possible frame as the possible view", () => {
     const Screen = ESCAPE_LIVE_SCREENS["escape-possible"];
     render(<Screen />);

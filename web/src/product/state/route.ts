@@ -46,7 +46,7 @@ export type CrewTab = (typeof CREW_TABS)[number];
 export const CREW_REVIEW_VIEWS = ["merge-queue", "digest", "dashboard"] as const;
 export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
 
-export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
+export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
 export type CrewSettingsPage = (typeof CREW_SETTINGS_PAGES)[number];
 
 /** Where the coverage map was opened from. It comes from the address the link carried, never from history: no origin, no way back drawn. */
@@ -110,6 +110,7 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   coverage: "capacity/coverage",
   escapes: "escapes",
   possible: "escapes/possible",
+  "escape-dashboard": "escapes/dashboard",
   "escape-settings": "escapes/settings",
   escape: "escapes/detail",
   backtest: "backtest",
@@ -120,7 +121,7 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   "lesson-add": "lessons/add",
   "skill-proposal": "lessons/proposal",
 };
-const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "lessons", "lesson", "lesson-add", "skill-proposal"];
+const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "lessons", "lesson", "lesson-add", "skill-proposal"];
 const CREW_PAGES_WITH_ORIGIN: readonly CrewSettingsPage[] = ["coverage"];
 const CREW_PAGES_WITH_ID: readonly CrewSettingsPage[] = ["escape", "report", "lesson", "skill-proposal"];
 
