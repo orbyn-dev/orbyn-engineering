@@ -176,6 +176,11 @@ export function Explorer({ route }: { route: Route }) {
     observer.observe(element);
     return () => observer.disconnect();
   }, [measure]);
+  // A new filter is a new list: start it at the top, so an old scroll position never lands past its end.
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+    measure();
+  }, [filter, measure]);
   const windowed = view.height > 0 && rows.length > VIRTUAL_FROM;
   const start = windowed ? Math.max(0, Math.floor(view.top / PITCH) - OVERSCAN) : 0;
   const end = windowed ? Math.min(rows.length, Math.ceil((view.top + view.height) / PITCH) + OVERSCAN) : rows.length;
@@ -390,7 +395,8 @@ export function Explorer({ route }: { route: Route }) {
         return;
       case "ArrowLeft": {
         event.preventDefault();
-        if (expandable && row.open) return toggle(row);
+        // Filtering forces folders open, so a fold there would change nothing but the saved tree.
+        if (expandable && row.open && !filtering) return toggle(row);
         const parent = [...nav.slice(0, at)].reverse().find((one) => one.depth < row.depth);
         return focusRow(parent);
       }

@@ -651,3 +651,19 @@ it("explorer-filter: typing in the filter keeps matching files under their folde
   expect(field).toHaveValue("");
   expect(row("README.md")).toBeInTheDocument();
 });
+
+it("explorer-filter: Left on a folder the filter holds open moves to its parent and leaves the saved tree as it was", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findRow("src"));
+  expect(await screen.findByText("main.rs")).toBeInTheDocument();
+  await user.type(screen.getByRole("searchbox", { name: "Filter files in this worktree" }), "main.rs");
+  row("src").focus();
+  await user.keyboard("{ArrowLeft}");
+  // The folder stays open and focus leaves it for the row above, not a fold of the saved tree.
+  expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  expect(row("src")).not.toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  expect(row("main.rs")).toBeInTheDocument();
+});
