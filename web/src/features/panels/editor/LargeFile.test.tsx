@@ -39,13 +39,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("editor-large: editor-large: writes sizes in MiB with one decimal only when it has one", () => {
+it("editor-large: writes sizes in MiB with one decimal only when it has one", () => {
   expect(mib(Math.round(14.2 * MIB))).toBe("14.2 MiB");
   expect(mib(48 * MIB)).toBe("48 MiB");
   expect(mib(4 * MIB)).toBe("4 MiB");
 });
 
-it("editor-large: editor-large: a file over 4 MiB opens nothing, says so and offers Open anyway", async () => {
+it("editor-large: a file over 4 MiB opens nothing, says so and offers Open anyway", async () => {
   const urls = serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
   open();
   expect(await screen.findByText("Not opened · 14.2 MiB.")).toBeInTheDocument();
@@ -58,7 +58,7 @@ it("editor-large: editor-large: a file over 4 MiB opens nothing, says so and off
   expect(urls.some((url) => url.includes("full=true"))).toBe(false);
 });
 
-it("editor-large: editor-large: Open anyway reads the whole file, says it may be slow and leaves it editable", async () => {
+it("editor-large: Open anyway reads the whole file, says it may be slow and leaves it editable", async () => {
   const urls = serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
   open(LOG);
   await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
@@ -71,7 +71,7 @@ it("editor-large: editor-large: Open anyway reads the whole file, says it may be
   expect(screen.getByText("Saved")).toBeInTheDocument();
 });
 
-it("editor-large: editor-large: a file opened in full is read-only only when the service says read_only", async () => {
+it("editor-large: a file opened in full is read-only only when the service says read_only", async () => {
   serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB), { read_only: true }) });
   open(LOG);
   await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
@@ -81,7 +81,7 @@ it("editor-large: editor-large: a file opened in full is read-only only when the
   expect(screen.getByText("Read-only")).toBeInTheDocument();
 });
 
-it("editor-large: editor-large: a CSV opened in full keeps its preview and wears the same notice", async () => {
+it("editor-large: a CSV opened in full keeps its preview and wears the same notice", async () => {
   serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
   open();
   await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
@@ -89,7 +89,7 @@ it("editor-large: editor-large: a CSV opened in full keeps its preview and wears
   expect(screen.getByText("Maya Chen")).toBeInTheDocument();
 });
 
-it("editor-large: editor-large: a file over 32 MiB is refused with file_too_large and offers nothing more", async () => {
+it("editor-large: a file over 32 MiB is refused with file_too_large and offers nothing more", async () => {
   serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "This file is too large to open here: 50331648 bytes, over the 33554432 byte limit." } });
   open();
   await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
@@ -100,7 +100,7 @@ it("editor-large: editor-large: a file over 32 MiB is refused with file_too_larg
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 });
 
-it("editor-large: editor-large: an open in full that fails is shown with the reason and can be tried again", async () => {
+it("editor-large: an open in full that fails is shown with the reason and can be tried again", async () => {
   let answers = 0;
   vi.stubGlobal(
     "fetch",
