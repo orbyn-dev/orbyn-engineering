@@ -818,9 +818,15 @@ apart from the worker's own run folder, checkout and library, so the Orbyn SQLit
 shut. What [#441](https://github.com/orbyn-dev/orbyn-engineering/issues/441) still holds is the rest: Windows and Linux have no such
 restriction, so a worker is refused there instead.
 Reads: `GET /api/crew/preview`, `/autopilot` (modes, `confirmed`), `/autopilot/guards`, `/autopilot/risk/{task}`, `/autopilot/review` (with KC3's
-`waiting_elsewhere`: the one needs-you field's items this queue does not answer, by kind, never a second rule),
+`waiting_elsewhere`: the one needs-you field's items this queue does not answer, by kind, never a second rule; every item carries
+`review_state`, `pending` while it waits or `reverted`, and a reverted merge stays in the read below what waits, with `reverted_by`
+(`crew` when the watch on main reverted it by itself, else `person`), `revert_commit`, `revert_task_id` (the corrective task of a forge
+revert) and `reverted_reason`, which stays empty until the store keeps a revert reason; a merge answered with Looks good or Comment leaves the read),
 `/autopilot/review/{task}/revert-check` (later merges), `/autopilot/merge-queue` (with what goes next), `/autopilot/watch`,
 `/autopilot/digest?hours=`, `/autopilot/digest/schedule` (from issue #806: the stored send time), `/approvals` (the ledger, newest first), `/stops` (trip wires), `/trust` (revert rates by area, by engine and, from slice 4g, by reviewer; `?project=` limits it to one repository) and, from slice 4j, `/autopilot/areas`, `/autopilot/areas/history` and `/autopilot/thresholds`.
+`POST /autopilot/review/{task}/comment-preview` (body `{merge_commit, text}`, answer `{brief}`) is a read in a POST: it checks the merge, the whole
+commit and the comment's bounds as the comment does, builds the fix task's brief with the same function the comment uses (`comment_fix_draft`) and
+stores, starts and logs nothing. It is class Local, local only, and marked as a change so an agent cannot ask it.
 Lists take `limit` (1 to 200) and `offset`. Changes, each through the core function that holds the rule and local only:
 `PUT /autopilot/mode`, `POST /autopilot/confirm`, `POST /autopilot/review/{task}/{looks-good,comment,revert}`, and, from issue #806, `POST /autopilot/digest/schedule/set`.
 

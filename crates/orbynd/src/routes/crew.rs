@@ -125,6 +125,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/autopilot/review/{id}/comment-preview",
+        "core autopilot_comment_preview: the brief a comment would give the fix task, built by the function the comment answer uses, for the stored merge and the whole commit the person saw; reads only, nothing is stored, started or logged; local only",
+    ),
+    (
+        "POST",
         "/api/crew/autopilot/review/{id}/revert",
         "core crew_answer_review revert. Local merge: made in a scratch checkout that is removed after, the repository's own checks, later merges, branch held and not checked out, compare-and-swap, nothing pushed. Forge merge: queues the verified corrective PR for the person's merge route, which pushes that exact commit (never forced) and opens the PR; the correction checkout is kept until it completes and no review reads it; the audit row first; local only",
     ),
@@ -408,6 +413,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route(
             "/api/crew/autopilot/review/{task_id}/comment",
             post(comment),
+        )
+        .route(
+            "/api/crew/autopilot/review/{task_id}/comment-preview",
+            post(comment_preview),
         )
         .route("/api/crew/autopilot/review/{task_id}/revert", post(revert))
         .route("/api/crew/approvals/{id}/approve-once", post(approve_once))
@@ -938,6 +947,15 @@ async fn comment(
     ApiJson(body): ApiJson<wire::AutopilotAnswerBody>,
 ) -> ApiResult<impl IntoResponse> {
     answer(state, task_id, body, Answering::Comment).await
+}
+
+/// The brief a comment would create, read only. Class Local: it grants and changes nothing.
+async fn comment_preview(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+    ApiJson(body): ApiJson<wire::AutopilotCommentPreviewBody>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.autopilot_comment_preview(&task_id, &body)?))
 }
 
 async fn revert(

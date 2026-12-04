@@ -330,6 +330,7 @@
     ["POST","/api/crew/autopilot/digest/schedule/set","person"],
     ["POST","/api/crew/autopilot/merge-queue/{task_id}/resolve","person"],
     ["POST","/api/crew/autopilot/review/{task_id}/comment","person"],
+    ["POST","/api/crew/autopilot/review/{task_id}/comment-preview","local"],
     ["POST","/api/crew/autopilot/review/{task_id}/looks-good","person"],
     ["POST","/api/crew/autopilot/review/{task_id}/revert","person"],
     ["POST","/api/crew/background/create","person"],

@@ -206,6 +206,48 @@ pub struct AutopilotReviewItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub certain_run: Option<AutopilotCertainRun>,
+    /// Where the merge stands: `pending` (waiting for the person) or `reverted`. A reverted merge stays in the read, below
+    /// what waits. A merge the person answered with `looks_good` or `commented` leaves the read, so those two are not sent.
+    #[serde(default = "pending_review_state")]
+    pub review_state: String,
+    /// Who reverted the merge, for a reverted merge only: `crew` (the watch on main, by itself) or `person`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_by: Option<String>,
+    /// Why it was reverted, as stored with the revert. Absent when the store holds no reason (it holds none today).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_reason: Option<String>,
+    /// The commit that reverted the merge on its branch, for a reverted merge.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub revert_commit: Option<String>,
+    /// The corrective task that made the revert, when one did (a revert of a forge merge goes through a corrective task).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub revert_task_id: Option<String>,
+}
+}
+
+fn pending_review_state() -> String {
+    "pending".to_owned()
+}
+
+wire! {
+/// The body of a comment preview: the merge commit the person saw and the comment text they are writing.
+pub struct AutopilotCommentPreviewBody {
+    pub merge_commit: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub text: Option<String>,
+}
+}
+
+wire! {
+/// The brief a comment would give the crew's fix task, built by the same function the comment answer uses. Nothing is stored.
+pub struct AutopilotCommentPreview {
+    /// The brief as a draft: the original task's brief with the outcome and stop condition the comment sets.
+    pub brief: Value,
 }
 }
 
