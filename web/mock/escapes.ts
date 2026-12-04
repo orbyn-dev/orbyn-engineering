@@ -262,6 +262,8 @@ const AREA_MERGES: Record<string, Record<string, number>> = {
   "web/auth": { claude: 14, codex: 9 },
   "web/app": { codex: 12, claude: 4 },
   "docs/guides": { claude: 3 },
+  // Both engines at the sample threshold, within the project's claude 21 and codex 12: the shifted Route card draws its case here.
+  "web/api": { claude: 11, codex: 10 },
 };
 
 /** The merges of the 14-merge repo (the empty, stored and other fallback scenarios): no area has more per engine than the project. */
