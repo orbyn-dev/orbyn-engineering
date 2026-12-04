@@ -294,6 +294,23 @@ pub struct AutopilotRevertCheck {
     /// Merges after this one on the same branch, oldest first. Any of them may depend on it.
     pub later_merges: Vec<AutopilotLaterMerge>,
     pub truncated: bool,
+    /// What the revert would cost, or none while the core knows nothing real about it. It is never the original task's cost.
+    pub revert_estimate: Option<AutopilotRevertEstimate>,
+}
+}
+
+wire! {
+/// What a revert is expected to cost. Each part is present only when the core knows it.
+pub struct AutopilotRevertEstimate {
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub usd: Option<f64>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub tokens: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub minutes: Option<u32>,
 }
 }
 
@@ -306,6 +323,10 @@ pub struct AutopilotAnswerBody {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub text: Option<String>,
+    /// Why the person reverts, for the revert answer only: 1 to 2000 characters once trimmed. Any other answer refuses it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
 }
 }
 
@@ -318,6 +339,10 @@ pub struct AutopilotAnswered {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub revert_commit: Option<String>,
+    /// For a revert: the reason the person gave, as it was stored (redacted), or none.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
     /// For a revert of a forge merge: the exact commit the corrective PR will push.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -480,6 +505,10 @@ pub struct AutopilotWatchRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reverted_commit: Option<String>,
+    /// Why a person reverted it, when they said; none otherwise and until the merge reads `reverted`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_reason: Option<String>,
     #[ts(type = "number")]
     pub merged_unix: i64,
 }

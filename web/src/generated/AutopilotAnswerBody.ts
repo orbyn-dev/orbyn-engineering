@@ -8,4 +8,8 @@ export type AutopilotAnswerBody = { merge_commit: string,
 /**
  * The comment, for the comment answer only: 1 to 2000 characters.
  */
-text?: string | null, };
+text?: string | null, 
+/**
+ * Why the person reverts, for the revert answer only: 1 to 2000 characters once trimmed. Any other answer refuses it.
+ */
+reason?: string | null, };

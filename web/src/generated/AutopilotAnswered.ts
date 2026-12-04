@@ -10,6 +10,10 @@ review_state: string,
  */
 revert_commit?: string | null, 
 /**
+ * For a revert: the reason the person gave, as it was stored (redacted), or none.
+ */
+reason?: string | null, 
+/**
  * For a revert of a forge merge: the exact commit the corrective PR will push.
  */
 candidate?: string | null, 

@@ -412,7 +412,7 @@ export function createNeedsYouMock() {
       if (!item) return { status: 404, body: { code: "not_found", message: "merge" } };
       if (route === "revert-check") {
         if (method !== "GET") return null;
-        const check: AutopilotRevertCheck = { task_id: task, merge_commit: item.merge_commit, already_reverted: false, later_merges: [], truncated: false };
+        const check: AutopilotRevertCheck = { task_id: task, merge_commit: item.merge_commit, already_reverted: false, later_merges: [], truncated: false, revert_estimate: null };
         return { status: 200, body: check };
       }
       if (method !== "POST") return null;
