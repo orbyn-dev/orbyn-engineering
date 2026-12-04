@@ -39,8 +39,12 @@ function EngineRow({ engine }: { engine: EscapeCounts["engines"][number] }) {
 }
 
 /** The counts of one area: loading, a failed read (never a zero), no merge in the area, or one row per engine. */
-function Counts({ project, area }: { project: string; area: string }) {
+function Counts({ project, area, onEqual }: { project: string; area: string; onEqual: (equal: boolean) => void }) {
   const read = useAreaCounts(project, area);
+  const data = read.status === "ready" ? read.data : null;
+  // "Equal" needs at least two engines that both have enough merges: a low-sample engine is never part of a shift.
+  const equal = data !== null && data.engines.length >= 2 && data.engines.every((engine) => !engine.low_sample);
+  useEffect(() => onEqual(equal), [equal, onEqual]);
   if (read.status === "loading") return <Loading label="Reading the escape counts" rows={2} />;
   if (read.status === "error") return <ErrorState title="Can’t read the escape counts" failure={read.error} onRetry={read.reload} compact />;
   const counts = read.data;
@@ -74,6 +78,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
+  const [equal, setEqual] = useState(false);
   const [chosen, setChosen] = useState<string | null>(() => hashQuery().get("project"));
   useEffect(() => {
     if (on) void refresh();
@@ -103,7 +108,9 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
               <p style={{ color: "var(--color-textSoft)" }}>
                 {variant === "counts"
                   ? "It is signed in, the rules allow it, and it can be steered live. It passed this kind of task before in this repo (Sample data: 9 of 11 passed · last 30 days). Escape counts did not decide this: the Router does not read them in v1."
-                  : "Both engines suit the task equally. The Router does not read escape counts in v1, so they did not decide between them, and you can pin either engine."}
+                  : equal
+                    ? "Both engines suit the task equally. The Router does not read escape counts in v1, so they did not decide between them, and you can pin either engine."
+                    : "The engines are not shown as equal here: both need at least 10 merges in this area, and they don’t. The Router does not read escape counts in v1, so they did not decide, and you can pin either engine."}
               </p>
             </div>
             <div className="cx-fbx">
@@ -128,7 +135,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
             {projects === null ? (
               failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} compact /> : <Loading label="Reading projects" rows={2} />
             ) : project ? (
-              <Counts key={`${project.id}:${area}`} project={project.id} area={area} />
+              <Counts key={`${project.id}:${area}`} project={project.id} area={area} onEqual={setEqual} />
             ) : (
               <Empty title="No project to show" />
             )}

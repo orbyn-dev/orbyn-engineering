@@ -120,15 +120,32 @@ describe("the Route card's escape counts on the real read", () => {
   });
 
   it("escape-route-shifted: reads its own area and says the tie-break is Planned and decides nothing", async () => {
-    answers.counts = { status: 200, body: areaCounts({ area: "web/api", merges: 20, engines: [{ engine: "codex", merges: 11, possible: 0, confirmed: 1, dismissed: 0, low_sample: false }, { engine: "claude", merges: 9, possible: 0, confirmed: 0, dismissed: 0, low_sample: true }] }) };
+    answers.counts = { status: 200, body: areaCounts({ area: "web/api", merges: 22, engines: [{ engine: "codex", merges: 11, possible: 0, confirmed: 1, dismissed: 0, low_sample: false }, { engine: "claude", merges: 11, possible: 0, confirmed: 0, dismissed: 0, low_sample: false }] }) };
     const { container } = open("escape-route-shifted");
     expect(await screen.findByText(/11 merges · 0 possible · 1 confirmed · 0 dismissed · Rate: Not measured/)).toBeInTheDocument();
     expect(calls.find(counted)?.url).toContain("area=web%2Fapi");
+    await screen.findByText(/Both engines suit the task equally\./);
     const text = container.textContent ?? "";
     expect(text).toContain("Both engines suit the task equally.");
     expect(text).toContain("A tie-break between equal engines is Planned.");
     expect(text).toContain("The Router does not read escape counts in v1, so they did not decide between them");
     expect(text).not.toContain("The escape counts route is Planned");
+  });
+
+  it("escape-route-shifted: an engine under the sample threshold never makes the engines equal", async () => {
+    answers.counts = { status: 200, body: areaCounts({ area: "web/api", merges: 20, engines: [{ engine: "codex", merges: 11, possible: 0, confirmed: 1, dismissed: 0, low_sample: false }, { engine: "claude", merges: 9, possible: 0, confirmed: 0, dismissed: 0, low_sample: true }] }) };
+    const { container } = open("escape-route-shifted");
+    expect(await screen.findByText(/9 merges · 0 possible · 0 confirmed · 0 dismissed · low sample/)).toBeInTheDocument();
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("Both engines suit the task equally.");
+    expect(text).toContain("both need at least 10 merges in this area, and they don’t");
+  });
+
+  it("escape-route-shifted: says nothing of equal engines when the counts can't be read", async () => {
+    answers.counts = { status: 500, body: { code: "unreadable", message: "The escape log on this device can’t be read." } };
+    const { container } = open("escape-route-shifted");
+    expect(await screen.findByText("Can’t read the escape counts")).toBeInTheDocument();
+    expect(container.textContent ?? "").not.toContain("Both engines suit the task equally.");
   });
 
   it("escape-route-shifted: a failed read says it can't read, never a zero", async () => {
