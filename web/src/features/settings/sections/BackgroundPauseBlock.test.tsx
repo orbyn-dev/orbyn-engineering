@@ -6,7 +6,7 @@ import type { BackgroundPauseRule } from "../../../generated/BackgroundPauseRule
 import type { ShellStatus } from "../../../generated/ShellStatus";
 import { BackgroundPauseBlock, BackgroundPauseStatus, useBackgroundPause } from "./BackgroundPauseBlock";
 
-const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute; a time set to 0 turns that job off.";
+const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute.";
 const RULES = "Background work waits while the screen is locked. Saver also waits on battery power or Low Power Mode. Running threads keep running. These rules are fixed by the profile, with no switches.";
 
 const ROW_TITLES: Record<BackgroundPauseRule, string> = {
