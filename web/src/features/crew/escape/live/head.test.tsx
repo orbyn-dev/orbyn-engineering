@@ -84,14 +84,16 @@ describe("the log's Settings link", () => {
   });
 });
 
-describe("the Possible tab strip: All escapes and Possible N", () => {
+describe("the tab strip: All escapes, Possible N and Report", () => {
   it("shows the count the log reads, with All escapes selected on the log and each tab opening its page for the project", async () => {
     render(<LiveEscapes view="log" />);
     const strip = await screen.findByRole("tablist", { name: "Escape log views" });
     await screen.findByRole("tab", { name: "Possible 2" });
-    expect(within(strip).getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["All escapes", "Possible 2"]);
+    expect(within(strip).getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["All escapes", "Possible 2", "Report"]);
     expect(tab("All escapes")).toHaveAttribute("aria-selected", "true");
     expect(tab(/^Possible/)).toHaveAttribute("aria-selected", "false");
+    expect(tab("Report")).toHaveAttribute("aria-selected", "false");
+    expect(tab("Report")).toHaveAttribute("href", "#/settings/crew/escapes/dashboard?repo=p-app");
     expect(tab("All escapes")).toHaveAttribute("href", "#/settings/crew/escapes?repo=p-app");
     expect(tab(/^Possible/)).toHaveAttribute("href", "#/settings/crew/escapes/possible?repo=p-app");
     expect(tab(/^Possible/)).toHaveAccessibleName("Possible 2");

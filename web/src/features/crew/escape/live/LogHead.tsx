@@ -13,6 +13,9 @@ type Read = AsyncState<EscapeLog>;
 /** The log's own width: the page alone (`full`), the same page in a 640 px window, or the 320 px side panel. */
 export type LogVariant = "full" | "window" | "panel";
 
+/** The tab selected in the strip: the log, the possible list or the report page. */
+export type LogTab = "all" | "possible" | "report";
+
 /** The header link of the escape pages: an underlined word and a chevron, as the Coverage link is. Opening it reads another page and sends nothing. */
 function HeaderLink({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -71,8 +74,8 @@ function PossibleCount({ read }: { read: Read }) {
   return <b style={mark}>{count(read.data.possible)}</b>;
 }
 
-/** The two views of the log under its header: every escape, or the possible ones waiting for a decision. Each opens its page for the project shown. */
-function LogTabs({ project, tab, read }: { project: string; tab: "all" | "possible"; read: Read }) {
+/** The three views under the header of the escape pages: every escape, the possible ones waiting for a decision, and the report. Each opens its page for the project shown. */
+export function LogTabs({ project, tab, read }: { project: string; tab: LogTab; read?: Read }) {
   const href = useCrewHref();
   return (
     <div style={{ display: "flex" }}>
@@ -81,8 +84,16 @@ function LogTabs({ project, tab, read }: { project: string; tab: "all" | "possib
           All escapes
         </a>
         <a role="tab" aria-selected={tab === "possible"} className={tab === "possible" ? "cx-on" : ""} href={href({ page: "possible", project })}>
-          Possible{" "}
-          <PossibleCount read={read} />
+          Possible
+          {read ? (
+            <>
+              {" "}
+              <PossibleCount read={read} />
+            </>
+          ) : null}
+        </a>
+        <a role="tab" aria-selected={tab === "report"} className={tab === "report" ? "cx-on" : ""} href={href({ page: "escape-dashboard", project })}>
+          Report
         </a>
       </span>
     </div>
@@ -124,7 +135,7 @@ export function LogHead({
   projects: readonly Project[];
   onPick(id: string): void;
   read: Read;
-  tab: "all" | "possible";
+  tab: LogTab;
   /** The Coverage link sits on the log only. */
   coverage: boolean;
 }) {
