@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, runCleanup } from "../api";
 import { sizeWords } from "../../../lib/format";
-import type { CleanupPreview } from "../../../api/types";
+import type { CleanupPreview, CleanupReport } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
@@ -25,6 +25,15 @@ const kept = (preview: CleanupPreview) => {
 };
 const changesHalf = (count: number) => `${count} more ${count === 1 ? "has" : "have"} uncommitted changes`;
 const inUseHalf = (count: number) => `${count} more ${count === 1 ? "is" : "are"} in use by another thread`;
+
+/** What a run reports for worktrees it tried and could not remove: the service records the error as the entry's reason. */
+export function removalFailures(report: CleanupReport): string | null {
+  const failed = report.entries.filter((entry) => entry.kind === "worktree" && entry.eligible === true && !entry.removed);
+  if (failed.length === 0) return null;
+  const shown = failed.slice(0, 3).map((entry) => `${leaf(entry.path)} (${entry.reason})`).join(", ");
+  const more = failed.length > 3 ? ` and ${failed.length - 3} more` : "";
+  return `${noun(failed.length)} could not be removed: ${shown}${more}`;
+}
 
 /** The row's line under "Delete settled worktrees" (s-x-worktrees-delete-reasons); null when nothing matches a rule. */
 export function deleteWorktreesLine(preview: CleanupPreview): string | null {
@@ -108,7 +117,8 @@ export function DeleteWorktreesRow() {
     pending.current = true;
     setError(null);
     try {
-      await runCleanup(KINDS);
+      const failures = removalFailures(await runCleanup(KINDS));
+      if (failures && mounted.current) setError(failures);
     } catch (failure) {
       if (mounted.current) setError(toFailure(failure).message);
     } finally {

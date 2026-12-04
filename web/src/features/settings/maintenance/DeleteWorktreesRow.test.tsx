@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { CleanupPreview } from "../../../api/types";
+import type { CleanupPreview, CleanupReport } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
 import { useUi } from "../../../product/state/ui";
 import { wire, wireWrites } from "../../../wire.test-support";
@@ -154,4 +154,40 @@ it("shows nothing after a successful preview with no eligible worktree", async (
   await waitFor(() => expect(previewReads()).toHaveLength(1));
   await waitFor(() => expect(container).toBeEmptyDOMElement());
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+type RunEntry = CleanupReport["entries"][number];
+const failedRun = (name: string, reason: string): RunEntry => ({ kind: "worktree", path: `/work/${name}`, removed: false, reason, eligible: true });
+const doneRun = (name: string): RunEntry => ({ kind: "worktree", path: `/work/${name}`, removed: true, reason: "Merged into main", eligible: true });
+const runDelete = async () => {
+  await userEvent.click(await screen.findByRole("button", { name: "Delete…" }));
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^Delete \d+ worktrees?$/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+};
+
+it("says which worktree could not be removed when the run reports a failure", async () => {
+  mock.setCleanupPreview(preview(four));
+  mock.setCleanupRun([doneRun("fix-login"), failedRun("design-shell", "Permission denied")]);
+  render(<DeleteWorktreesRow />);
+  await runDelete();
+  expect(await screen.findByRole("alert")).toHaveTextContent("1 worktree could not be removed: design-shell (Permission denied)");
+});
+
+it("shows no alert when every worktree was removed", async () => {
+  mock.setCleanupPreview(preview(four));
+  mock.setCleanupRun(["design-shell", "fix-login", "icon-picker", "calendar-feed"].map(doneRun));
+  render(<DeleteWorktreesRow />);
+  await runDelete();
+  await waitFor(() => expect(previewReads()).toHaveLength(3));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("names the first three failures and counts the rest", async () => {
+  mock.setCleanupPreview(preview(four));
+  mock.setCleanupRun(["a", "b", "c", "d", "e"].map((name) => failedRun(name, "Permission denied")));
+  render(<DeleteWorktreesRow />);
+  await runDelete();
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("5 worktrees could not be removed: a (Permission denied), b (Permission denied), c (Permission denied) and 2 more");
+  expect(alert).not.toHaveTextContent("d (");
 });

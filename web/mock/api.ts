@@ -24,6 +24,7 @@ import type {
   Approval,
   EngineModels,
   CleanupPreview,
+  CleanupReport,
   Diagnostics,
   EngineStatus,
   Project,
@@ -227,6 +228,8 @@ export function createMockApi(options: MockOptions = {}) {
   let settings: ServerSettings = fixtures.serverSettings();
   /** What Delete now would remove, when a screen needs a different dry run than the default (`cleanupSummary`). */
   let cleanupPreviewOverride: CleanupPreview | null = null;
+  /** What the next real run reports, when a screen needs entries the default dry run does not hold (a worktree that could not be removed). */
+  let cleanupRunEntries: CleanupReport["entries"] | null = null;
   let failStep: string | null = null;
   let queued: QueuedMessage[] = [];
   /** Files the editor saved, by thread and path, with the revision the next save must start from. */
@@ -350,6 +353,7 @@ export function createMockApi(options: MockOptions = {}) {
     );
     deviceToolsMock.reset();
     cleanupPreviewOverride = null;
+    cleanupRunEntries = null;
     signedIn = false;
     infoPatch = {};
     modelLists = {};
@@ -1111,6 +1115,7 @@ export function createMockApi(options: MockOptions = {}) {
           // Like the service: a `kinds` list, in the body or the query, limits what the run touches; none means every kind.
           const kinds = Array.isArray(data.kinds) ? data.kinds.map(String) : query.get("kinds")?.split(",") ?? null;
           const report = cleanupPreview(Date.now());
+          if (cleanupRunEntries && query.get("dry_run") !== "true") return { status: 200, body: { ...report, dry_run: false, entries: cleanupRunEntries } };
           const kept = { ...report, entries: kinds ? report.entries.filter((entry) => kinds.includes(entry.kind)) : report.entries };
           return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
         }
@@ -1802,6 +1807,10 @@ export function createMockApi(options: MockOptions = {}) {
     /** Sets what the next dry run of Delete now finds. */
     setCleanupPreview(preview: CleanupPreview) {
       cleanupPreviewOverride = preview;
+    },
+    /** Sets the entries the next real cleanup run reports back. */
+    setCleanupRun(entries: CleanupReport["entries"]) {
+      cleanupRunEntries = entries;
     },
     /** Seeds the Keybindings page with a view it cannot reach by clicking (a clash, a rule with a context). */
     setKeybindings(view: KeybindingsView) {
