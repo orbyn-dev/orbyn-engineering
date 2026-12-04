@@ -6,4 +6,9 @@ export type EngineUsage = { engine: string,
 /**
  * `scanned`, or `no_history` when this machine has none.
  */
-status: string, files_scanned: number, files_skipped: number, models: Array<ModelUsage>, days: Array<DailyUsage>, };
+status: string, files_scanned: number, files_skipped: number, 
+/**
+ * The folder this engine's history is read from, `~/` for a folder under the person's
+ * home. Empty when there is no local history to name.
+ */
+history_path: string | null, models: Array<ModelUsage>, days: Array<DailyUsage>, };

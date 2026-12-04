@@ -20,7 +20,7 @@ function deferred<T>() {
 function report(tokens: number, model = "local-model"): UsageReport {
   return {
     host_id: "local", scanned_at: "2026-11-05T00:00:00Z",
-    engines: [{ engine: "claude", status: "scanned", files_scanned: 1, files_skipped: 0,
+    engines: [{ engine: "claude", status: "scanned", files_scanned: 1, files_skipped: 0, history_path: null,
       models: [{ model, input_tokens: tokens, output_tokens: 0, cache_read_tokens: 0,
         cache_write_tokens: 0, estimated_cost: null, cost_split: null,
         tiers: [{ tier: "standard", tokens, estimated_cost: null }], unpriced_tokens: tokens, days: [] }], days: [] }],
@@ -193,7 +193,7 @@ it("draws a provider share bar and a daily cost chart for the period", async () 
 it("says what the local scan read, including engines with no history and unreadable files", async () => {
   const data = report(5);
   data.engines[0] = { ...data.engines[0]!, files_scanned: 3, files_skipped: 1 };
-  data.engines.push({ engine: "codex", status: "no_history", files_scanned: 0, files_skipped: 0, models: [], days: [] });
+  data.engines.push({ engine: "codex", status: "no_history", files_scanned: 0, files_skipped: 0, history_path: null, models: [], days: [] });
   vi.mocked(api.usage).mockResolvedValue(data);
   render(<UsagePage />);
   const status = await screen.findByLabelText("Scan status");
@@ -230,6 +230,42 @@ it("keeps the last figures and says so when a person's refresh fails", async () 
   await userEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]!);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
   expect(read).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+});
+
+it("J19: usage-checked-page-failed, usage-checked-page-minutes: a failed refresh after 12 minutes says it is showing the answer from 12 min ago", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    const read = vi.spyOn(api, "limits").mockResolvedValueOnce(limitsOf([
+      { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: 37 })] },
+    ])).mockRejectedValue(new ApiFailure("unavailable", "Limits unavailable.", 503));
+    useWorkspace.setState({ engines: { data: [engine("codex", "Codex")], error: null, loading: false } });
+    await openLimits();
+    expect(await screen.findByText("Checked just now")).toBeVisible();
+    act(() => { vi.advanceTimersByTime(12 * 60_000); });
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Refresh limits" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn\u2019t check limits. Showing the answer from 12 min ago.");
+    expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "37");
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("J19: a service limits event whose read fails blanks the figures and reports the error, since another account may have signed in", async () => {
+  const read = vi.spyOn(api, "limits").mockResolvedValueOnce(limitsOf([
+    { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: 37 })] },
+  ])).mockRejectedValue(new ApiFailure("unavailable", "Limits unavailable.", 503));
+  useWorkspace.setState({ engines: { data: [engine("codex", "Codex")], error: null, loading: false } });
+  const stop = startDataRefresh();
+  try {
+    await openLimits();
+    expect(await screen.findByRole("meter")).toHaveAttribute("aria-valuenow", "37");
+    act(() => { dataChanged("limits"); });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Limits unavailable.");
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.queryByText(/Showing the answer from/)).toBeNull();
+  } finally { stop(); }
 });
 
 it("keeps the figures and reads Checking\u2026 while a refresh is on its way", async () => {

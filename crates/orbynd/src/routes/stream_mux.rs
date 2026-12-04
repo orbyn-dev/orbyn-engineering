@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::explorer::explorer_lease;
+use super::explorer::{explorer_lease, watch_pairs};
 use super::stream::{engine_update_stream, environment_stream, follower, shell_stream};
 use crate::http::mux::{Body, Hub, Out};
 use crate::http::{ApiJson, ApiResult, AppState};
@@ -53,6 +53,7 @@ enum Topic {
     EngineUpdates,
     Thread(String),
     Explorer(String),
+    VcsBranch(String),
 }
 
 impl Topic {
@@ -71,6 +72,9 @@ impl Topic {
                 }
                 Some(("explorer", pairs)) if !pairs.is_empty() => {
                     Ok(Self::Explorer(pairs.to_owned()))
+                }
+                Some(("vcs-branch", pairs)) if !pairs.is_empty() => {
+                    Ok(Self::VcsBranch(pairs.to_owned()))
                 }
                 _ => Err(bad()),
             },
@@ -297,6 +301,30 @@ async fn start(
                     watches.iter().map(|watch| Box::pin(watch.stopped())),
                 )
                 .await;
+                put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
+            })
+        }
+        Topic::VcsBranch(pairs) => {
+            // The explorer's lease keeps the watch alive and answers the explorer's refusals; the first read adds the Git one.
+            let (_, watches) = explorer_lease(&core, &pairs).await?;
+            let mut follow = core.vcs_branch_follow(&watch_pairs(&pairs)?).await?;
+            tokio::spawn(async move {
+                let ended = futures_util::future::select_all(
+                    watches.iter().map(|watch| Box::pin(watch.stopped())),
+                );
+                tokio::pin!(ended);
+                loop {
+                    tokio::select! {
+                        next = follow.next() => {
+                            let Some(next) = next else { break };
+                            let Some(out) = event(&key, None, &next) else { continue };
+                            if !put(&hub, &id, &tx, out).await {
+                                return;
+                            }
+                        }
+                        _ = &mut ended => break,
+                    }
+                }
                 put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
             })
         }
