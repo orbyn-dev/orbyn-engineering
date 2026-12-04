@@ -215,7 +215,7 @@ cd web && npm run check && npm test
 
 No status check is required on the current head before a merge: the ruleset on main asks
 for one code-owner approval, and the code-checking workflows are disabled on GitHub, so
-they report nothing. When they run, a pull request reports the light set, `Cheap checks`,
+they report nothing; only the CLA workflow still runs. When they run, a pull request reports the light set, `Cheap checks`,
 `Rust (linux)` and `Web`, besides the AI usage section, the commit trailers and the CLA
 from their own workflows; the full suite (browser suite, Rust on macOS and Windows,
 the unsigned desktop builds, the packaged app) runs on every push to main, nightly and on
