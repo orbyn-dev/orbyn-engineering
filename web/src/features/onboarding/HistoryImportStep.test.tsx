@@ -24,7 +24,7 @@ beforeEach(() => {
   mock = installMockFetch();
 });
 
-it("opening the import step writes nothing until Import is pressed (frame welcome-history-importing)", async () => {
+it("welcome-history: opening the import step writes nothing until Import is pressed (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
   // The ready state is on screen, its heading has focus, and no import has run.
@@ -58,7 +58,7 @@ it("Back from the ready state starts nothing (frame welcome-history-importing)",
   expect(imports()).toEqual([]);
 });
 
-it("imports each session, shows progress and the heading takes focus (frame welcome-history-importing)", async () => {
+it("welcome-history-importing: imports each session, shows progress and the heading takes focus (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));

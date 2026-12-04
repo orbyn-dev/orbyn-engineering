@@ -226,7 +226,7 @@ describe("the service proposes a command (typed field)", () => {
 });
 
 describe("path completion while the listing is read", () => {
-  it("shows a quiet loading row only after a moment, and leaves the line alone", async () => {
+  it("input-completions-loading: shows a quiet loading row only after a moment, and leaves the line alone", async () => {
     const slow = holdFetch("GET", /^\/api\/projects\/p-app\/worktrees\/[^/]+\/tree/);
     const { field, user } = setup();
     await user.type(field, "cat src/");
@@ -309,7 +309,7 @@ describe("Sign in and Try again", () => {
 });
 
 describe("history across the project", () => {
-  it("Shift+Ctrl+R widens to this project's terminals, with how long ago each ran", async () => {
+  it("input-history: Shift+Ctrl+R widens to this project's terminals, with how long ago each ran", async () => {
     recordCommand(KEY, "git status", Date.now() - 4 * 60_000);
     recordCommand(`${SIBLING}:main`, "npm test", Date.now() - 2 * 3_600_000);
     recordCommand(`${ELSEWHERE}:main`, "secret project cmd", Date.now());
