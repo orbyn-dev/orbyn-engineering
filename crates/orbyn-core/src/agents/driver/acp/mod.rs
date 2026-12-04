@@ -641,6 +641,11 @@ async fn run_protocol(
             result = &mut prompt_call, if !accepted => {
                 // Updates sent before the reply are already queued; drain them.
                 while let Ok(message) = inbound.try_recv() {
+                    // A request drained here (a permission ask) still needs its answer, or the agent waits on it.
+                    if let Inbound::Request { id, method, params } = message {
+                        answer_request(&rpc, &events, &cancel, id, method, params);
+                        continue;
+                    }
                     if let Inbound::Notification { method, params } = message
                         && method == "session/update"
                         && about_session(&params, &session)
