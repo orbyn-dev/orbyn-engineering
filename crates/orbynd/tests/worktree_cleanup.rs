@@ -1007,6 +1007,7 @@ async fn the_preview_tells_a_dirty_worktree_from_one_a_live_thread_uses() {
 }
 
 /// The hourly check, shortened to 100 ms by the debug-only `ORBYN_AUTO_CLEANUP_CHECK_MS`.
+#[cfg(debug_assertions)]
 fn short_check() -> Options {
     Options {
         env: vec![("ORBYN_AUTO_CLEANUP_CHECK_MS".into(), "100".into())],
@@ -1014,12 +1015,17 @@ fn short_check() -> Options {
     }
 }
 
+// A release build ignores the variable, so there is no short check to run.
+#[cfg(debug_assertions)]
 #[tokio::test]
 async fn the_scheduled_run_removes_a_settled_worktree_past_its_age_and_records_its_report() {
     let dir = TempDir::new();
     let (service, base) = setup(&dir, short_check(), "codex").await;
     let thread = service.json(&format!("/api/threads/{base}")).await;
     let project = thread["project_id"].as_str().unwrap();
+    // The worktree exists before the schedule is switched on: a check that fired earlier would run an empty pass, store a report
+    // for today and leave the next one a day away.
+    let (_, path) = tree(&service, project, "scheduled").await;
     assert_eq!(
         put(
             &service,
@@ -1029,7 +1035,6 @@ async fn the_scheduled_run_removes_a_settled_worktree_past_its_age_and_records_i
         .await,
         200
     );
-    let (_, path) = tree(&service, project, "scheduled").await;
     // No manual run: only the schedule may remove it.
     let mut waited = 0;
     while path.exists() {
