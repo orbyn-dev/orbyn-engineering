@@ -239,7 +239,8 @@ it("keeps a failed cleanup's alert visible when the preview reloaded empty while
   // A rules save leaves nothing eligible while the deletion is still pending, then the deletion fails.
   mock.setCleanupPreview(preview([]));
   act(() => useUi.getState().bumpPreferencesRevision());
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  // The empty preview hides the row while the cleanup is still gated; only then does the failure land.
+  await waitFor(() => expect(screen.queryByText("Delete settled worktrees")).toBeNull());
   release();
   expect(await screen.findByRole("alert")).toHaveTextContent("Disk is read only.");
 });
