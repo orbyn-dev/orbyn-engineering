@@ -159,7 +159,7 @@ test("usage reads the real report and limits", async ({ page }) => {
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("radio", { name: "30 days" })).toBeChecked();
   await usage.getByRole("radio", { name: "7 days" }).click();
-  await usage.getByRole("button", { name: "Refresh usage" }).click();
+  await usage.getByRole("button", { name: "Scan again" }).click();
   await usage.getByRole("tab", { name: "Limits" }).click();
   await expect(usage.getByText(/reports limits|Not reported|% used|signed out/).first()).toBeVisible({ timeout: 15_000 });
 });
