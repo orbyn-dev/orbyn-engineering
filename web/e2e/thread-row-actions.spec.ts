@@ -40,11 +40,15 @@ test("shell-thread-row-actions: Snooze and Settle appear on hover and on keyboar
   const focused = page.locator("a.thread-row:focus");
   for (let presses = 0; presses < 60 && (await focused.count()) === 0; presses += 1) await page.keyboard.press("Tab");
   await expect(focused).toHaveCount(1);
-  const active = focused.first();
+  // Tag the row, so the locator keeps naming it after it loses :focus (a bare `:focus` locator would match nothing, and the hidden check would pass for the wrong reason).
+  await focused.first().evaluate((element) => element.setAttribute("data-probe-row", ""));
+  const active = page.locator("a.thread-row[data-probe-row]");
   await expect(active.getByRole("button", { name: "Snooze thread" })).toBeVisible();
   await expect(active.getByRole("button", { name: "Settle thread" })).toBeVisible();
   await active.evaluate((element) => (element as HTMLElement).blur());
+  await expect(active).toHaveCount(1);
   await expect(active.getByRole("button", { name: "Snooze thread" })).toBeHidden();
+  await expect(active.locator(".row-actions")).toBeHidden();
 });
 
 test("shell-thread-row-actions: on a narrow touch window a left swipe reveals the strip and a right swipe puts it away", async ({ page }) => {
