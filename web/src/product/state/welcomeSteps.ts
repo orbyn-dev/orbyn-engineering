@@ -1,6 +1,6 @@
 import { navigate } from "./route";
 import { useUi } from "./ui";
-import { useWorkspace } from "./workspace";
+import { useVisibleProjects, useWorkspace } from "./workspace";
 
 /** The welcome step the wizard shows for each part of the setup: Agents, Add a project and Agent history. */
 export const WELCOME_STEPS = [
@@ -23,11 +23,12 @@ export interface WelcomeProgress {
  */
 export function useWelcomeProgress(): WelcomeProgress {
   const engines = useWorkspace((state) => state.engines.data);
-  const projects = useWorkspace((state) => state.projects.data);
+  // Not the scratch folder and not the skills library the app registers itself.
+  const projects = useVisibleProjects();
   const historyDone = useUi((state) => state.welcomeHistoryDone);
   const done: Record<WelcomeStepId, boolean> = {
     agents: (engines ?? []).some((engine) => engine.installed && engine.auth !== "logged_out"),
-    project: (projects ?? []).some((project) => !project.scratch),
+    project: (projects ?? []).length > 0,
     history: historyDone,
   };
   const steps = WELCOME_STEPS.map((step) => ({ ...step, done: done[step.id] }));

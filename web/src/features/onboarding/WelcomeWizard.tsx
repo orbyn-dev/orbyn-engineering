@@ -5,7 +5,7 @@ import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
 import type { HistorySession } from "../../generated/HistorySession";
 import { HistoryImportStep } from "./HistoryImportStep";
-import { hasHistoryImportTask } from "./historyImport";
+import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
@@ -253,6 +253,11 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   // Whether the scan was read for this wizard: the Continue path reads it before opening the step, so only a
   // wizard reopened straight at the history step still has to look.
   const [scanned, setScanned] = useState(false);
+  // A failed read is not an empty result: the step says it could not look, and offers Scan again.
+  const [scanFailed, setScanFailed] = useState(false);
+  // A welcome opened again with a finished import that left sessions behind starts from a fresh scan, so the
+  // step can offer them again instead of showing a dead end. Runs once, as the wizard mounts.
+  useState(() => dropFailedImport());
   const finish = () => {
     useUi.getState().setPrefs({ welcomeDone: true });
     setStep(null);
@@ -308,7 +313,9 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   const scanAgain = async () => {
     try {
       setToImport(importableSessions((await scanHistory()).sessions));
+      setScanFailed(false);
     } catch (failure) {
+      setScanFailed(true);
       pushToast(`Couldn't scan for agent history. ${toFailure(failure).message}`);
     } finally {
       setScanned(true);
@@ -336,7 +343,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
     return (
       <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
         <Stepper step={3} />
-        <HistoryImportStep sessions={toImport} onBack={() => setStep(STEPS.length - 1)} onFinish={finalize} onScanAgain={scanAgain} />
+        <HistoryImportStep sessions={toImport} onBack={() => setStep(STEPS.length - 1)} onFinish={finalize} onScanAgain={scanAgain} scanFailed={scanFailed} />
       </section>
     );
   }

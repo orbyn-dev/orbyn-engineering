@@ -1,13 +1,15 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useWelcomeProgress } from "../../product/state/welcomeSteps";
 import { installMockFetch } from "../../test-support";
 import type { EngineStatus, Project } from "../../api/types";
-import { GeneralSection } from "../settings/sections/GeneralSection";
-import { CommandPalette } from "../workspace/palette/CommandPalette";
+import { SettingsPage } from "../settings";
+import { CommandPalette } from "../workspace";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { resetHistoryImportForTests } from "./historyImport";
+import { resetHistoryImportForTests, startHistoryImport, useHistoryImport } from "./historyImport";
 import { WelcomeHost } from "./WelcomeWizard";
 
 const engine = {
@@ -31,18 +33,19 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("welcome-reopen: Settings General lists the unfinished steps and the finished ones with a check", async () => {
   seed([engine], []);
-  render(<GeneralSection />);
+  render(<SettingsPage section="general" onClose={() => undefined} />);
   expect(await screen.findByText("Welcome steps")).toBeInTheDocument();
   expect(screen.getByText("Two steps are unfinished: Add a project and Agent history.")).toBeInTheDocument();
   expect(screen.getByText("Finished steps")).toBeInTheDocument();
-  expect(screen.getByText("Agents")).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "Finished" })).toBeInTheDocument();
+  const row = screen.getByText("Finished steps").closest("div:has([role=img])") ?? screen.getByText("Finished steps").parentElement!;
+  expect(row).toHaveTextContent(/Finished stepsAgents|Agents/);
 });
 
 it("welcome-reopen: Continue where I left off opens the first unfinished step on home", async () => {
   const user = userEvent.setup();
   seed([engine], []);
-  render(<GeneralSection />);
+  render(<SettingsPage section="general" onClose={() => undefined} />);
   await user.click(await screen.findByRole("button", { name: "Continue where I left off" }));
   expect(useUi.getState().welcomeStep).toBe(2);
   expect(window.location.hash).toBe("#/");
@@ -51,7 +54,7 @@ it("welcome-reopen: Continue where I left off opens the first unfinished step on
 it("welcome-reopen: reopened at the history step the steps read the scan before saying anything", async () => {
   const user = userEvent.setup();
   seed([engine], [project]);
-  render(<GeneralSection />);
+  render(<SettingsPage section="general" onClose={() => undefined} />);
   await user.click(await screen.findByRole("button", { name: "Continue where I left off" }));
   expect(useUi.getState().welcomeStep).toBe(4);
   render(<WelcomeHost needsProject={false} />);
@@ -63,7 +66,7 @@ it("welcome-reopen: reopened at the history step the steps read the scan before 
 it("welcome-reopen: skipping never marks a step done, so a closed welcome still lists every step it left", async () => {
   seed([], []);
   useUi.getState().setPrefs({ welcomeDone: true });
-  render(<GeneralSection />);
+  render(<SettingsPage section="general" onClose={() => undefined} />);
   expect(await screen.findByText("Three steps are unfinished: Agents, Add a project and Agent history.")).toBeInTheDocument();
   expect(screen.queryByText("Finished steps")).toBeNull();
 });
@@ -84,4 +87,57 @@ it("welcome-reopen: the command palette has a Welcome steps command, and the Wel
   await user.type((await screen.findAllByRole("combobox")).at(-1)!, "welcome");
   await user.click((await screen.findAllByRole("button", { name: /^Welcome$/ })).at(-1)!);
   expect(window.location.hash).toBe("#/welcome");
+});
+
+const found = { engine: "claude", session_id: "h1", title: "Fix login", cwd: "/Users/dev/app", updated_at: new Date().toISOString(), project_id: "p1", importable: true, thread_id: null };
+
+/** The scan answers per call (a number is a failing status); imports fail when asked to. */
+function history(scans: (unknown[] | number)[], importOk: boolean) {
+  installMockFetch();
+  const service = fetch;
+  let call = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (String(url) === "/api/history/sessions" && method === "GET") {
+      const answer = scans[Math.min(call++, scans.length - 1)]!;
+      return typeof answer === "number" ? new Response("{}", { status: answer }) : new Response(JSON.stringify({ truncated: false, sessions: answer }), { status: 200 });
+    }
+    if (String(url) === "/api/history/import" && !importOk) return new Response("{}", { status: 500 });
+    return service(url, init);
+  }));
+}
+
+it("welcome-reopen: a failed scan on reopening says it could not look, not that nothing exists, and Scan again recovers", async () => {
+  const user = userEvent.setup();
+  history([500, [found]], true);
+  seed([engine], [project]);
+  useUi.getState().setWelcomeStep(4);
+  render(<WelcomeHost needsProject={false} />);
+  expect(await screen.findByText(/couldn’t look for past sessions/)).toBeInTheDocument();
+  expect(screen.queryByText(/didn’t find past sessions/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Finish" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Scan again" }));
+  expect(await screen.findByRole("button", { name: "Import 1 session" })).toBeInTheDocument();
+});
+
+it("welcome-reopen: reopening after an import that left sessions behind scans again so they can be retried", async () => {
+  history([[found]], false);
+  seed([engine], [project]);
+  startHistoryImport([found as never]);
+  const task = renderHook(() => useHistoryImport());
+  await waitFor(() => expect(task.result.current?.complete).toBe(true));
+  expect(task.result.current?.failed).toBe(1);
+  useUi.getState().setWelcomeStep(4);
+  render(<WelcomeHost needsProject={false} />);
+  expect(await screen.findByRole("button", { name: "Import 1 session" })).toBeInTheDocument();
+});
+
+it("welcome-reopen: the skills library alone does not finish the project step", () => {
+  const library = { ...project, id: "lib", name: "skills", path: "/Users/dev/skills", library: true } as unknown as Project;
+  seed([engine], [library]);
+  const progress = renderHook(() => useWelcomeProgress());
+  expect(progress.result.current.steps.find((step) => step.id === "project")?.done).toBe(false);
+  useWorkspace.setState({ projects: { data: [library, project], error: null, loading: false } });
+  const both = renderHook(() => useWelcomeProgress());
+  expect(both.result.current.steps.find((step) => step.id === "project")?.done).toBe(true);
 });

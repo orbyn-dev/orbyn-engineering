@@ -18,12 +18,15 @@ export function HistoryImportStep({
   onBack,
   onFinish,
   onScanAgain,
+  scanFailed = false,
 }: {
   sessions: readonly HistorySession[];
   onBack(): void;
   onFinish(): void;
   /** Reads the scan again; the parent hands back whatever it finds as the next `sessions`. */
   onScanAgain(): Promise<void>;
+  /** The last scan could not be read; that is not the same as finding nothing. */
+  scanFailed?: boolean;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [scanning, setScanning] = useState(false);
@@ -43,7 +46,9 @@ export function HistoryImportStep({
           Bring in your agent history
         </h2>
         <p className="welcome-quiet">
-          Orbyn didn’t find past sessions from Claude Code or Codex on this computer. You can look again later in Settings › Providers.
+          {scanFailed
+            ? "Orbyn couldn’t look for past sessions just now. Scan again, or finish and look later in Settings › Providers."
+            : "Orbyn didn’t find past sessions from Claude Code or Codex on this computer. You can look again later in Settings › Providers."}
         </p>
         <div className="welcome-wizard-actions">
           <Button small disabled={scanning} onClick={onBack}>

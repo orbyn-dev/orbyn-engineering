@@ -71,3 +71,15 @@ export const hasHistoryImportTask = (): boolean => useStore.getState().task !== 
 
 /** Drops the task so each test starts with no import running. Test-only. */
 export const resetHistoryImportForTests = (): void => useStore.setState({ task: null }, true);
+
+/**
+ * Drops a finished import that left sessions behind, so a welcome opened again rescans and offers those
+ * sessions afresh; the ones that did import carry a thread and drop out of the scan. A running or fully
+ * done task stays. Returns whether a task was dropped.
+ */
+export const dropFailedImport = (): boolean => {
+  const task = useStore.getState().task;
+  if (!task || !task.complete || task.failed === 0) return false;
+  useStore.setState({ task: null });
+  return true;
+};
