@@ -11,6 +11,7 @@ pub(crate) mod limits_tests;
 mod profile;
 
 pub(crate) use profile::history_root;
+use profile::{display_path, history_home};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -362,10 +363,11 @@ fn scan_engine(
     engine: Engine,
     cache: &mut ScanCache,
     stop: Option<&tokio_util::sync::CancellationToken>,
-) -> (String, u32, u32, FileTotals) {
+) -> ScanResult {
     let Some(root) = history_root(engine).filter(|root| root.is_dir()) else {
-        return ("no_history".to_owned(), 0, 0, FileTotals::new());
+        return ("no_history".to_owned(), 0, 0, FileTotals::new(), None);
     };
+    let shown = display_path(&root, history_home().as_deref());
     let mut files = Vec::new();
     // Muse names every session log `session.jsonl`, and its folders hold other
     // `.jsonl` files that are not inference history.
@@ -419,8 +421,17 @@ fn scan_engine(
         scanned += 1;
         scan.add(&mut combined, &mut counted);
     }
-    ("scanned".to_owned(), scanned, skipped, combined)
+    (
+        "scanned".to_owned(),
+        scanned,
+        skipped,
+        combined,
+        Some(shown),
+    )
 }
+
+/// One engine's read: status, files read, files skipped, tokens, and the folder it came from.
+type ScanResult = (String, u32, u32, FileTotals, Option<String>);
 
 fn cost_split(tokens: Tokens, price: &ModelPrice) -> TokenCosts {
     let rate = |count: u64, per_million: f64| count as f64 / 1_000_000.0 * per_million;
@@ -537,15 +548,27 @@ struct Entry {
     tokens: Tokens,
 }
 
-fn summarize_entries(
-    engine: &str,
+/// What reading one engine's history found, apart from its tokens.
+struct Source {
     status: String,
     scanned: u32,
     skipped: u32,
+    history_path: Option<String>,
+}
+
+fn summarize_entries(
+    engine: &str,
+    source: Source,
     entries: impl Iterator<Item = Entry>,
     settings: &ServerSettings,
     since: Option<&str>,
 ) -> EngineUsage {
+    let Source {
+        status,
+        scanned,
+        skipped,
+        history_path,
+    } = source;
     let resolve = |model: &str| {
         settings
             .model_aliases
@@ -590,6 +613,7 @@ fn summarize_entries(
         status,
         files_scanned: scanned,
         files_skipped: skipped,
+        history_path,
         models: models
             .into_iter()
             .map(|(model, tiers)| {
@@ -603,7 +627,7 @@ fn summarize_entries(
 
 fn summarize(
     engine: &str,
-    (status, scanned, skipped, totals): (String, u32, u32, FileTotals),
+    (status, scanned, skipped, totals, history_path): ScanResult,
     settings: &ServerSettings,
     since: Option<&str>,
 ) -> EngineUsage {
@@ -615,7 +639,13 @@ fn summarize(
             tier,
             tokens,
         });
-    summarize_entries(engine, status, scanned, skipped, entries, settings, since)
+    let source = Source {
+        status,
+        scanned,
+        skipped,
+        history_path,
+    };
+    summarize_entries(engine, source, entries, settings, since)
 }
 
 /// Cursor reports no local history: its spend is billed to the account, and the account's billed
@@ -639,7 +669,13 @@ fn summarize_billed(
         model: total.model,
         tier: STANDARD_TIER.to_owned(),
     });
-    summarize_entries(engine, "scanned".to_owned(), 0, 0, entries, settings, since)
+    let source = Source {
+        status: "scanned".to_owned(),
+        scanned: 0,
+        skipped: 0,
+        history_path: None,
+    };
+    summarize_entries(engine, source, entries, settings, since)
 }
 
 pub struct UsageCenter {
@@ -967,7 +1003,7 @@ mod tests {
         );
         totals.insert((period_start(1), "m".into(), STANDARD_TIER.into()), tokens);
         let settings = crate::store::default_settings();
-        let scan = ("scanned".to_owned(), 1, 0, totals);
+        let scan = ("scanned".to_owned(), 1, 0, totals, None);
         let usage = summarize("claude", scan.clone(), &settings, Some(&period_start(7)));
         assert_eq!(usage.days.len(), 1);
         assert_eq!(usage.models[0].input_tokens, 5);
@@ -1055,7 +1091,7 @@ mod tests {
             tokens,
         );
         totals.insert(("d".into(), "mystery".into(), STANDARD_TIER.into()), tokens);
-        let usage = summarize("x", ("scanned".into(), 1, 0, totals), &settings, None);
+        let usage = summarize("x", ("scanned".into(), 1, 0, totals, None), &settings, None);
         assert_eq!(usage.models[0].model, "base");
         assert_eq!(usage.models[0].estimated_cost, Some(13.0));
         assert_eq!(usage.models[1].estimated_cost, None);

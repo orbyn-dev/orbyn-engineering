@@ -155,3 +155,24 @@ it("s-projects: a selected project draws its icon, name, checkouts, actions, def
   // The design draws a Planned Add checkout button next to the folders; the app has none.
   expect(screen.queryByRole("button", { name: "Add checkout" })).toBeNull();
 });
+
+it("s-x-projects-general: a project's Default model, Effort and options and Fallback model say they override General, and the Danger group ends the page with Remove project", async () => {
+  window.location.hash = "#/settings/projects?project=mock:p-app&checkout=p-app";
+  render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
+  expect(await screen.findByText("Default model")).toBeVisible();
+  expect(screen.getByText("Overrides General")).toBeVisible();
+  expect(screen.getByText("Effort and options")).toBeVisible();
+  const fallback = await screen.findByRole("combobox", { name: "Fallback model" });
+  expect(screen.getByText("Used when the default model is unavailable")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Remove…" })).toBeVisible();
+  // The page order: Default model, then its effort and options, then Fallback model, then the Danger group.
+  const order = ["Default model", "Effort and options", "Fallback model", "Danger", "Remove project"].map((text) => screen.getByText(text, { selector: "*" }));
+  for (let at = 1; at < order.length; at += 1) {
+    expect(order[at - 1]!.compareDocumentPosition(order[at]!) & Node.DOCUMENT_POSITION_FOLLOWING, order[at]!.textContent ?? "").toBeTruthy();
+  }
+  expect(fallback).toBeVisible();
+  expect(screen.getByText("Stops tracking it in Orbyn. Files on disk stay.")).toBeVisible();
+  // The design shows Provider, Model, Effort and Options as four rows; the app draws a model picker and one Effort and options row.
+  // The design has no Workspace row, and neither does the app.
+  expect(screen.queryByText("Workspace")).toBeNull();
+});

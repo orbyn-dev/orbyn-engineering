@@ -2,7 +2,10 @@
 // Held commands and stops come from `approvals/api.ts`. One write lives here: dismissing a shared needs-you item on this device.
 // Every answer goes through the guards that already exist. Every Crew route answers 404 while Crew Preview is off.
 import { ApiFailure, request } from "../../../api/client";
+import type { AutopilotAnswerBody } from "../../../generated/AutopilotAnswerBody";
+import type { AutopilotAnswered } from "../../../generated/AutopilotAnswered";
 import type { AutopilotDigest } from "../../../generated/AutopilotDigest";
+import type { AutopilotRevertCheck } from "../../../generated/AutopilotRevertCheck";
 import type { AutopilotMergeQueue } from "../../../generated/AutopilotMergeQueue";
 import type { AutopilotReviewItem } from "../../../generated/AutopilotReviewItem";
 import type { AutopilotWatch } from "../../../generated/AutopilotWatch";
@@ -77,6 +80,17 @@ export const needsApi = {
   digest: (hours: number, signal?: AbortSignal): Promise<AutopilotDigest> => get<AutopilotDigest>(`/api/crew/autopilot/digest?hours=${hours}`, signal),
   /** What the watch on main found: the merges with their watch state, the latest breaks and reverts, and a bisect in progress. */
   watch: (signal?: AbortSignal): Promise<AutopilotWatch> => get<AutopilotWatch>(`/api/crew/autopilot/watch?limit=${PAGE}&offset=0`, signal),
+  /**
+   * The merges after one on its branch, read before the person asks to revert it. A read: the revert's own check decides.
+   * The task id comes from the queue's own read; it is encoded for the path.
+   */
+  revertCheck: (task: string, signal?: AbortSignal): Promise<AutopilotRevertCheck> => get<AutopilotRevertCheck>(`/api/crew/autopilot/review/${encodeURIComponent(task)}/revert-check`, signal),
+  /**
+   * A person's answer to one merge of the Review queue. `merge_commit` is the commit the person saw, so a merge that changed since
+   * is refused; `text` is the comment (1 to 2000 characters) for the comment answer only. Person-class: the shell's key rides on it.
+   */
+  answerReview: (answer: "looks-good" | "comment" | "revert", task: string, body: AutopilotAnswerBody): Promise<AutopilotAnswered> =>
+    request<AutopilotAnswered>("POST", `/api/crew/autopilot/review/${encodeURIComponent(task)}/${answer}`, body),
   /** The after-merge Review queue. */
   reviewQueue: (signal?: AbortSignal): Promise<AutopilotReviewItem[]> =>
     pages<AutopilotReviewQueue, AutopilotReviewItem>((offset) => `/api/crew/autopilot/review?limit=${PAGE}&offset=${offset}`, (page) => page.items, signal),

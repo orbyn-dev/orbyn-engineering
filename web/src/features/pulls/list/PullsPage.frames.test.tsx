@@ -353,3 +353,60 @@ describe("the toolbar's header line", () => {
     expect(screen.getByRole("button", { name: "All projects" })).toBeInTheDocument();
   });
 });
+
+describe("the Pull requests page", () => {
+  it("pulls: the open list draws four rows with their state words, checks, review words, your review, comment counts and ages", async () => {
+    detailsBy = {
+      142: { requested_reviewers: [{ kind: "user", name: "me" }, ...people.slice(0, 1)] as never, viewer_review_state: "none", comment_count: 2 },
+      139: { requested_reviewers: people.slice(0, 1) as never, viewer_review_state: "none", comment_count: 1 },
+      3: { requested_reviewers: people.slice(1, 2) as never, viewer_review_state: "approved", comment_count: 4 },
+      57: { requested_reviewers: [] as never, viewer_review_state: "none", comment_count: 0 },
+    };
+    await show(
+      board({ checks_state: "pending", // 4 of 6 checks have finished and 2 still run: the row counts the finished ones.
+      checks: { total: 6, passing: 4, failing: 0, running: 2, failing_names: [] } }),
+    );
+    await waitFor(() => expect(rowOf("Return to the page people came from").querySelector(".pull-yours-cell")).toHaveTextContent("Review requested"));
+    expect(screen.getByRole("heading", { name: "Pull requests" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Updated/);
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    // The quick filters, the search and the three menus above the table.
+    expect(screen.getByRole("button", { name: "Open · 4" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Drafts · 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merged" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Closed" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Search pull requests" })).toHaveAttribute("placeholder", "Search, or label:bug");
+    expect(screen.getByRole("button", { name: "All projects" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sort: Updated" })).toBeInTheDocument();
+    for (const name of ["Title and state", "Checks", "Reviewers", "Your review", "Updated"]) expect(headText()).toContain(name);
+
+    const first = rowOf("Return to the page people came from");
+    expect(metaLine(first)).toBe("#142 · fix/login · orbyn-engineering · riley");
+    expect(within(first).getByText("Running · 4 of 6")).toBeInTheDocument();
+    expect(first.querySelector(".pull-count")).toHaveTextContent("2");
+    expect(first.querySelector(".pull-age")).toHaveTextContent("4m");
+    // Review requested is the act tone, on the row that asks the signed-in login only.
+    expect(first.querySelector(".pull-mine")).toHaveAttribute("data-tone", "act");
+
+    const second = rowOf("Project icon picker");
+    expect(metaLine(second)).toBe("#139 · feat/icon-picker · orbyn-engineering · mika");
+    expect((second.querySelector(".pull-checks-cell .pull-res-word")?.textContent ?? "").replace(/^Checks /, "")).toBe("Failing");
+    expect(second.querySelector(".pull-rword")).toHaveTextContent("Changes");
+    expect(second.querySelector(".pull-count")).toHaveTextContent("1");
+    expect(second.querySelector(".pull-age")).toHaveTextContent("2h");
+
+    const third = rowOf("Calendar feed token");
+    expect(metaLine(third)).toBe("#3 · feat/calendar · orbyn-planner · sam");
+    expect((third.querySelector(".pull-checks-cell .pull-res-word")?.textContent ?? "").replace(/^Checks /, "")).toBe("Passing");
+    expect(third.querySelector(".pull-rword")).toHaveTextContent("Approved");
+    expect(third.querySelector(".pull-yours-cell")).toHaveTextContent("You approved");
+    expect(third.querySelector(".pull-age")).toHaveTextContent("1d");
+
+    const draft = rowOf("Footer links");
+    expect(metaLine(draft)).toBe("#57 · fix/footer · orbyn-engine · mika");
+    expect(within(draft).getByText("Draft")).toHaveClass("pull-state-word");
+    expect(within(draft).getByText("No checks")).toBeInTheDocument();
+    expect(draft.querySelector(".pull-age")).toHaveTextContent("3d");
+  });
+});

@@ -15,7 +15,7 @@ class IdleSocket {
 const tab = (over: Partial<PreviewTab> = {}): PreviewTab => ({
   id: "tab-1", thread_id: "t", url: "http://localhost:3000/", control: "none", recording: false, viewers: 1, width: 1280, height: 800,
   can_go_back: false, can_go_forward: false, title: "Agent page", zoom: 1, appearance: "system", mobile: false, private: false,
-  profile: null, opened_by: "agent", crashed: false, ...over,
+  profile: null, opened_by: "agent", crashed: false, load: "idle", ...over,
 });
 
 let tabs: PreviewTab[];

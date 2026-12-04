@@ -185,7 +185,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
 }
 
 /** Sends the person's last message before the failure again, as a new run. Disabled while it sends. */
-export function ResendButton({ threadId, seq }: { threadId: string; seq: number }) {
+export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: string; seq: number; label?: string }) {
   const items = useThreadLogs((state) => state.logs[threadId]?.items);
   const thread = useWorkspace((state) => state.threads[threadId]);
   const refreshThread = useWorkspace((state) => state.refreshThread);
@@ -216,7 +216,7 @@ export function ResendButton({ threadId, seq }: { threadId: string; seq: number 
       icon={<RotateCcw size={12} aria-hidden />}
       onClick={send}
     >
-      Resend
+      {label}
     </Button>
   );
 }

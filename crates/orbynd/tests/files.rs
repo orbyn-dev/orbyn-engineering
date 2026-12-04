@@ -696,6 +696,9 @@ async fn a_full_read_has_a_hard_cap_and_refuses_above_it() {
     let (code, past) = read_sized(&service, &thread, "past.txt", true).await;
     assert_eq!(code, 413, "{past}");
     assert_eq!(past["code"], "file_too_large", "{past}");
+    // The refusal names the limit and the file's size, so a client need not hard-code the cap.
+    assert_eq!(past["detail"]["limit_bytes"], FULL_CAP, "{past}");
+    assert_eq!(past["detail"]["size"], FULL_CAP + 1, "{past}");
 }
 
 #[tokio::test]

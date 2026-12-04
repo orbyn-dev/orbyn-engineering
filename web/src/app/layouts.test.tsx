@@ -98,6 +98,20 @@ describe("layouts by window width", () => {
     expect(toggle).toHaveFocus();
   });
 
+  it("layout-minimum: at 720 px the thread keeps its title, Details, Terminal and Show side panel, the message box, with the sidebar folded away", async () => {
+    setViewportWidth(720);
+    render(<App />);
+    await showPanel();
+    expect(sidebar()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Explain how the event log resumes" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Details" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Terminal" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Message Explain how the event log resumes" })).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
+    expect(screen.getByRole("button", { name: "Attach files" })).toBeVisible();
+    expect(panel()).not.toBeInTheDocument();
+  });
+
   it("layout-small-sidebar: closes the drawer on the scrim and on choosing a thread", async () => {
     setViewportWidth(720);
     const user = userEvent.setup();

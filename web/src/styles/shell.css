@@ -597,6 +597,23 @@ li[data-selected] .thread-row .row-actions,
   pointer-events: auto;
   transition-delay: 0s;
 }
+/* Reduced motion keeps only opacity in the transition list (base.css), so visibility would flip at once. Tab then loses the strip
+   in the instant the row blurs and before the Snooze button takes focus, and focus falls to the page. Keep the visibility delay
+   on the hidden state, as without reduced motion, and none on the shown state. */
+@media (prefers-reduced-motion: reduce) {
+  .thread-row .row-actions {
+    transition-property: opacity, visibility !important;
+    transition-duration: var(--m-fast), 0s !important;
+    transition-delay: 0s, var(--m-fast) !important;
+  }
+  li:hover > .thread-row .row-actions,
+  li[data-selected] .thread-row .row-actions,
+  .thread-row[data-revealed] .row-actions,
+  .thread-row:focus-visible .row-actions,
+  .thread-row:has(:focus-visible) .row-actions {
+    transition-delay: 0s !important;
+  }
+}
 .row-action {
   display: inline-flex;
   align-items: center;

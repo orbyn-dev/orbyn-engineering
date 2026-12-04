@@ -23,6 +23,7 @@ export function Act({
   onAct,
   busy,
   planned,
+  held,
 }: {
   label: string;
   primary?: boolean;
@@ -30,6 +31,8 @@ export function Act({
   busy?: boolean;
   /** Not built in the app: the frame draws the shared Planned pill after the label. */
   planned?: boolean;
+  /** Why this write waits for now (another answer is on its way): disabled, with the reason, unlike `unavailable`. */
+  held?: string;
 }) {
   const content = (
     <>
@@ -37,7 +40,11 @@ export function Act({
       {planned ? <span className="cx-cwpv">Planned</span> : null}
     </>
   );
-  return onAct ? (
+  return onAct && held ? (
+    <Button small tone={primary ? "primary" : "secondary"} disabled aria-disabled title={held} aria-description={held}>
+      {content}
+    </Button>
+  ) : onAct ? (
     <Button small tone={primary ? "primary" : "secondary"} onClick={() => void onAct()} busy={busy}>
       {content}
     </Button>

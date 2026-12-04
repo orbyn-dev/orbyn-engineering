@@ -863,6 +863,54 @@ async fn the_triage_playbook_names_this_build_and_stop_refuses_what_it_did_not_s
     service.stop().await;
 }
 
+/// K34: a build made in this repository's own checkout names its exact commit, so the playbook's source link is that commit
+/// and not the main branch. `ORBYN_SOURCE_REVISION` set in the build's environment wins (a release sets it), so the test
+/// only requires a 40-character commit id in the link, whichever of the two named it. A copy of the source with no `.git`
+/// (a tarball) names none, and then the link is the main branch and says so.
+#[tokio::test]
+async fn a_build_from_a_git_checkout_links_the_playbook_to_its_exact_commit() {
+    let dir = TempDir::new();
+    let (service, _thread) = setup(&dir, fake_engines(), "claude").await;
+    let playbook = service.json("/api/triage/playbook").await;
+    let url = playbook["source_url"].as_str().unwrap();
+    let in_checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.git")
+        .exists();
+    if in_checkout || option_env!("ORBYN_SOURCE_REVISION").is_some() {
+        assert_eq!(playbook["source_exact"], true, "{playbook}");
+        let revision = url
+            .strip_prefix("https://github.com/orbyn-dev/orbyn-engineering/tree/")
+            .unwrap_or_else(|| panic!("an unexpected source link: {url}"));
+        assert!(
+            revision.len() == 40 && revision.chars().all(|c| c.is_ascii_hexdigit()),
+            "the link names a commit, not a branch: {url}"
+        );
+        // And it is the build's own revision: the environment's when it was set, else this checkout's HEAD.
+        let expected = option_env!("ORBYN_SOURCE_REVISION")
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let head = std::process::Command::new("git")
+                    .args(["rev-parse", "HEAD"])
+                    .current_dir(env!("CARGO_MANIFEST_DIR"))
+                    .output()
+                    .expect("git runs in the checkout");
+                String::from_utf8(head.stdout).unwrap().trim().to_owned()
+            });
+        assert_eq!(revision, expected, "the link names another revision");
+        assert!(
+            playbook["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("the source of this exact build"),
+            "{playbook}"
+        );
+    } else {
+        assert_eq!(playbook["source_exact"], false, "{playbook}");
+        assert!(url.ends_with("/tree/main"), "{url}");
+    }
+    service.stop().await;
+}
+
 #[tokio::test]
 async fn an_unrelated_preference_write_sends_no_theme_frame() {
     let dir = TempDir::new();
