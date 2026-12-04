@@ -470,3 +470,32 @@
   flex: 1 0 auto;
   height: auto;
 }
+.activity-failed {
+  margin-top: 4px;
+  border-radius: 10px;
+  background: var(--color-dangerSoft);
+  padding: 8px 12px;
+}
+.activity-failed-head {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+}
+.activity-failed-status {
+  flex: none;
+  color: var(--color-danger);
+  font-variant-numeric: tabular-nums;
+}
+.activity-failed-log {
+  margin: 6px 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.activity-failed-acts {
+  display: flex;
+  gap: 6px;
+}
