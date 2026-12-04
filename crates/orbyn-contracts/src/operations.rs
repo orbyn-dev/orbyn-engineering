@@ -201,6 +201,16 @@ pub struct CleanupProject {
 }
 }
 
+wire_enum! {
+/// Why a cleanup entry that is not eligible stays.
+pub enum CleanupHeldBy {
+    /// Uncommitted work, or it changed while being checked.
+    Changes,
+    /// Another live thread uses the folder.
+    Thread,
+}
+}
+
 wire! {
 pub struct CleanupEntry {
     /// `worktree`, `artifact` or `log`.
@@ -226,7 +236,7 @@ pub struct CleanupEntry {
     /// an eligible entry and for artifact and log entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub held_by: Option<String>,
+    pub held_by: Option<CleanupHeldBy>,
 }
 }
 

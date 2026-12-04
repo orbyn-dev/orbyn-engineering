@@ -78,6 +78,8 @@ mod crew_manual_checks;
 #[cfg(test)]
 mod crew_manual_checks_tests;
 mod crew_merges;
+#[cfg(test)]
+mod crew_merges_tests;
 mod crew_needs_you;
 mod crew_paused_starts;
 #[cfg(test)]

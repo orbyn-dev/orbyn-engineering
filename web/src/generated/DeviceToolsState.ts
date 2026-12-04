@@ -8,11 +8,10 @@ import type { ToolsText } from "./ToolsText";
 
 /**
  * `GET /api/devices/{id}/tools`: the device's own tools settings, read back.
- * This route is Person-only and not built yet; this type is its contract.
- * `controls` lists what the device offers, so a row the platform cannot do is
- * hidden, never disabled. A field the platform cannot read is `None`, drawn as
- * Unknown, never guessed. Not verified: no real `adb` or `simctl` run backs
- * these controls.
+ * A Local read; the web drawer reads it. `controls` lists what the device
+ * offers, so a row the platform cannot do is hidden, never disabled. A field
+ * the platform cannot read is `None`, drawn as Unknown, never guessed. Not
+ * verified: no real `adb` or `simctl` run backs these controls.
  */
 export type DeviceToolsState = { 
 /**
