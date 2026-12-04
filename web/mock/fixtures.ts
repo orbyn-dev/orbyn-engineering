@@ -1140,6 +1140,7 @@ export const usageEngines = (): EngineUsage[] => {
       status: "scanned",
       files_scanned: 3,
       files_skipped: 0,
+      history_path: "~/.claude/projects",
       models: [
         {
           model: "claude-sonnet",

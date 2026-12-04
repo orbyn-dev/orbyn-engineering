@@ -194,6 +194,24 @@ pub struct OtlpResult {
 }
 
 wire! {
+/// The project that owns a worktree a cleanup names.
+pub struct CleanupProject {
+    pub id: String,
+    pub name: String,
+}
+}
+
+wire_enum! {
+/// Why a cleanup entry that is not eligible stays.
+pub enum CleanupHeldBy {
+    /// Uncommitted work, or it changed while being checked.
+    Changes,
+    /// Another live thread uses the folder.
+    Thread,
+}
+}
+
+wire! {
 pub struct CleanupEntry {
     /// `worktree`, `artifact` or `log`.
     pub kind: String,
@@ -209,6 +227,16 @@ pub struct CleanupEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bytes: Option<u64>,
+    /// The project that owns the worktree. Absent for artifact and log entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<CleanupProject>,
+    /// Why an entry that is not eligible stays: `changes` (uncommitted work, or it changed
+    /// while being checked) or `thread` (another live thread uses the folder). Absent for
+    /// an eligible entry and for artifact and log entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub held_by: Option<CleanupHeldBy>,
 }
 }
 
@@ -221,6 +249,10 @@ pub struct CleanupGroup {
     pub bytes: u64,
     /// Named by the rules but kept: uncommitted work, or in use.
     pub held: u64,
+    /// How many of `held` are kept because another live thread uses the folder; the rest
+    /// have uncommitted work. `held` stays the total for older clients.
+    #[serde(default)]
+    pub held_in_use: u64,
 }
 }
 

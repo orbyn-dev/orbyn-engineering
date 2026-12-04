@@ -615,10 +615,7 @@ async fn the_switch_still_refuses_to_turn_on() {
         (400, Some("invalid_input"))
     );
     assert!(
-        reply["message"]
-            .as_str()
-            .unwrap()
-            .contains("can't be turned on"),
+        reply["message"].as_str().unwrap().contains("keeps it off"),
         "{reply}"
     );
     let state = service.json("/api/devices/agent-access").await;

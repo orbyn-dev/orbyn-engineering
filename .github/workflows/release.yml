@@ -173,7 +173,7 @@ jobs:
   updater-e2e:
     name: Updater end to end (windows-2022)
     runs-on: windows-2022
-    # Two desktop builds from cold on a runner with no cache of its own; the required desktop jobs
+    # Two desktop builds from cold on a runner with no cache of its own; the desktop build jobs
     # stay well under this.
     timeout-minutes: 90
     steps:

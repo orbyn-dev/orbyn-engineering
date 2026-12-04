@@ -20,10 +20,7 @@ const SEEN_ON_REAL_INSTALL: &[&str] = &["opencode"];
 const BETA_DETAIL: &[&str] = &["claude", "codex", "opencode"];
 
 /// Known engines with a frame of their own. The other unverified ones are listed together.
-const OWN_ROW: &[&str] = &["cursor", "fx", "muse"];
-
-/// What is not built of an engine that otherwise starts, by engine id.
-const PARTLY_NOT_BUILT: &[(&str, &str)] = &[("cline", "its effort flag is not built")];
+const OWN_ROW: &[&str] = &["cursor", "fx", "muse", "pi"];
 
 /// An engine Orbyn has no driver for. Shown so the gap is visible.
 struct Planned {
@@ -36,7 +33,7 @@ const PLANNED: &[Planned] = &[
     Planned {
         id: "pi",
         name: "Pi",
-        note: "Pi speaks its own protocol, not ACP. Orbyn has no driver for it yet.",
+        note: "Pi speaks its own protocol, not ACP. Its engine host driver is off unless ORBYN_ENGINE_HOST_PI=1.",
     },
     Planned {
         id: "zcode",
@@ -142,18 +139,19 @@ fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) 
             match family {
                 "fx" => "Starts over ACP. Its Auto mode is described as writing without asking.",
                 "muse" => "Starts through the engine host. Only tried with a test agent.",
+                "pi" => {
+                    "Starts through the engine host. Never run against a real Pi, and it never asks before it acts."
+                }
                 _ => "Starts over ACP. Not verified on a real install.",
             }
             .to_owned(),
         );
     }
-    // The rest read as their program, and what is not built of it.
-    let program = known_engine(family).map_or(family, |known| known.programs[0]);
+    // The rest read as their program.
     Some(
-        match PARTLY_NOT_BUILT.iter().find(|(id, _)| *id == family) {
-            Some((_, part)) => format!("{program} · {part}"),
-            None => program.to_owned(),
-        },
+        known_engine(family)
+            .map_or(family, |known| known.programs[0])
+            .to_owned(),
     )
 }
 
@@ -167,9 +165,6 @@ fn entry_of(status: &EngineStatus) -> ProviderEntry {
         }
         if not_verified(status) {
             labels.push(ProviderLabel::NotVerified);
-        }
-        if PARTLY_NOT_BUILT.iter().any(|(id, _)| *id == family(status)) {
-            labels.push(ProviderLabel::Planned);
         }
     }
     let group = if labels.contains(&ProviderLabel::NotFound) {
@@ -259,6 +254,10 @@ pub fn list(statuses: &[EngineStatus], apps: &[&str], refused: &[Refused]) -> Pr
         }
     }
     for planned in PLANNED {
+        // A planned engine that is running through the host (its flag is on) is a found one, not a plan.
+        if statuses.iter().any(|status| status.id == planned.id) {
+            continue;
+        }
         providers.push(ProviderEntry {
             id: planned.id.to_owned(),
             name: planned.name.to_owned(),

@@ -214,8 +214,10 @@ export interface DeviceAgentState {
 }
 
 /**
- * The live members. `stream` has a production implementation now (the polled `frame` action); pointer, typing and
- * agent state stay Planned: their service routes are not built, so they answer `null` and send nothing.
+ * The live members. `stream` has a production implementation now (the polled `frame` action), and so do pointer and
+ * typing (the Android `tap`, `swipe` and `type_text` actions); each answers `null` for a device whose detail does not
+ * list its action. The agent's hold is read from the service's grant (`agent/useDeviceAgent.ts`), so this surface keeps
+ * `agentState` as its one placeholder: production answers `null` and sends nothing.
  */
 export interface DevicesLivePlannedApi {
   /** Start the stream. `null` is Planned (the detail does not list `frame`); `true` means frames may arrive until `signal` aborts. */
@@ -233,7 +235,7 @@ export interface DevicesLivePlannedApi {
   agentState(id: string, change?: "take_over" | "hand_back", signal?: AbortSignal): Promise<DeviceAgentState | null>;
 }
 
-/** Production: the live screen polls `frame`; the pointer, typing and agent calls stay Planned and send nothing. */
+/** Production: the live screen polls `frame`, and pointer and typing send `tap`, `swipe` and `type_text`; only the agent state here is a placeholder. */
 const productionLive: DevicesLivePlannedApi = {
   stream: streamDeviceFrames,
   pointer: pointerDevice,
@@ -251,7 +253,7 @@ const liveMembers = (api: DevicesPlannedApi): DevicesLivePlannedApi | null => {
     : null;
 };
 
-/** The live surface of the installed Planned client, or production: a real frame stream but Planned input and agent reads. */
+/** The live surface of the installed Planned client, or production: a real frame stream, real pointer and typing, and a placeholder agent state that only an installed client fills. */
 export const devicesLivePlannedApi = (): DevicesLivePlannedApi => liveMembers(current) ?? productionLive;
 
 /** True when the live surface is the production one, not an installed Planned client such as the dev mock: only then does the live screen stop being Planned. */

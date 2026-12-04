@@ -17,6 +17,9 @@ describe("adoptEnvironmentTheme", () => {
     expect(useUi.getState().theme).toBe("dark");
     expect(adoptEnvironmentTheme({ name: "system", set_at: 11 })).toBe(true);
     expect(useUi.getState().theme).toBe("system");
+    useUi.getState().setTheme("dark");
+    expect(adoptEnvironmentTheme({ name: "light", set_at: 9 })).toBe(false);
+    expect(useUi.getState().theme).toBe("dark");
   });
 
   it("skips nothing published and records an unknown name without changing the theme", () => {

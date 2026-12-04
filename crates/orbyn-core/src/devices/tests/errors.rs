@@ -180,7 +180,7 @@ async fn an_unnameable_avd_is_listed_once_by_serial() {
 #[tokio::test]
 async fn a_second_action_on_one_device_is_device_busy() {
     let fake = Fake::new();
-    fake.set("action_delay_ms", 500);
+    fake.hold_actions();
     let devices = Arc::new(fake.devices());
     let first = {
         let devices = devices.clone();
@@ -208,6 +208,7 @@ async fn a_second_action_on_one_device_is_device_busy() {
     assert_eq!(error.code(), "device_busy");
     assert_eq!(error.status(), 409);
     assert_eq!(error.public_message(), DEVICE_BUSY_MESSAGE);
+    fake.release_actions();
     first.await.unwrap().unwrap();
     devices
         .act(
@@ -223,7 +224,7 @@ async fn a_second_action_on_one_device_is_device_busy() {
 #[tokio::test]
 async fn busy_is_keyed_on_the_tool_id_not_the_wire_id() {
     let fake = Fake::new();
-    fake.set("action_delay_ms", 2000);
+    fake.hold_actions();
     let devices = Arc::new(fake.devices());
     let first = {
         let devices = devices.clone();
@@ -256,6 +257,7 @@ async fn busy_is_keyed_on_the_tool_id_not_the_wire_id() {
     assert_eq!(error.public_message(), DEVICE_BUSY_MESSAGE);
     // The first action reads back under the name it started with.
     fake.set("avd_name_fail", 0);
+    fake.release_actions();
     first.await.unwrap().unwrap();
 }
 

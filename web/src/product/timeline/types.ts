@@ -118,6 +118,8 @@ export interface TimelineEntry {
   label: string;
   detail: string | null;
   tone: "neutral" | "error" | "attention";
+  /** The key of the thread item this entry reports, for a tool call. */
+  call?: string;
 }
 
 /** One turn's span and how it ended, read from its own events. */

@@ -16,7 +16,7 @@ beforeEach(async () => {
   await useWorkspace.getState().refreshEngines();
 });
 
-it("filters the registry as you type and says when nothing matches", async () => {
+it("s-x-acp-states: filters the registry as you type and says when nothing matches", async () => {
   const user = userEvent.setup();
   render(<AcpRegistryView onBack={() => undefined} />);
   expect(await screen.findByText("Installed · 0.9.2")).toBeVisible();
@@ -27,7 +27,7 @@ it("filters the registry as you type and says when nothing matches", async () =>
   expect(screen.getByText("No agent matches “goosx”")).toBeVisible();
 });
 
-it("says in each row what it installs with and what that downloads", async () => {
+it("s-x-acp-registry, s-x-acp-states: says in each row what it installs with and what that downloads", async () => {
   render(<AcpRegistryView onBack={() => undefined} />);
   expect((await screen.findAllByText("Checksummed binary")).length).toBe(2);
   expect(screen.getByText("Runs with uvx · downloads when you start it")).toBeVisible();
@@ -63,7 +63,7 @@ it("asks before removing, and says why a removal is refused while a thread runs"
   expect(wireWrites()).toEqual([{ method: "DELETE", path: "/api/acp/registry/gemini" }]);
 });
 
-it("imports exactly the sessions that are ticked", async () => {
+it("s-x-history-import: imports exactly the sessions that are ticked", async () => {
   const user = userEvent.setup();
   // The mock service finds two importable sessions in one project and one in a folder Orbyn does not track.
   render(<HistoryImportView onBack={() => undefined} />);

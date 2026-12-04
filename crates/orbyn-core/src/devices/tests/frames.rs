@@ -114,7 +114,7 @@ async fn frame_on_a_shutdown_device_is_device_not_booted() {
 #[tokio::test]
 async fn a_frame_while_another_action_runs_is_device_busy() {
     let fake = Fake::new();
-    fake.set("action_delay_ms", 500);
+    fake.hold_actions();
     let devices = Arc::new(fake.devices());
     let first = {
         let devices = devices.clone();
@@ -137,6 +137,7 @@ async fn a_frame_while_another_action_runs_is_device_busy() {
     assert_eq!(error.code(), "device_busy");
     assert_eq!(error.status(), 409);
     assert_eq!(error.public_message(), DEVICE_BUSY_MESSAGE);
+    fake.release_actions();
     first.await.unwrap().unwrap();
     assert!(
         !fake

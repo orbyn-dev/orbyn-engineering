@@ -4,7 +4,7 @@ import type { ExplorerEntry } from "../../../generated/ExplorerEntry";
 import type { ExplorerTree } from "../../../generated/ExplorerTree";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import { ApiFailure } from "../../../api/client";
-import { buildRows, checkoutFileTarget, checkoutFolderKey, checkoutKey, crumb, fileMention, folderKey, groupKey, insidePath, projectKey, readOnlyOf, readOnlyWhy, samePath, threadPathOf, worktreeKey, type ExplorerInput, type ThreadCheckout } from "./model";
+import { buildRows, checkoutFileTarget, filterRows, checkoutFolderKey, checkoutKey, crumb, fileMention, folderKey, groupKey, insidePath, projectKey, readOnlyOf, readOnlyWhy, samePath, threadPathOf, worktreeKey, type ExplorerInput, type Row, type ThreadCheckout } from "./model";
 import { PAGE, levelKey, repoLevelKey, type Kept } from "./store";
 
 const project = { id: "p", name: "app" } as Project;
@@ -239,5 +239,33 @@ describe("read-only worktrees", () => {
     expect(threadPathOf("/r", "/r/packages/web", "packages/webby/a.md")).toBeNull();
     // Not in this worktree at all.
     expect(threadPathOf("/other", "/r/packages/web", "a.md")).toBeNull();
+  });
+});
+
+describe("filterRows", () => {
+  const at = (key: string, kind: Row["kind"], depth: number, label: string): Row => ({ key, kind, depth, projectId: "p", label });
+  const rows = [at("p", "project", 0, "app"), at("w", "worktree", 1, "main"), at("d", "dir", 2, "src"), at("f1", "file", 3, "main.rs"), at("f2", "file", 3, "lib.rs"), at("r", "file", 2, "README.md")];
+
+  it("explorer-filter: keeps matching files, case-insensitively, under the rows that lead to them", () => {
+    expect(filterRows(rows, "MAIN.rs").map((row) => row.key)).toEqual(["p", "w", "d", "f1"]);
+    expect(filterRows(rows, "readme").map((row) => row.key)).toEqual(["p", "w", "r"]);
+  });
+
+  it("explorer-filter: the search view opens every folder already read and draws no loading row for one not read", () => {
+    const levels = {
+      [levelKey("p", "w", "")]: level([entry("src", { kind: "directory" }), entry("docs", { kind: "directory" }), entry("a.ts")]),
+      [levelKey("p", "w", "src")]: level([entry("deep.ts")]),
+    };
+    const folded = keys(buildRows(base({ levels })));
+    expect(folded.some((row) => row.endsWith(":deep.ts"))).toBe(false);
+    const search = keys(buildRows(base({ levels, searchAll: true })));
+    expect(search.some((row) => row.endsWith(":deep.ts"))).toBe(true);
+    // A folder not read draws nothing; the filter then drops every non-file row, so a loading row never shows.
+    expect(search.some((row) => row === "loading:3:Loading files" || row === "loading:4:Loading files")).toBe(false);
+  });
+
+  it("explorer-filter: an empty filter keeps every row and no match keeps none", () => {
+    expect(filterRows(rows, "  ")).toBe(rows);
+    expect(filterRows(rows, "redirx")).toEqual([]);
   });
 });

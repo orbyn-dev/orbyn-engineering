@@ -23,7 +23,7 @@ const drag = (handle: HTMLElement, width: number) => fireEvent.pointerMove(handl
 beforeEach(() => useUi.setState({ panelWidth: null }));
 
 describe("resizing the panel by its edge", () => {
-  it("shows the width in a pill and ticks at the snap points while dragging", () => {
+  it("x-panel-resized: shows the width in a pill and ticks at the snap points while dragging", () => {
     const { handle } = setup();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     fireEvent.pointerDown(handle, { pointerId: 1, clientX: 880 });
@@ -35,7 +35,7 @@ describe("resizing the panel by its edge", () => {
     expect(document.querySelector(".panel-tick")).toBeNull();
   });
 
-  it("snaps to the nearest point within 12 px, and saves the width when the drag ends", () => {
+  it("x-panel-resized: snaps to the nearest point within 12 px, and saves the width when the drag ends", () => {
     const { handle, panel } = setup();
     fireEvent.pointerDown(handle, { pointerId: 1, clientX: 880 });
     drag(handle, 731);
@@ -48,7 +48,7 @@ describe("resizing the panel by its edge", () => {
     expect(useUi.getState().panelWidth).toBe(420);
   });
 
-  it("stops at 320 px and at 60% of the window", () => {
+  it("x-panel-resized: stops at 320 px and at 60% of the window", () => {
     const { handle, panel } = setup();
     fireEvent.pointerDown(handle, { pointerId: 1, clientX: 880 });
     drag(handle, 200);
@@ -59,7 +59,7 @@ describe("resizing the panel by its edge", () => {
     expect(useUi.getState().panelWidth).toBe(840);
   });
 
-  it("returns to 380 px on a double click on the edge", () => {
+  it("x-panel-resized: returns to 380 px on a double click on the edge", () => {
     useUi.setState({ panelWidth: 700 });
     const { handle } = setup();
     fireEvent.doubleClick(handle);

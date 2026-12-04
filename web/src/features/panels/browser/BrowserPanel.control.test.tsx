@@ -12,7 +12,7 @@ class FakeSocket {
 
 const tab = (control: PreviewTab["control"]): PreviewTab => ({
   id: "first", thread_id: "t", url: "https://example.com/", title: "first", control, recording: false, viewers: 0, width: 1280, height: 800,
-  can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system", mobile: false, private: false, profile: null, opened_by: "person", crashed: false,
+  can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system", mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
 });
 
 beforeEach(() => {

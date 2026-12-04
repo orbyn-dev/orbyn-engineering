@@ -862,3 +862,189 @@ async fn the_triage_playbook_names_this_build_and_stop_refuses_what_it_did_not_s
     assert_eq!(stranger, 404);
     service.stop().await;
 }
+
+/// K34: a build made in this repository's own checkout names its exact commit, so the playbook's source link is that commit
+/// and not the main branch. `ORBYN_SOURCE_REVISION` set in the build's environment wins (a release sets it), so the test
+/// only requires a 40-character commit id in the link, whichever of the two named it. A copy of the source with no `.git`
+/// (a tarball) names none, and then the link is the main branch and says so.
+#[tokio::test]
+async fn a_build_from_a_git_checkout_links_the_playbook_to_its_exact_commit() {
+    let dir = TempDir::new();
+    let (service, _thread) = setup(&dir, fake_engines(), "claude").await;
+    let playbook = service.json("/api/triage/playbook").await;
+    let url = playbook["source_url"].as_str().unwrap();
+    let in_checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.git")
+        .exists();
+    if in_checkout || option_env!("ORBYN_SOURCE_REVISION").is_some() {
+        assert_eq!(playbook["source_exact"], true, "{playbook}");
+        let revision = url
+            .strip_prefix("https://github.com/orbyn-dev/orbyn-engineering/tree/")
+            .unwrap_or_else(|| panic!("an unexpected source link: {url}"));
+        assert!(
+            revision.len() == 40 && revision.chars().all(|c| c.is_ascii_hexdigit()),
+            "the link names a commit, not a branch: {url}"
+        );
+        // And it is the build's own revision: the environment's when it was set, else this checkout's HEAD.
+        let expected = option_env!("ORBYN_SOURCE_REVISION")
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let head = std::process::Command::new("git")
+                    .args(["rev-parse", "HEAD"])
+                    .current_dir(env!("CARGO_MANIFEST_DIR"))
+                    .output()
+                    .expect("git runs in the checkout");
+                String::from_utf8(head.stdout).unwrap().trim().to_owned()
+            });
+        assert_eq!(revision, expected, "the link names another revision");
+        assert!(
+            playbook["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("the source of this exact build"),
+            "{playbook}"
+        );
+    } else {
+        assert_eq!(playbook["source_exact"], false, "{playbook}");
+        assert!(url.ends_with("/tree/main"), "{url}");
+    }
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn an_unrelated_preference_write_sends_no_theme_frame() {
+    let dir = TempDir::new();
+    let (service, _) = setup(&dir, Options::default(), "codex").await;
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "paper" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let mut stream = service.sse("/api/environment/events").await;
+    assert_eq!(
+        stream.next().await.expect("the published theme")["name"],
+        "paper"
+    );
+
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "branch_name_prefix": "team" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(2000), stream.next())
+            .await
+            .is_err(),
+        "a write to another preference sends no theme frame"
+    );
+
+    // The theme itself still arrives on the same open stream.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "dusk" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let next = tokio::time::timeout(Duration::from_secs(3), stream.next())
+        .await
+        .expect("the changed theme arrives")
+        .expect("the stream stays open");
+    assert_eq!(next["name"], "dusk");
+    drop(stream);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_settings_write_returns_and_keeps_the_document_and_a_refusal_changes_nothing() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let mut accepted = service.json("/api/settings").await;
+    accepted["title_instructions"] = json!("Sentence case");
+    accepted["auto_settle"]["after_days"] = json!(10);
+    accepted["snooze_presets"] = json!([{ "label": "Soon", "minutes": 15 }]);
+    accepted["background_update_checks"] = json!(false);
+    let (code, echoed) = put_value(&service, "/api/settings", accepted.clone()).await;
+    assert_eq!(code, 200, "{echoed}");
+    assert_eq!(echoed, accepted, "the write returns the stored document");
+    assert_eq!(service.json("/api/settings").await, accepted);
+
+    // The write needs the service token, and a refused one changes nothing.
+    let mut other = accepted.clone();
+    other["title_instructions"] = json!("Other");
+    let anonymous = service
+        .client
+        .put(format!("{}/api/settings", service.url))
+        .json(&other)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), 401);
+
+    let long = "x".repeat(2_001);
+    let refusals = [
+        (
+            "a snooze of zero minutes",
+            "/snooze_presets/0/minutes",
+            json!(0),
+        ),
+        (
+            "a snooze past 30 days",
+            "/snooze_presets/0/minutes",
+            json!(30 * 24 * 60 + 1),
+        ),
+        (
+            "auto-settle after zero days",
+            "/auto_settle/after_days",
+            json!(0),
+        ),
+        (
+            "auto-settle past a year",
+            "/auto_settle/after_days",
+            json!(366),
+        ),
+        (
+            "overlong title instructions",
+            "/title_instructions",
+            json!(long),
+        ),
+        (
+            "a field of the wrong type",
+            "/auto_settle/after_days",
+            json!("soon"),
+        ),
+        ("a negative snooze", "/snooze_presets/0/minutes", json!(-5)),
+    ];
+    for (what, pointer, bad) in refusals {
+        let mut document = accepted.clone();
+        *document.pointer_mut(pointer).unwrap() = bad;
+        let (code, body) = put_value(&service, "/api/settings", document).await;
+        assert_eq!(code, 400, "{what}: {body}");
+        assert_eq!(
+            service.json("/api/settings").await,
+            accepted,
+            "{what} left the stored settings unchanged"
+        );
+    }
+    let mut missing = accepted.clone();
+    missing.as_object_mut().unwrap().remove("auto_settle");
+    let (code, body) = put_value(&service, "/api/settings", missing).await;
+    assert_eq!(code, 400, "a document without a required field: {body}");
+    assert_eq!(service.json("/api/settings").await, accepted);
+
+    // The limits themselves are allowed, and the stored document survives a restart.
+    let mut edge = accepted.clone();
+    edge["snooze_presets"] = json!(vec![json!({ "label": "x", "minutes": 30 * 24 * 60 }); 8]);
+    edge["auto_settle"]["after_days"] = json!(365);
+    edge["title_instructions"] = json!("y".repeat(2_000));
+    let (code, body) = put_value(&service, "/api/settings", edge.clone()).await;
+    assert_eq!(code, 200, "{body}");
+    let service = service.restart();
+    assert_eq!(service.json("/api/settings").await, edge);
+    service.stop().await;
+}

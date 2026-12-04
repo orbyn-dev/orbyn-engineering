@@ -84,14 +84,16 @@ describe("the log's Settings link", () => {
   });
 });
 
-describe("the Possible tab strip: All escapes and Possible N", () => {
+describe("the tab strip: All escapes, Possible N and Report", () => {
   it("shows the count the log reads, with All escapes selected on the log and each tab opening its page for the project", async () => {
     render(<LiveEscapes view="log" />);
     const strip = await screen.findByRole("tablist", { name: "Escape log views" });
     await screen.findByRole("tab", { name: "Possible 2" });
-    expect(within(strip).getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["All escapes", "Possible 2"]);
+    expect(within(strip).getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["All escapes", "Possible 2", "Report"]);
     expect(tab("All escapes")).toHaveAttribute("aria-selected", "true");
     expect(tab(/^Possible/)).toHaveAttribute("aria-selected", "false");
+    expect(tab("Report")).toHaveAttribute("aria-selected", "false");
+    expect(tab("Report")).toHaveAttribute("href", "#/settings/crew/escapes/dashboard?repo=p-app");
     expect(tab("All escapes")).toHaveAttribute("href", "#/settings/crew/escapes?repo=p-app");
     expect(tab(/^Possible/)).toHaveAttribute("href", "#/settings/crew/escapes/possible?repo=p-app");
     expect(tab(/^Possible/)).toHaveAccessibleName("Possible 2");
@@ -194,7 +196,7 @@ describe("the way back above the title (Crew Designs v371)", () => {
       draw();
       const mounted = render(<LiveEscapes view={view} panel={panel} />);
       const back = await screen.findByRole("link", { name: "Back to Review" });
-      // Review is Planned: until the Review tab exists the link returns to Settings › Crew, and it sends nothing.
+      // The link returns to Settings › Crew and sends nothing.
       expect(back).toHaveAttribute("href", "#/settings/crew");
       expect(back.compareDocumentPosition(screen.getByText("Escape log"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       mounted.unmount();

@@ -209,6 +209,45 @@ async fn a_passed_crew_task_answers_its_one_recorded_outcome_and_an_unknown_task
     assert_eq!(body["code"], "not_found", "{body}");
 }
 
+/// M25: a lesson a person wrote reaches the task's brief, and the task's one sample says so
+/// by id: `had_lessons` is true and `lesson_ids` names the lesson, the answer still carries no
+/// lesson text. A second task in a project with no lesson records none.
+#[tokio::test]
+async fn a_lesson_that_reaches_a_crew_brief_is_named_by_id_in_the_task_sample() {
+    const TEXT: &str = "Keep the commit message to one short line.";
+    let dir = TempDir::new();
+    let checkout = project(&dir);
+    let (service, lead) = setup(&dir, options(&checkout), "codex").await;
+    let projects = service.json("/api/projects").await;
+    let project_id = projects[0]["id"].as_str().expect("the project").to_owned();
+
+    let (status, lesson) = service
+        .send(
+            "/api/crew/lessons",
+            json!({ "scope": "repo", "repo": project_id, "text": TEXT }),
+        )
+        .await;
+    assert!(status == 200 || status == 201, "{status} {lesson}");
+    let lesson_id = lesson["id"].as_str().expect("the lesson id").to_owned();
+
+    let (task, _) = passing_task(&service, &lead).await;
+    let path = format!("/api/crew/tasks/{task}/samples");
+    let mut read = service.json(&path).await;
+    for _ in 0..200 {
+        if read["samples"][0]["outcome"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        read = service.json(&path).await;
+    }
+    let sample = &read["samples"][0];
+    assert_eq!(sample["outcome"], "passed", "{read}");
+    assert_eq!(sample["had_lessons"], true, "{read}");
+    assert_eq!(sample["lesson_ids"], json!([lesson_id]), "{read}");
+    // Ids and enums only: the lesson's words never appear in the answer.
+    assert!(!read.to_string().contains("one short line"), "{read}");
+}
+
 /// M23 (1): a worker whose one check fails, with a brief of one turn, has spent its budget when
 /// the verification fails (`settle_failure`), so the task stops with the reason `budget` (no
 /// `stop_detail`: only a second worker death has one). The Run page carries no stop reason or

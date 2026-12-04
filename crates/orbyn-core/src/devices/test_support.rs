@@ -32,6 +32,15 @@ impl Fake {
         std::fs::write(self.dir.path().join(name), value.to_string()).unwrap();
     }
 
+    /// Hold every action at a gate until `release_actions`: the busy case waits on state, not on a delay.
+    pub(crate) fn hold_actions(&self) {
+        self.set("action_hold", 1);
+    }
+
+    pub(crate) fn release_actions(&self) {
+        let _ = std::fs::remove_file(self.dir.path().join("action_hold"));
+    }
+
     pub(super) fn clear_calls(&self) {
         let _ = std::fs::remove_file(self.dir.path().join("calls.ndjson"));
     }
