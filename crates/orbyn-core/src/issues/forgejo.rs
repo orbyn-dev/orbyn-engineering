@@ -507,7 +507,7 @@ impl Forgejo {
     /// (docs/issues.md). Forgejo lists the whole timeline (comments and all) oldest first, and an admin can cap a page
     /// below the 50 asked for, so a short page is not the end. With `X-Total-Count` the page size is what the first page
     /// held, the pages are counted from it and read from the end, so the newest events are found however long the
-    /// timeline is; without it the pages are read forward until one is empty, and a timeline longer than
+    /// timeline is (a total no larger than the first page is not trusted); without it the pages are read forward until one is empty, and a timeline longer than
     /// [`ACTIVITY_PAGES`] pages is then unknown rather than shown without its end.
     async fn timeline(&self, issue_path: &str) -> Vec<IssueActivity> {
         let Some((first, total)) = self.timeline_page(issue_path, 1).await else {
@@ -515,7 +515,9 @@ impl Forgejo {
         };
         let mut newest_first: Vec<Vec<IssueActivity>> = Vec::new();
         match total {
-            Some(total) if !first.is_empty() => {
+            // A total no larger than the page read says nothing: some releases set `X-Total-Count` to the length of the
+            // page returned, so it counts only when it exceeds that page and the pages can be counted from it.
+            Some(total) if total > first.len() as u64 => {
                 let size = first.len() as u64;
                 let pages = u32::try_from(total.div_ceil(size))
                     .unwrap_or(u32::MAX)
@@ -536,6 +538,10 @@ impl Forgejo {
                 // The first page is the oldest one: it counts only when the pages above it did not fill the cap.
                 if page == 1 && kept < MAX_ACTIVITY {
                     newest_first.push(activity(&first));
+                } else if page > 1 && kept < MAX_ACTIVITY {
+                    // The page budget ran out before the start with fewer than the cap found: a tail is not the
+                    // newest 50, so the activity is unknown rather than partial.
+                    return Vec::new();
                 }
             }
             _ => {

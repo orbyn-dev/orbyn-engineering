@@ -233,3 +233,35 @@ async fn the_newest_events_are_found_among_comments_from_the_end() {
     assert_eq!(detail.activity.len(), 3);
     assert_eq!(detail.activity[0].at, "2026-11-01T04:07:00Z");
 }
+
+#[tokio::test]
+async fn a_total_equal_to_the_page_length_is_not_trusted() {
+    // Some releases set X-Total-Count to the length of the page returned: 60 entries at 25 a page.
+    let server = answering(|page| {
+        let start = (page as usize - 1) * 25;
+        let rows: Vec<Value> = (start..60.min(start + 25))
+            .map(|n| {
+                let kind = if n % 2 == 0 { "close" } else { "reopen" };
+                entry(
+                    kind,
+                    &format!("2026-11-01T{:02}:{:02}:00Z", n / 60, n % 60),
+                    Some("ann"),
+                )
+            })
+            .collect();
+        let count = rows.len().to_string();
+        Reply::json(&Value::Array(rows)).header("x-total-count", &count)
+    })
+    .await;
+    let detail = reader(&server).get("grp/proj", "5").await.unwrap();
+    assert_eq!(detail.activity.len(), 50);
+    assert_eq!(detail.activity[49].at, "2026-11-01T00:59:00Z");
+}
+
+#[tokio::test]
+async fn a_page_budget_that_stops_short_of_the_start_is_unknown_not_a_partial_tail() {
+    // 72 entries at 12 a page is 6 pages; four pages from the end hold 48 events, fewer than 50 with more before them.
+    let server = paging(72, 12, true, |_| false).await;
+    let detail = reader(&server).get("grp/proj", "5").await.unwrap();
+    assert!(detail.activity.is_empty());
+}
