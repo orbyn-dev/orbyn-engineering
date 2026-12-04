@@ -10,7 +10,7 @@ class FakeSocket {
 
 const tab = (id: string, title: string, url: string, over: Partial<PreviewTab> = {}): PreviewTab => ({
   id, thread_id: "t", url, title, control: "none", recording: false, viewers: 0, width: 1280, height: 800,
-  can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system", mobile: false, private: false, profile: null, opened_by: "person", crashed: false, ...over,
+  can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system", mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle", ...over,
 });
 
 beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
