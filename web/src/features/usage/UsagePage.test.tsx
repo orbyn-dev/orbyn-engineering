@@ -190,15 +190,16 @@ it("draws a provider share bar and a daily cost chart for the period", async () 
   expect(screen.getByRole("img", { name: "Daily estimated cost by engine" })).toBeInTheDocument();
 });
 
-it("says what the local scan read, including engines with no history and unreadable files", async () => {
+it("usage-env-filter: the scan line details name engines with no history and unreadable files", async () => {
   const data = report(5);
   data.engines[0] = { ...data.engines[0]!, files_scanned: 3, files_skipped: 1 };
   data.engines.push({ engine: "codex", status: "no_history", files_scanned: 0, files_skipped: 0, history_path: null, models: [], days: [] });
   vi.mocked(api.usage).mockResolvedValue(data);
   render(<UsagePage />);
-  const status = await screen.findByLabelText("Scan status");
-  expect(status).toHaveTextContent("claude: 3 files, 1 unreadable");
-  expect(status).toHaveTextContent("codex: no local history");
+  await userEvent.click(await screen.findByRole("button", { name: "Details" }));
+  const details = screen.getByRole("list", { name: "Scan details" });
+  expect(details).toHaveTextContent("claude: 3 files, 1 unreadable");
+  expect(details).toHaveTextContent("codex: no local history");
 });
 
 const engine = (id: string, name: string, over: Record<string, unknown> = {}) =>
