@@ -15,9 +15,13 @@ export function installMockFetch(options: { stepMs?: number } = {}): MockApi {
       const method = init?.method ?? "GET";
       if (
         input.startsWith("/api/engines/update-events") ||
-        input.startsWith("/api/environment/events")
+        input.startsWith("/api/environment/events") ||
+        input.startsWith("/api/shell/events")
       ) {
-        // The mock pushes neither engine updates nor environment themes, so the stream stays open and quiet.
+        // The mock pushes neither engine updates, environment themes nor shell events, so the stream stays open and quiet.
+        // The shell stream must not fall through to the mock's `/api/shell` status: a 200 that ends at once is a stream that
+        // keeps dropping, and once its retry backoff passes 2 s the page hears "everything changed" and reads every
+        // folder again, a second read of a folder a slow test had already read.
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             init?.signal?.addEventListener("abort", () =>
