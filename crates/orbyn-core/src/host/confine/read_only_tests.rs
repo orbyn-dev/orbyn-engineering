@@ -89,15 +89,30 @@ fn linked(c: &Checkout) -> PathBuf {
     std::fs::canonicalize(at).unwrap()
 }
 
+/// The variables that send a `git` command to another repository, which a test running under a Git hook inherits.
+const GIT_LOCATION_VARS: [&str; 7] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+];
+
 fn run(rules: &Confinement, cwd: &Path, script: &str) -> Output {
     let mut command = crate::host::process::resolve("sh").expect("sh");
     rules.wrap(&mut command).expect("the tool is there");
-    std::process::Command::new(&command.program)
+    let mut shell = std::process::Command::new(&command.program);
+    shell
         .args(&command.prefix)
         .args(["-c", script])
-        .current_dir(cwd)
-        .output()
-        .expect("starts")
+        .current_dir(cwd);
+    for name in GIT_LOCATION_VARS {
+        shell.env_remove(name);
+    }
+    // Some tests match Git's English messages.
+    shell.env("LC_ALL", "C").output().expect("starts")
 }
 
 fn read(path: &Path) -> String {
@@ -291,16 +306,18 @@ struct GitPlaces {
 }
 
 fn places(checkout: &Path) -> GitPlaces {
-    let out = std::process::Command::new("git")
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-dir",
-            "--git-common-dir",
-        ])
-        .current_dir(checkout)
-        .output()
-        .unwrap();
+    let mut git = std::process::Command::new("git");
+    git.args([
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ])
+    .current_dir(checkout);
+    for name in GIT_LOCATION_VARS {
+        git.env_remove(name);
+    }
+    let out = git.env("LC_ALL", "C").output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     let mut lines = text
         .lines()
@@ -446,6 +463,24 @@ fn a_shell_cannot_plant_a_hook_or_change_the_git_config_that_runs_a_program() {
         );
         assert!(out.status.success(), "{out:?}");
     }
+}
+
+#[test]
+fn a_hooks_path_in_the_repository_but_outside_a_subfolder_checkout_is_closed() {
+    // The checkout is `crates/`; `core.hooksPath` names a folder beside it in the same repository, which no tracked-file rule covers.
+    let c = checkout();
+    let sub = c.path.join("crates");
+    let sibling = c.path.join("tools-hooks");
+    std::fs::create_dir_all(&sibling).unwrap();
+    crate::testing::run_git(
+        &c.path,
+        &["config", "core.hooksPath", sibling.to_str().unwrap()],
+    );
+    let rules = rules_at(&c, &sub, &[("a/src", true)]);
+    let script = format!("echo '#!/bin/sh' > {}/pre-commit", sibling.display());
+    let out = run(&rules, &sub, &script);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(!sibling.join("pre-commit").exists());
 }
 
 #[test]

@@ -193,11 +193,7 @@ impl Confinement {
     /// overlaps what is already closed is an error, and so is a list longer than [`read_only::MAX_PATHS`]: a rule that names
     /// less than was asked would leave a file open.
     pub fn with_read_only(mut self, checkout: &Path, relative: &[String]) -> Result<Self> {
-        let refuse = |why: String| {
-            CoreError::EngineUnavailable(format!(
-                "A crew worker could not be restricted to its files: {why}."
-            ))
-        };
+        let refuse = read_only_refusal;
         if relative.len() > read_only::MAX_PATHS {
             return Err(refuse(format!(
                 "its brief leaves {} paths of the checkout outside its files, more than a profile can name",

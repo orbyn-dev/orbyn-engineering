@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::Confinement;
-use crate::error::{CoreError, Result};
+use super::{Confinement, read_only_refusal};
+use crate::error::Result;
 
 /// The most paths one worker's profile may name. More than this means the lease is spread too thinly through the checkout
 /// for a profile to carry, and the worker is refused rather than started with fewer rules than it was promised.
@@ -35,26 +35,31 @@ struct Node {
     children: BTreeMap<String, Node>,
 }
 
+/// Runs `git` in `checkout` against that checkout's own repository: the variables that point Git at another one are removed, and
+/// the language is fixed, since the "not a git repository" answer is matched as text and Git must not translate it.
+fn git_in(checkout: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut command = Command::new("git");
+    command.args(args).current_dir(checkout);
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+    ] {
+        command.env_remove(name);
+    }
+    command.env("LC_ALL", "C").output()
+}
+
 /// The tracked files of `checkout` (`/`-separated, relative to the checkout, so a checkout that is a subfolder of its repository
 /// names only its own files), or `None` when it is not a Git work tree (Git says so explicitly): there is nothing tracked to protect
 /// and the scope check, which reads Git, has nothing to read either. Any other Git failure refuses the worker.
 pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
-    let refuse = |why: &str| {
-        CoreError::EngineUnavailable(format!(
-            "A crew worker could not be restricted to its files: {why}."
-        ))
-    };
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .args(args)
-            .current_dir(checkout)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            // The "not a git repository" answer below is matched as text, so Git must not translate it.
-            .env("LC_ALL", "C")
-            .output()
-    };
+    let refuse = |why: &str| read_only_refusal(why.to_owned());
+    let git = |args: &[&str]| git_in(checkout, args);
     let inside = git(&["rev-parse", "--is-inside-work-tree"])
         .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
     if inside.status.success() {
@@ -147,22 +152,8 @@ pub fn close_checkout(
 /// `info/attributes` is left writable: a `filter` or `diff` attribute only names a driver that `config` must define, and `config` is
 /// closed. A link at any of these names is closed at its target too, since a write through a link lands there.
 fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
-    let refuse = |why: &str| {
-        CoreError::EngineUnavailable(format!(
-            "A crew worker could not be restricted to its files: {why}."
-        ))
-    };
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .args(args)
-            .current_dir(checkout)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_COMMON_DIR")
-            .env("LC_ALL", "C")
-            .output()
-    };
+    let refuse = |why: &str| read_only_refusal(why.to_owned());
+    let git = |args: &[&str]| git_in(checkout, args);
     let asked = git(&[
         "rev-parse",
         "--path-format=absolute",
@@ -213,20 +204,22 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
         add(dot_git);
     }
     // `core.hooksPath` outside the checkout. One inside it is a tracked or leased path, left to the lease and the scope check.
+    // Compared with the checkout, not the repository's top: a checkout that is a subfolder has its own files only under it.
     let hooks = Path::new(hooks);
-    if hooks != common.join("hooks") && hooks.is_absolute() && !hooks.starts_with(&top) {
-        add(std::fs::canonicalize(hooks).unwrap_or_else(|_| hooks.to_path_buf()));
+    if hooks != common.join("hooks") && hooks.is_absolute() {
+        let hooks = std::fs::canonicalize(hooks).unwrap_or_else(|_| hooks.to_path_buf());
+        let checkout =
+            std::fs::canonicalize(checkout).map_err(|_| refuse("the checkout does not resolve"))?;
+        if !hooks.starts_with(&checkout) {
+            add(hooks);
+        }
     }
     Ok(found)
 }
 
 /// HEAD is a branch that has no commit yet. Only this lets the committed list be empty; a ref that exists but cannot be read is not it.
 fn unborn_head(git: &impl Fn(&[&str]) -> std::io::Result<std::process::Output>) -> Result<bool> {
-    let refuse = |error: std::io::Error| {
-        CoreError::EngineUnavailable(format!(
-            "A crew worker could not be restricted to its files: Git did not start ({error})."
-        ))
-    };
+    let refuse = |error: std::io::Error| read_only_refusal(format!("Git did not start ({error})"));
     let symbolic = git(&["symbolic-ref", "-q", "HEAD"]).map_err(refuse)?;
     if !symbolic.status.success() {
         return Ok(false);
