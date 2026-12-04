@@ -862,3 +862,52 @@ async fn the_triage_playbook_names_this_build_and_stop_refuses_what_it_did_not_s
     assert_eq!(stranger, 404);
     service.stop().await;
 }
+
+#[tokio::test]
+async fn an_unrelated_preference_write_sends_no_theme_frame() {
+    let dir = TempDir::new();
+    let (service, _) = setup(&dir, Options::default(), "codex").await;
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "paper" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let mut stream = service.sse("/api/environment/events").await;
+    assert_eq!(
+        stream.next().await.expect("the published theme")["name"],
+        "paper"
+    );
+
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "branch_name_prefix": "team" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(2000), stream.next())
+            .await
+            .is_err(),
+        "a write to another preference sends no theme frame"
+    );
+
+    // The theme itself still arrives on the same open stream.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "dusk" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let next = tokio::time::timeout(Duration::from_secs(3), stream.next())
+        .await
+        .expect("the changed theme arrives")
+        .expect("the stream stays open");
+    assert_eq!(next["name"], "dusk");
+    drop(stream);
+    service.stop().await;
+}
