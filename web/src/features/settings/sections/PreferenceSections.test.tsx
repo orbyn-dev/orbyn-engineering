@@ -81,3 +81,25 @@ it("offers Never as the only live idle-compaction choice and says why the other 
   expect(screen.getByText(/compaction spends model usage you did not ask for at that moment/)).toBeVisible();
   expect(sentEdits().filter((edit) => "idle_compaction" in edit)).toEqual([]);
 });
+
+it("s-x-chat-links: draws the search engine, where links open, links from other apps on a Mac, and the idle-thread and usage-limit rows", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  render(<ChatSection />);
+  const engine = await screen.findByRole("combobox", { name: "Search engine" });
+  expect(engine).toHaveValue("duckduckgo");
+  expect([...engine.querySelectorAll("option")].map((option) => option.textContent)).toEqual(["DuckDuckGo", "Google", "Bing", "Brave", "Kagi", "Startpage", "Custom…"]);
+  expect(screen.getByText("For the Browser panel’s address bar")).toBeVisible();
+  const links = screen.getByRole("radiogroup", { name: "Open links in" });
+  expect(within(links).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["System browser", "Browser panel"]);
+  expect(within(links).getByRole("radio", { name: "System browser" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "Open links from other apps here" })).toBeInTheDocument();
+  expect(screen.getByText("macOS links open in the Browser panel")).toBeVisible();
+  expect(screen.getByText("Idle threads and limits")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Compact idle threads" })).not.toBeChecked();
+  const compaction = screen.getByRole("radiogroup", { name: "Idle compaction" });
+  expect(within(compaction).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["On return", "Before cache expiry", "Never"]);
+  expect(within(compaction).getByRole("radio", { name: "Never" })).toBeChecked();
+  expect(within(compaction).getByRole("radio", { name: "On return" })).toBeDisabled();
+  expect(screen.getByRole("switch", { name: "Snooze until limits reset" })).toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: "Resume after usage limits" })).toBeInTheDocument();
+});
