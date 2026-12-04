@@ -956,6 +956,8 @@ impl Core {
             &wire::AutopilotAnswerBody {
                 merge_commit: body.merge_commit.clone(),
                 text: body.text.clone(),
+                reason: None,
+                scope: None,
             },
         )?;
         let original = self

@@ -1392,7 +1392,7 @@ async fn a_reverted_merge_stays_in_the_review_read_with_who_reverted_it() {
     let revert_commit = "e".repeat(40);
     app.core
         .store
-        .set_merge_reverted(by_person, &revert_commit)
+        .set_merge_reverted_because(by_person, &revert_commit, Some("it broke the build"))
         .unwrap();
     app.core
         .store
@@ -1434,10 +1434,7 @@ async fn a_reverted_merge_stays_in_the_review_read_with_who_reverted_it() {
     assert_eq!(person["review_state"], "reverted");
     assert_eq!(person["reverted_by"], "person");
     assert_eq!(person["revert_commit"], revert_commit.as_str());
-    assert!(
-        person["reverted_reason"].is_null(),
-        "the store holds no reason yet"
-    );
+    assert_eq!(person["reverted_reason"], "it broke the build");
     assert!(
         person["revert_task_id"].is_null(),
         "a local revert has no corrective task"
