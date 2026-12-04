@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
@@ -148,7 +148,7 @@ it("new-thread: asks what to build in the project, offers the suggestions, the m
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("What should we build in orbyn-engineering?");
   expect(screen.getByRole("button", { name: "orbyn-engineering" })).toHaveAttribute("aria-haspopup", "listbox");
   const suggestions = screen.getByRole("group", { name: "Suggestions" });
-  expect(Array.from(suggestions.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
+  expect(within(suggestions).getAllByRole("button").map((b) => b.textContent)).toEqual([
     "Fix a failing test",
     "Review an open pull request",
     "Explain this codebase",
