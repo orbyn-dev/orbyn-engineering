@@ -522,6 +522,7 @@
     ["POST","/api/threads/{id}/previews/{tab}/recording","local"],
     ["POST","/api/threads/{id}/previews/{tab}/reload","local"],
     ["POST","/api/threads/{id}/previews/{tab}/resize","local"],
+    ["POST","/api/threads/{id}/previews/{tab}/stop","local"],
     ["POST","/api/threads/{id}/previews/{tab}/uploads","local"],
     ["POST","/api/threads/{id}/previews/{tab}/view","local"],
     ["POST","/api/threads/{id}/previews/{tab}/window","local"],

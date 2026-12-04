@@ -1,5 +1,6 @@
 //! Tab control: who holds it, where it goes, how it looks, input, recordings and closing.
 
+use super::load;
 use super::{PreviewManager, RECORDING_SAFE_FOCUS, ZOOMS, check_size};
 use super::{Tab, lock};
 use crate::app::Core;
@@ -60,20 +61,61 @@ impl PreviewManager {
         Ok(tab.view())
     }
 
+    /// Goes to the address and waits for the page. A load the network refuses leaves the tab
+    /// `failed` with its reason and still returns the tab; callers that must not report success
+    /// read `load`. A person's Stop (see `stop`) ends the wait and leaves the tab idle.
     pub async fn navigate(&self, thread_id: &str, id: &str, url: &str) -> Result<PreviewTab> {
         let url = normalize_url(url)?;
         let tab = self.tab(thread_id, id)?;
         let mut session = tab.session.lock().await;
+        // Marked once the session is held, so a look the pump was making cannot overwrite it.
+        load::set(&mut lock(&tab.info), load::LOADING, None);
         tab.clear_pointer();
-        session.navigate(&url).await?;
+        let outcome = tokio::select! {
+            outcome = session.navigate_checked(&url) => Some(outcome),
+            () = tab.stop_load.notified() => None,
+        };
+        let refused = match outcome {
+            Some(Err(error)) => {
+                load::set(&mut lock(&tab.info), load::IDLE, None);
+                return Err(error);
+            }
+            Some(Ok(Err(code))) => Some(code),
+            Some(Ok(Ok(_))) => None,
+            None => {
+                let _ = session.stop_loading().await;
+                None
+            }
+        };
         let history = session.history().await?;
         drop(session);
         {
             let mut info = lock(&tab.info);
-            info.url = url;
+            info.url.clone_from(&url);
             info.favicon_url = None;
+            match &refused {
+                Some(code) => load::set(&mut info, load::FAILED, Some(load::error(&url, code))),
+                None => load::set(&mut info, load::IDLE, None),
+            }
         }
         tab.note_history(&history);
+        if refused.is_some() {
+            // The error page's own address is the browser's; the person asked for this one.
+            lock(&tab.info).url = url;
+        }
+        Ok(tab.view())
+    }
+
+    /// Ends a load that is still going. The page stays as it was, with no error. Without one
+    /// this changes nothing.
+    pub async fn stop(&self, thread_id: &str, id: &str) -> Result<PreviewTab> {
+        let tab = self.tab(thread_id, id)?;
+        // A navigation holds the session while it waits: wake it before asking for the session.
+        tab.stop_load.notify_waiters();
+        let mut session = tab.session.lock().await;
+        session.stop_loading().await?;
+        drop(session);
+        load::set(&mut lock(&tab.info), load::IDLE, None);
         Ok(tab.view())
     }
 

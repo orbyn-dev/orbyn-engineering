@@ -150,7 +150,7 @@ impl Core {
         session.set_view(width, height, zoom, false).await?;
         session.set_appearance(&appearance).await?;
         preview_bridge::enable(&mut session, &files).await?;
-        session.navigate(&url).await?;
+        let refused = session.navigate_checked(&url).await?.err();
         let title = session.title().await.unwrap_or_default();
         let favicon_url = session
             .read(FAVICON)
@@ -187,6 +187,8 @@ impl Core {
                 crashed: false,
                 file_chooser: None,
                 downloads: Vec::new(),
+                load: if refused.is_some() { "failed" } else { "idle" }.to_owned(),
+                load_error: refused.as_deref().map(|code| super::load::error(&url, code)),
             }),
             session: tokio::sync::Mutex::new(session),
             frames,
@@ -195,6 +197,7 @@ impl Core {
             trace: Mutex::new(crate::browser::preview_trace::Trace::default()),
             recording: Mutex::new(None),
             stop: CancellationToken::new(),
+            stop_load: tokio::sync::Notify::new(),
             profile,
             keep_profile: how.profile.is_some(),
             browser,

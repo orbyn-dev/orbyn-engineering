@@ -693,7 +693,15 @@ impl Core {
             "orbyn_preview_navigate" => {
                 let tab = self.own_preview(&own, args)?;
                 if let Some(url) = args.get("url").and_then(Value::as_str) {
-                    json!(self.previews.navigate(&own.id, &tab, url).await?)
+                    let moved = self.previews.navigate(&own.id, &tab, url).await?;
+                    // A page the network refused is not a successful visit.
+                    if let ("failed", Some(why)) = (moved.load.as_str(), &moved.load_error) {
+                        return Err(CoreError::Computer(format!(
+                            "Couldn’t load {}: {} ({})",
+                            why.url, why.reason, why.code
+                        )));
+                    }
+                    json!(moved)
                 } else {
                     let back = args.get("back").and_then(Value::as_bool);
                     let back = back.ok_or_else(|| {

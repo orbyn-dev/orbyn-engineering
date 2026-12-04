@@ -2,6 +2,7 @@
 
 use super::crash::{Crashes, bring_back};
 use super::favicon::{FAVICON, favicon_url};
+use super::load;
 use super::lock;
 use super::{
     FRAME_EVERY, FRAME_QUALITY, HISTORY_TICKS, PROFILE_REMOVAL_DEADLINE, PROFILE_REMOVAL_RETRY,
@@ -43,11 +44,43 @@ pub(super) fn decode_base64(text: &str) -> Vec<u8> {
     out
 }
 
+/// The document's own word on loading, and the browser's code when it shows its error page.
+const LOAD_STATE: &str = r"(() => ({
+  ready: document.readyState,
+  at: location.href,
+  code: (document.querySelector('.error-code') || {}).textContent || ''
+}))()";
+
+/// Follows a load the page started itself, such as a link or a script, which no request told this side about.
+fn note_load(tab: &Tab, state: &serde_json::Value) {
+    let ready = state["ready"].as_str().unwrap_or("complete");
+    let at = state["at"].as_str().unwrap_or_default();
+    let mut info = lock(&tab.info);
+    if at.starts_with(load::ERROR_PAGE) {
+        if info.load != load::FAILED {
+            let code = state["code"].as_str().unwrap_or_default().trim();
+            let code = if code.is_empty() { "net::ERR_FAILED".to_owned() } else { format!("net::{code}") };
+            let asked = info.url.clone();
+            load::set(&mut info, load::FAILED, Some(load::error(&asked, &code)));
+        }
+    } else if ready != "complete" {
+        if info.load == load::IDLE {
+            load::set(&mut info, load::LOADING, None);
+        }
+    } else if info.load != load::IDLE {
+        load::set(&mut info, load::IDLE, None);
+    }
+}
+
 async fn refresh_metadata(tab: &Tab) {
     let mut session = tab.session.lock().await;
     let history = session.history_within(READ_TIMEOUT).await;
     let title = session.title_within(READ_TIMEOUT).await;
     let icon = session.read_within(FAVICON, READ_TIMEOUT).await;
+    let state = session.read_within(LOAD_STATE, READ_TIMEOUT).await;
+    if let Ok(state) = state {
+        note_load(tab, &state);
+    }
     if let Ok(history) = history {
         tab.note_history(&history);
     }
