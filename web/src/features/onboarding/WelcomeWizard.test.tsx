@@ -221,10 +221,16 @@ it("Back is unavailable while Continue is still reading the scan (frame welcome-
   expect(onClose).not.toHaveBeenCalled();
 });
 
-it("keeps Continue off until a project is added, then lists it under Added and drops Skip for now", async () => {
+it("welcome-add-project, welcome-add-project-added: keeps Continue off until a project is added, then lists it under Added and drops Skip for now", async () => {
   const user = userEvent.setup();
   useUi.getState().setWelcomeStep(2);
   render(<WelcomeWizard onClose={() => undefined} />);
+  expect(screen.getByRole("img", { name: "Step 2 of 3" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Add a project" })).toBeInTheDocument();
+  expect(screen.getByText(/A folder on this computer, or clone one\. Type a path to add any folder in place; nothing is copied or installed into it\. You can add more later from the sidebar\./)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /New project/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Clone a repository/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Skip for now" })).toBeEnabled();
   expect(screen.getByText("You can import past agent sessions later in Settings › Providers.")).toBeInTheDocument();
@@ -303,4 +309,85 @@ it("continuing without changing the choice after returning does not write again 
   await screen.findByRole("heading", { name: "Bring in your agent history" });
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(wizardWrites()).toHaveLength(1);
+});
+
+it("welcome: opens on the three steps with Skip for now and Start, and Start goes to the agents", async () => {
+  const user = userEvent.setup();
+  render(<WelcomeWizard onClose={() => undefined} />);
+  expect(screen.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
+  expect(screen.getByText("Agents that work in your projects while you stay in control. Set up in a minute.")).toBeInTheDocument();
+  const steps = screen.getAllByRole("listitem").map((item) => item.textContent);
+  expect(steps).toEqual([
+    "Step 1Connect an agentClaude Code, Codex or any ACP agent",
+    "Step 2Add a projectA folder on this computer, or clone one",
+    "Step 3Choose how agents askSupervised, Auto-accept edits, Auto or Full access",
+  ]);
+  // The first screen has no stepper and no Back; it offers Skip for now and Start.
+  expect(screen.queryByRole("img", { name: /Step \d of 3/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Skip for now" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Start" }));
+  expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
+});
+
+it("welcome-agents: lists each installed agent with its readiness and the command to run, and leaves out an ACP agent that is not installed", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({
+    engines: {
+      data: [
+        engine({}),
+        engine({ id: "codex", name: "Codex", auth: "logged_out", version: "0.166.0", sign_in_command: "codex login" }),
+        engine({ id: "cursor", name: "Cursor", tier: "acp", installed: false, version: null }),
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+  useUi.getState().setWelcomeStep(1);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Connect an agent" })).toBeInTheDocument();
+  expect(screen.getByText("Pick at least one. You can add more in Settings · Providers.")).toBeInTheDocument();
+  const list = screen.getByRole("list", { name: "Agents on this computer" });
+  const rows = Array.from(list.children);
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveTextContent("Claude2.1.0 · installedReady");
+  expect(rows[1]).toHaveTextContent("Codex0.166.0 · installedcodex login");
+  expect(screen.getByRole("button", { name: "Copy the Codex command" })).toBeInTheDocument();
+  expect(rows[2]).toHaveTextContent("ACP registryAgents that speak ACPIn Settings · ProvidersOpen");
+  expect(screen.queryByText("Cursor")).toBeNull();
+  // Skipping an agent is allowed: Continue stays on, Back returns to the overview, and Check again looks once more.
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
+});
+
+it("welcome-agents-checking: says it is looking for agents, and Continue stays available", () => {
+  useWorkspace.setState({ engines: { data: [], error: null, loading: true } });
+  useUi.getState().setWelcomeStep(1);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Looking for agents…");
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+});
+
+it("welcome-access: offers the four access modes with the composer's descriptions, Supervised chosen, and no Plan", async () => {
+  useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
+  useUi.getState().setWelcomeStep(3);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Choose how agents ask" })).toBeInTheDocument();
+  expect(screen.getByText("This sets the access mode new threads start in. You can change it for any thread, and later in Settings · Chat.")).toBeInTheDocument();
+  const group = screen.getByRole("radiogroup", { name: "How agents ask" });
+  const choices = Array.from(group.querySelectorAll("label")).map((choice) => [choice.querySelector("b")?.textContent, choice.querySelector("small")?.textContent]);
+  expect(choices).toEqual([
+    ["Supervised", "Ask before commands and file changes."],
+    ["Auto-accept edits", "Auto-approve edits, ask before other actions."],
+    ["Auto", "Supported engines approve routine actions; others still ask."],
+    ["Full access", "Allow commands and edits without prompts in this thread. Crew mode decides for crew workers."],
+  ]);
+  expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked();
+  expect(screen.queryByRole("radio", { name: /Plan/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 });
