@@ -7,8 +7,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use orbyn_contracts::{
-    CleanupEntry, CleanupGroup, CleanupPreview, CleanupProject, CleanupReport, DatabaseStorage,
-    Diagnostics, OtlpResult,
+    CleanupEntry, CleanupGroup, CleanupHeldBy, CleanupPreview, CleanupProject, CleanupReport,
+    DatabaseStorage, Diagnostics, OtlpResult,
 };
 use serde_json::{Value, json};
 
@@ -398,7 +398,7 @@ impl Core {
                 groups[index].bytes += entry.bytes.unwrap_or(0);
             } else {
                 groups[index].held += 1;
-                if entry.held_by.as_deref() == Some("thread") {
+                if entry.held_by == Some(CleanupHeldBy::Thread) {
                     groups[index].held_in_use += 1;
                 }
             }
@@ -503,7 +503,7 @@ impl Core {
                         id: project.id.clone(),
                         name: project.name.clone(),
                     }),
-                    held_by: shared.then(|| "thread".to_owned()),
+                    held_by: shared.then_some(CleanupHeldBy::Thread),
                 };
                 let mut partial = false;
                 if shared {
@@ -516,7 +516,7 @@ impl Core {
                         .map_or(true, |out| !text(&out).is_empty());
                     if dirty {
                         entry.eligible = false;
-                        entry.held_by = Some("changes".to_owned());
+                        entry.held_by = Some(CleanupHeldBy::Changes);
                         "Has uncommitted work, which Git keeps".clone_into(&mut entry.reason);
                     } else {
                         let (bytes, cut) = tree_size(Path::new(&worktree.path));
@@ -539,7 +539,7 @@ impl Core {
                 {
                     // The state read a moment ago no longer holds: leave the folder.
                     entry.eligible = false;
-                    entry.held_by = Some("changes".to_owned());
+                    entry.held_by = Some(CleanupHeldBy::Changes);
                     "Changed while it was being checked".clone_into(&mut entry.reason);
                 } else {
                     // No run can start in this folder from here until the remove ends, and the
@@ -548,7 +548,7 @@ impl Core {
                     let _fence = self.workspace.fence_removal(&root);
                     if self.worktree_in_use(&root, &thread.id)? {
                         entry.eligible = false;
-                        entry.held_by = Some("thread".to_owned());
+                        entry.held_by = Some(CleanupHeldBy::Thread);
                         "Another active thread uses it".clone_into(&mut entry.reason);
                     } else {
                         let removed = git(
