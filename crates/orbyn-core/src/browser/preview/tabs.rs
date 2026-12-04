@@ -87,7 +87,12 @@ impl PreviewManager {
                 None
             }
         };
-        let history = session.history().await?;
+        // The browser's error page is a different document, and a read of its history can be refused.
+        let history = match session.history().await {
+            Ok(history) => Some(history),
+            Err(_) if refused.is_some() => None,
+            Err(error) => return Err(error),
+        };
         drop(session);
         {
             let mut info = lock(&tab.info);
@@ -98,7 +103,9 @@ impl PreviewManager {
                 None => load::set(&mut info, load::IDLE, None),
             }
         }
-        tab.note_history(&history);
+        if let Some(history) = &history {
+            tab.note_history(history);
+        }
         if refused.is_some() {
             // The error page's own address is the browser's; the person asked for this one.
             lock(&tab.info).url = url;

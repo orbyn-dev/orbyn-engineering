@@ -157,6 +157,7 @@ impl Core {
             .await
             .ok()
             .and_then(|value| favicon_url(&value, &url));
+        let load_error = refused.as_deref().map(|code| super::load::error(&url, code));
         let (frames, _) = broadcast::channel(8);
         let (pointers, _) = broadcast::channel(16);
         let tab = Arc::new(Tab {
@@ -188,7 +189,7 @@ impl Core {
                 file_chooser: None,
                 downloads: Vec::new(),
                 load: if refused.is_some() { "failed" } else { "idle" }.to_owned(),
-                load_error: refused.as_deref().map(|code| super::load::error(&url, code)),
+                load_error,
             }),
             session: tokio::sync::Mutex::new(session),
             frames,
