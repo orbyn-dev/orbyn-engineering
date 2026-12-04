@@ -34,7 +34,7 @@ function Harness() {
   return <SettingsScopeProvider section={route.name === "settings" ? route.section ?? "general" : "general"}><Probe /></SettingsScopeProvider>;
 }
 
-it("selects a logical project and physical checkout, retaining IDs across device pages", async () => {
+it("s-x-scope: selects a logical project and physical checkout, retaining IDs across device pages", async () => {
   mock.reset("settings-checkouts"); window.location.hash = "#/settings/worktrees";
   const user = userEvent.setup(); render(<Harness />);
   expect(await screen.findByText("Test computer")).toBeVisible();

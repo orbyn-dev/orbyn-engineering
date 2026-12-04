@@ -1495,7 +1495,7 @@ bounded at 16 engine rows (`ESCAPE_COUNT_ENGINES_MAX`) and `truncated` says when
 silently. It is a read: class **Local**, in `crew::changes::READS`, and it answers no route that changes state. An unknown project
 and an area that is not a name (empty, over 300 characters, a control character) are refused, never answered as an empty list; an
 area the project never merged into is an honest empty answer. **Display only:** the Router reads no escape count in v1, so the
-counts decide no engine. `escape-route-counts` and `escape-route-shifted` still draw sample data until they are wired to it.
+counts decide no engine. `escape-route-counts` and `escape-route-shifted` still draw sample data until they are wired to it. The report read (`GET /api/crew/escapes/report`, class Local) is built the same way; `escape-dashboard` draws sample data until it is wired.
 
 **As built (slice 4f, UI part D):** the independent oracle (Crew Designs v22, 18 frames) and the reviewer backtest (v23, 16
 frames) in `web/src/features/crew/{oracle,backtest}`, on the same stage and with the same rules as part C: drawn sample

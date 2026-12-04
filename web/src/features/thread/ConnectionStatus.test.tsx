@@ -23,17 +23,19 @@ it("shows Offline in the header and no banner when this device has no network", 
   expect(screen.queryByRole("status")).toBeNull();
 });
 
-it("names the Orbyn service, not the network, when it does not answer", () => {
+it("conn-service-down: names the Orbyn service, not the network, when it does not answer", () => {
   useConnection.setState({ serviceDown: true });
   render(<><ConnectionStatus /><ServiceDownBanner /></>);
   expect(screen.getByText("Paused")).toBeInTheDocument();
   expect(screen.getByText("Can’t reach the Orbyn service on this Mac.")).toBeInTheDocument();
+  expect(screen.getByText("Threads, files and the terminal are paused.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
   expect(screen.queryByText("Offline")).toBeNull();
 });
 
 const MENU_LINE = "To restart the service, use the app’s menu: Orbyn › Restart service.";
 
-it("points the desktop app's person to its menu and has no Restart service or Show log buttons", async () => {
+it("conn-service-down: points the desktop app's person to its menu and has no Restart service or Show log buttons", async () => {
   await inDesktop(true);
   useConnection.setState({ serviceDown: true });
   render(<ServiceDownBanner />);
@@ -43,7 +45,7 @@ it("points the desktop app's person to its menu and has no Restart service or Sh
   expect(screen.queryByRole("button", { name: "Show log" })).toBeNull();
 });
 
-it("shows only Check again, with no menu line, in a plain browser and to a remote viewer", async () => {
+it("conn-service-down-plain: shows only Check again, with no menu line, in a plain browser and to a remote viewer", async () => {
   useConnection.setState({ serviceDown: true, remote: true });
   await inDesktop(true);
   const view = render(<ServiceDownBanner />);
@@ -56,6 +58,17 @@ it("shows only Check again, with no menu line, in a plain browser and to a remot
   render(<ServiceDownBanner />);
   expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
   expect(screen.queryByText(MENU_LINE)).toBeNull();
+});
+
+it("conn-service-restart: says the service is restarting, in blue, with the drafts kept and no Check again", () => {
+  useConnection.setState({ serviceDown: true, restarting: true });
+  render(<><ConnectionStatus /><ServiceDownBanner /></>);
+  expect(screen.getByText("Restarting")).toBeInTheDocument();
+  expect(document.querySelector(".conn-pill")).toHaveAttribute("data-tone", "info");
+  expect(screen.getByText("Restarting the Orbyn service. Your drafts are kept.")).toBeInTheDocument();
+  expect(document.querySelector(".conn-banner")).toHaveAttribute("data-tone", "info");
+  expect(screen.queryByText("Paused")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
 });
 
 it("Check again asks the service at once and clears the banner when it answers", async () => {

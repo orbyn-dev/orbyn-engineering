@@ -20,7 +20,7 @@ const SEEN_ON_REAL_INSTALL: &[&str] = &["opencode"];
 const BETA_DETAIL: &[&str] = &["claude", "codex", "opencode"];
 
 /// Known engines with a frame of their own. The other unverified ones are listed together.
-const OWN_ROW: &[&str] = &["cursor", "fx", "muse"];
+const OWN_ROW: &[&str] = &["cursor", "fx", "muse", "pi"];
 
 /// What is not built of an engine that otherwise starts, by engine id.
 const PARTLY_NOT_BUILT: &[(&str, &str)] = &[("cline", "its effort flag is not built")];
@@ -36,7 +36,7 @@ const PLANNED: &[Planned] = &[
     Planned {
         id: "pi",
         name: "Pi",
-        note: "Pi speaks its own protocol, not ACP. Orbyn has no driver for it yet.",
+        note: "Pi speaks its own protocol, not ACP. Its engine host driver is off unless ORBYN_ENGINE_HOST_PI=1.",
     },
     Planned {
         id: "zcode",
@@ -142,6 +142,9 @@ fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) 
             match family {
                 "fx" => "Starts over ACP. Its Auto mode is described as writing without asking.",
                 "muse" => "Starts through the engine host. Only tried with a test agent.",
+                "pi" => {
+                    "Starts through the engine host. Never run against a real Pi, and it never asks before it acts."
+                }
                 _ => "Starts over ACP. Not verified on a real install.",
             }
             .to_owned(),
@@ -259,6 +262,10 @@ pub fn list(statuses: &[EngineStatus], apps: &[&str], refused: &[Refused]) -> Pr
         }
     }
     for planned in PLANNED {
+        // A planned engine that is running through the host (its flag is on) is a found one, not a plan.
+        if statuses.iter().any(|status| status.id == planned.id) {
+            continue;
+        }
         providers.push(ProviderEntry {
             id: planned.id.to_owned(),
             name: planned.name.to_owned(),

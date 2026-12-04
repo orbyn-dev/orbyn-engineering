@@ -90,6 +90,8 @@ export function usePathListing(threadId: string, want: string | null): { listDir
     const level = worktreeId ? levels[levelKey(projectId, worktreeId, path)] : undefined;
     if (level?.data) state = "idle";
     else if (level?.error || treesFailed) state = "failed";
+    // The worktrees are read and none holds this thread: there is no listing to wait for.
+    else if (worktrees && !worktreeId) state = "idle";
     else state = "loading";
   }
   return { listDir, state };

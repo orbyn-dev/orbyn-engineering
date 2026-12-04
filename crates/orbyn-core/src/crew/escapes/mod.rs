@@ -8,8 +8,8 @@
 //!
 //! The stable read API for other modules (the reviewer replay's `EscapeSource`, slice 4n) is on `Store`, see `store::crew_escapes`.
 //!
-//! The report's own read is still not built, so `escape-dashboard` stays drawn; one [per-area, per-engine counts](counts) read is,
-//! and it decides nothing (the Router reads no escape count in v1).
+//! The [report](report) and one [per-area, per-engine counts](counts) read are built; both decide nothing (the Router reads no escape
+//! count in v1).
 
 mod check;
 mod check_brief;
@@ -18,6 +18,7 @@ mod check_proof;
 mod counts;
 mod person;
 mod possible;
+mod report;
 mod scan;
 mod thresholds;
 mod view;
@@ -28,6 +29,7 @@ pub(crate) use check::escape_check_change;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use check_proof::confined as check_proof_confined_for_test;
 pub use counts::ESCAPE_COUNT_ENGINES_MAX;
+pub use report::{ESCAPE_REPORT_DAYS_DEFAULT, ESCAPE_REPORT_ROWS_MAX};
 pub use scan::{
     COMMITS_PER_MERGE, CURSOR_KEY, GIT_CALLS_PER_SCAN, Limits, MERGES_PER_SCAN, SCAN_SECONDS,
     ScanOutcome,

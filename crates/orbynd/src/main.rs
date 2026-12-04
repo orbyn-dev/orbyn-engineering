@@ -195,6 +195,7 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
         .map(|host| {
             host.with_acp(std::env::var("ORBYN_ENGINE_HOST_ACP").ok().as_deref())
                 .with_cursor(std::env::var("ORBYN_ENGINE_HOST_CURSOR").ok().as_deref())
+                .with_pi(std::env::var("ORBYN_ENGINE_HOST_PI").ok().as_deref())
         }),
     };
     if let Ok(seconds) = std::env::var("ORBYN_APPROVAL_TIMEOUT_SECS") {

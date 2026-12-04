@@ -9,6 +9,7 @@
 //   calls.ndjson          every {tool, args} this program was run with
 //   action_started        the pid of the action that is running now
 //   action_delay_ms       sleep before an action answers (the busy case)
+//   action_hold           "1" holds an action until the test deletes this file (a gate, not a timer)
 //   action_timeout        hang an action past the service's timeout
 //   action_exit           exit code for an action (2 is tool_failed)
 //   action_stdout_bytes   bytes an action writes before exiting
@@ -115,6 +116,8 @@ const maybeAction = () => {
     sleep(30000);
     process.exit(0);
   }
+  // A held action waits on the gate file, not on the clock, so a loaded machine cannot let it finish early.
+  for (let waited = 0; read('action_hold', '0') === '1' && waited < 30000; waited += 20) sleep(20);
   const delay = Number(read('action_delay_ms', '0'));
   if (delay > 0) sleep(delay);
   const code = Number(read('action_exit', '0'));
