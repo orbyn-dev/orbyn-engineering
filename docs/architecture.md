@@ -4246,7 +4246,7 @@ every method, path and which routes need a credential.
 | `GET /api/threads/:id/files/metadata?path=` | `FileMetadata`: one entry's own kind, size, mode, modified time and whether a final link stays inside; no bytes read; `exists: false` for a missing path |
 | `GET /api/threads/:id/files/ignored` | Ignored paths |
 | `GET /api/threads/:id/files/search?q=&content=&repo_id=` | `SearchHit[]` by name or by line; `repo_id` names one repository of a multi-repository thread, absent is its primary |
-| `GET, PUT /api/threads/:id/files/content` | `FileContent`; a stale `base_revision` is `409 file_conflict` |
+| `GET, PUT /api/threads/:id/files/content?path=&full=` | `FileContent`; a stale `base_revision` is `409 file_conflict`. A read stops at `max_bytes` (4 MiB): a larger file answers `truncated` with its `size` and no content or revision. `full=true` opens it up to a hard 32 MiB with the same trust, scope and link checks; a larger file is `413 file_too_large` (`size`, `limit`), never cut. `read_only` is true when the file's permissions forbid writing. A save answers with a full read, so its revision is kept at any size |
 | `POST /api/threads/:id/files/mutate` | `ExplorerFileAction`: create, move (rename) or nonrecursive delete in the thread's checkout; `204`, `403` active session/untrusted, `404` unknown thread, `400` invalid path or destination |
 | `GET /api/threads/:id/files/raw?path=&download=` | Bytes with `Range`, `If-Range` and `If-None-Match`; `206`, `304`, `413 file_too_large`, `416`; `download` forces an attachment |
 | `POST /api/threads/:id/files/open`, `GET /api/editors` | `OpenInEditor` with optional `line` and `column`, and `repo_id` for another repository of a multi-repository thread; `file_manager` reveals the file |
