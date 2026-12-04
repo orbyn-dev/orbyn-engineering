@@ -34,8 +34,14 @@ export function cleanupPreview(now: number): CleanupReport {
 
 /** What Delete now would remove: counts and sizes by kind, as the service's preview reports them. */
 export function cleanupSummary(): CleanupPreview {
+  const worktree = (name: string, reason: string, megabytes: number, project: { id: string; name: string }) =>
+    ({ kind: "worktree", path: `/code/${project.name}-wt/${name}`, removed: false, reason, eligible: true, bytes: megabytes * 1_000_000, project });
+  const entries = [
+    worktree("old-icon-picker", "Merged into main", 190, { id: "project-orbyn-engineering", name: "orbyn-engineering" }),
+    worktree("planner-spike", "Settled over 30 days ago", 120, { id: "project-orbyn-planner", name: "orbyn-planner" }),
+  ];
   const group = (kind: string, count: number, megabytes: number, held = 0) => ({ kind, count, bytes: megabytes * 1_000_000, held, held_in_use: 0 });
-  return { groups: [group("artifact", 3, 48), group("log", 1, 2), group("worktree", 2, 310, 1)], count: 6, bytes: 360_000_000, partial: false, entries: [] };
+  return { groups: [group("artifact", 3, 48), group("log", 1, 2), group("worktree", 2, 310, 1)], count: 6, bytes: 360_000_000, partial: false, entries };
 }
 
 /** A preview limited to some entry kinds, as the service answers `?kinds=`; null keeps every kind. */

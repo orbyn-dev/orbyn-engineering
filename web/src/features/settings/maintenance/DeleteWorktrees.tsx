@@ -46,15 +46,15 @@ export function DeleteWorktreesDialog({ preview, onConfirm, onClose }: { preview
   const entries = removable(preview);
   const { changes, inUse } = kept(preview);
   const keptWhy = [changes > 0 ? `${changes} with uncommitted changes` : null, inUse > 0 ? `${inUse} in use by another thread` : null].filter(Boolean).join(", ");
-  // Projects in the order the service names them; a worktree with no project comes last, under no heading.
-  const projects = [...new Set(entries.flatMap((entry) => entry.project ? [entry.project.name] : []))];
-  const sections = [...projects.map((name) => ({ name, entries: entries.filter((entry) => entry.project?.name === name) })),
-    { name: null, entries: entries.filter((entry) => !entry.project) }].filter((section) => section.entries.length > 0);
+  // Projects (by id, so two with one name stay apart) in the order the service names them; a worktree with no project comes last, under no heading.
+  const projects = [...new Map(entries.flatMap((entry) => entry.project ? [[entry.project.id, entry.project] as const] : [])).values()];
+  const sections = [...projects.map((project) => ({ id: project.id, name: project.name as string | null, entries: entries.filter((entry) => entry.project?.id === project.id) })),
+    { id: "", name: null, entries: entries.filter((entry) => !entry.project) }].filter((section) => section.entries.length > 0);
   return <ConfirmDialog title={`Delete ${noun(entries.length)}?`} confirmLabel={`Delete ${noun(entries.length)}`} tone="danger" cancelFocus
     onClose={onClose} onConfirm={onConfirm}>
     <p>They are removed from disk. This can’t be undone.</p>
     <div className="set-dlg-card">
-      {sections.map((section) => <Fragment key={section.name ?? ""}>
+      {sections.map((section) => <Fragment key={section.id}>
         {section.name !== null ? <div className="set-dlg-kv"><span>{section.name}</span></div> : null}
         {section.entries.map((entry) => <div key={entry.path} className="set-dlg-kv">
           <span>{leaf(entry.path)}</span>

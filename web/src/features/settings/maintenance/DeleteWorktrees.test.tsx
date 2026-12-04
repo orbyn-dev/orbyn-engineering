@@ -91,3 +91,17 @@ it.each([
 ])("says why held=%i in_use=%i are kept", (held, inUse, sentence) => {
   expect(deleteWorktreesLine(preview(three, held, false, inUse))).toBe(`${base} ${sentence}`);
 });
+
+it("keeps two projects that share a name apart, each with its own worktrees", () => {
+  const owned = (name: string, id: string) => ({ ...entry(name, "Merged into main"), project: { id, name: "orbyn" } });
+  const { dialog } = open(preview([owned("a-one", "p1"), owned("b-one", "p2"), owned("a-two", "p1")] as ReturnType<typeof entry>[]));
+  const headings = within(dialog).getAllByText("orbyn");
+  expect(headings).toHaveLength(2);
+  const names = (heading: HTMLElement) => {
+    const rows: string[] = [];
+    for (let row = heading.parentElement!.nextElementSibling; row && row.querySelector("b"); row = row.nextElementSibling) rows.push(row.querySelector("span")!.textContent!);
+    return rows;
+  };
+  expect(names(headings[0]!)).toEqual(["a-one", "a-two"]);
+  expect(names(headings[1]!)).toEqual(["b-one"]);
+});
