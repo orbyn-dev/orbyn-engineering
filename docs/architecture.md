@@ -425,9 +425,11 @@ reads running from its own run span, not from whether another run is live. The l
 draws under the turn's trail even with one group; Expand all and Collapse all join it
 once the turn has four or more groups.
 
-Consecutive work groups contain at most five tool calls and at most thirty
-activities including reasoning. The live view retains whole recent groups within
-thirty activities, preserving group keys and expanded state as calls arrive. Older
+Consecutive tool calls and reasoning form one work group with no size cap; a
+message, approval, notice, plan, activity row or a different turn closes it, and a
+failed call stays inside it. The live view retains whole recent groups within
+thirty activities, preserving group keys and expanded state as calls arrive, and
+always keeps the newest group whole even when it alone passes thirty. Older
 groups are deferred in place, separated by messages and approvals; opening their
 fold reveals them. Finished turns retain their searchable mounted content.
 
@@ -4379,6 +4381,7 @@ every method, path and which routes need a credential.
 | `GET, POST /api/skills/profiles`, `DELETE /api/skills/profiles/:id` | Profiles |
 | `GET /api/usage?days=` | `UsageReport` from local history, rescanned on each read; each engine row names its `history_path` (`~/` under the person's home, absolute elsewhere, `null` with no local history) |
 | `POST /api/usage/refresh?days=` | Forgets scans and limits, then reports |
+| `GET /api/usage/scan` | `UsageScanProgress`: `running` and, per engine, `files_done` against `files_total` (0 until the files are listed). Reads atomics, never the scan cache, so it answers mid-scan. One scan at a time: a read or refresh that arrives while one runs joins it |
 | `GET /api/limits?force=` | `LimitsOverview`: pooled windows, each engine, and what could not be read |
 | `GET /api/engines/:id/limits?force=`, `GET /api/threads/:id/limits?force=` | `EngineLimits`; `422 unsupported` if the engine reports none |
 | `GET /api/engines/:id/models?refresh=` | `EngineModels`: models with their options, engine-wide options, agents, output styles, `remembered` |

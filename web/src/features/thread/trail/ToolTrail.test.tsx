@@ -668,24 +668,21 @@ describe("Expand all and Collapse all", () => {
     expect(screen.getByText(ask)).toBeInTheDocument();
     expect(screen.getByText(answer)).toBeInTheDocument();
     await userEvent.click(document.querySelector<HTMLElement>("button.work-summary")!);
-    // The group rows only: each names its kind and count. A failed command stands as its own row
-    // outside the "Ran" group and each fetch is its own row, so the frame's "Ran 6 commands · 1 failed"
-    // and "Fetched 2 pages" totals are not asserted here (reported to the Designer as a difference).
+    // The group rows only: each names its kind and count. The failed command stays inside the "Ran"
+    // group, so it reads the frame's "Ran 6 commands · 1 failed"; the two fetches read "Fetched 2 pages".
     const visible = rows().filter((row) => !row.closest("[hidden]"));
     const groups = visible.filter((row) => /^(Read|Edited|Ran|Searched) .*\d/.test(row.querySelector(".tla")?.textContent ?? ""));
     expect(groups.map((row) => row.querySelector(".tla")?.textContent)).toEqual([
       "Read 3 files",
       "Edited 2 files",
-      "Ran 5 commands",
+      "Ran 6 commands · 1 failed",
       "Searched the code 3 times",
     ]);
-    // The failed command and each fetch stand as their own visible rows, outside the groups.
+    // The two fetches stand as one visible row, outside the groups.
     const standalone = visible.filter((row) => !groups.includes(row));
-    expect(standalone).toHaveLength(3);
-    expect(standalone[0]).toHaveTextContent("npm test");
-    expect(standalone.slice(1).map((row) => row.querySelector(".tla")?.textContent)).toEqual(["Fetched", "Fetched"]);
+    expect(standalone.map((row) => row.querySelector(".tla")?.textContent)).toEqual(["Fetched 2 pages · 1 no result reported"]);
     // The unanswered fetch is not drawn as a failure.
-    expect(visible.some((row) => row.querySelector(".tla-fail"))).toBe(false);
+    expect(standalone.some((row) => row.querySelector(".tla-fail"))).toBe(false);
   });
 
   it("is not offered for a turn with fewer than four groups", async () => {
