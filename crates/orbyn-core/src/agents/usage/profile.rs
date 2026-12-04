@@ -127,6 +127,19 @@ pub(crate) fn history_home() -> Option<PathBuf> {
 /// A folder as shown to the person: `~/.claude/projects` under their home, the absolute path
 /// anywhere else (a relocated config folder, a missing home).
 pub(crate) fn display_path(path: &Path, home: Option<&Path>) -> String {
+    // A relative override (`CLAUDE_CONFIG_DIR=history`) is read from the working folder; name it by where it is.
+    let absolute;
+    let path = if path.is_relative() {
+        match std::env::current_dir() {
+            Ok(cwd) => {
+                absolute = cwd.join(path);
+                absolute.as_path()
+            }
+            Err(_) => path,
+        }
+    } else {
+        path
+    };
     let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) else {
         return path.to_string_lossy().into_owned();
     };
@@ -274,5 +287,12 @@ mod tests {
             "/people/ana2/.claude/projects"
         );
         assert_eq!(display_path(&elsewhere, None), "/opt/claude/projects");
+    }
+
+    #[test]
+    fn a_relative_folder_is_shown_from_the_working_folder() {
+        let shown = display_path(Path::new("history/projects"), None);
+        let expected = std::env::current_dir().unwrap().join("history/projects");
+        assert_eq!(shown, expected.to_string_lossy());
     }
 }
