@@ -138,7 +138,7 @@ pub fn is_application(url: &Url) -> bool {
 }
 
 /// The bundled product document's one main window is the only caller of the product
-/// commands (`crew_presence`, `person_key`, `pick_folder` and the six `snapshot_*` ones).
+/// commands (`crew_presence`, `person_key`, `pick_folder`, `save_run_page`, `reveal_saved_run_page` and the six `snapshot_*` ones).
 pub fn is_product_caller(label: &str, url: &Url) -> bool {
     label == "main" && is_application(url)
 }
@@ -383,6 +383,8 @@ mod tests {
                 "allow-pick-folder",
                 "allow-quit-core",
                 "allow-restart-core",
+                "allow-reveal-saved-run-page",
+                "allow-save-run-page",
                 "allow-show-core-log",
                 "allow-snapshot-capture",
                 "allow-snapshot-configure",
@@ -418,6 +420,8 @@ mod tests {
                 "presence::crew_presence",
                 "person_key::person_key",
                 "folder_picker::pick_folder",
+                "run_page_save::save_run_page",
+                "run_page_save::reveal_saved_run_page",
                 "snapshot::snapshot_state",
                 "snapshot::snapshot_configure",
                 "snapshot::snapshot_capture",
@@ -514,6 +518,8 @@ mod tests {
             "crew_presence",
             "person_key",
             "pick_folder",
+            "save_run_page",
+            "reveal_saved_run_page",
             "snapshot_state",
             "snapshot_configure",
             "snapshot_capture",

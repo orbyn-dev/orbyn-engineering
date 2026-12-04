@@ -18,10 +18,13 @@ On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the d
 ## Contract
 
 - It runs `orbynd` with `--parent-stdin` and talks to it over that process's
-  stdin and stdout. The product UI calls the shell in three places only: `crew_presence`, which
+  stdin and stdout. The product UI calls the shell in these places only: `crew_presence`, which
   shows the native dialog for approving one held Crew command
-  (`src/presence.rs`); `person_key`; and `pick_folder`, which shows the native folder
-  dialog and returns the chosen path or null (`src/folder_picker.rs`).
+  (`src/presence.rs`); `person_key`; `pick_folder`, which shows the native folder
+  dialog and returns the chosen path or null (`src/folder_picker.rs`); and
+  `save_run_page` and `reveal_saved_run_page`, which save a Crew run page through the system save
+  dialog and show that saved file in the file manager ([below](#saving-a-crew-run-page),
+  `src/run_page_save.rs`).
 - It answers Crew's page checks (`src/browser/`). A check that asks for the status only
   reads it with one plain HTTP request to the loopback address: no webview opens and no
   profile folder is made. A check that asks for an image loads the page in a hidden
@@ -37,6 +40,37 @@ On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the d
   call `restart_core`. The product UI restarts the service through the service's
   `restart_service` shell action instead. A service that crashes is started again
   once by itself (`src/restart_policy.rs`).
+
+## Saving a Crew run page
+
+Built (host); the web drawing of Save as file, Show in Finder and the error line (frames `runpage-publish-menu`,
+`runpage-published`, `runpage-publish-error`) is pending. The page builds the HTML text; the shell shows the system save
+dialog and writes it. Only the product document's main window may call either command, and a page reaches a save dialog or
+the file manager through these two commands only (no dialog or opener capability is granted).
+
+`save_run_page` takes `{ name: string, contents: string }`:
+
+- The dialog is titled "Save run page", filters to HTML, pre-fills nothing but a plain suggested file name made from
+  `name` (separators, `..`, control characters and Windows-reserved characters removed, at most 100 characters, `.html`
+  forced; an empty name becomes `run-page.html`), and remembers the last folder.
+- Answers `"<chosen absolute path>"` once the file is written, or `null` when the person cancelled (nothing written).
+  A path chosen without an extension gets `.html`.
+- `contents` is UTF-8 text of at most 8 MiB (8388608 bytes), else `too_large` before any dialog opens.
+- The write goes to a temporary file beside the target and is renamed into place, so a failure leaves any older file as it
+  was and no partial file.
+- A failure rejects with `{ "code": "forbidden" | "unavailable" | "too_large" | "write_failed", "reason": string }`.
+  `forbidden`: not the product main window. `unavailable`: the dialog could not open. `write_failed`: `reason` is the
+  operating system's text (for example `Permission denied (os error 13)`), one line, at most 200 characters, with the
+  chosen path, its folder and the file name replaced by `…`, so no username or folder leaks; the page already knows the path
+  it chose. Reasons for the other codes are fixed English sentences.
+
+`reveal_saved_run_page` takes `{ path: string }` and answers `null` after showing the file in Finder, Explorer or the
+file manager. Only a path this process returned from `save_run_page` (the last 16) is accepted. It rejects with one of the
+bare strings `"forbidden"`, `"unknown_path"` (never saved by this process, or evicted), `"missing"` (the file is gone) or
+`"unavailable"` (the file manager did not open). The page can never reveal a path it names itself.
+
+The save dialog and the file-manager reveal cannot run in unit tests; the name, size cap, error shape, path allowlist and
+atomic write are unit-tested in `src/run_page_save.rs`, and the dialog and reveal need a by-hand try in a built app.
 
 ## Consumers
 
