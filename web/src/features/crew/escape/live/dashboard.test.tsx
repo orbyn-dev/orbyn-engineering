@@ -135,6 +135,31 @@ describe("the escape Dashboard on the report", () => {
     expect(screen.queryByText(/busiest areas/)).toBeNull();
   });
 
+  it("escape-dashboard-cut-list: names engine and model groups, and does not claim more engines, when the engine list holds model rows", async () => {
+    reply = withReport({ by_engine: { rows: [rowOf("claude"), { ...rowOf("claude", { merges: null, rate: null, low_sample: true }), model: "opus" }], truncated: true } });
+    render(<LiveEscapes view="dashboard" />);
+    expect(await screen.findByText("Showing the 2 busiest engine and model groups. More groups were left out.")).toBeInTheDocument();
+    expect(screen.queryByText(/More engines had merges/)).toBeNull();
+  });
+
+  it("escape-dashboard-stored: the report mock takes the stored minimum, and the 90 day groups match its weeks", () => {
+    const stored = escapeReportOf("figures", 60, AS_OF, 20);
+    expect(stored.min_merges).toBe(20);
+    expect(stored.by_engine.rows.find((row) => row.key === "codex")).toMatchObject({ merges: 12, rate: null, low_sample: true });
+    const wide = escapeReportOf("figures", 90, AS_OF);
+    const sum = (key: "possible" | "confirmed") => wide.by_engine.rows.reduce((total, row) => total + row[key], 0);
+    expect([sum("confirmed"), sum("possible")]).toEqual([wide.confirmed, wide.possible]);
+    expect(wide.gaps.test_gap + wide.gaps.tooling_gap + wide.gaps.unset).toBe(wide.confirmed);
+  });
+
+  it("escape-dashboard-weeks: the chart's description gives every week's merges to assistive technology", async () => {
+    render(<LiveEscapes view="dashboard" />);
+    const chart = await screen.findByRole("img", { name: /per week/ });
+    const description = document.getElementById(chart.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+    expect(description.match(/Week of/g)).toHaveLength(9);
+    expect(description).toContain("4 merges, 3 confirmed, 1 possible");
+  });
+
   it("escape-dashboard-model-lane: groups a model under its engine, and reads Not measured on merges and rate where merges are not recorded", async () => {
     reply = withReport({
       by_engine: {
@@ -181,7 +206,7 @@ describe("the escape Dashboard on the report", () => {
     storedWindow = 30;
     render(<LiveEscapes view="dashboard" />);
     await screen.findByText(/last 30 days/);
-    expect(reports).toHaveLength(1);
+    await waitFor(() => expect(reports).toHaveLength(1));
     expect(reports[0]).toContain("days=30");
   });
 
@@ -286,7 +311,11 @@ describe("the escape Dashboard on the report", () => {
   it("escape-dashboard: draws nothing and reads no report while Crew Preview is off", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string) => (String(input).includes("/api/crew/preview") ? answer({ status: 200, body: { enabled: false } }) : answer({ status: 200, body: [project] }))),
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.includes("/api/crew/escapes/report")) reports.push(url);
+        return url.includes("/api/crew/preview") ? answer({ status: 200, body: { enabled: false } }) : answer({ status: 200, body: [project] });
+      }),
     );
     const { container } = render(<LiveEscapes view="dashboard" />);
     await waitFor(() => expect(container.textContent).toBe(""));

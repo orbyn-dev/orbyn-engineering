@@ -6,7 +6,7 @@ import type { EscapeReportWeek } from "../src/generated/EscapeReportWeek.ts";
  * The escape report's mock (`GET /api/crew/escapes/report`), with the Crew Designs v407 sample figures. "figures" is the design's
  * 60 days (38 merges, 3 confirmed, 2 possible, 1 dismissed); "low" a repo under the minimum sample (6 merges); "quiet" a repo with
  * merges and no escape. Another window reads the weeks it touches: the same weeks, longer or shorter, with the engine and area
- * merges scaled to them. The service refuses any window but 30, 60 or 90 (the mock's caller does).
+ * merges scaled to them. The service refuses any window but 30, 60 or 90 (the mock's caller does). The minimum sample is the stored one the caller passes (10 by default).
  */
 export type ReportKind = "figures" | "low" | "quiet";
 
@@ -35,7 +35,7 @@ const row = (key: string, merges: number | null, possible: number, confirmed: nu
   low_sample: merges === null || merges < min,
 });
 
-export function escapeReportOf(kind: ReportKind, days: number, asOfUnix: number): EscapeReport {
+export function escapeReportOf(kind: ReportKind, days: number, asOfUnix: number, min = 10): EscapeReport {
   const table = kind === "figures" ? WEEKS : kind === "low" ? LOW_WEEKS : QUIET_WEEKS;
   const take = WEEKS_OF[days] ?? 9;
   const weeks: EscapeReportWeek[] = table.slice(table.length - take).map(([merges, possible, confirmed], index) => ({
@@ -45,10 +45,11 @@ export function escapeReportOf(kind: ReportKind, days: number, asOfUnix: number)
     confirmed,
   }));
   const merges = weeks.reduce((sum, week) => sum + week.merges, 0);
-  const min = 10;
   // The design's 60 day rows; another window scales the merges of a row to its own total.
   const base = kind === "figures" ? 38 : kind === "low" ? 6 : 14;
   const scale = (n: number) => Math.round((n * merges) / base);
+  // The 90 day window touches 5 more weeks than the 60 day one, and one more confirmed and one more possible escape fall in them.
+  const wide = days === 90;
   const common = { project: "p-app", days, as_of: asOfUnix, min_merges: min, merges };
   if (kind === "figures") {
     return {
@@ -57,15 +58,15 @@ export function escapeReportOf(kind: ReportKind, days: number, asOfUnix: number)
       confirmed: weeks.reduce((sum, week) => sum + week.confirmed, 0),
       dismissed: days === 90 ? 2 : 1,
       reverted: 2,
-      gaps: { test_gap: 2, tooling_gap: 1, unset: 0 },
+      gaps: { test_gap: wide ? 3 : 2, tooling_gap: 1, unset: 0 },
       checks: { added: 1, being_written: 1, failed: 0 },
       weeks,
       by_engine: {
-        rows: [row("claude", scale(21), 1, 2, 1, min), row("codex", scale(12), 1, 1, 0, min), row("opencode", scale(5), 0, 0, 0, min)],
+        rows: [row("claude", scale(21), wide ? 2 : 1, 2, 1, min), row("codex", scale(12), 1, wide ? 2 : 1, 0, min), row("opencode", scale(5), 0, 0, 0, min)],
         truncated: false,
       },
       by_area: {
-        rows: [row("web/app", scale(17), 1, 0, 0, min), row("web/auth", scale(14), 1, 3, 0, min), row("docs/guides", scale(9), 0, 0, 1, min), row("web/api", scale(6), 0, 0, 0, min)],
+        rows: [row("web/app", scale(17), wide ? 2 : 1, 0, 0, min), row("web/auth", scale(14), 1, wide ? 4 : 3, 0, min), row("docs/guides", scale(9), 0, 0, 1, min), row("web/api", scale(6), 0, 0, 0, min)],
         truncated: false,
       },
       by_lane: { rows: [], truncated: false },

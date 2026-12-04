@@ -28,7 +28,7 @@ function WindowSwitch({ days, onPick }: { days: number | null; onPick(days: numb
 }
 
 /** One list under its heading, with the way to the log and the line a cut list owes the reader. */
-function ListSection({ title, first, lines, min, narrow, truncated, noun, had, logHref }: { title: string; first: string; lines: readonly Line[]; min: number; narrow: boolean; truncated: boolean; noun: string; had: "merges" | "escapes"; logHref: string }) {
+function ListSection({ title, first, lines, min, narrow, truncated, noun, had, more, logHref }: { title: string; first: string; lines: readonly Line[]; min: number; narrow: boolean; truncated: boolean; noun: string; had: "merges" | "escapes"; more?: string; logHref: string }) {
   return (
     <>
       <h5 className="cx-t10h5">
@@ -36,7 +36,7 @@ function ListSection({ title, first, lines, min, narrow, truncated, noun, had, l
         <a className="cx-t10r" href={logHref}>Open the escape log</a>
       </h5>
       {narrow ? <ReportCards lines={lines} min={min} /> : <ReportTable first={first} lines={lines} min={min} />}
-      {truncated ? <CutNote shown={lines.length} noun={noun} had={had} /> : null}
+      {truncated ? <CutNote shown={lines.length} noun={noun} had={had} more={more} /> : null}
     </>
   );
 }
@@ -115,7 +115,7 @@ function Figures({ report, narrow, project }: { report: EscapeReport; narrow: bo
           </div>
         </>
       )}
-      <ListSection title={hasModels ? "By engine and model" : "By engine"} first={hasModels ? "Engine and model" : "Engine"} lines={engines} min={report.min_merges} narrow={narrow} truncated={report.by_engine.truncated} noun="engines" had="merges" logHref={logHref} />
+      <ListSection title={hasModels ? "By engine and model" : "By engine"} first={hasModels ? "Engine and model" : "Engine"} lines={engines} min={report.min_merges} narrow={narrow} truncated={report.by_engine.truncated} noun={hasModels ? "engine and model groups" : "engines"} had="merges" more={hasModels ? "More groups were left out." : undefined} logHref={logHref} />
       <ListSection title="By area" first="Area" lines={plainLines(report.by_area)} min={report.min_merges} narrow={narrow} truncated={report.by_area.truncated} noun="areas" had="merges" logHref={logHref} />
       {report.by_lane.rows.length > 0 ? (
         <ListSection title="By lane" first="Lane" lines={laneLines(report.by_lane)} min={report.min_merges} narrow={narrow} truncated={report.by_lane.truncated} noun="lanes" had="escapes" logHref={logHref} />

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import type { EscapeReport } from "../../../../generated/EscapeReport";
 import type { EscapeReportRow } from "../../../../generated/EscapeReportRow";
 import { count } from "./model";
@@ -37,10 +37,14 @@ export function WeeksCard({ report }: { report: EscapeReport }) {
   const busiest = Math.max(0, ...report.weeks.map((week) => week.merges));
   const noted = report.weeks.filter((week) => week.possible > 0 || week.confirmed > 0);
   const zeros = report.weeks.some((week) => week.merges === 0);
+  const described = useId();
   return (
     <div className="cx-t10c cx-rpt-big cx-rpt-card">
       <span className="cx-t10l">Merges and escapes by week</span>
-      <div className="cx-t10bars" role="img" aria-label="Merges and confirmed escapes per week">
+      <span id={described} hidden>
+        {report.weeks.map((week) => `Week of ${weekLabel(week.week_start)}: ${mergesOf(week.merges)}, ${week.confirmed} confirmed, ${week.possible} possible.`).join(" ")}
+      </span>
+      <div className="cx-t10bars" role="img" aria-label="Merges and confirmed escapes per week" aria-describedby={described}>
         {report.weeks.map((week) => {
           const { bar, dark } = barShares(week.merges, week.confirmed, busiest);
           const label = weekLabel(week.week_start);
@@ -142,10 +146,10 @@ const Rate = ({ row, min }: { row: EscapeReportRow; min: number }) => {
 const Merges = ({ row }: { row: EscapeReportRow }) => (row.merges === null ? <span className="cx-rpt-low">Not measured</span> : <>{count(row.merges)}</>);
 
 /** The note under a list the report cut: how many are shown, never an "of N", for the report does not say how many were left out. */
-export function CutNote({ shown, noun, had }: { shown: number; noun: string; had: "merges" | "escapes" }) {
+export function CutNote({ shown, noun, had, more }: { shown: number; noun: string; had: "merges" | "escapes"; more?: string }) {
   return (
     <p className="cx-t10f" role="note">
-      Showing the {shown} busiest {noun}. More {noun} had {had}.
+      Showing the {shown} busiest {noun}. {more ?? `More ${noun} had ${had}.`}
     </p>
   );
 }

@@ -354,7 +354,7 @@ export function createEscapesMock() {
       const asked = search.get("days");
       const days = asked === null ? 60 : Number(asked);
       if (![30, 60, 90].includes(days) || !/^\d+$/.test(asked ?? "60")) return { status: 400, body: { code: "invalid_input", message: "The window is 30, 60 or 90 days." } };
-      return { status: 200, body: escapeReportOf(reportKind, days, T + hours(17)) };
+      return { status: 200, body: escapeReportOf(reportKind, days, T + hours(17), thresholds.min_merges) };
     }
     if (method === "GET" && pathname === "/api/crew/escapes/possible") {
       const known = project(search);
