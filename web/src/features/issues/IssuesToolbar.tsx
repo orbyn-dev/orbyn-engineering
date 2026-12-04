@@ -8,6 +8,7 @@ import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useSortOffered } from "./api";
 import { PlannedControl } from "./Planned";
+import { useViews, ViewsPanel, viewsLabel } from "./IssueViews";
 import { activeChips, noQuery, parseSearch, shownLine, sortWord, TRACKER_BADGES } from "./model";
 
 const STATES = [["open", "Open"], ["closed", "Closed"], ["all", "All"]] as const;
@@ -93,14 +94,26 @@ function FilterPanel({ query, trackers, labels, phone, onApply, dismiss }: { que
 
 export function IssuesToolbar(props: ToolbarProps) {
   const { query, onQuery, trackers, counts, phone } = props;
-  const [menu, setMenu] = useState<{ kind: "tracker" | "filters"; anchor: HTMLElement } | null>(null);
+  const [menu, setMenu] = useState<{ kind: "tracker" | "filters" | "views"; anchor: HTMLElement } | null>(null);
   const [text, setText] = useState(query.text);
   const sortLive = useSortOffered();
+  const views = useViews();
+  // The view the list was last set from, by name: it is only a name, so a view deleted elsewhere simply stops being applied.
+  const [applied, setApplied] = useState<string | null>(null);
   const [sortMenu, setSortMenu] = useState<{ x: number; y: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const chips = activeChips(query);
   const filterCount = query.labels.length + (query.assignee === "any" ? 0 : 1);
-  const toggle = (kind: "tracker" | "filters", anchor: HTMLElement) => setMenu(menu?.kind === kind ? null : { kind, anchor });
+  const toggle = (kind: "tracker" | "filters" | "views", anchor: HTMLElement) => {
+    views.refresh();
+    setMenu(menu?.kind === kind ? null : { kind, anchor });
+  };
+  const current = views.views.find((view) => view.name === applied) ?? null;
+  const shownView = viewsLabel(current, query, sortLive);
+  const applyView = (next: IssueQuery) => { setText(next.text); onQuery(next); };
+  const viewsPanel = (dismiss: () => void) => (
+    <ViewsPanel query={query} sortOffered={sortLive} store={views} applied={applied} onApplied={setApplied} onApply={applyView} dismiss={dismiss} />
+  );
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const parsed = parseSearch(text);
@@ -175,6 +188,11 @@ export function IssuesToolbar(props: ToolbarProps) {
         // Planned until the service offers it: the list is newest update first and nothing else is on offer yet.
         <PlannedControl label="Sort: Updated" what="Sorting" className="iss-ctl">Sort: Updated<ChevronDown size={12} aria-hidden /></PlannedControl>
       )}
+      {phone ? null : (
+        <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "views"} aria-label={current ? `Views: ${shownView.name}${shownView.edited ? ", edited" : ""}` : "Views"} onClick={(event) => toggle("views", event.currentTarget)}>
+          <span className="iss-view-name">{shownView.name}</span>{shownView.edited ? <span className="iss-view-edited">· edited</span> : null}<ChevronDown size={12} aria-hidden />
+        </button>
+      )}
       {chips.length > 0 ? (
         <div className="iss-chips">
           {chips.map((chip) => (
@@ -185,17 +203,19 @@ export function IssuesToolbar(props: ToolbarProps) {
         </div>
       ) : null}
       {menu ? (
-        <ToolbarPopover anchor={menu.anchor} label={menu.kind === "tracker" ? "Tracker" : "Filters"} layout={sheet ? "sheet" : "popover"} width={menu.kind === "tracker" ? 320 : 280} onClose={() => setMenu(null)}>
+        <ToolbarPopover anchor={menu.anchor} label={menu.kind === "tracker" ? "Tracker" : menu.kind === "views" ? "Views" : "Filters"} layout={sheet ? "sheet" : "popover"} width={menu.kind === "tracker" ? 320 : menu.kind === "views" ? 320 : 280} onClose={() => setMenu(null)}>
           {(dismiss) =>
             menu.kind === "tracker" ? (
               <TrackerGroup query={query} trackers={trackers} onPick={(tracker) => onQuery({ ...query, tracker })} dismiss={dismiss} />
+            ) : menu.kind === "views" ? (
+              viewsPanel(dismiss)
             ) : sheet ? (
               <>
                 <div className="pulls-sheet-top" data-sheet-handle>
                   <span className="pulls-grab" aria-hidden />
                   <div className="pulls-sheet-head"><b>Filters</b><IconButton label="Close" onClick={dismiss}><X size={14} aria-hidden /></IconButton></div>
                 </div>
-                <div className="pulls-sheet-body"><FilterPanel query={query} trackers={trackers} labels={props.labels} phone onApply={onQuery} dismiss={dismiss} /></div>
+                <div className="pulls-sheet-body">{viewsPanel(dismiss)}<FilterPanel query={query} trackers={trackers} labels={props.labels} phone onApply={onQuery} dismiss={dismiss} /></div>
               </>
             ) : (
               <FilterPanel query={query} trackers={trackers} labels={props.labels} phone={false} onApply={onQuery} dismiss={dismiss} />
