@@ -241,6 +241,7 @@ pub(super) async fn revert_merge(
     core: &Arc<Core>,
     record: &MergeRecord,
     target: &MergeTarget,
+    reason: Option<&str>,
     now: i64,
 ) -> Result<std::result::Result<String, String>> {
     if let Some(folder) = gitops::checked_out(&target.repo, &target.branch).await? {
@@ -292,7 +293,8 @@ pub(super) async fn revert_merge(
             "the branch moved while the revert was checked; try again".to_owned(),
         ));
     }
-    core.store.set_merge_reverted(&record.task_id, &commit)?;
+    core.store
+        .set_merge_reverted_because(&record.task_id, &commit, reason)?;
     // The circuit breaker records what this revert means for the areas the merge touched. The merge lock is held by both callers, and
     // a failure here never undoes a revert that already moved the branch: it is written to the ledger and retried at the next merge
     // or revert.
@@ -459,7 +461,7 @@ impl Core {
             .map(|m| m.task_id.clone())
             .collect();
         // `revert_merge` re-checks the tip after the revert, so a later merge that needs this one stops it.
-        match revert_merge(self, record, target, now).await? {
+        match revert_merge(self, record, target, None, now).await? {
             Ok(revert_commit) => {
                 for m in merges.iter().filter(|m| {
                     m.id < record.id && m.watch != "green" && m.review_state != "reverted"
