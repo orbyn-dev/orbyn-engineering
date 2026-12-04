@@ -97,6 +97,8 @@ export function DeleteWorktreesRow() {
     if (opened && failed !== null) { setOpened(false); setError(failed); }
   }, [opened, failed]);
   useEffect(() => { if (line === null) setOpened(false); }, [line]);
+  // The first read failed and nothing was kept: say so, with a way to read again, where the row would be.
+  if (!data && failed !== null) return <SettingGroup><p className="field-error" role="alert">{failed} <Button small onClick={reload}>Retry</Button></p></SettingGroup>;
   if (!data || line === null) return null;
   const open = () => { setError(null); setOpened(true); void reload(); };
   const confirming = opened && preview.status === "ready" && !preview.refreshing;

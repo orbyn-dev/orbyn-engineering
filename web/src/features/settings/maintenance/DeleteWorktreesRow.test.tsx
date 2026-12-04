@@ -136,3 +136,22 @@ it("opens the dialog on a retry that succeeds after a failed opening read, and d
   expect(within(dialog).getByRole("heading", { name: "Delete 1 worktree?" })).toBeVisible();
   expect(screen.queryByText("Preview unavailable.")).toBeNull();
 });
+
+it("shows the failure and a Retry when the first preview read fails, and the row once Retry succeeds", async () => {
+  mock.setCleanupPreview(preview(four));
+  mock.fail("/api/storage/cleanup/preview", 1, 500, "internal", "Preview unavailable.", "GET");
+  render(<DeleteWorktreesRow />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Preview unavailable.");
+  expect(screen.queryByText("Delete settled worktrees")).toBeNull();
+  await userEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText(LINE)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("shows nothing after a successful preview with no eligible worktree", async () => {
+  mock.setCleanupPreview(preview([]));
+  const { container } = render(<DeleteWorktreesRow />);
+  await waitFor(() => expect(previewReads()).toHaveLength(1));
+  await waitFor(() => expect(container).toBeEmptyDOMElement());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
