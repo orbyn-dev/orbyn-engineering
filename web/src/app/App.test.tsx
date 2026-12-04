@@ -6,6 +6,7 @@ import { ApiFailure, api } from "../api/client";
 import { useWorkspace } from "../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../test-support";
 import { useUi } from "../product/state/ui";
+import { fileTabId } from "../product/state/ui/fileTab";
 import "./routeScreens.test-support";
 import { App } from "./App";
 
@@ -783,6 +784,32 @@ describe("App against the mock API", () => {
     } finally {
       await act(async () => { releaseKeybindings(); });
     }
+  });
+
+  it("palette-go-to-file: Ctrl+P opens the palette as Go to file, its rows are the checkout's files from the search, and picking one opens it in a panel tab", async () => {
+    const user = userEvent.setup();
+    const search = vi.spyOn(api, "searchFiles").mockResolvedValue([
+      { path: "src/auth/redirect.ts", line: 0, text: "" },
+      { path: "src/auth/session.ts", line: 0, text: "" },
+    ]);
+    go("#/threads/t-done");
+    render(<App />);
+    await screen.findByRole("textbox", { name: /^Message/ });
+    await user.keyboard("{Control>}p{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    const field = within(palette).getByRole("combobox", { name: "Search" });
+    expect(field).toHaveAttribute("placeholder", "Go to file");
+    await user.type(field, "auth");
+    // The rows are the paths the file search answered for this thread, not the palette's own actions or threads.
+    expect(await within(palette).findByText("src/auth/redirect.ts")).toBeInTheDocument();
+    expect(within(palette).getByText("src/auth/session.ts")).toBeInTheDocument();
+    expect(search).toHaveBeenCalledWith("t-done", "auth", false, expect.anything(), undefined);
+    await user.click(within(palette).getByText("src/auth/session.ts"));
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    const ui = useUi.getState();
+    expect(ui.panelOpen).toBe(true);
+    expect(ui.panelTab).toBe(fileTabId({ kind: "thread", path: "src/auth/session.ts" }));
+    search.mockRestore();
   });
 
   it("settles a thread from its menu", async () => {
