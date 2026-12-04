@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { addView, forgetView, nameProblem, parseView, readViews, summary, VIEWS_KEY } from "./views";
+import { addView, forgetView, nameProblem, parseView, readViews, summary, viewOf, VIEWS_KEY } from "./views";
 
 afterEach(() => window.localStorage.removeItem(VIEWS_KEY));
 const good = { name: "A", state: "open", labels: ["bug"], assignee: "any", text: "", sort: "updated" };
@@ -33,4 +33,12 @@ it("issues-views-save-refused: names are unique ignoring case, at most 40 charac
 
 it("issues-views-menu: the summary names the tab, labels, assignee, search and sort", () => {
   expect(summary({ ...good, state: "closed", labels: ["bug", "auth"], assignee: "none", text: "login", sort: "created" } as never)).toBe("Closed · labels bug, auth · unassigned · “login” · sort Created");
+});
+
+it("issues-views-save: a search over the stored limits is cut so the saved view stays readable", () => {
+  const long = { tracker: "all", state: "open", labels: Array.from({ length: 60 }, (_, i) => `l${i}`), assignee: "any", text: "x".repeat(1500) } as unknown as Parameters<typeof viewOf>[1];
+  const view = viewOf("Big", long);
+  expect(view.labels).toHaveLength(50);
+  expect(view.text).toHaveLength(1000);
+  expect(parseView(view)).not.toBeNull();
 });

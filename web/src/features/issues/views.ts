@@ -102,7 +102,9 @@ export const limitProblem = (views: readonly SavedView[]): string | null => (vie
 
 /** What a query becomes as a view. */
 export function viewOf(name: string, query: IssueQuery): SavedView {
-  return { name: name.trim(), state: query.state, labels: [...new Set(query.labels)], assignee: query.assignee, text: query.text.trim(), sort: query.sort ?? "updated" };
+  // A search longer than a view may hold is cut to the stored limits, so every saved view stays readable.
+  const labels = [...new Set(query.labels)].filter((label) => label !== "").map((label) => label.slice(0, MAX_TEXT)).slice(0, MAX_LABELS);
+  return { name: name.trim(), state: query.state, labels, assignee: query.assignee, text: query.text.trim().slice(0, MAX_TEXT), sort: query.sort ?? "updated" };
 }
 
 /** The query a view sets: the tracker stays what it is, and the default sort is the absence of one. */
