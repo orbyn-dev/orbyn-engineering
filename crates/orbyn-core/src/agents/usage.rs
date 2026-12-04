@@ -817,13 +817,15 @@ impl UsageCenter {
     /// How far the scan has got. It reads atomics and the in-flight marker only, never the
     /// scan cache, so it answers while a scan holds the cache for gigabytes of history.
     pub fn scan_progress(&self) -> UsageScanProgress {
-        let running = self
+        // The marker stays held while the counters are read: a new scan installs its marker and clears
+        // the counters under this same lock, and a finished one clears its marker only after its
+        // counters are final, so `running` and the counts always describe the same scan.
+        let flight = self
             .inflight
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         UsageScanProgress {
-            running,
+            running: flight.is_some(),
             engines: SCANNED
                 .iter()
                 .zip(self.progress.iter())
