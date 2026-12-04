@@ -1120,12 +1120,13 @@ export const FRAMES = {
   "escape-narrow-panel": { route: "#/preview/crew/escape-narrow-panel", scenario: "crew-escapes", width: 320 },
   /** The settings sheet on the real thresholds read (the defaults; `crew-escapes-stored` draws a person's stored values). */
   "escape-settings": { route: "#/preview/crew/escape-settings", scenario: "crew-escapes" },
-  /** Drawn samples with no read behind them, matched to Crew Designs v79: the mark dialog (no Review queue to open it from),
-   *  the dashboard (no report route) and the Route escape counts (no per-area counts route). */
+  /** The Route card's escape counts on the real per-area counts read: the area is named in the address. */
+  "escape-route-counts": { route: "#/preview/crew/escape-route-counts?area=web/auth", scenario: "crew-escapes" },
+  "escape-route-shifted": { route: "#/preview/crew/escape-route-shifted?area=web/app", scenario: "crew-escapes" },
+  /** Drawn samples with no read behind them, matched to Crew Designs v79: the mark dialog (no Review queue to open it from)
+   *  and the dashboard (no report route). */
   "escape-report": { route: "#/preview/crew/escape-report" },
   "escape-dashboard": { route: "#/preview/crew/escape-dashboard" },
-  "escape-route-counts": { route: "#/preview/crew/escape-route-counts" },
-  "escape-route-shifted": { route: "#/preview/crew/escape-route-shifted" },
 
   /** Crew, Settings › Review capacity (Crew Designs v77), on the real capacity and settings routes: the editor that
    *  Change the limit and Set a limit open, that editor in a 640 px window, and a save the service refused for want of

@@ -1,3 +1,4 @@
+import type { EscapeCounts } from "../src/generated/EscapeCounts.ts";
 import type { EscapeDetail } from "../src/generated/EscapeDetail.ts";
 import type { EscapeEventRow } from "../src/generated/EscapeEventRow.ts";
 import type { EscapeLog } from "../src/generated/EscapeLog.ts";
@@ -254,6 +255,13 @@ const lowSeed = (): Seed[] => [
   },
 ];
 
+/** Merges per engine in the areas the sample project merged into, in the window; an area not named here has had no merge. */
+const AREA_MERGES: Record<string, Record<string, number>> = {
+  "web/auth": { claude: 14, codex: 9 },
+  "web/app": { codex: 12, claude: 4 },
+  "docs/guides": { claude: 3 },
+};
+
 const UNREADABLE = { code: "unreadable", message: "The escape log on this device can’t be read." };
 
 export function createEscapesMock() {
@@ -349,6 +357,27 @@ export function createEscapesMock() {
       if (unreadable) return { status: 500, body: UNREADABLE };
       const all = rows.filter((row) => row.state === "possible").sort((a, b) => b.found_unix - a.found_unix);
       return { status: 200, body: { project: "p-app", as_of: T + hours(17), total: all.length, rows: all.map(wire) } satisfies EscapePossible };
+    }
+    if (method === "GET" && pathname === "/api/crew/escapes/counts") {
+      const known = project(search);
+      if (known) return known;
+      const area = search.get("area") ?? "";
+      if (!area.trim()) return { status: 400, body: { code: "invalid_input", message: "area is required" } };
+      if (unreadable) return { status: 500, body: UNREADABLE };
+      const merged = AREA_MERGES[area] ?? {};
+      // Busiest first, then by name, as the service orders them; escapes count in the area copied onto them.
+      const list = Object.entries(merged)
+        .map(([engine, n]) => {
+          const mine = rows.filter((row) => row.engine === engine && row.areas.includes(area));
+          const of = (state: EscapeRow["state"]) => mine.filter((row) => row.state === state).length;
+          return { engine, merges: n, possible: of("possible"), confirmed: of("confirmed"), dismissed: of("dismissed"), low_sample: n < thresholds.min_merges };
+        })
+        .sort((a, b) => b.merges - a.merges || a.engine.localeCompare(b.engine));
+      const body: EscapeCounts = {
+        project: "p-app", area, as_of: T + hours(17), window_days: thresholds.report_days, min_merges: thresholds.min_merges,
+        merges: list.reduce((all, one) => all + one.merges, 0), engines: list, truncated: false,
+      };
+      return { status: 200, body };
     }
     if (method === "GET" && !suffix && id) {
       if (unreadable) return { status: 500, body: UNREADABLE };
