@@ -37,6 +37,8 @@ pub const PAGE_DEFAULT: u32 = 50;
 pub const OFFSET_MAX: u32 = 100_000;
 /// The longest comment on a merge, in characters.
 pub const COMMENT_MAX: usize = 2000;
+/// The longest reason on a revert, in characters.
+pub const REVERT_REASON_MAX: usize = 2000;
 /// The widest window of the digest, in hours.
 pub const DIGEST_HOURS_MAX: u32 = 720;
 const MODES_MAX: u32 = 500;
@@ -663,6 +665,11 @@ impl Core {
         let breaks = self
             .store
             .crew_autopilot_events_of_tasks(&task_ids, &["main_broken"])?;
+        // Who reverted a merge: the watch tells the person after it reverts by itself, and a person's own revert writes no
+        // such row (the same rule the dashboard reads).
+        let told = self
+            .store
+            .crew_autopilot_events_of_tasks(&task_ids, &["person_told"])?;
         let items = merges
             .into_iter()
             .map(|item| {
@@ -708,7 +715,32 @@ impl Core {
                 let model = route
                     .as_ref()
                     .map(|route| cut_safely(&scrub.text(route.model.as_str()), 80));
+                let reverted = item.review_state == "reverted";
+                let reverted_by = reverted.then(|| {
+                    let by_crew = told.get(&item.task_id).is_some_and(|events| {
+                        events.iter().any(|event| {
+                            event.body.get("about").and_then(|about| about.as_str())
+                                == Some("reverted")
+                        })
+                    });
+                    (if by_crew { "crew" } else { "person" }).to_owned()
+                });
+                // A forge revert goes through a corrective task; a local revert has the commit alone.
+                let revert_task_id = if reverted {
+                    self.store
+                        .crew_forge_correction(&item.task_id)
+                        .ok()
+                        .flatten()
+                        .map(|correction| correction.task_id)
+                } else {
+                    None
+                };
                 wire::AutopilotReviewItem {
+                    review_state: if reverted { "reverted" } else { "pending" }.to_owned(),
+                    reverted_by,
+                    reverted_reason: item.reverted_reason.as_deref().map(|r| scrub.text(r)),
+                    revert_commit: item.reverted_commit,
+                    revert_task_id,
                     risk: risk_wire(item.risk.name()),
                     reasons: scrub.texts(&item.reasons),
                     merge_commit: item.merge_commit,
@@ -750,22 +782,27 @@ impl Core {
 
     /// The merges after this one on its branch, which a revert has to leave alone or ask about. A read: the check that decides is
     /// the revert's own.
-    pub fn autopilot_revert_check(&self, task_id: &str) -> Result<wire::AutopilotRevertCheck> {
+    pub async fn autopilot_revert_check(
+        &self,
+        task_id: &str,
+    ) -> Result<wire::AutopilotRevertCheck> {
         self.crew_preview_only()?;
         valid_id(task_id)?;
         let record = self
             .store
             .crew_merge(task_id)?
             .ok_or_else(|| CoreError::NotFound("merge".into()))?;
-        let later: Vec<wire::AutopilotLaterMerge> = self
-            .store
-            .crew_merges(&record.repo, &record.branch)?
+        let later_records = super::revert_scope::later_merges(self, &record)?;
+        // The same verdict the refusal uses, so the read and the answer always agree.
+        let verdicts = super::revert_scope::depends(&record, &later_records).await;
+        let later: Vec<wire::AutopilotLaterMerge> = later_records
             .into_iter()
-            .filter(|m| m.id > record.id && m.review_state != "reverted")
-            .map(|m| wire::AutopilotLaterMerge {
+            .zip(verdicts)
+            .map(|(m, depends)| wire::AutopilotLaterMerge {
                 risk: risk_wire(&m.risk),
                 task_id: m.task_id,
                 merge_commit: m.merge_commit,
+                depends,
             })
             .collect();
         let (later_merges, truncated) = cap(later, LATER_MAX);
@@ -775,6 +812,8 @@ impl Core {
             already_reverted: record.review_state == "reverted",
             later_merges,
             truncated,
+            // The core stores no cost of a revert (no duration, no engine use), and a revert is not the task's own cost: unknown.
+            revert_estimate: None,
         })
     }
 
@@ -800,33 +839,61 @@ impl Core {
                 "This merge changed since it was shown. Reload the Review queue.".into(),
             ));
         }
+        if (body.reason.is_some() || body.scope.is_some())
+            && !matches!(answering, Answering::Revert)
+        {
+            return Err(CoreError::Invalid(
+                "Only a revert takes a reason or a scope.".into(),
+            ));
+        }
+        let mut reason = None;
         let answer = match answering {
             Answering::LooksGood => ReviewAnswer::LooksGood,
-            Answering::Revert => ReviewAnswer::Revert,
-            Answering::Comment => {
-                let text = body.text.as_deref().map(str::trim).unwrap_or_default();
-                if text.is_empty() || text.chars().count() > COMMENT_MAX {
-                    return Err(CoreError::Invalid(format!(
-                        "A comment is 1 to {COMMENT_MAX} characters."
-                    )));
+            Answering::Revert => {
+                if let Some(text) = body.reason.as_deref() {
+                    let text = text.trim();
+                    if text.is_empty() || text.chars().count() > REVERT_REASON_MAX {
+                        return Err(CoreError::Invalid(format!(
+                            "A reason is 1 to {REVERT_REASON_MAX} characters."
+                        )));
+                    }
+                    let needles = Scrubs::for_storing(self).of(task_id).needles.clone();
+                    reason = Some(withhold(&redact(text), &needles));
                 }
-                let needles = Scrubs::for_storing(self).of(task_id).needles.clone();
-                ReviewAnswer::Comment(withhold(&redact(text), &needles))
+                ReviewAnswer::Revert(reason.clone())
             }
+            Answering::Comment => ReviewAnswer::Comment(self.clean_comment(task_id, body)?),
         };
         let target = MergeTarget {
             repo: PathBuf::from(&record.repo),
             branch: record.branch.clone(),
             owed: None,
         };
-        let commit = self
-            .crew_answer_review(task_id, answer, &target, now)
-            .await?;
-        // A person's local revert is a lesson of its own (source 2), written after the branch moved; a forge revert
-        // only queues the corrective PR, so nothing is reverted yet and nothing is learned. Neither can fail the act.
-        if matches!(answering, Answering::Revert) && commit.is_some() {
-            self.learn_person_merge_revert(task_id);
+        let scope = body.scope.unwrap_or(wire::AutopilotRevertScope::Alone);
+        let forge = self.store.crew_forge_merge(task_id)?.is_some();
+        if forge && scope == wire::AutopilotRevertScope::WithLater {
+            return Err(CoreError::Invalid(
+                "A forge merge is reverted by its corrective PR, alone; it cannot be reverted with later merges.".into(),
+            ));
         }
+        // A local revert goes through the scoped path, which learns from each revert it makes; a forge revert only queues the
+        // corrective PR, so nothing is reverted yet and nothing is learned.
+        let (commit, revert_commits) = if matches!(answering, Answering::Revert) && !forge {
+            let made = self
+                .crew_revert_scoped(task_id, reason.as_deref(), scope, &target, now)
+                .await?;
+            let commits: Vec<String> = made.into_iter().map(|(_, commit)| commit).collect();
+            (commits.last().cloned(), commits)
+        } else {
+            let commit = self
+                .crew_answer_review(task_id, answer, &target, now)
+                .await?;
+            if matches!(answering, Answering::Revert) && commit.is_some() {
+                self.learn_person_merge_revert(task_id);
+            }
+            let commits = commit.iter().cloned().collect();
+            (commit, commits)
+        };
         // A forge revert queues a corrective PR: show exactly which commit will be pushed onto which base.
         let correction = if matches!(answering, Answering::Revert) {
             self.store.crew_forge_correction(task_id)?
@@ -841,9 +908,66 @@ impl Core {
                 .ok_or_else(|| CoreError::NotFound("merge".into()))?
                 .review_state,
             revert_commit: commit,
+            reason,
+            revert_commits,
             candidate: correction.as_ref().map(|c| c.candidate.clone()),
             base: correction.map(|c| c.base),
         })
+    }
+
+    /// The comment as it is stored and shown: 1 to `COMMENT_MAX` characters, a secret redacted and the answer key's text
+    /// withheld. The one rule for the answer and its preview.
+    fn clean_comment(&self, task_id: &str, body: &wire::AutopilotAnswerBody) -> Result<String> {
+        let text = body.text.as_deref().map(str::trim).unwrap_or_default();
+        if text.is_empty() || text.chars().count() > COMMENT_MAX {
+            return Err(CoreError::Invalid(format!(
+                "A comment is 1 to {COMMENT_MAX} characters."
+            )));
+        }
+        let needles = Scrubs::for_storing(self).of(task_id).needles.clone();
+        Ok(withhold(&redact(text), &needles))
+    }
+
+    /// The brief a Comment would give the crew's fix task, for the person to read before sending it. A read: the same
+    /// checks as the answer (the merge, the whole commit the person saw, the comment's bounds), the same function builds
+    /// the brief, and nothing is stored, started or logged.
+    pub fn autopilot_comment_preview(
+        &self,
+        task_id: &str,
+        body: &wire::AutopilotCommentPreviewBody,
+    ) -> Result<wire::AutopilotCommentPreview> {
+        self.crew_preview_only()?;
+        valid_id(task_id)?;
+        valid_commit(&body.merge_commit)?;
+        let record = self
+            .store
+            .crew_merge(task_id)?
+            .ok_or_else(|| CoreError::NotFound("merge".into()))?;
+        if !record.merge_commit.eq_ignore_ascii_case(&body.merge_commit) {
+            return Err(CoreError::Invalid(
+                "This merge changed since it was shown. Reload the Review queue.".into(),
+            ));
+        }
+        if record.review_state == "reverted" {
+            return Err(CoreError::Invalid("this merge was already reverted".into()));
+        }
+        let comment = self.clean_comment(
+            task_id,
+            &wire::AutopilotAnswerBody {
+                merge_commit: body.merge_commit.clone(),
+                text: body.text.clone(),
+                reason: None,
+                scope: None,
+            },
+        )?;
+        let original = self
+            .store
+            .crew_brief(task_id)?
+            .ok_or_else(|| CoreError::NotFound("original brief".into()))?;
+        let brief = super::comment::comment_fix_draft(&original, task_id, &comment);
+        // The same mask every other field of the Review read goes through.
+        let brief = Scrubs::new(self)?.of(task_id).json(&brief);
+        Ok(wire::AutopilotCommentPreview { brief })
     }
 
     /// What waits to merge, in the order queued, one page, with what the queue will do next and what a dry run of the
@@ -1256,6 +1380,11 @@ fn watch_row(record: &MergeRecord, scrub: &Scrub) -> wire::AutopilotWatchRow {
         review_state: record.review_state.clone(),
         needs_person: record.needs_person.as_deref().map(|n| scrub.text(n)),
         reverted_commit: record.reverted_commit.clone(),
+        reverted_reason: if record.review_state == "reverted" {
+            record.reverted_reason.as_deref().map(|r| scrub.text(r))
+        } else {
+            None
+        },
         merged_unix: record.merged_unix,
     }
 }

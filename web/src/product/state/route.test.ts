@@ -47,6 +47,7 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "escapes" },
     { name: "settings", section: "crew", crewPage: "escapes", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "possible", repo: "p/app" },
+    { name: "settings", section: "crew", crewPage: "escape-dashboard", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escape-settings" },
     { name: "settings", section: "crew", crewPage: "escape", id: "esc/1" },
     { name: "settings", section: "crew", crewPage: "backtest" },
@@ -110,6 +111,9 @@ describe("routes", () => {
   it("names the new escape pages and where the coverage map was opened from, and nothing else", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "possible" })).toBe("#/settings/crew/escapes/possible");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape-settings" })).toBe("#/settings/crew/escapes/settings");
+    expect(routeHref({ name: "settings", section: "crew", crewPage: "escape-dashboard", repo: "p-app" })).toBe("#/settings/crew/escapes/dashboard?repo=p-app");
+    // The escape Dashboard is its own page: the Review tab's dashboard keeps its own address.
+    expect(parseRoute("#/settings/crew/escapes/dashboard")).toEqual({ name: "settings", section: "crew", crewPage: "escape-dashboard" });
     expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage", repo: "p-app", from: "escapes" })).toBe("#/settings/crew/capacity/coverage?repo=p-app&from=escapes");
     // The origin belongs to the coverage page only, and only the two known origins are read: anything else is no origin.
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escapes", from: "capacity" })).toBe("#/settings/crew/escapes");
