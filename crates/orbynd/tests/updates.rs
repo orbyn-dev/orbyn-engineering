@@ -766,3 +766,116 @@ async fn complete_query_refuses_a_competing_plain_download_without_installing() 
     .unwrap();
     assert_eq!(app(&service).await["phase"], "ready");
 }
+
+#[tokio::test]
+async fn update_status_check_and_events_need_the_service_token() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    for (method, path) in [
+        ("GET", "/api/updates"),
+        ("POST", "/api/updates/check"),
+        ("GET", "/api/updates/events"),
+    ] {
+        let request = if method == "GET" {
+            service.client.get(format!("{}{path}", service.url))
+        } else {
+            service.client.post(format!("{}{path}", service.url))
+        };
+        assert_eq!(request.send().await.unwrap().status(), 401, "{path}");
+    }
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn an_offline_server_reports_no_release_and_a_check_makes_no_request() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let status = service.json("/api/updates").await;
+    assert_eq!(status["app"]["mode"], "server");
+    assert_eq!(status["app"]["can_apply"], false);
+    assert!(status["app"]["latest"].is_null(), "{status}");
+    assert!(status["engines"].is_array());
+    // No manifest is configured, so a check has nothing to ask and only says so.
+    let (code, checked) = service.send("/api/updates/check", json!({})).await;
+    assert_eq!(code, 200, "{checked}");
+    assert_eq!(checked["app"]["unconfigured"], true, "{checked}");
+    assert!(checked["app"]["latest"].is_null());
+    assert!(checked["error"].is_null(), "{checked}");
+    let refreshed = service.json("/api/updates?refresh=1").await;
+    assert_eq!(refreshed["app"]["unconfigured"], true, "{refreshed}");
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_server_refuses_to_replace_itself_and_apply_all_stops_for_a_run() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    for path in ["/api/updates/app/download", "/api/updates/app/apply"] {
+        let (code, body) = service
+            .send(path, json!({"release_id":"r1","operation":0}))
+            .await;
+        assert_eq!(code, 422, "{path}: {body}");
+        assert_eq!(body["code"], "update_unavailable", "{path}");
+    }
+    let run = service.admit(&thread, "[hang]").await;
+    let (code, body) = service.send("/api/updates/apply-all", json!({})).await;
+    assert_eq!(code, 409, "{body}");
+    assert_eq!(body["code"], "runs_active");
+    service
+        .send(&format!("/api/runs/{run}/cancel"), json!({}))
+        .await;
+    service.finished(&thread).await;
+    let (code, done) = service.send("/api/updates/apply-all", json!({})).await;
+    assert_eq!(code, 200, "{done}");
+    assert_eq!(done["steps"], json!([]), "nothing newer, nothing applied");
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn an_engine_update_names_what_it_cannot_do_and_never_runs_an_unproven_installer() {
+    let dir = TempDir::new();
+    let (service, _thread) = setup(&dir, Options::default(), "claude").await;
+    let (code, body) = service
+        .send("/api/engines/no-such-engine/update", json!({}))
+        .await;
+    assert_eq!(code, 404, "{body}");
+    // The fake binary sits in the build folder, so no installer owns it: the update is refused with
+    // the manual hint rather than guessing a command.
+    let (code, body) = service.send("/api/engines/claude/update", json!({})).await;
+    assert_eq!(code, 422, "{body}");
+    assert_eq!(body["code"], "update_unavailable", "{body}");
+    assert!(body.to_string().contains("installer"), "{body}");
+    let none = service.send("/api/engines/update-all", json!({})).await;
+    assert_eq!(none.0, 200, "{}", none.1);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn app_and_engine_update_actions_need_this_launch_person_key() {
+    let dir = TempDir::new();
+    let mut options = desktop();
+    options
+        .env
+        .push(("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into()));
+    let (service, _thread) = setup(&dir, options, "codex").await;
+    for path in [
+        "/api/updates/apply-all",
+        "/api/engines/update-all",
+        "/api/engines/codex/update",
+    ] {
+        for key in [None, Some("wrong-launch-key")] {
+            let mut request = service.post(path).json(&json!({}));
+            if let Some(key) = key {
+                request = request.header("x-orbyn-person", key);
+            }
+            assert_eq!(request.send().await.unwrap().status(), 403, "{path}");
+        }
+    }
+    // The status reads and the check stay open to the service token alone.
+    assert_eq!(
+        service.get("/api/updates").send().await.unwrap().status(),
+        200
+    );
+    let checked = service.post("/api/updates/check").send().await.unwrap();
+    assert_eq!(checked.status(), 200);
+}
