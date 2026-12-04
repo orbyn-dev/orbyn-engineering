@@ -462,8 +462,24 @@ These are named so nobody assumes them. They arrive in later versions of this pr
     and edits `info/exclude`; `git config`, `git remote` and `git push -u` fail with Git's "could not write config file", and
     a branch started at a remote branch is made without its upstream. Not closed: `info/attributes` (a `filter` or `diff`
     driver must be defined in the config, which is closed), refs and objects, a `core.hooksPath` inside the checkout (a
-    tracked or leased path), `.git/modules` (submodule hooks and config), and the person's global Git config and other files
-    outside the data folder, which this profile never closed.
+    tracked or leased path), and the rest of the home folder and other files outside the data folder, which this profile never
+    closed.
+  - Git also applies the person's own settings to every repository, so the same profile makes these read-only (still readable, since
+    Git needs them), found from the core's environment and home and not the worker's: `~/.gitconfig`, `~/.config/git/**`,
+    `$XDG_CONFIG_HOME/git/**` when set, `~/.git-credentials`, and the files `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` name when
+    the core has them set. A link at any of them is closed at its target, even a target that does not exist yet, and a name that
+    does not exist is closed at its highest missing folder, so the worker can neither create it nor link `~/.config` elsewhere.
+    A worker's environment does not set `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_CONFIG_NOSYSTEM`; a worker can set them
+    for a Git process it starts itself, which reaches only its own processes and not the core's later unconfined Git, whose
+    environment is the core's own. Not closed: a file the global config pulls in with `include.path` or `includeIf` (named in the
+    config's text), and the system config (`/etc/gitconfig`), which the worker's user cannot write.
+  - Submodules: each Git folder under `modules/` of the common Git folder (and of a linked worktree's own folder), however
+    nested or named, has `hooks`, `config` and `config.worktree` closed, and so has the `.git` file of every submodule checkout
+    the index lists (or its `hooks` and `config` when the checkout holds its own `.git` folder). The folders are listed when the
+    worker starts, up to the profile's path limit (a checkout with more is refused). When no `modules` folder exists, it is
+    closed whole, so a module cannot be made for a submodule added later. When one already exists, a submodule added during the
+    worker's turn is not covered; adding one needs writing `.gitmodules` (a tracked file, closed unless leased) and the config,
+    which is closed.
   - Whatever the platform, a worker's environment carries no name whose value is that folder, and the
     search path it is given keeps only absolute folders outside the folder that offer no `orbyn`
     program, so a worker's shell finds neither the folder nor the command line by name. This is the

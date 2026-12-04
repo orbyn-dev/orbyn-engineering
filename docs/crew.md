@@ -520,8 +520,12 @@ Guards, all enforced in code:
   and nothing stops it. The same profile closes the checkout's `.git/hooks`, `.git/config`, `config.worktree` and, for a linked
   worktree, its `commondir` and `.git` file, so a worker cannot plant a hook or a config key (`alias`, `core.hooksPath`,
   `core.fsmonitor`, `core.sshCommand`) for the person's own later `git commit`, check or merge; `git config` and `git remote`
-  fail with Git's own refusal, and `git add`, `commit` and `checkout -b` still work. Still open: `.git/modules`, the person's
-  global Git config (the profile never closed the home folder) and a `core.hooksPath` that points inside the checkout. A new untracked file outside the lease in a folder the brief partly covers, and a tracked file inside the brief's write files but
+  fail with Git's own refusal, and `git add`, `commit` and `checkout -b` still work. It also closes each submodule's `hooks`, `config` and
+  `config.worktree` under `.git/modules` (and a submodule checkout's `.git` file), and the person's global Git files, which Git
+  applies to every repository: `~/.gitconfig`, `~/.config/git`, `$XDG_CONFIG_HOME/git`, `~/.git-credentials` and any file
+  `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` names in the core's environment, each with its link targets; they stay readable. Still
+  open: a submodule added during the turn when `.git/modules` already holds one, a file a global config pulls in with
+  `include.path`, the rest of the home folder, and a `core.hooksPath` that points inside the checkout. A new untracked file outside the lease in a folder the brief partly covers, and a tracked file inside the brief's write files but
   outside the lease the worker asked for, are still left to the verifier's `file_scope` and the gate. A refused write is
   recorded as a denial. It counts toward the trip wires (3 in a row, 20 in a run) only when Autopilot's chain is bound;
   otherwise the refusal is an `action.deny` audit row and does not count. The gate asks the lease whether or not
