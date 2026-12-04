@@ -4,7 +4,7 @@ import type { AgentDeviceRequest } from "./AgentDeviceRequest";
 
 /**
  * `GET /api/devices/agent-access`: H27's one state. `enabled` is true only when
- * the setting is on and the optional agent-device CLI is installed.
+ * the setting is on and the optional agent-device CLI is ready.
  */
 export type AgentAccessState = { enabled: boolean, request: AgentDeviceRequest | null, grant: AgentDeviceGrant | null, 
 /**
