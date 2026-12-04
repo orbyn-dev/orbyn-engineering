@@ -88,8 +88,11 @@ pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
     .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
     let committed = if committed.status.success() {
         committed.stdout
-    } else {
+    } else if unborn_head(&git)? {
         Vec::new()
+    } else {
+        // A HEAD that names a missing object, or any other failure, must not drop the committed files from the rules.
+        return Err(refuse("Git could not list the last commit's files"));
     };
     let mut names = BTreeSet::new();
     for name in listed
@@ -105,6 +108,24 @@ pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
         );
     }
     Ok(Some(names.into_iter().collect()))
+}
+
+/// HEAD is a branch that has no commit yet. Only this lets the committed list be empty; a ref that exists but cannot be read is not it.
+fn unborn_head(git: &impl Fn(&[&str]) -> std::io::Result<std::process::Output>) -> Result<bool> {
+    let refuse = |error: std::io::Error| {
+        CoreError::EngineUnavailable(format!(
+            "A crew worker could not be restricted to its files: Git did not start ({error})."
+        ))
+    };
+    let symbolic = git(&["symbolic-ref", "-q", "HEAD"]).map_err(refuse)?;
+    if !symbolic.status.success() {
+        return Ok(false);
+    }
+    let name = String::from_utf8_lossy(&symbolic.stdout).trim().to_owned();
+    // `--verify` resolves the ref without reading its object, so a ref that names a missing object still resolves: that HEAD is
+    // not unborn. Only a branch with no ref file yet fails here.
+    let resolved = git(&["rev-parse", "--verify", "-q", &name]).map_err(refuse)?;
+    Ok(!resolved.status.success() && resolved.status.code() == Some(1))
 }
 
 /// The paths (files, or whole directories) holding tracked files that no entry of `writable` covers, as the shortest list that

@@ -237,3 +237,25 @@ fn a_file_dropped_from_the_index_by_the_worker_is_still_protected_at_the_next_st
     let tracked = tracked_files(&c.path).unwrap().expect("a work tree");
     assert!(tracked.contains(&"README.md".to_owned()), "{tracked:?}");
 }
+
+#[test]
+fn a_head_that_names_a_missing_object_refuses_instead_of_dropping_the_committed_files() {
+    let c = checkout();
+    std::fs::write(
+        c.path.join(".git/refs/heads/main"),
+        "0123456789012345678901234567890123456789\n",
+    )
+    .unwrap();
+    assert!(tracked_files(&c.path).is_err());
+}
+
+#[test]
+fn a_repository_with_no_commit_yet_has_nothing_committed_to_add() {
+    let c = checkout();
+    let fresh = c.base.join("fresh");
+    std::fs::create_dir_all(&fresh).unwrap();
+    crate::testing::run_git(&fresh, &["init", "-q", "-b", "main"]);
+    std::fs::write(fresh.join("a.txt"), "x\n").unwrap();
+    crate::testing::run_git(&fresh, &["add", "a.txt"]);
+    assert_eq!(tracked_files(&fresh).unwrap().unwrap(), vec!["a.txt"]);
+}
