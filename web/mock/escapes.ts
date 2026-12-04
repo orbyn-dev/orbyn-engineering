@@ -269,8 +269,8 @@ const SMALL_AREA_MERGES: Record<string, Record<string, number>> = {
   "docs/guides": { claude: 1 },
 };
 
-/** The low-sample repo's merges per engine in its one area: every engine under the threshold. */
-const LOW_AREA_MERGES: Record<string, Record<string, number>> = { "web/app": { claude: 3, codex: 1 } };
+/** The low-sample repo's merges per engine in the areas it merged into (its escape is in web/feed): every engine under the threshold, and no engine above its project total of 4 and 2. */
+const LOW_AREA_MERGES: Record<string, Record<string, number>> = { "web/app": { claude: 3, codex: 1 }, "web/feed": { claude: 1 } };
 
 const UNREADABLE = { code: "unreadable", message: "The escape log on this device can’t be read." };
 

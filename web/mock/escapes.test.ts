@@ -49,3 +49,11 @@ it("escape-route-shifted: a damaged log answers 500 on the counts read too", () 
   api.reset("crew-escapes-unreadable");
   expect(api.handle("GET", "/api/crew/escapes/counts?project=p-app&area=web%2Fapp", undefined).status).toBe(500);
 });
+
+it("escape-route-counts: the low-sample repo's feed escape is counted in web/feed, within the project's merges", () => {
+  const api = createMockApi();
+  api.reset("crew-escapes-low");
+  const feed = api.handle("GET", "/api/crew/escapes/counts?project=p-app&area=web%2Ffeed", undefined).body as { merges: number; engines: { engine: string; merges: number; confirmed: number; low_sample: boolean }[] };
+  expect(feed.engines).toEqual([expect.objectContaining({ engine: "claude", merges: 1, confirmed: 1, low_sample: true })]);
+  expect(feed.merges).toBeLessThanOrEqual(4);
+});
