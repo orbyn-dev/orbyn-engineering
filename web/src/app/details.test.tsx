@@ -11,6 +11,7 @@ import { parseRoute } from "../product/state/route";
 import "./routeScreens.test-support";
 import { App } from "./App";
 import * as threadApi from "../features/thread/api";
+import { pullsApi } from "../api/pulls";
 
 beforeEach(() => {
   installMockFetch();
@@ -109,7 +110,7 @@ describe("the Details button and the Details popover", () => {
     expect(panel()).not.toContainElement(card());
   });
 
-  it("is a popover in Ledger too: no rail beside the thread", async () => {
+  it("thread-details-ledger: is a popover in Ledger too: no rail beside the thread", async () => {
     setViewportWidth(1400);
     useUi.setState({ workspaceLayout: "ledger" });
     const user = userEvent.setup();
@@ -236,21 +237,28 @@ describe("the Details button and the Details popover", () => {
     }
   });
 
-  it("says so in quiet words, with no chevron, for a row with nothing to show", async () => {
+  it("thread-details-empty: says so in quiet words, with no chevron, for a row with nothing to show", async () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     vi.spyOn(api, "diff").mockResolvedValue([]);
     vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([]);
     vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ scripts: [] } as never);
+    vi.spyOn(threadApi, "listScheduledTasks").mockResolvedValue([]);
+    vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
+    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
     render(<App />);
     await user.click(await details());
     expect(await within(card()!).findByText("No changes", {}, wait)).toBeInTheDocument();
     expect(within(card()!).getByText("None running")).toBeInTheDocument();
     expect(within(card()!).getByText("None in this project")).toBeInTheDocument();
+    expect(await within(card()!).findByText("No pull request yet", {}, wait)).toBeInTheDocument();
+    expect(within(card()!).getByRole("button", { name: "Link by number" })).toBeInTheDocument();
+    expect(await within(card()!).findByText("None on this thread", {}, wait)).toBeInTheDocument();
+    expect(within(card()!).getByText("Limits").closest(".drow")).toHaveTextContent("Not reported");
     expect(within(card()!).getByRole("button", { name: /^Changes/ }).querySelector("svg:last-child:not(:first-child)")).toBeNull();
   });
 
-  it("expands Scripts on Enter to each script with a Run button, still in the popover", async () => {
+  it("thread-details-scripts: expands Scripts on Enter to each script with a Run button, still in the popover", async () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ scripts: [{ name: "dev", command: "vite --port 5173" }, { name: "lint", command: "eslint ." }] } as never);
@@ -266,7 +274,7 @@ describe("the Details button and the Details popover", () => {
     expect(popover()).toBeInTheDocument();
   });
 
-  it("opens the Rows menu on a right-click, and each row toggles at once with the menu still open", async () => {
+  it("thread-details-menu: opens the Rows menu on a right-click, and each row toggles at once with the menu still open", async () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     render(<App />);
@@ -293,6 +301,62 @@ describe("the Details button and the Details popover", () => {
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
     await user.click(within(menu).getByRole("menuitem", { name: "Delete thread" }));
     expect(await screen.findByRole("dialog", { name: /Delete “/ })).toBeInTheDocument();
+  });
+
+  it("thread-details: lists Changes, Pull requests, Local servers, Limits and Scripts in the card's order with what each reads", async () => {
+    setViewportWidth(1400);
+    const user = userEvent.setup();
+    vi.spyOn(api, "diff").mockResolvedValue([{ path: "a.ts", additions: 3, deletions: 1 }, { path: "b.ts", additions: 1, deletions: 2 }] as never);
+    vi.spyOn(pullsApi, "linked").mockResolvedValue([
+      {
+        number: 142, title: "Return to the page people came from", url: "https://github.com/acme/orbyn/pull/142", state: "open", head: "fix/login", base: "main",
+        author: "ada", draft: false, updated_at: null, labels: [], review_state: null, checks_state: "pass",
+        checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] },
+      },
+    ] as never);
+    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
+    vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([{ port: 5173, pid: 1, process: "node", in_checkout: true }] as never);
+    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({
+      scripts: [
+        { name: "dev", command: "vite --port 5173" },
+        { name: "typecheck", command: "tsc --noEmit" },
+        { name: "lint", command: "eslint ." },
+        { name: "build", command: "vite build" },
+      ],
+    } as never);
+    render(<App />);
+    await user.click(await details());
+    expect(await within(card()!).findByText("4 scripts", {}, wait)).toBeInTheDocument();
+    expect(within(card()!).getByText("dev · typecheck · lint · build")).toBeInTheDocument();
+    expect(await within(card()!).findByText("· 2 files", { exact: false }, wait)).toBeInTheDocument();
+    expect(within(card()!).getByText("+4")).toBeInTheDocument();
+    expect(within(card()!).getByText("−3")).toBeInTheDocument();
+    expect(await within(card()!).findByText("#142", {}, wait)).toBeInTheDocument();
+    expect(within(card()!).getByText("Open")).toBeInTheDocument();
+    expect(await within(card()!).findByText("localhost:5173", {}, wait)).toBeInTheDocument();
+    expect(within(card()!).getByText("Limits").closest(".drow")).toHaveTextContent("Not reported");
+    const shown = ["Changes", "Pull requests", "Local servers", "Limits", "Scripts"];
+    const labels = [...card()!.querySelectorAll(".dl")].map((label) => label.textContent ?? "").filter((label) => shown.includes(label));
+    expect(labels).toEqual(shown);
+  });
+
+  it("thread-details-focus: every row is a button in the tab order, and Enter on Changes opens the Changes tab and puts the popover away", async () => {
+    setViewportWidth(1400);
+    useUi.setState({ panelOpen: false });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await details());
+    const changes = await within(card()!).findByRole("button", { name: /^Changes/ }, wait);
+    const rows = [...card()!.querySelectorAll<HTMLElement>("button.dmain")];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((row) => row.tabIndex >= 0)).toBe(true);
+    changes.focus();
+    expect(changes).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe("diff");
+    await waitFor(() => expect(popover()).toBeNull());
   });
 
   it("shows the read-only banner for an archived thread", async () => {
