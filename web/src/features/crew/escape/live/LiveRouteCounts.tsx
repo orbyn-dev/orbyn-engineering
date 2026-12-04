@@ -56,8 +56,9 @@ function Scope({ project, area, children }: { project: string | undefined; area:
 /** Only a ready read says anything about merges: some engine under the threshold, both enough (equal), or neither claim. */
 const sampleOf = (read: Read | null): "low" | "equal" | "none" => {
   const engines = read?.status === "ready" ? read.data.engines : [];
-  if (engines.some((engine) => engine.low_sample)) return "low";
-  return engines.length >= 2 ? "equal" : "none";
+  // One engine is never "not equal" to another: the unequal sentence names two engines, so it needs two.
+  if (engines.length < 2) return "none";
+  return engines.some((engine) => engine.low_sample) ? "low" : "equal";
 };
 
 /** "at least N merges" with the minimum the read carries (a stored setting), or "the minimum number of merges" while no read says. */
