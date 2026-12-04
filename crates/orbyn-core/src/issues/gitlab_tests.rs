@@ -132,6 +132,35 @@ async fn a_list_maps_fields_states_and_totals() {
 }
 
 #[tokio::test]
+async fn the_sort_option_picks_the_field_gitlab_orders_by() {
+    let server = answering(vec![1]).await;
+    let gitlab = reader(&server);
+    for (sort, field) in [
+        (crate::issues::query::IssueSort::Created, "created_at"),
+        (crate::issues::query::IssueSort::Updated, "updated_at"),
+    ] {
+        gitlab
+            .list(
+                "grp/proj",
+                &IssueQuery {
+                    sort,
+                    ..IssueQuery::default()
+                },
+            )
+            .await
+            .unwrap();
+        let listing = server
+            .seen()
+            .into_iter()
+            .rev()
+            .find(|r| r.path().ends_with("/issues"))
+            .unwrap();
+        assert_eq!(listing.param("order_by").as_deref(), Some(field));
+        assert_eq!(listing.param("sort").as_deref(), Some("desc"));
+    }
+}
+
+#[tokio::test]
 async fn the_four_filters_become_gitlab_parameters() {
     let server = answering(vec![1]).await;
     let gitlab = reader(&server);
