@@ -449,7 +449,9 @@ These are named so nobody assumes them. They arrive in later versions of this pr
     left to the verifier's `file_scope`. A reviewer's brief has no write file, so its
     shell cannot change a tracked file. A worker is refused, with a plain line, when its brief is not
     there, Git cannot tell whether the checkout is a work tree or cannot list it, or more than 1,000 paths would need a rule; a checkout that is not
-    a Git work tree has nothing tracked to close.
+    a Git work tree has nothing tracked to close. The protected list is the files in the index and in the last
+    commit, so a file the worker drops from the index (`git rm --cached`) stays protected at the next start; one
+    it removes in a commit of its own is left to the verifier's `file_scope`.
   - Whatever the platform, a worker's environment carries no name whose value is that folder, and the
     search path it is given keeps only absolute folders outside the folder that offer no `orbyn`
     program, so a worker's shell finds neither the folder nor the command line by name. This is the

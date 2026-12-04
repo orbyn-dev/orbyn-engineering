@@ -228,3 +228,12 @@ fn a_directory_closed_whole_also_refuses_an_untracked_file_in_it() {
     let out = run(&rules, &c.path, "echo x > web/node_modules/dep.js");
     assert!(!out.status.success(), "{out:?}");
 }
+
+#[test]
+fn a_file_dropped_from_the_index_by_the_worker_is_still_protected_at_the_next_start() {
+    // `git rm --cached` rewrites the index, which the profile leaves writable; the last commit still names the file.
+    let c = checkout();
+    crate::testing::run_git(&c.path, &["rm", "-q", "--cached", "README.md"]);
+    let tracked = tracked_files(&c.path).unwrap().expect("a work tree");
+    assert!(tracked.contains(&"README.md".to_owned()), "{tracked:?}");
+}

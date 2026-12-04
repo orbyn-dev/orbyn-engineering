@@ -9,7 +9,7 @@
 //! untracked and ignored paths at the top (`target/`, `notes.txt`) and inside the covered folders stay writable. A new file outside
 //! the lease in a partly covered folder is still left to the verifier's `file_scope`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -74,17 +74,37 @@ pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
     if !listed.status.success() {
         return Err(refuse("Git could not list the checkout's files"));
     }
-    listed
+    // The files the last commit holds are protected too: a worker's shell can write the index (`git rm --cached`), and a later start
+    // would otherwise read the shrunken list. A repository with no commit has no HEAD tree to add.
+    let committed = git(&[
+        "-c",
+        "core.quotepath=off",
+        "ls-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "HEAD",
+    ])
+    .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
+    let committed = if committed.status.success() {
+        committed.stdout
+    } else {
+        Vec::new()
+    };
+    let mut names = BTreeSet::new();
+    for name in listed
         .stdout
         .split(|byte| *byte == 0)
+        .chain(committed.split(|byte| *byte == 0))
         .filter(|name| !name.is_empty())
-        .map(|name| {
+    {
+        names.insert(
             std::str::from_utf8(name)
                 .map(str::to_owned)
-                .map_err(|_| refuse("a tracked file has a name that is not text"))
-        })
-        .collect::<Result<Vec<_>>>()
-        .map(Some)
+                .map_err(|_| refuse("a tracked file has a name that is not text"))?,
+        );
+    }
+    Ok(Some(names.into_iter().collect()))
 }
 
 /// The paths (files, or whole directories) holding tracked files that no entry of `writable` covers, as the shortest list that
