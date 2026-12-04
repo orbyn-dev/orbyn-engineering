@@ -296,7 +296,12 @@ writes and the `candidates` read are built (R15 PR6), and the list's `sort` opti
   first, and the answer's order is kept) and
   `GET .../workitemtypes/{type}/states?api-version=7.1` for the states the type offers (`{type}` is the
   `System.WorkItemType` the detail read returned, percent-encoded). A failed states read leaves the detail without
-  its `states` rather than failing an issue the main read answered. The `fields` value is
+  its `states` rather than failing an issue the main read answered. The detail also reads
+  `GET .../workItems/{id}/revisions?$top=200&$skip=<n>&api-version=7.1` for `activity`, paged until an empty page (at most 10 pages, 2000 revisions; a longer history, or a page that fails, is unknown): a revision whose `System.State` is
+  closed where the one before it was open (by the same state categories and names as above) is a `closed` event, the
+  reverse a `reopened` one, with `System.ChangedBy` as the actor and `System.ChangedDate` as the time and no
+  `close_reason`. The newest 50 events are kept, oldest first; a history that is not answered leaves `activity` empty, and
+  the detail is still shown. The `fields` value is
   `System.Id`, `System.Title`, `System.State`, `System.CreatedBy`, `System.AssignedTo`, `System.CreatedDate`,
   `System.ChangedDate`, `System.Tags` and `Microsoft.VSTS.Common.ClosedDate`, so a large description is never read
   for a listing. The WIQL POST only reads (fixed text plus validated filter values), and the other list and
