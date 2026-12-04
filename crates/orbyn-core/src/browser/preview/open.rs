@@ -150,13 +150,14 @@ impl Core {
         session.set_view(width, height, zoom, false).await?;
         session.set_appearance(&appearance).await?;
         preview_bridge::enable(&mut session, &files).await?;
-        session.navigate(&url).await?;
+        let refused = session.navigate_checked(&url).await?.err();
         let title = session.title().await.unwrap_or_default();
         let favicon_url = session
             .read(FAVICON)
             .await
             .ok()
             .and_then(|value| favicon_url(&value, &url));
+        let asked = url.clone();
         let (frames, _) = broadcast::channel(8);
         let (pointers, _) = broadcast::channel(16);
         let tab = Arc::new(Tab {
@@ -187,6 +188,8 @@ impl Core {
                 crashed: false,
                 file_chooser: None,
                 downloads: Vec::new(),
+                load: super::load::IDLE.to_owned(),
+                load_error: None,
             }),
             session: tokio::sync::Mutex::new(session),
             frames,
@@ -195,6 +198,7 @@ impl Core {
             trace: Mutex::new(crate::browser::preview_trace::Trace::default()),
             recording: Mutex::new(None),
             stop: CancellationToken::new(),
+            stop_load: tokio::sync::Notify::new(),
             profile,
             keep_profile: how.profile.is_some(),
             browser,
@@ -202,6 +206,14 @@ impl Core {
             bridge: Mutex::new(Bridge::default()),
             files,
         });
+        // A load another navigation superseded is not a failure; `set` leaves it idle.
+        if let Some(code) = &refused {
+            super::load::set(
+                &mut lock(&tab.info),
+                super::load::FAILED,
+                Some(super::load::error(&asked, code)),
+            );
+        }
         watch_document(&mut *tab.session.lock().await, &tab);
         lock(&self.previews.tabs).insert(id, tab.clone());
         let view = tab.view();

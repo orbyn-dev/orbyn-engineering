@@ -34,11 +34,11 @@ import { startProject, type PullFixture, type Service } from "./service";
  * follows the merged UI and the mock test. The unnamed primary row is the ordinary one-repository case,
  * asserted in the last test.
  *
- * Same-number fixtures: the stand-in cannot hold two different #31s, one per repository, because its
- * pulls are one global list keyed by number. It does allow the same #31 to be linked in both
- * repositories (the service stores links per repository and `gh pr view 31` ignores cwd), so this spec
- * exercises the same-number case with the one fixture. Titles and URLs are therefore identical across
- * the two rows; only the repository names distinguish them, which is exactly what clause (3) needs.
+ * Same-number fixtures: the stand-in keeps one pull fixture per number unless a fixture names `repoDir`, the folder
+ * of the one checkout it belongs to; `gh pr view` then answers from the fixture of the folder it runs in. The first
+ * four tests link the ONE #31 in both repositories. The last test links #41 in both, with a different title in each
+ * (the second repository's fixture carries `repoDir: "second-repo"`), so the two rows differ by title and not only
+ * by repository name. Those fixtures are `unlisted`: `gh pr list` omits them, so no branch can auto-link them.
  */
 
 test.setTimeout(120_000);
@@ -50,7 +50,14 @@ const SHARED_TITLE = "Shared pull";
 const PRIMARY_ONLY_PULL = 32;
 const PRIMARY_ONLY_TITLE = "Primary-only pull";
 
+/** Two different pull requests that share one number: the stand-in answers each repository's folder with its own. */
+const SPLIT_PULL = 41;
+const SPLIT_PRIMARY_TITLE = "Primary's forty-one";
+const SPLIT_SECOND_TITLE = "Second's forty-one";
+
 const fixtures: PullFixture[] = [
+  { number: SPLIT_PULL, title: SPLIT_PRIMARY_TITLE, headRefName: "split-primary", baseRefName: "main", author: { login: "ada" }, unlisted: true },
+  { number: SPLIT_PULL, title: SPLIT_SECOND_TITLE, headRefName: "split-second", baseRefName: "main", author: { login: "grace" }, repoDir: "second-repo", unlisted: true },
   {
     number: SHARED_PULL,
     title: SHARED_TITLE,
@@ -369,4 +376,31 @@ test("an ordinary one-repository thread sends no repo_id to pulls or watches rou
     ]),
   );
   expect(offenders).toEqual([]);
+});
+
+test("two different pull requests with one number in two repositories stay two rows with their own titles", async ({ page }) => {
+  const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {
+    repos: [
+      { repo_id: projectId, base_branch: "main" },
+      { repo_id: secondRepoId, base_branch: "main" },
+    ],
+    engine: "codex",
+    model: null,
+    permission_mode: "supervised",
+  });
+  const folder = await service.api<TaskFolder>("GET", `/api/threads/${thread.id}/task-folder`);
+  const primary = folder.repos.find((repo) => repo.repo_id === projectId)?.name;
+  const second = folder.repos.find((repo) => repo.repo_id === secondRepoId)?.name;
+  if (!primary || !second) throw new Error("The task folder is missing a repository.");
+  await link(thread.id, undefined, SPLIT_PULL);
+  await link(thread.id, secondRepoId, SPLIT_PULL);
+
+  const chip = await openThread(page, thread.id);
+  await expect(chip).toHaveText("PRs 2", { timeout: 30_000 });
+  const dialog = await openChip(page, chip);
+  // Each repository's #41 is read from its own checkout, so the two rows differ in title, not only in repository name.
+  await expect(dialog.getByRole("button", { name: `${primary} #${SPLIT_PULL} ${SPLIT_PRIMARY_TITLE}`, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: `${second} #${SPLIT_PULL} ${SPLIT_SECOND_TITLE}`, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: `${primary} #${SPLIT_PULL} ${SPLIT_SECOND_TITLE}`, exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: `${second} #${SPLIT_PULL} ${SPLIT_PRIMARY_TITLE}`, exact: true })).toHaveCount(0);
 });

@@ -19,7 +19,7 @@ const base = {
   id: "p", thread_id: "t", url: "https://example.com/", title: "Example",
   control: "human", recording: false, viewers: 1, width: 1280, height: 800,
   can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-  mobile: false, private: false, profile: null, opened_by: "person", crashed: false,
+  mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
 } satisfies PreviewTab;
 
 let calls: { method: string; path: string; body: unknown }[] = [];

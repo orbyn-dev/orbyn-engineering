@@ -856,3 +856,45 @@ div.browser-bridge-row {
   color: var(--color-muted);
   opacity: 0.8;
 }
+
+.browser-load {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.browser-load p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.browser-load span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-load-failed {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 24px;
+  text-align: center;
+}
+.browser-load-failed h2 {
+  margin: 0;
+  font-size: var(--text-heading);
+}
+.browser-load-failed p {
+  margin: 0 0 8px;
+  max-width: 36ch;
+  color: var(--color-muted);
+}
