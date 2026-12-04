@@ -14,6 +14,9 @@ import { pageEvidence } from "./pageEvidence";
 export const WITHHELD = "Withheld until the run finishes.";
 /** A final task whose check text the service does not carry still gets a value, never a blank. */
 export const NOT_RECORDED = "Not recorded.";
+/** The line the PR comment adds once a file was saved, and never a path: a path would carry the person's name and folders
+ * into the pull request (frame `runpage-publish-menu`). */
+export const SAVED_ON_DEVICE = "Run page saved on this device";
 
 /** The most characters of one cleaned text, by where it is shown. */
 const CAP = { title: 120, line: 300, short: 60, check: 300, prompt: 2000, commit: 80 } as const;
@@ -194,13 +197,21 @@ function checkOf(check: FlowRunCheck, finished: boolean): RunPageCheck {
   };
 }
 
+/** A check that broke: it failed or could not run, so it did not pass. The core's own rule (`flow::cells`), and a skipped
+ * check is neither a pass nor a break. */
+const broke = (one: RunPageCheck): boolean => one.outcome === "fail" || one.outcome === "error";
+
+/** The checks in the order the page lists them: the ones that broke lead, then the rest in the read's own order, so a
+ * failed run never makes a reader scroll past a passing check to find the one that stopped it (frame `runpage-failed`). */
+const brokeFirst = (checks: RunPageCheck[]): RunPageCheck[] => [...checks.filter(broke), ...checks.filter((one) => !broke(one))];
+
 /** What the page and the comment say, from one Flow task read and, when the service answers it, the run read. */
 export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage): RunPageModel {
   const { row } = detail;
   const state = STATES[row.state] ?? { word: "In progress", tone: "run" as const };
   const checks = cellOf(row, "checks");
   const confirmed = detail.findings.filter((one) => one.check === "confirmed").length;
-  const runChecks = run ? run.checks.slice(0, LIST_CAP).map((check) => checkOf(check, run.finished)) : null;
+  const runChecks = run ? brokeFirst(run.checks.slice(0, LIST_CAP).map((check) => checkOf(check, run.finished))) : null;
   const promptText = run?.prompt ? cleanText(run.prompt.text ?? "", CAP.prompt) : "";
   const pull = run?.pull
     ? {
@@ -260,6 +271,11 @@ p,li,dd{overflow-wrap:anywhere}.mute{color:var(--mute)}ul{padding-left:20px}dl{d
 .chip{display:inline-block;padding:0 8px;border-radius:10px;background:var(--chip);font-size:12px}.ok{color:var(--ok)}.bad{color:var(--bad)}
 .banner{border:1px solid var(--bad);border-radius:8px;padding:8px 12px;margin:12px 0}code{font:13px ui-monospace,monospace}`;
 
+/** The optional sections a person chooses (frame `runpage-publish-menu`). The result is always in; the plan and the diff are
+ * not on this page at all. Every one is on when a caller names no choice, so the page and the comment stay what they were. */
+export interface Include { route: boolean; checks: boolean; findings: boolean; prompt: boolean }
+export const INCLUDE_ALL: Include = { route: true, checks: true, findings: true, prompt: true };
+
 const li = (html: string) => `<li>${html}</li>`;
 
 const pullText = (pull: RunPagePull | null, e: (text: string) => string): string => {
@@ -269,11 +285,11 @@ const pullText = (pull: RunPagePull | null, e: (text: string) => string): string
 };
 
 /** One self-contained page: inline style, no script, no remote resource, no link. Every value is escaped. */
-export function runPageHtml(model: RunPageModel): string {
+export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL): string {
   const e = escapeHtml;
   const head = model.tone === "fail" ? `<p class="banner bad" role="alert">${e(model.stateWord)}: this run did not pass. Read the checks and the findings before relying on it.</p>` : "";
   const findings = model.findings.length === 0 ? `<p class="mute">No findings.</p>` : `<ul>${model.findings.map((one) => li(`<strong>${e(one.claim)}</strong> <code>${e(one.where)}</code><br><span class="mute">${e(one.who)} · ${e(one.severity)}</span> <span class="chip">${e(one.check)}</span> <span class="chip">${e(one.status)}</span>${one.blocks ? ` <span class="chip bad">Blocks</span>` : ""}`)).join("")}</ul>${model.findingsOmitted > 0 ? `<p class="mute">${model.findingsOmitted} more findings are not listed.</p>` : ""}`;
-  const prompt = model.prompt
+  const prompt = !include.prompt ? "" : model.prompt
     ? `<h2>Prompt</h2><p>${e(model.prompt.text)}</p><p class="mute">${e(model.prompt.note)}</p>`
     : model.hasRun ? `<h2>Prompt</h2><p class="mute">No prompt was saved for this task.</p>` : "";
   const summary = model.checks ? `<span class="${model.checksFailed ? "bad" : "ok"}">${e(model.checks)}</span>` : "No check result yet.";
@@ -281,7 +297,7 @@ export function runPageHtml(model: RunPageModel): string {
     const facts = [one.exitCode != null ? `exit ${one.exitCode}` : null, one.duration].filter((part): part is string => part != null).map(e).join(" · ");
     return li(`<strong>${e(one.outcome)}</strong> <code>${e(one.command)}</code>${facts === "" ? "" : `<br><span class="mute">${facts}</span>`}<br><span class="mute">Proves: ${e(one.proves)}</span>${one.evidence.map((line) => `<br><span class="mute">${e(line)}</span>`).join("")}${one.commit ? `<br><span class="mute">commit ${e(one.commit)}</span>` : ""}`);
   };
-  const checks = model.checkList
+  const checks = !include.checks ? "" : model.checkList
     ? `<h2>Checks</h2><p>${summary}</p>${model.checkList.length === 0 ? `<p class="mute">No checks were recorded for this run.</p>` : `<ul>${model.checkList.map(checkItem).join("")}</ul>`}${model.runTruncated ? `<p class="mute">A list of this run was cut at its cap.</p>` : ""}`
     : `<h2>Checks</h2><p>${summary} <span class="mute">Counts only; the commands are Planned.</span></p>`;
   const runMeta = model.hasRun
@@ -299,10 +315,10 @@ export function runPageHtml(model: RunPageModel): string {
 ${head}
 <p class="mute">This page is a snapshot made on the device that ran the crew, on ${e(model.generatedAt)}. It does not update, and nothing was uploaded.</p>
 <h2>Brief</h2><p>${e(model.purpose)}</p>
-<dl><dt>Files</dt><dd>${model.files.length === 0 ? "None" : e(model.files.join(", "))}</dd><dt>Budget</dt><dd>${e(model.budget)}</dd><dt>Route</dt><dd>${model.route ? e(model.route) : "Not routed yet"}</dd></dl>
+<dl><dt>Files</dt><dd>${model.files.length === 0 ? "None" : e(model.files.join(", "))}</dd><dt>Budget</dt><dd>${e(model.budget)}</dd>${include.route ? `<dt>Route</dt><dd>${model.route ? e(model.route) : "Not routed yet"}</dd>` : ""}</dl>
 ${prompt}
 ${checks}
-<h2>Findings</h2>${findings}
+${include.findings ? `<h2>Findings</h2>${findings}` : ""}
 ${model.gates.length > 0 ? `<h2>Gates</h2><ul>${model.gates.map((gate) => li(e(gate))).join("")}</ul>` : ""}
 ${model.merge ? `<h2>Merge</h2><p>${e(model.merge)}</p>` : ""}
 ${runMeta}
@@ -311,23 +327,23 @@ ${notVerified}
 `;
 }
 
-/** The pull request comment: a short summary in Markdown, at most `RUN_COMMENT_CAP` characters. It is never posted by Orbyn. */
-export function runPageMarkdown(model: RunPageModel, pull: number | null): string {
+/** The pull request comment: a short summary in Markdown, at most `RUN_COMMENT_CAP` characters. It is never posted by Orbyn.
+ * `savedOnDevice` adds the one line that says a file was saved, and never the path it was saved to. */
+export function runPageMarkdown(model: RunPageModel, pull: number | null, savedOnDevice = false, include: Include = INCLUDE_ALL): string {
   const m = escapeMd;
   const runHead: string[] = [];
   if (model.hasRun) {
-    if (model.prompt) {
+    if (model.prompt && include.prompt) {
       runHead.push(`Prompt: ${m(model.prompt.text)}`);
       runHead.push(`_${m(model.prompt.note)}_`);
     }
-    runHead.push(model.checks ? `Checks: ${m(model.checks)}` : "Checks:");
-    if (model.checkList && model.checkList.length > 0) {
-      for (const one of model.checkList) {
+    if (include.checks) {
+      runHead.push(model.checks ? `Checks: ${m(model.checks)}` : "Checks:");
+      for (const one of model.checkList ?? []) {
         const facts = [one.outcome, one.exitCode != null ? `exit ${one.exitCode}` : null, one.duration].filter((part): part is string => part != null).map(m).join(" · ");
         runHead.push(`- ${facts}: ${m(one.command)}${one.proves ? ` — Proves: ${m(one.proves)}` : ""}${one.commit ? ` (commit ${m(one.commit)})` : ""}`);
       }
-    } else {
-      runHead.push("- No checks were recorded for this run.");
+      if (!model.checkList || model.checkList.length === 0) runHead.push("- No checks were recorded for this run.");
     }
     runHead.push(model.notVerified && model.notVerified.length > 0 ? `Not verified: ${model.notVerified.map(m).join("; ")}` : "Not verified: nothing recorded.");
     if (model.commit) runHead.push(`Commit: ${m(model.commit)}`);
@@ -339,27 +355,42 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null): strin
     }
     if (model.runTruncated) runHead.push("_A list was cut at its cap._");
   }
+  const count = !include.findings ? "" : `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`;
   const head = [
     `### Crew run${pull != null ? ` for #${pull}` : ""}: ${m(model.title)}`,
     `Result: **${model.stateWord}** · round ${model.round} · ${m(model.madeAt)}`,
-    ...(model.hasRun ? runHead : model.checks ? [`Checks: ${m(model.checks)}`] : []),
-    ...(model.route ? [`Route: ${m(model.route)}`] : []),
-    `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`,
-    "",
+    ...(model.hasRun ? runHead : model.checks && include.checks ? [`Checks: ${m(model.checks)}`] : []),
+    ...(model.route && include.route ? [`Route: ${m(model.route)}`] : []),
   ];
-  const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`];
-  let size = [...head, ...foot].join("\n").length;
+  const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`, ...(savedOnDevice ? [SAVED_ON_DEVICE] : [])];
+  const listed = include.findings ? model.findings.length + model.findingsOmitted : 0;
+  /** The line that says how much of the list the cap left out. */
+  const omittedLine = (shown: number) => `- …and ${listed - shown} more findings`;
+  const footLen = foot.join("\n").length;
+  // The footer, the notice that findings were left out and the count of findings are each measured before the body is fitted:
+  // a long prompt or one run's checks bounds the body, and none of those three can be pushed off by it. The notice's room is
+  // its longest form, so whichever count it ends up naming still fits.
+  const noticeRoom = listed > 0 ? omittedLine(0).length + 1 : 0;
+  const budget = RUN_COMMENT_CAP - footLen - 1;
+  const body = [...fitLines(head, budget - noticeRoom - count.length - 2), ...(include.findings ? [count] : []), ""];
+  let size = body.join("\n").length;
   const rows: string[] = [];
-  for (const [at, one] of model.findings.entries()) {
+  for (const one of include.findings ? model.findings : []) {
     const line = `- ${m(one.claim)} (${m(one.where)}, ${m(one.check)}, ${m(one.status)}${one.blocks ? ", blocks" : ""})`;
-    const rest = `- …and ${model.findings.length - at + model.findingsOmitted} more findings`;
-    if (size + line.length + 1 + rest.length + 1 > RUN_COMMENT_CAP) {
-      rows.push(rest);
-      break;
-    }
+    // Room stays for the notice, so a list cut by the cap always says how much it left out.
+    if (size + line.length + 1 + noticeRoom > budget) break;
     rows.push(line);
     size += line.length + 1;
   }
-  if (rows.length === model.findings.length && model.findingsOmitted > 0) rows.push(`- …and ${model.findingsOmitted} more findings`);
-  return [...head, ...rows, ...foot].join("\n").slice(0, RUN_COMMENT_CAP);
+  if (rows.length < listed) rows.push(omittedLine(rows.length));
+  return [...body, ...rows, ...foot].join("\n");
+}
+
+/** The leading lines that fit in `room`, joined by newlines: whole lines while they fit, and the first line clipped when even
+ * it does not, so the footer measured after them is always drawn. */
+function fitLines(lines: string[], room: number): string[] {
+  const kept = [...lines];
+  while (kept.length > 1 && kept.join("\n").length > room) kept.pop();
+  const first = kept[0] ?? "";
+  return first.length > room ? [first.slice(0, Math.max(0, room))] : kept;
 }

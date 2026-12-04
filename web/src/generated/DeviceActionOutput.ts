@@ -3,6 +3,6 @@ import type { Device } from "./Device";
 
 /**
  * The answer to every action. `image` is a base64 PNG, present only for a
- * screenshot and capped at 16 MiB before encoding.
+ * `screenshot` or `frame` and capped at 16 MiB before encoding.
  */
 export type DeviceActionOutput = { ok: boolean, device: Device, image?: string, };

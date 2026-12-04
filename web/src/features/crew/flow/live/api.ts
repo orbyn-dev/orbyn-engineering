@@ -1,6 +1,6 @@
-// The reads Flow has: the crews that have work, a crew's tasks with the ten cells of each, one task zoomed, and the task
-// reads of its Run page and of its checks, artifacts and diff. Review consent is an explicit local-person write; every Crew
-// route is hidden with Preview off.
+// The reads Flow has: the crews that have work, a crew's tasks with the ten cells of each, one task zoomed, the task reads
+// of its Run page and of its checks, artifacts and diff, and one reviewer lane in full. Review consent is an explicit
+// local-person write; every Crew route is hidden with Preview off.
 import { ApiFailure, request } from "../../../../api/client";
 import type { FlowCrewList } from "../../../../generated/FlowCrewList";
 import type { FlowCrewRow } from "../../../../generated/FlowCrewRow";
@@ -9,6 +9,7 @@ import type { FlowRunLink } from "../../../../generated/FlowRunLink";
 import type { FlowRunPage } from "../../../../generated/FlowRunPage";
 import type { CrewTaskLedger } from "../../../../generated/CrewTaskLedger";
 import type { CrewTaskLedgerLine } from "../../../../generated/CrewTaskLedgerLine";
+import type { FlowLaneDetail } from "../../../../generated/FlowLaneDetail";
 import type { FlowTaskArtifacts } from "../../../../generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import type { FlowTaskList } from "../../../../generated/FlowTaskList";
@@ -57,6 +58,13 @@ export const readRunLink = (project: string, number: number, signal?: AbortSigna
 export const readTaskArtifacts = (id: string, signal?: AbortSignal): Promise<FlowTaskArtifacts> =>
   get<FlowTaskArtifacts>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/artifacts`, signal);
 
+/**
+ * One reviewer lane in full: the row the zoom shows, what it was given, the repository rule that asked for it and its
+ * findings. Both the task and the lane are encoded; the lane is the lane's own name, as the zoom shows it.
+ */
+export const readLane = (id: string, lane: string, signal?: AbortSignal): Promise<FlowLaneDetail> =>
+  get<FlowLaneDetail>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/lanes?lane=${encodeURIComponent(lane)}`, signal);
+
 /** The most ledger pages one task read follows. */
 const LEDGER_PAGES = 5;
 const LEDGER_PAGE = 100;
@@ -94,5 +102,6 @@ export const flowApi = {
   run: readRun,
   runLink: readRunLink,
   artifacts: readTaskArtifacts,
+  lane: readLane,
   ledger: readTaskLedger,
 };

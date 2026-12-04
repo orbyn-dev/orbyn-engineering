@@ -206,6 +206,48 @@ pub struct AutopilotReviewItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub certain_run: Option<AutopilotCertainRun>,
+    /// Where the merge stands: `pending` (waiting for the person) or `reverted`. A reverted merge stays in the read, below
+    /// what waits. A merge the person answered with `looks_good` or `commented` leaves the read, so those two are not sent.
+    #[serde(default = "pending_review_state")]
+    pub review_state: String,
+    /// Who reverted the merge, for a reverted merge only: `crew` (the watch on main, by itself) or `person`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_by: Option<String>,
+    /// Why it was reverted, as stored with the revert. Absent when the store holds no reason (it holds none today).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_reason: Option<String>,
+    /// The commit that reverted the merge on its branch, for a reverted merge.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub revert_commit: Option<String>,
+    /// The corrective task that made the revert, when one did (a revert of a forge merge goes through a corrective task).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub revert_task_id: Option<String>,
+}
+}
+
+fn pending_review_state() -> String {
+    "pending".to_owned()
+}
+
+wire! {
+/// The body of a comment preview: the merge commit the person saw and the comment text they are writing.
+pub struct AutopilotCommentPreviewBody {
+    pub merge_commit: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub text: Option<String>,
+}
+}
+
+wire! {
+/// The brief a comment would give the crew's fix task, built by the same function the comment answer uses. Nothing is stored.
+pub struct AutopilotCommentPreview {
+    /// The brief as a draft: the original task's brief with the outcome and stop condition the comment sets.
+    pub brief: Value,
 }
 }
 
@@ -281,6 +323,17 @@ pub struct AutopilotLaterMerge {
     pub task_id: String,
     pub merge_commit: String,
     pub risk: AutopilotRisk,
+    /// The core's verdict: this merge changed a file the reverted merge also changed, or the core could not read either
+    /// merge's files (it then assumes the worst). A revert alone is refused while any later merge depends.
+    pub depends: bool,
+}
+}
+
+wire_enum! {
+/// What a revert takes with it: `alone` (the default) or `with_later`, which also reverts every later merge that depends on it.
+pub enum AutopilotRevertScope {
+    Alone,
+    WithLater,
 }
 }
 
@@ -294,6 +347,23 @@ pub struct AutopilotRevertCheck {
     /// Merges after this one on the same branch, oldest first. Any of them may depend on it.
     pub later_merges: Vec<AutopilotLaterMerge>,
     pub truncated: bool,
+    /// What the revert would cost, or none while the core knows nothing real about it. It is never the original task's cost.
+    pub revert_estimate: Option<AutopilotRevertEstimate>,
+}
+}
+
+wire! {
+/// What a revert is expected to cost. Each part is present only when the core knows it.
+pub struct AutopilotRevertEstimate {
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub usd: Option<f64>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub tokens: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub minutes: Option<u32>,
 }
 }
 
@@ -306,6 +376,14 @@ pub struct AutopilotAnswerBody {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub text: Option<String>,
+    /// Why the person reverts, for the revert answer only: 1 to 2000 characters once trimmed. Any other answer refuses it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+    /// For the revert answer only: `alone` (when absent) or `with_later`. Any other answer refuses it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub scope: Option<AutopilotRevertScope>,
 }
 }
 
@@ -318,6 +396,14 @@ pub struct AutopilotAnswered {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub revert_commit: Option<String>,
+    /// For a revert: the reason the person gave, as it was stored (redacted), or none.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+    /// The revert commits made, in the order made (oldest first). One for a revert alone, several for `with_later`; empty for
+    /// every other answer and for a forge merge, whose corrective PR is only queued.
+    #[serde(default)]
+    pub revert_commits: Vec<String>,
     /// For a revert of a forge merge: the exact commit the corrective PR will push.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -480,6 +566,10 @@ pub struct AutopilotWatchRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reverted_commit: Option<String>,
+    /// Why a person reverted it, when they said; none otherwise and until the merge reads `reverted`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_reason: Option<String>,
     #[ts(type = "number")]
     pub merged_unix: i64,
 }

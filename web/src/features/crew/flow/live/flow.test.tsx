@@ -174,6 +174,9 @@ describe("Flow on the real routes", () => {
     const stages = await screen.findByRole("list", { name: "Stages" });
     expect(stages).toHaveTextContent("lead tier · read a41c9e2 · Different engine from the author");
     expect(stages).toHaveTextContent("Same engine as author");
+    // Each reviewer lane offers its rule on its own row, and asks for no lane read until one is opened.
+    expect(within(stages).getAllByRole("button", { name: "Rule" }).length).toBeGreaterThan(0);
+    expect(calls("/lanes?lane=")).toHaveLength(0);
     expect(await screen.findByRole("region", { name: "Findings" })).toHaveTextContent("Unconfirmed");
     expect(document.body.textContent).not.toContain("Dropped");
   });

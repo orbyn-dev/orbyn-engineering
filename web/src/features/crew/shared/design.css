@@ -118,7 +118,10 @@
 .cx-cwsheet{padding:18px 26px;display:flex;flex-direction:column;gap:14px;min-width:0;container-type:inline-size}
 /* 840px, not 520: beside Settings' 320px list a 640px window leaves the page about 320px wide. The sheet page's own padding narrows beside its base rule in frame.css. */
 @media (max-width:840px){.cx-sheetpage .cx-cwsheet{padding:12px 8px}}
-@container (max-width:480px){.cx-cwsheet .cx-setrow{grid-template-columns:minmax(0,1fr);justify-items:start;gap:8px}.cx-cwsheet .cx-setrow .cx-sv{white-space:normal;max-width:100%}.cx-cwsheet .cx-cwbn{flex-wrap:wrap;align-items:flex-start}.cx-cwsheet .cx-cwbn>span:not(.cx-acts){flex:1 1 160px;min-width:0}.cx-cwsheet .cx-cwbn .cx-acts{margin-left:0;flex-wrap:wrap}}
+/* The facts box's key column is fixed (96 px, and 112 px on a lesson card, which sets its own inline): at a sheet under 480 px a
+   label wraps over three lines, so the box is one column with each key above its value, as kc9-skill-proposal-review-narrow draws
+   it. !important beats the card's inline column, as the page's 460 px rule below beats the tables' inline grid-column. */
+@container (max-width:480px){.cx-cwsheet .cx-setrow{grid-template-columns:minmax(0,1fr);justify-items:start;gap:8px}.cx-cwsheet .cx-setrow .cx-sv{white-space:normal;max-width:100%}.cx-cwsheet .cx-cwbn{flex-wrap:wrap;align-items:flex-start}.cx-cwsheet .cx-cwbn>span:not(.cx-acts){flex:1 1 160px;min-width:0}.cx-cwsheet .cx-cwbn .cx-acts{margin-left:0;flex-wrap:wrap}.cx-cwsheet .cx-fbx .cx-fkv{grid-template-columns:minmax(0,1fr)!important}}
 /* The capacity editor's rows (Crew Designs v77, capacity-settings-editor): a stepper, a pause switch, two low-risk choices, then its footer. */
 .cx-stepper{display:flex;align-items:center;gap:6px}
 .cx-stepper .cx-sv{min-width:36px;text-align:center;padding:4px 6px}
@@ -255,8 +258,8 @@
 .cx-t13mk svg{width:12px;height:12px;flex:none}
 .cx-t13row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .cx-t14pg{display:flex;flex-direction:column;gap:12px;padding:12px 20px 18px;min-width:0;overflow:hidden;container-type:inline-size}
-/* Beside Settings' list a 640px window leaves the page about 320px: the tiles stack and the table's rows stack their cells, as the dashboard's do. */
-@container (max-width:460px){.cx-t14pg .cx-t10g,.cx-t14pg .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb>div.cx-h{display:none}.cx-t14pg .cx-aptb>div[style*="grid-column"]{grid-column:auto!important}}
+/* Beside Settings' list a 640px window leaves the page about 320px: the tiles stack and the table's rows stack their cells, as the dashboard's do, and the facts box's fixed 96px key column wraps a label over three lines, so it is one column too. The frames that keep the column draw a 640px page; below this width none does. */
+@container (max-width:460px){.cx-t14pg .cx-t10g,.cx-t14pg .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb>div.cx-h{display:none}.cx-t14pg .cx-aptb>div[style*="grid-column"]{grid-column:auto!important}.cx-t14pg .cx-fbx .cx-fkv{grid-template-columns:minmax(0,1fr)!important}}
 .cx-t14pg>*{flex:none}
 .cx-t14two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;align-items:start;min-width:0}
 .cx-t14col{display:flex;flex-direction:column;gap:10px;min-width:0}

@@ -169,6 +169,46 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     });
 }
 
+/** The risk word the Inbox's own rows carry when a read names one, as the frames draw it ("Medium risk"). */
+const RISK_WORDS: Record<string, string> = { high: "High risk", medium: "Medium risk", low: "Low risk" };
+
+/** The design's line for a merge that landed and waits for the person's review, the board's one needs-you line for the same wait. */
+export const MERGE_WAITING = "The merge waits for you";
+
+/**
+ * A merge that landed and waits for the person's review (`merge_waiting`, needs-one-source-inbox's row 3): a Merges row whose one
+ * action opens the Review queue, where that waiting review is answered. The field names the wait and its task id; the merge itself
+ * (the branch it came from, its engine, model and risk) is named by the Review queue read this inbox already makes, because the field
+ * carries ids only. A merge that read does not list, or a queue read that failed, keeps its task id as the title and still opens the
+ * queue. The row is not dismissible: answering the review drops it.
+ */
+export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: AutopilotReviewItem[]): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "merge_waiting")
+    .map((item) => {
+      const merge = queue.find((one) => one.task_id === item.id);
+      // The queue's own risk is the row's risk, so a high-risk merge ranks ahead of a low-risk row instead of beside the
+      // rows that state none. Only a word this inbox draws counts; an unknown one stays null, as a missing queue entry does.
+      const risk: NeedsItem["risk"] = merge?.risk && RISK_WORDS[merge.risk] ? merge.risk : null;
+      const named = [merge?.engine, merge?.model, risk ? RISK_WORDS[risk] : null].filter(Boolean).join(" · ");
+      return {
+        id: `merge-wait:${item.id}`,
+        kind: "merge" as const,
+        title: merge?.candidate?.trim() || `Task ${item.id}`,
+        risk,
+        undo: null,
+        from: named || `Task ${item.id}`,
+        cost: MERGE_WAITING,
+        since: time(item.since),
+        ...(merge?.engine ? { engine: merge.engine } : {}),
+        ...shared(item),
+        actions: [{ key: "open-review" as const, label: "Open in the Review queue", primary: true }],
+        ref: item.id,
+        ...(item.project_id ? { project: item.project_id } : {}),
+      };
+    });
+}
+
 /** The design's words for a Stops row's Dismiss: the stop from the stops read hides here; a shared stopped-twice row asks the service. */
 export const STOP_HINT = "Dismiss hides this stop on this device.";
 

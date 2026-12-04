@@ -22,7 +22,13 @@ decide where each applies (Settings › Secrets, W4).
 | Terminal blocks | Formats left on, then the person's patterns | Yes, one switch |
 | What agents read | The same, unless the project is switched off | Yes, one switch, and one per project |
 
-Terminal blocks are not built yet. One terminal mask exists: a library workflow run's output hides the exact values of its environment sets (`literal`, docs/execution-profiles-and-library.md), by literal match across chunks, whatever these settings say. What agents read is masked once, where a run starts
+Terminal blocks are redacted: a block's command, working directory and output go through the Terminal set before
+they are stored and again before they are answered, a hidden value becoming a run of dots, one per character
+(`host/blocks/store.rs`). The set does not reach the terminal's own screen or its scrollback, and a command over
+4096 characters is cut before its values are read, so a value the cut splits can keep its front. A terminal that
+carries a library workflow run's environment sets keeps no blocks at all: its output hides those exact values
+(`literal`, docs/execution-profiles-and-library.md), by literal match across chunks, whatever these settings say.
+What agents read is masked once, where a run starts
 (`conversation/runs/turn.rs`, so every engine gets it) and where a steer is sent
 (`runs/admission.rs`): the message, queued follow-ups, steers, review text and Crew briefs that go through
 `launch` or `steer`. Each value becomes `[hidden: label]`. The person's own message, queue and timeline keep

@@ -440,6 +440,93 @@ it("unchecking a current assignee the candidates do not carry removes it in the 
   expect(within(facts).queryByText("riley", { selector: "dd *" })).toBeNull();
 });
 
+it("on GitLab refuses an apply that would have to send a login as an id, instead of dropping her or reassigning the issue", async () => {
+  const sent: unknown[] = [];
+  // riley is on the issue and the candidates do not carry her: her only mark here is a login, and GitLab keys a person by the
+  // numeric member id, so there is no id to keep her with and no id to send for her (docs/issues.md, "candidates").
+  const candidates: IssueCandidates = { labels: [], assignees: [{ login: "sam", id: "42" }], truncated: true };
+  const gitlabIssue = {
+    tracker: "gitlab" as const, scope: "group/app", key: "7", display_key: "#7", title: "A GitLab issue", url: "https://gitlab.com/group/app/-/issues/7",
+    author: { login: "mika" }, state: { category: "open" as const, name: "Open" }, created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-02T00:00:00Z",
+    closed_at: null, assignees: [{ login: "riley" }], labels: [], comment_count: 0,
+  };
+  const mock = createIssuesMock({ trackers: [{ tracker: "gitlab", connected: true, scope: "group/app", host: null, detail: null }], issues: [gitlabIssue], candidates });
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open("#/issues/gitlab/group%2Fapp/7");
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Change assignees" });
+  expect(await within(picker).findByRole("checkbox", { name: "riley" })).toBeChecked();
+  await user.click(await within(picker).findByRole("checkbox", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  // Nothing is sent: the whole set would go out as ["riley", "42"], and GitLab would refuse it or address the wrong member.
+  expect(await within(picker).findByRole("alert")).toHaveTextContent(/no id for riley/i);
+  expect(sent).toEqual([]);
+  expect(screen.getByRole("group", { name: "Change assignees" })).toBeVisible();
+  // Unchecking her is the person saying to remove her, and that is a write the tracker can take.
+  await user.click(within(picker).getByRole("checkbox", { name: "riley" }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Change assignees" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["42"] }]);
+});
+
+/** A Linear issue with one assignee, in a scope the candidates below are read for. Linear holds one assignee at most. */
+const linearIssue = {
+  tracker: "linear" as const, scope: "ORB", key: "ORB-7", display_key: "ORB-7", title: "A Linear issue", url: "https://linear.app/orbyn/issue/ORB-7",
+  author: { login: "mika" }, state: { category: "open" as const, name: "Open" }, created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-02T00:00:00Z",
+  closed_at: null, assignees: [{ login: "riley" }], labels: [], comment_count: 0,
+};
+const linearMock = (candidates: IssueCandidates) => createIssuesMock({
+  trackers: [{ tracker: "linear", connected: true, scope: "ORB", host: null, detail: null }], issues: [linearIssue], candidates,
+});
+
+it("on Linear refuses an apply for a display name two members carry, instead of assigning one of them", async () => {
+  const sent: unknown[] = [];
+  // On Linear a candidate's `login` is the display name a read reports (`crates/orbyn-core/src/issues/linear_edit.rs:283-284`),
+  // so two members can carry "sam" with different workspace user ids, and neither id can say which of them the person picked.
+  const candidates: IssueCandidates = {
+    labels: [],
+    assignees: [
+      { login: "sam", name: "sam", id: "6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b" },
+      { login: "sam", name: "sam", id: "9c8b7a65-4d3e-42f1-8a09-7b6c5d4e3f2a" },
+    ],
+    truncated: false,
+  };
+  const mock = linearMock(candidates);
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open("#/issues/linear/ORB/ORB-7");
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Assign one person" });
+  await user.click(await within(picker).findByRole("radio", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  // Nothing is sent: one of those two ids is a different member, and the whole set the write replaces would assign them.
+  expect(sent).toEqual([]);
+  expect(await within(picker).findByRole("alert")).toHaveTextContent(/more than one sam/i);
+  expect(screen.getByRole("group", { name: "Assign one person" })).toBeVisible();
+});
+
+it("on Linear still applies a display name only one candidate carries", async () => {
+  const sent: unknown[] = [];
+  const candidates: IssueCandidates = { labels: [], assignees: [{ login: "sam", name: "sam", id: "6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b" }], truncated: false };
+  const mock = linearMock(candidates);
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open("#/issues/linear/ORB/ORB-7");
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Assign one person" });
+  await user.click(await within(picker).findByRole("radio", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b"] }]);
+});
+
 it("draws hostile candidate names as text and survives a login called __proto__", async () => {
   const candidates: IssueCandidates = {
     labels: [{ name: "<img src=x onerror=alert(1)>" }, { name: "x".repeat(400) }],

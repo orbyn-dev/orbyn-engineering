@@ -38,6 +38,8 @@ export type EntryState = "waiting" | "overdue" | "reverted";
 /** One merge to main in the Review queue, or a batch of Low merges. */
 export interface QueueEntry {
   id: string;
+  /** The merge commit the service sent; an answer names it so a merge that changed since is refused. Absent on a sample. */
+  mergeCommit?: string;
   tier: Tier;
   title: string;
   /** Who merged it, when, with what, and where. Display text. */
@@ -55,6 +57,8 @@ export interface QueueEntry {
   overdueTag?: string;
   /** More than one Low merge reviewed together. */
   batchSize?: number;
+  /** Present on a live reverted merge: what the service's read says about its revert. The frames' samples carry none. */
+  revert?: { by: "crew" | "person" | undefined; reason: string | undefined; commit: string | undefined; taskId: string | undefined };
 }
 
 export interface QueueBanner {
@@ -182,14 +186,16 @@ export interface WatchData {
 export interface DigestGroup {
   count: number;
   heading: string;
-  summary: string;
+  /** The line under the count. Left out where the read states no sentence for the group rather than filling one in. */
+  summary?: string;
   rows: { tier: Tier; title: string; at: string }[];
 }
 
 export interface DigestData {
   date: string;
   groups: DigestGroup[];
-  also?: { heading: string; text: string };
+  /** What else the window held: one paragraph, or the read's own facts one per line. */
+  also?: { heading: string; text?: string; rows?: string[] };
   quiet?: { heading: string; text: string; action: string };
 }
 

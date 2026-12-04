@@ -44,7 +44,7 @@ const tab: PreviewTab = {
   private: false,
   profile: null,
   opened_by: "person",
-  crashed: false,
+  crashed: false, load: "idle",
 };
 
 afterEach(() => {

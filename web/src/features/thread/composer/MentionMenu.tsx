@@ -59,3 +59,14 @@ export function MentionMenu({
     </ul>
   );
 }
+
+/** x-chat-slash-none: a typed / name that matches no command says so and that Enter sends it as text. */
+export function NoSlashMatch({ name }: { name: string }) {
+  return (
+    <div className="mention-menu mention-none" role="status">
+      <span className="mention-none-head">Commands</span>
+      <span>No command called /{name}</span>
+      <span className="mention-none-hint">Press Enter to send it as text.</span>
+    </div>
+  );
+}

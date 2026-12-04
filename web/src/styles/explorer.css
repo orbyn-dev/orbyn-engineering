@@ -64,6 +64,21 @@
   overflow: hidden;
   white-space: nowrap;
 }
+/* The file filter, under the explorer's title line. */
+.x2filter {
+  flex: none;
+  min-width: 0;
+  padding: 0 8px 4px;
+}
+.x2filter .flf {
+  margin-bottom: 0;
+}
+.x2nomatch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .x2tree {
   display: flex;
   flex-direction: column;

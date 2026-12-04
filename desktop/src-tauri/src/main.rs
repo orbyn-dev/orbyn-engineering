@@ -15,6 +15,7 @@ mod person_key;
 mod power;
 mod presence;
 mod restart_policy;
+mod run_page_save;
 mod shell_state;
 mod snapshot;
 mod system;
@@ -555,13 +556,14 @@ fn main() {
         .manage(app_update::Updates::default())
         .manage(WaitingLinks(Mutex::new(Vec::new())))
         .manage(ServicePort::default())
+        .manage(run_page_save::SavedRunPages::default())
         .manage(Zoom::default())
         .manage(window_frame::MaximizeRect::default())
         .manage(activity::KeepAwake::default())
         .manage(menu::QuitItem::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, window_frame::window_menu_run, window_frame::window_set_maximize_rect])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, window_frame::window_menu_run, window_frame::window_set_maximize_rect])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();

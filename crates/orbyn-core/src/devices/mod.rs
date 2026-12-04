@@ -11,6 +11,7 @@ mod agent_access;
 mod agent_device;
 mod agent_requests;
 mod android_start;
+mod elements;
 mod emulator;
 mod parse;
 mod start;
@@ -25,6 +26,8 @@ mod versions;
 
 #[cfg(test)]
 mod android_start_tests;
+#[cfg(test)]
+mod elements_tests;
 #[cfg(test)]
 mod start_tests;
 #[cfg(test)]

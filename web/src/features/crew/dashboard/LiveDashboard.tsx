@@ -8,7 +8,8 @@ import { Dashboard } from "./Dashboard";
 const Card = ({ children }: { children: ReactNode }) => <Frame sheet live>{children}</Frame>;
 
 /**
- * Settings › Crew › Dashboard on the real reads. Nothing is drawn, and no Crew route is read, while the service's Crew Preview is off. The project list is
+ * The Dashboard sub-view of the Crew Review tab (`#/crew/review/dashboard`, Crew Designs "23. Dashboard", which draws it inside that
+ * tab), on the real reads. Nothing is drawn, and no Crew route is read, while the service's Crew Preview is off. The project list is
  * read here when the shell has not loaded it. `wanted` is the project the address named; it falls back to the one a person chose last, then the first listed.
  * Every control here is a read: choosing a project or a period reads again and sends nothing else.
  */
@@ -26,7 +27,9 @@ export function LiveDashboard({ wanted }: { wanted?: string }) {
   if (repos.length === 0) return <Card><Empty title="No project to show" /></Card>;
   return (
     <Card>
-      <Dashboard key={repos.map((entry) => entry.id).join(",")} projects={repos} wanted={wanted} />
+      {/* `Dashboard` reads `wanted` once, in its selection's initializer, so the key carries it: a change to the address's
+          project remounts the page and its selection follows the address instead of staying on the project it opened with. */}
+      <Dashboard key={`${wanted ?? ""}:${repos.map((entry) => entry.id).join(",")}`} projects={repos} wanted={wanted} />
     </Card>
   );
 }

@@ -24,7 +24,7 @@ function setup(options: { width?: number; files?: FileDiff[] } = {}) {
   vi.spyOn(api, "branches").mockResolvedValue([{ name: "fix/login", current: true, remote: false }]);
   vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
   vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "auth/redirect.ts", repository_path: "auth/redirect.ts" });
-  const read = vi.spyOn(panelsApi, "readThreadFile").mockResolvedValue({ path: "auth/redirect.ts", content: DISK, revision: "r1", size: DISK.length, binary: false, truncated: false });
+  const read = vi.spyOn(panelsApi, "readThreadFile").mockResolvedValue({ path: "auth/redirect.ts", content: DISK, revision: "r1", size: DISK.length, binary: false, truncated: false, max_bytes: 1048576, read_only: false });
   const save = vi.spyOn(panelsApi, "saveThreadFile").mockResolvedValue({ revision: "r2" } as never);
   useWorkspace.setState({ threads: { t: { id: "t", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
   if (options.width) {
@@ -151,7 +151,7 @@ it("the undo message counts down and goes away after 10 seconds,", async () => {
 it("says nothing was changed when the file moved on, and Refresh diff reads the diff again", async () => {
   const user = userEvent.setup();
   const { save, read, diff } = setup();
-  read.mockResolvedValue({ path: "auth/redirect.ts", content: DISK.replace("req.query.next", "other"), revision: "r1", size: 1, binary: false, truncated: false });
+  read.mockResolvedValue({ path: "auth/redirect.ts", content: DISK.replace("req.query.next", "other"), revision: "r1", size: 1, binary: false, truncated: false, max_bytes: 1048576, read_only: false });
   await open();
   await user.click(screen.getByRole("button", { name: "Revert hunk" }));
   await user.click(within(await screen.findByRole("dialog", { hidden: true })).getByRole("button", { name: "Revert hunk" }));

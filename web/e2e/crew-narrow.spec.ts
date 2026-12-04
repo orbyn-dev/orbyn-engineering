@@ -31,7 +31,6 @@ const PAGES = [
   { name: "the review coverage page", route: "#/settings/crew/capacity/coverage?repo=p-app", scenario: "crew-capacity", wideColumns: 3, wraps: true, oneRowWide: true },
   { name: "the escape log", route: "#/settings/crew/escapes?repo=p-app", scenario: "crew-escapes", wideColumns: 4, wraps: false, oneRowWide: true },
   { name: "the reviewer backtest report", route: "#/settings/crew/backtest/report?id=run-4n", scenario: "crew-backtest-report", wideColumns: 3, wraps: true, oneRowWide: false },
-  { name: "the crew dashboard", route: "#/settings/crew/dashboard?repo=p-app", scenario: "crew", wideColumns: 0, wraps: true, oneRowWide: true },
 ] as const;
 
 async function openCrew(page: Page, route: string, scenario: string) {
@@ -130,8 +129,42 @@ for (const { name, route, scenario, wideColumns, wraps, oneRowWide } of PAGES) {
   });
 }
 
-test(`a Crew sheet page drops its nested padding at ${NARROW}px and keeps it at ${WIDE}px`, async ({ page }) => {
+/**
+ * The dashboard is not a Settings page: it is the Dashboard sub-view of the Crew Review tab, so at a 640 px window it has the whole
+ * page instead of the Settings sheet's ~324 px, and its own narrow frame draws it that way ("Below 640 px the tiles are two across,
+ * then one column", Crew Designs "23. Dashboard", dash-narrow-window). One column at 640 px was the Settings container's rule, so
+ * this measures the tab's own drawing: the tile rows two across at 640 px, every row one column below it.
+ */
+test(`the crew dashboard in the Review tab draws two across at ${NARROW}px and one column below it`, async ({ page }) => {
   await page.setViewportSize({ width: NARROW, height: 900 });
+  await openCrew(page, "#/crew/review/dashboard?repo=p-app", "crew");
+  await expect(page.locator(".cx-t10g").first()).toBeVisible();
+
+  const columns = async () => {
+    const measured = await boxes(page);
+    expectNoSidewaysScroll(measured);
+    expectHeaders(measured.headers);
+    for (const tile of measured.tiles) {
+      for (const child of tile.children) expect(child.width, "a tile narrower than 150 px").toBeGreaterThanOrEqual(150);
+    }
+    return measured.tiles.map((tile) => new Set(tile.children.map((child) => Math.round(child.left))).size);
+  };
+
+  // The tile rows carry two across at 640 px; the "Right now" row above them stacks, as it draws at every width.
+  const narrow = await columns();
+  expect(Math.max(...narrow), "the tile rows at 640 px").toBe(2);
+
+  await page.setViewportSize({ width: 480, height: 900 });
+  await expect(page.locator(".cx-t10g").first()).toBeVisible();
+  expect(await columns(), "every row below 640 px").toEqual(narrow.map(() => 1));
+
+  // At a wide window the tile rows draw their figures again, with no sideways scroll and the tile floor kept.
+  await page.setViewportSize({ width: WIDE, height: 900 });
+  await expect(page.locator(".cx-t10g").first()).toBeVisible();
+  expect(Math.max(...(await columns())), "the tile rows at 1280 px").toBeGreaterThanOrEqual(2);
+});
+
+test(`a Crew sheet page drops its nested padding at ${NARROW}px and keeps it at ${WIDE}px`, async ({ page }) => {  await page.setViewportSize({ width: NARROW, height: 900 });
   await openCrew(page, "#/settings/crew/backtest", "crew-backtest");
   await expect(page.locator(".cx-frame.cx-sheetpage")).toBeVisible();
   const narrow = await boxes(page);
@@ -271,3 +304,37 @@ for (const width of [390, 460]) {
     });
   }
 }
+
+/**
+ * How the facts box (`.cx-fkv`) draws each key and its value, as the browser painted them. The page's fixed 96 px key column
+ * wraps a label over three lines once Settings' list leaves the page about 320 px, so below 460 px the box is one column and
+ * every key sits above its value; above it the two sit on one row again.
+ */
+async function factsShape(page: Page) {
+  return page.evaluate(() => {
+    const box = document.querySelector(".cx-t14pg .cx-fbx .cx-fkv");
+    if (!(box instanceof HTMLElement)) throw new Error("no facts box");
+    const cells = [...box.children].map((node) => node.getBoundingClientRect());
+    if (cells.length < 4) throw new Error(`the facts box drew ${cells.length} cells`);
+    const shapes = new Set<string>();
+    for (let at = 0; at + 1 < cells.length; at += 2) {
+      const key = cells[at]!;
+      const value = cells[at + 1]!;
+      const stacked = key.bottom <= value.top + 1;
+      const beside = Math.abs(key.top - value.top) < 2 && key.right <= value.left + 1;
+      shapes.add(stacked ? "stacked" : beside ? "beside" : "neither");
+    }
+    return [...shapes].join(",");
+  });
+}
+
+test(`the review coverage facts box stacks its keys above their values at ${NARROW}px, and not at ${WIDE}px`, async ({ page }) => {
+  await page.setViewportSize({ width: NARROW, height: 900 });
+  await openCrew(page, "#/settings/crew/capacity/coverage?repo=p-app", "crew-capacity");
+  await expect(page.locator(".cx-t14pg .cx-fbx .cx-fkv").first()).toBeVisible();
+  await expect.poll(() => factsShape(page), { message: "every key above its value at the narrow width" }).toBe("stacked");
+
+  // The same page in a window with room for the design's key column: beside again, so the rule is a width rule, not a permanent one.
+  await page.setViewportSize({ width: WIDE, height: 900 });
+  await expect.poll(() => factsShape(page), { message: "every key beside its value at the wide width" }).toBe("beside");
+});

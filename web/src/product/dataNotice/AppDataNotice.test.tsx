@@ -41,6 +41,15 @@ describe("the app data-handling notice", () => {
     expect(APP_DATA_NOTICE).toContain("DELIBERATELY NOT FILLED IN");
   });
 
+  it("distinguishes browser and WebView storage from the service folder and its retention", () => {
+    expect(APP_DATA_NOTICE).toContain("The local service keeps its data in one folder");
+    expect(APP_DATA_NOTICE).toContain("browser or desktop WebView");
+    expect(APP_DATA_NOTICE).toContain("localStorage");
+    expect(APP_DATA_NOTICE).toContain("sessionStorage");
+    expect(APP_DATA_NOTICE).toContain("Terminal input history");
+    expect(APP_DATA_NOTICE).toContain("not removed by Maintenance");
+  });
+
   it("offers a named control that says whether the document below is open", async () => {
     const user = userEvent.setup();
     render(<Host />);

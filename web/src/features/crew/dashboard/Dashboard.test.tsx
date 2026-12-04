@@ -462,6 +462,6 @@ describe("the narrow panel", () => {
     expect(document.body.textContent).not.toContain("By engine");
     expect(document.body.textContent).not.toContain("Autopilot by area");
     expect(tile("Autonomy")).toHaveTextContent("27 of 38 merges · last 60 days");
-    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/settings/crew/dashboard?repo=orbyn-engineering");
+    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/review/dashboard?repo=orbyn-engineering");
   });
 });

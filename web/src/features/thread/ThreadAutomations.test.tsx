@@ -169,7 +169,7 @@ it("resumes from the saved pause value after a failed refresh", async () => {
   expect(useUi.getState().toasts.some((toast) => toast.text.includes("Couldn't pause"))).toBe(false);
 });
 
-it("lists only the tasks bound to the thread", async () => {
+it("thread-details-automations: lists only the tasks bound to the thread", async () => {
   installMockFetch();
   const user = userEvent.setup();
   render(<ThreadAutomations threadId="t-approval" />);
@@ -266,7 +266,7 @@ it("links Edit to the task", async () => {
   expect(window.location.hash).toBe("#/settings/tasks?task=task-review&edit=1");
 });
 
-it("keeps the section and offers Retry when the list fails", async () => {
+it("thread-details-automations-error: keeps the section and offers Retry when the list fails", async () => {
   const user = userEvent.setup();
   const mock = installMockFetch();
   mock.fail("/api/tasks", 1, 500, "internal", "The service is unavailable.");

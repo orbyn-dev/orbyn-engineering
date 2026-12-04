@@ -24,6 +24,7 @@ import type {
   Approval,
   EngineModels,
   CleanupPreview,
+  CleanupReport,
   Diagnostics,
   EngineStatus,
   Project,
@@ -65,7 +66,7 @@ import * as fixtures from "./fixtures.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "./multiRepo.ts";
 import { acpRegistry, historyScan } from "./history.ts";
 import { customModels, instanceEngines, providerInstances } from "./instances.ts";
-import { cleanupPreview, cleanupSummary, diagnostics } from "./maintenance.ts";
+import { cleanupPreview, cleanupSummary, diagnostics, onlyKinds } from "./maintenance.ts";
 import { providerList } from "./providers.ts";
 import { preferenceCatalog, projectPreferenceKeys } from "./preferenceCatalog.ts";
 
@@ -100,6 +101,7 @@ export type Scenario =
   /** Crew KC3 Taskboard words (Crew Designs v147): "crew-board-working" is the sample with a retry in Running and checks in Verifying, Needs you empty; "crew-board-needs-kinds" holds one card of each needs-you kind the page gives its own amber sentence. */
   /** Crew KC3 Map words: "crew-map-working" is one lead and four workers — a retry, checks and a plain run read Working (the first two with their why line), and one worker reads Needs you (needs-one-source-working-not-idle). */
   /** Crew needs-you merge gate: "crew-merge-gate-waiting" is the Inbox row of a merge the queue holds for the person's release (needs-one-source-inbox). */
+  /** Crew needs-you review wait: "crew-merge-waiting" is the Inbox row of a merge that landed and waits for the person's review (needs-one-source-inbox row 3), with the Review queue's own entry for it. */
   /** Crew KC8 resume: "crew-worker-stopped-twice" is the inbox row of a task whose worker died again after its one resume (kc8-resumed-inbox); "crew-worker-stopped-twice-no-reason" serves the same item with no line. */
   /** Crew KC6 watches (watch-* frames): "crew-background-watch" is the mixed list (Passing, Failing, Could not run, Paused beside a normal crew); "crew-background-watch-passing", "crew-background-watch-failing", "crew-background-watch-still-failing", "crew-background-watch-recovered", "crew-background-watch-paused", "crew-background-watch-could-not-run" and "crew-background-watch-template" each open one watch's page in that state; "crew-background-watch-needsyou" is the inbox with its two watch rows and one background run; "crew-background-watch-needsyou-p-two" is the same with the watch rows in project p-two; "crew-background-run-detail" is one watch whose newest run stopped at its budget, for the background-run-detail frame; "crew-background-watch-refused" holds the seven fixed refusal sentences on its change rows (watch-could-not-start-reasons). */
 
@@ -226,6 +228,8 @@ export function createMockApi(options: MockOptions = {}) {
   let settings: ServerSettings = fixtures.serverSettings();
   /** What Delete now would remove, when a screen needs a different dry run than the default (`cleanupSummary`). */
   let cleanupPreviewOverride: CleanupPreview | null = null;
+  /** What the next real run reports, when a screen needs entries the default dry run does not hold (a worktree that could not be removed). */
+  let cleanupRunEntries: CleanupReport["entries"] | null = null;
   let failStep: string | null = null;
   let queued: QueuedMessage[] = [];
   /** Files the editor saved, by thread and path, with the revision the next save must start from. */
@@ -349,6 +353,7 @@ export function createMockApi(options: MockOptions = {}) {
     );
     deviceToolsMock.reset();
     cleanupPreviewOverride = null;
+    cleanupRunEntries = null;
     signedIn = false;
     infoPatch = {};
     modelLists = {};
@@ -1103,10 +1108,21 @@ export function createMockApi(options: MockOptions = {}) {
       case "GET /api/shell":
         return { status: 200, body: { attached: false, windows: 0, facts: { cli: null, permissions: [] }, background: { paused: false, rule: null, profile: "balanced" } } satisfies ShellStatus };
       case "GET /api/storage":
-        if (seg[2] === "cleanup" && seg[3] === "preview") return { status: 200, body: cleanupPreviewOverride ?? cleanupSummary() };
+        if (seg[2] === "cleanup" && seg[3] === "preview") return { status: 200, body: onlyKinds(cleanupPreviewOverride ?? cleanupSummary(), query.get("kinds")?.split(",") ?? null) };
         return { status: 200, body: null };
       case "POST /api/storage":
-        return { status: 200, body: query.get("dry_run") === "true" ? cleanupPreview(Date.now()) : { ...cleanupPreview(Date.now()), dry_run: false } };
+        {
+          // Like the service: a `kinds` list, in the body or the query, limits what the run touches; none means every kind.
+          const kinds = Array.isArray(data.kinds) ? data.kinds.map(String) : query.get("kinds")?.split(",") ?? null;
+          const report = cleanupPreview(Date.now());
+          // Configured entries stand in for the default ones, and the kind limit applies to either.
+          const dryRun = query.get("dry_run") === "true";
+          const source = cleanupRunEntries && !dryRun ? cleanupRunEntries : report.entries;
+          const entries = kinds ? source.filter((entry) => kinds.includes(entry.kind)) : source;
+          if (cleanupRunEntries && !dryRun) return { status: 200, body: { ...report, dry_run: false, entries } };
+          const kept = { ...report, entries };
+          return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
+        }
       case "GET /api/settings":
         return { status: 200, body: settings };
       // Where a kept attachment came from (docs/snapshots.md): the service answers for a Local image route.
@@ -1144,6 +1160,12 @@ export function createMockApi(options: MockOptions = {}) {
               if (edit.op === "set" && row.key === "storage_cleanup" && typeof edit.value === "object" && edit.value !== null && !Array.isArray(edit.value)) {
                 const kept = values[row.key];
                 values[row.key] = { ...(kept !== null && typeof kept === "object" && !Array.isArray(kept) ? kept : {}), ...edit.value };
+              } else if (edit.op === "set" && row.key === "worktree_cleanup" && typeof edit.value === "object" && edit.value !== null && !Array.isArray(edit.value)) {
+                // The service merges the patch into the value in force, and merges its rules one by one.
+                const kept = values[row.key] ?? row.environment.value;
+                const base = kept !== null && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+                const rules = (value: unknown) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
+                values[row.key] = { ...base, ...edit.value, ...(edit.value.rules === undefined ? {} : { rules: { ...rules(base.rules), ...rules(edit.value.rules) } }) };
               } else if (edit.op === "set") values[row.key] = edit.value;
               else delete values[row.key];
             }
@@ -1789,6 +1811,10 @@ export function createMockApi(options: MockOptions = {}) {
     /** Sets what the next dry run of Delete now finds. */
     setCleanupPreview(preview: CleanupPreview) {
       cleanupPreviewOverride = preview;
+    },
+    /** Sets the entries the next real cleanup run reports back. */
+    setCleanupRun(entries: CleanupReport["entries"]) {
+      cleanupRunEntries = entries;
     },
     /** Seeds the Keybindings page with a view it cannot reach by clicking (a clash, a rule with a context). */
     setKeybindings(view: KeybindingsView) {

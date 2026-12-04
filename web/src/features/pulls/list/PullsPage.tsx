@@ -17,6 +17,7 @@ import { checkConnectionNow, useConnectionKind } from "../../../product/state/co
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { PageBar } from "../../../product/ui/PageBar";
 import { ErrorState } from "../../../product/ui/states";
+import { BranchNoPull, type BranchGitDialog } from "../detail/BranchNoPull";
 import { PullDetail } from "../detail/PullDetail";
 import { RowMergeDialog } from "../detail/MergeDialog";
 import { PullsToolbar } from "./PullsToolbar";
@@ -58,7 +59,8 @@ async function loadPulls(states: readonly string[], query: string, signal: Abort
 
 const sentence = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
-export function PullsPage() {
+/** `gitDialog` is the git dialog a branch with no pull request opens (`pr-detail-none`); the shell passes it. */
+export function PullsPage({ gitDialog }: { gitDialog?: BranchGitDialog } = {}) {
   const [text, setText] = useState("");
   const [tokens, setTokens] = useState<string[]>([]);
   const [submitted, setSubmitted] = useState("");
@@ -66,8 +68,12 @@ export function PullsPage() {
   const [filters, setFilters] = useState<PullFilters>(noFilters);
   const route = useRoute();
   const selected = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number } : null;
-  const setSelected = (next: { project: string; number: number } | null) =>
-    navigate(next ? { name: "pulls", project: next.project, number: next.number } : { name: "pulls" });
+  // A row's Crew run marker names the Run tab in the address, because the shell keys the page by that address and the
+  // navigation remounts it: a state held here would be gone by the time the detail page mounts. Every other way in
+  // names no tab, so it opens the page on its first one.
+  const openOnRun = route.name === "pulls" && route.run === true;
+  const setSelected = (next: { project: string; number: number; run?: boolean } | null) =>
+    navigate(next ? { name: "pulls", project: next.project, number: next.number, ...(next.run ? { run: true } : {}) } : { name: "pulls" });
   const [picked, setPicked] = useState<PullListEntry[]>([]);
   const [merging, setMerging] = useState<PullListEntry | null>(null);
   const [closing, setClosing] = useState<PullListEntry | null>(null);
@@ -210,6 +216,13 @@ export function PullsPage() {
   const failure = list.status === "error" && !list.data;
   const unreachable = list.status === "ready" && all.length === 0 && list.data.failed.length > 0;
 
+  if (route.name === "pulls" && route.project !== undefined && route.branch !== undefined && gitDialog) {
+    return (
+      <div className="pulls-page">
+        <BranchNoPull key={`${route.project}:${route.branch}`} projectId={route.project} branch={route.branch} GitDialog={gitDialog} />
+      </div>
+    );
+  }
   if (selected) {
     return (
       <div className="pulls-page">
@@ -218,6 +231,7 @@ export function PullsPage() {
           key={`${selected.project}:${selected.number}`}
           projectId={selected.project}
           number={selected.number}
+          initialTab={openOnRun ? "run" : undefined}
           onOpen={(number) => setSelected({ project: selected.project, number })}
         />
       </div>
@@ -414,6 +428,7 @@ export function PullsPage() {
             : [...picked, entry],
         ),
       onOpen: (entry: PullListEntry) => setSelected({ project: entry.project_id, number: entry.pull.number }),
+      onOpenRun: (entry: PullListEntry) => setSelected({ project: entry.project_id, number: entry.pull.number, run: true }),
       onReopen: (entry: PullListEntry) => quick(pullsApi.action(entry.project_id, entry.pull.number, "reopen"), "Reopened"),
       onReady: (entry: PullListEntry) => quick(pullsApi.update(entry.project_id, entry.pull.number, { draft: false }), "Ready for review"),
       onMerge: (entry: PullListEntry) => setMerging(entry),

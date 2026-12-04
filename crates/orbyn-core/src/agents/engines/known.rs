@@ -213,6 +213,18 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         asks: true,
         not_from: &[],
     },
+    KnownEngine {
+        id: "pi",
+        name: "Pi",
+        // Pi speaks its own RPC (`pi --mode rpc`), not ACP, so only the engine host starts it, behind
+        // `ORBYN_ENGINE_HOST_PI=1`. The person's own program; never bundled.
+        programs: &["pi"],
+        args: &[],
+        env: &[],
+        // Pi has no approval gate, and the host injects none: it runs its tools unattended.
+        asks: false,
+        not_from: &[],
+    },
 ];
 
 impl KnownEngine {
@@ -290,6 +302,25 @@ fn inside_any(file: &std::path::Path, packages: &[&str]) -> bool {
             .windows(wanted.len())
             .any(|window| window == wanted.as_slice())
     })
+}
+
+/// An agent whose effort is a launch flag rather than an ACP option: the thread's effort, when it is
+/// one of `levels`, becomes `flag level` on that run's command line.
+pub struct EffortLaunch {
+    pub flag: &'static str,
+    pub levels: &'static [&'static str],
+}
+
+/// Cline's `--thinking [none|low|medium|high|xhigh]`, from its npm README (cline 3.0.76). Without the flag
+/// Cline keeps the level the person last chose, so no level here is the default. The real `cline` has not
+/// been observed: the launch is proved with the fake agent only.
+const CLINE_THINKING: EffortLaunch = EffortLaunch {
+    flag: "--thinking",
+    levels: &["none", "low", "medium", "high", "xhigh"],
+};
+
+pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
+    (id == "cline").then_some(&CLINE_THINKING)
 }
 
 pub fn known_engine(id: &str) -> Option<&'static KnownEngine> {
@@ -454,7 +485,8 @@ mod tests {
                 "glm",
                 "kiro",
                 "mistral-vibe",
-                "omp"
+                "omp",
+                "pi"
             ]
         );
     }

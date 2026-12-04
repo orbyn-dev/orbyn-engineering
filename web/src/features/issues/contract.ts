@@ -96,6 +96,12 @@ export interface CreateIssueInput {
 /** The three fields that name one issue: a key is unique only within a tracker's scope. */
 export type IssueTarget = Pick<IssueRef, "tracker" | "scope" | "key">;
 
+/**
+ * One person a candidates read gave: the `login` a picker draws a row by, and the `id` a write takes. On Linear the login is the
+ * display name a read reports (`crates/orbyn-core/src/issues/linear_edit.rs`, `candidates`), so two of these can carry one login.
+ */
+export type IssuePerson = IssueCandidates["assignees"][number];
+
 /** The newest first by that date; `updated` is the service's default. */
 export type IssueSort = "updated" | "created";
 
@@ -177,8 +183,12 @@ export interface IssuesApi {
   offers(signal?: AbortSignal): Promise<boolean>;
   /** The labels and people a picker can offer for this tracker and scope. Read when a picker opens, never with the issue. */
   candidates(target: Pick<IssueTarget, "tracker" | "scope">, signal?: AbortSignal): Promise<IssueCandidates>;
-  /** One write per call, Person-class: `POST /api/issues/item/update`. Answers the updated issue. */
-  update(issue: IssueTarget, input: IssueUpdateInput): Promise<IssueDetail>;
+  /**
+   * One write per call, Person-class: `POST /api/issues/item/update`. Answers the updated issue. `candidates` is the people list
+   * the choice was resolved from, when the caller has read it: the wire body checks each id against it, so an id it cannot tell
+   * from a same-named person's is refused rather than sent (`assigneeIdsProblem`).
+   */
+  update(issue: IssueTarget, input: IssueUpdateInput, candidates?: readonly IssuePerson[]): Promise<IssueDetail>;
   /** One write per call, Person-class: `POST /api/issues/item/state`, `state` (plus `close_reason` when the entry has one) one of the issue's `states`. Answers the updated issue. */
   setState(issue: IssueTarget, state: IssueState): Promise<IssueDetail>;
   /**
@@ -192,9 +202,10 @@ export interface IssuesApi {
   /**
    * One write per call, Person-class: `POST /api/issues/item/create`. One call creates one issue, and nothing here retries it:
    * a timeout answers `tracker_unavailable` with the issue possibly created, and the caller re-reads the list instead. Answers
-   * the stored issue.
+   * the stored issue. `candidates`, when the caller has read it, is the people list the assignees were resolved from: the wire
+   * body checks each id against it, as `update` does.
    */
-  create(input: CreateIssueInput): Promise<IssueDetail>;
+  create(input: CreateIssueInput, candidates?: readonly IssuePerson[]): Promise<IssueDetail>;
   /**
    * One write per call, Person-class: `POST /api/issues/item/react`, adding (`on: true`) or taking back (`on: false`) one of
    * the eight reactions on the issue itself. Answers the issue with the counts the tracker reports.

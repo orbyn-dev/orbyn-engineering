@@ -89,7 +89,7 @@ describe("ApprovalCard", () => {
   it.each([
     ["denied", "Declined"],
     ["allowed", "Approved"],
-  ] as const)("draws a %s approval as %s with the time it was decided (frame tc-denied-resolved)", (state, word) => {
+  ] as const)("tc-denied-resolved: draws a %s approval as %s with the time it was decided", (state, word) => {
     const decidedAt = "2026-10-31T14:02:07Z";
     render(<ApprovalCard approval={{ ...approval, state, decided_by: "you", decided_at: decidedAt }} />);
     const line = screen.getByText(word).closest("p")!;
@@ -97,7 +97,7 @@ describe("ApprovalCard", () => {
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
   });
 
-  it("draws a decided approval with no time when the service sent none (frame tc-denied-resolved)", () => {
+  it("tc-denied-resolved: draws a decided approval with no time when the service sent none", () => {
     render(<ApprovalCard approval={{ ...approval, state: "denied", decided_at: null }} />);
     const line = screen.getByText("Declined").closest("p")!;
     expect(line.textContent?.trim()).toBe("Declined");

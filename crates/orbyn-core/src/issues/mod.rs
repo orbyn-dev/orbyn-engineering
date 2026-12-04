@@ -1477,8 +1477,10 @@ impl Core {
         }))
     }
 
-    /// The source that may write for this tracker. A tracker whose own write is not built yet answers the API's
-    /// `422 unsupported` with one fixed sentence that names it (R15 PR1: GitHub only), and nothing is sent.
+    /// The source that may write for this tracker. All five trackers this build reads also write (create, comment and
+    /// react: GitHub in R15 PR1, the rest in R15 PR1b), each tested against its own fake server and none against a real
+    /// tracker. A source that reports it cannot write answers the API's `422 unsupported` with one fixed sentence that
+    /// names it, and nothing is sent.
     fn writing_source(&self, kind: TrackerKind) -> Result<Arc<dyn IssueSource>> {
         let source = self.issue_source(kind)?;
         if source.can_write() {
@@ -1490,8 +1492,10 @@ impl Core {
         )))
     }
 
-    /// The source that may edit an issue and offer candidates for this tracker. A tracker whose edit is not built
-    /// answers the API's `422 unsupported` with one fixed sentence that names it, and nothing is sent.
+    /// The source that may edit an issue and offer candidates for this tracker. All five trackers edit (update, state
+    /// and candidates: GitHub in R15 PR3, GitLab PR4, Forgejo PR5, Azure DevOps PR6, Linear PR7), each with its own
+    /// limits: only GitHub stores a close reason, and Azure DevOps and Linear take one assignee. A source that reports
+    /// it cannot edit answers the API's `422 unsupported` with one fixed sentence that names it, and nothing is sent.
     fn editing_source(&self, kind: TrackerKind) -> Result<Arc<dyn IssueSource>> {
         let source = self.issue_source(kind)?;
         if source.can_edit() {
