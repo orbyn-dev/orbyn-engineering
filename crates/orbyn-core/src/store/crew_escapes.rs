@@ -331,25 +331,27 @@ impl Store {
         Ok(tallies)
     }
 
-    /// Everything the report reads, in one transaction so its figures agree: the project's merges in the window (the same join as the
-    /// tallies, so a merge whose lead thread was deleted drops out), the escapes of merges in the window, and how many created checks
-    /// of those escapes stand in each state. One unreadable row fails the whole read (rule 7).
+    /// Everything the report reads, in one transaction so its figures agree. All three reads count the same merges: the project's
+    /// merges (through the lead thread, so a merge whose thread was deleted drops out, and its escapes and checks with it) that reached
+    /// the branch from `merged_since` up to `as_of`. A merge stamped after `as_of` (the clock moved back) is left out of all three, so no
+    /// total can exceed what the weekly series can place. One unreadable row fails the whole read (rule 7).
     pub fn crew_escape_report_data(
         &self,
         project_id: &str,
         merged_since: i64,
+        as_of: i64,
     ) -> Result<EscapeReportData> {
+        const COUNTED: &str = "JOIN crew_runs r ON r.task_id = m.task_id
+             JOIN threads t ON t.id = r.lead_thread_id";
         let mut conn = self.reader();
         let tx = conn.transaction().map_err(unreadable)?;
         let merges = tx
-            .prepare(
-                "SELECT m.engine, m.areas, m.merged_unix FROM crew_merges m
-                 JOIN crew_runs r ON r.task_id = m.task_id
-                 JOIN threads t ON t.id = r.lead_thread_id
-                 WHERE t.project_id = ?1 AND m.merged_unix >= ?2",
-            )
+            .prepare(&format!(
+                "SELECT m.engine, m.areas, m.merged_unix FROM crew_merges m {COUNTED}
+                 WHERE t.project_id = ?1 AND m.merged_unix >= ?2 AND m.merged_unix <= ?3"
+            ))
             .map_err(unreadable)?
-            .query_map(params![project_id, merged_since], |row| {
+            .query_map(params![project_id, merged_since, as_of], |row| {
                 Ok(EscapeReportMerge {
                     engine: row.get(0)?,
                     areas: areas(row.get(1)?)?,
@@ -361,22 +363,25 @@ impl Store {
             .map_err(unreadable)?;
         let escapes = tx
             .prepare(&format!(
-                "{SELECT} WHERE e.project_id = ?1 AND m.merged_unix >= ?2 ORDER BY m.merged_unix, e.id"
+                "{SELECT} {COUNTED}
+                 WHERE e.project_id = ?1 AND t.project_id = ?1 AND m.merged_unix >= ?2 AND m.merged_unix <= ?3
+                 ORDER BY m.merged_unix, e.id"
             ))
             .map_err(unreadable)?
-            .query_map(params![project_id, merged_since], escape_row)
+            .query_map(params![project_id, merged_since, as_of], escape_row)
             .map_err(unreadable)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(unreadable)?;
         let check_states = tx
-            .prepare(
+            .prepare(&format!(
                 "SELECT c.state, COUNT(*) FROM crew_escape_checks c
                  JOIN crew_escapes e ON e.id = c.escape_id
-                 JOIN crew_merges m ON m.task_id = e.merge_task_id
-                 WHERE e.project_id = ?1 AND m.merged_unix >= ?2 GROUP BY c.state",
-            )
+                 JOIN crew_merges m ON m.task_id = e.merge_task_id {COUNTED}
+                 WHERE e.project_id = ?1 AND t.project_id = ?1 AND m.merged_unix >= ?2 AND m.merged_unix <= ?3
+                 GROUP BY c.state"
+            ))
             .map_err(unreadable)?
-            .query_map(params![project_id, merged_since], |row| {
+            .query_map(params![project_id, merged_since, as_of], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
             })
             .map_err(unreadable)?

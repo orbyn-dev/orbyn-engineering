@@ -246,7 +246,17 @@ impl Core {
     /// The report for `days` (30, 60 or 90; anything else is refused). A read: no GET writes, and an unknown project is refused rather
     /// than served as nothing.
     pub fn crew_escape_report(&self, project: &str, days: u32) -> Result<wire::EscapeReport> {
-        self.crew_escape_report_capped(project, days, ESCAPE_REPORT_ROWS_MAX)
+        self.crew_escape_report_at(project, days, unix_now())
+    }
+
+    /// The report as of `now`: the clock is a parameter so a test pins it instead of racing the wall clock.
+    pub(crate) fn crew_escape_report_at(
+        &self,
+        project: &str,
+        days: u32,
+        now: i64,
+    ) -> Result<wire::EscapeReport> {
+        self.crew_escape_report_capped(project, days, ESCAPE_REPORT_ROWS_MAX, now)
     }
 
     /// The same read with the row cap a test can reach.
@@ -255,6 +265,7 @@ impl Core {
         project: &str,
         days: u32,
         cap: usize,
+        now: i64,
     ) -> Result<wire::EscapeReport> {
         self.crew_preview_only()?;
         valid_id(project)?;
@@ -263,10 +274,9 @@ impl Core {
         }
         self.store.project(project)?;
         let thresholds = escape_thresholds(&self.store)?;
-        let now = unix_now();
         let data = self
             .store
-            .crew_escape_report_data(project, now - i64::from(days) * DAY)?;
+            .crew_escape_report_data(project, now - i64::from(days) * DAY, now)?;
         Ok(build_report(
             project,
             days,

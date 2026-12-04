@@ -11,7 +11,11 @@ async fn a_revert_is_possible_and_reverted_and_the_merge_is_counted_by_engine_an
     let a = rig.merge(&["web/auth"], NOW - 3 * DAY).await;
     let _b = rig.merge(&["web/auth", "docs/guides"], NOW - 2 * DAY).await;
     rig.revert(&a, NOW);
-    let report = rig.w.core.crew_escape_report(&rig.project, 60).unwrap();
+    let report = rig
+        .w
+        .core
+        .crew_escape_report_at(&rig.project, 60, NOW)
+        .unwrap();
     assert_eq!(
         (
             report.project.as_str(),
@@ -54,7 +58,7 @@ async fn a_revert_is_possible_and_reverted_and_the_merge_is_counted_by_engine_an
     assert_eq!(
         rig.w
             .core
-            .crew_escape_report(&rig.project, 30)
+            .crew_escape_report_at(&rig.project, 30, NOW)
             .unwrap()
             .merges,
         2
@@ -82,4 +86,21 @@ async fn an_unknown_project_or_any_other_window_is_refused() {
             "{days} days is not a window"
         );
     }
+}
+
+#[tokio::test]
+async fn a_merge_stamped_after_the_report_clock_is_left_out_of_every_count() {
+    // The clock moved back: a merge and its revert carry a time later than the report's `as_of`. No total may count what the weekly
+    // series cannot place.
+    let mut rig = rig().await;
+    let _kept = rig.merge(&["web/auth"], NOW - DAY).await;
+    let later = rig.merge(&["web/auth"], NOW + 2 * DAY).await;
+    rig.revert(&later, NOW + 3 * DAY);
+    let report = rig
+        .w
+        .core
+        .crew_escape_report_at(&rig.project, 30, NOW)
+        .unwrap();
+    assert_eq!((report.merges, report.possible, report.reverted), (1, 0, 0));
+    assert_eq!(report.weeks.iter().map(|w| w.merges).sum::<u32>(), 1);
 }
