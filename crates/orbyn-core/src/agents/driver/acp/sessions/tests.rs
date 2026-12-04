@@ -702,3 +702,53 @@ fn with_version_two_off_orbyn_offers_one_and_refuses_a_version_two_shaped_reply(
         .to_string();
     assert!(error.contains("does not speak ACP version 1."), "{error}");
 }
+
+#[test]
+fn only_a_reply_in_version_twos_own_shape_waits_for_the_idle_update() {
+    let own = accept_version(
+        json!({"protocolVersion": 2, "info": {"name": "a"}, "capabilities": {"session": {}}}),
+        true,
+    )
+    .unwrap();
+    assert!(is_v2_wire(&own));
+    let v1 = json!({"protocolVersion": 1, "agentCapabilities": {}});
+    assert!(!is_v2_wire(&accept_version(v1, true).unwrap()));
+    // Kiro's recorded answer: version 2 in version 1's shape still ends the turn in the prompt reply.
+    let labelled =
+        json!({"protocolVersion": 2, "agentInfo": {"name": "a"}, "agentCapabilities": {}});
+    assert!(!is_v2_wire(&accept_version(labelled, true).unwrap()));
+}
+
+#[test]
+fn an_idle_state_update_is_how_a_version_two_turn_ends() {
+    use super::super::permissions::stop_outcome_after;
+    let idle = json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn",
+        "usage": {"totalTokens": 3, "inputTokens": 1, "outputTokens": 2}});
+    assert!(is_idle_update(&idle));
+    assert!(matches!(
+        stop_outcome_after(&idle, 0, "agent"),
+        EngineOutcome::Completed
+    ));
+    let cancelled =
+        json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled"});
+    assert!(matches!(
+        stop_outcome_after(&cancelled, 1, "agent"),
+        EngineOutcome::Cancelled
+    ));
+    let refused =
+        json!({"sessionUpdate": "state_update", "state": "idle", "stopReason": "refusal"});
+    assert!(matches!(
+        stop_outcome_after(&refused, 1, "agent"),
+        EngineOutcome::Failed(_)
+    ));
+    // Running, requires_action, other updates and other state names do not end the turn.
+    for update in [
+        json!({"sessionUpdate": "state_update", "state": "running"}),
+        json!({"sessionUpdate": "state_update", "state": "requires_action"}),
+        json!({"sessionUpdate": "state_update", "state": "_vendor"}),
+        json!({"sessionUpdate": "agent_message_chunk", "state": "idle"}),
+        json!({}),
+    ] {
+        assert!(!is_idle_update(&update), "{update}");
+    }
+}

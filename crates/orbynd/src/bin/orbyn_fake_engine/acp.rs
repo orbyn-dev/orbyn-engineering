@@ -37,6 +37,11 @@ pub(crate) fn native_sessions() -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A test has the fake agent answer `session/prompt` the way ACP version 2 does: accepted now, finished later.
+pub(crate) fn acp_async_turns() -> bool {
+    std::env::var_os("ORBYN_FAKE_ACP_ASYNC_TURN").is_some()
+}
+
 pub(crate) fn acp() {
     let mut lines = stdin_lines();
 
@@ -293,6 +298,50 @@ pub(crate) fn acp() {
                 record_launch("acp-config", &[message.to_string()]);
 
                 acp_send(json!({ "id": id, "result": {} }));
+            }
+
+            "session/prompt" if acp_async_turns() => {
+                // Version 2: the reply only says the prompt was accepted; the turn's
+                // output and its end arrive later as `session/update` notifications.
+                let prompt = message["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                acp_send(json!({ "id": id, "result": {} }));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                acp_update(
+                    session,
+                    json!({ "sessionUpdate": "state_update", "state": "running" }),
+                );
+                if has(&prompt, "hang") {
+                    if lines
+                        .by_ref()
+                        .any(|line| line["method"] == "session/cancel")
+                    {
+                        acp_update(
+                            session,
+                            json!({ "sessionUpdate": "state_update", "state": "idle",
+                                "stopReason": "cancelled" }),
+                        );
+                    }
+                    continue;
+                }
+                acp_update(
+                    session,
+                    json!({
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": "hello from acp" },
+                    }),
+                );
+                let reason = ["refusal", "max_tokens"]
+                    .into_iter()
+                    .find(|reason| has(&prompt, reason))
+                    .unwrap_or("end_turn");
+                acp_update(
+                    session,
+                    json!({ "sessionUpdate": "state_update", "state": "idle",
+                        "stopReason": reason, "usage": { "totalTokens": 3, "inputTokens": 1, "outputTokens": 2 } }),
+                );
             }
 
             "session/prompt" => {

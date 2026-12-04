@@ -956,6 +956,61 @@ async fn an_acp_agent_that_answers_version_two_in_its_own_shape_runs_a_turn() {
     );
 }
 
+fn acp_v2_async_env() -> Vec<(String, String)> {
+    vec![
+        ("ORBYN_ACP_V2".into(), "1".into()),
+        ("ORBYN_FAKE_ACP_VERSION".into(), "2".into()),
+        ("ORBYN_FAKE_ACP_ASYNC_TURN".into(), "1".into()),
+    ]
+}
+
+async fn acp_v2_async_thread(dir: &TempDir) -> (Service, String) {
+    let options = Options {
+        env: acp_v2_async_env(),
+        ..Options::default()
+    };
+    let (service, _) = setup(dir, options, "codex").await;
+    custom_engine(&service, "acp", FAKE, json!(["acp"])).await;
+    let projects = service.json("/api/projects").await;
+    let thread = service
+        .thread(projects[0]["id"].as_str().unwrap(), "custom")
+        .await;
+    (service, thread)
+}
+
+#[tokio::test]
+async fn an_acp_version_two_turn_ends_on_the_idle_state_update_not_on_the_accepted_prompt() {
+    let dir = TempDir::new();
+    let (service, thread) = acp_v2_async_thread(&dir).await;
+    service.admit(&thread, "hi").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    // The answer came after the prompt was accepted; the run kept listening until idle.
+    assert_eq!(
+        text_of(&service.all_events(&thread).await),
+        "hello from acp"
+    );
+}
+
+#[tokio::test]
+async fn an_acp_version_two_idle_with_a_bad_stop_reason_fails_the_run() {
+    let dir = TempDir::new();
+    let (service, thread) = acp_v2_async_thread(&dir).await;
+    service.admit(&thread, "[refusal]").await;
+    assert_eq!(service.finished(&thread).await, "failed");
+}
+
+#[tokio::test]
+async fn an_acp_version_two_cancel_ends_with_the_cancelled_idle_state() {
+    let dir = TempDir::new();
+    let (service, thread) = acp_v2_async_thread(&dir).await;
+    let run = service.admit(&thread, "[hang]").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    service
+        .send(&format!("/api/runs/{run}/cancel"), json!({}))
+        .await;
+    assert_eq!(service.finished(&thread).await, "cancelled");
+}
+
 #[tokio::test]
 async fn the_default_acp_handshake_is_plain_version_one() {
     let dir = TempDir::new();

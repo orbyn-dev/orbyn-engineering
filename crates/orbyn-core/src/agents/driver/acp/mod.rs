@@ -527,13 +527,15 @@ async fn run_protocol(
 ) {
     let (rpc, mut inbound) = RpcClient::start(process.stdin, process.stdout, true);
     let agent_label;
+    let async_turns;
     let opened = tokio::select! {
         biased;
         () = cancel.cancelled() => Err(StartFailure::core(CoreError::RunClosed)),
         result = open_session(&rpc, &mut inbound, &spec, &slot, &notes.id) => result,
     };
     let session = match opened {
-        Ok((session, persistent, agent)) => {
+        Ok((session, persistent, agent, v2_wire)) => {
+            async_turns = v2_wire;
             notes.started();
             agent_label = agent_label_for(&agent, &path);
             if persistent
@@ -572,9 +574,20 @@ async fn run_protocol(
     let mut mapper = UpdateMapper::default();
     let mut sent = 0usize;
     let mut cancel_sent = false;
+    // Version 2: `session/prompt` answers when the prompt is accepted, and the turn ends on
+    // the idle `state_update` that follows. `accepted` is the first, `idle` the second.
+    let mut accepted = false;
+    let mut idle: Option<Value> = None;
+    let idle_deadline = tokio::time::Instant::now() + PROMPT_TIMEOUT;
     // The re-advert correction in flight, joined before the run acts on the prompt's answer (see below).
     let mut correction: Option<tokio::task::JoinHandle<()>> = None;
     let outcome = loop {
+        if let Some(update) = idle.as_ref().filter(|_| accepted) {
+            if let Some(correction) = correction.take() {
+                let _ = tokio::time::timeout(KIRO_CORRECTION_TIMEOUT, correction).await;
+            }
+            break stop_outcome_after(update, sent, &agent_label);
+        }
         tokio::select! {
             biased;
             () = cancel.cancelled(), if !cancel_sent => {
@@ -585,6 +598,9 @@ async fn run_protocol(
             }
             () = tokio::time::sleep(CANCEL_GRACE), if cancel_sent => {
                 break EngineOutcome::Cancelled;
+            }
+            () = tokio::time::sleep_until(idle_deadline), if accepted => {
+                break EngineOutcome::Failed("The agent did not finish its turn in time.".into());
             }
             message = inbound.recv() => {
                 match message {
@@ -604,6 +620,9 @@ async fn run_protocol(
                                 }
                                 sent += 1;
                             }
+                            if async_turns && sessions::is_idle_update(update) {
+                                idle = Some(update.clone());
+                            }
                         }
                     }
                     Some(Inbound::Request { id, method, params }) => {
@@ -619,7 +638,7 @@ async fn run_protocol(
                     }
                 }
             }
-            result = &mut prompt_call => {
+            result = &mut prompt_call, if !accepted => {
                 // Updates sent before the reply are already queued; drain them.
                 while let Ok(message) = inbound.try_recv() {
                     if let Inbound::Notification { method, params } = message
@@ -638,7 +657,17 @@ async fn run_protocol(
                             let _ = events.send(event).await;
                             sent += 1;
                         }
+                        if async_turns && sessions::is_idle_update(update) {
+                            idle = Some(update.clone());
+                        }
                     }
+                }
+                // A version 2 agent that still names the stop reason in the reply (as version 1
+                // does) has ended the turn there.
+                if async_turns && result.as_ref().is_ok_and(|reply| reply.get("stopReason").is_none()) {
+                    // Accepted: the turn's end is the idle update, now or later.
+                    accepted = true;
+                    continue;
                 }
                 // A correction fired from an advert must land before the run acts on (or ends with) the prompt's
                 // answer, so it is joined here, bounded: no later prompt step can race ahead of it, and an
@@ -739,7 +768,7 @@ async fn open_session(
     spec: &RunSpec,
     slot: &SignInSlot,
     engine: &str,
-) -> std::result::Result<(String, bool, (String, String)), StartFailure> {
+) -> std::result::Result<(String, bool, (String, String), bool), StartFailure> {
     if spec
         .resume
         .as_deref()
@@ -824,7 +853,12 @@ async fn open_session(
         .map_err(|error| {
             StartFailure::core_at(error, "the agent did not take the supervised setting")
         })?;
-    Ok((id, persistent, agent_info(&init)))
+    Ok((
+        id,
+        persistent,
+        agent_info(&init),
+        sessions::is_v2_wire(&init),
+    ))
 }
 
 /// Initializes and opens a session, returning its id and the agent's whole reply.

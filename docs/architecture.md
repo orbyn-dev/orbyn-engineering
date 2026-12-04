@@ -2587,8 +2587,7 @@ only while Crew Preview is on, so the row is left out when the service says Crew
 off rather than linking to a page this device lacks.
 
 The ACP driver offers plain protocol version 1 unless `ORBYN_ACP_V2=1` is set; the rest of this paragraph
-describes the flag-on behavior. Planned, not yet covered in version 2: `session/prompt` returns when
-the prompt is accepted and completion is a later idle `state_update`; `session/load` is removed and
+describes the flag-on behavior. Planned, not yet covered in version 2: `session/load` is removed and
 needs its replacement; `capabilities.auth.terminal` is an object that Orbyn does not yet read. With
 the flag on, the driver offers protocol version 2 and carries both versions' fields in one
 `initialize` (`info` and `capabilities` beside `clientInfo` and `clientCapabilities`), as the
@@ -2596,6 +2595,11 @@ engine host does. An agent that answers 1, or 2 in version 1's shape (`agentInfo
 `agentCapabilities`), as Kiro does, runs as before. A reply in version 2's own shape (`info`,
 `capabilities.session`) is rewritten to version 1's shape on arrival (`accept_version`), so
 capabilities, sign-in methods and MCP transports are read one way. Any other version is refused.
+In version 2's own shape `session/prompt` only answers when the prompt is accepted, so the run keeps
+reading `session/update` until an idle `state_update` arrives and takes its `stopReason` and `usage` as
+the turn's end (a cancel ends the same way, with `cancelled`); a version 2 agent that still names a
+`stopReason` in the prompt reply ends the turn there, as version 1 does. Orbyn has not observed a
+real agent do this; the fake agent does (`ORBYN_FAKE_ACP_ASYNC_TURN`).
 
 The handshake tells an agent Orbyn can show a terminal sign-in (`auth.terminal`). The first
 `terminal` method an agent names becomes its sign-in command: the launch command followed by

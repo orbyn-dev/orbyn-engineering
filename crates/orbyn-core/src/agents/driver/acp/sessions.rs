@@ -102,6 +102,24 @@ pub(super) fn accept_version(init: Value, v2: bool) -> Result<Value> {
     }
 }
 
+/// Set on a reply that `from_v2` rewrote, so the rest of the driver knows the agent speaks
+/// version 2's own wire (a version 2 label in version 1's shape, as Kiro answers, is not marked).
+const V2_WIRE: &str = "orbynV2";
+
+/// Whether the agent answered in version 2's own shape.
+pub(super) fn is_v2_wire(init: &Value) -> bool {
+    init.get(V2_WIRE) == Some(&Value::Bool(true))
+}
+
+/// Version 2 ends a turn with an idle `state_update` notification, not with the
+/// `session/prompt` reply (which only says the prompt was accepted). Its `stopReason` and
+/// `usage` are the ones version 1 put in that reply. Reference: T3 Code (MIT, T3 Tools Inc.),
+/// `packages/effect-acp/src/_generated/schema.gen.ts` (`SessionUpdate`, `PromptResponse`).
+pub(super) fn is_idle_update(update: &Value) -> bool {
+    update.get("sessionUpdate").and_then(Value::as_str) == Some("state_update")
+        && update.get("state").and_then(Value::as_str) == Some("idle")
+}
+
 fn from_v2(init: &Value) -> Value {
     let session = init
         .pointer("/capabilities/session")
@@ -162,6 +180,7 @@ fn from_v2(init: &Value) -> Value {
         .collect();
     json!({
         "protocolVersion": 2,
+        V2_WIRE: true,
         "agentInfo": init.get("info").cloned().unwrap_or(Value::Null),
         "agentCapabilities": capabilities,
         "authMethods": methods,
