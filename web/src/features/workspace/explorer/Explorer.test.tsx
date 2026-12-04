@@ -113,7 +113,7 @@ it("explorer-file-tab: opens a file as a tab in the side panel and marks its row
   expect(screen.queryByText(/Read-only/)).toBeNull();
 });
 
-it("explorer-readonly-worktree: reads another worktree's file read-only, with a way to start a thread there", async () => {
+it("explorer-readonly-worktree, editor-readonly: reads another worktree's file read-only, with a way to start a thread there", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findRow("approval-timeout"));
