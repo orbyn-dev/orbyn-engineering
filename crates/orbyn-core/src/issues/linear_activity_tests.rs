@@ -122,7 +122,14 @@ async fn only_a_move_across_the_closed_line_is_shown() {
             ),
             change("2026-11-01T02:00:00Z", Some("started"), None, None),
             change("", Some("started"), Some("completed"), None),
-            change("2026-11-01T03:00:00Z", None, Some("duplicate"), None),
+            change(
+                "2026-11-01T03:00:00Z",
+                Some("started"),
+                Some("duplicate"),
+                None,
+            ),
+            // The previous state is unavailable: not known to be open, so not a close.
+            change("2026-11-01T04:00:00Z", None, Some("canceled"), None),
         ])
     })
     .await;
@@ -191,7 +198,7 @@ async fn paged(rows: Vec<Value>, endless: bool) -> Server {
         let more = endless || end < rows.len();
         let nodes: Vec<Value> = rows.get(start..end).unwrap_or_default().to_vec();
         Reply::json(&json!({ "data": { "issue": { "history": {
-            "nodes": nodes, "pageInfo": { "hasNextPage": more, "endCursor": end.to_string() }
+            "nodes": nodes, "pageInfo": { "hasNextPage": more, "endCursor": (if endless { start + 50 } else { end }).to_string() }
         } } } }))
     })
     .await
@@ -242,4 +249,44 @@ async fn a_history_longer_than_the_bound_leaves_the_activity_unknown() {
         .filter(|req| query_of(req).contains("query OrbynIssueHistory("))
         .count();
     assert_eq!(reads, 5);
+}
+
+#[tokio::test]
+async fn a_close_whose_previous_state_is_unavailable_is_not_shown() {
+    let server = answering(|| {
+        history(vec![
+            change("2026-11-01T00:00:00Z", None, Some("canceled"), None),
+            change("2026-11-02T00:00:00Z", None, Some("started"), None),
+        ])
+    })
+    .await;
+    let detail = reader(&server).get("ENG", "ENG-5").await.unwrap();
+    assert!(detail.activity.is_empty());
+}
+
+#[tokio::test]
+async fn a_cursor_that_does_not_advance_leaves_the_activity_unknown() {
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    let server = Server::start(move |req| {
+        if !query_of(req).contains("query OrbynIssueHistory(") {
+            return detail_reply(row("ENG-5"), Vec::new());
+        }
+        // The second page repeats the cursor it was asked with; a third read would end the history.
+        let n = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let node = change(
+            "2026-11-02T00:00:00Z",
+            Some("started"),
+            Some("completed"),
+            None,
+        );
+        Reply::json(&json!({ "data": { "issue": { "history": {
+            "nodes": [node],
+            "pageInfo": { "hasNextPage": n < 2, "endCursor": "c1" }
+        } } } }))
+    })
+    .await;
+    let detail = reader(&server).get("ENG", "ENG-5").await.unwrap();
+    assert!(detail.activity.is_empty());
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

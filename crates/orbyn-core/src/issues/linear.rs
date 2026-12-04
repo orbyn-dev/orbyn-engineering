@@ -639,26 +639,26 @@ const MAX_ACTIVITY: usize = 50;
 /// history is read, and a history longer than this leaves the activity unknown rather than stale.
 const MAX_HISTORY_PAGES: usize = 5;
 
-/// Whether a Linear state type is a closed one, by the same rule as `state_of`.
-fn closed_type(state: Option<&Value>) -> bool {
-    matches!(
-        state
-            .and_then(|state| state.get("type"))
-            .and_then(Value::as_str),
-        Some("completed" | "canceled" | "duplicate")
-    )
+/// Whether a Linear state type is a closed one, by the same rule as `state_of`; `None` when the state is not
+/// there or names no type, because an unavailable state is not known to be open.
+fn closed_type(state: Option<&Value>) -> Option<bool> {
+    let kind = state?.get("type")?.as_str()?;
+    Some(matches!(kind, "completed" | "canceled" | "duplicate"))
 }
 
 /// The closes and reopens in the rows of an issue's `history`, oldest first: a move into a closed type from one that
 /// was not closed is a close, a move out of a closed type into another type is a reopen. A move between two closed
-/// types, a row with no new state, a row nothing dates and every other kind of change is not shown. Linear keeps no
+/// types, a row whose previous or new state is unavailable (Linear sends `fromState: null` then, which is not an
+/// open state: a completed-to-canceled move must not read as a close), a row with no new state, a row nothing dates and every other kind of change is not shown. Linear keeps no
 /// close reason apart from the state type, so none is carried.
 fn activity(rows: &[Value]) -> Vec<IssueActivity> {
     let mut events: Vec<IssueActivity> = rows
         .iter()
         .filter_map(|row| {
-            let to = row.get("toState").filter(|to| to.is_object())?;
-            let kind = match (closed_type(row.get("fromState")), closed_type(Some(to))) {
+            let kind = match (
+                closed_type(row.get("fromState"))?,
+                closed_type(row.get("toState"))?,
+            ) {
                 (false, true) => IssueActivityKind::Closed,
                 (true, false) => IssueActivityKind::Reopened,
                 _ => return None,
@@ -988,7 +988,12 @@ impl Linear {
             {
                 Some(false) => return activity(&rows),
                 Some(true) => match page.pointer("/pageInfo/endCursor").and_then(Value::as_str) {
-                    Some(end) if !end.is_empty() && end.len() <= MAX_CURSOR_BYTES => {
+                    // A cursor that does not advance would read the same page again.
+                    Some(end)
+                        if !end.is_empty()
+                            && end.len() <= MAX_CURSOR_BYTES
+                            && after.as_str() != Some(end) =>
+                    {
                         after = json!(end);
                     }
                     _ => return Vec::new(),
