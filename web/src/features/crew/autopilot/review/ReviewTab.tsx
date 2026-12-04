@@ -30,8 +30,11 @@ function CapacityNotice({ project }: { project: string }) {
  * The sub-views of the Review tab, in the designs' order: "20. Review queue" names the row and draws it as Review queue · N, Merge
  * queue · N, Digest, Trust, Dashboard and Background. Four are drawn and built: the Review queue (the live tab), the Merge queue
  * (`mergequeue-main`, `mergequeue-removed`, `mergequeue-empty`), the Digest (`digest-daily`, `digest-empty`) and the Dashboard
- * ("23. Dashboard", `dash-*`). Trust and Background name no frame of their own — the `background-*` frames draw the Crew Background
- * tab, which the tab strip already holds — so the row draws no entry for them rather than a shell with numbers the read cannot back.
+ * ("23. Dashboard", `dash-*`). Background names no frame of its own — the `background-*` frames draw the Crew Background tab, which
+ * the tab strip already holds. The designs do draw Trust (`trust-scores`, `trust-reviewers`, `trust-low-sample`, `trust-crew-vs-solo`);
+ * it has no row only because the three reads behind it are missing — rework (the rate holds merges and reverts only), per-finding
+ * reviewer precision and solo runs — and `GET /api/crew/trust` is the only crew trust read (#975). So the row draws no entry for
+ * either rather than a shell with numbers the read cannot back.
  * Each is an address of its own, so a sub-view is linkable and a reload keeps it. The row is a labelled nav of ordinary links, not a
  * tab widget: each swaps the route, so there is no tabpanel to own and no arrow keys to answer, and the address in view is named
  * with `aria-current`.
