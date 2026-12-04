@@ -294,24 +294,27 @@ impl EngineManager {
         if known.is_some_and(|known| known.id == "muse") {
             return hub.wrap("muse", inner, engine.target.clone());
         }
+        if known.is_some_and(|known| known.id == "pi") {
+            return hub.wrap_args("pi", inner, engine.target.clone(), engine.args.clone());
+        }
         hub.wrap_acp(
             inner,
             crate::agents::driver::host::HostAcpAgent::for_engine(engine, known),
         )
     }
 
-    /// A known engine this manager can launch. Muse Code has no Rust driver, so it
-    /// exists only while the engine host can wrap its family.
+    /// A known engine this manager can launch. Muse Code and Pi have no Rust driver, so each
+    /// exists only while the engine host can wrap its family (Pi only behind `ORBYN_ENGINE_HOST_PI=1`).
     fn known_engine_for(
         &self,
         id: &str,
     ) -> Option<&'static crate::agents::engines::known::KnownEngine> {
         known_engine(id).filter(|known| {
-            known.id != "muse"
+            !matches!(known.id, "muse" | "pi")
                 || self
                     .host
                     .as_ref()
-                    .is_some_and(|hub| hub.runs_on_host("muse"))
+                    .is_some_and(|hub| hub.runs_on_host(known.id))
         })
     }
 

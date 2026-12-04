@@ -5,7 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { LocalServer } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { DetailsDismiss } from "./DetailsDismiss";
-import { ChangesRow, LimitsRow, LimitValue, ServersRow, tokensShort } from "./DetailsRows";
+import { ChangesRow, LimitsRow, LimitValue, ServersRow, tokensShort, UsageRow } from "./DetailsRows";
+import { useThreadLogs } from "../../../product/state/threadLogs";
+import { emptyLog } from "../../../product/timeline/projection";
 import * as api from "../api";
 import { dataChanged } from "../../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
@@ -15,7 +17,7 @@ afterEach(() => vi.restoreAllMocks());
 const ready = <T,>(data: T) => ({ status: "ready" as const, data, error: null, refreshing: false, reload: () => Promise.resolve() });
 const server = (port: number, in_checkout = true): LocalServer => ({ port, pid: port, process: "node", in_checkout });
 
-it("shows every limit window in the same ink: 18% left and 0% left are not amber", () => {
+it("thread-details-limit-near, thread-details-limit-reached: shows every limit window in the same ink: 18% left and 0% left are not amber", () => {
   const { container } = render(
     <LimitValue
       windows={[
@@ -90,7 +92,7 @@ it("Changes says No changes without a chevron, and with changes shows the totals
   expect(dismiss).toHaveBeenCalled();
 });
 
-it("Local servers reads None running, one address, or N servers with each address a link", async () => {
+it("thread-details-servers: Local servers reads None running, one address, or N servers with each address a link", async () => {
   const open = vi.fn();
   useUi.setState({ showInBrowser: open } as never);
   const none = render(<ServersRow threadId="t" servers={ready([])} />);
@@ -135,7 +137,7 @@ it("a server outside the checkout can be opened and copied but not stopped", asy
   expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).not.toContain("Stop");
 });
 
-it("while loading, Local servers shows a still bar after 400 ms but Changes keeps its label and shows none", async () => {
+it("thread-details-loading: while loading, Local servers shows a still bar after 400 ms but Changes keeps its label and shows none", async () => {
   vi.useFakeTimers();
   try {
     const wait = { status: "loading" as const, data: null, error: null, refreshing: true, reload: () => Promise.resolve() };
@@ -194,4 +196,16 @@ it("draws the Limits row through StrictMode's replay, which cancels the first re
   render(<StrictMode><LimitsRow threadId="replayed" engine="codex" /></StrictMode>);
   expect(await screen.findByText("5h 62% left")).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("thread-details-usage: the Usage row reads this thread's token use as 38k tokens with This thread under it, and draws nothing without usage", () => {
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, usage: { total_tokens: 38_000, context_window: 200_000 } } } });
+  const view = render(<UsageRow threadId="t" />);
+  const row = screen.getByText("Usage").closest(".drow");
+  expect(row).toHaveTextContent("38k tokens");
+  expect(row).toHaveTextContent("This thread");
+  view.unmount();
+  useThreadLogs.setState({ logs: { t: { ...emptyLog } } });
+  const none = render(<UsageRow threadId="t" />);
+  expect(none.container).toBeEmptyDOMElement();
 });

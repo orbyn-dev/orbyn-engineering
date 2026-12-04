@@ -205,6 +205,7 @@ async fn a_wrapped_rust_driver_is_reported_and_a_bare_pool_is_not() {
         claude: true,
         cursor: false,
         acp: false,
+        pi: false,
         timings: Timings::default(),
     };
     let hub = HostHub::new(&config);

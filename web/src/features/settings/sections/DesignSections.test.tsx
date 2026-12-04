@@ -63,7 +63,7 @@ it("draws shortcuts as key caps and names the command a shortcut clashes with", 
   expect(screen.queryByText("Command palette")).toBeNull();
 });
 
-it("opens the licence lists from About and narrows them by package name", async () => {
+it("s-x-licences: opens the licence lists from About and narrows them by package name", async () => {
   const user = userEvent.setup();
   render(<AboutSection />);
   await user.click(await screen.findByRole("button", { name: "View" }));
@@ -90,7 +90,7 @@ it("leads the About card with the 40 px mark tile, not a lettered placeholder", 
   expect(container.querySelector(".set-card img")).toBeNull();
 });
 
-it("lists the five About rows the design draws, and the orbyn.dev link, with no platform line", async () => {
+it("s-about: lists the five About rows the design draws, and the orbyn.dev link, with no platform line", async () => {
   useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
   render(<AboutSection />);
   expect(await screen.findByText(/^Orbyn Engineering/)).toBeVisible();

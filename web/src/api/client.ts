@@ -250,9 +250,9 @@ export const api = {
   /** How many conversations an engine keeps in its own history folder. */
   nativeSessionCount: (engineId: string, signal?: AbortSignal) =>
     request<import("./types").NativeSessionCount>("GET", `/api/engines/${q(engineId)}/native-sessions/count`, undefined, signal),
-  /** What Delete now, or Delete settled worktrees, would remove: counts and sizes. Changes nothing. */
-  storageCleanupPreview: (signal?: AbortSignal) =>
-    request<import("./types").CleanupPreview>("GET", "/api/storage/cleanup/preview", undefined, signal),
+  /** What Delete now, or Delete settled worktrees, would remove: counts and sizes. Changes nothing. `kinds` limits it to those entry kinds. */
+  storageCleanupPreview: (signal?: AbortSignal, kinds?: string[]) =>
+    request<import("./types").CleanupPreview>("GET", `/api/storage/cleanup/preview${kinds ? `?kinds=${kinds.map(encodeURIComponent).join(",")}` : ""}`, undefined, signal),
   /** A task's last 50 firings, newest first. */
   taskRuns: (taskId: string, signal?: AbortSignal) =>
     request<import("../generated/TaskRun").TaskRun[]>("GET", `/api/tasks/${q(taskId)}/runs`, undefined, signal),

@@ -1,0 +1,196 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useUi } from "../../../product/state/ui";
+import { runPage, taskDetail } from "./fixture";
+import { RunPage } from "./RunPage";
+import { SAVED_ON_DEVICE } from "./runExport";
+
+const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const created: Blob[] = [];
+let written: string[] = [];
+
+beforeEach(() => {
+  created.length = 0;
+  written = [];
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage({
+    prompt: { text: "Use the staging token sk-abcdefghijklmnopqrstuvwx for the e2e run only.", hidden: false, truncated: false },
+  })))));
+  URL.createObjectURL = vi.fn((blob: Blob) => { created.push(blob); return "blob:run-page"; });
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  useUi.setState({ toasts: [] });
+});
+afterEach(() => {
+  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const open = async (opener = "Save as file") => {
+  const user = userEvent.setup();
+  // user-event installs its own clipboard, so the page's clipboard is set after it.
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn((text: string) => { written.push(text); return Promise.resolve(); }) }, configurable: true });
+  render(<RunPage detail={taskDetail()} pull={142} />);
+  await user.click(await screen.findByRole("button", { name: opener }));
+  return { user, dialog: screen.getByRole("dialog", { name: "Save or copy this run" }) };
+};
+
+describe("the Run page's save or copy panel", () => {
+  it("runpage-publish-menu: both actions open the panel, and nothing is written or copied until a choice is made", async () => {
+    const { dialog, user } = await open("Copy PR comment");
+    expect(within(dialog).getByText(/Orbyn uploads nothing/)).toBeInTheDocument();
+    expect(written).toHaveLength(0);
+    expect(created).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(written).toHaveLength(0);
+    // Every request so far is the read that drew the page.
+    for (const [, init] of vi.mocked(fetch).mock.calls) expect(init?.method ?? "GET").toBe("GET");
+  });
+
+  it("runpage-publish-menu: the result and the hidden secrets are locked on, the checks, route and findings start on, the prompt starts off", async () => {
+    const { dialog } = await open();
+    for (const name of ["Result", "Secrets hidden"]) {
+      const box = within(dialog).getByRole("checkbox", { name });
+      expect(box).toBeChecked();
+      expect(box).toBeDisabled();
+    }
+    for (const name of ["Route", "Checks", "Findings"]) expect(within(dialog).getByRole("checkbox", { name })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "Prompt" })).not.toBeChecked();
+    expect(within(dialog).getByText(/Off\. It can hold private context/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/this cannot be turned off/)).toBeInTheDocument();
+  });
+
+  it("runpage-publish-menu: the plan, the diff and a shared link are named Planned and cannot be turned on", async () => {
+    const { dialog } = await open();
+    for (const name of ["Plan", "Diff", "Share a link"]) {
+      const box = within(dialog).getByRole("checkbox", { name });
+      expect(box).toBeDisabled();
+      expect(box).not.toBeChecked();
+    }
+    expect(within(dialog).getAllByText("Planned")).toHaveLength(3);
+  });
+
+  it("runpage-publish-menu: Copy PR comment copies only the chosen sections, and the Prompt switch adds the prompt", async () => {
+    const { dialog, user } = await open("Copy PR comment");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Findings" }));
+    await user.click(within(dialog).getByRole("button", { name: "Copy PR comment" }));
+    expect(written).toHaveLength(1);
+    expect(written[0]).toContain("pnpm lint");
+    expect(written[0]).not.toContain("Findings:");
+    expect(written[0]).not.toContain("Prompt:");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText(/Copied to the clipboard/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("checkbox", { name: "Prompt" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Copy PR comment" }));
+    expect(written[1]).toContain("Prompt:");
+    expect(written[1]).not.toContain("sk-abcdefghijklmnopqrstuvwx");
+  });
+
+  it("runpage-publish-menu: Save as file leaves the prompt out of the saved page unless chosen", async () => {
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Save as file" }));
+    const text = await created[0]!.text();
+    expect(text).toContain("<h2>Checks</h2>");
+    expect(text).not.toContain("<h2>Prompt</h2>");
+  });
+
+  it("runpage-publish-menu: with no prompt saved the Prompt row says so and cannot be turned on", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer({ code: "not_found", message: "task not found" }, 404))));
+    const { dialog } = await open();
+    expect(within(dialog).getByRole("checkbox", { name: "Prompt" })).toBeDisabled();
+    expect(within(dialog).getByText("No prompt was saved for this task.")).toBeInTheDocument();
+  });
+
+  it("runpage-publish-menu: in the desktop shell Save as file opens the system dialog through save_run_page, keeps no path and says so in the comment", async () => {
+    const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      invoke: (command: string, args?: Record<string, unknown>) => { calls.push({ command, args }); return Promise.resolve("/Users/someone/Desktop/run.html"); },
+    };
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Save as file" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.command).toBe("save_run_page");
+    expect(calls[0]!.args).toMatchObject({ name: "use-next-in-the-auth-redirect-run.html" });
+    expect(String(calls[0]!.args!.contents)).toContain("<!doctype html>");
+    expect(created).toHaveLength(0);
+    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Run page saved on this device"));
+    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Copy PR comment" }));
+    expect(written[0]).toContain(SAVED_ON_DEVICE);
+    expect(written[0]).not.toContain("/Users/");
+  });
+
+  it("runpage-publish-menu: a cancelled system dialog saves nothing and says nothing; a failed one says so", async () => {
+    let answerWith: () => Promise<unknown> = () => Promise.resolve(null);
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke: () => answerWith() };
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Save as file" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(useUi.getState().toasts).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Copy PR comment" }));
+    expect(written[0]).not.toContain(SAVED_ON_DEVICE);
+
+    answerWith = () => Promise.reject({ code: "write_failed", reason: "Permission denied" });
+    await user.click(screen.getByRole("button", { name: "Save as file" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save as file" }));
+    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn’t save the file."));
+  });
+
+  it("runpage-publish-menu: a browser download that throws says the file could not be saved and does not mark it saved", async () => {
+    URL.createObjectURL = vi.fn(() => { throw new Error("blocked"); });
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Save as file" }));
+    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn’t save the file."));
+    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Copy PR comment" }));
+    expect(written[0]).not.toContain(SAVED_ON_DEVICE);
+  });
+
+  it("runpage-publish-preview: Preview lists each section with a size, what is left out, the hidden values and the Markdown of the comment", async () => {
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Prompt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
+    const view = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    const rows = within(view).getAllByRole("row").map((row) => row.textContent);
+    expect(rows.some((row) => row?.startsWith("Result") && /KB$/.test(row))).toBe(true);
+    expect(rows.some((row) => /^Checks, 2\d? ?KB|^Checks, 2/.test(row ?? ""))).toBe(true);
+    expect(rows.some((row) => /^Findings, 2/.test(row ?? ""))).toBe(true);
+    expect(rows.some((row) => /^Prompt\d/.test(row ?? ""))).toBe(true);
+    expect(within(view).getByText("Not included").parentElement).toHaveTextContent("Plan, Diff");
+    expect(within(view).getByText(/1 value hidden/)).toHaveTextContent("cannot be turned off");
+    const md = within(view).getByLabelText("The comment, as Markdown");
+    expect(md).toHaveTextContent("Crew run for #142");
+    expect(md.textContent).not.toContain("sk-abcdefghijklmnopqrstuvwx");
+    expect(within(view).getByText(/Neither sends anything anywhere/)).toBeInTheDocument();
+    expect(written).toHaveLength(0);
+  });
+
+  it("runpage-publish-preview: a section turned off moves to Not included, and Back returns to the choices with them kept", async () => {
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Findings" }));
+    await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
+    const view = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    expect(within(view).queryByRole("cell", { name: /^Findings/ })).toBeNull();
+    expect(within(view).getByText("Not included").parentElement).toHaveTextContent("Findings, Prompt, Plan, Diff");
+    expect(within(view).getByLabelText("The comment, as Markdown").textContent).not.toContain("Findings:");
+    await user.click(within(view).getByRole("button", { name: "Back" }));
+    const back = screen.getByRole("dialog", { name: "Save or copy this run" });
+    expect(within(back).getByRole("checkbox", { name: "Findings" })).not.toBeChecked();
+  });
+
+  it("runpage-publish-preview: Copy PR comment and Save as file work from the preview", async () => {
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Copy PR comment" }));
+    expect(written).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Save as file" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Preview what is saved or copied" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save as file…" }));
+    expect(created).toHaveLength(1);
+  });
+});

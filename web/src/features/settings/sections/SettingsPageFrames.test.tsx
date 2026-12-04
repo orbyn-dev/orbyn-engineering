@@ -1,0 +1,96 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useUi } from "../../../product/state/ui";
+import { installMockFetch } from "../../../test-support";
+import { AppearanceSection } from "../pages/Appearance";
+import { ChatSection } from "./ChatSection";
+import { GeneralSection } from "./GeneralSection";
+
+/** The section pages of Settings, drawn as the Engineer designs show them (frames s-general, s-appearance, s-chat). */
+beforeEach(() => {
+  installMockFetch();
+  window.location.hash = "";
+});
+afterEach(() => vi.restoreAllMocks());
+
+it("s-general: Startup, notifications and quitting show New threads start in, the four-way Thread notifications choice, In-app notifications and Quit confirmation", async () => {
+  useUi.setState({ threadNotifications: false, threadSound: false });
+  render(<GeneralSection />);
+  const start = await screen.findByRole("combobox", { name: "New threads start in" });
+  expect(within(start).getByRole("option", { name: "Current checkout" })).toBeInTheDocument();
+  expect(within(start).getByRole("option", { name: "A new worktree" })).toBeInTheDocument();
+
+  expect(screen.getByText("Thread notifications")).toBeVisible();
+  expect(screen.getByText("When a thread finishes, fails or needs you")).toBeVisible();
+  const notifications = screen.getByRole("radiogroup", { name: "Thread notifications" });
+  for (const name of ["Off", "Notifications", "Sound", "Both"]) expect(within(notifications).getByRole("radio", { name })).toBeVisible();
+  expect(within(notifications).getByRole("radio", { name: "Off" })).toBeChecked();
+
+  expect(screen.getByText("In-app notifications")).toBeVisible();
+  expect(screen.getByText("A toast when another thread finishes, fails or needs input")).toBeVisible();
+
+  // The mock service is a macOS one, so the ⌘Q row is drawn.
+  expect(await screen.findByText("Quit confirmation")).toBeVisible();
+  expect(screen.getByText("How ⌘Q quits the desktop app on macOS. The Quit menu item quits.")).toBeVisible();
+  const quit = screen.getByRole("radiogroup", { name: "Quit confirmation" });
+  for (const name of ["Quit at once", "Hold ⌘Q", "Press ⌘Q twice"]) expect(within(quit).getByRole("radio", { name })).toBeVisible();
+
+  // Open at launch and Send anonymous crash reports are Planned in the design: the app has neither row.
+  expect(screen.queryByText("Open at launch")).toBeNull();
+  expect(screen.queryByText("Send anonymous crash reports")).toBeNull();
+});
+
+it("s-appearance: Theme, Layout and the two font fields read as the design draws them, and Accent colour stays hidden", async () => {
+  useUi.setState({ theme: "system", workspaceLayout: "console" });
+  render(<AppearanceSection />);
+  const theme = screen.getByRole("radiogroup", { name: "Theme" });
+  for (const name of ["System", "Light", "Dark", "Dim"]) expect(within(theme).getByRole("radio", { name })).toBeVisible();
+
+  const layout = screen.getByRole("radiogroup", { name: "Layout" });
+  expect(within(layout).getByRole("radio", { name: /Console/ })).toBeChecked();
+  expect(within(layout).getByText("Sidebar, thread, side panel")).toBeVisible();
+  expect(within(layout).getByText("Ledger")).toBeVisible();
+  expect(within(layout).getByText("What needs you at the top")).toBeVisible();
+  expect(within(layout).getByText("Reading")).toBeVisible();
+  expect(within(layout).getByText("One calm column")).toBeVisible();
+
+  expect(screen.getByText("Interface font")).toBeVisible();
+  expect(screen.getByText("Code font")).toBeVisible();
+  expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
+  const code = screen.getByRole("textbox", { name: "Code font" });
+  expect(code).toHaveAttribute("placeholder", "Any installed font");
+  // An empty field draws no button; once a font is set, Reset to default returns to the app font.
+  expect(screen.queryByRole("button", { name: "Reset Interface font to default" })).toBeNull();
+  const user = userEvent.setup();
+  const ui = screen.getByRole("textbox", { name: "Interface font" });
+  await user.type(ui, "Geist");
+  await user.tab();
+  await user.click(await screen.findByRole("button", { name: "Reset Interface font to default" }));
+  expect(useUi.getState().typography.uiFont).toBe("");
+
+  // Accent colour has no app setting yet, so it stays hidden until it does.
+  expect(screen.queryByText("Accent colour")).toBeNull();
+});
+
+it("s-chat: Chat width, Send shortcut, While a turn runs, Show answers and Default access mode draw with the design's choices", async () => {
+  useUi.setState({ chatWidth: "comfortable", sendShortcut: "enter", followUpBehavior: "queue" });
+  render(<ChatSection />);
+  const width = screen.getByRole("radiogroup", { name: "Chat width" });
+  for (const name of ["Comfortable", "Wide", "Full"]) expect(within(width).getByRole("radio", { name })).toBeVisible();
+
+  expect(screen.getByText("What sends a message")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Send shortcut" })).toHaveDisplayValue("Enter");
+
+  expect(screen.getByText("While a turn runs, Enter")).toBeVisible();
+  expect(screen.getByText("Steer sends it into the turn that is running.")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "While a turn runs, Enter" })).toHaveDisplayValue("Queues the message");
+
+  // The design says "Render diagrams and maths" with the note "Mermaid and TeX in answers"; the app's row is "Render maths" with no note.
+  expect(screen.getByRole("switch", { name: "Render maths" })).toBeVisible();
+
+  const answers = await screen.findByRole("combobox", { name: "Show answers" });
+  expect(within(answers).getByRole("option", { name: "By paragraph" })).toBeInTheDocument();
+  expect(within(answers).getByRole("option", { name: "When the turn ends" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Default access mode" })).toHaveDisplayValue("Supervised"));
+});

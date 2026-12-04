@@ -8,6 +8,7 @@ import { useWorkspace } from "../../product/state/workspace";
 import { useUi } from "../../product/state/ui";
 import { Toasts } from "../../product/ui/Toasts";
 import { applyEvents, emptyLog } from "../../product/timeline/projection";
+import { ThreadErrorBanner } from "./ThreadBanners";
 import { ThreadItemView } from "./items";
 import { TimelineThread } from "./timelineThread";
 
@@ -113,4 +114,41 @@ it("keeps Resend disabled while the thread has a run going", () => {
   useWorkspace.setState({ threads: { t: thread } });
   view(failedLog(NO_REPLY));
   expect(screen.getByRole("button", { name: "Resend" }).getAttribute("disabled")).not.toBeNull();
+});
+
+const failedThread: Thread = {
+  id: "t", project_id: "p", title: "Failed", engine: "codex", model: null, cwd: "/fixture",
+  worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: "failed", created_at: "", updated_at: "",
+};
+
+/** The failed run on the transcript and the line above the composer, as the thread draws them together. */
+function viewWithLine(item: ReturnType<typeof failedLog>) {
+  return render(
+    <>
+      <TimelineThread value="t">
+        <ThreadItemView item={item} live={false} />
+      </TimelineThread>
+      <ThreadErrorBanner thread={failedThread} />
+    </>,
+  );
+}
+
+function expectRunFailed(message: string) {
+  viewWithLine(failedLog(message));
+  const card = screen.getByRole("alert");
+  expect(within(card).getByText("Run failed")).toBeVisible();
+  expect(within(card).getByText(message)).toBeVisible();
+  expect(within(card).getByRole("button", { name: "Resend" })).toBeEnabled();
+  expect(screen.getAllByText(message)).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Dismiss error" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByText("engine_failed")).toBeNull();
+}
+
+it("thread-run-no-reply, thread-run-no-reply-narrow: the run card says Run failed with the core's no-reply sentence and Resend, the line above the composer repeats it with Dismiss error, and neither has Retry or an error-code pill", () => {
+  expectRunFailed(NO_REPLY);
+});
+
+it("thread-run-session-lost, thread-run-session-lost-narrow: the run card says Run failed with the lost-conversation sentence and Resend, the line above the composer repeats it with Dismiss error, and neither has Retry or an error-code pill", () => {
+  expectRunFailed(LOST);
 });

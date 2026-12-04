@@ -97,7 +97,7 @@ it("cancel leaves no chip and another revision never inherits stale annotation p
 
 const staleChip = (over: object = {}) => ({ id: "s", kind: "review" as const, path: "a.ts", line: 2, endLine: 2, comment: "Also allow <b>relative</b> paths", excerpt: "return inside(next) ? next : \"/\"\nsecond", sourceRevision: "r2", sourceCwd: "/repo", stale: true, ...over });
 
-it("draws an out-of-date comment as the frame does: its text, the reason, the line it was written on, and Remove comment as the one act (editor-comment-out-of-date)", async () => {
+it("editor-comment-out-of-date: draws an out-of-date comment as the frame does: its text, the reason, the line it was written on, and Remove comment as the one act", async () => {
   act(() => useComposerChips.getState().add("t", staleChip()));
   render(<FileComments threadId="t" cwd="/repo" path="a.ts" revision="r2" text={"one\ntwo\nthree"} revealedLine={null} />);
   const card = screen.getByRole("listitem");
@@ -202,7 +202,7 @@ it("reports a clipboard failure", async () => {
   await waitFor(() => expect(lastToast()).toBe("Couldn't copy. Clipboard is blocked."));
 });
 
-it("says a binary file has no text to show, with its size, and leaves the editor tools off (editor-binary)", async () => {
+it("editor-binary: says a binary file has no text to show, with its size, and leaves the editor tools off", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   serve({ content: "", binary: true, truncated: false, size: 64 }, new Uint8Array([0x00, 0x01, 0x02]));
   render(<Viewer threadId="t" tabId="tab" path="assets/image.bin" line={null} onBack={() => undefined} />);

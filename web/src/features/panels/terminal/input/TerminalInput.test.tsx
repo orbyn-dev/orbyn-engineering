@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
@@ -77,7 +77,7 @@ describe("terminal input", () => {
     expect(queued()[0]?.body).toEqual({ prompt: "why is it slow?", attachment_ids: [] });
     expect(prompts()).toHaveLength(0);
   });
-  it("Undo withdraws the prompt and puts the text back", async () => {
+  it("english-undo: Undo withdraws the prompt and puts the text back", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Enter}");
     await waitFor(() => expect(prompts()).toHaveLength(1));
@@ -92,7 +92,7 @@ describe("terminal input", () => {
     expect(write).toHaveBeenCalledWith("make sure the tests pass\r");
     expect(prompts()).toHaveLength(0);
   });
-  it("Esc keeps a suggested prompt in the shell", async () => {
+  it("english-detected: Esc keeps a suggested prompt in the shell", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Escape}");
     expect(screen.getByText(/Nothing is sent to Claude/)).toBeTruthy();
@@ -118,28 +118,80 @@ describe("terminal input", () => {
     expect(prompts()[0]?.body).toEqual({ prompt: "ls -la | grep x", purpose: "terminal_proposal" });
     expect(write).not.toHaveBeenCalled();
   });
-  it("does not run a question in the shell when the engine is signed out, and says so", async () => {
+  it("english-signedout: does not run a question in the shell when the engine is signed out, and says so", async () => {
     const { field, user } = setup({ auth: "logged_out" });
     await user.type(field, "why is it slow?{Enter}");
     expect(write).not.toHaveBeenCalled();
     expect(prompts()).toHaveLength(0);
     expect(screen.getByText(/not signed in/)).toBeTruthy();
+    expect(screen.getByText("Claude is not signed in, so this was not sent. It is not run in the shell either.")).toBeTruthy();
+    expect(document.querySelector(".term-input-chip")).toHaveTextContent("Not sent");
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run in the shell instead" })).toBeTruthy();
   });
-  it("does not run a question in the shell when offline", async () => {
+  it("english-offline: does not run a question in the shell when offline", async () => {
     useConnection.setState({ offline: true });
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Enter}");
     expect(write).not.toHaveBeenCalled();
     expect(screen.getByText(/can't be reached/)).toBeTruthy();
+    expect(screen.getByText("Claude can't be reached, so this was not sent. It is not run in the shell either.")).toBeTruthy();
+    expect(document.querySelector(".term-input-chip")).toHaveTextContent("Not sent");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run in the shell instead" })).toBeTruthy();
   });
-  it("holds a long paste aside and runs it only on a second Enter", async () => {
+  it("input-paste: holds a long paste aside and runs it only on a second Enter", async () => {
     const { field, user } = setup();
     fireEvent.paste(field, { clipboardData: { getData: () => "a\nb\nc\nd\ne\nf" } });
     expect(screen.getByText(/Pasted 6 lines/)).toBeTruthy();
+    expect(screen.getByText("Pasted 6 lines, 11 characters")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove the pasted text" })).toBeTruthy();
     await user.type(field, "{Enter}");
     expect(write).not.toHaveBeenCalled();
+    expect(screen.getByText("Press Enter again to run all of it.")).toBeTruthy();
     await user.keyboard("{Enter}");
     expect(write).toHaveBeenCalledWith("a\rb\rc\rd\re\rf\r");
+  });
+  it("input-paste: removes the held paste with its cross, and lets a short paste go straight into the line", async () => {
+    const { field, user } = setup();
+    fireEvent.paste(field, { clipboardData: { getData: () => "a\nb\nc\nd\ne\nf" } });
+    await user.click(screen.getByRole("button", { name: "Remove the pasted text" }));
+    expect(screen.queryByText(/Pasted 6 lines/)).toBeNull();
+    await user.type(field, "{Enter}");
+    expect(write).not.toHaveBeenCalled();
+    await user.click(field);
+    await user.paste("one\ntwo");
+    expect(screen.queryByText(/Pasted/)).toBeNull();
+    expect(field.value).toBe("one\ntwo");
+  });
+  it("input-single: draws one editor with the Suggest, Shell and Engine switch, the destination chip, History and the key hints, and the right arrow accepts the grey suggestion", async () => {
+    recordCommand(KEY, "git push origin fix/login");
+    const { field, user } = setup();
+    const modes = screen.getByRole("group", { name: "Where Enter sends the line" });
+    expect(within(modes).getAllByRole("button").map((button) => button.textContent)).toEqual(["Suggest", "Shell", "Engine"]);
+    expect(within(modes).getByRole("button", { name: "Suggest" })).toHaveAttribute("aria-pressed", "true");
+    expect(field).toHaveAttribute("placeholder", "Type a command, or ask a question");
+    expect(screen.getByRole("button", { name: /History/ })).toBeVisible();
+    expect(screen.getByText(/Shift\+Enter new line · Tab complete · Ctrl\+R history · Ctrl\+\/ mode/)).toBeVisible();
+    await user.type(field, "git push");
+    expect(document.querySelector(".term-input-chip")).toHaveTextContent("Shell");
+    // The rest of the earlier command follows the cursor in grey, and the right arrow takes it.
+    expect(document.querySelector(".term-input-ghost")).toHaveTextContent("origin fix/login");
+    await user.keyboard("{ArrowRight}");
+    expect(field.value).toBe("git push origin fix/login");
+    await user.keyboard("{Enter}");
+    expect(write).toHaveBeenCalledExactlyOnceWith("git push origin fix/login\r");
+  });
+  it("input-multiline: grows the editor with each line, ignores Shift+Enter as a run and sends all the lines to the shell on Enter", () => {
+    const { field } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Shell" }));
+    fireEvent.change(field, { target: { value: 'git commit -m "Fix next redirect\nso //evil.com goes to /\nCloses #214"' } });
+    expect(field).toHaveAttribute("rows", "3");
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(write).toHaveBeenCalledExactlyOnceWith('git commit -m "Fix next redirect\rso //evil.com goes to /\rCloses #214"\r');
+    expect(field.value).toBe("");
   });
   it("shows history as text, masked, and puts the real command in the line", async () => {
     recordCommand(KEY, "echo <img src=x onerror=alert(1)>");
