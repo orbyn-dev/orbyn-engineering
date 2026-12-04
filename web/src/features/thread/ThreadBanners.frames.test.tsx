@@ -18,7 +18,7 @@ const base: Thread = {
 beforeEach(() => useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} }));
 afterEach(() => vi.restoreAllMocks());
 
-it("banners: draws the limit in amber with its actions, a failure with Retry and Dismiss, and the context-full line with Compact now", async () => {
+it("banners: draws the limit with its actions, a failure with Retry and Dismiss, and the context-full line with Compact now", async () => {
   // Limit: the app words it "Rate limited" with the engine's message, and offers Resume actions (the frame draws Wait and Use Sonnet 5.5).
   const limited: Thread = { ...base, lifecycle: { ...base.lifecycle!, limit: { message: "Claude Code reached its usage limit.", stopped_at: "2026-11-01T00:00:00Z", resets_at: "2100-01-01T00:00:00Z", resume_at: null } } };
   const limit = render(<LimitBanner thread={limited} />);
