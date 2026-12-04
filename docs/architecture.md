@@ -425,9 +425,11 @@ reads running from its own run span, not from whether another run is live. The l
 draws under the turn's trail even with one group; Expand all and Collapse all join it
 once the turn has four or more groups.
 
-Consecutive work groups contain at most five tool calls and at most thirty
-activities including reasoning. The live view retains whole recent groups within
-thirty activities, preserving group keys and expanded state as calls arrive. Older
+Consecutive tool calls and reasoning form one work group with no size cap; a
+message, approval, notice, plan, activity row or a different turn closes it, and a
+failed call stays inside it. The live view retains whole recent groups within
+thirty activities, preserving group keys and expanded state as calls arrive, and
+always keeps the newest group whole even when it alone passes thirty. Older
 groups are deferred in place, separated by messages and approvals; opening their
 fold reveals them. Finished turns retain their searchable mounted content.
 
@@ -2394,7 +2396,7 @@ and subscribes topics with plain POSTs. The old routes stay.
   explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
 - Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `explorer:{json [[project, worktree], ...]}` (the
-  worktree filter belongs to that subscription) and `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
+  worktree filter belongs to that subscription) and `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `setup:{thread}` sends the thread's setup action (`ThreadSetup`, or `null` when it has none) first and again each time it differs: a state change, a cancel, or its process ending (the manager's change signal; a thread nobody has is 404, a deleted one answers `closed`). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
   newest answers `resync`. The other topics send a snapshot on subscribe and `seq: null`.
 - `vcs-branch:` sends, first and per worktree, `{project_id, worktree_id, branch, detached, head, upstream, ahead, behind}` read
   from Git now (`branch` is null when HEAD is detached; the counts are against the upstream, 0 with none), then one more frame
@@ -4379,6 +4381,7 @@ every method, path and which routes need a credential.
 | `GET, POST /api/skills/profiles`, `DELETE /api/skills/profiles/:id` | Profiles |
 | `GET /api/usage?days=` | `UsageReport` from local history, rescanned on each read; each engine row names its `history_path` (`~/` under the person's home, absolute elsewhere, `null` with no local history) |
 | `POST /api/usage/refresh?days=` | Forgets scans and limits, then reports |
+| `GET /api/usage/scan` | `UsageScanProgress`: `running` and, per engine, `files_done` against `files_total` (0 until the files are listed). Reads atomics, never the scan cache, so it answers mid-scan. One scan at a time: a read or refresh that arrives while one runs joins it |
 | `GET /api/limits?force=` | `LimitsOverview`: pooled windows, each engine, and what could not be read |
 | `GET /api/engines/:id/limits?force=`, `GET /api/threads/:id/limits?force=` | `EngineLimits`; `422 unsupported` if the engine reports none |
 | `GET /api/engines/:id/models?refresh=` | `EngineModels`: models with their options, engine-wide options, agents, output styles, `remembered` |

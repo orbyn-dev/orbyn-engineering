@@ -75,7 +75,7 @@ impl RunManager {
         checkout: &Path,
         confinement: Confinement,
     ) -> Result<Confinement> {
-        use crate::host::confine::read_only::{outside_writable, tracked_files};
+        use crate::host::confine::read_only::close_checkout;
         let Some(brief) = self.store.crew_brief(task_id)? else {
             return Err(CoreError::EngineUnavailable(
                 "A crew worker could not be restricted to its files: its brief is not there."
@@ -91,10 +91,7 @@ impl RunManager {
                 (path.to_owned(), tree)
             })
             .collect();
-        let Some(tracked) = tracked_files(checkout)? else {
-            return Ok(confinement);
-        };
-        confinement.with_read_only(checkout, &outside_writable(&tracked, &writable))
+        close_checkout(confinement, checkout, &writable)
     }
 }
 

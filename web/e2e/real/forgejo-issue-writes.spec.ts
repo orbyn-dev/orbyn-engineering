@@ -141,6 +141,7 @@ test("a reaction on the issue: add writes once, a second add writes nothing, rem
     "POST /issues/1/reactions",
     "GET /issues/1",
     "GET /issues/1/comments",
+    "GET /issues/1/timeline",
     "GET /issues/1/reactions",
   ]);
   expect(writes(from).map((request) => request.body)).toEqual([{ content: "+1" }]);

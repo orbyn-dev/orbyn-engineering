@@ -344,12 +344,17 @@ it("a new file has no earlier version to go back to, so it offers no Revert hunk
 
 it("two reverts keep two undos: Undo takes the newest first", async () => {
   const user = userEvent.setup();
-  const { save } = setup();
+  const { save, diff } = setup();
   await open();
   for (let again = 0; again < 2; again += 1) {
+    const reads = diff.mock.calls.length;
     await user.click(screen.getByRole("button", { name: "Revert hunk" }));
     await user.click(within(await screen.findByRole("dialog", { hidden: true })).getByRole("button", { name: "Revert hunk" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(again + 1));
+    // The save having been called is not the revert having finished, and in the second round the first revert's message is already on
+    // screen, so `findByRole("status")` answers at once with the old one. A revert that is still writing ignores the next Undo
+    // (`busy`). The panel reads the diff again only once the revert is over and its message is set, which is what to wait for.
+    await waitFor(() => expect(diff.mock.calls.length).toBeGreaterThan(reads), READY);
     await screen.findByRole("status");
   }
   await user.click(screen.getByRole("button", { name: /^Undo/ }));

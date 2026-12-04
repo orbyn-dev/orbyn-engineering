@@ -17,15 +17,15 @@ with the same fields only when a single marked-terminal write path already exist
 | Field | Type | Rules |
 | --- | --- | --- |
 | `id` | string | Service-made, unique within the terminal, never reused. Opaque to the web, which keeps it as a map key, never as an object key or a path. |
-| `command` | string or null | The command line, one line, redacted by the service's secret rules, at most 4096 characters (cut, not wrapped). Null when the shell sent no line. |
+| `command` | string or null | The command line, one line, redacted by the service's secret rules, at most 4096 characters (cut, not wrapped). Redaction runs before the cut. Null when the shell sent no line. |
 | `started_at` | string | RFC 3339, UTC. When output started (the `C` mark). |
 | `ended_at` | string or null | When the `D` mark arrived. Null while the command runs. |
 | `exit_code` | integer or null | From OSC 133 `D;<code>`. Null while running, or when the shell sent no code. |
-| `cwd` | string or null | The working directory at the `C` mark when the shell reports it (OSC 7 or 633 `P;Cwd=`). Shown as a label only; the web never opens it. |
+| `cwd` | string or null | The working directory at the `C` mark when the shell reports it (OSC 7 or 633 `P;Cwd=`), at most 4096 characters (cut after redaction). Shown as a label only; the web never opens it. |
 | `output_bytes` | integer | Bytes of output kept for the block (after redaction and the caps below). |
 | `truncated` | boolean | True when bytes were dropped from the top of this block's output because of a cap. |
 | `dropped_lines` | integer | Lines dropped from the top; 0 unless `truncated`. |
-| `hidden_count` | integer, optional | How many values the secret rules hid in the command, the working directory and the output kept so far (each shows as a run of dots). Absent when none. Not lowered when the top of the output is dropped; reset to the command's own count when a full-screen program clears the output. The web draws this count; it never recomputes it or counts dots. |
+| `hidden_count` | integer, optional | How many values the secret rules hid in the command, the working directory and the output kept so far (each shows as a run of dots). Absent when none. Not lowered when the top of the output is dropped; reset to the command's own count when a full-screen program clears the output. A value wholly past the command or cwd cut is not counted; one the cut lands inside is counted once. The web draws this count; it never recomputes it or counts dots. |
 | `fullscreen` | boolean | True when the program used the alternate screen. Its output is not kept: `output_bytes` is 0 and the output route answers an empty page. The block shows "Full-screen program, output not kept". |
 
 The service keeps the output as text, not as the raw byte stream: the bytes are decoded as UTF-8 (invalid sequences replaced), and the
@@ -198,12 +198,13 @@ them through the production client above.
    block ends at `D`, at the next `A` or `C` when no `D` arrived, or when the terminal closes. A block that used the alternate screen
    keeps no output: `output_bytes` is 0 and the output route answers an empty page.
 4. **Text is stored plain.** Bytes are decoded as UTF-8 lossily, then CSI, OSC, DCS and every other ESC sequence and every control
-   character except newline and tab are removed; a carriage return that redraws a line keeps the last text of that line. `command` is
-   one line, cut (not wrapped) at 4096 characters, taken from `633;E` when the shell sent it and null otherwise.
-5. **Redaction runs before storage.** Every command and every chunk of output goes through the `Redactor` for `Surface::Terminal`
-   through one `redact(text) -> text` in the block store before it is stored, and again before it is answered. If no redactor can be
-   obtained the store keeps nothing and the list is empty. Nothing logs command text or output; a log line names the terminal id, block
-   id and a byte count.
+   character except newline and tab are removed; a carriage return that redraws a line keeps the last text of that line. `command` and
+   `cwd` are redacted first, then cut (not wrapped) at 4096 characters; `command` is taken from `633;E` when the shell sent it and
+   null otherwise.
+5. **Redaction runs before storage.** Every command, working directory and every chunk of output goes through the `Redactor` for
+   `Surface::Terminal` through one `redact(text) -> text` in the block store before it is stored, and again before it is answered. If no
+   redactor can be obtained the store keeps nothing and the list is empty. Nothing logs command text or output; a log line names the
+   terminal id, block id and a byte count.
 6. **Cursors are opaque and validated.** A cursor into text the service dropped is `410 cursor_expired`; a malformed cursor is
    `422 bad_cursor`; a gone thread, terminal or block is `404 not_found`, and a thread the person cannot open answers the same `404`.
    Output pages never cut a UTF-8 character and prefer a line boundary.

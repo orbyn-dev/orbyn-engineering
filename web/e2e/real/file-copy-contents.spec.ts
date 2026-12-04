@@ -68,7 +68,7 @@ async function openFile(page: import("@playwright/test").Page, name: string) {
   await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
 }
 
-test("Save file raises the Download started toast, and a file too big to read in full cannot be copied", async ({ page, context }) => {
+test("Save file raises the Download started toast, and a file too big to read in full is not opened, so there is nothing to copy", async ({ page, context }) => {
   test.setTimeout(90_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(service.page).origin });
   writeFileSync(join(service.repo, "save-me.md"), "# Save me\n");
@@ -88,6 +88,11 @@ test("Save file raises the Download started toast, and a file too big to read in
   await expect(page.getByText("Download started")).toBeVisible();
 
   await openFile(page, "too-big.txt");
-  await expect(page.locator(".files-viewer").getByRole("button", { name: "Copy contents" })).toBeDisabled({ timeout: 30_000 });
-  await expect(page.locator(".files-viewer").getByRole("link", { name: "Save file" })).toBeVisible();
+  // editor-large: over the cap nothing is read and the editor's own frame draws no panel bar, so neither Copy contents nor
+  // Save file is offered until the person asks for the whole file.
+  const big = page.locator(".files-viewer");
+  await expect(big.getByText("Not opened · 5 MiB.")).toBeVisible({ timeout: 30_000 });
+  await expect(big.getByRole("button", { name: "Open anyway" })).toBeVisible();
+  await expect(big.getByRole("button", { name: "Copy contents" })).toHaveCount(0);
+  await expect(big.getByRole("link", { name: "Save file" })).toHaveCount(0);
 });
