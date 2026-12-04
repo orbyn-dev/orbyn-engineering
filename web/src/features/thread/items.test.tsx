@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
@@ -74,7 +74,15 @@ it("offers Resend on a lost-conversation failure", () => {
   expect(screen.getByRole("button", { name: "Resend" })).toBeTruthy();
 });
 
-it("shows no Resend and keeps the code pill for another failure", () => {
+it("x-chat-error: a failed run is a red notice with Run failed, the service's message and its error code", () => {
+  view(failedLog("Claude Code exited with code 1"));
+  const notice = screen.getByRole("alert");
+  expect(within(notice).getByText("Run failed")).toBeInTheDocument();
+  expect(within(notice).getByText("Claude Code exited with code 1")).toBeInTheDocument();
+  expect(within(notice).getByText("engine_failed")).toBeInTheDocument();
+});
+
+it("x-chat-error: shows no Resend and keeps the code pill for another failure", () => {
   view(failedLog("Codex exited unexpectedly with status 137."));
   expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
   expect(screen.getByText("engine_failed")).toBeTruthy();

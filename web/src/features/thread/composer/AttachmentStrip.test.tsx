@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AttachmentStrip, type ShownAttachment } from "./AttachmentStrip";
 
@@ -55,4 +55,17 @@ it("turns a failed photo red with its reason, a retry and a remove", () => {
   screen.getByRole("button", { name: "Retry IMG_4021.HEIC" }).click();
   expect(retry).toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Remove IMG_4021.HEIC" })).toBeInTheDocument();
+});
+
+it("x-chat-attach: draws an image with its thumbnail and a file as a chip above the composer, each with a Remove, and says Uploading for one still being added", () => {
+  const adding: ShownAttachment = { key: "trace.zip", file: new File(["x"], "trace.zip"), name: "trace.zip", preview: null, id: null, failure: null };
+  render(<AttachmentStrip attachments={[entry("signin-2.png", "blob:signin"), entry("login-error.log", null), adding]} setAttachments={vi.fn()} startUpload={vi.fn()} />);
+  const strip = screen.getByRole("list", { name: "Attachments" });
+  const chips = within(strip).getAllByRole("listitem");
+  expect(chips.map((chip) => chip.querySelector("span[title], span:not(.sr-only)")?.textContent)).toEqual(["signin-2.png", "login-error.log", "trace.zip"]);
+  expect(chips[0]?.querySelector("img.attachment-thumb")).not.toBeNull();
+  expect(chips[1]?.querySelector("img")).toBeNull();
+  expect(within(chips[2]!).getByRole("status")).toHaveTextContent("Uploading");
+  expect(within(chips[0]!).queryByRole("status")).toBeNull();
+  for (const name of ["signin-2.png", "login-error.log", "trace.zip"]) expect(within(strip).getByRole("button", { name: `Remove ${name}` })).toBeInTheDocument();
 });

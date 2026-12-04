@@ -5,10 +5,11 @@ import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
 import type { HistorySession } from "../../generated/HistorySession";
 import { HistoryImportStep } from "./HistoryImportStep";
-import { hasHistoryImportTask } from "./historyImport";
+import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
+import { WELCOME_STEPS } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button } from "../../ui/controls";
@@ -213,6 +214,8 @@ const STEPS = [
 
 /** The step after access, shown only when the scan found sessions to bring in. It is the last step either way. */
 const HISTORY_STEP = STEPS.length;
+// Settings and the command palette reopen the welcome at this number; keep it the one the wizard shows last.
+if (WELCOME_STEPS[2].at !== HISTORY_STEP) throw new Error("The welcome's history step moved; update WELCOME_STEPS.");
 
 /** The sessions the import step would bring in: in a trusted project and not already a thread. */
 const importableSessions = (sessions: readonly HistorySession[] | undefined): HistorySession[] =>
@@ -247,6 +250,14 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   // The sessions a fresh scan at Continue found to bring in. Filled by done() after the access save,
   // so a project added in step 2 counts; the import step reads it as its `sessions` prop.
   const [toImport, setToImport] = useState<HistorySession[]>([]);
+  // Whether the scan was read for this wizard: the Continue path reads it before opening the step, so only a
+  // wizard reopened straight at the history step still has to look.
+  const [scanned, setScanned] = useState(false);
+  // A failed read is not an empty result: the step says it could not look, and offers Scan again.
+  const [scanFailed, setScanFailed] = useState(false);
+  // A welcome opened again with a finished import that left sessions behind starts from a fresh scan, so the
+  // step can offer them again instead of showing a dead end. Runs once, as the wizard mounts.
+  useState(() => dropFailedImport());
   const finish = () => {
     useUi.getState().setPrefs({ welcomeDone: true });
     setStep(null);
@@ -288,20 +299,52 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
         finalize();
         return;
       }
+      setScanned(true);
+      setScanFailed(false);
       setToImport(fresh);
-      if (fresh.length > 0) setStep(HISTORY_STEP);
-      else finalize();
+      // An empty scan is not an error and not a reason to close: the step says so and offers Scan again.
+      setStep(HISTORY_STEP);
     } catch (failure) {
       pushToast(`Couldn't save the access mode. ${toFailure(failure).message}`);
     } finally {
       setSaving(false);
     }
   };
+  // Scan again, from the step's empty state or on reopening straight at the step. A failed read stays on the step.
+  const scanAgain = async () => {
+    try {
+      setToImport(importableSessions((await scanHistory()).sessions));
+      setScanFailed(false);
+    } catch (failure) {
+      setScanFailed(true);
+      pushToast(`Couldn't scan for agent history. ${toFailure(failure).message}`);
+    } finally {
+      setScanned(true);
+    }
+  };
+  const onHistory = step === HISTORY_STEP;
+  useEffect(() => {
+    if (onHistory && !scanned && !hasHistoryImportTask()) void scanAgain();
+    // Runs when the step opens; scanAgain only reads state setters and the scan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onHistory]);
+  if (step === HISTORY_STEP && !scanned && !hasHistoryImportTask()) {
+    // Reopened straight at this step: the scan has not been read yet, so say so rather than claim there is nothing.
+    return (
+      <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
+        <Stepper step={3} />
+        <h2 id="welcome-title">Bring in your agent history</h2>
+        <p role="status" className="welcome-quiet">
+          Looking for past sessions…
+        </p>
+      </section>
+    );
+  }
   if (step === HISTORY_STEP) {
     return (
       <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
         <Stepper step={3} />
-        <HistoryImportStep sessions={toImport} onBack={() => setStep(STEPS.length - 1)} onFinish={finalize} />
+        <HistoryImportStep sessions={toImport} onBack={() => setStep(STEPS.length - 1)} onFinish={finalize} onScanAgain={scanAgain} scanFailed={scanFailed} />
       </section>
     );
   }
