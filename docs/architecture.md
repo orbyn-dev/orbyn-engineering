@@ -1665,7 +1665,7 @@ lower the schema marker or reopen this database with an older cleanup writer.
 Storage cleanup removes logs, browser artifacts and worktrees settled past their
 retention. A worktree goes only through `git worktree remove` with no force, so Git
 keeps uncommitted work. Candidates observed as owned by another live thread are
-kept. Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
+kept. A preview group counts both as `held`; `held_in_use` counts those kept for a live thread, and each such entry says why in `held_by` (`changes` or `thread`). Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
 is a whole number of days from 1 through 90, or null/absent for Off. The hourly
 lifecycle tick then runs a real pass when no report is stored or its `ran_at` is at
 least that many days old, and records the report like a manual run. A pass already

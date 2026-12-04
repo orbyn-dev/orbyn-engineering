@@ -152,6 +152,7 @@ fn sweep(folder: &Path, kind: &str, age: i64, dry_run: bool, entries: &mut Vec<C
                 eligible: true,
                 bytes: dry_run.then(|| item.metadata().map_or(0, |meta| meta.len())),
                 project: None,
+                held_by: None,
             });
         }
     }
@@ -388,6 +389,7 @@ impl Core {
                         count: 0,
                         bytes: 0,
                         held: 0,
+                        held_in_use: 0,
                     });
                     groups.len() - 1
                 });
@@ -396,6 +398,9 @@ impl Core {
                 groups[index].bytes += entry.bytes.unwrap_or(0);
             } else {
                 groups[index].held += 1;
+                if entry.held_by.as_deref() == Some("thread") {
+                    groups[index].held_in_use += 1;
+                }
             }
         }
         Ok(CleanupPreview {
@@ -498,6 +503,7 @@ impl Core {
                         id: project.id.clone(),
                         name: project.name.clone(),
                     }),
+                    held_by: shared.then(|| "thread".to_owned()),
                 };
                 let mut partial = false;
                 if shared {
@@ -510,6 +516,7 @@ impl Core {
                         .map_or(true, |out| !text(&out).is_empty());
                     if dirty {
                         entry.eligible = false;
+                        entry.held_by = Some("changes".to_owned());
                         "Has uncommitted work, which Git keeps".clone_into(&mut entry.reason);
                     } else {
                         let (bytes, cut) = tree_size(Path::new(&worktree.path));
@@ -532,6 +539,7 @@ impl Core {
                 {
                     // The state read a moment ago no longer holds: leave the folder.
                     entry.eligible = false;
+                    entry.held_by = Some("changes".to_owned());
                     "Changed while it was being checked".clone_into(&mut entry.reason);
                 } else {
                     // No run can start in this folder from here until the remove ends, and the
@@ -540,6 +548,7 @@ impl Core {
                     let _fence = self.workspace.fence_removal(&root);
                     if self.worktree_in_use(&root, &thread.id)? {
                         entry.eligible = false;
+                        entry.held_by = Some("thread".to_owned());
                         "Another active thread uses it".clone_into(&mut entry.reason);
                     } else {
                         let removed = git(
