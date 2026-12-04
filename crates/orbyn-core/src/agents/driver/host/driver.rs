@@ -209,6 +209,7 @@ fn begin_failed(family: &str, resume: bool, engine_id: &str, error: RequestError
     refused(error)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn begin(
     connection: &Arc<Connection>,
     family: &str,

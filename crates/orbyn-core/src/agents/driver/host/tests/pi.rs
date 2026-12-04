@@ -353,8 +353,12 @@ async fn pi_is_sent_the_workspace_context_with_the_prompt_and_a_resume_keeps_its
     run.resume = Some("/pi/sessions/earlier.jsonl".into());
     let (events, outcome) = start(&driver, run).await.unwrap().outcome().await;
     assert_eq!(outcome, EngineOutcome::Completed);
-    let log = rig.log();
-    let send = log.iter().find(|r| r["type"] == "send").expect("a send");
+    let raw: Vec<serde_json::Value> = rig
+        .raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let send = raw.iter().find(|r| r["type"] == "send").expect("a send");
     assert_eq!(
         send["message"], "context\n\nask",
         "Pi has no context channel"
@@ -394,9 +398,13 @@ async fn a_pi_instances_configured_launch_arguments_reach_the_host_at_open() {
     let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into())
         .with_args(vec!["--account".into(), "work".into()]);
     start(&driver, spec("args")).await.unwrap().outcome().await;
-    let open = rig
-        .log()
-        .into_iter()
+    let raw: Vec<serde_json::Value> = rig
+        .raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let open = raw
+        .iter()
         .find(|request| request["type"] == "open")
         .unwrap();
     assert_eq!(

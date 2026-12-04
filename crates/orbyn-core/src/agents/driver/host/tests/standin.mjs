@@ -596,7 +596,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     engineSessionId: request.engineSessionId,
     resumeAt: request.resumeAt,
     confinement: Boolean(request.confinement),
-    ...(family === "pi" ? { message: request.message, options: request.options } : {}),
     ...((family === "acp" || family === "cursor") ? { options: request.options, sessionId: request.sessionId, agent: request.agent, cwd: request.cwd } : {}),
   });
   const handler = handlers[request.type];
