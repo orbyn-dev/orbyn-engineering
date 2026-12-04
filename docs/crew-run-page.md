@@ -78,6 +78,37 @@ invalid_input`.
 The web asks only while Crew Preview is on, where a Crew route would otherwise answer 404 (`useCrewFlag`); any other failure
 than a 404 is reported to its caller and draws no tab either, so the pull request page's own read is never affected.
 
+## Saving the page: host commands (built, host only)
+
+Built (host); the web drawing of Save as file, Show in Finder and the error line (frames `runpage-publish-menu`,
+`runpage-published`, `runpage-publish-error`) is pending. The page builds the HTML text; the shell shows the system save
+dialog and writes it. Only the product document's main window may call either command, and a page reaches a save dialog or
+the file manager through these two commands only (no dialog or opener capability is granted).
+
+`save_run_page` takes `{ name: string, contents: string }`:
+
+- The dialog is titled "Save run page", filters to HTML, pre-fills nothing but a plain suggested file name made from
+  `name` (separators, `..`, control characters and Windows-reserved characters removed, at most 100 characters, `.html`
+  forced; an empty name becomes `run-page.html`), and remembers the last folder.
+- Answers `"<chosen absolute path>"` once the file is written, or `null` when the person cancelled (nothing written).
+  A path chosen without an extension gets `.html`.
+- `contents` is UTF-8 text of at most 8 MiB (8388608 bytes), else `too_large` before any dialog opens.
+- The write goes to a temporary file beside the target and is renamed into place, so a failure leaves any older file as it
+  was and no partial file.
+- A failure rejects with `{ "code": "forbidden" | "unavailable" | "too_large" | "write_failed", "reason": string }`.
+  `forbidden`: not the product main window. `unavailable`: the dialog could not open. `write_failed`: `reason` is the
+  operating system's text (for example `Permission denied (os error 13)`), one line, at most 200 characters, with the
+  chosen path, its folder and the file name replaced by `…`, so no username or folder leaks; the page already knows the path
+  it chose. Reasons for the other codes are fixed English sentences.
+
+`reveal_saved_run_page` takes `{ path: string }` and answers `null` after showing the file in Finder, Explorer or the
+file manager. Only a path this process returned from `save_run_page` (the last 16) is accepted. It rejects with one of the
+bare strings `"forbidden"`, `"unknown_path"` (never saved by this process, or evicted), `"missing"` (the file is gone) or
+`"unavailable"` (the file manager did not open). The page can never reveal a path it names itself.
+
+The save dialog and the file-manager reveal cannot run in unit tests; the name, size cap, error shape, path allowlist and
+atomic write are unit-tested in `desktop/src-tauri/src/run_page_save.rs`, and the dialog and reveal need a by-hand try in a built app.
+
 ## Not built yet
 
 The page now uses the read for the prompt, each check (outcome, exit code, duration and, once final, command and proves),
@@ -93,3 +124,5 @@ have.
   and why), while the diff is not on the run page at all, so a chooser cannot offer the sections the frame names. One
   limited to the sections this page does have would be a different panel, so it waits on the plan rows and the route
   table instead of inventing them.
+- Save as file, Show in Finder, Copy the path and the "Couldn't save the file" line (`runpage-published`,
+  `runpage-publish-error`) are not drawn: the host commands above are built, the web side is pending.

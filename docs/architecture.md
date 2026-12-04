@@ -2936,9 +2936,9 @@ characters, without words that look like a path, an address (`host:port`), an `@
 value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
-There are no default core/plugin command permissions. Of the six app-owned commands,
-the product document may call only `crew_presence`, `person_key` and `pick_folder` (the native folder dialog for folder path fields;
-it accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing); the main window
+There are no default core/plugin command permissions. Of the app-owned commands,
+the product document may call only `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields;
+it accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: it writes the page's text, at most 8 MiB, where the person chose and returns that path or null) and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16); the main window
 capability and each command's runtime origin check enforce that split. The explicit
 macOS title-bar capability grants only dragging and toggle-maximize. The startup document is embedded,
 has no frames or external resources, and displays errors as text. Product actions ask
