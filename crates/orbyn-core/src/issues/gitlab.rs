@@ -5,7 +5,7 @@
 
 use super::frame::cut;
 use super::host::{tracker_origin_override, validate_host};
-use super::query::{AssigneeFilter, IssueQuery, MAX_LIMIT, StateFilter};
+use super::query::{AssigneeFilter, IssueQuery, IssueSort, MAX_LIMIT, StateFilter};
 use super::{
     IssueEdit, IssueSource, MAX_SCOPE_BYTES, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue,
     ScopeList,
@@ -1268,7 +1268,14 @@ impl IssueSource for GitLab {
                 }
                 .to_owned(),
             ),
-            ("order_by", "updated_at".to_owned()),
+            (
+                "order_by",
+                match query.sort {
+                    IssueSort::Updated => "updated_at",
+                    IssueSort::Created => "created_at",
+                }
+                .to_owned(),
+            ),
             ("sort", "desc".to_owned()),
             ("per_page", per_page.to_string()),
             ("page", page.to_string()),

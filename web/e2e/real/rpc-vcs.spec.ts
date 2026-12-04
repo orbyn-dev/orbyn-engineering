@@ -74,7 +74,7 @@ test("branches, refs, refresh-status, the diff, one commit and commits read thro
 test("the project pull, git init and the worktree list and removal routes answer", async () => {
   // Pull runs on the branch with an upstream (main); the earlier test left the checkout on rpc-ref.
   expect(await status("POST", `/api/threads/${threadId}/branches/switch`, { name: "main" })).toBe(204);
-  expect(await status("POST", `/api/projects/${projectId}/pull`)).toBe(204);
+  expect(await api("POST", `/api/projects/${projectId}/pull`)).toEqual({ status: "up_to_date", branch: "main", upstream: "origin/main" });
 
   const plain = await api<{ id: string; is_git: boolean; path: string }>("POST", "/api/projects/add", { path: service.folder });
   await api("POST", `/api/projects/${plain.id}/trust`);
