@@ -11,7 +11,7 @@ export type VcsStatus = {
  */
 branch: string | null, detached: boolean, 
 /**
- * The abbreviated checked-out commit.
+ * The abbreviated checked-out commit; empty on a branch with no commit yet.
  */
 head: string, 
 /**
