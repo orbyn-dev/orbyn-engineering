@@ -37,6 +37,11 @@ pub(crate) fn native_sessions() -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The fake agent speaks ACP version 2: it has no `session/load` and reopens a saved session with `session/resume`.
+pub(crate) fn acp_v2() -> bool {
+    std::env::var("ORBYN_FAKE_ACP_VERSION").is_ok_and(|v| v == "2")
+}
+
 /// A test has the fake agent answer `session/prompt` the way ACP version 2 does: accepted now, finished later.
 pub(crate) fn acp_async_turns() -> bool {
     std::env::var_os("ORBYN_FAKE_ACP_ASYNC_TURN").is_some()
@@ -71,7 +76,7 @@ pub(crate) fn acp() {
                     "code": -32602, "message": "unsupported protocol version" } }));
             }
 
-            "initialize" if std::env::var("ORBYN_FAKE_ACP_VERSION").is_ok_and(|v| v == "2") => {
+            "initialize" if acp_v2() => {
                 // Version 2's own shape: `info` and `capabilities.session`.
                 record_launch("acp-initialize", &[message["params"].to_string()]);
 
@@ -179,6 +184,37 @@ pub(crate) fn acp() {
                 let next = (start + size < all.len()).then(|| (start + size).to_string());
 
                 acp_send(json!({ "id": id, "result": { "sessions": page, "nextCursor": next } }));
+            }
+
+            "session/load" if acp_v2() => acp_send(json!({ "id": id, "error": {
+                "code": -32601, "message": "session/load was removed in version 2" } })),
+
+            "session/resume" if native_dir().is_some() => {
+                record_launch("acp-resume", &[message["params"].to_string()]);
+
+                let wanted = message["params"]["sessionId"].as_str().unwrap_or_default();
+
+                match native_sessions()
+                    .into_iter()
+                    .find(|row| row["sessionId"] == wanted)
+                {
+                    Some(row) => {
+                        *session = wanted.to_owned();
+
+                        // Version 2 replays history only when the client asks for it.
+                        if message["params"]["replayFrom"]["type"] == "start" {
+                            for update in row["history"].as_array().cloned().unwrap_or_default() {
+                                acp_update(wanted, update);
+                            }
+                        }
+
+                        acp_send(json!({ "id": id, "result": {} }));
+                    }
+
+                    None => acp_send(
+                        json!({ "id": id, "error": { "code": -32002, "message": "no such session" } }),
+                    ),
+                }
             }
 
             "session/load" if native_dir().is_some() => {

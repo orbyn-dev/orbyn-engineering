@@ -120,6 +120,47 @@ pub(super) fn is_idle_update(update: &Value) -> bool {
         && update.get("state").and_then(Value::as_str) == Some("idle")
 }
 
+/// How a saved session is reopened to read its history.
+pub(super) struct LoadCall {
+    pub(super) method: &'static str,
+    pub(super) params: Value,
+    /// Whether the agent replays the history as `session/update` notifications.
+    pub(super) replays: bool,
+}
+
+/// Version 1 reopens a session with `session/load` (history replayed) or, without it,
+/// `session/resume` (nothing replayed). Version 2 removed `session/load`: `session/resume`
+/// takes `replayFrom`, and `{"type":"start"}` replays the whole conversation first.
+/// Reference: T3 Code (MIT, T3 Tools Inc.), `packages/effect-acp/src/_generated/schema.gen.ts`
+/// (`ResumeSessionRequest`, `ReplayFrom`).
+pub(super) fn load_call(
+    caps: &AcpSessionCapabilities,
+    v2_wire: bool,
+    id: &str,
+    cwd: &Path,
+) -> LoadCall {
+    let mut params =
+        json!({"sessionId": id, "cwd": cwd, "mcpServers": [], "additionalDirectories": []});
+    if v2_wire {
+        params["replayFrom"] = json!({"type": "start"});
+        return LoadCall {
+            method: "session/resume",
+            params,
+            replays: true,
+        };
+    }
+    let method = if caps.can_load {
+        "session/load"
+    } else {
+        "session/resume"
+    };
+    LoadCall {
+        method,
+        params,
+        replays: caps.can_load,
+    }
+}
+
 fn from_v2(init: &Value) -> Value {
     let session = init
         .pointer("/capabilities/session")
@@ -506,37 +547,47 @@ pub(super) async fn perform(
             }
         };
         let caps = capabilities(&init);
+        let v2_wire = is_v2_wire(&init);
         match op {
             Operation::Capabilities => Ok(Output::Capabilities(caps)),
             Operation::List { cwd, cursor } if caps.can_list => {
                 let mut params = json!({"cwd": cwd});
-                if let Some(cursor) = cursor { params["cursor"] = json!(cursor); }
+                if let Some(cursor) = cursor {
+                    params["cursor"] = json!(cursor);
+                }
                 let (reply, _) = connection.call("session/list", params, None, None).await?;
                 Ok(Output::Page(parse_page(&reply, caps)?))
             }
             Operation::Load { cwd, id } if caps.can_load || caps.can_resume => {
                 let mut mapper = UpdateMapper::historical();
-                let method = if caps.can_load { "session/load" } else { "session/resume" };
-                let (_, mut events) = connection.call(
-                    method,
-                    json!({"sessionId": id, "cwd": cwd, "mcpServers": [], "additionalDirectories": []}),
-                    Some(&mut mapper), Some(id),
-                ).await?;
+                let call = load_call(&caps, v2_wire, id, cwd);
+                let (_, mut events) = connection
+                    .call(call.method, call.params, Some(&mut mapper), Some(id))
+                    .await?;
                 for event in mapper.close() {
-                    if let EngineEvent::Agui(event) = event { events.push(event); }
+                    if let EngineEvent::Agui(event) = event {
+                        events.push(event);
+                    }
                 }
-                if !caps.can_load && !events.is_empty() {
-                    return Err(CoreError::EngineUnavailable("The agent replayed history while resuming.".into()));
+                if !call.replays && !events.is_empty() {
+                    return Err(CoreError::EngineUnavailable(
+                        "The agent replayed history while resuming.".into(),
+                    ));
                 }
                 Ok(Output::Replay(NativeSessionReplay { events }))
             }
             Operation::Delete { id } if caps.can_delete => {
-                connection.call("session/delete", json!({"sessionId": id}), None, None).await?;
+                connection
+                    .call("session/delete", json!({"sessionId": id}), None, None)
+                    .await?;
                 Ok(Output::Deleted)
             }
-            _ => Err(CoreError::Unsupported("This agent does not support this native session operation.".into())),
+            _ => Err(CoreError::Unsupported(
+                "This agent does not support this native session operation.".into(),
+            )),
         }
-    }.await;
+    }
+    .await;
     connection.close().await;
     result
 }

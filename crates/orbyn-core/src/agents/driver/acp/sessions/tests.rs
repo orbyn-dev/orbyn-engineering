@@ -752,3 +752,49 @@ fn an_idle_state_update_is_how_a_version_two_turn_ends() {
         assert!(!is_idle_update(&update), "{update}");
     }
 }
+
+fn caps_and_wire(reply: Value) -> (orbyn_contracts::AcpSessionCapabilities, bool) {
+    let init = accept_version(reply, true).unwrap();
+    (capabilities(&init), is_v2_wire(&init))
+}
+
+#[test]
+fn a_version_two_agent_reopens_a_saved_session_with_resume_and_a_replay_cursor() {
+    // Version 2 removed `session/load`; `session/resume` takes `replayFrom` to replay the history.
+    let (caps, wire) = caps_and_wire(
+        json!({"protocolVersion": 2, "info": {"name": "a"}, "capabilities": {"session": {}}}),
+    );
+    let call = load_call(&caps, wire, "s1", Path::new("/project"));
+    assert_eq!(call.method, "session/resume");
+    assert!(call.replays);
+    assert_eq!(call.params["sessionId"], "s1");
+    assert_eq!(call.params["cwd"], "/project");
+    assert_eq!(call.params["replayFrom"], json!({"type": "start"}));
+    assert_eq!(call.params["mcpServers"], json!([]));
+}
+
+#[test]
+fn a_version_one_agent_reopens_a_saved_session_as_before() {
+    let load = json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true,
+        "sessionCapabilities": {"resume": {}}}});
+    let (caps, wire) = caps_and_wire(load);
+    let call = load_call(&caps, wire, "s1", Path::new("/project"));
+    assert_eq!(call.method, "session/load");
+    assert!(call.replays);
+    assert!(call.params.get("replayFrom").is_none());
+    let resume_only = json!({"protocolVersion": 1, "agentCapabilities": {
+        "sessionCapabilities": {"resume": {}}}});
+    let (caps, wire) = caps_and_wire(resume_only);
+    let call = load_call(&caps, wire, "s1", Path::new("/project"));
+    assert_eq!(call.method, "session/resume");
+    assert!(!call.replays, "version 1's resume replays nothing");
+    assert!(call.params.get("replayFrom").is_none());
+    // Version 2 in version 1's shape (Kiro) keeps loadSession and does not ask for a replay cursor.
+    let kiro = json!({"protocolVersion": 2, "agentInfo": {"name": "k"}, "agentCapabilities": {
+        "loadSession": true}});
+    let (caps, wire) = caps_and_wire(kiro);
+    assert_eq!(
+        load_call(&caps, wire, "s1", Path::new("/project")).method,
+        "session/load"
+    );
+}

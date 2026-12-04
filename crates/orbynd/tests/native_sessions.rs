@@ -326,6 +326,43 @@ async fn sessions_are_listed_imported_continued_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_version_two_agent_reopens_a_saved_session_with_resume_and_a_replay_cursor() {
+    // Version 2 has no `session/load`: the fake agent refuses it, and replays on `session/resume` only when asked.
+    let w = world(&[("ORBYN_ACP_V2", "1"), ("ORBYN_FAKE_ACP_VERSION", "2")]).await;
+    let (code, imported) = w.import("agent", "s1").await;
+    assert_eq!(code, 200, "{imported}");
+    let thread = imported["thread_id"].as_str().unwrap().to_owned();
+    let history = w
+        .service
+        .events_until(&thread, None, |e| {
+            e["event"]["type"] == "TEXT_MESSAGE_END" && e["event"]["messageId"] == "acp-history-2"
+        })
+        .await;
+    assert_eq!(text_of(&history), "earlier questionearlier answer");
+    assert!(
+        launches(&w.launch, "acp-load").is_empty(),
+        "version 2 has no session/load"
+    );
+    let resumes = launches(&w.launch, "acp-resume");
+    let first: Value = serde_json::from_str(resumes[0]["args"][0].as_str().unwrap()).unwrap();
+    assert_eq!(first["sessionId"], "s1");
+    assert_eq!(first["replayFrom"], json!({"type": "start"}));
+
+    // A later turn resumes the same session and asks for no replay.
+    let before = launches(&w.launch, "acp-resume").len();
+    w.service.admit(&thread, "continue").await;
+    assert_eq!(w.service.finished(&thread).await, "completed");
+    let resumes = launches(&w.launch, "acp-resume");
+    assert!(resumes.len() > before);
+    let last: Value =
+        serde_json::from_str(resumes.last().unwrap()["args"][0].as_str().unwrap()).unwrap();
+    assert!(last.get("replayFrom").is_none(), "{last}");
+    let text = text_of(&w.service.all_events(&thread).await);
+    assert_eq!(text.matches("earlier answer").count(), 1, "{text}");
+    drop(w.dir);
+}
+
+#[tokio::test]
 async fn a_session_the_project_does_not_list_is_neither_imported_nor_deleted() {
     let w = world(&[]).await;
     for id in ["elsewhere", "missing"] {
