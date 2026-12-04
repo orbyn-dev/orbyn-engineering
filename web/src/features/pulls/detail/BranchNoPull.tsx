@@ -17,7 +17,11 @@ const PUSH_PLAN: Plan = PLANS.find((entry) => entry.label === "Push")!.plan;
 
 const files = (count: number) => `${count} ${count === 1 ? "file" : "files"} changed`;
 
-/** The thread that works on this branch of this project, when there is one: it holds the drafted title and the checkout the dialog acts on. */
+/**
+ * The thread that works on this branch of this project, when there is one: it holds the drafted title and the checkout the dialog
+ * acts on. Only a thread with its own worktree names its branch. A thread in the project checkout carries just a `cwd`, and the
+ * client has no read of the branch that checkout is on, so matching it would offer to push whatever branch happens to be checked out.
+ */
 const useBranchThread = (projectId: string, branch: string): Thread | undefined =>
   useWorkspace((state) =>
     Object.values(state.threads).find((thread) => thread.project_id === projectId && thread.worktree?.branch === branch && !thread.lifecycle?.archived_at),
@@ -54,12 +58,15 @@ export function BranchNoPull({ projectId, branch, GitDialog }: { projectId: stri
   const added = rows.reduce((sum, row) => sum + row.additions, 0);
   const deleted = rows.reduce((sum, row) => sum + row.deletions, 0);
   const pushed = read.remote_ref !== null;
-  const summary = [rows.length > 0 ? `${files(rows.length)}, +${added} −${deleted}` : null, pushed ? "pushed" : "not pushed"].filter(Boolean).join(", ");
+  const counted = diff.status === "ready" && rows.length > 0;
+  const summary = [counted ? `${files(rows.length)}, +${added} −${deleted}` : null, pushed ? "pushed" : "not pushed"].filter(Boolean).join(", ");
   return (
     <article className="pull-page" aria-label={`Branch ${branch}`}>
       {head(projectName)}
       <div className="pull-none">
         <span className="pull-none-summary">{summary[0]!.toUpperCase() + summary.slice(1)}.</span>
+        {diff.status === "loading" ? <p className="muted" role="status">Reading what changed…</p> : null}
+        {diff.status === "error" ? <ErrorState title="Couldn't read what changed" failure={diff.error} onRetry={() => void diff.reloadNow()} /> : null}
         {thread ? (
           <>
             <Field label="Title">{(props) => <input {...props} value={title} onChange={(event) => setTyped(event.target.value)} />}</Field>
