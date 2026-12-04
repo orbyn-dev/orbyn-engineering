@@ -40,7 +40,7 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
   /** Where the last save went, kept in this component only: never in the comment, a store or the URL (frame `runpage-published`). */
   const [where, setWhere] = useState<{ path: string; at: Date } | null>(null);
   const [failure, setFailure] = useState<{ why: SaveFailure | null } | null>(null);
-  const [revealNote, setRevealNote] = useState<{ path: string; text: string } | null>(null);
+  const [revealNote, setRevealNote] = useState<{ save: Date; text: string } | null>(null);
   const [lastChosen, setLastChosen] = useState<Include | null>(null);
   const save = async (chosen: Include) => {
     setPanel(false);
@@ -64,10 +64,10 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
   };
   const reveal = async () => {
     if (!where) return;
-    const path = where.path;
+    const { path, at } = where;
     const outcome = await revealSaved(path);
-    // The note names the file it checked, and shows only while that file is still the saved one.
-    setRevealNote(outcome === "shown" ? null : { path, text: outcome === "missing" ? "The file is gone from that place. Save it again to get it back." : "Couldn’t show the file in its folder." });
+    // The note belongs to the save it checked (not just its path, which a re-save can repeat) and shows only while that save is current.
+    setRevealNote(outcome === "shown" ? null : { save: at, text: outcome === "missing" ? "The file is gone from that place. Save it again to get it back." : "Couldn’t show the file in its folder." });
   };
   const copyText = async (text: string): Promise<boolean> => {
     try {
@@ -118,7 +118,7 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
           onCopyError={(text) => void copyText(text)}
         />
       ) : null}
-      {where && !failure ? <SavedNotice key={where.path} path={where.path} at={where.at} note={revealNote?.path === where.path ? revealNote.text : null} onCopyPath={copyText} /> : null}
+      {where && !failure ? <SavedNotice key={where.path} path={where.path} at={where.at} note={revealNote?.save === where.at ? revealNote.text : null} onCopyPath={copyText} /> : null}
       {runFailure ? (
         <div className="rp-sec">
           <ErrorState compact title="Can’t read this run’s details" failure={runFailure} onRetry={() => void runRead.reload()} />

@@ -135,6 +135,18 @@ describe("the Run page after a second save", () => {
     expect(screen.queryByText(/The file is gone from that place/)).toBeNull();
   });
 
+  it("runpage-published: a late Show in folder answer for the first save does not write a note after the same path is saved again", async () => {
+    desktop();
+    const user = await saveOnce();
+    let settle: (value: unknown) => void = () => {};
+    answers.reveal_saved_run_page = () => new Promise((_, reject) => { settle = reject; });
+    await user.click(await screen.findByRole("button", { name: "Show in folder" }));
+    await saveAgain(user);
+    await waitFor(() => expect(calls.filter((call) => call.command === "save_run_page")).toHaveLength(2));
+    await act(async () => { settle("missing"); });
+    expect(screen.queryByText(/The file is gone from that place/)).toBeNull();
+  });
+
   it("runpage-published: Copy the path starts uncopied again when a different file is saved", async () => {
     desktop();
     const user = await saveOnce();
