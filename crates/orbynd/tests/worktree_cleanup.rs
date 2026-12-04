@@ -1042,15 +1042,22 @@ async fn the_scheduled_run_removes_a_settled_worktree_past_its_age_and_records_i
         waited += 1;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    let report = service.json("/api/storage/cleanup").await;
-    assert!(
-        report["entries"]
-            .as_array()
-            .unwrap()
+    // Git can remove the directory before the pass stores its report, so wait for the report too.
+    let mut report = service.json("/api/storage/cleanup").await;
+    let mut waited = 0;
+    while !report["entries"].as_array().is_some_and(|entries| {
+        entries
             .iter()
-            .any(|entry| { entry["kind"] == "worktree" && entry["removed"] == true }),
-        "the scheduled run keeps a report like a manual one: {report}"
-    );
+            .any(|entry| entry["kind"] == "worktree" && entry["removed"] == true)
+    }) {
+        assert!(
+            waited < 100,
+            "the scheduled run keeps a report like a manual one: {report}"
+        );
+        waited += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        report = service.json("/api/storage/cleanup").await;
+    }
     service.stop().await;
 }
 
