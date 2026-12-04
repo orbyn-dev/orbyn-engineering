@@ -3,9 +3,9 @@ import { openFrame } from "../shared/test-support";
 
 /** The Designer's rules for escapes (U2) that a drawn frame still carries. The settings rules moved to the live screen's
  * own test (./live/settings.test.tsx) when `escape-settings` began reading the thresholds. The mark dialog, the dashboard
- * and the counts cards have no read behind them (the report and counts routes and the Review queue are not built), so they
- * stay drawn samples and their rules are asserted here; the v20 line "You can remove it later with Not an escape" was
- * retracted by Crew Designs v79 (there is no undo in v1) and is gone. */
+ * and the counts cards have no read behind them (the report route is not built and the counts cards do not call the counts
+ * read), so they stay drawn samples and their rules are asserted here; the v20 line "You can remove it later with Not an
+ * escape" was retracted by Crew Designs v79 (there is no undo in v1) and is gone. */
 describe("Escape rules (Crew Designs v79)", () => {
   it("a drawn frame never shows a cost figure", async () => {
     const { container } = await openFrame("escape-report");

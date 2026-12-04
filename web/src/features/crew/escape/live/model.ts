@@ -6,7 +6,7 @@ import type { EscapeSource } from "../../../../generated/EscapeSource";
 /** Why each Planned pill on these screens is not built, in the words its pill gives. The design source names each one. */
 export const WHY = {
   report: "GET /api/crew/escapes/report (per week, engine, area and lane, rates, gap and check counts) is not built",
-  queue: "the app has no page for one merge and no merge queue tab, so there is no button to open them",
+  queue: "the app has no page for one merge, so there is no button to open it",
   forge: "v1 reads this device’s own repository checks only; a forge’s CI status is not read",
   undo: "there is no undo in v1; confirmed and dismissed are final",
   model: "the merge does not record a model or a lane yet, so a row names the engine and the area only",

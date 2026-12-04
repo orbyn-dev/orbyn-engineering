@@ -114,18 +114,12 @@ fn fx_is_unmanaged_and_says_which_mode() {
 }
 
 #[test]
-fn cline_is_not_verified_and_partly_planned() {
+fn cline_is_not_verified_with_its_program_as_the_note() {
     let found = list(&[status("cline", "Cline", "acp", true, None)], &[]);
     let cline = row(&found, "cline");
-    assert_eq!(
-        cline.labels,
-        [ProviderLabel::NotVerified, ProviderLabel::Planned]
-    );
+    assert_eq!(cline.labels, [ProviderLabel::NotVerified]);
     assert_eq!(cline.group, ProviderGroup::More);
-    assert_eq!(
-        cline.note.as_deref(),
-        Some("cline · its effort flag is not built")
-    );
+    assert_eq!(cline.note.as_deref(), Some("cline"));
 }
 
 #[test]
