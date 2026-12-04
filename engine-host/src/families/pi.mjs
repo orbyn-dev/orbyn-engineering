@@ -1,0 +1,811 @@
+import { spawn as spawnProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { resolve, win32 } from "node:path";
+
+// Pi on the host: a plain-JS client for `pi --mode rpc` of the person's own `pi` binary (never bundled), one process per open
+// session. Pi speaks its own newline-delimited JSON RPC (not ACP): commands go in as `{type, id?, ...}`, `response` records
+// answer them by id, and every other record is a Pi event. The command set, the run-end rules (`agent_settled` plus an idle
+// probe), the steer and abort sequence, compaction and the fork used for rollback follow T3 Code's provider-pi
+// (packages/provider-pi/src/server/{adapter,rpc,commands,mcpInjection}.ts; MIT, Copyright (c) 2026 T3 Tools Inc., commit
+// 9168ca73d02003557725430b515b44e1551544af); see test/fixtures/NOTICE.
+//
+// Pi has NO approval gate of its own. T3 adds one by injecting an extension of its own (`--extension`, a permission hook over
+// `ctx.ui.confirm`) and driving Pi's built-in tools through it. This host injects nothing, so a Pi session runs its tools
+// unattended inside whatever confinement the core puts around the process; there are no `permission` frames from this family and
+// the host never approves anything. Pi extension dialogs (select, confirm, input, editor) are answered `cancelled`. The core must
+// not offer a Supervised mode for this family. Nothing here has run against a real Pi yet; see the README.
+
+export const SDK_VERSION = "1.0.0"; // the Pi the T3 recordings were made with; there is no SDK, only the person's own binary
+
+const START_TIMEOUT_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const PROBE_TIMEOUT_MS = 2_000;
+const PROBE_ATTEMPTS = 3;
+const PROBE_RETRY_MS = 100;
+const COMPACT_TIMEOUT_MS = 10 * 60_000;
+const CANCEL_GRACE_MS = 5_000;
+const KILL_GRACE_MS = 1_000;
+const MAX_RECORD_CHARS = 7 * 1024 * 1024; // a frame over 8 MiB is a protocol error (docs/engine-host-protocol.md)
+const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+const envValue = (env, name) => {
+  const key = Object.keys(env).find((candidate) => candidate.toUpperCase() === name.toUpperCase());
+  return key === undefined ? undefined : env[key];
+};
+
+/**
+ * Windows launchers: resolve `pi` with PATH and PATHEXT, and run a .cmd or .bat under cmd.exe, because Pi is spawned without a
+ * shell. Elsewhere, and for a real executable, unchanged.
+ */
+export function piLaunch(binary, env = process.env, { platform = process.platform, exists = existsSync } = {}) {
+  if (platform !== "win32") return { command: binary, args: [] };
+  const exts = (envValue(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const hasDir = /[\\/]/.test(binary);
+  const dirs = hasDir ? [""] : (envValue(env, "PATH") ?? "").split(";").filter(Boolean);
+  const names = win32.extname(binary) ? [binary, ...exts.map((ext) => binary + ext)] : exts.map((ext) => binary + ext);
+  let resolved;
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = dir === "" ? name : win32.join(dir, name);
+      if (exists(candidate)) {
+        resolved = candidate;
+        break;
+      }
+    }
+    if (resolved) break;
+  }
+  resolved ??= binary;
+  if (!/\.(?:cmd|bat)$/i.test(resolved)) return { command: resolved, args: [] };
+  const systemRoot = envValue(env, "SystemRoot");
+  return {
+    command: envValue(env, "ComSpec") ?? (systemRoot ? `${systemRoot}\\System32\\cmd.exe` : "cmd.exe"),
+    // /d skips AutoRun; a bare @ keeps a quoted path with spaces intact under /c.
+    args: ["/d", "/c", ...(/\s/.test(resolved) ? ["@", resolved] : [resolved.replace(/[()&<>@^|]/g, "^$&")])],
+  };
+}
+
+// Launch arguments the core may add (T3 mcpInjection.ts, minus what policy keeps in Rust). The host owns the mode, the session and
+// the extension set; `--approve` is refused because the host never approves for Pi (its effect on Pi is unobserved here), and
+// `--api-key` is refused because a secret in argv is visible to every process: credentials arrive in the environment the core allows.
+const RESERVED_ARGS = new Set([
+  "--continue", "-c", "--export", "--fork", "--help", "-h", "--list-models", "--mode", "--no-session", "--print", "-p",
+  "--resume", "-r", "--session", "--session-id", "--version", "-v", "--approve", "-a", "--api-key",
+]);
+const ARGS_WITH_VALUES = new Set([
+  "--append-system-prompt", "--exclude-tools", "-xt", "--extension", "-e", "--model", "--models", "--name", "-n", "--prompt-template",
+  "--provider", "--session-dir", "--skill", "--system-prompt", "--theme", "--thinking", "--tools", "-t", "--tui-mode", "--use-theme",
+]);
+const ARGS_WITHOUT_VALUES = new Set([
+  "--no-approve", "-na", "--no-builtin-tools", "-nbt", "--no-context-files", "-nc", "--no-extensions", "-ne", "--no-prompt-templates", "-np",
+  "--no-skills", "-ns", "--no-themes", "--no-tools", "-nt", "--offline", "--verbose",
+]);
+
+const owned = new WeakSet();
+const hostError = (name, message, kind, cause) => {
+  const error = Object.assign(new Error(message, cause ? { cause } : undefined), { name, kind });
+  owned.add(error);
+  return error;
+};
+
+/** Checks the core's extra launch arguments; returns them split into option/value tokens. */
+export function checkLaunchArgs(args) {
+  if (args === undefined) return [];
+  if (!Array.isArray(args) || !args.every((a) => typeof a === "string")) throw hostError("InvalidArgs", "options.args must be a list of strings.", "invalid_request");
+  const out = [];
+  let hasProvider = false;
+  let hasModel = false;
+  for (let i = 0; i < args.length; i += 1) {
+    let arg = args[i];
+    const equals = arg.indexOf("=");
+    if (equals > 0 && ARGS_WITH_VALUES.has(arg.slice(0, equals))) {
+      out.push(arg.slice(0, equals), arg.slice(equals + 1));
+      arg = arg.slice(0, equals);
+      if (RESERVED_ARGS.has(arg)) throw hostError("ReservedArg", `Pi launch argument '${arg}' is controlled by Orbyn.`, "invalid_request");
+      if (arg === "--provider") hasProvider = true;
+      if (arg === "--model") hasModel = true;
+      continue;
+    }
+    const base = equals > 0 && arg.startsWith("--") ? arg.slice(0, equals) : arg;
+    if (RESERVED_ARGS.has(base)) throw hostError("ReservedArg", `Pi launch argument '${base}' is controlled by Orbyn.`, "invalid_request");
+    if (arg === "--") throw hostError("InvalidArgs", "Pi launch arguments cannot include positional prompts.", "invalid_request");
+    if (ARGS_WITH_VALUES.has(arg)) {
+      const value = args[i + 1];
+      if (value === undefined) throw hostError("InvalidArgs", `Pi launch argument '${arg}' requires a value.`, "invalid_request");
+      if (arg === "--provider") hasProvider = true;
+      if (arg === "--model") hasModel = true;
+      out.push(arg, value);
+      i += 1;
+      continue;
+    }
+    if (ARGS_WITHOUT_VALUES.has(arg) || (arg.startsWith("--") && arg.includes("="))) {
+      out.push(arg);
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      // An extension flag may take one following value.
+      out.push(arg);
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith("-") && !next.startsWith("@")) {
+        out.push(next);
+        i += 1;
+      }
+      continue;
+    }
+    if (arg.startsWith("-")) throw hostError("InvalidArgs", `Pi launch argument '${arg}' is not supported.`, "invalid_request");
+    throw hostError("InvalidArgs", "Pi launch arguments cannot include positional prompts.", "invalid_request");
+  }
+  if (hasProvider && !hasModel) throw hostError("InvalidArgs", "Pi launch argument '--provider' requires '--model'.", "invalid_request");
+  return out;
+}
+
+/** `/compact` and `/compact <instructions>` run Pi's own compaction (T3 commands.ts); anything else is a prompt. */
+export function parseCompactCommand(text) {
+  const trimmed = text.trim();
+  if (trimmed === "/compact") return {};
+  if (!trimmed.startsWith("/compact")) return null;
+  const rest = trimmed.slice("/compact".length);
+  if (!/^\s/.test(rest)) return null;
+  const customInstructions = rest.trim();
+  return customInstructions === "" ? {} : { customInstructions };
+}
+
+const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (record, key) => (isObject(record) && typeof record[key] === "string" ? record[key] : undefined);
+const num = (record, key) => (isObject(record) && typeof record[key] === "number" && Number.isFinite(record[key]) ? record[key] : undefined);
+
+// Pi provider names and model ids may both contain "/", so a slug splits reliably only through the pairs Pi reported (T3 rpc.ts).
+export function resolveModelSlug(slug, reported) {
+  if (Array.isArray(reported)) {
+    for (const model of reported) {
+      const provider = str(model, "provider");
+      const id = str(model, "id");
+      if (provider !== undefined && id !== undefined && `${provider}/${id}` === slug) return { provider, modelId: id };
+    }
+  }
+  const separator = slug.indexOf("/");
+  if (separator <= 0 || separator === slug.length - 1) return null;
+  return { provider: slug.slice(0, separator), modelId: slug.slice(separator + 1) };
+}
+
+/** LF-delimited records, trailing CR stripped; readline would also split U+2028 and corrupt them (T3 rpc.ts). */
+export function recordFramer() {
+  let buffer = "";
+  let dropping = false;
+  return (chunk) => {
+    const lines = [];
+    let dropped = 0;
+    let start = 0;
+    while (start < chunk.length) {
+      const newline = chunk.indexOf("\n", start);
+      const end = newline < 0 ? chunk.length : newline;
+      if (!dropping) {
+        if (buffer.length + end - start > MAX_RECORD_CHARS) {
+          dropped += 1;
+          buffer = "";
+          dropping = true;
+        } else buffer += chunk.slice(start, end);
+      }
+      if (newline < 0) break;
+      if (!dropping && buffer.length > 0) lines.push(buffer.endsWith("\r") ? buffer.slice(0, -1) : buffer);
+      buffer = "";
+      dropping = false;
+      start = newline + 1;
+    }
+    return { lines, dropped };
+  };
+}
+
+const AUTH = /not logged in|log ?in|unauthori[sz]ed|authentication|sign in|api key|no api key|invalid.*key/i;
+const LIMIT = /rate.?limit|usage limit|quota|too many requests|\b429\b/i;
+const OVERLOADED = /overloaded|\b529\b|\b503\b/i;
+
+const kindOf = (message) => (LIMIT.test(message) ? "rate_limit" : AUTH.test(message) ? "auth" : "engine");
+const retryFor = (message) => (LIMIT.test(message) ? { why: "rate_limit" } : OVERLOADED.test(message) ? { why: "overloaded" } : undefined);
+
+function piError(operation, detail, kind = kindOf(detail ?? "")) {
+  const message = `Pi ${operation} failed${detail ? `: ${detail}` : "."}`;
+  const error = Object.assign(new Error(message), { name: "PiRpcError", kind });
+  owned.add(error);
+  return error;
+}
+
+const summarize = (value) => {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  if (text === undefined) return "unknown error";
+  return text.length > 200 ? `${text.slice(0, 200)}...` : text;
+};
+
+const usageOf = (u) =>
+  isObject(u)
+    ? { inputTokens: num(u, "input"), outputTokens: num(u, "output"), cachedInputTokens: num(u, "cacheRead"), reasoningTokens: num(u, "reasoning") }
+    : undefined;
+
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** `promise`, or undefined after `ms`; the timer never outlives either. */
+async function within(promise, ms) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((r) => (timer = setTimeout(r, ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The default process: the person's own `pi`, its stdio piped, in its own process group so a stop reaches its children. */
+export function defaultSpawn(options) {
+  const child = spawnProcess(options.command, options.args, {
+    cwd: options.cwd,
+    env: options.env,
+    stdio: ["pipe", "pipe", "pipe"],
+    detached: process.platform !== "win32",
+    windowsHide: true,
+  });
+  child.stdout.setEncoding("utf8");
+  let exitInfo;
+  const exited = new Promise((resolveExit) => {
+    child.once("error", (cause) => resolveExit({ code: null, signal: null, error: cause }));
+    child.once("exit", (code, signal) => resolveExit((exitInfo = { code, signal })));
+  });
+  // A write after the process died must not crash the host; the exit path reports the loss.
+  child.stdin.on("error", () => {});
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  const signalTree = (signal) => {
+    try {
+      if (process.platform === "win32") process.kill(child.pid, signal);
+      else process.kill(-child.pid, signal);
+    } catch {
+      // already gone
+    }
+  };
+  return {
+    stdout: child.stdout,
+    exited,
+    write: (text) => child.stdin.write(text),
+    // Pi quits without its SIGTERM handler on stdin EOF, so stdin is left open and the process is signalled (T3 rpc.ts).
+    async kill() {
+      if (exitInfo) return exitInfo;
+      if (process.platform === "win32") {
+        await new Promise((done) => spawnProcess("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }).once("close", done).once("error", done));
+      } else {
+        signalTree("SIGTERM");
+        const timer = setTimeout(() => !exitInfo && signalTree("SIGKILL"), KILL_GRACE_MS);
+        timer.unref?.();
+        await exited;
+        clearTimeout(timer);
+      }
+      return exited;
+    },
+  };
+}
+
+export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, probeTimeoutMs = PROBE_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
+  return {
+    name: "pi",
+    sdk: { name: "pi --mode rpc", version: SDK_VERSION },
+    capabilities: ["steer", "rollback"],
+    create(ctx) {
+      const sessions = new Map(); // host sessionId -> session
+
+      // Frames for a run wait until the send response is written, so a fast engine never lets a delta or runDone overtake the
+      // response that announces the run.
+      const emit = (run, frame) => (run.open ? ctx.send(frame) : run.buffer.push(frame));
+
+      const sessionOf = (id) => {
+        const session = sessions.get(id);
+        if (!session) throw hostError("UnknownSession", "unknown session", "invalid_request");
+        return session;
+      };
+      const runOf = (sendId) => [...sessions.values()].find((s) => s.run?.sendId === sendId);
+
+      // ---- wire ---------------------------------------------------------------------------------------------------------
+      const failPending = (session, error) => {
+        for (const [, p] of session.pending) {
+          clearTimeout(p.timer);
+          p.reject(error);
+        }
+        session.pending.clear();
+      };
+
+      const write = (session, record) => {
+        try {
+          session.proc.write(`${JSON.stringify(record)}\n`);
+        } catch (cause) {
+          throw piError("write", String(cause?.message ?? cause), "engine");
+        }
+      };
+
+      /** One command and its `response`; the data of a success, or a PiRpcError. */
+      const call = (session, record, timeoutMs = requestTimeoutMs) => {
+        if (session.broken || session.closing) return Promise.reject(hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost"));
+        const id = `orbyn-${++session.nextId}`;
+        return new Promise((resolveCall, rejectCall) => {
+          const timer = setTimeout(() => {
+            session.pending.delete(id);
+            rejectCall(piError(record.type, `timed out after ${timeoutMs}ms`, "network"));
+          }, timeoutMs);
+          session.pending.set(id, { command: record.type, resolve: resolveCall, reject: rejectCall, timer });
+          try {
+            write(session, { ...record, id });
+          } catch (cause) {
+            clearTimeout(timer);
+            session.pending.delete(id);
+            rejectCall(cause);
+          }
+        });
+      };
+
+      const onResponse = (session, record) => {
+        const command = str(record, "command");
+        let id = str(record, "id");
+        // Pi echoes the id; a response without one belongs to the oldest request of that command (T3 answers prompts this way).
+        if (id === undefined || !session.pending.has(id)) {
+          id = [...session.pending].find(([, p]) => p.command === command && str(record, "id") === undefined)?.[0];
+        }
+        const pending = id === undefined ? undefined : session.pending.get(id);
+        if (!pending) return ctx.log({ type: "unmatchedResponse", command });
+        session.pending.delete(id);
+        clearTimeout(pending.timer);
+        if (record.success === true) pending.resolve(record.data);
+        else pending.reject(piError(command ?? "request", summarize(record.error)));
+      };
+
+      // ---- run end ------------------------------------------------------------------------------------------------------
+      const failFrame = (error, extra = {}) => {
+        const retry = retryFor(error.message);
+        return {
+          ok: false,
+          result: { reason: "failed", threadDisposition: "reusable", ...(retry ? { retry } : {}), ...extra },
+          error: { method: "send", cause: { name: error.name ?? "Error", message: error.message ?? String(error), kind: error.kind } },
+        };
+      };
+
+      const finish = (session, frame) => {
+        const run = session.run;
+        if (!run || run.done) return;
+        run.done = true;
+        session.run = null;
+        const usage = usageOf(run.usage);
+        const withUsage = usage && frame.result ? { ...frame, result: { ...frame.result, usage } } : frame;
+        if (withUsage.result?.usage) session.lastUsage = withUsage.result.usage;
+        emit(run, { type: "runDone", sendId: run.sendId, ...withUsage });
+        run.ended?.();
+      };
+
+      const resultFrame = (run) => {
+        if (run.cancelling || run.nativeAborted) return { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } };
+        if (run.failure !== null) {
+          const error = Object.assign(new Error(run.failure), { name: "PiTurnError", kind: kindOf(run.failure) });
+          return failFrame(error);
+        }
+        return { ok: true, result: { reason: "completed", threadDisposition: "reusable" } };
+      };
+
+      const lose = (session, cause, error = hostError("PiServerLost", "Pi stopped. Your work in the project is kept; send your message again.", "engine")) => {
+        if (session.closing || session.broken) return;
+        session.broken = true;
+        ctx.log({ type: "piLost", message: String(cause?.message ?? cause) });
+        failPending(session, error);
+        if (session.run) finish(session, failFrame(error, { threadDisposition: "broken" }));
+        void Promise.resolve(session.proc.kill()).catch(() => {});
+      };
+
+      /**
+       * Reads the entries the run added: the first user message is the run's turn id (Pi exposes no native turn id), and the
+       * leaf moves on. A failed read leaves the leaf unknown, so the next capture only re-syncs it and names no turn.
+       */
+      const capture = async (session) => {
+        const since = session.leaf;
+        try {
+          const data = await call(session, { type: "get_entries", ...(since === undefined ? {} : { since }) }, 5_000);
+          if (typeof data?.leafId === "string") session.leaf = data.leafId;
+          if (since === undefined) return undefined;
+          const users = (Array.isArray(data?.entries) ? data.entries : []).filter(isUserEntry);
+          return users[0]?.id;
+        } catch (cause) {
+          ctx.log({ type: "entriesFailed", message: String(cause?.message ?? cause) });
+          session.leaf = undefined;
+          return undefined;
+        }
+      };
+
+      const finalize = async (session, run, frame) => {
+        if (session.run !== run || run.finalizing) return;
+        run.finalizing = true;
+        const turnId = await capture(session);
+        if (session.run !== run) return;
+        if (turnId !== undefined) session.turns.push(turnId);
+        if (turnId !== undefined || run.sessionChanged) emit(run, { type: "session", sendId: run.sendId, engineSessionId: session.engineSessionId, ...(turnId === undefined ? {} : { turnId }) });
+        finish(session, frame ?? resultFrame(run));
+      };
+
+      /** After `agent_settled`: Pi is done only when it says it is idle with nothing queued (T3 settle probe). */
+      const probeState = async (session, run) => {
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            return await call(session, { type: "get_state" }, probeTimeoutMs);
+          } catch (cause) {
+            if (session.run !== run) return undefined;
+            if (attempt >= PROBE_ATTEMPTS) {
+              ctx.log({ type: "settleProbeFailed", message: String(cause?.message ?? cause) });
+              const error = hostError("PiSettleProbe", "Pi did not answer after the turn; its process was stopped.", "engine");
+              session.broken = true;
+              failPending(session, error);
+              finish(session, failFrame(error, { threadDisposition: "broken" }));
+              void Promise.resolve(session.proc.kill()).catch(() => {});
+              return undefined;
+            }
+            await delay(PROBE_RETRY_MS);
+          }
+        }
+      };
+
+      const settle = async (session, run) => {
+        if (run.settling) {
+          run.settleAgain = true;
+          return;
+        }
+        run.settling = true;
+        try {
+          for (;;) {
+            run.settleAgain = false;
+            const state = await probeState(session, run);
+            if (state === undefined || session.run !== run) return;
+            const busy = state.isStreaming === true || state.isCompacting === true || (num(state, "pendingMessageCount") ?? 0) > 0;
+            const file = str(state, "sessionFile");
+            // An extension may move the thread to another session file (ctx.newSession); the core is told.
+            if (file !== undefined && file !== session.engineSessionId) {
+              session.engineSessionId = file;
+              run.sessionChanged = true;
+            }
+            if (run.settleAgain) continue;
+            if (busy || run.pendingPrompts > 0) {
+              run.settleWhenAcked = run.pendingPrompts > 0; // otherwise the next agent_settled probes again
+              return;
+            }
+            return void (await finalize(session, run));
+          }
+        } finally {
+          run.settling = false;
+        }
+      };
+
+      // ---- events -------------------------------------------------------------------------------------------------------
+      const handleEvent = (session, event) => {
+        const type = str(event, "type");
+        if (type === "response") return onResponse(session, event);
+        if (type === "extension_ui_request") return onExtensionUi(session, event);
+        const run = session.run;
+        if (type === "compaction_start") session.compacting = true;
+        if (type === "compaction_end") session.compacting = false;
+        if (!run) {
+          // Agent work Pi began on its own (an extension): its tools would run unseen, so the session is stopped (T3).
+          if (type === "agent_start") {
+            lose(session, new Error("Pi started agent work outside a run."));
+          }
+          return;
+        }
+        if (type === "agent_start") {
+          run.sawActivity = true;
+          run.nativeAborted = false;
+        }
+        if (type === "message_end" && str(event.message, "role") === "assistant") {
+          const u = event.message.usage;
+          if (isObject(u)) {
+            const sum = (run.usage ??= { input: 0, output: 0, cacheRead: 0, reasoning: 0 });
+            sum.input += num(u, "input") ?? 0;
+            sum.output += num(u, "output") ?? 0;
+            sum.cacheRead += num(u, "cacheRead") ?? 0;
+            sum.reasoning += num(u, "reasoning") ?? 0;
+          }
+          if (str(event.message, "stopReason") === "error") run.failure = str(event.message, "errorMessage") ?? "Pi reported a model error.";
+        }
+        // Pi retries a failed provider request itself; a retry that succeeds supersedes the failure.
+        if (type === "auto_retry_end") run.failure = event.success === true ? null : (str(event, "finalError") ?? "Pi auto-retry failed.");
+        // agent_end repeats the whole conversation (every message already streamed as its own event): it would grow without
+        // bound toward the 8 MiB frame limit, so only its type is forwarded.
+        const update = type === "agent_end" ? { type: "agent_end" } : event;
+        emit(run, { type: "delta", sendId: run.sendId, update });
+        if (type === "agent_settled") {
+          if (event.aborted === true) run.nativeAborted = true;
+          if (run.kind === "prompt") void settle(session, run);
+        }
+      };
+
+      // Dialogs wait for an answer from a person; this host has none to ask, so they are cancelled and never auto-confirmed.
+      const onExtensionUi = (session, event) => {
+        const method = str(event, "method");
+        if (method === "select" || method === "confirm" || method === "input" || method === "editor") {
+          ctx.log({ type: "extensionDialogCancelled", method });
+          const id = str(event, "id");
+          if (id !== undefined) {
+            try {
+              write(session, { type: "extension_ui_response", id, cancelled: true });
+            } catch {
+              // the exit path reports the loss
+            }
+          }
+          return;
+        }
+        if (method === "notify" && session.run) emit(session.run, { type: "delta", sendId: session.run.sendId, update: event });
+      };
+
+      const pump = async (session) => {
+        const frame = recordFramer();
+        try {
+          for await (const chunk of session.proc.stdout) {
+            const { lines, dropped } = frame(String(chunk));
+            if (dropped > 0) ctx.log({ type: "recordDropped", count: dropped });
+            for (const line of lines) {
+              let record;
+              try {
+                record = JSON.parse(line);
+              } catch {
+                ctx.log({ type: "nonJsonLine", length: line.length });
+                continue;
+              }
+              if (isObject(record)) handleEvent(session, record);
+            }
+          }
+        } catch (cause) {
+          return lose(session, cause);
+        }
+        lose(session, new Error("Pi closed its output."));
+      };
+
+      // ---- session ------------------------------------------------------------------------------------------------------
+      const startProcess = (request, session) => {
+        const { cwd, options = {}, confinement } = request;
+        const prefix = confinement?.argvPrefix;
+        if (prefix !== undefined && !(Array.isArray(prefix) && prefix.length > 0 && prefix.every((p) => typeof p === "string" && p.length > 0))) {
+          throw hostError("InvalidConfinement", "confinement.argvPrefix must be a list of non-empty strings.", "invalid_request");
+        }
+        const extra = checkLaunchArgs(options.args);
+        const fromCore = confinement?.env !== undefined;
+        const env = {};
+        for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
+        const binary = options.piPath ?? "pi";
+        const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
+        const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];
+        const args = [...head, "--mode", "rpc", ...(session.resumeFile === undefined ? [] : ["--session", session.resumeFile]), ...extra];
+        try {
+          return spawn({ command, args, cwd: confinement?.cwd ?? cwd, env });
+        } catch (cause) {
+          throw spawnError(cause);
+        }
+      };
+
+      const spawnError = (cause) => {
+        if (owned.has(cause)) return cause;
+        if (cause?.code === "ENOENT") return hostError("PiNotFound", "Pi is not installed or not on PATH.", "engine");
+        return hostError("PiStartFailed", `Pi did not start${cause?.message ? `: ${cause.message}` : "."}`, "engine", cause);
+      };
+
+      const isUserEntry = (entry) => entry?.type === "message" && str(entry.message, "role") === "user" && typeof entry.id === "string";
+
+      /** Every user message on the active branch, oldest first: after a resume each counts as a turn (steered ones too). */
+      const branchTurns = (data) => {
+        const entries = Array.isArray(data?.entries) ? data.entries : [];
+        const byId = new Map(entries.filter((e) => typeof e?.id === "string").map((e) => [e.id, e]));
+        const chain = [];
+        for (let id = str(data, "leafId"); id !== undefined && byId.has(id) && chain.length <= entries.length; ) {
+          chain.push(byId.get(id));
+          id = byId.get(id).parentId ?? undefined;
+        }
+        return chain.reverse().filter(isUserEntry).map((e) => e.id);
+      };
+
+      /** Makes Pi use the model and thinking level asked for, comparing with what Pi reports now (an extension can change either). */
+      const applySelection = async (session, selection = {}, known) => {
+        const model = selection.model ?? session.options.model;
+        const effort = selection.effort ?? session.options.effort;
+        if (model === undefined && effort === undefined) return;
+        if (effort !== undefined && !THINKING_LEVELS.has(effort)) throw hostError("InvalidEffort", `Pi does not know the thinking level '${effort}'.`, "invalid_request");
+        const state = known ?? (await call(session, { type: "get_state" }));
+        let resetThinking = false;
+        if (model !== undefined) {
+          const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
+          if (live !== model) {
+            let parsed = resolveModelSlug(model, session.models);
+            if (parsed === null || !session.models?.some((m) => `${str(m, "provider")}/${str(m, "id")}` === model)) {
+              session.models = (await call(session, { type: "get_available_models" }))?.models;
+              parsed = resolveModelSlug(model, session.models);
+            }
+            if (parsed === null) throw hostError("InvalidModel", `Pi model '${model}' must use provider/model format.`, "invalid_request");
+            await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
+            resetThinking = true; // Pi resets thinking to the new model's default (T3)
+          }
+        }
+        if (effort !== undefined && (resetThinking || str(state, "thinkingLevel") !== effort)) await call(session, { type: "set_thinking_level", level: effort });
+      };
+
+      const closeProcess = async (session) => {
+        session.closing = true;
+        failPending(session, hostError("PiServerLost", "Pi was closed.", "session_lost"));
+        await Promise.resolve(session.proc.kill()).catch(() => {});
+      };
+
+      /** Sends a prompt (Pi queues it as a steer if the agent is running) and waits for Pi to accept or refuse it. */
+      const promptAck = async (session, run, text) => {
+        run.pendingPrompts += 1;
+        try {
+          return await call(session, { type: "prompt", message: text, streamingBehavior: "steer" });
+        } finally {
+          run.pendingPrompts -= 1;
+          if (run.pendingPrompts === 0 && run.settleWhenAcked && session.run === run && !run.done) {
+            run.settleWhenAcked = false;
+            void settle(session, run);
+          }
+        }
+      };
+
+      return {
+        async handle(request) {
+          switch (request.type) {
+            case "open": {
+              const { sessionId, cwd, options = {}, operation } = request;
+              if (sessions.has(sessionId)) throw hostError("SessionOpen", "this session is already open", "invalid_request");
+              if (operation === "fork") throw hostError("UnsupportedFork", "Pi cannot fork a session yet.", "unsupported");
+              if (operation === "resume" && typeof request.engineSessionId !== "string") throw hostError("InvalidOpen", "resume needs engineSessionId.", "invalid_request");
+              const session = {
+                id: sessionId, cwd, options, proc: undefined, pending: new Map(), nextId: 0, engineSessionId: undefined, leaf: undefined, turns: [],
+                run: null, compacting: false, closing: false, broken: false, models: undefined,
+                resumeFile: operation === "resume" ? request.engineSessionId : undefined,
+              };
+              session.proc = startProcess(request, session);
+              void pump(session);
+              void Promise.resolve(session.proc.exited).then((exit) =>
+                exit?.error ? lose(session, exit.error, spawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
+              );
+              try {
+                const state = await call(session, { type: "get_state" }, startTimeoutMs);
+                const file = str(state, "sessionFile");
+                if (file === undefined) throw hostError("PiSession", "Pi returned no persisted session file.", "engine");
+                if (session.resumeFile !== undefined && resolve(cwd ?? ".", file) !== resolve(cwd ?? ".", session.resumeFile)) {
+                  throw hostError("PiSessionLost", "Pi opened a different session than the one asked for.", "session_lost");
+                }
+                session.engineSessionId = file;
+                const entries = await call(session, { type: "get_entries" });
+                session.leaf = str(entries, "leafId");
+                session.turns = branchTurns(entries);
+                await applySelection(session, {}, state);
+              } catch (cause) {
+                await closeProcess(session);
+                throw owned.has(cause) ? cause : spawnError(cause);
+              }
+              sessions.set(sessionId, session);
+              return { engineSessionId: session.engineSessionId };
+            }
+            case "send": {
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              if (session.run) throw hostError("RunInProgress", "a run is already open on this session", "invalid_request");
+              const message = request.message;
+              const text = typeof message === "string" ? message : message?.text;
+              if (typeof text !== "string") throw hostError("InvalidMessage", "message must be text.", "invalid_request");
+              if (Array.isArray(message?.attachments) && message.attachments.length > 0) throw hostError("UnsupportedAttachment", "Attachments are not supported for Pi yet.", "unsupported");
+              const compact = parseCompactCommand(text);
+              const run = {
+                sendId: request.id, kind: compact ? "compact" : "prompt", open: false, buffer: [], done: false, failure: null, usage: undefined,
+                cancelling: false, nativeAborted: false, sawActivity: false, pendingPrompts: 0, settling: false, settleAgain: false, settleWhenAcked: false,
+              };
+              session.run = run;
+              try {
+                if (compact) {
+                  // The response to `compact` comes when compaction ends, so it settles the run and is not awaited here.
+                  const record = { type: "compact", ...(compact.customInstructions === undefined ? {} : { customInstructions: compact.customInstructions }) };
+                  const pending = call(session, record, COMPACT_TIMEOUT_MS);
+                  void pending.then(
+                    () => finalize(session, run),
+                    // a cancel that stopped Pi ends the run itself
+                    (cause) => (run.stopped ? undefined : finalize(session, run, run.cancelling ? { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } } : failFrame(cause))),
+                  );
+                } else {
+                  await applySelection(session, request.options);
+                  const ack = await promptAck(session, run, text);
+                  if (str(ack, "disposition") === "handled" && !run.sawActivity) void settle(session, run); // an extension command: no agent run follows
+                }
+              } catch (cause) {
+                if (session.run === run) session.run = null;
+                throw owned.has(cause) ? cause : spawnError(cause);
+              }
+              setImmediate(() => {
+                run.open = true;
+                for (const frame of run.buffer.splice(0)) ctx.send(frame);
+              });
+              return { runId: `run-${request.id}`, engineSessionId: session.engineSessionId };
+            }
+            case "steer": {
+              const session = runOf(request.sendId);
+              if (!session || session.broken || session.run.kind !== "prompt" || session.run.cancelling) return { outcome: "rejected", messageId: request.messageId };
+              try {
+                const ack = await promptAck(session, session.run, request.text);
+                return { outcome: str(ack, "disposition") === "queued" ? "queued" : "accepted", messageId: request.messageId };
+              } catch (cause) {
+                ctx.log({ type: "steerRejected", kind: cause?.kind });
+                return { outcome: "rejected", messageId: request.messageId };
+              }
+            }
+            case "cancel": {
+              const session = runOf(request.sendId);
+              if (!session || session.broken) return { cancelled: false };
+              const run = session.run;
+              run.cancelling = true;
+              if (run.kind === "compact" || session.compacting) {
+                // A plain abort misses compaction, so Pi is stopped; the session reopens from its file (T3).
+                run.stopped = true;
+                session.broken = true;
+                failPending(session, hostError("PiServerLost", "Pi was stopped.", "cancelled"));
+                await Promise.resolve(session.proc.kill()).catch(() => {});
+                finish(session, { ok: true, result: { reason: "cancelled", threadDisposition: "broken" } });
+                return { cancelled: true };
+              }
+              const ended = new Promise((resolveEnded) => (run.ended = resolveEnded));
+              // Abort leaves queued steers for Pi's next prompt, so Stop clears them first; older Pi rejects clear_queue.
+              await call(session, { type: "clear_queue" }, probeTimeoutMs).catch(() => {});
+              try {
+                await call(session, { type: "abort" });
+              } catch (cause) {
+                run.cancelling = false;
+                throw cause;
+              }
+              await within(ended, cancelGraceMs);
+              if (session.run === run) await finalize(session, run, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
+              return { cancelled: true };
+            }
+            case "respond": {
+              // Pi has no permission or question frames here (see the header); nothing is ever pending.
+              ctx.log({ type: "lateRespond", requestId: request.requestId });
+              return null;
+            }
+            case "rollback": {
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              if (session.run) throw hostError("RunInProgress", "Cannot roll back while a run is active.", "invalid_request");
+              const index = session.turns.indexOf(request.toTurn);
+              if (index < 0) throw hostError("UnknownTurn", "Pi does not know that turn.", "invalid_request");
+              if (index === session.turns.length - 1) return { ok: true, engineSessionId: session.engineSessionId };
+              // Pi's fork starts a new session just before the named user message, so the turn after `toTurn` is the one dropped.
+              const forked = await call(session, { type: "fork", entryId: session.turns[index + 1] }, 60_000);
+              if (forked?.cancelled === true) return { ok: false };
+              const state = await call(session, { type: "get_state" });
+              const file = str(state, "sessionFile");
+              if (file === undefined) {
+                lose(session, new Error("Pi fork returned no session file."));
+                throw hostError("PiSession", "Pi fork did not return a persisted session file.", "engine");
+              }
+              session.engineSessionId = file;
+              const entries = await call(session, { type: "get_entries" });
+              session.leaf = str(entries, "leafId");
+              session.turns = branchTurns(entries).slice(0, index + 1);
+              return { ok: true, engineSessionId: file };
+            }
+            case "closeSession": {
+              const session = sessions.get(request.sessionId);
+              if (!session) return null;
+              sessions.delete(request.sessionId);
+              if (session.run && !session.broken) {
+                const run = session.run;
+                run.cancelling = true;
+                if (run.kind === "prompt") {
+                  await call(session, { type: "clear_queue" }, probeTimeoutMs).catch(() => {});
+                  await call(session, { type: "abort" }, probeTimeoutMs).catch(() => {});
+                }
+                finish(session, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
+              }
+              await closeProcess(session);
+              return null;
+            }
+            default:
+              throw hostError("UnsupportedRequest", `unsupported request ${request.type}`, "unsupported");
+          }
+        },
+        async close() {
+          for (const session of sessions.values()) await closeProcess(session);
+          sessions.clear();
+        },
+      };
+
+    },
+  };
+}

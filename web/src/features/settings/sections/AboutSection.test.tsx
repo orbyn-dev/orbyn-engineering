@@ -6,7 +6,7 @@ import { LicenceLists } from "./AboutSection";
 const list = () => render(<LicenceLists onBack={() => undefined} />);
 
 describe("Open-source licences", () => {
-  it("reads a font's whole notice from its row: the copyright statement and the OFL text", async () => {
+  it("s-about-notices: reads a font's whole notice from its row: the copyright statement and the OFL text", async () => {
     const user = userEvent.setup();
     list();
     const read = screen.getByRole("button", { name: "Read the OFL-1.1 notice for @fontsource-variable/geist" });
@@ -35,7 +35,7 @@ describe("Open-source licences", () => {
     expect(screen.getByText("@fontsource/jetbrains-mono")).toBeVisible();
   });
 
-  it("offers no notice for a package that ships no licence file", async () => {
+  it("s-about-notices: offers no notice for a package that ships no licence file", async () => {
     const user = userEvent.setup();
     list();
     expect(screen.getAllByRole("button", { name: /notice for/ }).length).toBeGreaterThan(0);

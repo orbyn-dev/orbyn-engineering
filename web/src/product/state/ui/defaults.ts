@@ -79,6 +79,7 @@ export const defaults: Prefs = {
   environmentThemeAppliedAt: 0,
   environmentIdentification: "artwork",
   welcomeDone: false,
+  welcomeHistoryDone: false,
   snapshotEnabled: false,
   snapshotShortcut: { kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false },
   snapshotIncludeAccessibility: false,

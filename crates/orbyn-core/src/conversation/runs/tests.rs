@@ -1091,6 +1091,25 @@ async fn no_run_starts_while_its_thread_is_rewound() {
     until_terminal(&f.core, &run.id).await;
 }
 
+#[tokio::test]
+async fn no_run_starts_in_a_worktree_cleanup_is_removing() {
+    let f = fixture(finished()).await;
+    let cwd = f.core.store.thread(&f.thread).unwrap().cwd;
+    let root = crate::util::canonicalize(std::path::Path::new(&cwd)).unwrap();
+    let fence = f.core.workspace.fence_removal(&root);
+    assert!(matches!(
+        f.core.runs.admit(&f.thread, "go", "t"),
+        Err(CoreError::Invalid(_))
+    ));
+    assert!(
+        f.core.store.thread(&f.thread).unwrap().active_run.is_none(),
+        "a refused admission leaves no run behind"
+    );
+    drop(fence);
+    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
+    until_terminal(&f.core, &run.id).await;
+}
+
 fn a_secret() -> String {
     format!("ghp_{}", "a1B2c3D4e5".repeat(4))
 }

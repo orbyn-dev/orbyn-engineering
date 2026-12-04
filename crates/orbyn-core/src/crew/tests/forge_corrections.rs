@@ -60,7 +60,7 @@ async fn a_person_can_prepare_a_distinct_core_correction_without_moving_their_ch
         assert_eq!(state.lock().unwrap().creates, 1);
 
         s.w.core
-            .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 1)
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 1)
             .await
             .unwrap();
 
@@ -93,7 +93,7 @@ async fn a_person_can_prepare_a_distinct_core_correction_without_moving_their_ch
             branch
         );
         s.w.core
-            .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 2)
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 2)
             .await
             .unwrap();
         assert_eq!(
@@ -119,6 +119,63 @@ async fn a_person_can_prepare_a_distinct_core_correction_without_moving_their_ch
         assert_eq!(body["base"], stored.base.as_str());
         assert_eq!(body["candidate"], stored.candidate.as_str());
         assert_eq!(body["tree"], stored.tree.as_str());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_revert_reason_is_stored_only_once_its_correction_is_queued() {
+    let s = setup().await;
+    let (_, fixture) = fake(&s).await;
+    with_crew_fixture(fixture, async {
+        s.w.core
+            .crew_queue_forge_merge(&s.task, &s.target, NOW)
+            .await
+            .unwrap();
+        s.w.core
+            .crew_process_forge_merges(&s.target, NOW)
+            .await
+            .unwrap();
+        let reason = || {
+            s.w.core
+                .store
+                .crew_merge(&s.task)
+                .unwrap()
+                .unwrap()
+                .reverted_reason
+        };
+        // Preparation fails (the target moved): no correction exists and no reason is kept.
+        let moved = MergeTarget {
+            branch: "elsewhere".into(),
+            ..s.target.clone()
+        };
+        s.w.core
+            .crew_answer_review(
+                &s.task,
+                ReviewAnswer::Revert(Some("too risky".into())),
+                &moved,
+                NOW + 1,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(reason(), None);
+        // A queued correction keeps the reason it was requested with.
+        s.w.core
+            .crew_answer_review(
+                &s.task,
+                ReviewAnswer::Revert(Some("login broke".into())),
+                &s.target,
+                NOW + 2,
+            )
+            .await
+            .unwrap();
+        assert_eq!(reason().as_deref(), Some("login broke"));
+        // A later request reuses that correction; its own reason (or none) replaces the old one.
+        s.w.core
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 3)
+            .await
+            .unwrap();
+        assert_eq!(reason(), None);
     })
     .await;
 }
@@ -160,6 +217,8 @@ async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr
                     &orbyn_contracts::AutopilotAnswerBody {
                         merge_commit: original.merge_commit.clone(),
                         text: None,
+                        reason: None,
+                        scope: None,
                     },
                     crate::crew::Answering::Revert,
                     NOW + 1,
@@ -439,7 +498,7 @@ async fn a_core_correction_refuses_a_dirty_or_retargeted_review_checkout() {
             .await
             .unwrap();
         s.w.core
-            .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 1)
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 1)
             .await
             .unwrap();
         let correction =
@@ -491,7 +550,7 @@ async fn a_core_correction_resumes_the_same_binding_after_interrupted_task_admis
             .await
             .unwrap();
         s.w.core
-            .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 1)
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 1)
             .await
             .unwrap();
         let correction =
@@ -507,7 +566,7 @@ async fn a_core_correction_resumes_the_same_binding_after_interrupted_task_admis
             .execute("DELETE FROM crew_tasks WHERE id=?1", [&correction.task_id])
             .unwrap();
         s.w.core
-            .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 2)
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 2)
             .await
             .unwrap();
         let recovered =
@@ -554,7 +613,7 @@ async fn a_core_correction_resumes_the_same_binding_after_interrupted_task_admis
                 .is_some()
         );
         s.w.core
-            .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 3)
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 3)
             .await
             .unwrap();
         assert_eq!(
@@ -673,6 +732,7 @@ async fn seed_broken_forge_merge(
             comment: None,
             watch: "unknown".into(),
             reverted_commit: None,
+            reverted_reason: None,
             needs_person: None,
         })
         .unwrap();
@@ -928,7 +988,7 @@ async fn a_certain_forge_watch_prepares_but_only_a_persons_revert_publishes() {
 
         // Only the person's Revert queues it, audited first with the exact candidate and base.
         s.w.core
-            .crew_answer_review(&s.task, ReviewAnswer::Revert, &target, NOW + 2)
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &target, NOW + 2)
             .await
             .unwrap();
         let events = s.w.core.store.crew_autopilot_events(&s.task).unwrap();
@@ -1124,7 +1184,7 @@ async fn cleanup_waits_for_an_unfinished_review_of_the_checkout() {
             .await
             .unwrap();
         s.w.core
-            .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 1)
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 1)
             .await
             .unwrap();
         let correction =

@@ -50,7 +50,7 @@ describe("project preference inheritance", () => {
     expect(screen.queryByRole("button", { name: "Reset Auto pull to default" })).toBeNull();
   });
 
-  it("keeps an equal-valued explicit override resettable and explains all three layers", async () => {
+  it("s-x-inherit: keeps an equal-valued explicit override resettable and explains all three layers", async () => {
     const user = userEvent.setup();
     render(<PreferenceGroups groups={groups} projectId={B} />);
     await screen.findByRole("switch");

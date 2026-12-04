@@ -1,4 +1,4 @@
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, SlidersHorizontal } from "lucide-react";
 import { useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { useWorkspace } from "../../product/state/workspace";
@@ -27,7 +27,7 @@ export function useEngineOptions(): { options: EngineOption[]; name(id: string |
 
 /**
  * Settings › Crew: execution profiles (frames `profile-list`, `profile-editor`, `profile-duplicate`, `profile-invalid`, `profile-in-use`,
- * `profile-narrow`; docs/execution-profiles-and-library.md, Part 1). Hidden entirely when the service has no profiles route. Built-ins
+ * `profile-narrow`, `profile-none`; docs/execution-profiles-and-library.md, Part 1). Hidden entirely when the service has no profiles route. Built-ins
  * are listed first and are read-only: Duplicate makes an editable copy. A profile whose engine is not startable stays in the list with
  * its reason; Orbyn never swaps the engine. A profile is copied on apply, so deleting one never changes a thread or crew.
  * Planned, not drawn: Default profile and Make default (no default in the contract), and the count of threads that use a profile
@@ -45,6 +45,8 @@ export function ProfilesSettings() {
   const profiles = [...list.profiles].sort((a, b) => Number(b.builtin) - Number(a.builtin));
   const saved = profiles.filter((one) => !one.builtin).length;
   const atLimit = saved >= list.limit;
+  const starts = profiles.filter((one) => one.builtin);
+  const none = saved === 0 && starts.length > 0;
   const finish = (text: string) => { setOpen(null); setNotice(text); reload(); };
 
   const items = (profile: Profile): MenuItem[] => [
@@ -58,11 +60,23 @@ export function ProfilesSettings() {
       <div className="prf-head">
         <div>
           <h2 className="prf-title">Execution profiles</h2>
-          <p className="field-hint">A profile is a named preset: the engine, the model tier, the permission mode and the Autopilot mode. Pick one for a thread or for a crew. It is copied when you apply it: changing or deleting it later changes nothing that already used it.</p>
+          <p className="field-hint">A profile is a named preset: the engine, the model tier, the permission mode and the Autopilot mode. Pick one for a thread or for a crew.{none ? "" : " It is copied when you apply it: changing or deleting it later changes nothing that already used it."}</p>
         </div>
-        <Button small disabled={atLimit} title={atLimit ? `You have ${list.limit} saved profiles. Delete one to add another.` : undefined} onClick={() => setOpen({ kind: "new", seed: emptyDraft() })}>Add profile</Button>
+        {none ? null : <Button small disabled={atLimit} title={atLimit ? `You have ${list.limit} saved profiles. Delete one to add another.` : undefined} onClick={() => setOpen({ kind: "new", seed: emptyDraft() })}>Add profile</Button>}
       </div>
       {notice ? <p className="prf-note" role="status">{notice}</p> : null}
+      {none ? (
+        <div className="prf-empty">
+          <SlidersHorizontal size={20} aria-hidden />
+          <b>No profiles yet</b>
+          <span>Threads use each engine’s own settings. Add a profile to reuse a set of choices.</span>
+          <div className="prf-starts">
+            {starts.map((start) => (
+              <Button key={start.id} small onClick={() => setOpen({ kind: "new", seed: { ...draftOf(start), name: duplicateName(start.name, profiles.map((one) => one.name)) } })}>Start from {plain(start.name, 40)}</Button>
+            ))}
+          </div>
+        </div>
+      ) : (
       <ul className="prf-list" aria-label="Profiles">
         {profiles.map((profile) => {
           const state = availabilityText(profile.availability, name(profile.engine));
@@ -84,7 +98,8 @@ export function ProfilesSettings() {
           );
         })}
       </ul>
-      <p className="prf-planned"><Pill>Default profile · Planned</Pill></p>
+      )}
+      {none ? null : <p className="prf-planned"><Pill>Default profile · Planned</Pill></p>}
       <Presence>
         {menu ? <Menu x={menu.x} y={menu.y} origin="top left" label={`Profile ${plain(menu.profile.name, 40)}`} items={items(menu.profile)} onClose={() => setMenu(null)} /> : null}
       </Presence>

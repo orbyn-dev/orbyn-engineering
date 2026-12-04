@@ -756,6 +756,377 @@ async fn a_revert_is_refused_by_the_core_when_the_branch_is_checked_out_and_when
     assert!(answer["message"].as_str().unwrap().contains("already"));
 }
 
+/// A repository whose `main` holds a real merge commit and is not checked out, with the merge stored for `task`. Returns the
+/// merge commit. Nothing here reads the clock or the host's temp folder beyond the app's own directory.
+#[cfg(unix)]
+fn revertable_merge(app: &Served, task: &str, folder: &str) -> String {
+    let repo = app.dir.join(folder);
+    let git = |args: &[&str]| fixtures::git(&repo, args);
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "first"]);
+    let before = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-q", "-b", "side"]);
+    std::fs::write(repo.join("b.txt"), "b").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "side work"]);
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    let merge = git(&["rev-parse", "HEAD"]);
+    // The crew never moves a checked-out branch: leave `main` and let the HEAD point at a detached commit.
+    git(&["checkout", "-q", "--detach", "side"]);
+    let mut record = merge_record(task, &repo.to_string_lossy(), "main", "plain");
+    record.before_commit = before;
+    record.merge_commit = merge.clone();
+    app.core.store.add_crew_merge(&record).unwrap();
+    merge
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_revert_reason_is_bounded_and_belongs_to_a_revert_only() {
+    let app = serve("reason-bounds", true, false).await;
+    let (task, _) = seed_task(&app.core, "reason-bounds");
+    let merge = revertable_merge(&app, &task, "repo-bounds");
+    let path = format!("/api/crew/autopilot/review/{task}/revert");
+    for reason in [json!(""), json!("   "), json!("x".repeat(2001)), json!(7)] {
+        let (status, _) = app
+            .call(
+                "POST",
+                &path,
+                Some(json!({ "merge_commit": merge, "reason": reason })),
+            )
+            .await;
+        assert_eq!(status, 400, "reason {reason}");
+    }
+    let stored = app.core.store.crew_merge(&task).unwrap().unwrap();
+    assert_eq!(
+        stored.review_state, "waiting",
+        "a refused reason reverts nothing"
+    );
+    let (status, _) = app
+        .call(
+            "POST",
+            &format!("/api/crew/autopilot/review/{task}/looks-good"),
+            Some(json!({ "merge_commit": merge, "reason": "no" })),
+        )
+        .await;
+    assert_eq!(status, 400, "only a revert takes a reason");
+    // The longest reason is accepted at its bound, after trimming.
+    let (status, answer) = app
+        .call(
+            "POST",
+            &path,
+            Some(json!({ "merge_commit": merge, "reason": format!("  {}  ", "y".repeat(2000)) })),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["reason"].as_str().unwrap().len(), 2000);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_revert_keeps_its_reason_scrubbed_and_reads_it_back() {
+    let app = serve("reason-kept", true, false).await;
+    let (task, _) = seed_task(&app.core, "reason-kept");
+    let merge = revertable_merge(&app, &task, "repo-kept");
+    let secret_label = format!("ghp_{}", "c3".repeat(19));
+    let (status, answer) = app
+        .call(
+            "POST",
+            &format!("/api/crew/autopilot/review/{task}/revert"),
+            Some(json!({
+                "merge_commit": merge,
+                "reason": format!("  login broke, token {secret_label}  ")
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["review_state"], "reverted");
+    assert!(answer["revert_commit"].as_str().is_some());
+    let reason = answer["reason"].as_str().unwrap().to_owned();
+    assert!(reason.starts_with("login broke"), "{reason}");
+    assert!(!reason.contains(&secret_label), "{reason}");
+    // The merge record's read that exposes the revert carries the same reason.
+    let (status, watch) = app.call("GET", "/api/crew/autopilot/watch", None).await;
+    assert_eq!(status, 200);
+    let row = watch["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["task_id"] == task.as_str())
+        .unwrap();
+    assert_eq!(row["reverted_reason"], reason.as_str());
+    assert!(!watch.to_string().contains(&secret_label));
+    let stored = app.core.store.crew_merge(&task).unwrap().unwrap();
+    assert_eq!(stored.reverted_reason.as_deref(), Some(reason.as_str()));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_revert_without_a_reason_answers_and_reads_none() {
+    let app = serve("reason-none", true, false).await;
+    let (task, _) = seed_task(&app.core, "reason-none");
+    let merge = revertable_merge(&app, &task, "repo-none");
+    let (status, answer) = app
+        .call(
+            "POST",
+            &format!("/api/crew/autopilot/review/{task}/revert"),
+            Some(json!({ "merge_commit": merge })),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.as_object().unwrap().contains_key("reason"));
+    assert!(answer["reason"].is_null());
+    let (_, watch) = app.call("GET", "/api/crew/autopilot/watch", None).await;
+    let row = &watch["rows"][0];
+    assert!(row.as_object().unwrap().contains_key("reverted_reason"));
+    assert!(row["reverted_reason"].is_null());
+}
+
+#[tokio::test]
+async fn the_revert_estimate_is_null_while_the_core_stores_nothing_about_a_revert_cost() {
+    let app = serve("estimate", true, false).await;
+    let (task, _) = seed_task(&app.core, "estimate");
+    let repo = app.dir.join("repo-estimate");
+    app.core
+        .store
+        .add_crew_merge(&merge_record(
+            &task,
+            &repo.to_string_lossy(),
+            "main",
+            "plain",
+        ))
+        .unwrap();
+    let (status, check) = app
+        .call(
+            "GET",
+            &format!("/api/crew/autopilot/review/{task}/revert-check"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let fields = check.as_object().unwrap();
+    assert!(
+        fields.contains_key("revert_estimate"),
+        "the field is always sent"
+    );
+    assert!(fields["revert_estimate"].is_null());
+}
+
+/// Four merges on `main`, each a real `--no-ff` merge in order, with `main` left unchecked out. Merge 1 changes `a`; 2 changes `b`
+/// (nothing in common with 1); 3 changes `a` and `c` (overlaps 1); 4 changes `c` (overlaps 3 only, so it depends on 1 through 3).
+/// Returns each merge's task and commit.
+#[cfg(unix)]
+fn four_merges(app: &Served, label: &str) -> (std::path::PathBuf, Vec<(String, String)>) {
+    let repo = app.dir.join(format!("repo-{label}"));
+    let git = |args: &[&str]| fixtures::git(&repo, args);
+    git(&["init", "-q", "-b", "main"]);
+    for name in ["a", "b", "c"] {
+        std::fs::write(repo.join(format!("{name}.txt")), "base\n").unwrap();
+    }
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "first"]);
+    let plan: [&[&str]; 4] = [&["a"], &["b"], &["a", "c"], &["c"]];
+    let mut made = Vec::new();
+    for (n, files) in plan.iter().enumerate() {
+        let before = git(&["rev-parse", "main"]);
+        git(&["checkout", "-q", "-b", &format!("side-{n}")]);
+        for name in *files {
+            std::fs::write(repo.join(format!("{name}.txt")), format!("change {n}\n")).unwrap();
+        }
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", &format!("side {n}")]);
+        git(&["checkout", "-q", "main"]);
+        git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            &format!("merge {n}"),
+            &format!("side-{n}"),
+        ]);
+        let merge = git(&["rev-parse", "main"]);
+        let (task, _) = seed_task(&app.core, &format!("{label}-{n}"));
+        let mut record = merge_record(&task, &repo.to_string_lossy(), "main", "plain");
+        record.before_commit = before;
+        record.merge_commit = merge.clone();
+        app.core.store.add_crew_merge(&record).unwrap();
+        made.push((task, merge));
+    }
+    git(&["checkout", "-q", "--detach", "side-0"]);
+    (repo, made)
+}
+
+#[cfg(unix)]
+fn revert_path(task: &str) -> String {
+    format!("/api/crew/autopilot/review/{task}/revert")
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_revert_check_flags_the_later_merges_that_share_files() {
+    let app = serve("depends-check", true, false).await;
+    let (_, merges) = four_merges(&app, "dc");
+    let (status, check) = app
+        .call("GET", &format!("{}-check", revert_path(&merges[0].0)), None)
+        .await;
+    assert_eq!(status, 200, "{check}");
+    let later: Vec<(String, bool)> = check["later_merges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            (
+                m["task_id"].as_str().unwrap().to_owned(),
+                m["depends"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        later,
+        vec![
+            (merges[1].0.clone(), false),
+            (merges[2].0.clone(), true),
+            (merges[3].0.clone(), false),
+        ]
+    );
+    // Merge 2 shares nothing with the merges after it.
+    let (_, check) = app
+        .call("GET", &format!("{}-check", revert_path(&merges[1].0)), None)
+        .await;
+    assert!(
+        check["later_merges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["depends"] == false)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reverting_alone_is_refused_while_a_later_merge_shares_its_files() {
+    let app = serve("depends-alone-refused", true, false).await;
+    let (repo, merges) = four_merges(&app, "ar");
+    let tip = fixtures::git(&repo, &["rev-parse", "main"]);
+    for scope in [None, Some("alone")] {
+        let mut body = json!({ "merge_commit": merges[0].1 });
+        if let Some(scope) = scope {
+            body["scope"] = json!(scope);
+        }
+        let (status, answer) = app
+            .call("POST", &revert_path(&merges[0].0), Some(body))
+            .await;
+        assert_eq!(status, 400, "{answer}");
+        let message = answer["message"].as_str().unwrap();
+        assert!(message.contains("1 later merge"), "{message}");
+        assert!(message.contains("depend"), "{message}");
+    }
+    assert_eq!(
+        fixtures::git(&repo, &["rev-parse", "main"]),
+        tip,
+        "nothing moved"
+    );
+    for (task, _) in &merges {
+        let stored = app.core.store.crew_merge(task).unwrap().unwrap();
+        assert_eq!(stored.review_state, "waiting");
+    }
+    // Only a revert takes a scope, and only the two named ones.
+    let (status, _) = app
+        .call(
+            "POST",
+            &format!("/api/crew/autopilot/review/{}/looks-good", merges[0].0),
+            Some(json!({ "merge_commit": merges[0].1, "scope": "alone" })),
+        )
+        .await;
+    assert_eq!(status, 400);
+    let (status, _) = app
+        .call(
+            "POST",
+            &revert_path(&merges[0].0),
+            Some(json!({ "merge_commit": merges[0].1, "scope": "everything" })),
+        )
+        .await;
+    assert_eq!(status, 400);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reverting_alone_is_allowed_when_no_later_merge_shares_its_files() {
+    let app = serve("depends-alone-ok", true, false).await;
+    let (repo, merges) = four_merges(&app, "ao");
+    let (status, answer) = app
+        .call(
+            "POST",
+            &revert_path(&merges[1].0),
+            Some(json!({ "merge_commit": merges[1].1, "scope": "alone" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    let made = fixtures::git(&repo, &["rev-parse", "main"]);
+    assert_eq!(answer["revert_commit"], made.as_str());
+    assert_eq!(answer["revert_commits"], json!([made]));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reverting_with_later_takes_the_dependent_chain_newest_first_and_leaves_the_rest() {
+    let app = serve("depends-with-later", true, false).await;
+    let (repo, merges) = four_merges(&app, "wl");
+    let (status, answer) = app
+        .call(
+            "POST",
+            &revert_path(&merges[0].0),
+            Some(json!({ "merge_commit": merges[0].1, "scope": "with_later", "reason": "bad chain" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    let commits: Vec<String> = answer["revert_commits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(commits.len(), 3, "merges 4, 3 and 1");
+    let git = |args: &[&str]| fixtures::git(&repo, args);
+    assert_eq!(git(&["rev-parse", "main"]), commits[2]);
+    assert_eq!(git(&["rev-parse", "main~1"]), commits[1]);
+    assert_eq!(git(&["rev-parse", "main~2"]), commits[0]);
+    assert_eq!(answer["revert_commit"], commits[2].as_str());
+    assert_eq!(answer["review_state"], "reverted");
+    let state = |n: usize| app.core.store.crew_merge(&merges[n].0).unwrap().unwrap();
+    for n in [0, 2, 3] {
+        assert_eq!(state(n).review_state, "reverted", "merge {n}");
+        assert_eq!(state(n).reverted_reason.as_deref(), Some("bad chain"));
+    }
+    assert_eq!(
+        state(3).reverted_commit.as_deref(),
+        Some(commits[0].as_str())
+    );
+    assert_eq!(
+        state(2).reverted_commit.as_deref(),
+        Some(commits[1].as_str())
+    );
+    assert_eq!(
+        state(0).reverted_commit.as_deref(),
+        Some(commits[2].as_str())
+    );
+    assert_eq!(
+        state(1).review_state,
+        "waiting",
+        "the independent merge stays"
+    );
+    assert_eq!(
+        git(&["show", "main:b.txt"]),
+        "change 1",
+        "its change is still in"
+    );
+    assert_eq!(git(&["show", "main:a.txt"]), "base");
+    assert_eq!(git(&["show", "main:c.txt"]), "base");
+}
+
 #[tokio::test]
 async fn no_response_holds_a_secret_or_the_answer_key() {
     let app = serve("leaks", true, false).await;
@@ -906,4 +1277,184 @@ fn the_wire_types_round_trip_and_carry_no_key_or_secret_field() {
         serde_json::from_value::<wire::AutopilotRate>(serde_json::to_value(&row).unwrap()).unwrap(),
         row
     );
+}
+
+/// Everything a comment answer could touch, as one comparable value: the crew's tasks, every merge row, the autopilot ledger
+/// of the task and the audit log.
+fn written(core: &Core, task: &str) -> String {
+    format!(
+        "{:?}\n{:?}\n{:?}\n{:?}",
+        core.store.crew_work_tasks("crew-1", 100).unwrap(),
+        core.store.crew_all_merges().unwrap(),
+        core.store.crew_autopilot_events(task).unwrap(),
+        core.store.list_audit(None, 1000).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn a_comment_preview_returns_the_brief_and_writes_nothing() {
+    let app = serve("comment-preview", true, false).await;
+    let (task, _) = seed_task(&app.core, "preview");
+    app.core
+        .store
+        .add_crew_merge(&merge_record(&task, "/nowhere", "main", "plain"))
+        .unwrap();
+    let path = format!("/api/crew/autopilot/review/{task}/comment-preview");
+    let seen = "b".repeat(40);
+    let before = written(&app.core, &task);
+    let secret_label = format!("ghp_{}", "c3".repeat(19));
+    let (status, body) = app
+        .call(
+            "POST",
+            &path,
+            Some(json!({ "merge_commit": seen, "text": format!("  rotate {secret_label} now  ") })),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let outcome = body["brief"]["outcome"].as_str().unwrap();
+    assert!(outcome.contains(&format!("review comment on task {task}")));
+    assert!(outcome.contains("rotate "), "{outcome}");
+    assert!(!outcome.contains(&secret_label), "a secret is redacted");
+    assert_eq!(
+        body["brief"]["stop_when"][0],
+        "The review comment is addressed within the original task's writable files, or stop for a person."
+    );
+    assert_eq!(
+        body["brief"]["files"],
+        json!([{ "path": "src/**", "mode": "write" }]),
+        "the original task's scope is kept"
+    );
+    // The same refusals as the answer, and none of them writes either.
+    for (case, want) in [
+        (json!({ "merge_commit": seen }), 400),
+        (json!({ "merge_commit": seen, "text": "   " }), 400),
+        (
+            json!({ "merge_commit": seen, "text": "x".repeat(2001) }),
+            400,
+        ),
+        (json!({ "merge_commit": "zz", "text": "hi" }), 400),
+        (json!({ "merge_commit": "d".repeat(40), "text": "hi" }), 400),
+    ] {
+        let (status, body) = app.call("POST", &path, Some(case.clone())).await;
+        assert_eq!(status, want, "{case}: {body}");
+    }
+    let (status, _) = app
+        .call(
+            "POST",
+            "/api/crew/autopilot/review/other-task/comment-preview",
+            Some(json!({ "merge_commit": seen, "text": "hi" })),
+        )
+        .await;
+    assert_eq!(status, 404);
+    assert_eq!(
+        written(&app.core, &task),
+        before,
+        "no task, merge row, event or audit row was written"
+    );
+    let stored = app.core.store.crew_merge(&task).unwrap().unwrap();
+    assert_eq!(
+        (stored.review_state.as_str(), stored.comment.as_deref()),
+        ("waiting", None)
+    );
+    // A reverted merge takes no comment, and the preview says so as the answer does.
+    app.core
+        .store
+        .set_merge_reverted(&task, &"e".repeat(40))
+        .unwrap();
+    let (status, body) = app
+        .call(
+            "POST",
+            &path,
+            Some(json!({ "merge_commit": seen, "text": "hi" })),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("already"));
+}
+
+#[tokio::test]
+async fn a_reverted_merge_stays_in_the_review_read_with_who_reverted_it() {
+    let app = serve("review-reverted", true, false).await;
+    let ids: Vec<String> = ["waits", "by-person", "by-crew", "good", "said"]
+        .iter()
+        .enumerate()
+        .map(|(n, label)| {
+            let (task, _) = seed_task(&app.core, label);
+            let mut record = merge_record(&task, "/nowhere", "main", "plain");
+            record.merge_commit = format!("{n:0>40}");
+            app.core.store.add_crew_merge(&record).unwrap();
+            task
+        })
+        .collect();
+    let [waits, by_person, by_crew, good, said] = &ids[..] else {
+        unreachable!()
+    };
+    let revert_commit = "e".repeat(40);
+    app.core
+        .store
+        .set_merge_reverted_because(by_person, &revert_commit, Some("it broke the build"))
+        .unwrap();
+    app.core
+        .store
+        .set_merge_reverted(by_crew, &"f".repeat(40))
+        .unwrap();
+    app.core
+        .store
+        .add_crew_autopilot_event(
+            by_crew,
+            "crew-1",
+            "person_told",
+            &json!({ "about": "reverted", "revert": "f".repeat(40) }),
+        )
+        .unwrap();
+    app.core
+        .store
+        .set_merge_review(good, "looks_good", None)
+        .unwrap();
+    app.core
+        .store
+        .set_merge_review(said, "commented", Some("fix it"))
+        .unwrap();
+    let (status, queue) = app.call("GET", "/api/crew/autopilot/review", None).await;
+    assert_eq!(status, 200);
+    let items = queue["items"].as_array().unwrap();
+    let row = |task: &str| items.iter().find(|item| item["task_id"] == task);
+    // What waits comes first, the reverted merges stay below it.
+    assert_eq!(items[0]["task_id"], waits.as_str());
+    assert_eq!(items[0]["review_state"], "pending");
+    for field in [
+        "reverted_by",
+        "reverted_reason",
+        "revert_commit",
+        "revert_task_id",
+    ] {
+        assert!(items[0][field].is_null(), "a pending merge has no {field}");
+    }
+    let person = row(by_person).expect("a reverted merge stays");
+    assert_eq!(person["review_state"], "reverted");
+    assert_eq!(person["reverted_by"], "person");
+    assert_eq!(person["revert_commit"], revert_commit.as_str());
+    assert_eq!(person["reverted_reason"], "it broke the build");
+    assert!(
+        person["revert_task_id"].is_null(),
+        "a local revert has no corrective task"
+    );
+    let crew = row(by_crew).expect("a reverted merge stays");
+    assert_eq!(crew["review_state"], "reverted");
+    assert_eq!(crew["reverted_by"], "crew");
+    assert_eq!(crew["revert_commit"], "f".repeat(40).as_str());
+    // The fields the page already reads are as they were, and answered merges are not listed.
+    assert_eq!(
+        person["merge_commit"],
+        app.core
+            .store
+            .crew_merge(by_person)
+            .unwrap()
+            .unwrap()
+            .merge_commit
+            .as_str()
+    );
+    assert!(row(good).is_none() && row(said).is_none());
+    assert_eq!(queue["total"], 3);
+    assert_eq!(items.len(), 3);
 }

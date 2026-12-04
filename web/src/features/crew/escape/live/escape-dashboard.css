@@ -1,0 +1,73 @@
+/* The escape Dashboard's own grids (Crew Designs frames escape-dashboard-figures and -narrow). The columns live here, never inline;
+   the page's own container query (design.css, .cx-t14pg) stacks them to one column in a narrow panel. */
+.cx-t10g.cx-t10two.cx-rpt-weeks {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+}
+
+.cx-t10g.cx-rpt-tiles {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cx-aptb.cx-rpt-tb {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.3fr);
+}
+
+.cx-rpt-tb .cx-rpt-model {
+  padding-left: 26px;
+}
+
+.cx-rpt-tb .cx-rpt-model b {
+  font-weight: 400;
+  color: var(--color-textSoft);
+}
+
+.cx-rpt-tb .cx-rpt-low {
+  color: var(--color-muted);
+}
+
+.cx-rpt-big .cx-t10bars {
+  height: 150px;
+  gap: 8px;
+}
+
+.cx-rpt-big .cx-t10bars > div i {
+  border-radius: 4px 4px 0 0;
+}
+
+.cx-rpt-big .cx-t10bars > div em {
+  font-size: 11.5px;
+}
+
+.cx-rpt-sk {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--color-border);
+}
+
+.cx-rpt-sk.cx-rpt-tall {
+  height: 54px;
+}
+
+.cx-rpt-dash {
+  font-size: 26px;
+  font-weight: 500;
+  color: var(--color-muted);
+  line-height: 1.15;
+}
+
+.cx-rpt-card .cx-t10e {
+  margin-top: 4px;
+}
+
+.cx-rpt-card p {
+  margin: 0;
+}
+
+.cx-rpt-gap {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--color-textSoft);
+}

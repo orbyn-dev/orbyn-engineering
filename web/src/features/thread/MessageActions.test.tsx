@@ -38,7 +38,15 @@ it("says what a rewind hides and who goes back", async () => {
   expect(within(dialog).getByText("Codex goes back in its own session when it can. When it can't, it carries on in a new session and is given the earlier conversation as text.")).toBeInTheDocument();
   expect(within(dialog).getByRole("checkbox", { name: "Also restore files to this point" })).not.toBeChecked();
 });
-it("keeps assistant forks and whole-checkpoint restore", async () => {
+it("x-chat-message-menu: a user message offers Edit from here and Copy message, an assistant message Copy, Cite, Fork and Restore", () => {
+  const names = () => screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+  const user = render(<ThreadScope value="t"><MessageActions text="Original prompt" runId="r" role="user" /></ThreadScope>);
+  expect(names()).toEqual(["Edit from here", "Copy message"]);
+  user.unmount();
+  render(<ThreadScope value="t"><MessageActions text="Answer" runId="r" role="assistant" /></ThreadScope>);
+  expect(names()).toEqual(["Copy message", "Cite in your message", "Fork from this response", "Restore files to before this response"]);
+});
+it("x-chat-message-menu: keeps assistant forks and whole-checkpoint restore", async () => {
   const user = userEvent.setup();
   const fork = vi.spyOn(api, "forkThread").mockResolvedValue({ ...thread, id: "child" });
   const restore = vi.spyOn(api, "restoreWorkspace").mockResolvedValue(undefined);

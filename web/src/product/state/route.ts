@@ -40,13 +40,14 @@ export type CrewTab = (typeof CREW_TABS)[number];
  * The sub-views of the Review tab (`#/crew/review/dashboard`), the row the designs draw inside that tab (Crew Designs "20. Review
  * queue" names them; each frame below draws its own). The Merge queue is drawn by the `mergequeue-*` frames, the Digest by
  * `digest-daily` and `digest-empty`, and the Dashboard by the `dash-*` frames. The Trust and Background sub-views the row also
- * names have no frame of their own (the `background-*` frames draw the Crew Background tab, which is built), so no address names
- * them yet.
+ * names have no address yet, for different reasons: the `background-*` frames draw the Crew Background tab, which is built, and
+ * Trust's frames (`trust-scores`, `trust-reviewers`, `trust-low-sample`, `trust-crew-vs-solo`) are drawn but wait on three missing
+ * reads — rework, per-finding reviewer precision and solo runs.
  */
 export const CREW_REVIEW_VIEWS = ["merge-queue", "digest", "dashboard"] as const;
 export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
 
-export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
+export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
 export type CrewSettingsPage = (typeof CREW_SETTINGS_PAGES)[number];
 
 /** Where the coverage map was opened from. It comes from the address the link carried, never from history: no origin, no way back drawn. */
@@ -110,6 +111,7 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   coverage: "capacity/coverage",
   escapes: "escapes",
   possible: "escapes/possible",
+  "escape-dashboard": "escapes/dashboard",
   "escape-settings": "escapes/settings",
   escape: "escapes/detail",
   backtest: "backtest",
@@ -120,7 +122,7 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   "lesson-add": "lessons/add",
   "skill-proposal": "lessons/proposal",
 };
-const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "lessons", "lesson", "lesson-add", "skill-proposal"];
+const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "lessons", "lesson", "lesson-add", "skill-proposal"];
 const CREW_PAGES_WITH_ORIGIN: readonly CrewSettingsPage[] = ["coverage"];
 const CREW_PAGES_WITH_ID: readonly CrewSettingsPage[] = ["escape", "report", "lesson", "skill-proposal"];
 

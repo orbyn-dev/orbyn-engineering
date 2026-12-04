@@ -55,7 +55,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("the conversation", () => {
-  it("lists comments and threads with their paths, resolution and reply boxes", async () => {
+  it("pr-detail-conversation: lists comments and threads with their paths, resolution and reply boxes", async () => {
     await show(
       conversation(
         [

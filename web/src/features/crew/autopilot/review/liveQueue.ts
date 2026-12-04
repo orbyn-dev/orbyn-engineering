@@ -46,6 +46,7 @@ export function entryOf(item: AutopilotReviewItem): QueueEntry {
         : "No review deadline";
   return {
     id: item.task_id,
+    mergeCommit: item.merge_commit,
     tier: item.risk,
     title: item.candidate || item.task_id,
     meta: `Merged ${when(item.merged_unix)} · ${plural(item.files, "file", "files")}, ${plural(item.lines, "line", "lines")} · ${item.merge_commit.slice(0, 7)}`,
