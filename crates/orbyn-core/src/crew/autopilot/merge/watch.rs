@@ -569,13 +569,26 @@ impl Core {
             bisect.window(Some(after), Some(commits[high].as_str()));
         }
         let culprit = &commits[low];
-        let Some(record) = merges.iter().find(|m| &m.merge_commit == culprit) else {
-            return Ok(unsure(
-                "The commit that broke the checks is not a merge the crew made.",
-                None,
-                Vec::new(),
-                tip_failed,
-            ));
+        let record = match merges.iter().find(|m| &m.merge_commit == culprit) {
+            // An already-reverted merge is never reverted again: the branch already holds its revert, and its row keeps the
+            // commit that revert made, so a second revert would move the branch without a record matching it.
+            Some(merge) if merge.review_state == "reverted" => {
+                return Ok(unsure(
+                    "The commit that broke the checks is a merge the crew already reverted.",
+                    None,
+                    Vec::new(),
+                    tip_failed,
+                ));
+            }
+            Some(merge) => merge,
+            None => {
+                return Ok(unsure(
+                    "The commit that broke the checks is not a merge the crew made.",
+                    None,
+                    Vec::new(),
+                    tip_failed,
+                ));
+            }
         };
         let later: Vec<String> = merges
             .iter()
