@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { EscapeCounts } from "../../../../generated/EscapeCounts";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
@@ -38,13 +38,41 @@ function EngineRow({ engine }: { engine: EscapeCounts["engines"][number] }) {
   );
 }
 
+type Read = ReturnType<typeof useAreaCounts>;
+
+/** The one read of the active project and area. Null with no project, so nothing under it can claim what no read shows. */
+const ReadContext = createContext<Read | null>(null);
+
+/** Reads the counts once for this project and area; the card's copy and its counts both take that read, so neither can outlive it. */
+function Reader({ project, area, children }: { project: string; area: string; children: ReactNode }) {
+  return <ReadContext.Provider value={useAreaCounts(project, area)}>{children}</ReadContext.Provider>;
+}
+
+/** The card's body under the one read of the active project, or under none when there is no project. */
+function Scope({ project, area, children }: { project: string | undefined; area: string; children: ReactNode }) {
+  return project === undefined ? <>{children}</> : <Reader key={`${project}:${area}`} project={project} area={area}>{children}</Reader>;
+}
+
+/** Only a ready read says anything about merges: some engine under the threshold, both enough (equal), or neither claim. */
+const sampleOf = (read: Read | null): "low" | "equal" | "none" => {
+  const engines = read?.status === "ready" ? read.data.engines : [];
+  if (engines.some((engine) => engine.low_sample)) return "low";
+  return engines.length >= 2 ? "equal" : "none";
+};
+
+/** What the shifted card says of the two engines, from the current read alone. */
+function ShiftedWhy() {
+  const sample = sampleOf(useContext(ReadContext));
+  const neutral = "The Router does not read escape counts in v1, so they did not decide, and you can pin either engine.";
+  if (sample === "equal") return <>Both engines suit the task equally. The Router does not read escape counts in v1, so they did not decide between them, and you can pin either engine.</>;
+  if (sample === "low") return <>The engines are not shown as equal here: both need at least 10 merges in this area, and they don’t. {neutral}</>;
+  return <>{neutral}</>;
+}
+
 /** The counts of one area: loading, a failed read (never a zero), no merge in the area, or one row per engine. */
-function Counts({ project, area, onEqual }: { project: string; area: string; onEqual: (equal: boolean) => void }) {
-  const read = useAreaCounts(project, area);
-  const data = read.status === "ready" ? read.data : null;
-  // "Equal" needs at least two engines that both have enough merges: a low-sample engine is never part of a shift.
-  const equal = data !== null && data.engines.length >= 2 && data.engines.every((engine) => !engine.low_sample);
-  useEffect(() => onEqual(equal), [equal, onEqual]);
+function Counts({ area }: { area: string }) {
+  const read = useContext(ReadContext);
+  if (read === null) return null;
   if (read.status === "loading") return <Loading label="Reading the escape counts" rows={2} />;
   if (read.status === "error") return <ErrorState title="Can’t read the escape counts" failure={read.error} onRetry={read.reload} compact />;
   const counts = read.data;
@@ -78,7 +106,6 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
-  const [equal, setEqual] = useState(false);
   const [chosen, setChosen] = useState<string | null>(() => hashQuery().get("project"));
   useEffect(() => {
     if (on) void refresh();
@@ -101,6 +128,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
           <div className="cx-frh"><b>Why codex · GPT-5.5 was picked</b><span className="cx-cwpv">Preview</span></div>
           <small style={{ color: "var(--color-muted)" }}>The chosen engine and the task are the design’s sample. Only the escape counts are read from this device.</small>
         </div>
+        <Scope project={project?.id} area={area}>
         <div className="cx-rtc">
           <div className="cx-col">
             <div className="cx-fbx" style={{ boxShadow: "inset 0 0 0 1.5px var(--color-muted)" }}>
@@ -108,9 +136,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
               <p style={{ color: "var(--color-textSoft)" }}>
                 {variant === "counts"
                   ? "It is signed in, the rules allow it, and it can be steered live. It passed this kind of task before in this repo (Sample data: 9 of 11 passed · last 30 days). Escape counts did not decide this: the Router does not read them in v1."
-                  : equal
-                    ? "Both engines suit the task equally. The Router does not read escape counts in v1, so they did not decide between them, and you can pin either engine."
-                    : "The engines are not shown as equal here: both need at least 10 merges in this area, and they don’t. The Router does not read escape counts in v1, so they did not decide, and you can pin either engine."}
+                  : <ShiftedWhy />}
               </p>
             </div>
             <div className="cx-fbx">
@@ -135,7 +161,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
             {projects === null ? (
               failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} compact /> : <Loading label="Reading projects" rows={2} />
             ) : project ? (
-              <Counts key={`${project.id}:${area}`} project={project.id} area={area} onEqual={setEqual} />
+              <Counts area={area} />
             ) : (
               <Empty title="No project to show" />
             )}
@@ -150,6 +176,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
             </div>
           </div>
         </div>
+        </Scope>
         <div style={{ display: "flex", gap: "8px", padding: "0 20px 8px" }}>
           {project ? <a className="cx-ghost" href={href({ page: "escapes", project: project.id })}>Open the escape log</a> : <Btn className="cx-ghost" reason="Needs a project">Open the escape log</Btn>}
           <Btn className="cx-ghost" reason="Planned: the app has no page for the rule yet">Open the rule</Btn>
