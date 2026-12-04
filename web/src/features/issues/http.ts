@@ -1,6 +1,15 @@
 import { ApiFailure, request } from "../../api/client";
+import type { CommentIssue } from "../../generated/CommentIssue";
+import type { CreateIssue } from "../../generated/CreateIssue";
+import type { IssueKey } from "../../generated/IssueKey";
+import type { IssueSetStateInput } from "../../generated/IssueSetStateInput";
+import type { IssueUpdateInput as WireUpdate } from "../../generated/IssueUpdateInput";
+import type { ProjectIssueBindingRead } from "../../generated/ProjectIssueBindingRead";
+import type { ReactIssue } from "../../generated/ReactIssue";
+import type { SetProjectIssueTracker } from "../../generated/SetProjectIssueTracker";
+import type { StartIssueThread } from "../../generated/StartIssueThread";
 import type {
-  CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ProjectIssueBinding, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
+  CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
 } from "./contract";
 import { assigneeIdsProblem, commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./edit";
 
@@ -30,8 +39,12 @@ function target(issue: IssueTarget): URLSearchParams {
   return new URLSearchParams({ tracker: issue.tracker, scope: issue.scope, key: issue.key });
 }
 
-/** The body the service reads for a link or a start: the three fields that name the issue, and nothing else of ours. */
-const named = (issue: IssueTarget) => ({ tracker: issue.tracker, scope: issue.scope, key: issue.key });
+/**
+ * The body the service reads for a link or a start: the three fields that name the issue, and nothing else of ours. Every body
+ * this module builds is checked against the type generated from the service (`satisfies`), so a field the service renamed or
+ * made required stops the type check here instead of reaching a person as a refused write.
+ */
+const named = (issue: IssueTarget): IssueKey => ({ tracker: issue.tracker, scope: issue.scope, key: issue.key });
 
 /** The most the `cursors` query value may hold once encoded (docs/issues.md, "Paging"). */
 export const CURSORS_LIMIT = 4096;
@@ -87,7 +100,7 @@ export function createHttpIssuesApi(): IssuesApi {
     connect: (tracker: TrackerKind, input) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/connect`, input),
     disconnect: (tracker: TrackerKind) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/disconnect`),
     binding: async (projectId, signal) => {
-      const body = await request<{ binding?: ProjectIssueBinding | null } | undefined>("GET", `/api/projects/${segment(projectId)}/issue-tracker`, undefined, signal);
+      const body = await request<Partial<ProjectIssueBindingRead> | undefined>("GET", `/api/projects/${segment(projectId)}/issue-tracker`, undefined, signal);
       return body?.binding ?? null;
     },
     scopesOf: async (tracker, search, signal) => {
@@ -96,9 +109,9 @@ export function createHttpIssuesApi(): IssuesApi {
       return { tracker, scopes: asArray<string>(body?.scopes), can_list: body?.can_list === true, truncated: body?.truncated === true };
     },
     bind: async (projectId, tracker, scope) => {
-      await request<unknown>("POST", `/api/projects/${segment(projectId)}/issue-tracker`, tracker === null ? { tracker: null } : { tracker, scope });
+      await request<unknown>("POST", `/api/projects/${segment(projectId)}/issue-tracker`, (tracker === null ? { tracker: null } : { tracker, scope }) satisfies SetProjectIssueTracker);
     },
-    startThread: (issue, input) => request("POST", "/api/issues/start-thread", { ...named(issue), message: input.message, project_id: input.project_id }),
+    startThread: (issue, input) => request("POST", "/api/issues/start-thread", { ...named(issue), message: input.message, project_id: input.project_id } satisfies StartIssueThread),
     // A read that changes nothing: with no query the route can only answer 400 or 409 when it exists, and a 405, a 404 whose code
     // is not `not_found`, or the SPA fallback's own 404 `not_found` (its message is `NO_SUCH_ROUTE`) says it does not (#1530).
     offers: async (signal) => {
@@ -119,16 +132,24 @@ export function createHttpIssuesApi(): IssuesApi {
       // before anything is sent. Only the fields present are written.
       const problem = updateProblem(input) ?? assigneeIdsProblem(issue.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
-      const fields: Record<string, unknown> = {};
-      for (const name of ["title", "body", "labels", "assignees"] as const) if (input[name] !== undefined) fields[name] = input[name];
-      return readDetail(await request<IssueDetail>("POST", "/api/issues/item/update", { ...named(issue), ...fields }));
+      // Typed against the generated shape, so a field removed or renamed there fails `tsc` (a spread skips excess-property checks).
+      const fields: Pick<WireUpdate, "title" | "body" | "labels" | "assignees"> = {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.labels !== undefined ? { labels: input.labels } : {}),
+        ...(input.assignees !== undefined ? { assignees: input.assignees } : {}),
+      };
+      return readDetail(await request<IssueDetail>("POST", "/api/issues/item/update", { ...named(issue), ...fields } satisfies WireUpdate));
     },
-    setState: async (issue, state) => readDetail(await request<IssueDetail>("POST", "/api/issues/item/state", { ...named(issue), state: state.name, ...(state.close_reason ? { close_reason: state.close_reason } : {}) })),
+    setState: async (issue, state) => {
+      const closeReason: Pick<IssueSetStateInput, "close_reason"> = state.close_reason ? { close_reason: state.close_reason } : {};
+      return readDetail(await request<IssueDetail>("POST", "/api/issues/item/state", { ...named(issue), state: state.name, ...closeReason } satisfies IssueSetStateInput));
+    },
     comment: async (issue, body) => {
       // Blank or over a limit: refused here, before anything is sent.
       const problem = commentProblem(body);
       if (problem) throw new Error(problem);
-      return readComment(await request<unknown>("POST", "/api/issues/item/comment", { ...named(issue), body }));
+      return readComment(await request<unknown>("POST", "/api/issues/item/comment", { ...named(issue), body } satisfies CommentIssue));
     },
     templates: async (target, signal) => {
       const query = new URLSearchParams({ tracker: target.tracker, scope: target.scope });
@@ -139,12 +160,17 @@ export function createHttpIssuesApi(): IssuesApi {
       // person's: refused here, before anything is sent. One call creates one issue.
       const problem = createProblem(input) ?? assigneeIdsProblem(input.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
-      const body: Record<string, unknown> = { tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [] };
-      if (input.body !== undefined) body.body = input.body;
-      if (input.template !== undefined) body.template = input.template;
+      const optional: Pick<CreateIssue, "body" | "template"> = {
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.template !== undefined ? { template: input.template } : {}),
+      };
+      const body = {
+        tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [],
+        ...optional,
+      } satisfies CreateIssue;
       return readDetail(await request<IssueDetail>("POST", "/api/issues/item/create", body));
     },
-    react: async (issue, reaction, on) => readDetail(await request<IssueDetail>("POST", "/api/issues/item/react", { ...named(issue), reaction, on })),
+    react: async (issue, reaction, on) => readDetail(await request<IssueDetail>("POST", "/api/issues/item/react", { ...named(issue), reaction, on } satisfies ReactIssue)),
   };
 }
 

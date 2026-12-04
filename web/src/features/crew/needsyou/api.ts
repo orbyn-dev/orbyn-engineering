@@ -4,6 +4,7 @@
 import { ApiFailure, request } from "../../../api/client";
 import type { AutopilotAnswerBody } from "../../../generated/AutopilotAnswerBody";
 import type { AutopilotAnswered } from "../../../generated/AutopilotAnswered";
+import type { AutopilotCommentPreview } from "../../../generated/AutopilotCommentPreview";
 import type { AutopilotDigest } from "../../../generated/AutopilotDigest";
 import type { AutopilotRevertCheck } from "../../../generated/AutopilotRevertCheck";
 import type { AutopilotMergeQueue } from "../../../generated/AutopilotMergeQueue";
@@ -91,6 +92,12 @@ export const needsApi = {
    */
   answerReview: (answer: "looks-good" | "comment" | "revert", task: string, body: AutopilotAnswerBody): Promise<AutopilotAnswered> =>
     request<AutopilotAnswered>("POST", `/api/crew/autopilot/review/${encodeURIComponent(task)}/${answer}`, body),
+  /**
+   * The brief a comment would give the crew's fix task, written by the service with the function the comment answer uses. A read in
+   * a POST: nothing is stored, started or logged. A merge that changed since, a reverted one or a text out of bounds is refused.
+   */
+  commentPreview: (task: string, body: { merge_commit: string; text: string }, signal?: AbortSignal): Promise<AutopilotCommentPreview> =>
+    request<AutopilotCommentPreview>("POST", `/api/crew/autopilot/review/${encodeURIComponent(task)}/comment-preview`, body, signal),
   /** The after-merge Review queue. */
   reviewQueue: (signal?: AbortSignal): Promise<AutopilotReviewItem[]> =>
     pages<AutopilotReviewQueue, AutopilotReviewItem>((offset) => `/api/crew/autopilot/review?limit=${PAGE}&offset=${offset}`, (page) => page.items, signal),

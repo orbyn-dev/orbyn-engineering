@@ -7,6 +7,7 @@ import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
 import { asOf } from "./model";
 import { CutNote, ChecksCard, EscapesCard, GapsCard, ReportCards, ReportTable, RevertsCard, WeeksCard } from "./DashboardParts";
+import { LogTabs } from "./LogHead";
 import { ProjectChip } from "./parts";
 import { DEFAULT_WINDOW, engineLines, isLowSample, isWindow, laneLines, plainLines, WINDOWS, type Line } from "./report-model";
 import { useEscapeReport, useEscapeThresholds } from "./useEscapes";
@@ -199,7 +200,6 @@ function ReportBody({ read, project, days, narrow, onPick }: { read: ReturnType<
  * unmarked and asks for a choice, since the service refuses it. A press of the switch reads again and the last press wins.
  */
 export function LiveEscapeDashboard({ project, name, projects, onPick }: { project: string; name: string; projects: readonly Project[]; onPick(id: string): void }) {
-  const href = useCrewHref();
   const [measure, narrow] = useNarrow();
   const thresholds = useEscapeThresholds();
   const [chosen, setChosen] = useState<number | null>(null);
@@ -216,14 +216,14 @@ export function LiveEscapeDashboard({ project, name, projects, onPick }: { proje
         </div>
         <div className="cx-t14pg">
           <div className="cx-t10hd">
-            <b>Dashboard</b>
+            <b>Escape report</b>
             <span className="cx-rtag cx-lo">This device only</span>
             <span className="cx-t10sp">
-              <a className="cx-t10r" href={href({ page: "escapes", project })}>Open the escape log</a>
               <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />
               <WindowSwitch days={days !== null && isWindow(days) ? days : null} onPick={setChosen} />
             </span>
           </div>
+          <LogTabs project={project} tab="report" />
           {days === null ? (
             <Reading days={null} />
           ) : !isWindow(days) ? (
@@ -231,7 +231,7 @@ export function LiveEscapeDashboard({ project, name, projects, onPick }: { proje
               <div className="cx-cwbn cx-amber" style={{ margin: "0" }} role="status">
                 <Ic n="info" sm />
                 <span>
-                  <b>No window chosen.</b> The Dashboard shows 30, 60 or 90 days. This project’s log window is {days} days, which the report does not take. Pick one of the three.
+                  <b>No window chosen.</b> The Escape report shows 30, 60 or 90 days. This project’s log window is {days} days, which the report does not take. Pick one of the three.
                 </span>
                 <span className="cx-acts">
                   <button type="button" className="cx-btn" onClick={() => setChosen(DEFAULT_WINDOW)}>Show {DEFAULT_WINDOW} days</button>

@@ -26,8 +26,6 @@ pub enum BlockEvent<'a> {
 /// reads, so it is dropped instead of growing without a bound; a DCS/SOS/PM/APC
 /// string also returns to Ground.
 const MAX_SEQUENCE: usize = 64 * 1024;
-/// A working directory is a label, not a document.
-const MAX_CWD_CHARS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
@@ -262,7 +260,7 @@ impl BlockParser {
             }
             "P" if ident == "633" => {
                 if let Some(cwd) = rest.strip_prefix("Cwd=") {
-                    let cwd = bounded_cwd(cwd);
+                    let cwd = clean(cwd);
                     self.cwd = (!cwd.is_empty()).then_some(cwd);
                 }
             }
@@ -319,12 +317,8 @@ fn osc7_cwd(data: &str) -> Option<String> {
     } else {
         decoded
     };
-    let cwd = bounded_cwd(&cwd);
+    let cwd = clean(&cwd);
     if cwd.is_empty() { None } else { Some(cwd) }
-}
-
-fn bounded_cwd(cwd: &str) -> String {
-    clean(cwd).chars().take(MAX_CWD_CHARS).collect()
 }
 
 /// OSC 633 `E` escapes `;` and other bytes as `\xHH`, and a backslash as `\\`.

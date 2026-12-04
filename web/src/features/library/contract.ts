@@ -12,6 +12,7 @@ import type { LibrarySummary } from "../../generated/LibrarySummary";
 import type { Param } from "../../generated/Param";
 import type { ProfileGrant } from "../../generated/ProfileGrant";
 import type { Prompt } from "../../generated/Prompt";
+import type { RunWorkflowAnswer } from "../../generated/RunWorkflowAnswer";
 import type { PromptDraft } from "../../generated/PromptDraft";
 import type { SuggestedEnvSet } from "../../generated/SuggestedEnvSet";
 import type { SuggestedPrompt } from "../../generated/SuggestedPrompt";
@@ -26,7 +27,7 @@ export type { LibraryLimits } from "../../generated/LibraryLimits";
 export type { LibrarySource } from "../../generated/LibrarySource";
 export type { LibrarySummary } from "../../generated/LibrarySummary";
 export type { ParamKind } from "../../generated/ParamKind";
-export type { ImportAnswer, LibraryDocument, ProfileGrant };
+export type { ImportAnswer, LibraryDocument, ProfileGrant, RunWorkflowAnswer };
 export type { EnvSet, EnvSetDraft, Param, Prompt, PromptDraft, Suggestions, Workflow, WorkflowDraft };
 
 /** `file` is a path under `.orbyn/` (`workflows.json`, `prompts.json` or `env-sets.json`); the service says it as a string. */
@@ -69,7 +70,7 @@ export interface LibraryApi {
    * `where` is one of a thread and a project (a project runs in its latest thread). `ackGrants` is exactly the list a `409 confirm_required`
    * named, never a stored or guessed one; a first run sends none.
    */
-  runWorkflow(id: string, values: Record<string, string>, where: { thread_id: string } | { project_id: string }, ackGrants?: readonly ProfileGrant[]): Promise<{ terminal_id: string }>;
+  runWorkflow(id: string, values: Record<string, string>, where: { thread_id: string } | { project_id: string }, ackGrants?: readonly ProfileGrant[]): Promise<RunWorkflowAnswer>;
   createPrompt(draft: PromptDraft): Promise<Prompt>;
   updatePrompt(id: string, draft: PromptDraft, seenRevision: number): Promise<Prompt>;
   deletePrompt(id: string): Promise<void>;
