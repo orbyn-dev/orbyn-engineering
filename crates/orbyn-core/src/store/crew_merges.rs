@@ -633,7 +633,7 @@ impl Store {
     }
 
     /// A forge revert is only queued when the person asks, and the merge reads `reverted` later, when the corrective PR
-    /// merges. The reason they gave is kept now, on the row, and the reads show it only once the state says `reverted`. A
+    /// merges. The reason they gave is kept on the row once the correction is queued for that request, and the reads show it only once the state says `reverted`. A
     /// new request replaces it, so a request without one clears it.
     pub fn set_merge_revert_reason(&self, task_id: &str, reason: Option<&str>) -> Result<()> {
         self.commit(|tx, _| {
