@@ -2587,22 +2587,33 @@ only while Crew Preview is on, so the row is left out when the service says Crew
 off rather than linking to a page this device lacks.
 
 The ACP driver offers plain protocol version 1 unless `ORBYN_ACP_V2=1` is set; the rest of this paragraph
-describes the flag-on behavior. Planned, not yet covered in version 2: `session/prompt` returns when
-the prompt is accepted and completion is a later idle `state_update`; `session/load` is removed and
-needs its replacement; `capabilities.auth.terminal` is an object that Orbyn does not yet read. With
-the flag on, the driver offers protocol version 2 and carries both versions' fields in one
+describes the flag-on behavior. With the flag on, the driver offers protocol version 2 and carries both versions' fields in one
 `initialize` (`info` and `capabilities` beside `clientInfo` and `clientCapabilities`), as the
 engine host does. An agent that answers 1, or 2 in version 1's shape (`agentInfo`,
 `agentCapabilities`), as Kiro does, runs as before. A reply in version 2's own shape (`info`,
 `capabilities.session`) is rewritten to version 1's shape on arrival (`accept_version`), so
 capabilities, sign-in methods and MCP transports are read one way. Any other version is refused.
+In version 2's own shape `session/prompt` only answers when the prompt is accepted, so the run keeps
+reading `session/update` until an idle `state_update` arrives and takes its `stopReason` and `usage` as
+the turn's end (a cancel ends the same way, with `cancelled`); a version 2 agent that still names a
+`stopReason` in the prompt reply ends the turn there, as version 1 does. Orbyn has not observed a
+real agent do this; the fake agent does (`ORBYN_FAKE_ACP_ASYNC_TURN`). Version 2 removed
+`session/load`; to import a saved session from an agent that answered in version 2's own shape Orbyn
+calls `session/resume` with `replayFrom: {"type": "start"}` and reads the replayed `session/update`
+history as it reads a version 1 load. A run's own resume asks for no replay. Version 2's
+whole-message updates (`user_message`, `agent_message`, `agent_thought`) are not mapped; its chunk
+updates are.
 
 The handshake tells an agent Orbyn can show a terminal sign-in (`auth.terminal`). The first
 `terminal` method an agent names becomes its sign-in command: the launch command followed by
 the method's arguments. The provider card shows it to copy, and a run that fails for want of a
 login names it. Orbyn never runs it, never calls `authenticate` or `logout`, and offers no
 `env_var` method, since that means collecting a key. A method that sets variables, or a word
-a Windows or Unix shell would read differently, gives no command.
+a Windows or Unix shell would read differently, gives no command. The offer sends `auth.terminal` as `{}`
+in version 2's field and `true` in version 1's; the agent's reply carries no matching capability (its
+`capabilities.auth` holds only the logout extension), so nothing is read from there. What Orbyn reads is
+the method itself: version 2 names it `methodId` and lists `env` as `{name, value}` entries, so an
+empty list means no variables.
 
 The provider status also keeps the last start's issue: the ACP driver records `signed_out` when
 a handshake or session open is refused with ACP's auth-required code, and `failed` when it
@@ -4340,6 +4351,7 @@ every method, path and which routes need a credential.
 | `POST, DELETE .../previews/:tab/recording` | Start with optional `PreviewRecordingOptions` query; stop, to `PreviewRecording` with successful frame count and optional error |
 | `POST .../previews/file` | `OpenPreviewFile` to `PreviewTab`, inside the checkout or the worktree of the repository `repo_id` names |
 | `POST .../previews/:tab/view`, `/reload`, `/clear`, `/pick` | `PreviewView`; `ReloadPreview`; `ClearPreview`; `PickPreview` to `PickedElement` |
+| `POST .../previews/:tab/stop` | none; ends a load still going, answers the `PreviewTab` (`load` is `idle`, `loading` or `failed` with `load_error {url, code, reason}`; only a network failure is `failed`, an HTTP error page is not) |
 | `GET, POST /api/browser-profiles` | `BrowserProfile[]`; `CreateBrowserProfile` |
 | `DELETE /api/browser-profiles/:id`, `POST .../clear` | Remove, or empty, a profile no tab has open |
 | `POST /api/browser-profiles/:id/rename` | `RenameBrowserProfile` to `BrowserProfile`: only the stored name changes, never the folder, so a profile open in a tab can be renamed |

@@ -50,6 +50,7 @@ const LIVE_PROOF: Record<(typeof ESCAPE_LIVE_FRAMES)[number], (page: Page) => Re
   "escape-low-sample": (page) => page.getByText(/Fewer than 10 merges in the last 60 days \(6\)/),
   "escape-error": (page) => page.getByText(/Can’t read escapes/),
   "escape-possible": (page) => page.getByText(/possible escapes?\./),
+  "escape-dashboard": (page) => page.getByText(/weeks start on Monday \(UTC\)/),
   "escape-detail": (page) => page.getByText("Timeline"),
   "escape-detail-tooling": (page) => page.getByText("Timeline"),
   "escape-confirmed": (page) => page.getByText("Timeline"),
@@ -65,6 +66,8 @@ const LIVE_PROOF: Record<(typeof ESCAPE_LIVE_FRAMES)[number], (page: Page) => Re
   "escape-check-withdrawn": (page) => page.getByText(/A new proposal replaces this one/),
   "escape-limit": (page) => page.getByText(/This project holds 5,000 escapes, the limit\./),
   "escape-settings": (page) => page.getByText("60 days · default"),
+  "escape-route-counts": (page) => page.getByText(/14 merges · 1 possible · 2 confirmed · 0 dismissed · Rate: Not measured/),
+  "escape-route-shifted": (page) => page.getByText(/12 merges · 1 possible · 0 confirmed · 0 dismissed · Rate: Not measured/),
 };
 
 for (const frame of ESCAPE_LIVE_FRAMES) {
