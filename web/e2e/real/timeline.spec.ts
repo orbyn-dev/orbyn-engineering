@@ -71,12 +71,12 @@ test("a running turn shows its header and streams output; Stop folds it as stopp
   await expect(page.getByRole("button", { name: /^You stopped after/ })).toBeVisible({ timeout: 15_000 });
 });
 
-test("a long live tool trace groups in fives and defers rows beyond thirty", async ({ page }) => {
+test("a long live tool trace stays one group and keeps the whole newest group in view", async ({ page }) => {
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:trace-batch]");
   await expect(page).toHaveURL(/#\/threads\//);
-  const earlier = page.getByRole("button", { name: "Show 15 earlier activities" });
-  await expect(earlier).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Ran 43 commands/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /earlier activities/ })).toHaveCount(0);
   // Only the rows near the view are mounted, so walk the thread top to bottom and collect what each
   // window shows: every tool row under its group, and each group's label.
   const walk = () =>
@@ -104,15 +104,10 @@ test("a long live tool trace groups in fives and defers rows beyond thirty", asy
       }
       return { rows: rows.size, labels };
     });
-  // 43 commands group in fives; the newest 30 stay in view and 15 wait behind "Show 15 earlier".
-  let seen = await walk();
-  expect(seen.rows).toBe(28);
-  expect(seen.labels.filter((label) => label === "Ran 5 commands")).toHaveLength(5);
-  await earlier.click();
-  seen = await walk();
+  // 43 commands form one group; the whole group stays in view, so nothing waits behind a fold.
+  const seen = await walk();
   expect(seen.rows).toBe(43);
-  expect(seen.labels.filter((label) => label === "Ran 5 commands")).toHaveLength(8);
-  expect(seen.labels.filter((label) => label === "Ran 3 commands")).toHaveLength(1);
+  expect(seen.labels).toEqual(["Ran 43 commands"]);
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await settled(service, threadIdOf(page));
 });

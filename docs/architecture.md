@@ -425,9 +425,11 @@ reads running from its own run span, not from whether another run is live. The l
 draws under the turn's trail even with one group; Expand all and Collapse all join it
 once the turn has four or more groups.
 
-Consecutive work groups contain at most five tool calls and at most thirty
-activities including reasoning. The live view retains whole recent groups within
-thirty activities, preserving group keys and expanded state as calls arrive. Older
+Consecutive tool calls and reasoning form one work group with no size cap; a
+message, approval, notice, plan, activity row or a different turn closes it, and a
+failed call stays inside it. The live view retains whole recent groups within
+thirty activities, preserving group keys and expanded state as calls arrive, and
+always keeps the newest group whole even when it alone passes thirty. Older
 groups are deferred in place, separated by messages and approvals; opening their
 fold reveals them. Finished turns retain their searchable mounted content.
 
