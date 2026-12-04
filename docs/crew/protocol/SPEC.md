@@ -443,10 +443,12 @@ These are named so nobody assumes them. They arrive in later versions of this pr
     rename over, remove or link one, which the gate's lease check cannot see (H10). The brief's write
     files are the most a lease can hold, so they are read when the worker starts and a lease asked for
     later needs nothing new. A directory with no writable file in it is closed whole, so a new file there
-    is refused too; untracked and ignored paths (`target/`, `node_modules/`) stay writable, and a new file
-    outside the lease is left to the verifier's `file_scope`. A reviewer's brief has no write file, so its
+    is refused too, and so is an untracked or ignored file inside it (`web/node_modules` under a folder the
+    brief does not name), the safer side; untracked and ignored paths at the top or in a covered folder
+    (`target/`, `notes.txt`) stay writable, and a new file outside the lease in a partly covered folder is
+    left to the verifier's `file_scope`. A reviewer's brief has no write file, so its
     shell cannot change a tracked file. A worker is refused, with a plain line, when its brief is not
-    there, Git cannot list the checkout, or more than 1,000 paths would need a rule; a checkout that is not
+    there, Git cannot tell whether the checkout is a work tree or cannot list it, or more than 1,000 paths would need a rule; a checkout that is not
     a Git work tree has nothing tracked to close.
   - Whatever the platform, a worker's environment carries no name whose value is that folder, and the
     search path it is given keeps only absolute folders outside the folder that offer no `orbyn`

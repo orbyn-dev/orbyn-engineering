@@ -69,6 +69,12 @@ pub fn run_git(cwd: &Path, args: &[&str]) {
     let status = std::process::Command::new("git")
         .args(args)
         .current_dir(cwd)
+        // A hook or a parent git process may leave these set; they would send the command to another repository.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
         .stdout(std::process::Stdio::null())
         .status()
         .unwrap();

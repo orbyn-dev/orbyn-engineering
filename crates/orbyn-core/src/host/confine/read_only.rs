@@ -3,9 +3,11 @@
 //! The gate refuses a file-change tool that names a path outside the lease, but a shell command is not read, so `sed -i` or a
 //! formatter could still rewrite any tracked file (#441). The brief's write files are known when the worker starts, and a lease
 //! must lie inside them, so the tracked files outside them can be made unwritable for the whole process under the macOS profile.
-//! A directory with nothing writable in it is denied whole, so a new file there is refused as well; a directory the brief
-//! only partly covers has its other tracked files denied one by one. Untracked and ignored paths (`target/`, `node_modules/`) stay
-//! writable, as they hold no source, and a new file outside the lease is still left to the verifier's `file_scope`.
+//! A directory with nothing writable in it is denied whole, so a new file there is refused as well, and so is an untracked or ignored
+//! file inside it (a `web/node_modules` under a folder the brief does not name): denying whole directories is what keeps the profile
+//! short, and it is the safer side. A directory the brief only partly covers has its other tracked files denied one by one, so
+//! untracked and ignored paths at the top (`target/`, `notes.txt`) and inside the covered folders stay writable. A new file outside
+//! the lease in a partly covered folder is still left to the verifier's `file_scope`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -25,8 +27,9 @@ struct Node {
     children: BTreeMap<String, Node>,
 }
 
-/// The tracked files of `checkout` (`/`-separated, relative to its top), or `None` when it is not a Git work tree: there is
-/// nothing tracked to protect and the scope check, which reads Git, has nothing to read either.
+/// The tracked files of `checkout` (`/`-separated, relative to the checkout, so a checkout that is a subfolder of its repository
+/// names only its own files), or `None` when it is not a Git work tree (Git says so explicitly): there is nothing tracked to protect
+/// and the scope check, which reads Git, has nothing to read either. Any other Git failure refuses the worker.
 pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
     let refuse = |why: &str| {
         CoreError::EngineUnavailable(format!(
@@ -44,10 +47,27 @@ pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
     };
     let inside = git(&["rev-parse", "--is-inside-work-tree"])
         .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
-    if !inside.status.success() || inside.stdout.trim_ascii() != b"true" {
+    if inside.status.success() {
+        if inside.stdout.trim_ascii() != b"true" {
+            // Inside a Git folder or a bare repository: there is no work tree to protect.
+            return Ok(None);
+        }
+    } else if String::from_utf8_lossy(&inside.stderr).contains("not a git repository") {
+        // Git also says this for a repository it cannot read (a broken HEAD), so a `.git` in the checkout or above it is not "no
+        // work tree": the worker is refused rather than started unrestricted.
+        if checkout.ancestors().any(|dir| dir.join(".git").exists()) {
+            return Err(refuse("Git could not read the checkout's repository"));
+        }
         return Ok(None);
+    } else {
+        // Any other failure (a broken repository, a permission error) must not start the worker unrestricted.
+        return Err(refuse(
+            "Git could not tell whether the checkout is a work tree",
+        ));
     }
-    let listed = git(&["-c", "core.quotepath=off", "ls-files", "-z", "--full-name"])
+    // Run in the checkout without `--full-name`: the names are relative to the checkout itself, which is what the profile joins them
+    // to, even when the checkout is a subfolder of its repository.
+    let listed = git(&["-c", "core.quotepath=off", "ls-files", "-z"])
         .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
     if !listed.status.success() {
         return Err(refuse("Git could not list the checkout's files"));

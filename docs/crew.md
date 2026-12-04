@@ -517,7 +517,7 @@ Guards, all enforced in code:
   at the gate with the lease's own words, before the write; the verifier's `file_scope` is no longer what catches it. On
   macOS the worker's process also cannot write a tracked file outside the brief's write files, whatever tool it uses
   (`host/confine/read_only.rs`, issue #441); Windows and Linux workers are refused, so there a shell command is not read
-  and nothing stops it. A new untracked file outside the lease, and a tracked file inside the brief's write files but
+  and nothing stops it. A new untracked file outside the lease in a folder the brief partly covers, and a tracked file inside the brief's write files but
   outside the lease the worker asked for, are still left to the verifier's `file_scope` and the gate. A refused write is
   recorded as a denial. It counts toward the trip wires (3 in a row, 20 in a run) only when Autopilot's chain is bound;
   otherwise the refusal is an `action.deny` audit row and does not count. The gate asks the lease whether or not

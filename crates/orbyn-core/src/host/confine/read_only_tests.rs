@@ -186,3 +186,45 @@ fn a_folder_that_is_not_a_git_work_tree_has_nothing_tracked_to_close() {
     std::fs::create_dir_all(&plain).unwrap();
     assert!(tracked_files(&plain).unwrap().is_none());
 }
+
+#[test]
+fn a_checkout_that_is_a_subfolder_of_its_repository_closes_its_own_files() {
+    // The profile joins each name to the checkout, so the names must be relative to it, not to the repository's top.
+    let c = checkout();
+    let sub = c.path.join("crates");
+    let tracked = tracked_files(&sub).unwrap().expect("a work tree");
+    assert_eq!(tracked, vec!["a/src/lib.rs", "b/src/lib.rs"]);
+    let rules = Confinement::new(
+        &c.data,
+        &c.data.join("runs/mine"),
+        &[&c.data.join("workspace/lib")],
+        &[&sub],
+    )
+    .unwrap();
+    let rules = rules
+        .with_read_only(
+            &sub,
+            &outside_writable(&tracked, &[("a/src".to_owned(), true)]),
+        )
+        .unwrap();
+    let out = run(&rules, &sub, "echo x >> b/src/lib.rs");
+    assert!(!out.status.success(), "{out:?}");
+    let out = run(&rules, &sub, "echo x >> a/src/lib.rs");
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn a_git_failure_that_is_not_a_missing_work_tree_refuses_instead_of_opening_the_checkout() {
+    let c = checkout();
+    std::fs::write(c.path.join(".git/HEAD"), "garbage\n").unwrap();
+    assert!(tracked_files(&c.path).is_err());
+}
+
+#[test]
+fn a_directory_closed_whole_also_refuses_an_untracked_file_in_it() {
+    let c = checkout();
+    std::fs::create_dir_all(c.path.join("web/node_modules")).unwrap();
+    let rules = rules(&c, &[("crates/a/src", true)]);
+    let out = run(&rules, &c.path, "echo x > web/node_modules/dep.js");
+    assert!(!out.status.success(), "{out:?}");
+}

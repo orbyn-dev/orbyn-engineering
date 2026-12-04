@@ -135,7 +135,7 @@ measures each and guards a budget with 25% headroom. Re-measure with
   off the allow list are refused to a worker.
 - A worker's shell command is not read: the gate sees the engine's file-change tools, not files a command writes. On macOS
   the worker's profile makes every tracked file outside the brief's write files read-only to its whole process
-  (`host/confine/read_only.rs`, #441); a new untracked file outside the lease is left to `file_scope`, and Windows and
+  (`host/confine/read_only.rs`, #441); a folder with nothing in the lease is closed whole, untracked files included; a new untracked file in a partly covered folder is left to `file_scope`, and Windows and
   Linux refuse the worker.
 - A key with protected paths and no record of them from the start fails closed (`needs_person`).
 
