@@ -1187,14 +1187,15 @@ impl Azure {
     /// fails or is not a list, is unknown (`None`) rather than a cut one that would show stale events.
     async fn revisions(&self, base: &str, key: &str) -> Option<Vec<Value>> {
         let mut all = Vec::new();
-        for page in 0..MAX_REVISION_PAGES {
+        for _ in 0..MAX_REVISION_PAGES {
             let fetched = self
                 .fetch(
                     Method::GET,
                     &format!("{base}/_apis/wit/workItems/{key}/revisions"),
                     &[
                         ("$top", REVISIONS_PAGE.to_string()),
-                        ("$skip", (page * REVISIONS_PAGE).to_string()),
+                        // `$skip` counts the revisions already received, so a server that caps a page below `$top` loses none.
+                        ("$skip", all.len().to_string()),
                         ("api-version", "7.1".to_owned()),
                     ],
                     None,

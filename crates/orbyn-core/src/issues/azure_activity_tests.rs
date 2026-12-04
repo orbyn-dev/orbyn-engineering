@@ -102,11 +102,20 @@ async fn a_custom_closed_state_is_closed_by_its_category() {
 
 /// A fake that pages like Azure DevOps: ascending order, `$top` and `$skip` honoured.
 async fn paged(revisions: Vec<Value>) -> Server {
+    paged_at(revisions, usize::MAX).await
+}
+
+/// The same, with a page capped at `cap` whatever `$top` asks for.
+async fn paged_at(revisions: Vec<Value>, cap: usize) -> Server {
     Server::start(move |req| {
         let base = base_of(req);
         let path = req.path();
         if path.ends_with("/revisions") {
-            let top: usize = req.param("$top").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let top: usize = req
+                .param("$top")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+                .min(cap);
             let skip: usize = req.param("$skip").and_then(|v| v.parse().ok()).unwrap_or(0);
             let page: Vec<_> = revisions.iter().skip(skip).take(top).cloned().collect();
             return list(&page);
@@ -150,8 +159,8 @@ async fn a_long_history_is_paged_and_the_newest_fifty_events_are_kept_oldest_fir
         .filter(|req| req.path().ends_with("/revisions"))
         .filter_map(|req| req.param("$skip"))
         .collect();
-    // Only an empty page is the end, so one more page is read after the short one.
-    assert_eq!(skips, ["0", "200", "400", "600"]);
+    // Only an empty page is the end; `$skip` is what was received, so the last read starts at 451.
+    assert_eq!(skips, ["0", "200", "400", "451"]);
 }
 
 #[tokio::test]
@@ -188,4 +197,16 @@ async fn revisions_azure_devops_will_not_answer_leave_the_item_shown_with_no_eve
         assert_eq!(detail.summary.key, "7");
         assert!(detail.activity.is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_server_that_caps_a_page_below_top_still_gives_the_whole_history() {
+    // 150 revisions at 100 a page: the close is in the second page, which `$skip` must reach by what was received.
+    let mut revisions = vec![revision("Active", "2026-01-01T00:00:00Z", None)];
+    revisions.extend((0..148).map(|i| revision("Active", &stamp(i), None)));
+    revisions.push(revision("Closed", &stamp(149), None));
+    let server = paged_at(revisions, 100).await;
+    let detail = reader(&server).get("org/proj", "7").await.unwrap();
+    assert_eq!(detail.activity.len(), 1);
+    assert_eq!(detail.activity[0].kind, IssueActivityKind::Closed);
 }
