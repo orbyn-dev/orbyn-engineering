@@ -22,7 +22,7 @@ class FakeSocket {
 const tab: PreviewTab = {
   id: "one", thread_id: "t", url: "http://localhost:5173/login?next=/settings", title: "Acme", control: "none", recording: false, viewers: 1,
   width: 800, height: 600, can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-  mobile: false, private: false, profile: null, opened_by: "person", crashed: false,
+  mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
 };
 
 beforeEach(() => {

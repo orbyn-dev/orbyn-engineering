@@ -25,7 +25,7 @@ describe("DesktopApp", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("offers to install a command line tool that is missing, and runs the action", async () => {
+  it("s-x-general-desktop: offers to install a command line tool that is missing, and runs the action", async () => {
     vi.spyOn(api, "shell").mockResolvedValue(status(true, { cli: { path: "/usr/local/bin/orbyn", installed: false, folder: null, on_path: null }, permissions: [] }));
     const run = vi.spyOn(api, "shellAction").mockResolvedValue(undefined);
     render(<DesktopApp />);
@@ -101,7 +101,7 @@ describe("DesktopApp", () => {
     expect(screen.queryByRole("button", { name: /Install|Remove/ })).not.toBeInTheDocument();
   });
 
-  it("opens System Settings for a permission that is not granted, and skips an unknown one", async () => {
+  it("s-x-general-desktop: opens System Settings for a permission that is not granted, and skips an unknown one", async () => {
     vi.spyOn(api, "shell").mockResolvedValue(
       status(true, {
         cli: null,

@@ -33,7 +33,7 @@ const rowOf = (name: string) => screen.getByText(name, { selector: ".name" }).cl
 const switches = () => screen.findAllByRole("switch");
 const tables = () => within(screen.getByRole("table", { name: "Providers" })).getAllByRole("rowgroup").map((group) => group.getAttribute("aria-label"));
 
-it("groups the list under the frame's headings by the in-use switch, in one table with one set of column headers", async () => {
+it("provider-list: groups the list under the frame's headings by the in-use switch, in one table with one set of column headers", async () => {
   show([engine({}), engine({ id: "cursor", name: "Cursor", tier: "acp" })], [
     entry({}),
     entry({ id: "cursor", name: "Cursor", group: "found", labels: ["not_verified"], openable: false }),
@@ -270,4 +270,86 @@ it("says Signed out once for a signed-out ACP engine, with its sign-in command",
   expect(within(row).getAllByText("Signed out")).toHaveLength(1);
   expect(within(row).getByText("droid login")).toBeVisible();
   expect(within(row).queryByText("Ready")).toBeNull();
+});
+
+it("provider-list-more: ends the list with More engines, an app Orbyn cannot start, a refused program and an engine not built, none of them opening", async () => {
+  const acp = engine({ id: "kimi", name: "Kimi Code", tier: "acp", auth: "not_applicable", version: null, path: "/usr/local/bin/kimi" });
+  show([acp], [
+    entry({ id: "kimi", name: "Kimi Code", group: "more", labels: ["not_verified"], note: "kimi", openable: false }),
+    entry({ id: "antigravity", name: "Antigravity", group: "cant_start", labels: ["cant_start"], registered: false, openable: false, note: "Antigravity.app is installed, but it has no ACP server Orbyn can start." }),
+    entry({ id: "grok", name: "Grok Build", group: "not_found", labels: ["not_found"], registered: false, openable: false,
+      note: "Found a program named grok at /usr/local/bin/grok, but it is not xAI’s Grok CLI. Orbyn does not use it." }),
+    entry({ id: "pi", name: "Pi", group: "planned", labels: ["planned"], registered: false, openable: false, note: "Pi speaks its own protocol, not ACP. Orbyn has no driver for it yet." }),
+  ], ["kimi"]);
+  await waitFor(() => expect(tables()).toEqual(["More engines", "Found, can’t start", "Not found", "Not built yet"]));
+  expect(screen.getByText(/These start over ACP when Orbyn finds their program/)).toBeVisible();
+  // Kimi Code starts, so it reads Ready beside Not verified and keeps its switch (drawn off: this project switched it off).
+  const kimi = rowOf("Kimi Code");
+  expect(within(kimi).getByText("Ready")).toBeVisible();
+  expect(within(kimi).getByText("Not verified")).toBeVisible();
+  expect(within(kimi).getByRole("switch", { name: "Use Kimi Code" })).not.toBeChecked();
+  // No name opens, and a row with no engine behind it is only its words.
+  expect(within(kimi).queryByRole("button", { name: "Kimi Code" })).toBeNull();
+  for (const [name, label] of [["Antigravity", "Can’t start"], ["Grok Build", "Not found"], ["Pi", "Planned"]] as const) {
+    const row = rowOf(name);
+    expect(within(row).getByText(label)).toBeVisible();
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(within(row).queryByRole("switch")).toBeNull();
+  }
+  expect(within(rowOf("Grok Build")).getByText(/Found a program named grok at \/usr\/local\/bin\/grok, but it is not xAI’s Grok CLI/)).toBeVisible();
+});
+
+it("provider-extras: lists the other ACP engines as Ready beside Not verified, Cline also Planned, and ZCode under Not built yet", async () => {
+  const acp = (id: string, name: string) => engine({ id, name, tier: "acp", auth: "not_applicable", version: null, path: `/usr/local/bin/${id}` });
+  const rows = [["kimi", "Kimi Code"], ["deepseek", "DeepSeek"], ["command-code", "Command Code"], ["cline", "Cline"], ["kilo", "Kilo Code"], ["hermes", "Hermes Agent"]] as const;
+  show(rows.map(([id, name]) => acp(id, name)), [
+    ...rows.map(([id, name]) => entry({ id, name, group: "more", labels: id === "cline" ? ["not_verified", "planned"] : ["not_verified"], note: id === "cline" ? "cline · its effort flag is not built" : id, openable: false })),
+    entry({ id: "zcode", name: "ZCode", group: "planned", labels: ["planned"], registered: false, openable: false, note: "ZCode uses a private protocol. Orbyn has no engine for it." }),
+  ], rows.map(([id]) => id));
+  await waitFor(() => expect(tables()).toEqual(["More engines", "Not built yet"]));
+  for (const [, name] of rows) {
+    const row = rowOf(name);
+    expect(within(row).getByText("Ready")).toBeVisible();
+    expect(within(row).getByText("Not verified")).toBeVisible();
+    expect(within(row).queryByRole("button", { name })).toBeNull();
+    expect(within(row).getByRole("switch", { name: `Use ${name}` })).toBeVisible();
+  }
+  expect(within(rowOf("Cline")).getAllByText(/^(Not verified|Planned)$/).map((chip) => chip.textContent)).toEqual(["Not verified", "Planned"]);
+  expect(within(rowOf("Cline")).getByText("cline · its effort flag is not built")).toBeVisible();
+  const zcode = rowOf("ZCode");
+  expect(within(zcode).getByText("Planned")).toBeVisible();
+  expect(within(zcode).queryByRole("button")).toBeNull();
+  expect(within(zcode).queryByRole("switch")).toBeNull();
+});
+
+it("provider-states: draws every label in its own words, the same chips on every row that needs one", async () => {
+  show([
+    engine({ id: "codex", name: "Codex" }),
+    engine({ id: "opencode", name: "OpenCode", version: "2.1.318", latest: "2.1.319" }),
+    engine({ id: "kiro", name: "Kiro", tier: "acp", auth: "logged_out", sign_in_command: "kiro-cli login", version: null }),
+    engine({ id: "cline", name: "Cline", tier: "acp", installed: false, path: null, version: null }),
+    engine({ id: "gemini", name: "Gemini", tier: "acp", auth: "not_applicable", version: null }),
+    engine({ id: "fx", name: "fx", tier: "acp", auth: "not_applicable", version: null }),
+  ], [
+    entry({ id: "codex", name: "Codex" }),
+    entry({ id: "opencode", name: "OpenCode" }),
+    entry({ id: "kiro", name: "Kiro", labels: ["signed_out"], openable: false }),
+    entry({ id: "cline", name: "Cline", group: "not_found", labels: ["not_found"], openable: false }),
+    entry({ id: "gemini", name: "Gemini", labels: ["limited_support"], openable: false }),
+    entry({ id: "fx", name: "fx", labels: ["unmanaged", "not_verified"], openable: false }),
+    entry({ id: "antigravity", name: "Antigravity", group: "cant_start", labels: ["cant_start"], registered: false, openable: false }),
+    entry({ id: "pi", name: "Pi", group: "planned", labels: ["planned"], registered: false, openable: false }),
+  ]);
+  await switches();
+  await waitFor(() => expect(tables()).toEqual(["In use", "Found, can’t start", "Not found", "Not built yet"]));
+  expect(within(rowOf("Codex")).getByText("Ready")).toBeVisible();
+  expect(within(rowOf("OpenCode")).getByText("Update 2.1.319")).toBeVisible();
+  expect(within(rowOf("OpenCode")).queryByText("Ready")).toBeNull();
+  expect(within(rowOf("Kiro")).getByText("Signed out")).toBeVisible();
+  expect(within(rowOf("Kiro")).getByText("kiro-cli login")).toBeVisible();
+  expect(within(rowOf("Cline")).getByText("Not found")).toBeVisible();
+  expect(within(rowOf("Antigravity")).getByText("Can’t start")).toBeVisible();
+  expect(within(rowOf("Gemini")).getByText("Limited support")).toBeVisible();
+  expect(within(rowOf("fx")).getAllByText(/^(Unmanaged|Not verified)$/).map((chip) => chip.textContent)).toEqual(["Unmanaged", "Not verified"]);
+  expect(within(rowOf("Pi")).getByText("Planned")).toBeVisible();
 });

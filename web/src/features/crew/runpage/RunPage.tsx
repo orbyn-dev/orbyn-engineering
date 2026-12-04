@@ -6,8 +6,10 @@ import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage } from "../flow/live/useFlow";
-import { saveTextFile } from "./download";
-import { fileNameOf, runPageHtml, runPageMarkdown, runPageModel } from "./runExport";
+import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
+import { PublishDialog } from "./PublishDialog";
+import { fileNameOf, runPageHtml, runPageMarkdown, runPageModel, type Include } from "./runExport";
+import { SaveError, SavedNotice } from "./SaveNotice";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
 
@@ -34,14 +36,51 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
   const [copy, setCopy] = useState<Copy>(null);
   /** A file was saved on this device, so the PR comment says so and carries no path (frame `runpage-publish-menu`). */
   const [saved, setSaved] = useState(false);
-  const save = () => {
+  const [panel, setPanel] = useState(false);
+  /** Where the last save went, kept in this component only: never in the comment, a store or the URL (frame `runpage-published`). */
+  const [where, setWhere] = useState<{ path: string; at: Date } | null>(null);
+  const [failure, setFailure] = useState<{ why: SaveFailure | null } | null>(null);
+  const [revealNote, setRevealNote] = useState<{ save: Date; text: string } | null>(null);
+  const [lastChosen, setLastChosen] = useState<Include | null>(null);
+  const save = async (chosen: Include) => {
+    setPanel(false);
+    setLastChosen(chosen);
     const made = runPageModel(detail, new Date().toISOString(), run);
-    saveTextFile(fileNameOf(made.title), runPageHtml(made));
+    const outcome = await savePage(fileNameOf(made.title), runPageHtml(made, chosen));
+    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "failed") {
+      // The desktop shell's failure is drawn in the page with its reason (frame `runpage-publish-error`); a browser download has none.
+      if (hasDesktopSave()) return setFailure({ why: outcome.failure });
+      return pushToast("Couldn’t save the file.");
+    }
     setSaved(true);
-    pushToast("Download started");
+    setFailure(null);
+    setRevealNote(null);
+    if (outcome.path) {
+      setWhere({ path: outcome.path, at: new Date() });
+      return;
+    }
+    pushToast(hasDesktopSave() ? "Run page saved on this device" : "Download started");
   };
-  const copyComment = async () => {
-    const text = runPageMarkdown(runPageModel(detail, new Date().toISOString(), run), pull, saved);
+  const reveal = async () => {
+    if (!where) return;
+    const { path, at } = where;
+    const outcome = await revealSaved(path);
+    // The note belongs to the save it checked (not just its path, which a re-save can repeat) and shows only while that save is current.
+    setRevealNote(outcome === "shown" ? null : { save: at, text: outcome === "missing" ? "The file is gone from that place. Save it again to get it back." : "Couldn’t show the file in its folder." });
+  };
+  const copyText = async (text: string): Promise<boolean> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      pushToast("Couldn’t copy. The clipboard is unavailable.");
+      return false;
+    }
+  };
+  const copyComment = async (chosen: Include) => {
+    setPanel(false);
+    const text = runPageMarkdown(runPageModel(detail, new Date().toISOString(), run), pull, saved, chosen);
     try {
       await navigator.clipboard.writeText(text);
       setCopy({ kind: "copied", at: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC" });
@@ -63,11 +102,23 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
         <span className="rp-muted">Crew {model.crew} · round {model.round} · {model.madeAt}</span>
       </div>
       <div className="rp-actions">
-        <span className="rp-muted">On this device. Nothing is uploaded.</span>
+        {where ? <span className="rp-chip">Saved</span> : <span className="rp-muted">On this device. Nothing is uploaded.</span>}
         <span className="rp-spacer" />
-        <Button small onClick={save}>Save as file</Button>
-        <Button small onClick={() => void copyComment()}>Copy PR comment</Button>
+        {where ? <Button small onClick={() => void reveal()}>Show in folder</Button> : null}
+        <Button small onClick={() => setPanel(true)}>Save as file</Button>
+        <Button small onClick={() => setPanel(true)}>Copy PR comment</Button>
       </div>
+      <p className="rp-muted"><span className="rp-chip">Preview</span> Workers run as you, with your machine’s permissions.</p>
+      {panel ? <PublishDialog model={model} pull={pull} saved={saved} onSave={(chosen) => void save(chosen)} onCopy={(chosen) => void copyComment(chosen)} onClose={() => setPanel(false)} /> : null}
+      {failure ? (
+        <SaveError
+          failure={failure.why}
+          onChooseAnother={() => { if (lastChosen) void save(lastChosen); else setPanel(true); }}
+          onChooseSections={() => { setFailure(null); setPanel(true); }}
+          onCopyError={(text) => void copyText(text)}
+        />
+      ) : null}
+      {where && !failure ? <SavedNotice key={where.path} path={where.path} at={where.at} note={revealNote?.save === where.at ? revealNote.text : null} onCopyPath={copyText} /> : null}
       {runFailure ? (
         <div className="rp-sec">
           <ErrorState compact title="Can’t read this run’s details" failure={runFailure} onRetry={() => void runRead.reload()} />

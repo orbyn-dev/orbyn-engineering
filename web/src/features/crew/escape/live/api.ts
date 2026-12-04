@@ -6,6 +6,7 @@ import type { EscapeCheckAct } from "../../../../generated/EscapeCheckAct";
 import type { EscapeCheckAnswer } from "../../../../generated/EscapeCheckAnswer";
 import type { EscapeCheckApprove } from "../../../../generated/EscapeCheckApprove";
 import type { EscapeCheckPropose } from "../../../../generated/EscapeCheckPropose";
+import type { EscapeCounts } from "../../../../generated/EscapeCounts";
 import type { EscapeDecide } from "../../../../generated/EscapeDecide";
 import type { EscapeDetail } from "../../../../generated/EscapeDetail";
 import type { EscapeGapSet } from "../../../../generated/EscapeGapSet";
@@ -33,6 +34,9 @@ export const escapeApi = {
     request<EscapePossible>("GET", `/api/crew/escapes/possible?${query(project)}`, undefined, signal),
   /** One escape and its trail, oldest first. */
   detail: (id: string, signal?: AbortSignal) => request<EscapeDetail>("GET", path(id), undefined, signal),
+  /** One area's per-engine counts in the log's own window: display only, since the Router reads no escape count in v1. */
+  counts: (project: string, area: string, signal?: AbortSignal) =>
+    request<EscapeCounts>("GET", `/api/crew/escapes/counts?${query(project)}&area=${encodeURIComponent(area)}`, undefined, signal),
   /** The four constants the log reads, as stored on this device (or the defaults). A read, never a write: the PUT is Planned. */
   thresholds: (signal?: AbortSignal) => request<EscapeThresholds>("GET", "/api/crew/escapes/thresholds", undefined, signal),
   /** A person confirms one possible escape. Their own click sends it; the answer is the escape as it now stands. */

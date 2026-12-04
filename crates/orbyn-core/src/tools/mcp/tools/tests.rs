@@ -3226,6 +3226,7 @@ fn the_device_tools_are_listed_only_when_one_platform_has_its_tools() {
             "orbyn_device_hinge",
             "orbyn_device_hinge_preset",
             "orbyn_device_power_off",
+            "orbyn_device_open",
         ]
     );
     assert_eq!(
@@ -3239,7 +3240,7 @@ fn the_device_tools_are_listed_only_when_one_platform_has_its_tools() {
 }
 
 /// Every device tool, in the table's order, so a test can walk the whole surface.
-fn device_tools() -> [&'static str; 9] {
+fn device_tools() -> [&'static str; 10] {
     [
         "orbyn_device_list",
         "orbyn_device_screenshot",
@@ -3250,6 +3251,7 @@ fn device_tools() -> [&'static str; 9] {
         "orbyn_device_hinge",
         "orbyn_device_hinge_preset",
         "orbyn_device_power_off",
+        "orbyn_device_open",
     ]
 }
 
@@ -3384,6 +3386,7 @@ async fn a_denied_device_call_answers_the_denial_and_runs_nothing() {
             "orbyn_device_power_off",
             json!({ "device_id": "android:Pixel_8" }),
         ),
+        ("orbyn_device_open", json!({ "device_id": "ios:UDID-2" })),
     ] {
         let w = DeviceWorld::new(Fake::devices).await;
         w.core
@@ -4168,3 +4171,4 @@ async fn the_device_action_tools_pass_the_services_refusals_through() {
 }
 
 mod device_actions_late;
+mod device_open;

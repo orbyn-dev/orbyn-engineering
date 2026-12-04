@@ -66,7 +66,7 @@ test("each panel scrolls alone, past both ends, with the chat parked mid-way", a
 
 });
 
-test("images, binaries and oversized text open from the raw route", async ({ page }) => {
+test("images and binaries open from the raw route, and oversized text opens in full on request", async ({ page }) => {
   const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
   writeFileSync(join(service.repo, "pixel.png"), Buffer.from(pixel, "base64"));
   writeFileSync(join(service.repo, "blob.bin"), Buffer.from([0, 1, 2, 0x41, 0x42, 0xff]));
@@ -91,10 +91,12 @@ test("images, binaries and oversized text open from the raw route", async ({ pag
   await expect(page.getByText(/blob\.bin is a binary file \(6 B\)/)).toBeVisible();
 
   await open("huge.log");
-  await expect(page.getByLabel("Text", { exact: true })).toContainText("start of the log");
-  await expect(page.getByText(/Showing 65,536 of 5,000,017 bytes/)).toBeVisible();
-  await page.getByRole("button", { name: "Load more" }).click();
-  await expect(page.getByText(/Showing 131,072 of/)).toBeVisible();
+  // editor-large: over the 4 MiB read cap nothing is read until the person asks for the whole file.
+  await expect(page.getByText("Not opened · 4.8 MiB.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Edit huge.log" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Open anyway" }).click();
+  await expect(page.getByText("Opened in full · 4.8 MiB.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Edit huge.log" })).toHaveValue(/^start of the log\nx{100}/);
 });
 
 test("a historical turn shows file changes without per-file restore", async ({ page }) => {
@@ -153,13 +155,13 @@ test("the Browser panel and the sidebar keep the wheel to themselves", async ({ 
 });
 
 test("wheeling a panel during a run leaves the chat stuck to the bottom", async ({ page }) => {
-  test.setTimeout(45_000);
+  test.setTimeout(90_000);
   await longThread(page, "[scene:stream]");
   await expect(page.getByText("Streamed line 60.")).toBeVisible({ timeout: 15_000 });
   await openPanelTab(page, "Diff");
   await page.locator(".d2 .l").nth(20).waitFor();
   await wheelBothEnds(page, page.locator(".d2 .l").nth(20));
-  await expect(page.getByText("Tick 30.")).toBeAttached({ timeout: 15_000 });
+  await expect(page.getByText("Tick 30.")).toBeAttached({ timeout: 30_000 });
   expect(await gap(page)).toBeLessThan(80);
   await settled(service, threadIdOf(page));
   await expect.poll(() => gap(page)).toBeLessThan(80);

@@ -37,7 +37,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("a command that needs approval in a side chat draws the same Needs you card, waiting with no timer, and Allow decides it (frame tc-side-needs-you)", async () => {
+it("tc-side-needs-you: a command that needs approval in a side chat draws the same Needs you card, waiting with no timer, and Allow decides it", async () => {
   const decide = vi.spyOn(api, "decideApproval").mockResolvedValue({ ...approval, state: "allowed", decided_by: "you", decided_at: "2026-11-02T09:42:00Z" });
   render(<SideChatPanel parent={parent} />);
   const card = await screen.findByRole("article", { name: "Push this branch." });

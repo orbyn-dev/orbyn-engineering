@@ -1,9 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/types";
 import { LimitBanner } from "./ThreadBanners";
 import { TimelineRow } from "./items";
-import type { ThreadItem } from "../../product/timeline/types";
+import type { StoppedItem, ThreadItem } from "../../product/timeline/types";
 import { emptyLog } from "../../product/timeline/projection";
 import { ArchivedBanner, CompactingStep, useCompacting, useThreadChip } from "./ThreadStates";
 import { useThreadLogs } from "../../product/state/threadLogs";
@@ -126,4 +126,51 @@ it("labels a stopped Claude or Codex subagent Subagent, a shell Shell and anythi
   const { container } = render(<TimelineRow entry={item} live={false} tools={[]} />);
   const kinds = [...container.querySelectorAll(".stopped-kind")].map((el) => el.textContent);
   expect(kinds).toEqual(["Subagent", "Subagent", "Shell", "Background task"]);
+});
+
+const stoppedItem = (tasks: StoppedItem["tasks"]): StoppedItem => ({
+  kind: "stopped", key: "stopped:r1", seq: 3, runId: "r1", ts: "", tasks,
+});
+const stoppedRows = () =>
+  [...screen.getByRole("region", { name: "Stopped when the run ended" }).querySelectorAll(".stopped-row")].map((row) => row.textContent);
+
+it("thread-background-stopped-narrow: says Stopped when the run ended with one Type · description row for a shell and a subagent, and nothing to press; the long description is kept whole", () => {
+  const long = "Review every caller of after() in the auth module for open redirects and report any that pass the next parameter through unchecked";
+  render(
+    <TimelineRow
+      entry={stoppedItem([
+        { taskId: "s", taskType: "local_bash", description: "pnpm dev --port 5173" },
+        { taskId: "a", taskType: "local_agent", description: long },
+      ])}
+      live={false}
+      tools={[]}
+    />,
+  );
+  expect(screen.getByText("Stopped when the run ended")).toBeVisible();
+  expect(stoppedRows()).toEqual(["Shell · pnpm dev --port 5173", `Subagent · ${long}`]);
+  expect(within(screen.getByRole("region", { name: "Stopped when the run ended" })).queryAllByRole("button")).toHaveLength(0);
+});
+
+it("thread-background-stopped-many, thread-background-stopped-many-narrow: lists five tasks one row each in the order the engine reported them, with no grouping or count, and a task with no description shows its type alone", () => {
+  render(
+    <TimelineRow
+      entry={stoppedItem([
+        { taskId: "a1", taskType: "local_agent", description: "Review callers of after()" },
+        { taskId: "a2", taskType: "local_agent", description: "Check the login tests for stale redirects" },
+        { taskId: "s1", taskType: "local_bash", description: "pnpm dev --port 5173" },
+        { taskId: "s2", taskType: "local_bash", description: "pnpm typecheck --watch" },
+        { taskId: "m1", taskType: "monitor", description: null },
+      ])}
+      live={false}
+      tools={[]}
+    />,
+  );
+  expect(stoppedRows()).toEqual([
+    "Subagent · Review callers of after()",
+    "Subagent · Check the login tests for stale redirects",
+    "Shell · pnpm dev --port 5173",
+    "Shell · pnpm typecheck --watch",
+    "Background task",
+  ]);
+  expect(screen.getAllByText("Stopped when the run ended")).toHaveLength(1);
 });
