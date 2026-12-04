@@ -47,7 +47,8 @@ it("shell-reading: folds the sidebar away, keeps its toggle in the title bar bes
   const bar = toggle.closest("header")!;
   expect(within(bar).getByRole("button", { name: "Back" })).toBeVisible();
   expect(within(bar).getByRole("button", { name: "Forward" })).toBeVisible();
-  for (const name of ["Git", "Details", "Terminal", "Show side panel"]) expect(screen.getByRole("button", { name })).toBeVisible();
+  // The thread header draws after the title bar, so wait for each button rather than reading them at once.
+  for (const name of ["Git", "Details", "Terminal", "Show side panel"]) expect(await screen.findByRole("button", { name }, wait)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Show side panel" }));
   const panel = await screen.findByRole("complementary", { name: "Thread context" });
   // The panel keeps its docked mode here; the Reading layout's styles float it, and its header row is the drawer's.
