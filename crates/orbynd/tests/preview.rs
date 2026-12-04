@@ -256,7 +256,9 @@ async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
     )
     .await;
     let port = serve_page();
-    let slow = slow_page(Duration::from_secs(4));
+    let slow = slow_page(Duration::from_secs(2));
+    // Held far longer than the stop is allowed to take, so only a real interruption can pass.
+    let held = slow_page(Duration::from_secs(20));
     let base = format!("/api/threads/{thread}/previews");
     let (_, tab) = service
         .send(
@@ -265,19 +267,19 @@ async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
         )
         .await;
     let id = tab["id"].as_str().unwrap().to_owned();
-    let go = |path: &'static str| {
+    let go = |port: u16, path: &'static str| {
         let (service, base, id) = (&service, base.clone(), id.clone());
         async move {
             service
                 .send(
                     &format!("{base}/{id}/navigate"),
-                    json!({ "url": format!("http://127.0.0.1:{slow}/{path}") }),
+                    json!({ "url": format!("http://127.0.0.1:{port}/{path}") }),
                 )
                 .await
         }
     };
     // While the page is held, the tab says it is loading; once it answers, it is idle.
-    let (answered, listed) = tokio::join!(go("held"), async {
+    let (answered, listed) = tokio::join!(go(slow, "answers"), async {
         tokio::time::sleep(Duration::from_millis(800)).await;
         service.json(&base).await
     });
@@ -286,12 +288,20 @@ async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
     assert_eq!(answered.1["load"], "idle", "{}", answered.1);
 
     // Stop ends a load that is still going and leaves the tab idle, with no error.
-    let (_, stopped) = tokio::join!(go("again"), async {
+    let started = std::time::Instant::now();
+    let (navigated, stopped) = tokio::join!(go(held, "again"), async {
         tokio::time::sleep(Duration::from_millis(800)).await;
         let (code, body) = service.send(&format!("{base}/{id}/stop"), json!({})).await;
         assert_eq!(code, 200, "{body}");
         body
     });
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the navigation and Stop ended well before the held page would have answered: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(navigated.0, 200, "{}", navigated.1);
+    assert_eq!(navigated.1["load"], "idle", "{}", navigated.1);
     assert_eq!(stopped["load"], "idle", "{stopped}");
     assert!(stopped.get("load_error").is_none(), "{stopped}");
     service.stop().await;

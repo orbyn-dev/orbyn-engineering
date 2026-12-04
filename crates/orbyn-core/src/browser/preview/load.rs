@@ -11,6 +11,12 @@ pub(super) const FAILED: &str = "failed";
 /// The browser's error page, which a refused load leaves in the tab.
 pub(super) const ERROR_PAGE: &str = "chrome-error:";
 
+/// Drops a Stop that nothing was waiting for, so it does not end the next navigation.
+pub(super) fn drain_stop(stop: &tokio::sync::Notify) {
+    use futures_util::FutureExt;
+    let _ = stop.notified().now_or_never();
+}
+
 /// A load the person or agent cut short is not an error.
 pub(super) fn is_stopped(code: &str) -> bool {
     code == "net::ERR_ABORTED"
@@ -81,6 +87,27 @@ pub(super) fn set(info: &mut PreviewTab, state: &str, failure: Option<PreviewLoa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_stop_is_kept_for_a_navigation_about_to_wait_and_dropped_for_a_later_one() {
+        use std::time::Duration;
+        let stop = tokio::sync::Notify::new();
+        // Sent before the navigation listens: it is still there when the navigation does.
+        stop.notify_one();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), stop.notified())
+                .await
+                .is_ok()
+        );
+        // Sent with no navigation in flight: the next navigation clears it first.
+        stop.notify_one();
+        drain_stop(&stop);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), stop.notified())
+                .await
+                .is_err()
+        );
+    }
 
     #[test]
     fn a_refused_local_port_says_the_dev_server_may_have_stopped() {

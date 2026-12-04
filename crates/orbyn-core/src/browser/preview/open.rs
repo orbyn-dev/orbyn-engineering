@@ -157,9 +157,7 @@ impl Core {
             .await
             .ok()
             .and_then(|value| favicon_url(&value, &url));
-        let load_error = refused
-            .as_deref()
-            .map(|code| super::load::error(&url, code));
+        let asked = url.clone();
         let (frames, _) = broadcast::channel(8);
         let (pointers, _) = broadcast::channel(16);
         let tab = Arc::new(Tab {
@@ -190,8 +188,8 @@ impl Core {
                 crashed: false,
                 file_chooser: None,
                 downloads: Vec::new(),
-                load: if refused.is_some() { "failed" } else { "idle" }.to_owned(),
-                load_error,
+                load: super::load::IDLE.to_owned(),
+                load_error: None,
             }),
             session: tokio::sync::Mutex::new(session),
             frames,
@@ -208,6 +206,14 @@ impl Core {
             bridge: Mutex::new(Bridge::default()),
             files,
         });
+        // A load another navigation superseded is not a failure; `set` leaves it idle.
+        if let Some(code) = &refused {
+            super::load::set(
+                &mut lock(&tab.info),
+                super::load::FAILED,
+                Some(super::load::error(&asked, code)),
+            );
+        }
         watch_document(&mut *tab.session.lock().await, &tab);
         lock(&self.previews.tabs).insert(id, tab.clone());
         let view = tab.view();

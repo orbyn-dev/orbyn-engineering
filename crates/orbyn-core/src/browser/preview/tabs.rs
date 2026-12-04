@@ -68,6 +68,8 @@ impl PreviewManager {
         let url = normalize_url(url)?;
         let tab = self.tab(thread_id, id)?;
         let mut session = tab.session.lock().await;
+        // A Stop that found nothing to stop left its signal behind; this navigation did not exist then.
+        load::drain_stop(&tab.stop_load);
         // Marked once the session is held, so a look the pump was making cannot overwrite it.
         load::set(&mut lock(&tab.info), load::LOADING, None);
         tab.clear_pointer();
@@ -91,9 +93,13 @@ impl PreviewManager {
         let history = match session.history().await {
             Ok(history) => Some(history),
             Err(_) if refused.is_some() => None,
-            Err(error) => return Err(error),
+            Err(error) => {
+                load::set(&mut lock(&tab.info), load::IDLE, None);
+                return Err(error);
+            }
         };
-        drop(session);
+        // Published while the session is still held: a navigation queued behind this one starts
+        // from this state, and its own LOADING cannot be overwritten by this one's end.
         {
             let mut info = lock(&tab.info);
             info.url.clone_from(&url);
@@ -108,8 +114,9 @@ impl PreviewManager {
         }
         if refused.is_some() {
             // The error page's own address is the browser's; the person asked for this one.
-            lock(&tab.info).url = url;
+            lock(&tab.info).url.clone_from(&url);
         }
+        drop(session);
         Ok(tab.view())
     }
 
@@ -117,12 +124,13 @@ impl PreviewManager {
     /// this changes nothing.
     pub async fn stop(&self, thread_id: &str, id: &str) -> Result<PreviewTab> {
         let tab = self.tab(thread_id, id)?;
-        // A navigation holds the session while it waits: wake it before asking for the session.
-        tab.stop_load.notify_waiters();
+        // A navigation holds the session while it waits: signal it before asking for the session.
+        // The signal is kept if none is waiting yet, so a Stop cannot fall into the gap before it listens.
+        tab.stop_load.notify_one();
         let mut session = tab.session.lock().await;
         session.stop_loading().await?;
-        drop(session);
         load::set(&mut lock(&tab.info), load::IDLE, None);
+        drop(session);
         Ok(tab.view())
     }
 

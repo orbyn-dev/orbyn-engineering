@@ -52,23 +52,26 @@ const LOAD_STATE: &str = r"(() => ({
 }))()";
 
 /// Follows a load the page started itself, such as a link or a script, which no request told this side about.
-fn note_load(tab: &Tab, state: &serde_json::Value) {
+/// `loading` is the main frame's own start-to-stop, which is known before the new document commits.
+fn note_load(tab: &Tab, state: &serde_json::Value, loading: bool) {
     let ready = state["ready"].as_str().unwrap_or("complete");
     let at = state["at"].as_str().unwrap_or_default();
     let mut info = lock(&tab.info);
     if at.starts_with(load::ERROR_PAGE) {
-        if info.load != load::FAILED {
+        // The tab's address is the destination that failed once its history has been read; the code is the browser's.
+        let asked = info.url.clone();
+        let current = info.load_error.as_ref().map(|failure| failure.url.as_str());
+        if info.load != load::FAILED || current != Some(asked.as_str()) {
             let code = state["code"].as_str().unwrap_or_default().trim();
             let code = if code.is_empty() {
                 "net::ERR_FAILED".to_owned()
             } else {
                 format!("net::{code}")
             };
-            let asked = info.url.clone();
             load::set(&mut info, load::FAILED, Some(load::error(&asked, &code)));
         }
-    } else if ready != "complete" {
-        if info.load == load::IDLE {
+    } else if loading || ready != "complete" {
+        if info.load != load::LOADING {
             load::set(&mut info, load::LOADING, None);
         }
     } else if info.load != load::IDLE {
@@ -82,11 +85,13 @@ async fn refresh_metadata(tab: &Tab) {
     let title = session.title_within(READ_TIMEOUT).await;
     let icon = session.read_within(FAVICON, READ_TIMEOUT).await;
     let state = session.read_within(LOAD_STATE, READ_TIMEOUT).await;
-    if let Ok(state) = state {
-        note_load(tab, &state);
-    }
+    let loading = session.main_frame_loading();
     if let Ok(history) = history {
         tab.note_history(&history);
+    }
+    // After history, so a failed page is named by the address the tab now shows.
+    if let Ok(state) = state {
+        note_load(tab, &state, loading);
     }
     if let Ok(title) = title {
         lock(&tab.info).title = title;
