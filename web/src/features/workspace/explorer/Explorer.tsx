@@ -46,7 +46,9 @@ function positions(rows: readonly Row[]): Map<string, { pos: number; size: numbe
     if (row.kind === "loading" || row.kind === "empty" || row.kind === "capped" || row.kind === "error") continue;
     while (ancestors.length > 0 && ancestors.at(-1)!.depth >= row.depth) ancestors.pop();
     const parent = ancestors.at(-1)?.key ?? "";
-    groups.set(parent, [...(groups.get(parent) ?? []), row.key]);
+    const group = groups.get(parent);
+    if (group) group.push(row.key);
+    else groups.set(parent, [row.key]);
     ancestors.push(row);
   }
   const placed = new Map<string, { pos: number; size: number }>();
@@ -223,7 +225,8 @@ export function Explorer({ route }: { route: Route }) {
   const editors = useAsync("editors", (signal) => api.editors(signal));
   const [menu, setMenu] = useState<MenuState | null>(null);
 
-  const toggle = (row: Row) => setPrefs({ explorerOpen: { ...explorerOpen, [row.key]: !row.open } });
+  // Filtering forces folders open: folding then would save a change the list cannot show.
+  const toggle = (row: Row) => !filtering && setPrefs({ explorerOpen: { ...explorerOpen, [row.key]: !row.open } });
 
   /** The target a file row opens as a tab. */
   const targetOf = (row: Row): FileTarget | null => {
