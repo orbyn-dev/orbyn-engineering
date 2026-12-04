@@ -168,10 +168,10 @@ A message never contains a token or a raw tracker body.
 
 `gitlab` reads issues in `crates/orbyn-core/src/issues/gitlab.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR4), and the list's `sort` option is accepted but not ordered by.
+and the `candidates` read are built (R15 PR4), and the list's `sort` option orders the page (`order_by` `updated_at` or `created_at`, newest first).
 
 - **Requests.** `GET {host}/api/v4/projects/{path}/issues` (`state` `opened|closed|all`, `labels`, `search`,
-  `assignee_username`, `assignee_id=None`, `scope=assigned_to_me`, `order_by=updated_at`, `per_page` up to 100,
+  `assignee_username`, `assignee_id=None`, `scope=assigned_to_me`, `order_by=updated_at|created_at`, `per_page` up to 100,
   `page`), `.../issues_statistics` for `counts` (best effort: no answer means `counts: null`, never a failed
   list), `.../issues/{iid}` and `.../issues/{iid}/notes` for a detail. `{path}` is the project path with every `/`
   sent as `%2F`, so `group/sub/project` is one path segment. Reads are `Local`; the three writes are
@@ -212,8 +212,7 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option is a
   and the draft framing above is unchanged.
 - **Activity.** The detail carries the issue's close and reopen events from `GET .../issues/{iid}/resource_state_events` (the newest 50 asked newest first, shown oldest first; only `Issue` events of state `closed` or `reopened`, with no close reason because GitLab keeps none), best effort: a timeline that cannot be read leaves `activity` empty.
 - **Planned, not built.** Linked merge requests (`linked_pull_requests` stays empty), "won't fix" and other close
-  reasons (`close_reason` stays `null`), a tracker state name other than Open and Closed, and the list's `sort`
-  order (accepted and not ordered by). Thread link, start-thread, draft and find already work through list and detail.
+  reasons (`close_reason` stays `null`) and a tracker state name other than Open and Closed. Thread link, start-thread, draft and find already work through list and detail.
   `find` parses only `https://github.com/.../issues/<n>` links: a pasted GitLab link is not parsed as one and goes
   to the tracker as search text. A bare number is looked up as the `iid` in every connected scope.
 - **Not verified.** No real GitLab (gitlab.com or self-managed) was contacted. The reader is tested against a
