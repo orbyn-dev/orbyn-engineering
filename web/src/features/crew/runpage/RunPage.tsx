@@ -6,8 +6,9 @@ import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage } from "../flow/live/useFlow";
-import { saveTextFile } from "./download";
-import { fileNameOf, runPageHtml, runPageMarkdown, runPageModel } from "./runExport";
+import { hasDesktopSave, savePage } from "./hostSave";
+import { PublishDialog } from "./PublishDialog";
+import { fileNameOf, runPageHtml, runPageMarkdown, runPageModel, type Include } from "./runExport";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
 
@@ -34,14 +35,19 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
   const [copy, setCopy] = useState<Copy>(null);
   /** A file was saved on this device, so the PR comment says so and carries no path (frame `runpage-publish-menu`). */
   const [saved, setSaved] = useState(false);
-  const save = () => {
+  const [panel, setPanel] = useState(false);
+  const save = async (chosen: Include) => {
+    setPanel(false);
     const made = runPageModel(detail, new Date().toISOString(), run);
-    saveTextFile(fileNameOf(made.title), runPageHtml(made));
+    const outcome = await savePage(fileNameOf(made.title), runPageHtml(made, chosen));
+    if (outcome === "failed") return pushToast("Couldn’t save the file.");
+    if (outcome === "cancelled") return;
     setSaved(true);
-    pushToast("Download started");
+    pushToast(hasDesktopSave() ? "Run page saved on this device" : "Download started");
   };
-  const copyComment = async () => {
-    const text = runPageMarkdown(runPageModel(detail, new Date().toISOString(), run), pull, saved);
+  const copyComment = async (chosen: Include) => {
+    setPanel(false);
+    const text = runPageMarkdown(runPageModel(detail, new Date().toISOString(), run), pull, saved, chosen);
     try {
       await navigator.clipboard.writeText(text);
       setCopy({ kind: "copied", at: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC" });
@@ -65,9 +71,11 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
       <div className="rp-actions">
         <span className="rp-muted">On this device. Nothing is uploaded.</span>
         <span className="rp-spacer" />
-        <Button small onClick={save}>Save as file</Button>
-        <Button small onClick={() => void copyComment()}>Copy PR comment</Button>
+        <Button small onClick={() => setPanel(true)}>Save as file</Button>
+        <Button small onClick={() => setPanel(true)}>Copy PR comment</Button>
       </div>
+      <p className="rp-muted"><span className="rp-chip">Preview</span> Workers run as you, with your machine’s permissions.</p>
+      {panel ? <PublishDialog model={model} pull={pull} saved={saved} onSave={(chosen) => void save(chosen)} onCopy={(chosen) => void copyComment(chosen)} onClose={() => setPanel(false)} /> : null}
       {runFailure ? (
         <div className="rp-sec">
           <ErrorState compact title="Can’t read this run’s details" failure={runFailure} onRetry={() => void runRead.reload()} />
