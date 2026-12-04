@@ -16,7 +16,9 @@ use profile::{display_path, history_home};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -362,23 +364,37 @@ struct ScanCache {
 
 /// How far one engine's scan has got, readable while it runs. `total` is 0 until the engine's
 /// files are listed, so a reader can tell "not counted yet" from "counted, none left".
+///
+/// Both counts live in one atomic (`done` in the high half, `total` in the low half), so a read
+/// always sees a pair one scan wrote, never `done` from the last scan beside the `total` a new
+/// scan has just cleared.
 #[derive(Default)]
 struct EngineProgress {
-    done: AtomicU32,
-    total: AtomicU32,
+    counts: AtomicU64,
 }
 
 impl EngineProgress {
+    const DONE_UNIT: u64 = 1 << 32;
+
     fn reset(&self) {
-        self.done.store(0, Ordering::Relaxed);
-        self.total.store(0, Ordering::Relaxed);
+        self.counts.store(0, Ordering::Relaxed);
+    }
+
+    /// Records the listed file count. Only the scan that owns this engine calls it, right after
+    /// `reset`, so `done` is still zero.
+    fn set_total(&self, total: u32) {
+        self.counts.store(u64::from(total), Ordering::Relaxed);
+    }
+
+    /// Counts one more file as ended. The low half never carries into the high one.
+    fn file_done(&self) {
+        self.counts.fetch_add(Self::DONE_UNIT, Ordering::Relaxed);
     }
 
     fn snapshot(&self) -> (u32, u32) {
-        (
-            self.done.load(Ordering::Relaxed),
-            self.total.load(Ordering::Relaxed),
-        )
+        let counts = self.counts.load(Ordering::Relaxed);
+        // The halves are the point of the split, so the truncation is exact.
+        ((counts >> 32) as u32, counts as u32)
     }
 }
 
@@ -445,10 +461,7 @@ fn scan_root(
         (engine == Engine::Muse).then_some("session.jsonl"),
         &mut files,
     );
-    progress.total.store(
-        u32::try_from(files.len()).unwrap_or(u32::MAX),
-        Ordering::Relaxed,
-    );
+    progress.set_total(u32::try_from(files.len()).unwrap_or(u32::MAX));
     let (mut scanned, mut skipped) = (0, 0);
     let mut combined = FileTotals::new();
     let mut counted = HashSet::new();
@@ -464,7 +477,7 @@ fn scan_root(
             }
             None => skipped += 1,
         }
-        progress.done.fetch_add(1, Ordering::Relaxed);
+        progress.file_done();
         on_file();
     }
     (
@@ -747,6 +760,9 @@ pub struct UsageCenter {
     /// Runs inside a scan, after it holds the cache, so a test can park it there.
     #[cfg(test)]
     scan_hold: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Signalled when a read finds a scan in flight and joins it, so a test knows it has.
+    #[cfg(test)]
+    joined: tokio::sync::Notify,
     limits: limits::LimitsReads,
     /// Replaces Cursor's own endpoint for a test with a fake server; `None` everywhere else.
     cursor_endpoint: Option<String>,
@@ -773,6 +789,8 @@ impl UsageCenter {
             scans_started: AtomicU32::new(0),
             #[cfg(test)]
             scan_hold: None,
+            #[cfg(test)]
+            joined: tokio::sync::Notify::new(),
             limits: limits::LimitsReads::default(),
             cursor_endpoint: None,
         })
@@ -830,6 +848,8 @@ impl UsageCenter {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(flight) = slot.as_ref() {
+                #[cfg(test)]
+                self.joined.notify_one();
                 flight.clone()
             } else {
                 let (sender, flight) = tokio::sync::watch::channel(None);
@@ -1716,6 +1736,30 @@ mod tests {
     }
 
     #[test]
+    fn a_progress_read_never_mixes_two_scans() {
+        // A finished scan of 20 files, then a new scan clearing it: a read may see the old pair or
+        // the cleared one, never `done` from the old scan beside the new `total`.
+        let progress = Arc::new(EngineProgress::default());
+        let writer = {
+            let progress = progress.clone();
+            std::thread::spawn(move || {
+                for _ in 0..200_000 {
+                    progress.set_total(20);
+                    for _ in 0..20 {
+                        progress.file_done();
+                    }
+                    progress.reset();
+                }
+            })
+        };
+        while !writer.is_finished() {
+            let (done, total) = progress.snapshot();
+            assert!(done <= total, "mixed pair {done}/{total}");
+        }
+        writer.join().unwrap();
+    }
+
+    #[test]
     fn a_folder_named_like_a_log_is_not_counted() {
         let dir = seeded_history(1);
         let progress = EngineProgress::default();
@@ -1769,7 +1813,8 @@ mod tests {
                 center.report(None, &settings, None).await
             })
         };
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Release the first scan only once the second read has joined it.
+        center.joined.notified().await;
         release_tx.send(()).unwrap();
         first.await.unwrap().unwrap();
         second.await.unwrap().unwrap();
@@ -1809,8 +1854,10 @@ mod tests {
         let settings = crate::store::default_settings();
         center.report(None, &settings, None).await.unwrap();
         // The first scan left a finished count on the last engine (as a scan of 20 files would).
-        center.progress[2].done.store(20, Ordering::Relaxed);
-        center.progress[2].total.store(20, Ordering::Relaxed);
+        center.progress[2].set_total(20);
+        for _ in 0..20 {
+            center.progress[2].file_done();
+        }
         center.forget();
         let second = {
             let (center, settings) = (center.clone(), settings.clone());
