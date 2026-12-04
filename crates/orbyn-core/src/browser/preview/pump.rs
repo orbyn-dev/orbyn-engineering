@@ -63,14 +63,16 @@ fn note_load(tab: &Tab, state: &serde_json::Value, loading: bool, destination_kn
             load::set(&mut info, load::LOADING, None);
         }
     } else if at.starts_with(load::ERROR_PAGE) {
-        // Without this poll's history the tab's address may still be the page before; Reload would go back there.
-        if !destination_known {
-            return;
-        }
-        // The tab's address is the destination that failed once its history has been read; the code is the browser's.
-        let asked = info.url.clone();
+        // The code is the browser's. The destination is the tab's address once this poll's history has been
+        // read; without it the failure is published with no address, so the panel offers no Reload that could
+        // go back to the page before.
+        let asked = if destination_known {
+            info.url.clone()
+        } else {
+            String::new()
+        };
         let current = info.load_error.as_ref().map(|failure| failure.url.as_str());
-        if info.load != load::FAILED || current != Some(asked.as_str()) {
+        if info.load != load::FAILED || (destination_known && current != Some(asked.as_str())) {
             let code = state["code"].as_str().unwrap_or_default().trim();
             let code = if code.is_empty() {
                 "net::ERR_FAILED".to_owned()

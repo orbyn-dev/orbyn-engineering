@@ -51,9 +51,10 @@ export function LoadFailed({ tab, onReload }: { tab: PreviewTab; onReload(url: s
   if (tab.load !== "failed" || !failure) return null;
   return (
     <section className="browser-load-failed" aria-label="Page didn’t load">
-      <h2>Can’t reach {hostOf(failure.url)}</h2>
+      <h2>{failure.url ? `Can’t reach ${hostOf(failure.url)}` : "Can’t load this page"}</h2>
       <p>{failure.reason}</p>
-      <Button onClick={() => onReload(failure.url)}>Reload</Button>
+      {/* No address means the browser did not say which page failed, so there is nothing safe to retry. */}
+      {failure.url ? <Button onClick={() => onReload(failure.url)}>Reload</Button> : null}
     </section>
   );
 }

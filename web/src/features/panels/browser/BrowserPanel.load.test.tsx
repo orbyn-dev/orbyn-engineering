@@ -73,4 +73,12 @@ describe("the Preview's load state", () => {
     await user.click(within(card).getByRole("button", { name: "Reload" }));
     await waitFor(() => expect(posts.find((post) => post.path.endsWith("/previews/one/navigate"))?.body).toEqual({ url: "http://localhost:5173/" }));
   });
+
+  it("x-browser-error: a failure whose address is not known says so and offers no Reload", async () => {
+    serve({ load: "failed", load_error: { url: "", code: "net::ERR_FAILED", reason: "The page couldn’t be loaded." } });
+    render(<BrowserPanel threadId="t" />);
+    const card = await screen.findByRole("region", { name: "Page didn’t load" });
+    expect(within(card).getByRole("heading", { name: "Can’t load this page" })).toBeInTheDocument();
+    expect(within(card).queryByRole("button")).toBeNull();
+  });
 });
