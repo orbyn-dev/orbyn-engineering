@@ -86,3 +86,45 @@ async fn a_project_pull_says_whether_it_pulled_or_was_up_to_date() {
     assert_eq!(refused["message"], "This checkout has local changes.");
     service.stop().await;
 }
+
+#[tokio::test]
+async fn a_pull_runs_without_the_tracking_ref_and_on_a_branch_with_no_commit() {
+    let dir = TempDir::new();
+    let (work, other) = remote_and_clones(&dir);
+    let service = Service::start(&dir.path().join("data"), Options::default());
+
+    // The branch still tracks origin/main but its remote-tracking ref is gone: the pull's own fetch brings it back.
+    run_git(&work, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    let project = service.project(&canonical(&work), true).await;
+    let (status, body) = pull(&service, &project).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["upstream"], "origin/main", "{body}");
+    assert_eq!(body["status"], "up_to_date", "{body}");
+
+    // A branch with no commit yet, its upstream configured: the pull creates the branch.
+    let fresh = dir.path().join("fresh");
+    std::fs::create_dir(&fresh).unwrap();
+    run_git(&fresh, &["init", "-q", "-b", "main"]);
+    identity(&fresh);
+    run_git(
+        &fresh,
+        &[
+            "remote",
+            "add",
+            "origin",
+            dir.path().join("origin.git").to_str().unwrap(),
+        ],
+    );
+    run_git(&fresh, &["config", "branch.main.remote", "origin"]);
+    run_git(&fresh, &["config", "branch.main.merge", "refs/heads/main"]);
+    let project = service.project(&canonical(&fresh), true).await;
+    let (status, body) = pull(&service, &project).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({ "status": "pulled", "branch": "main", "upstream": "origin/main" })
+    );
+    assert!(fresh.join("a.txt").exists());
+    let _ = other;
+    service.stop().await;
+}

@@ -244,19 +244,27 @@ impl Core {
                 "This checkout is not on a branch.".into(),
             ));
         }
-        let upstream = git(
-            cwd,
-            &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-        )
-        .await
-        .map(|raw| text(&raw))
-        .unwrap_or_default();
+        // The configured upstream, read from the branch's own settings: its remote-tracking ref may be missing, and the
+        // pull's fetch is what brings it back.
+        let remote = config_value(cwd, &format!("branch.{branch}.remote")).await;
+        let merge = config_value(cwd, &format!("branch.{branch}.merge")).await;
+        let merge = merge.strip_prefix("refs/heads/").unwrap_or(&merge);
+        let upstream = match (remote.as_str(), merge) {
+            (_, "") | ("", _) => String::new(),
+            (".", merge) => merge.to_owned(),
+            (remote, merge) => format!("{remote}/{merge}"),
+        };
         if upstream.is_empty() {
             return Err(CoreError::Invalid(
                 "This branch has no upstream to pull from.".into(),
             ));
         }
-        let before = text(&git(cwd, &["rev-parse", "HEAD"]).await?);
+        // A branch with no commit yet has no HEAD to read: the pull creates it.
+        let before = git(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])
+            .await
+            .ok()
+            .map(|raw| text(&raw))
+            .filter(|head| !head.is_empty());
         self.store.append_audit(&AuditRecord {
             actor: actor.to_owned(),
             action: "git.pull".into(),
@@ -275,7 +283,7 @@ impl Core {
         .await?;
         let after = text(&git(cwd, &["rev-parse", "HEAD"]).await?);
         Ok(orbyn_contracts::ProjectPull {
-            status: if before == after {
+            status: if before.as_deref() == Some(after.as_str()) {
                 orbyn_contracts::ProjectPullStatus::UpToDate
             } else {
                 orbyn_contracts::ProjectPullStatus::Pulled
@@ -931,4 +939,12 @@ mod tests {
         core.auto_cleanup().await;
         assert!(!file.exists(), "the next pass runs once the gate is free");
     }
+}
+
+/// One git config value of this checkout, empty when it is not set.
+async fn config_value(cwd: &Path, key: &str) -> String {
+    git(cwd, &["config", "--get", key])
+        .await
+        .map(|raw| text(&raw))
+        .unwrap_or_default()
 }
