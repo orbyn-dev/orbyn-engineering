@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../test-support";
@@ -389,5 +389,58 @@ it("welcome-access: offers the four access modes with the composer's description
   expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked();
   expect(screen.queryByRole("radio", { name: /Plan/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+});
+
+it("connect-agent: lists Claude Code ready, Codex with its sign-in command and the ACP registry, with Check again, Back and Continue", async () => {
+  useWorkspace.setState({
+    engines: {
+      data: [
+        engine({ name: "Claude Code", version: "2.1.318" }),
+        engine({ id: "codex", name: "Codex", auth: "logged_out", version: "0.166.0", sign_in_command: "codex login" }),
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+  useUi.getState().setWelcomeStep(1);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  // Real wait: the wizard reads the engines again after the first paint and there is no event to wait for.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Connect an agent" })).toBeInTheDocument();
+  expect(screen.getByText("Pick at least one. You can add more in Settings · Providers.")).toBeInTheDocument();
+  const rows = Array.from(screen.getByRole("list", { name: "Agents on this computer" }).children);
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveTextContent("Claude Code2.1.318 · installedReady");
+  expect(rows[1]).toHaveTextContent("Codex0.166.0 · installedcodex login");
+  expect(within(rows[1] as HTMLElement).getByRole("button", { name: "Copy the Codex command" })).toHaveTextContent("Copy");
+  expect(rows[2]).toHaveTextContent("ACP registryAgents that speak ACPIn Settings · ProvidersOpen");
+  expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+});
+
+it("connect-agent-ready: with every agent ready there is no Check again, and Continue is the forward step", async () => {
+  useWorkspace.setState({
+    engines: {
+      data: [
+        engine({ name: "Claude Code", version: "2.1.318" }),
+        engine({ id: "codex", name: "Codex", version: "0.166.0", sign_in_command: "codex login" }),
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+  useUi.getState().setWelcomeStep(1);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  // Real wait: the wizard reads the engines again after the first paint and there is no event to wait for.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const rows = Array.from(screen.getByRole("list", { name: "Agents on this computer" }).children);
+  expect(rows[0]).toHaveTextContent("Claude Code2.1.318 · installedReady");
+  expect(rows[1]).toHaveTextContent("Codex0.166.0 · installedReady");
+  expect(rows[2]).toHaveTextContent("ACP registryAgents that speak ACPIn Settings · ProvidersOpen");
+  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 });

@@ -157,3 +157,49 @@ describe.each([["failed"], ["repeated"]])("loader page commands in the %s state"
     expect(page.button("quit").disabled).toBe(true);
   });
 });
+
+describe("startup frames", () => {
+  const buttonLabels = (doc: Document) => [...doc.querySelectorAll("#actions button")].map((b) => b.textContent);
+
+  it("startup-starting: draws only the mark; the title is hidden for sighted users and read by the live region", () => {
+    const { el, markShown, doc } = load("");
+    expect(markShown()).toBe(true);
+    expect(el("title").textContent).toBe("Starting Orbyn…");
+    expect(el("title").classList.contains("sr-only")).toBe(true);
+    expect(el("live").getAttribute("role")).toBe("status");
+    expect(el("live").textContent).toBe("Starting Orbyn…");
+    expect(el("detail").hidden).toBe(true);
+    expect(el("actions").hidden).toBe(true);
+    expect(doc.querySelectorAll("#actions button")).toHaveLength(3);
+  });
+
+  it("startup-restarting: shows the mark with the two lines and no buttons", () => {
+    const { el, markShown } = load("?state=restarting");
+    expect(markShown()).toBe(true);
+    expect(el("title").textContent).toBe("Restarting the service…");
+    expect(el("title").classList.contains("sr-only")).toBe(false);
+    expect(el("detail").textContent).toBe("Orbyn restarts the service once on its own.");
+    expect(el("detail").hidden).toBe(false);
+    expect(el("actions").hidden).toBe(true);
+  });
+
+  it("startup-failed: says the service stopped again, hides the mark and offers Show log, Try again and Quit", () => {
+    const { el, doc, markShown } = load("?state=repeated");
+    expect(markShown()).toBe(false);
+    expect(el("title").textContent).toBe("Orbyn restarted once and stopped again");
+    expect(el("detail").textContent).toBe("The service keeps stopping, so Orbyn can’t open.");
+    expect(el("actions").hidden).toBe(false);
+    expect(buttonLabels(doc)).toEqual(["Show log", "Try again", "Quit"]);
+  });
+
+  it("startup-failed-other: says the service didn't start, with the reported reason on one muted line", () => {
+    const { el, doc, markShown } = load(`?state=failed&reason=${encodeURIComponent("Port 5173 is already in use.")}`);
+    expect(markShown()).toBe(false);
+    expect(el("title").textContent).toBe("Orbyn couldn’t start");
+    expect(el("detail").textContent).toBe("The service didn’t start.");
+    const reason = el("detail").nextElementSibling as HTMLElement;
+    expect(reason.textContent).toBe("Port 5173 is already in use.");
+    expect(el("actions").hidden).toBe(false);
+    expect(buttonLabels(doc)).toEqual(["Show log", "Try again", "Quit"]);
+  });
+});

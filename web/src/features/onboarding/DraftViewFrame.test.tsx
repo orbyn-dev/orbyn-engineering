@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
@@ -133,4 +133,28 @@ it("draws an engine value that is not a control as a span, so it is neither tabb
   expect(value.closest("button")).toBeNull();
   expect(value.closest("[tabindex]")).toBeNull();
   expect(screen.queryByRole("button", { name: /No engine/ })).toBeNull();
+});
+
+it("new-thread: asks what to build in the project, offers the suggestions, the message box, the checkout and the access mode", async () => {
+  useWorkspace.setState({
+    projects: { data: [{ id: "frame-nt", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/frame-nt" } as Project], loading: false, error: null },
+    engines: { data: [{ id: "codex", name: "Codex", installed: true } as EngineStatus], loading: false, error: null },
+    threads: {},
+    managed: { data: null, loading: false, error: null },
+  });
+  render(<DraftView projectId="frame-nt" />);
+  // Real wait: the model lists load after the first paint and there is no event to wait for.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("What should we build in orbyn-engineering?");
+  expect(screen.getByRole("button", { name: "orbyn-engineering" })).toHaveAttribute("aria-haspopup", "listbox");
+  const suggestions = screen.getByRole("group", { name: "Suggestions" });
+  expect(within(suggestions).getAllByRole("button").map((b) => b.textContent)).toEqual([
+    "Fix a failing test",
+    "Review an open pull request",
+    "Explain this codebase",
+    "Use a skill",
+  ]);
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
+  expect(screen.getByRole("button", { name: "Current checkout" })).toHaveAttribute("aria-haspopup", "menu");
+  expect(screen.getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();
 });

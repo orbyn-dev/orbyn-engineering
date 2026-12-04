@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Project } from "../../generated/Project";
@@ -64,4 +64,18 @@ it("in a browser tab says the desktop app is needed, offers no Trust folder, kee
   // The way out works here, so the page is not a dead end.
   expect(screen.getByRole("link", { name: "Don’t trust" })).toBeVisible();
   expect(sent).toEqual([]);
+});
+
+it("trust: the page asks Trust orbyn-engine?, warns what agents may do, shows the Path and offers Don’t trust and Trust folder", () => {
+  useWorkspace.setState({
+    projects: { data: [{ ...folder, id: "trust-frame", name: "orbyn-engine", path: "/Users/dev/Documents/Github/orbyn-engine" }], error: null, loading: false },
+  });
+  render(<TrustFolder projectId="trust-frame" threadId={null} />);
+  const card = screen.getByRole("group", { name: "Trust orbyn-engine?" });
+  expect(within(card).getByRole("heading", { name: "Trust orbyn-engine?" })).toBeVisible();
+  expect(within(card).getByText("Agents can read files, run commands and edit code in this folder. Trust folders you know.")).toBeVisible();
+  expect(within(card).getByText("Path")).toBeVisible();
+  expect(within(card).getByText("~/Documents/Github/orbyn-engine")).toBeVisible();
+  expect(within(card).getByRole("link", { name: "Don’t trust" })).toBeVisible();
+  expect(within(card).getByRole("button", { name: "Trust folder" })).toBeEnabled();
 });
