@@ -38,6 +38,9 @@ test("an outside checkout and commit move the title bar, the explorer row and th
 
   // The window stays on this page from here: nothing below reloads or navigates.
   const url = page.url();
+  // A reload of the same URL would restore the panels and still pass every locator below; a marker on the window does not survive one.
+  const marker = `live-${Date.now()}`;
+  await page.evaluate((value) => { (window as unknown as { __liveBranch: string }).__liveBranch = value; }, marker);
   git("checkout", "-q", "-b", next);
   writeFileSync(join(service.repo, "live.txt"), "one\n");
   git("add", "live.txt");
@@ -49,4 +52,5 @@ test("an outside checkout and commit move the title bar, the explorer row and th
   await expect(tree.getByRole("treeitem", { name: new RegExp(next) }).first()).toBeVisible({ timeout: 30_000 });
   await expect(panel.locator("[data-diff-file='live.txt']")).toBeVisible({ timeout: 30_000 });
   expect(page.url()).toBe(url);
+  expect(await page.evaluate(() => (window as unknown as { __liveBranch?: string }).__liveBranch)).toBe(marker);
 });
