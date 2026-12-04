@@ -498,7 +498,7 @@ describe("the trail of tool calls", () => {
     expect(await screen.findByRole("dialog", { name: "Item details" })).toBeInTheDocument();
   });
 
-  it("offers Open full log for a capped output and opens the whole output in a dialog (frame x-chat-tool)", async () => {
+  it("x-chat-tool: offers Open full log for a capped output and opens the whole output in a dialog", async () => {
     const output = Array.from({ length: 20 }, (_, n) => `line ${n}`).join("\n");
     render(<Trail items={[make("Bash", { command: "seq 20" }, { exitCode: 0, result: output })]} />);
     await openAll();
@@ -513,13 +513,13 @@ describe("the trail of tool calls", () => {
     expect(screen.queryByRole("dialog", { name: "Full log" })).toBeNull();
   });
 
-  it("does not offer Open full log for a short output (frame x-chat-tool)", async () => {
+  it("x-chat-tool: does not offer Open full log for a short output", async () => {
     render(<Trail items={[make("Bash", { command: "echo hi" }, { exitCode: 0, result: "hi\nthere" })]} />);
     await openAll();
     expect(screen.queryByRole("button", { name: /Open full log/ })).toBeNull();
   });
 
-  it("does not reopen the full log after the thread unmounts with it open and comes back (frame x-chat-tool)", async () => {
+  it("x-chat-tool: does not reopen the full log after the thread unmounts with it open and comes back", async () => {
     const output = Array.from({ length: 20 }, (_, n) => `line ${n}`).join("\n");
     // One item kept across both renders: its key is stable, so the thread's retained bucket would carry a kept flag.
     const item = make("Bash", { command: "seq 20" }, { exitCode: 0, result: output });
