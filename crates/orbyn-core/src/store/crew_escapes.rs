@@ -74,6 +74,22 @@ pub struct EscapeTally {
     pub dismissed: u32,
 }
 
+/// One merge in the report window: its engine, the areas it touched and when it reached the branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EscapeReportMerge {
+    pub engine: String,
+    pub areas: Vec<String>,
+    pub merged_unix: i64,
+}
+
+/// What the report counts over: merges, escapes of those merges, and created checks by their stored state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EscapeReportData {
+    pub merges: Vec<EscapeReportMerge>,
+    pub escapes: Vec<EscapeRecord>,
+    pub check_states: BTreeMap<String, u32>,
+}
+
 /// The one error a damaged or unreadable log gives. It names nothing of the damage.
 pub(crate) fn unreadable<E>(_: E) -> CoreError {
     CoreError::Unreadable("The escape log could not be read.".into())
@@ -313,6 +329,69 @@ impl Store {
             }
         }
         Ok(tallies)
+    }
+
+    /// Everything the report reads, in one transaction so its figures agree. All three reads count the same merges: the project's
+    /// merges (through the lead thread, so a merge whose thread was deleted drops out, and its escapes and checks with it) that reached
+    /// the branch from `merged_since` up to `as_of`. A merge stamped after `as_of` (the clock moved back) is left out of all three, so no
+    /// total can exceed what the weekly series can place. One unreadable row fails the whole read (rule 7).
+    pub fn crew_escape_report_data(
+        &self,
+        project_id: &str,
+        merged_since: i64,
+        as_of: i64,
+    ) -> Result<EscapeReportData> {
+        const COUNTED: &str = "JOIN crew_runs r ON r.task_id = m.task_id
+             JOIN threads t ON t.id = r.lead_thread_id";
+        let mut conn = self.reader();
+        let tx = conn.transaction().map_err(unreadable)?;
+        let merges = tx
+            .prepare(&format!(
+                "SELECT m.engine, m.areas, m.merged_unix FROM crew_merges m {COUNTED}
+                 WHERE t.project_id = ?1 AND m.merged_unix >= ?2 AND m.merged_unix <= ?3"
+            ))
+            .map_err(unreadable)?
+            .query_map(params![project_id, merged_since, as_of], |row| {
+                Ok(EscapeReportMerge {
+                    engine: row.get(0)?,
+                    areas: areas(row.get(1)?)?,
+                    merged_unix: row.get(2)?,
+                })
+            })
+            .map_err(unreadable)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(unreadable)?;
+        let escapes = tx
+            .prepare(&format!(
+                "{SELECT} {COUNTED}
+                 WHERE e.project_id = ?1 AND t.project_id = ?1 AND m.merged_unix >= ?2 AND m.merged_unix <= ?3
+                 ORDER BY m.merged_unix, e.id"
+            ))
+            .map_err(unreadable)?
+            .query_map(params![project_id, merged_since, as_of], escape_row)
+            .map_err(unreadable)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(unreadable)?;
+        let check_states = tx
+            .prepare(&format!(
+                "SELECT c.state, COUNT(*) FROM crew_escape_checks c
+                 JOIN crew_escapes e ON e.id = c.escape_id
+                 JOIN crew_merges m ON m.task_id = e.merge_task_id {COUNTED}
+                 WHERE e.project_id = ?1 AND t.project_id = ?1 AND m.merged_unix >= ?2 AND m.merged_unix <= ?3
+                 GROUP BY c.state"
+            ))
+            .map_err(unreadable)?
+            .query_map(params![project_id, merged_since, as_of], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+            })
+            .map_err(unreadable)?
+            .collect::<rusqlite::Result<BTreeMap<_, _>>>()
+            .map_err(unreadable)?;
+        Ok(EscapeReportData {
+            merges,
+            escapes,
+            check_states,
+        })
     }
 
     /// Per engine: the project's merges in the window that touched `area`, and the escapes of those merges by state. The same counts
