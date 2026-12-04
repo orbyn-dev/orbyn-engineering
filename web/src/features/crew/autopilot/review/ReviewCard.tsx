@@ -2,6 +2,8 @@ import { Button } from "../../../../ui/controls";
 import { Act, RiskChip, Tag } from "./Parts";
 import type { QueueEntry } from "./model";
 
+const HELD = "Another answer is being saved";
+
 export type OpenDialog = "comment" | "revert";
 
 /**
@@ -13,6 +15,7 @@ export function ReviewCard({
   onOpen,
   onAnswer,
   onLooksGood,
+  answering,
 }: {
   entry: QueueEntry;
   /** Absent where there is no page for one merge yet: the title is text and Comment and Revert are not drawn. */
@@ -20,6 +23,8 @@ export function ReviewCard({
   /** Draws Comment and Revert (Comment alone on a reverted card) without making the title a link: the live queue has no page for one merge. */
   onAnswer?(entry: QueueEntry, dialog: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
+  /** An answer is on its way: Looks good waits on every card until it settles. */
+  answering?: boolean;
 }) {
   const classes = ["crew-apq", entry.top ? "crew-apq-top" : "", entry.state === "overdue" ? "crew-apq-od" : "", entry.state === "reverted" ? "crew-apq-rv" : ""];
   const ask = onAnswer ?? onOpen;
@@ -60,7 +65,7 @@ export function ReviewCard({
           </>
         ) : batch ? (
           <>
-            <Act label={`Looks good for all ${batch}`} primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} />
+            <Act label={`Looks good for all ${batch}`} primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} held={answering ? HELD : undefined} />
             {onOpen ? (
               <Button small onClick={() => onOpen(entry)}>
                 {`Open the ${batch}`}
@@ -69,7 +74,7 @@ export function ReviewCard({
           </>
         ) : (
           <>
-            <Act label="Looks good" primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} />
+            <Act label="Looks good" primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} held={answering ? HELD : undefined} />
             {ask ? (
               <>
                 <Button small onClick={() => ask(entry, "comment")}>

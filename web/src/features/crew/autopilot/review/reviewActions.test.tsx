@@ -226,4 +226,41 @@ describe("M23: the Review queue answers", () => {
     expect(screen.getByRole("dialog", { name: "Comment on this merge" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "What should change?" })).toHaveValue("Link the old page");
   });
+
+  it("M23: review-comment: a queue read that fails while the dialog is open keeps the draft, through the retry", async () => {
+    mock.reset("crew-review-queue");
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    await user.click(within(await cardOf("crew/docs-login")).getByRole("button", { name: "Comment" }));
+    const dialog = await screen.findByRole("dialog", { name: "Comment on this merge" });
+    await user.type(within(dialog).getByRole("textbox", { name: "What should change?" }), "Link the old page");
+    mock.fail("/api/crew/autopilot/review", 1, 500, "internal", "Something went wrong.", "GET");
+    await user.click(within(await cardOf("crew/keys-rotate")).getByRole("button", { name: "Looks good" }));
+    expect(await screen.findByText("Can’t read the Review queue")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "What should change?" })).toHaveValue("Link the old page");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Comment on this merge" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "What should change?" })).toHaveValue("Link the old page");
+  });
+
+  it("M23: review-queue: while one Looks good is being saved the other cards' Looks good wait, with the reason", async () => {
+    mock.reset("crew-review-queue");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/task-keys/looks-good")) await held;
+      return real(input, init);
+    });
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    await user.click(within(await cardOf("crew/keys-rotate")).getByRole("button", { name: "Looks good" }));
+    const other = within(await cardOf("crew/docs-login")).getByRole("button", { name: "Looks good" });
+    expect(other).toBeDisabled();
+    expect(other).toHaveAttribute("title", "Another answer is being saved");
+    release();
+    await waitFor(() => expect(screen.queryByText("crew/keys-rotate")).toBeNull());
+    await waitFor(() => expect(within(screen.getByText("crew/docs-login").closest("article")!).getByRole("button", { name: "Looks good" })).toBeEnabled());
+  });
 });

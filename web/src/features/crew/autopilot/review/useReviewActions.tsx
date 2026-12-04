@@ -27,6 +27,7 @@ export function useReviewActions(reload: () => Promise<unknown>) {
   const [dialog, setDialog] = useState<{ entry: QueueEntry; kind: OpenDialog } | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [answers, setAnswers] = useState(0);
+  const [pending, setPending] = useState(false);
   const answering = useRef(false);
 
   /** An answer was taken: say so, and read the queue and the watch on main again. It leaves any open dialog alone. */
@@ -39,6 +40,7 @@ export function useReviewActions(reload: () => Promise<unknown>) {
   const onLooksGood = async (entry: QueueEntry) => {
     if (answering.current || entry.mergeCommit === undefined) return;
     answering.current = true;
+    setPending(true);
     setOutcome(null);
     try {
       await needsApi.answerReview("looks-good", entry.id, { merge_commit: entry.mergeCommit });
@@ -48,6 +50,7 @@ export function useReviewActions(reload: () => Promise<unknown>) {
       void reload();
     } finally {
       answering.current = false;
+      setPending(false);
     }
   };
 
@@ -71,6 +74,8 @@ export function useReviewActions(reload: () => Promise<unknown>) {
     dialogs,
     /** Counts the answers taken; the watch on main reads again when it moves. */
     answers,
+    /** A Looks good is on its way: every card's Looks good is held until it settles. */
+    pending,
     onLooksGood,
     onAnswer: (entry: QueueEntry, kind: OpenDialog) => {
       setOutcome(null);

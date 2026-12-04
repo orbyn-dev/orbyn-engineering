@@ -13,6 +13,8 @@ import { DigestView } from "./DigestView";
 import { queueOf } from "./liveQueue";
 import { MergeQueueView } from "./MergeQueueView";
 import { EmptyState } from "./Parts";
+import type { AutopilotReviewQueue } from "../../../../generated/AutopilotReviewQueue";
+import type { QueueData } from "./model";
 import { ReviewQueue } from "./ReviewQueue";
 import { useReviewActions } from "./useReviewActions";
 import { WatchSection } from "./WatchSection";
@@ -77,6 +79,26 @@ function ReviewQueueView() {
   const data = useMemo(() => (read.status === "ready" ? queueOf(read.data.items) : null), [read]);
   const repo = useRepo();
   const actions = useReviewActions(() => read.reload());
+  // The open dialog is the second child whatever the read says, so a failed read and its retry never unmount it or its draft.
+  return (
+    <>
+      <ReviewQueueBody read={read} data={data} repo={repo} actions={actions} />
+      {actions.dialogs}
+    </>
+  );
+}
+
+function ReviewQueueBody({
+  read,
+  data,
+  repo,
+  actions,
+}: {
+  read: ReturnType<typeof useAsync<AutopilotReviewQueue>>;
+  data: QueueData | null;
+  repo: ReturnType<typeof useRepo>;
+  actions: ReturnType<typeof useReviewActions>;
+}) {
   if (read.status === "loading") return <Loading label="Reading the Review queue" rows={4} />;
   if (read.status === "error") return <ErrorState title="Can’t read the Review queue" failure={read.error} onRetry={() => void read.reload()} />;
   const elsewhere = read.data.waiting_elsewhere?.reduce((sum, row) => sum + (Number.isFinite(row.count) && row.count > 0 ? Math.floor(row.count) : 0), 0) ?? 0;
@@ -108,8 +130,7 @@ function ReviewQueueView() {
       {watch}
       {line}
       {notice}
-      <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} />
-      {actions.dialogs}
+      <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} answering={actions.pending} />
     </>
   );
 }
