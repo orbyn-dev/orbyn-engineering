@@ -20,7 +20,7 @@ function deferred<T>() {
 function report(tokens: number, model = "local-model"): UsageReport {
   return {
     host_id: "local", scanned_at: "2026-11-05T00:00:00Z",
-    engines: [{ engine: "claude", status: "scanned", files_scanned: 1, files_skipped: 0,
+    engines: [{ engine: "claude", status: "scanned", files_scanned: 1, files_skipped: 0, history_path: null,
       models: [{ model, input_tokens: tokens, output_tokens: 0, cache_read_tokens: 0,
         cache_write_tokens: 0, estimated_cost: null, cost_split: null,
         tiers: [{ tier: "standard", tokens, estimated_cost: null }], unpriced_tokens: tokens, days: [] }], days: [] }],
@@ -193,7 +193,7 @@ it("draws a provider share bar and a daily cost chart for the period", async () 
 it("says what the local scan read, including engines with no history and unreadable files", async () => {
   const data = report(5);
   data.engines[0] = { ...data.engines[0]!, files_scanned: 3, files_skipped: 1 };
-  data.engines.push({ engine: "codex", status: "no_history", files_scanned: 0, files_skipped: 0, models: [], days: [] });
+  data.engines.push({ engine: "codex", status: "no_history", files_scanned: 0, files_skipped: 0, history_path: null, models: [], days: [] });
   vi.mocked(api.usage).mockResolvedValue(data);
   render(<UsagePage />);
   const status = await screen.findByLabelText("Scan status");

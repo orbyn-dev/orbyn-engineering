@@ -119,6 +119,25 @@ pub(crate) fn history_root(engine: Engine) -> Option<PathBuf> {
     HistoryEnv::from_process().root(engine)
 }
 
+/// The home this launch reads history under, for naming a folder the way the person writes it.
+pub(crate) fn history_home() -> Option<PathBuf> {
+    HistoryEnv::from_process().own_home()
+}
+
+/// A folder as shown to the person: `~/.claude/projects` under their home, the absolute path
+/// anywhere else (a relocated config folder, a missing home).
+pub(crate) fn display_path(path: &Path, home: Option<&Path>) -> String {
+    let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) else {
+        return path.to_string_lossy().into_owned();
+    };
+    let mut shown = String::from("~");
+    for part in rest.components() {
+        shown.push('/');
+        shown.push_str(&part.as_os_str().to_string_lossy());
+    }
+    shown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +249,30 @@ mod tests {
         for (name, engine) in engines() {
             assert_eq!(env.root(engine), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_folder_under_home_shows_with_a_tilde() {
+        let home = PathBuf::from("/people/ana");
+        let under = home.join(".claude").join("projects");
+        assert_eq!(display_path(&under, Some(&home)), "~/.claude/projects");
+        assert_eq!(display_path(&home, Some(&home)), "~");
+    }
+
+    #[test]
+    fn a_folder_outside_home_or_without_a_home_stays_absolute() {
+        let home = PathBuf::from("/people/ana");
+        let elsewhere = PathBuf::from("/opt/claude/projects");
+        assert_eq!(
+            display_path(&elsewhere, Some(&home)),
+            "/opt/claude/projects"
+        );
+        // A sibling that only shares a name prefix is not under home.
+        let sibling = PathBuf::from("/people/ana2/.claude/projects");
+        assert_eq!(
+            display_path(&sibling, Some(&home)),
+            "/people/ana2/.claude/projects"
+        );
+        assert_eq!(display_path(&elsewhere, None), "/opt/claude/projects");
     }
 }

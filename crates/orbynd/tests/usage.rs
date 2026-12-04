@@ -196,7 +196,13 @@ async fn usage_comes_from_history_alone_and_never_from_credentials() {
             .clone()
     };
     assert_eq!(engine("codex")["status"], "no_history");
+    // No local history means no folder to name; a folder outside home is shown as it is.
+    assert!(engine("codex")["history_path"].is_null());
     let usage = engine("claude");
+    assert_eq!(
+        usage["history_path"],
+        claude.join("projects").to_string_lossy().as_ref()
+    );
     assert_eq!(usage["files_scanned"], 1);
     assert_eq!(usage["models"][0]["input_tokens"], 10);
     assert_eq!(usage["models"][0]["estimated_cost"], Value::Null);
