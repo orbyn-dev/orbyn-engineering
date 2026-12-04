@@ -1123,3 +1123,32 @@ fn a_submodules_external_hooks_folder_is_closed() {
     );
     assert!(!out.status.success(), "{out:?}");
 }
+
+#[test]
+fn a_link_chain_too_long_to_follow_or_a_settings_folder_that_cannot_be_listed_refuses_the_worker() {
+    let c = checkout();
+    fill_user(&c);
+    let home = c.base.join("home");
+    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
+    // 45 links in a row between the name and the file.
+    let mut previous = home.join("final-config");
+    std::fs::write(&previous, "[core]\n").unwrap();
+    for n in 0..45 {
+        let link = home.join(format!("link{n}"));
+        std::os::unix::fs::symlink(&previous, &link).unwrap();
+        previous = link;
+    }
+    std::fs::remove_file(home.join(".gitconfig")).unwrap();
+    std::os::unix::fs::symlink(&previous, home.join(".gitconfig")).unwrap();
+    assert_refused(
+        close_checkout(rules.clone(), &c.path, &[], &fake_user(&c)),
+        "more links than a profile follows",
+    );
+    // A settings folder that exists but cannot be listed.
+    std::fs::remove_file(home.join(".gitconfig")).unwrap();
+    let folder = home.join(".config/git");
+    std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    let result = close_checkout(rules, &c.path, &[], &fake_user(&c));
+    std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_refused(result, "could not be listed");
+}

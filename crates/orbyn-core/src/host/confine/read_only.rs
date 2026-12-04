@@ -138,10 +138,10 @@ pub fn close_checkout(
     user_git.refuse_relative_files()?;
     let Some(tracked) = tracked_files(checkout)? else {
         // Not a work tree: the person's own Git settings still apply to every repository Orbyn runs Git in.
-        return confinement.with_git_control(&user_git.paths());
+        return confinement.with_git_control(&user_git.paths()?);
     };
     let mut git = git_control_paths(checkout)?;
-    git.extend(user_git.paths());
+    git.extend(user_git.paths()?);
     confinement
         .with_read_only(checkout, &outside_writable(&tracked, writable))?
         .with_git_control(&git)
@@ -203,7 +203,7 @@ impl UserGit {
     /// The global config, attributes, ignore and credential files, and the folders that hold them, with each link's target: Git's
     /// `~/.gitconfig`, the `git` folder of `XDG_CONFIG_HOME` (else `~/.config`) and `~/.git-credentials`. A name that is empty or
     /// relative names nothing Git would read, so it makes no rule. A path that does not exist yet is named as it would be made.
-    fn paths(&self) -> Vec<PathBuf> {
+    fn paths(&self) -> Result<Vec<PathBuf>> {
         let mut named: Vec<PathBuf> = Vec::new();
         for home in self.homes.iter().filter(|home| home.is_absolute()) {
             named.push(home.join(".gitconfig"));
@@ -229,26 +229,48 @@ impl UserGit {
                     .iter()
                     .any(|home| folder.starts_with(home) && folder != home.as_path());
                 if below_home && folder.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-                    closed_names(folder, &mut found);
+                    closed_names(folder, &mut found)?;
                 }
             }
-            closed_names(&path, &mut found);
-            // A link inside a settings folder (`config -> ~/dotfiles/gitconfig`) leads out of it.
-            if let Ok(entries) = std::fs::read_dir(&path) {
-                for entry in entries.flatten() {
-                    closed_names(&entry.path(), &mut found);
+            closed_names(&path, &mut found)?;
+            // The names Git reads by name are closed without listing the folder, which may not be listable.
+            if path.is_dir() {
+                for name in ["config", "attributes", "ignore"] {
+                    closed_names(&path.join(name), &mut found)?;
+                }
+                // A link inside a settings folder (`config -> ~/dotfiles/gitconfig`) leads out of it.
+                match std::fs::read_dir(&path) {
+                    Ok(entries) => {
+                        for entry in entries {
+                            let entry = entry.map_err(|error| {
+                                read_only_refusal(format!(
+                                    "{} could not be listed ({error})",
+                                    path.display()
+                                ))
+                            })?;
+                            closed_names(&entry.path(), &mut found)?;
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(read_only_refusal(format!(
+                            "{} could not be listed ({error})",
+                            path.display()
+                        )));
+                    }
                 }
             }
         }
-        found
+        Ok(found)
     }
 }
 
 /// `path` as the sandbox sees it (its folders resolved, its own name kept, so a file that does not exist yet is still named) and, for
 /// a link, every place a write through it lands, including a target that does not exist yet. Added to `found` without repeats.
-fn closed_names(path: &Path, found: &mut Vec<PathBuf>) {
+fn closed_names(path: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     let mut current = path.to_path_buf();
-    for _ in 0..16 {
+    // More than the 32 links the system itself follows, so a chain that resolves anywhere is followed to its end.
+    for _ in 0..40 {
         let named = anchored(&current);
         // A name that is not there yet is closed at its highest missing folder: a link made there (`ln -s /elsewhere ~/.config`) would
         // lead every name below it somewhere else.
@@ -257,12 +279,17 @@ fn closed_names(path: &Path, found: &mut Vec<PathBuf>) {
             found.push(closed);
         }
         let Ok(target) = std::fs::read_link(&named) else {
-            return;
+            return Ok(());
         };
         current = named
             .parent()
             .map_or(target.clone(), |dir| dir.join(target));
     }
+    // A chain this long ends nowhere known: the last target would stay writable, so the worker is refused.
+    Err(read_only_refusal(format!(
+        "{} leads through more links than a profile follows",
+        path.display()
+    )))
 }
 
 /// `path`, or when it is not there, the highest folder above it that is not there either.
@@ -365,7 +392,12 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
     };
     let (git_dir, common, top) = (real(git_dir)?, real(common)?, real(top)?);
     let mut found: Vec<PathBuf> = Vec::new();
-    let mut add = |path: PathBuf| closed_names(&path, &mut found);
+    let mut failed: Option<crate::error::CoreError> = None;
+    let mut add = |path: PathBuf| {
+        if let Err(error) = closed_names(&path, &mut found) {
+            failed.get_or_insert(error);
+        }
+    };
     add(common.join("hooks"));
     add(common.join("config"));
     for dir in [&git_dir, &common] {
@@ -436,6 +468,9 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
         if !hooks.starts_with(&checkout) {
             add(hooks);
         }
+    }
+    if let Some(error) = failed {
+        return Err(error);
     }
     Ok(found)
 }
