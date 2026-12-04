@@ -707,7 +707,7 @@ describe("the Run tab", () => {
     expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
   });
 
-  it("is drawn from the service's own run link when Crew Preview is on", async () => {
+  it("runpage: is drawn from the service's own run link when Crew Preview is on", async () => {
     const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
@@ -729,7 +729,7 @@ describe("the Run tab", () => {
     expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
   });
 
-  it("is absent when the service says no Crew task made the pull request", async () => {
+  it("runpage-none: is absent when the service says no Crew task made the pull request", async () => {
     const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
     vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
