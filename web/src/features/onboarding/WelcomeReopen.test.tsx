@@ -141,3 +141,16 @@ it("welcome-reopen: the skills library alone does not finish the project step", 
   const both = renderHook(() => useWelcomeProgress());
   expect(both.result.current.steps.find((step) => step.id === "project")?.done).toBe(true);
 });
+
+it("welcome-reopen: Back after a failed reopened scan, then Continue with a successful empty scan, says nothing was found rather than that it could not look", async () => {
+  const user = userEvent.setup();
+  history([500, []], true);
+  seed([engine], [project]);
+  useUi.getState().setWelcomeStep(4);
+  render(<WelcomeHost needsProject={false} />);
+  expect(await screen.findByText(/couldn’t look for past sessions/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(await screen.findByRole("button", { name: "Continue" }));
+  expect(await screen.findByText(/didn’t find past sessions/)).toBeInTheDocument();
+  expect(screen.queryByText(/couldn’t look for past sessions/)).toBeNull();
+});

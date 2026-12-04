@@ -300,6 +300,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
         return;
       }
       setScanned(true);
+      setScanFailed(false);
       setToImport(fresh);
       // An empty scan is not an error and not a reason to close: the step says so and offers Scan again.
       setStep(HISTORY_STEP);
