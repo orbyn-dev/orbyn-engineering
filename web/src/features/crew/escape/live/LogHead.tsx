@@ -29,7 +29,7 @@ function HeaderLink({ href, children }: { href: string; children: ReactNode }) {
 
 /**
  * The way back above the title where the page has no breadcrumb (the 640 px window and the 320 px panel; Crew Designs v371).
- * It returns to Settings › Crew, the page the log is opened from. It only navigates.
+ * It returns to Settings › Crew, whose rows open the Crew pages. It only navigates.
  */
 function BackToReview() {
   const href = useCrewHref();
