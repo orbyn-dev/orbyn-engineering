@@ -248,20 +248,24 @@ impl Confinement {
         Ok(self)
     }
 
-    /// A read-only path may not lie in, or hold, a place the worker needs or that is closed.
+    /// A read-only path may not lie in, or hold, a place the worker writes or that is closed. A read-only path inside a
+    /// folder the worker may only read or run (its allowances) is no conflict: the rule denies writes, which that folder
+    /// never granted; the checkout of a crew task sits inside the library folder this way.
     fn refuse_overlap(&self, full: &Path) -> Result<()> {
-        let shared = std::iter::once(&self.run_dir)
-            .chain(&self.allow_read)
-            .chain(&self.allow_exec)
+        let mut held = std::iter::once(&self.run_dir)
             .chain(&self.closed)
             .chain(self.transcripts.iter().map(|t| &t.root));
-        for other in shared {
-            if full.starts_with(other) || other.starts_with(full) {
-                return Err(read_only_refusal(format!(
-                    "{} overlaps a place the worker needs",
-                    full.display()
-                )));
-            }
+        let mut clash = held.any(|other| full.starts_with(other) || other.starts_with(full));
+        clash |= self
+            .allow_read
+            .iter()
+            .chain(&self.allow_exec)
+            .any(|other| other.starts_with(full));
+        if clash {
+            return Err(read_only_refusal(format!(
+                "{} overlaps a place the worker needs",
+                full.display()
+            )));
         }
         Ok(())
     }
