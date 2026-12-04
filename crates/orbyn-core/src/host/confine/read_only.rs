@@ -43,6 +43,8 @@ pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
+            // The "not a git repository" answer below is matched as text, so Git must not translate it.
+            .env("LC_ALL", "C")
             .output()
     };
     let inside = git(&["rev-parse", "--is-inside-work-tree"])
