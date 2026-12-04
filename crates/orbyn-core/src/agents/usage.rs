@@ -834,6 +834,11 @@ impl UsageCenter {
             } else {
                 let (sender, flight) = tokio::sync::watch::channel(None);
                 *slot = Some(flight.clone());
+                // Every engine starts the new scan from nothing, so one the scan has not listed yet does not show the last scan's
+                // finished count while an earlier engine is still being read.
+                for progress in self.progress.iter() {
+                    progress.reset();
+                }
                 #[cfg(test)]
                 self.scans_started.fetch_add(1, Ordering::Relaxed);
                 let cache = self.cache.clone();
@@ -1781,5 +1786,50 @@ mod tests {
                 .iter()
                 .all(|engine| engine.files_done == engine.files_total)
         );
+    }
+
+    #[tokio::test]
+    async fn a_second_scan_starts_every_engine_from_zero() {
+        let dir = crate::testing::TempDir::new();
+        let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let calls = std::sync::atomic::AtomicU32::new(0);
+        let center = Arc::new(
+            UsageCenter::new(dir.path())
+                .unwrap()
+                .with_scan_hold(Arc::new(move || {
+                    // The first scan runs through; the second parks here, before any engine is listed.
+                    if calls.fetch_add(1, Ordering::Relaxed) > 0 {
+                        held_tx.send(()).unwrap();
+                        release_rx.lock().unwrap().recv().unwrap();
+                    }
+                })),
+        );
+        let settings = crate::store::default_settings();
+        center.report(None, &settings, None).await.unwrap();
+        // The first scan left a finished count on the last engine (as a scan of 20 files would).
+        center.progress[2].done.store(20, Ordering::Relaxed);
+        center.progress[2].total.store(20, Ordering::Relaxed);
+        center.forget();
+        let second = {
+            let (center, settings) = (center.clone(), settings.clone());
+            tokio::spawn(async move { center.report(None, &settings, None).await })
+        };
+        tokio::task::spawn_blocking(move || held_rx.recv().unwrap())
+            .await
+            .unwrap();
+        let during = center.scan_progress();
+        assert!(during.running);
+        assert!(
+            during
+                .engines
+                .iter()
+                .all(|engine| (engine.files_done, engine.files_total) == (0, 0)),
+            "{:?}",
+            during.engines
+        );
+        release_tx.send(()).unwrap();
+        second.await.unwrap().unwrap();
     }
 }
