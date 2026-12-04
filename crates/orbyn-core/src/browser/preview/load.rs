@@ -18,13 +18,18 @@ pub(super) fn is_stopped(code: &str) -> bool {
 
 fn is_local(url: &str) -> bool {
     let host = url_host(url);
-    host == "localhost" || host.ends_with(".localhost") || host == "[::1]" || host.starts_with("127.")
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "[::1]"
+        || host.starts_with("127.")
 }
 
 fn url_host(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
     if let Some(inner) = authority.strip_prefix('[') {
         return format!("[{}]", inner.split(']').next().unwrap_or_default());
     }
@@ -64,7 +69,11 @@ pub(super) fn error(url: &str, code: &str) -> PreviewLoadError {
 /// Marks a tab loading, failed or idle. A failure with a stopped code is idle.
 pub(super) fn set(info: &mut PreviewTab, state: &str, failure: Option<PreviewLoadError>) {
     let failure = failure.filter(|failure| !is_stopped(&failure.code));
-    let state = if state == FAILED && failure.is_none() { IDLE } else { state };
+    let state = if state == FAILED && failure.is_none() {
+        IDLE
+    } else {
+        state
+    };
     state.clone_into(&mut info.load);
     info.load_error = if state == FAILED { failure } else { None };
 }
@@ -97,12 +106,29 @@ mod tests {
     #[test]
     fn the_other_codes_each_get_their_own_sentence_and_an_unknown_one_a_plain_one() {
         let url = "https://example.com/";
-        assert!(reason(url, "net::ERR_NAME_NOT_RESOLVED").starts_with("The address couldn’t be found"));
-        assert_eq!(reason(url, "net::ERR_TIMED_OUT"), "The server took too long to answer.");
-        assert_eq!(reason(url, "net::ERR_EMPTY_RESPONSE"), "The server closed the connection.");
-        assert_eq!(reason(url, "net::ERR_INTERNET_DISCONNECTED"), "No internet connection.");
-        assert_eq!(reason(url, "net::ERR_CERT_DATE_INVALID"), "The site’s certificate isn’t trusted.");
-        assert_eq!(reason(url, "net::ERR_SOMETHING_NEW"), "The page couldn’t be loaded.");
+        assert!(
+            reason(url, "net::ERR_NAME_NOT_RESOLVED").starts_with("The address couldn’t be found")
+        );
+        assert_eq!(
+            reason(url, "net::ERR_TIMED_OUT"),
+            "The server took too long to answer."
+        );
+        assert_eq!(
+            reason(url, "net::ERR_EMPTY_RESPONSE"),
+            "The server closed the connection."
+        );
+        assert_eq!(
+            reason(url, "net::ERR_INTERNET_DISCONNECTED"),
+            "No internet connection."
+        );
+        assert_eq!(
+            reason(url, "net::ERR_CERT_DATE_INVALID"),
+            "The site’s certificate isn’t trusted."
+        );
+        assert_eq!(
+            reason(url, "net::ERR_SOMETHING_NEW"),
+            "The page couldn’t be loaded."
+        );
     }
 
     #[test]
@@ -114,12 +140,26 @@ mod tests {
             "profile": null, "opened_by": "person", "crashed": false, "load": "idle"
         }))
         .unwrap();
-        set(&mut tab, FAILED, Some(error("http://x/", "net::ERR_ABORTED")));
+        set(
+            &mut tab,
+            FAILED,
+            Some(error("http://x/", "net::ERR_ABORTED")),
+        );
         assert_eq!((tab.load.as_str(), tab.load_error.as_ref()), ("idle", None));
-        set(&mut tab, FAILED, Some(error("http://x/", "net::ERR_CONNECTION_REFUSED")));
+        set(
+            &mut tab,
+            FAILED,
+            Some(error("http://x/", "net::ERR_CONNECTION_REFUSED")),
+        );
         assert_eq!(tab.load, "failed");
-        assert_eq!(tab.load_error.as_ref().unwrap().code, "net::ERR_CONNECTION_REFUSED");
+        assert_eq!(
+            tab.load_error.as_ref().unwrap().code,
+            "net::ERR_CONNECTION_REFUSED"
+        );
         set(&mut tab, LOADING, None);
-        assert_eq!((tab.load.as_str(), tab.load_error.as_ref()), ("loading", None));
+        assert_eq!(
+            (tab.load.as_str(), tab.load_error.as_ref()),
+            ("loading", None)
+        );
     }
 }

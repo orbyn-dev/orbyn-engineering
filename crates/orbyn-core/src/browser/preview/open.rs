@@ -157,7 +157,9 @@ impl Core {
             .await
             .ok()
             .and_then(|value| favicon_url(&value, &url));
-        let load_error = refused.as_deref().map(|code| super::load::error(&url, code));
+        let load_error = refused
+            .as_deref()
+            .map(|code| super::load::error(&url, code));
         let (frames, _) = broadcast::channel(8);
         let (pointers, _) = broadcast::channel(16);
         let tab = Arc::new(Tab {

@@ -230,7 +230,10 @@ async fn an_agent_is_told_when_a_page_does_not_load() {
         json!({ "tab_id": id, "url": dead }),
     )
     .await;
-    assert!(text.contains("tool error=true"), "never reported as success: {text}");
+    assert!(
+        text.contains("tool error=true"),
+        "never reported as success: {text}"
+    );
     assert!(text.contains(REFUSED), "{text}");
     assert!(text.contains(&dead), "{text}");
     call("orbyn_preview_close", json!({ "tab_id": id })).await;
@@ -285,9 +288,7 @@ async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
     // Stop ends a load that is still going and leaves the tab idle, with no error.
     let (_, stopped) = tokio::join!(go("again"), async {
         tokio::time::sleep(Duration::from_millis(800)).await;
-        let (code, body) = service
-            .send(&format!("{base}/{id}/stop"), json!({}))
-            .await;
+        let (code, body) = service.send(&format!("{base}/{id}/stop"), json!({})).await;
         assert_eq!(code, 200, "{body}");
         body
     });

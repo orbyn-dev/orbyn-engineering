@@ -59,7 +59,11 @@ fn note_load(tab: &Tab, state: &serde_json::Value) {
     if at.starts_with(load::ERROR_PAGE) {
         if info.load != load::FAILED {
             let code = state["code"].as_str().unwrap_or_default().trim();
-            let code = if code.is_empty() { "net::ERR_FAILED".to_owned() } else { format!("net::{code}") };
+            let code = if code.is_empty() {
+                "net::ERR_FAILED".to_owned()
+            } else {
+                format!("net::{code}")
+            };
             let asked = info.url.clone();
             load::set(&mut info, load::FAILED, Some(load::error(&asked, &code)));
         }
