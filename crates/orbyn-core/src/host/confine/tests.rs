@@ -1144,7 +1144,12 @@ fn a_read_only_path_inside_a_read_allowance_is_fine_but_one_holding_it_or_in_the
     let hooks = hooks.canonicalize().unwrap();
     let rules = Confinement::new(&data, &run, &[&library], &[]).unwrap();
     // The checkout of a crew task sits inside the library; its hooks may be made unwritable.
-    assert!(rules.clone().with_git_control(&[hooks.clone()]).is_ok());
+    assert!(
+        rules
+            .clone()
+            .with_git_control(std::slice::from_ref(&hooks))
+            .is_ok()
+    );
     // A path that holds the allowance, or lies in the run folder, is a conflict.
     assert_refused(
         rules
