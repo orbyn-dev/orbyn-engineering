@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PreviewTab } from "../../../api/types";
@@ -326,4 +326,19 @@ it("leaves the fields off while the page follows the panel", async () => {
   await user.click(await screen.findByRole("menuitem", { name: "Show device toolbar" }));
   expect(screen.getByRole("spinbutton", { name: "Width" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Lock aspect ratio" })).toBeDisabled();
+});
+
+it("x-browser-device: the Device picker lists Fit panel and each preset with its size, a pick sizes the page, and Rotate swaps its sides", async () => {
+  const user = userEvent.setup();
+  serve();
+  await openToolbar(user);
+  const picker = screen.getByRole("combobox", { name: "Device" });
+  expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Fit panel", "Phone, 393 by 852", "Large phone, 430 by 932", "Tablet, 820 by 1180", "Laptop, 1280 by 800", "Desktop, 1920 by 1080",
+  ]);
+  expect(picker).toHaveValue("phone");
+  await user.selectOptions(picker, "tablet");
+  await waitFor(() => expectSize(820, 1180));
+  await user.click(screen.getByRole("button", { name: "Rotate" }));
+  await waitFor(() => expectSize(1180, 820));
 });

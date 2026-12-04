@@ -76,7 +76,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("starts a side chat from the empty panel and shows it", async () => {
+it("x-side-empty: starts a side chat from the empty panel and shows it", async () => {
   const user = userEvent.setup();
   show([], null);
   expect(screen.getByText("No side chat open")).toBeVisible();

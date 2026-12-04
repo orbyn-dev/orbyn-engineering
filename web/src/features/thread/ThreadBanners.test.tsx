@@ -112,7 +112,7 @@ function actionNames(actions: HTMLElement) {
   return within(actions).getAllByRole("button").map((button) => button.textContent);
 }
 
-it("draws the countdown on the left of line 2 and the actions on its right", () => {
+it("x-chat-ratelimit: draws the countdown on the left of line 2 and the actions on its right", () => {
   render(<LimitBanner thread={thread} />);
   const { banner, head, row } = limitLines();
   const wait = row.querySelector<HTMLElement>(".limit-wait");
@@ -179,7 +179,7 @@ describe("ThreadErrorBanner", () => {
     }
   });
 
-  it("keeps Retry for another failure and sends the prompt again", async () => {
+  it("x-chat-error: keeps Retry for another failure and sends the prompt again", async () => {
     const user = userEvent.setup();
     const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
     failedLog("Codex exited unexpectedly with status 137.");
