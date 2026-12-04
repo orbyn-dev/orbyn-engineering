@@ -8,7 +8,7 @@ import { createEngineHostMock } from "../../../../mock/engineHost";
 import { useModelStore } from "../../../product/state/modelStore";
 import { installMockFetch } from "../../../test-support";
 import { setEngineHostApi, type HostRow } from "../../enginehost";
-import { CLAUDE_CLI_NOTE, CLAUDE_SDK_NOTE } from "../../settings/providers/ClaudePathRows";
+import { CLAUDE_CLI_NOTE, CLAUDE_SDK_NOTE } from "../../../product/engines/claudePath";
 import { ModelPickerTrigger } from "./ModelPicker";
 
 const engine = (id: string, name: string, patch: Partial<EngineStatus> = {}) =>
