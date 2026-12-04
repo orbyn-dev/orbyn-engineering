@@ -56,3 +56,11 @@ it("x-activity-failed: Send to the agent adds the log to the next message with i
   await user.click(within(screen.getByRole("group", { name: "Failed: npm test" })).getByRole("button", { name: "Send to the agent" }));
   expect(useComposerChips.getState().chips["t"]).toEqual([expect.objectContaining({ kind: "terminal", output: LOG, exitCode: 1, command: "npm test" })]);
 });
+
+it("x-activity-failed: shows the streamed output when the final result is empty", () => {
+  load([tool("2", { exitCode: 1, output: "command failed\n", result: "" })]);
+  render(<ActivityPanel threadId="t" />);
+  expect(screen.getByRole("group", { name: "Failed: npm test" })).toHaveTextContent("command failed");
+  expect(screen.getByRole("button", { name: "Copy log" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Send to the agent" })).toBeInTheDocument();
+});

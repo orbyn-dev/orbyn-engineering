@@ -7,8 +7,8 @@ import type { ToolItem } from "../../../product/timeline/types";
 import { baseName, parsed, traceTool } from "../../../product/timeline/toolTrace";
 import { Button } from "../../../ui/controls";
 
-/** What the failed call printed: its result, or the output it streamed before it ended. */
-export const failedLog = (tool: ToolItem): string => (tool.result ?? tool.output).trimEnd();
+/** What the failed call printed: its result, or the output it streamed when the result is missing or blank. */
+export const failedLog = (tool: ToolItem): string => (tool.result?.trim() ? tool.result : tool.output).trimEnd();
 
 /** The subject of a call in the Activity list: the command itself, or the file it touched. */
 function subject(tool: ToolItem): string {
