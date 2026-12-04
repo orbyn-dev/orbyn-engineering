@@ -18,8 +18,7 @@ import type { RunWorkflow } from "../../generated/RunWorkflow";
 import type { RunWorkflowAnswer } from "../../generated/RunWorkflowAnswer";
 import type { Suggestions } from "../../generated/Suggestions";
 import type { Workflow } from "../../generated/Workflow";
-import { profilesApi, setProfilesApi } from "../profiles/api";
-import { grantsFromFailure } from "../profiles/model";
+import { grantsFromFailure, profilesApi, setProfilesApi } from "../profiles";
 import { libraryApi, setLibraryApi } from "./api";
 import type { Copied, LibraryApi } from "./contract";
 
@@ -74,8 +73,9 @@ it("copies by { file, index } and runs to { terminal_id }", async () => {
   const running = answer(200, run);
   vi.stubGlobal("fetch", running);
   await expect(libraryApi().runWorkflow("w1", {}, { thread_id: "t" })).resolves.toEqual(run);
-  const sent = sentBody(running) as RunWorkflow;
-  expect(Object.keys(sent).sort()).toEqual(["ack_grants", "thread_id", "values"]);
+  // Declared with the generated type, so a renamed or dropped field fails `tsc` as well as this comparison.
+  const expected: RunWorkflow = { values: {}, thread_id: "t", ack_grants: [] };
+  expect(sentBody(running)).toEqual(expected);
   const mock = createLibraryMock({ fixtures: libraryFixtures() });
   const [first] = await mock.workflows();
   const ran = await mock.runWorkflow(first!.id, {}, { thread_id: "t" });
