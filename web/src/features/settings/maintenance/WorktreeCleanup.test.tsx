@@ -286,6 +286,46 @@ it("sends no later checkout once one changed elsewhere, and keeps the steps alre
   ]);
 });
 
+it("sends nothing when the older global age an Inherit checkout shows changed elsewhere before Mixed moves to Custom", async () => {
+  seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 14 });
+  mock.groupProjects(["p-app", "p-site"]);
+  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  ownOf("p-site", { mode: "custom", rules: { settled_after_days: 5 } });
+  const user = userEvent.setup();
+  render(page());
+  const select = await ready(MODE);
+  expect(select).toHaveValue("mixed");
+  seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 30 });
+  await user.selectOptions(select, "custom");
+  expect(await screen.findByText(CONFLICT)).toBeVisible();
+  expect(saves()).toHaveLength(0);
+});
+
+it("still writes Mixed to Custom when the older global age is unchanged", async () => {
+  seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 14 });
+  mock.groupProjects(["p-app", "p-site"]);
+  window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;
+  ownOf("p-site", { mode: "custom", rules: { settled_after_days: 5 } });
+  const user = userEvent.setup();
+  render(page());
+  const select = await ready(MODE);
+  await user.selectOptions(select, "custom");
+  await waitFor(() => expect(saves()).toHaveLength(2));
+  expect(savedScopes()[0]).toEqual({ selection: checkoutSelection("p-app"),
+    edit: { op: "set", value: { mode: "custom", rules: { ...OFF_RULES, settled_after_days: 14 } } } });
+});
+
+it("sends nothing when the older global age changed elsewhere before an Inherit checkout turns Custom", async () => {
+  seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 14 });
+  const user = userEvent.setup();
+  render(page());
+  const select = await ready(MODE);
+  seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 30 });
+  await user.selectOptions(select, "custom");
+  expect(await screen.findByText(CONFLICT)).toBeVisible();
+  expect(saves()).toHaveLength(0);
+});
+
 it("sends nothing when the first checkout changed elsewhere", async () => {
   mock.groupProjects(["p-app", "p-site"]);
   window.location.hash = `#/settings/worktrees?project=${encodeURIComponent(GROUP)}`;

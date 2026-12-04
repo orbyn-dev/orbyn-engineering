@@ -46,6 +46,9 @@ const OFF: Rules = { settled_after_days: null, merged_after_days: null, unchange
 
 const validDays = (draft: string) => /^\d+$/.test(draft.trim()) && Number(draft) <= 3650;
 const asDays = (value: unknown): number | null => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 3650 ? value : null;
+/** The older global Settled age in a storage_cleanup value; the fallback an Inherit checkout shows. */
+const legacyAgeOf = (legacy: unknown): number | null =>
+  asDays(legacy && typeof legacy === "object" && !Array.isArray(legacy) ? (legacy as Record<string, unknown>).worktree_settled_after_days : null);
 
 /** The rules a policy value puts in force. Only Settled falls back to the older global age; Merged and Unchanged are Off unless a Custom policy sets them. */
 function resolveRules(value: unknown, environment: unknown, legacyAge: number | null): Rules {
@@ -146,11 +149,12 @@ const CHANGED_ELSEWHERE = "Settings changed. Reload before saving.";
  * policy and each checkout's own value). If another client changed it, nothing is sent and the page shows its usual
  * changed-elsewhere conflict; steps already written stay written.
  */
-async function writeStep(target: ProjectScopesQuery, step: CleanupStep, key: string, environment: unknown): Promise<void> {
-  const fresh = await queryPreferences({ scope: target, keys: [key] });
+async function writeStep(target: ProjectScopesQuery, step: CleanupStep, key: string, environment: unknown, legacyAge: number | null): Promise<void> {
+  const fresh = await queryPreferences({ scope: target, keys: [key, "storage_cleanup"] });
   const current = fresh.rows.find((entry) => entry.key === key);
   if (!current) return;
-  const unchanged = same(current.environment.value, environment) && current.members.length === step.seen.length
+  const legacyNow = legacyAgeOf(fresh.rows.find((entry) => entry.key === "storage_cleanup")?.environment.value);
+  const unchanged = legacyNow === legacyAge && same(current.environment.value, environment) && current.members.length === step.seen.length
     && step.seen.every((seen) => {
       const member = current.members.find((entry) => entry.project_id === seen.id);
       const own = member?.view.source === "project";
@@ -159,6 +163,13 @@ async function writeStep(target: ProjectScopesQuery, step: CleanupStep, key: str
   if (!unchanged) throw new ApiFailure("settings_conflict", CHANGED_ELSEWHERE, 409);
   await updatePreferences({
     scope: target, membership_version: fresh.catalog.version, if_match: { [key]: current.revision }, edits: { [key]: step.edit } });
+}
+/** Throws the changed-elsewhere conflict when the older global age the page rendered has moved. */
+async function checkLegacyAge(query: ProjectScopesQuery, legacyAge: number | null): Promise<void> {
+  const fresh = await queryPreferences({ scope: query, keys: ["storage_cleanup"] });
+  if (legacyAgeOf(fresh.rows.find((entry) => entry.key === "storage_cleanup")?.environment.value) !== legacyAge) {
+    throw new ApiFailure("settings_conflict", CHANGED_ELSEWHERE, 409);
+  }
 }
 /** One rule's edit; the service merges it into the project's rules and leaves the others as they are. */
 const ruleEdit = (key: RuleKey, days: number | null): PreferenceEdit => ({ op: "set", value: { mode: "custom", rules: { [key]: days } } });
@@ -185,7 +196,7 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
   const row = snapshot.rows.find((entry) => entry.key === "worktree_cleanup");
   if (!row) return null;
   const legacy = snapshot.rows.find((entry) => entry.key === "storage_cleanup")?.environment.value;
-  const legacyAge = asDays(legacy && typeof legacy === "object" && !Array.isArray(legacy) ? legacy.worktree_settled_after_days : null);
+  const legacyAge = legacyAgeOf(legacy);
   const all = snapshot.catalog.selection.kind === "all_projects";
   const disabled = busy || read.refreshing || snapshot.catalog.selection.kind === "unavailable";
   const environment = row.environment.value;
@@ -217,7 +228,7 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
       for (const step of steps) {
         const target: ProjectScopesQuery = { selection: step.projectId === null ? { kind: "project_group", group_key: group.key }
           : { kind: "checkout", group_key: group.key, project_id: step.projectId } };
-        await writeStep(target, step, row.key, environmentValue);
+        await writeStep(target, step, row.key, environmentValue, legacyAge);
       }
     })} />;
   const states = row.members.map((member): MemberState => {
@@ -227,21 +238,26 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
   const first = states[0] ?? { mode: "inherit" as Mode, rules: rulesOf(environment), seen: { id: "", value: null, own: false } };
   const mixed = differs(states);
   const view = row.members[0]?.view ?? row.environment;
-  const save = (edit: PreferenceEdit) => { void guard(async () => { await put(query, snapshot.catalog.version, row, edit); }); };
+  const save = (edit: PreferenceEdit, withLegacy = false) => {
+    void guard(async () => {
+      if (withLegacy) await checkLegacyAge(query, legacyAge);
+      await put(query, snapshot.catalog.version, row, edit);
+    });
+  };
   const groupKey = snapshot.catalog.selection.kind === "project_group" ? snapshot.catalog.selection.group_key : null;
   const saveEach = (steps: CleanupStep[]) => {
     if (groupKey === null) return;
     void guard(async () => {
       for (const step of steps) {
         const target: ProjectScopesQuery = { selection: { kind: "checkout", group_key: groupKey, project_id: step.projectId ?? "" } };
-        await writeStep(target, step, row.key, environmentValue);
+        await writeStep(target, step, row.key, environmentValue, legacyAge);
       }
     });
   };
   const change = (next: Mode) => {
     if (mixed && next === "custom") {
       saveEach(customPerCheckout(row.members.flatMap((member, index) => member.project_id ? [{ id: member.project_id, state: states[index]! }] : [])));
-    } else save(modeEdit(next, mixed ? null : first.rules));
+    } else save(modeEdit(next, mixed ? null : first.rules), next === "custom");
   };
   return <SettingGroup>
     {retry}
