@@ -1,9 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { CleanupPreview } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
+import { useUi } from "../../../product/state/ui";
 import { wire, wireWrites } from "../../../wire.test-support";
 import { DeleteWorktreesRow } from "./DeleteWorktrees";
 
@@ -56,7 +57,7 @@ it("opens the dialog with the worktrees grouped under their project, each with i
   expect(within(within(dialog).getByText("fix-login").parentElement!).getByText("Merged into main")).toBeVisible();
 });
 
-it("deletes only the worktrees: the cleanup request names the worktree kind alone, then the row is read again", async () => {
+it("deletes only the worktrees: the cleanup request names the worktree kind alone, then the row is read again (once on mount, once on open, once after)", async () => {
   mock.setCleanupPreview(preview(four));
   render(<DeleteWorktreesRow />);
   await userEvent.click(await screen.findByRole("button", { name: "Delete…" }));
@@ -65,7 +66,7 @@ it("deletes only the worktrees: the cleanup request names the worktree kind alon
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(cleanups()).toEqual([{ method: "POST", path: "/api/storage/cleanup", body: { kinds: ["worktree"] } }]);
   await waitFor(() => expect(screen.queryByText("Delete settled worktrees")).toBeNull());
-  expect(wire().filter((call) => call.path === "/api/storage/cleanup/preview?kinds=worktree")).toHaveLength(2);
+  expect(wire().filter((call) => call.path === "/api/storage/cleanup/preview?kinds=worktree")).toHaveLength(3);
 });
 
 it("does nothing on Cancel", async () => {
@@ -94,4 +95,29 @@ it("has no row when no worktree matches a rule", async () => {
   await waitFor(() => expect(wire().some((call) => call.path === "/api/storage/cleanup/preview?kinds=worktree")).toBe(true));
   expect(screen.queryByText("Delete settled worktrees")).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete…" })).toBeNull();
+});
+
+const previewReads = () => wire().filter((call) => call.path === "/api/storage/cleanup/preview?kinds=worktree");
+
+it("reads the preview again when a rules save changes the preferences revision", async () => {
+  mock.setCleanupPreview(preview(four));
+  render(<DeleteWorktreesRow />);
+  expect(await screen.findByText(LINE)).toBeVisible();
+  expect(previewReads()).toHaveLength(1);
+  mock.setCleanupPreview(preview(four.slice(0, 2)));
+  act(() => useUi.getState().bumpPreferencesRevision());
+  expect(await screen.findByText("Removes 2 worktrees that match a cleanup rule (2.1 GB) from disk.")).toBeVisible();
+  expect(previewReads()).toHaveLength(2);
+});
+
+it("reads the preview fresh when the dialog opens and lists the fresh entries", async () => {
+  mock.setCleanupPreview(preview(four));
+  render(<DeleteWorktreesRow />);
+  const open = await screen.findByRole("button", { name: "Delete…" });
+  mock.setCleanupPreview(preview(four.slice(0, 1)));
+  await userEvent.click(open);
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("heading", { name: "Delete 1 worktree?" })).toBeVisible();
+  expect(within(dialog).queryByText("fix-login")).toBeNull();
+  expect(previewReads().length).toBeGreaterThanOrEqual(2);
 });

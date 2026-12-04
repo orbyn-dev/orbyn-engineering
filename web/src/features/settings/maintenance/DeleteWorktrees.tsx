@@ -3,6 +3,7 @@ import { api, runCleanup } from "../api";
 import { sizeWords } from "../../../lib/format";
 import type { CleanupPreview } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
@@ -73,14 +74,31 @@ export function DeleteWorktreesDialog({ preview, onConfirm, onClose }: { preview
  */
 export function DeleteWorktreesRow() {
   const preview = useAsync("worktree-delete-preview", (signal) => api.storageCleanupPreview(signal, KINDS), { keep: true });
-  const [confirming, setConfirming] = useState(false);
+  // A cleanup-rule save changes what a run removes, so the preview is read again when the preferences revision moves.
+  const revision = useUi((state) => state.preferencesRevision);
+  const seenRevision = useRef(revision);
+  const reload = preview.reload;
+  useEffect(() => {
+    if (seenRevision.current === revision) return;
+    seenRevision.current = revision;
+    void reload();
+  }, [revision, reload]);
+  // The dialog lists a read made when it was opened: it is not shown until that read answers, and never over a failed one.
+  const [opened, setOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const data = preview.data;
   const line = data ? deleteWorktreesLine(data) : null;
+  const failed = preview.status === "error" ? preview.error.message : null;
+  useEffect(() => {
+    if (opened && failed !== null) { setOpened(false); setError(failed); }
+  }, [opened, failed]);
+  useEffect(() => { if (line === null) setOpened(false); }, [line]);
   if (!data || line === null) return null;
+  const open = () => { setError(null); setOpened(true); void reload(); };
+  const confirming = opened && preview.status === "ready" && !preview.refreshing;
   // As Delete old files now? does: the dialog closes, a failure shows in the group, and the preview is read again.
   const run = async () => {
     if (pending.current) return;
@@ -97,9 +115,9 @@ export function DeleteWorktreesRow() {
   };
   return <SettingGroup>
     <SettingRow title="Delete settled worktrees" description={line}>
-      <Button small tone="danger" onClick={() => setConfirming(true)}>Delete…</Button>
+      <Button small tone="danger" disabled={opened && !confirming} onClick={open}>Delete…</Button>
     </SettingRow>
-    {confirming ? <DeleteWorktreesDialog preview={data} onClose={() => setConfirming(false)} onConfirm={run} /> : null}
+    {confirming ? <DeleteWorktreesDialog preview={data} onClose={() => setOpened(false)} onConfirm={run} /> : null}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
   </SettingGroup>;
 }
