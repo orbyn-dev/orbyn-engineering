@@ -232,6 +232,42 @@ it("keeps the last figures and says so when a person's refresh fails", async () 
   expect(read).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
 });
 
+it("J19: usage-checked-page-failed, usage-checked-page-minutes: a failed refresh after 12 minutes says it is showing the answer from 12 min ago", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    const read = vi.spyOn(api, "limits").mockResolvedValueOnce(limitsOf([
+      { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: 37 })] },
+    ])).mockRejectedValue(new ApiFailure("unavailable", "Limits unavailable.", 503));
+    useWorkspace.setState({ engines: { data: [engine("codex", "Codex")], error: null, loading: false } });
+    await openLimits();
+    expect(await screen.findByText("Checked just now")).toBeVisible();
+    act(() => { vi.advanceTimersByTime(12 * 60_000); });
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Refresh limits" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn\u2019t check limits. Showing the answer from 12 min ago.");
+    expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "37");
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("J19: a service limits event whose read fails blanks the figures and reports the error, since another account may have signed in", async () => {
+  const read = vi.spyOn(api, "limits").mockResolvedValueOnce(limitsOf([
+    { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: 37 })] },
+  ])).mockRejectedValue(new ApiFailure("unavailable", "Limits unavailable.", 503));
+  useWorkspace.setState({ engines: { data: [engine("codex", "Codex")], error: null, loading: false } });
+  const stop = startDataRefresh();
+  try {
+    await openLimits();
+    expect(await screen.findByRole("meter")).toHaveAttribute("aria-valuenow", "37");
+    act(() => { dataChanged("limits"); });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Limits unavailable.");
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.queryByText(/Showing the answer from/)).toBeNull();
+  } finally { stop(); }
+});
+
 it("keeps the figures and reads Checking\u2026 while a refresh is on its way", async () => {
   const next = deferred<never>();
   vi.spyOn(api, "limits").mockResolvedValueOnce(limitsOf([
