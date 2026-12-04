@@ -256,7 +256,8 @@ for (const width of [320, 390]) {
     await openUsage(page);
     await expect(page.locator(".usage-table tbody tr")).toHaveCount(6);
     await expect(page.getByRole("button", { name: /^Set price for claude-opus-4-5/ })).toBeVisible();
-    await expect(page.getByLabel("Scan status")).toContainText("Gemini CLI: no local history");
+    await page.getByRole("button", { name: "Details" }).click();
+    await expect(page.getByLabel("Scan details")).toContainText("Gemini CLI: no history on this computer.");
     const share = page.getByRole("group", { name: "Share of tokens" });
     await expect(share).toBeVisible();
     expect(await share.locator(":scope > span").count()).toBe(3);

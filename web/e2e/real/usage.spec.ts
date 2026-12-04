@@ -139,9 +139,11 @@ test("the provider menu opens above the usage dialog and goes back to all provid
   const picker = usage.getByRole("button", { name: "All providers" });
   await picker.click();
   // A click lands only on what is on top, so this fails while the menu sits under the dialog.
-  await page.getByRole("menuitem", { name: "Codex" }).click();
-  await expect(usage.getByRole("button", { name: "Codex" })).toBeVisible();
-  await usage.getByRole("button", { name: "Codex" }).click();
+  // The picker lists only engines with history on this computer; the synthetic history here is Claude's.
+  await expect(page.getByRole("menuitem", { name: "Codex" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: /^Claude/ }).click();
+  await expect(usage.getByRole("button", { name: /^Claude/ })).toBeVisible();
+  await usage.getByRole("button", { name: /^Claude/ }).click();
   await page.getByRole("menuitem", { name: "All providers" }).click();
   await expect(picker).toBeVisible();
 });
