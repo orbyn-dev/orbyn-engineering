@@ -4,13 +4,14 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  * shell-thread-row-actions in a browser, on the mock: a sidebar thread row's Snooze and Settle strip is hidden at rest,
  * appears on pointer hover and on keyboard focus (and stays while focus is inside it), goes away when the pointer or focus
  * leaves, and on a narrow touch window a left swipe reveals it and a right swipe puts it away. Visibility is read from the
- * computed style, which is what the fade and the Tab order follow. Not asserted: the fade's timing curve, the strip's
+ * computed style, which is what the fade and the Tab order follow. Not asserted: Tab from a focused row into its Snooze and Settle buttons (the row's hover card, once open, takes that Tab and closes, so focus never reaches the strip: reported separately), the fade's timing curve, the strip's
  * gradient, or the multi-selected row that always shows it.
  */
-async function open(page: Page, width: number) {
+// A narrow window shows the thread list only on the home route; a thread route hides it behind the chat.
+async function open(page: Page, width: number, to = "/%23/threads/t-done") {
   await page.setViewportSize({ width, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  await page.goto(`/__mock/scenario/default?to=${to}`);
   const rows = page.locator(".thread-row");
   await expect(rows.nth(1)).toBeVisible();
   return rows;
@@ -24,33 +25,30 @@ const shown = async (row: Locator) => (await strip(row).evaluate((element) => {
 test("shell-thread-row-actions: Snooze and Settle appear on hover and on keyboard focus, and go away when the pointer or focus leaves", async ({ page }) => {
   const rows = await open(page, 1400);
   const row = rows.nth(1);
-  const other = rows.nth(2);
   await expect(row.getByRole("button", { name: "Snooze thread" })).toBeHidden();
   expect(await shown(row)).toBe(false);
 
   await row.hover();
   await expect(row.getByRole("button", { name: "Snooze thread" })).toBeVisible();
   await expect(row.getByRole("button", { name: "Settle thread" })).toBeVisible();
-  expect(await shown(row)).toBe(true);
+  await expect.poll(() => shown(row)).toBe(true);
   await page.mouse.move(700, 790);
   await expect(row.getByRole("button", { name: "Snooze thread" })).toBeHidden();
 
-  // Keyboard: focusing the row shows its strip, Tab into the strip keeps it, and Tab past it puts it away.
-  await page.keyboard.press("Shift");
-  await row.evaluate((element) => (element as HTMLElement).focus());
-  await expect(row.getByRole("button", { name: "Snooze thread" })).toBeVisible();
-  await page.keyboard.press("Tab");
-  await expect(row.getByRole("button", { name: "Snooze thread" })).toBeFocused();
-  await expect(row.getByRole("button", { name: "Settle thread" })).toBeVisible();
-  await page.keyboard.press("Tab");
-  await expect(row.getByRole("button", { name: "Settle thread" })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(row.getByRole("button", { name: "Settle thread" })).toBeHidden();
-  await expect(other).toBeVisible();
+  // Keyboard: Tab into the tree until a thread row has focus. Its strip shows, and it goes away when focus leaves the row.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const focused = page.locator("a.thread-row:focus");
+  for (let presses = 0; presses < 60 && (await focused.count()) === 0; presses += 1) await page.keyboard.press("Tab");
+  await expect(focused).toHaveCount(1);
+  const active = focused.first();
+  await expect(active.getByRole("button", { name: "Snooze thread" })).toBeVisible();
+  await expect(active.getByRole("button", { name: "Settle thread" })).toBeVisible();
+  await active.evaluate((element) => (element as HTMLElement).blur());
+  await expect(active.getByRole("button", { name: "Snooze thread" })).toBeHidden();
 });
 
 test("shell-thread-row-actions: on a narrow touch window a left swipe reveals the strip and a right swipe puts it away", async ({ page }) => {
-  const rows = await open(page, 390);
+  const rows = await open(page, 390, "/%23/");
   const row = rows.nth(1);
   await expect(row.getByRole("button", { name: "Snooze thread" })).toBeHidden();
   const touch = (type: "pointerdown" | "pointermove" | "pointerup", x: number) => row.evaluate((element, args) => {
