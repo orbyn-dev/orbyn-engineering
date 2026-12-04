@@ -42,7 +42,7 @@ export type CrewTab = (typeof CREW_TABS)[number];
  * `digest-daily` and `digest-empty`, and the Dashboard by the `dash-*` frames. The Trust and Background sub-views the row also
  * names have no address yet, for different reasons: the `background-*` frames draw the Crew Background tab, which is built, and
  * Trust's frames (`trust-scores`, `trust-reviewers`, `trust-low-sample`, `trust-crew-vs-solo`) are drawn but wait on three missing
- * reads — rework, per-finding reviewer precision and solo runs (#975).
+ * reads — rework, per-finding reviewer precision and solo runs.
  */
 export const CREW_REVIEW_VIEWS = ["merge-queue", "digest", "dashboard"] as const;
 export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
