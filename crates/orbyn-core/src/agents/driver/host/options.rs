@@ -104,9 +104,13 @@ pub fn muse(spec: &RunSpec) -> Value {
 /// Pi: the person's own `pi` program, and the model (`provider/model`) and thinking level its session
 /// applies. Pi has no approval mode, so no mode is sent; the host injects no MCP extension, so no
 /// `mcp_url` is sent either (MCP injection is not built).
-pub fn pi(spec: &RunSpec, program: &str) -> Value {
+pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Value {
     let mut options = Map::new();
     options.insert("piPath".into(), json!(program));
+    // The host checks them (it refuses `--mode`, `--session` and the rest it owns) and adds them last.
+    if !args.is_empty() {
+        options.insert("args".into(), json!(args));
+    }
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
     }

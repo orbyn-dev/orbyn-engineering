@@ -272,12 +272,39 @@ impl HostHub {
         program: String,
         path: PathSetting,
     ) -> Arc<dyn EngineDriver> {
+        self.wrap_with_args(family, inner, program, Vec::new(), path)
+    }
+
+    /// Like [`Self::wrap`], with the launch arguments the person configured for the program; the
+    /// families that take them (Pi) send them at `open`.
+    pub fn wrap_args(
+        &self,
+        family: &str,
+        inner: Arc<dyn EngineDriver>,
+        program: String,
+        args: Vec<String>,
+    ) -> Arc<dyn EngineDriver> {
+        self.wrap_with_args(family, inner, program, args, driver::always_sdk())
+    }
+
+    fn wrap_with_args(
+        &self,
+        family: &str,
+        inner: Arc<dyn EngineDriver>,
+        program: String,
+        args: Vec<String>,
+        path: PathSetting,
+    ) -> Arc<dyn EngineDriver> {
         for slot in &self.slots {
             if let Slot::Pool(pool) = slot
                 && pool.family == family
             {
                 pool.mark_wrapped();
-                return Arc::new(HostDriver::new(inner, pool.clone(), program).with_path(path));
+                return Arc::new(
+                    HostDriver::new(inner, pool.clone(), program)
+                        .with_args(args)
+                        .with_path(path),
+                );
             }
         }
         inner

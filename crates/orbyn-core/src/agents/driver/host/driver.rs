@@ -60,6 +60,8 @@ pub struct HostDriver {
     pool: Arc<Pool>,
     /// The person's own program (`claude`), which the SDK drives.
     program: String,
+    /// The launch arguments the person configured for `program`; only Pi sends them.
+    args: Vec<String>,
     /// The ACP agent this driver starts; `None` for every other family.
     acp: Option<HostAcpAgent>,
     path: PathSetting,
@@ -93,6 +95,7 @@ impl HostDriver {
             inner,
             pool,
             program,
+            args: Vec::new(),
             acp,
             path: always_sdk(),
             #[cfg(test)]
@@ -106,11 +109,19 @@ impl HostDriver {
             inner,
             pool,
             program: String::new(),
+            args: Vec::new(),
             acp: Some(agent),
             path: always_sdk(),
             #[cfg(test)]
             history_root: None,
         }
+    }
+
+    /// The launch arguments the person configured for the program.
+    #[must_use]
+    pub fn with_args(mut self, args: Vec<String>) -> Self {
+        self.args = args;
+        self
     }
 
     /// Lets the person's setting pick the path for each run.
@@ -144,9 +155,14 @@ impl HostDriver {
         Ok(None)
     }
 
-    /// The turn's text alone: Orbyn's context goes in the system prompt (`options`).
-    fn message(spec: &RunSpec) -> &str {
-        &spec.user_prompt
+    /// The turn's text. Orbyn's context goes in the system prompt (`options`) for the families that
+    /// carry one; Pi's options have no such channel, so its message is the whole prompt.
+    fn message<'a>(family: &str, spec: &'a RunSpec) -> &'a str {
+        if family == "pi" {
+            &spec.prompt
+        } else {
+            &spec.user_prompt
+        }
     }
 }
 
@@ -195,6 +211,7 @@ fn begin_failed(family: &str, resume: bool, engine_id: &str, error: RequestError
 
 async fn begin(
     connection: &Arc<Connection>,
+    family: &str,
     spec: &RunSpec,
     options: (Value, Value),
     confinement: Option<Value>,
@@ -234,7 +251,7 @@ async fn begin(
             "send",
             json!({
                 "sessionId": spec.run_id,
-                "message": HostDriver::message(spec),
+                "message": HostDriver::message(family, spec),
                 "messageId": message_id,
                 "options": send_options,
             }),
@@ -252,6 +269,12 @@ impl EngineDriver for HostDriver {
         if matches!(self.pool.family.as_str(), "cursor" | "pi") {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
+        }
+        // Pi's options carry no MCP server, so the ACP driver's MCP skill tools never reach it. It
+        // advertises none, so the run's prompt names the library skills to read instead.
+        if self.pool.family == "pi" {
+            descriptor.capabilities.mcp = false;
+            descriptor.capabilities.skill_delivery.clear();
         }
         descriptor
     }
@@ -408,7 +431,7 @@ impl EngineDriver for HostDriver {
             "claude" => options::claude(&spec, claude_path.as_deref()),
             "cursor" => options::cursor(&spec),
             "muse" => options::muse(&spec),
-            "pi" => options::pi(&spec, &self.program),
+            "pi" => options::pi(&spec, &self.program, &self.args),
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
                 None => {
@@ -428,6 +451,7 @@ impl EngineDriver for HostDriver {
         };
         let (opened, accepted) = match begin(
             &connection,
+            &family,
             &spec,
             (options, send_options),
             confinement,

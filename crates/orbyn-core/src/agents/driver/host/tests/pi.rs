@@ -324,8 +324,10 @@ async fn a_steer_reaches_the_pi_host_and_a_refusal_is_reported_against_its_messa
     let mut events = started.events;
     let failed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            if let Some(EngineEvent::SteerFailed(steer)) = events.recv().await {
-                return steer;
+            match events.recv().await {
+                Some(EngineEvent::SteerFailed(steer)) => return steer,
+                Some(_) => {}
+                None => panic!("the event stream closed before SteerFailed"),
             }
         }
     })
@@ -338,5 +340,68 @@ async fn a_steer_reaches_the_pi_host_and_a_refusal_is_reported_against_its_messa
             .any(|r| r["type"] == "steer" && r["text"] == "fine")
     );
     started.handle.cancel.cancel();
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn pi_is_sent_the_workspace_context_with_the_prompt_and_a_resume_keeps_its_session_file() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into());
+    let mut run = spec("ask");
+    run.resume = Some("/pi/sessions/earlier.jsonl".into());
+    let (events, outcome) = start(&driver, run).await.unwrap().outcome().await;
+    assert_eq!(outcome, EngineOutcome::Completed);
+    let log = rig.log();
+    let send = log.iter().find(|r| r["type"] == "send").expect("a send");
+    assert_eq!(
+        send["message"], "context\n\nask",
+        "Pi has no context channel"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            EngineEvent::Session(id) if id == "/pi/sessions/earlier.jsonl"
+        )),
+        "the resumed session file is the one reported"
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn pi_advertises_no_mcp_skill_tools_because_its_options_carry_no_server() {
+    use orbyn_contracts::SkillDelivery;
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into());
+    let capabilities = driver.descriptor().capabilities;
+    assert!(!capabilities.mcp, "no MCP endpoint is minted for Pi");
+    assert!(
+        !capabilities
+            .skill_delivery
+            .contains(&SkillDelivery::McpSkillServer)
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pi_instances_configured_launch_arguments_reach_the_host_at_open() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into())
+        .with_args(vec!["--account".into(), "work".into()]);
+    start(&driver, spec("args")).await.unwrap().outcome().await;
+    let open = rig
+        .log()
+        .into_iter()
+        .find(|request| request["type"] == "open")
+        .unwrap();
+    assert_eq!(
+        open["options"]["args"],
+        serde_json::json!(["--account", "work"])
+    );
     rig.pool.shutdown().await;
 }

@@ -295,7 +295,7 @@ impl EngineManager {
             return hub.wrap("muse", inner, engine.target.clone());
         }
         if known.is_some_and(|known| known.id == "pi") {
-            return hub.wrap("pi", inner, engine.target.clone());
+            return hub.wrap_args("pi", inner, engine.target.clone(), engine.args.clone());
         }
         hub.wrap_acp(
             inner,

@@ -465,6 +465,9 @@ function piPlay(sendId, text, engineSessionId) {
   done(sendId, { reason: "completed", threadDisposition: "reusable", usage: { inputTokens: 7, outputTokens: 3 } });
 }
 
+// The session each Pi `open` chose, by sessionId: `send` carries only the sessionId.
+const piSessions = new Map();
+
 const handlers = {
   init: (r) => {
     if (r.protocol !== Number(env.STANDIN_PROTOCOL ?? 1)) throw Object.assign(new Error("protocol"), { name: "ProtocolMismatch" });
@@ -475,6 +478,11 @@ const handlers = {
   open: (r) => {
     if (r.confinement && env.STANDIN_UNSUPPORTED) throw Object.assign(new Error("cannot confine"), { kind: "unsupported" });
     if (r.operation === "resume" && r.engineSessionId === "gone") throw Object.assign(new Error("no such session"), { kind: "session_lost" });
+    if (family === "pi") {
+      const engineSessionId = r.engineSessionId ?? `/pi/sessions/${r.sessionId}.jsonl`;
+      piSessions.set(r.sessionId, engineSessionId);
+      return { engineSessionId };
+    }
     if (family === "acp") {
       if (env.STANDIN_ACP_OPEN_AUTH) throw Object.assign(new Error("sign in"), { kind: "auth" });
       if (r.operation === "resume" && env.STANDIN_ACP_NO_RESUME) throw Object.assign(new Error("cannot load a saved session"), { kind: "unsupported" });
@@ -503,7 +511,7 @@ const handlers = {
     }
     if (family === "pi") {
       // Pi names its session by file path, and a run's `session` frame names the turn (its first user entry).
-      const engineSessionId = r.engineSessionId ?? `/pi/sessions/${r.sessionId}.jsonl`;
+      const engineSessionId = piSessions.get(r.sessionId) ?? `/pi/sessions/${r.sessionId}.jsonl`;
       runs.set(r.id, { cancelled: false, text, session: r.sessionId, engineSessionId, uuid: r.messageId });
       setImmediate(() => piPlay(r.id, text, engineSessionId));
       return { runId: `run-${r.id}`, engineSessionId, messageId: r.messageId };
@@ -588,6 +596,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     engineSessionId: request.engineSessionId,
     resumeAt: request.resumeAt,
     confinement: Boolean(request.confinement),
+    ...(family === "pi" ? { message: request.message, options: request.options } : {}),
     ...((family === "acp" || family === "cursor") ? { options: request.options, sessionId: request.sessionId, agent: request.agent, cwd: request.cwd } : {}),
   });
   const handler = handlers[request.type];
