@@ -11,7 +11,7 @@ afterEach(() => vi.restoreAllMocks());
 const [base] = fixtures.threads() as [Thread];
 const archived = (id: string, title: string, patch: Partial<Thread> = {}): Thread => ({ ...base, id, title, updated_at: "2026-10-20T09:00:00Z", ...patch });
 
-it("lists a removed project's threads under its name with a Removed tag, and Unarchive waits for the project to come back", async () => {
+it("s-archive: lists a removed project's threads under its name with a Removed tag, and Unarchive waits for the project to come back", async () => {
   useWorkspace.setState({ projects: { data: fixtures.projects, error: null, loading: false } });
   vi.spyOn(api, "archivedThreads").mockResolvedValue([
     archived("kept", "Usage cost filters", { project_id: "p-app" }),
