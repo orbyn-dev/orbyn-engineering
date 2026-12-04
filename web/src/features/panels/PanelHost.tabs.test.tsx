@@ -681,6 +681,22 @@ describe("tabs that do not fit", () => {
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Activity", "notes.md"]);
   });
 
+  it("x-panel-tabs-more: keeps the open Side chat visible, and the More tabs menu lists only the hidden tabs by name, with no heading and no Reset tab order", async () => {
+    const user = userEvent.setup();
+    restore = narrow(244);
+    useUi.setState({ panelTab: "side" });
+    panel();
+    const strip = screen.getByRole("tablist", { name: "Panel tabs" });
+    expect(within(strip).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"))).toEqual(["Changes", "Browser", "Side chat"]);
+    expect(screen.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Open a tab" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "More tabs" }));
+    const menu = screen.getByRole("menu", { name: "More tabs" });
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Activity", "notes.md"]);
+    expect(within(menu).queryByText("Hidden tabs")).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: /Gate|Reset tab order/ })).not.toBeInTheDocument();
+  });
+
   it("puts a tab chosen from the menu in the last visible slot, and leaves the other slots where they were", async () => {
     const user = userEvent.setup();
     restore = narrow(244);
