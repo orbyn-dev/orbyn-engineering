@@ -13,9 +13,10 @@ use super::{
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueAssigneeCandidate, IssueCandidateLabel, IssueCandidates, IssueCloseReason,
-    IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction, IssueReactionCount,
-    IssueState, IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
+    IssueActivity, IssueActivityKind, IssueActor, IssueAssigneeCandidate, IssueCandidateLabel,
+    IssueCandidates, IssueCloseReason, IssueComment, IssueCounts, IssueDetail, IssueLabel,
+    IssueReaction, IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, IssueTemplate,
+    TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -216,6 +217,72 @@ impl GitLab {
             body.extend_from_slice(&chunk);
         }
         Ok(Fetched { headers, body })
+    }
+
+    /// One page of the issue's `resource_state_events`, with the page count GitLab says there are.
+    async fn state_events_page(
+        &self,
+        issue_path: &str,
+        page: u32,
+    ) -> Option<(Vec<Value>, Option<u32>)> {
+        let fetched = self
+            .fetch(
+                &format!("{issue_path}/resource_state_events"),
+                &[
+                    ("per_page", ACTIVITY_PAGE.to_string()),
+                    ("page", page.to_string()),
+                ],
+                "issue",
+            )
+            .await
+            .ok()?;
+        let Value::Array(rows) = parse(&fetched.body).ok()? else {
+            return None;
+        };
+        let pages = fetched
+            .headers
+            .get("x-total-pages")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u32>().ok());
+        Some((rows, pages))
+    }
+
+    /// The issue's close and reopen events, oldest first and at most 50 (the newest when more), best effort.
+    async fn timeline(&self, issue_path: &str) -> Vec<IssueActivity> {
+        let Some((first, pages)) = self.state_events_page(issue_path, 1).await else {
+            return Vec::new();
+        };
+        let Some(pages) = pages else {
+            // No page count: a full first page may be followed by more, so the newest events are unknown.
+            if first.len() >= ACTIVITY_PAGE {
+                return Vec::new();
+            }
+            let mut events = activity(&first);
+            let skip = events.len().saturating_sub(MAX_ACTIVITY);
+            return events.split_off(skip);
+        };
+        let mut found = Vec::new();
+        let mut page = pages.max(1);
+        // At most the last two pages: each holds up to 100 events, and the cap is 50.
+        for _ in 0..2 {
+            let rows = if page == 1 {
+                first.clone()
+            } else {
+                match self.state_events_page(issue_path, page).await {
+                    Some((rows, _)) => rows,
+                    None => return Vec::new(),
+                }
+            };
+            let mut events = activity(&rows);
+            events.extend(found);
+            found = events;
+            if found.len() >= MAX_ACTIVITY || page == 1 {
+                break;
+            }
+            page -= 1;
+        }
+        let skip = found.len().saturating_sub(MAX_ACTIVITY);
+        found.split_off(skip)
     }
 
     /// One `PUT` of the issue's own fields, the person's text in the body's field values and never in the address.
@@ -618,6 +685,38 @@ fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
             .and_then(Value::as_u64)
             .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
     })
+}
+
+/// How many events one issue read keeps (docs/issues.md); a hostile answer is cut here again.
+const MAX_ACTIVITY: usize = 50;
+/// How many state events one page of the read asks for.
+const ACTIVITY_PAGE: usize = 100;
+
+/// The state changes in one `resource_state_events` answer: a close and a reopen, as GitLab's own timeline dates
+/// them, in the order the answer lists them. Anything else GitLab records (merged, locked), an event of another
+/// resource and an event nothing dates is not shown. GitLab keeps no reason for a close, so none is carried.
+fn activity(events: &[Value]) -> Vec<IssueActivity> {
+    events
+        .iter()
+        .filter(|event| event.get("resource_type").and_then(Value::as_str) == Some("Issue"))
+        .filter_map(|event| {
+            let kind = match event.get("state").and_then(Value::as_str) {
+                Some("closed") => IssueActivityKind::Closed,
+                Some("reopened") => IssueActivityKind::Reopened,
+                _ => return None,
+            };
+            let at = text(event, "created_at");
+            if at.is_empty() {
+                return None;
+            }
+            Some(IssueActivity {
+                kind,
+                actor: event.get("user").and_then(actor),
+                at,
+                close_reason: None,
+            })
+        })
+        .collect()
 }
 
 /// The people's comments from these notes, oldest first. GitLab's system notes are events, not comments.
@@ -1262,13 +1361,18 @@ impl IssueSource for GitLab {
                 _ => break,
             }
         }
+        // The state changes come with the detail, best effort. GitLab lists them oldest first whatever `sort` says, so
+        // the newest are on the last page: the first page names how many pages there are, the last one (and the one
+        // before it, when the last is short) holds the newest 50. A timeline GitLab will not answer, or whose length it
+        // does not state, leaves the issue shown with no event known (docs/issues.md).
+        let activity = self.timeline(&issue_path).await;
         Ok(IssueDetail {
             summary,
             body: cut(&text(&value, "description"), MAX_BODY_BYTES).to_owned(),
             comments,
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
-            activity: Vec::new(),
+            activity,
             reactions: None,
             states: Some(gitlab_states()),
         })
@@ -1282,3 +1386,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gitlab_origin_tests.rs"]
 mod origin_tests;
+
+#[cfg(test)]
+#[path = "gitlab_activity_tests.rs"]
+mod activity_tests;

@@ -241,6 +241,7 @@ pub(super) async fn revert_merge(
     core: &Arc<Core>,
     record: &MergeRecord,
     target: &MergeTarget,
+    reason: Option<&str>,
     now: i64,
 ) -> Result<std::result::Result<String, String>> {
     if let Some(folder) = gitops::checked_out(&target.repo, &target.branch).await? {
@@ -292,7 +293,8 @@ pub(super) async fn revert_merge(
             "the branch moved while the revert was checked; try again".to_owned(),
         ));
     }
-    core.store.set_merge_reverted(&record.task_id, &commit)?;
+    core.store
+        .set_merge_reverted_because(&record.task_id, &commit, reason)?;
     // The circuit breaker records what this revert means for the areas the merge touched. The merge lock is held by both callers, and
     // a failure here never undoes a revert that already moved the branch: it is written to the ledger and retried at the next merge
     // or revert.
@@ -459,7 +461,7 @@ impl Core {
             .map(|m| m.task_id.clone())
             .collect();
         // `revert_merge` re-checks the tip after the revert, so a later merge that needs this one stops it.
-        match revert_merge(self, record, target, now).await? {
+        match revert_merge(self, record, target, None, now).await? {
             Ok(revert_commit) => {
                 for m in merges.iter().filter(|m| {
                     m.id < record.id && m.watch != "green" && m.review_state != "reverted"
@@ -569,13 +571,26 @@ impl Core {
             bisect.window(Some(after), Some(commits[high].as_str()));
         }
         let culprit = &commits[low];
-        let Some(record) = merges.iter().find(|m| &m.merge_commit == culprit) else {
-            return Ok(unsure(
-                "The commit that broke the checks is not a merge the crew made.",
-                None,
-                Vec::new(),
-                tip_failed,
-            ));
+        let record = match merges.iter().find(|m| &m.merge_commit == culprit) {
+            // An already-reverted merge is never reverted again: the branch already holds its revert, and its row keeps the
+            // commit that revert made, so a second revert would move the branch without a record matching it.
+            Some(merge) if merge.review_state == "reverted" => {
+                return Ok(unsure(
+                    "The commit that broke the checks is a merge the crew already reverted.",
+                    None,
+                    Vec::new(),
+                    tip_failed,
+                ));
+            }
+            Some(merge) => merge,
+            None => {
+                return Ok(unsure(
+                    "The commit that broke the checks is not a merge the crew made.",
+                    None,
+                    Vec::new(),
+                    tip_failed,
+                ));
+            }
         };
         let later: Vec<String> = merges
             .iter()

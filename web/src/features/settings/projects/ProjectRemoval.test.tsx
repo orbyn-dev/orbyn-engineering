@@ -20,7 +20,7 @@ const memberOf = (project: Project): ProjectScopeCheckout => ({
   grouping_mode: "separate", metadata_complete: true, unavailable: null,
 });
 
-it("asks again in a dialog with Cancel focused and says the threads stay in Archive", async () => {
+it("s-x-projects-remove: asks again in a dialog with Cancel focused and says the threads stay in Archive", async () => {
   // A project with three threads, one of them archived, and none running (the service refuses to remove one that runs).
   const project = (mock.handle("GET", "/api/projects").body as Project[]).find((entry) => entry.id === "p-new")!;
   const made = [1, 2, 3].map(() => (mock.handle("POST", "/api/threads", { engine: "claude", project_id: project.id }).body as { id: string }).id);

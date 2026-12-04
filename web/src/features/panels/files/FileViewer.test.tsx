@@ -97,7 +97,7 @@ it("cancel leaves no chip and another revision never inherits stale annotation p
 
 const staleChip = (over: object = {}) => ({ id: "s", kind: "review" as const, path: "a.ts", line: 2, endLine: 2, comment: "Also allow <b>relative</b> paths", excerpt: "return inside(next) ? next : \"/\"\nsecond", sourceRevision: "r2", sourceCwd: "/repo", stale: true, ...over });
 
-it("draws an out-of-date comment as the frame does: its text, the reason, the line it was written on, and Remove comment as the one act (editor-comment-out-of-date)", async () => {
+it("editor-comment-out-of-date: draws an out-of-date comment as the frame does: its text, the reason, the line it was written on, and Remove comment as the one act", async () => {
   act(() => useComposerChips.getState().add("t", staleChip()));
   render(<FileComments threadId="t" cwd="/repo" path="a.ts" revision="r2" text={"one\ntwo\nthree"} revealedLine={null} />);
   const card = screen.getByRole("listitem");
@@ -123,6 +123,8 @@ interface ServedFile {
   binary: boolean;
   truncated: boolean;
   size: number;
+  max_bytes?: number;
+  read_only?: boolean;
 }
 
 /**
@@ -202,7 +204,7 @@ it("reports a clipboard failure", async () => {
   await waitFor(() => expect(lastToast()).toBe("Couldn't copy. Clipboard is blocked."));
 });
 
-it("says a binary file has no text to show, with its size, and leaves the editor tools off (editor-binary)", async () => {
+it("editor-binary: says a binary file has no text to show, with its size, and leaves the editor tools off", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   serve({ content: "", binary: true, truncated: false, size: 64 }, new Uint8Array([0x00, 0x01, 0x02]));
   render(<Viewer threadId="t" tabId="tab" path="assets/image.bin" line={null} onBack={() => undefined} />);
@@ -231,10 +233,17 @@ it("leaves Copy contents disabled for a media file", async () => {
   expect(screen.getByRole("img")).toBeInTheDocument();
 });
 
-it("leaves Copy contents disabled for a truncated file", async () => {
-  serve({ content: "", binary: false, truncated: true, size: 12 * 1024 * 1024 });
-  render(<Viewer threadId="t" tabId="tab" path="huge.log" line={null} onBack={() => undefined} />);
+it("keeps the bar, with Copy contents disabled, while a preview file is still being read", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+  render(<Viewer threadId="t" tabId="tab" path="huge.md" line={null} onBack={() => undefined} />);
   expect(await screen.findByRole("button", { name: "Copy contents" })).toBeDisabled();
+});
+
+it("editor-large: a paused file has nothing to copy, so the bar is gone once the read answers", async () => {
+  serve({ content: "", binary: false, truncated: true, size: 12 * 1024 * 1024, max_bytes: 4 * 1024 * 1024, read_only: false });
+  render(<Viewer threadId="t" tabId="tab" path="huge.md" line={null} onBack={() => undefined} />);
+  expect(await screen.findByText(/Not opened · 12 MiB\./)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Copy contents" })).not.toBeInTheDocument();
 });
 
 it("opens a Word document in the document viewer rather than the hex view", async () => {

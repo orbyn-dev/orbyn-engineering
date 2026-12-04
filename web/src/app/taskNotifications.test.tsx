@@ -36,7 +36,7 @@ let shown: string[] = [];
 let stopListening: () => void = () => {};
 const texts = () => shown;
 
-it("says when a task's run finishes or fails, once, and not for what was already there", async () => {
+it("s-x-task-notify: says when a task's run finishes or fails, once, and not for what was already there", async () => {
   const list = vi.spyOn(api, "tasks").mockResolvedValue([task("2026-10-31T08:00:00Z")]);
   const history = vi.spyOn(api, "taskRuns").mockResolvedValue([run("old", "completed")]);
   render(<Probe />);
@@ -94,7 +94,7 @@ it("asks nothing when the setting is off", async () => {
   expect(list).not.toHaveBeenCalled();
 });
 
-it("offers View, which opens the task, and sends a system notice only when the app is in the background", async () => {
+it("s-x-task-notify: offers View, which opens the task, and sends a system notice only when the app is in the background", async () => {
   const list = vi.spyOn(api, "tasks").mockResolvedValue([task("2026-10-31T08:00:00Z")]);
   const history = vi.spyOn(api, "taskRuns").mockResolvedValue([run("old", "completed")]);
   const sent: { title: string; body?: string }[] = [];

@@ -9,6 +9,7 @@
 //   calls.ndjson          every {tool, args} this program was run with
 //   action_started        the pid of the action that is running now
 //   action_delay_ms       sleep before an action answers (the busy case)
+//   action_hold           "1" holds an action until the test deletes this file (a gate, not a timer)
 //   action_timeout        hang an action past the service's timeout
 //   action_exit           exit code for an action (2 is tool_failed)
 //   action_stdout_bytes   bytes an action writes before exiting
@@ -35,6 +36,11 @@
 //   android_apps          the `pm list packages -3` text
 //   push_payload          the content of the file `simctl push` was handed
 //   read_exit             exit code for a new read (2 leaves its field Unknown)
+//   dumpsys_package       the `dumpsys package <pkg>` text; dumpsys_package_<pkg> answers for that package alone
+//   dumpsys_package_timeout  "1" hangs `dumpsys package` past the service's timeout
+//   uiautomator_dump      the text `exec-out uiautomator dump /dev/tty` answers (default: a small screen with a trailing notice)
+//   uiautomator_exit      exit code for the uiautomator dump (default 0)
+//   uiautomator_timeout   "1" hangs the uiautomator dump past the service's timeout
 //   The new writes (`simctl privacy|location|push|ui ...`, `settings put`,
 //   `cmd uimode night yes|no`, `pm grant|revoke`, `emu geo fix`) are actions too.
 //   avd_list              the text `emulator -list-avds` answers (default Pixel_8 and Tablet)
@@ -115,6 +121,8 @@ const maybeAction = () => {
     sleep(30000);
     process.exit(0);
   }
+  // A held action waits on the gate file, not on the clock, so a loaded machine cannot let it finish early.
+  for (let waited = 0; read('action_hold', '0') === '1' && waited < 30000; waited += 20) sleep(20);
   const delay = Number(read('action_delay_ms', '0'));
   if (delay > 0) sleep(delay);
   const code = Number(read('action_exit', '0'));
@@ -158,6 +166,49 @@ if (tool === 'adb') {
   }
   if (args.includes('getprop') && args.includes('ro.build.version.release')) {
     fs.writeSync(1, '14\n');
+    process.exit(0);
+  }
+  if (args.includes('dumpsys') && args.includes('package')) {
+    maybeReadFail();
+    if (read('dumpsys_package_timeout', '0') === '1') {
+      sleep(30000);
+      process.exit(0);
+    }
+    const pkg = args[args.length - 1];
+    const fallback = [
+      'Packages:',
+      '  Package [' + pkg + '] (abc123):',
+      '    install permissions:',
+      '      android.permission.INTERNET: granted=true',
+      '    User 0: ceDataInode=1 installed=true hidden=false',
+      '      runtime permissions:',
+      '        android.permission.CAMERA: granted=true',
+      '        android.permission.READ_CONTACTS: granted=false, flags=[ USER_SET]',
+      '        android.permission.POST_NOTIFICATIONS: granted=true, flags=[ ]',
+      '    Shared libraries:',
+      '      android.permission.RECORD_AUDIO: granted=true',
+    ].join('\n');
+    fs.writeSync(1, read('dumpsys_package_' + pkg, read('dumpsys_package', fallback)) + '\n');
+    process.exit(0);
+  }
+  if (args.includes('exec-out') && args.includes('uiautomator')) {
+    if (read('uiautomator_timeout', '0') === '1') {
+      write('pid', process.pid);
+      sleep(30000);
+      process.exit(0);
+    }
+    const code = Number(read('uiautomator_exit', '0'));
+    if (code !== 0) exit(code, 'uiautomator failed');
+    const attrs = (text, desc, cls, bounds, password) =>
+      'text="' + text + '" resource-id="" class="' + cls + '" package="com.example.app" content-desc="' + desc + '" checkable="false" clickable="true" enabled="true" password="' + password + '" bounds="' + bounds + '"';
+    const fallback =
+      "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"
+      + '<hierarchy rotation="0">'
+      + '<node index="0" ' + attrs('', '', 'android.widget.FrameLayout', '[0,0][1080,2400]', 'false') + '>'
+      + '<node index="0" ' + attrs('Sign in', '', 'android.widget.Button', '[100,200][500,320]', 'false') + ' />'
+      + '<node index="1" ' + attrs('', 'Open menu', 'android.widget.ImageButton', '[10,20][110,120]', 'false') + ' />'
+      + '</node></hierarchy>\nUI hierchary dumped to: /dev/tty\n';
+    fs.writeSync(1, read('uiautomator_dump', fallback));
     process.exit(0);
   }
   if (args.includes('dumpsys') && args.includes('input')) {

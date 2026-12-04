@@ -113,7 +113,7 @@ describe("Welcome page", () => {
 });
 
 describe("agents", () => {
-  it("shows each agent with its status and its one next step", () => {
+  it("welcome-agents: shows each agent with its status and its one next step", () => {
     load([engine({}), engine({ id: "codex", name: "Codex", auth: "logged_out", version: null }), engine({ id: "oc", name: "OpenCode", installed: false, version: null })]);
     render(<WelcomePage />);
     const rows = within(screen.getByRole("list", { name: "Agents on this computer" })).getAllByRole("listitem");
