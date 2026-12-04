@@ -1,10 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createReposMock } from "../../../../mock/repos";
 import { chipLabel } from "../../../product/composer/composerContext";
 import { useComposerChips } from "../../../product/state/composerChipStore";
-import { fileTabId } from "../../../product/state/ui";
+import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { setReposApi, type RepoRow, type ThreadRepo } from "../../repos";
 import { FileTab } from "../files/FileTab";
@@ -335,4 +335,46 @@ it("leaves a comment the Changes panel made on the primary repository's file to 
   const chip = useComposerChips.getState().chips.t?.find((one) => one.id === "changes");
   expect(chip).toMatchObject({ line: 1, endLine: 1, sourceRevision: "diff:worktree", repoName: "app", comment: "from changes" });
   expect("repoId" in chip!).toBe(false);
+});
+
+it("editor-open-outside: lists the editors found with the favourite marked; another opens the file once and keeps the favourite; Settings is one entry", async () => {
+  const cursor = { id: "cursor", name: "Cursor", launch_style: "goto", file_manager: false };
+  const zed = { id: "zed", name: "Zed", launch_style: "goto", file_manager: false };
+  const xcode = { id: "xcode", name: "Xcode", launch_style: "goto", file_manager: false };
+  const finder = { id: "finder", name: "Finder", launch_style: "reveal", file_manager: true };
+  const served = serve({ editors: [cursor, VSCODE, zed, xcode, finder] });
+  useUi.setState({ preferredEditor: "cursor" });
+  const tab = fileTabId({ kind: "thread", path: "notes.txt" });
+  function Picker() {
+    const items = useFileTabMenu("t", tab, () => undefined);
+    const outside = items?.find((item) => item.label === "Open in an outside editor");
+    return (
+      <ul aria-label="Open in">
+        {outside?.children?.map((child) => (
+          <li key={child.label}>
+            <button data-selected={child.selected ? "true" : undefined} onClick={child.onSelect}>{child.label}</button>
+            {child.shortcut ? <span>{child.shortcut}</span> : null}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  render(<><Viewer threadId="t" tabId="main" path="notes.txt" line={null} /><Picker /></>);
+  await planner();
+  const list = await screen.findByRole("list", { name: "Open in" });
+  await waitFor(() => expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(1));
+  // The editors found, the file manager left out, then the way to choose a favourite.
+  expect(within(list).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cursor", "VS Code", "Zed", "Xcode", "Choose favourite in Settings…"]);
+  const marked = within(list).getByRole("button", { name: "Cursor" });
+  expect(marked).toHaveAttribute("data-selected", "true");
+  expect(within(marked.closest("li") as HTMLElement).getByText("Favourite")).toBeVisible();
+  expect(within(list).getByRole("button", { name: "Zed" })).not.toHaveAttribute("data-selected");
+  // Another editor opens the file in it once and does not change the favourite.
+  await userEvent.click(within(list).getByRole("button", { name: "Zed" }));
+  await waitFor(() => expect(served.opens).toHaveLength(1));
+  expect(served.opens[0]).toEqual({ path: "notes.txt", editor: "zed" });
+  expect(useUi.getState().preferredEditor).toBe("cursor");
+  await userEvent.click(within(list).getByRole("button", { name: "Choose favourite in Settings…" }));
+  await waitFor(() => expect(window.location.hash).toBe("#/settings/general"));
+  useUi.setState({ preferredEditor: null });
 });

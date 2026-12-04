@@ -50,7 +50,7 @@ it("keeps the same period mounted and uses the refresh response without another 
   expect(screen.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
 });
 
-it("retains unpriced figures on refresh failure and retries the refresh", async () => {
+it("usage-env-error: retains unpriced figures on refresh failure and retries the refresh", async () => {
   const refresh = deferred<UsageReport>();
   vi.spyOn(api, "refreshUsage").mockReturnValueOnce(refresh.promise).mockResolvedValue(report(303));
   render(<UsagePage />);
@@ -316,7 +316,7 @@ it("moves between the Usage and Limits tabs with the arrow keys and reads a mete
   expect(usage).toHaveAttribute("aria-selected", "true");
 });
 
-it("reads Not reported for Claude Code even when its driver sends a window, with no bar and no figure", async () => {
+it("usage-claude-windows: reads Not reported for Claude Code even when its driver sends a window, with no bar and no figure", async () => {
   vi.spyOn(api, "limits").mockResolvedValue(
     limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: "Personal", windows: [codexWindow({ used_percent: 41 })] }]),
   );
@@ -328,7 +328,7 @@ it("reads Not reported for Claude Code even when its driver sends a window, with
   expect(screen.queryByText(/% used/)).toBeNull();
 });
 
-it("shows a Codex window with its percentage and reset time, neutral at the cap and never amber", async () => {
+it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex window with its percentage and reset time, neutral at the cap and never amber", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const soon = new Date(Date.now() + 38 * 60_000);
@@ -364,7 +364,7 @@ it("shows a Codex window with its percentage and reset time, neutral at the cap 
   }
 });
 
-it("sends a signed-out Codex to Providers and checks again, engine status included", async () => {
+it("usage-claude-windows-signedout: sends a signed-out Codex to Providers and checks again, engine status included", async () => {
   const read = vi.spyOn(api, "limits").mockResolvedValue(limitsOf([], [{ engine: "codex", reason: "Not signed in." }]));
   const refreshEngines = vi.fn(async () => {});
   useWorkspace.setState({ engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex", { auth: "logged_out" })], error: null, loading: false }, refreshEngines });
@@ -386,7 +386,7 @@ it("shows signed out, not the cached windows, when the engine is logged out", as
   expect(screen.queryByText(/% used/)).toBeNull();
 });
 
-it("says a Codex read failed with no last figure, and Try again asks that engine only", async () => {
+it("usage-providers-error: says a Codex read failed with no last figure, and Try again asks that engine only", async () => {
   const all = vi.spyOn(api, "limits").mockResolvedValue(limitsOf([], [{ engine: "codex", reason: "boom" }]));
   const one = vi.spyOn(api, "engineLimits").mockRejectedValue(new Error("still down"));
   useWorkspace.setState({ engines: { data: [engine("codex", "Codex"), engine("opencode", "OpenCode Go")], error: null, loading: false } });
@@ -446,7 +446,7 @@ it("checks limits again when the app comes back into view, but not while the ans
 });
 
 for (const used of [62, 100]) {
-  it(`keeps the full Claude Code line with Codex at ${used}%`, async () => {
+  it(`usage-limits-unreported: keeps the full Claude Code line with Codex at ${used}%`, async () => {
     const claude = { engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] };
     const codex = { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: used })] };
     vi.spyOn(api, "limits").mockResolvedValue(limitsOf([claude, codex]));
@@ -455,7 +455,7 @@ for (const used of [62, 100]) {
   });
 }
 
-it("uses the short Claude Code line when Codex is signed out", async () => {
+it("usage-claude-windows-signedout: uses the short Claude Code line when Codex is signed out", async () => {
   vi.spyOn(api, "limits").mockResolvedValue(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }]));
   useWorkspace.setState({ engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex", { auth: "logged_out" })], error: null, loading: false } });
   await openLimits();
@@ -469,7 +469,7 @@ it("draws Cu for Cursor and X for Codex on the provider tiles", async () => {
   expect(await screen.findByText("Cu")).toBeInTheDocument();
 });
 
-it("keeps Claude Code's row while Codex is asked, with a placeholder bar and no figure", async () => {
+it("usage-claude-windows-loading: keeps Claude Code's row while Codex is asked, with a placeholder bar and no figure", async () => {
   vi.spyOn(api, "limits").mockReturnValue(new Promise(() => {}));
   useWorkspace.setState({ engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex")], error: null, loading: false } });
   render(<UsagePage />);
@@ -508,7 +508,7 @@ it("stops loading Limits after the wait and offers to try again", async () => {
   }
 });
 
-it("sets Limits 16px below the tabs, with the group label first", async () => {
+it("usage-limits: sets Limits 16px below the tabs, with the group label first", async () => {
   vi.spyOn(api, "limits").mockResolvedValue(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }]));
   const { container } = render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
@@ -519,7 +519,7 @@ it("sets Limits 16px below the tabs, with the group label first", async () => {
   expect(css).toMatch(/\.limit-group h2 \{\s*padding: 16px 0 4px/);
 });
 
-it("says the history is being read, once: the first visit only, after the wait", async () => {
+it("usage-first-load: says the history is being read, once: the first visit only, after the wait", async () => {
   localStorage.removeItem("orbyn.usage.seen.v1");
   const slow = deferred<UsageReport>();
   vi.mocked(api.usage).mockReturnValue(slow.promise);
@@ -544,7 +544,7 @@ it("says the history is being read, once: the first visit only, after the wait",
   }
 });
 
-it("shows Checking your limits… after the wait while Limits loads, and the skeleton before", async () => {
+it("usage-first-load: shows Checking your limits… after the wait while Limits loads, and the skeleton before", async () => {
   vi.spyOn(api, "limits").mockReturnValue(new Promise(() => {}));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
@@ -557,4 +557,45 @@ it("shows Checking your limits… after the wait while Limits loads, and the ske
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("usage: names the page, the Usage and Limits tabs, the periods, the provider filter, the totals and the model table", async () => {
+  render(<UsagePage />);
+  const line = await screen.findByRole("row", { name: /local-model/ });
+  expect(screen.getByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "false");
+  const periods = screen.getByRole("radiogroup", { name: "Usage period" });
+  for (const label of ["Past 24h", "7 days", "30 days", "90 days"]) expect(within(periods).getByRole("radio", { name: label })).toBeVisible();
+  expect(screen.getByRole("button", { name: /All providers/ })).toBeVisible();
+  const totals = screen.getByRole("region", { name: "Totals" });
+  expect(totals).toHaveTextContent("Processed tokens");
+  expect(totals).toHaveTextContent("Cache hits");
+  expect(screen.getByRole("heading", { name: "Breakdown" })).toBeVisible();
+  for (const head of ["Model", "Cost", "Cache hit", "Share", "Tokens"]) expect(screen.getByRole("columnheader", { name: head })).toBeVisible();
+  expect(line).toHaveTextContent("101");
+});
+
+it("usage-providers, usage-providers-unsupported: gives each provider a Not reported row with its tile and why, under one intro", async () => {
+  vi.spyOn(api, "limits").mockResolvedValue(limitsOf([]));
+  useWorkspace.setState({
+    engines: {
+      data: [engine("opencode", "OpenCode Go"), engine("antigravity", "Antigravity"), engine("cursor-agent", "Cursor"), engine("grok", "Grok")],
+      error: null, loading: false,
+    },
+  });
+  await openLimits();
+  const group = await screen.findByRole("region", { name: "Reported by each engine" });
+  expect(within(group).getByRole("heading", { name: "Reported by each engine" })).toBeVisible();
+  expect(within(group).getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files or a provider\u2019s quota endpoint, so a provider with no such route says so\./)).toBeVisible();
+  const names = ["OpenCode Go", "Antigravity", "Cursor", "Grok"];
+  for (const name of names) {
+    const rowOf = within(group).getByText(name).closest(".limit-prow") as HTMLElement;
+    expect(within(rowOf).getByText("No supported route yet")).toBeVisible();
+    expect(within(rowOf).getByText("Not reported")).toBeVisible();
+  }
+  for (const tile of ["O", "A", "Cu", "G"]) expect(within(group).getByText(tile)).toBeInTheDocument();
+  expect(within(group).queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("meter")).toBeNull();
+  expect(screen.queryByText(/% used/)).toBeNull();
 });
