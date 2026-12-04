@@ -54,13 +54,25 @@ function FileBody({
   const kind = previewKind(path);
   const [mode, setMode] = useState<"preview" | "source" | "edit">(kind && !line ? "preview" : "source");
   const [text, setText] = useState(file.content);
+  // What the draft started from: its text and the revision it will be saved against. A newer read of the file replaces a clean
+  // draft with what it holds; a draft with edits keeps its own text and revision, so saving it still meets a change made since.
+  const [base, setBase] = useState({ content: file.content, revision: file.revision });
+  const [seen, setSeen] = useState({ content: file.content, revision: file.revision });
+  if (seen.content !== file.content || seen.revision !== file.revision) {
+    setSeen({ content: file.content, revision: file.revision });
+    if (text === base.content) {
+      setText(file.content);
+      setBase({ content: file.content, revision: file.revision });
+    }
+  }
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
-      await saveThreadFile(threadId, { path, content: text, base_revision: file.revision, ...(repoId === undefined ? {} : { repo_id: repoId }) });
+      const saved = await saveThreadFile(threadId, { path, content: text, base_revision: base.revision, ...(repoId === undefined ? {} : { repo_id: repoId }) });
+      setBase({ content: text, revision: saved.revision });
       setMode(kind ? "preview" : "source");
       onSaved();
     } catch (failure) {

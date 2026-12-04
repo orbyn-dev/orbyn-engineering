@@ -239,6 +239,68 @@ it("editor-large: a CSV opened in full in a locked worktree keeps Preview and So
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
 });
 
+/** A CSV opened in full at r1, saved once (the save answers r2), and a full re-read that `reread` answers. */
+function savedThenReread(reread: () => Response | Promise<Response>) {
+  const puts: { content: string; base_revision: string | null }[] = [];
+  let fulls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/editors")) return new Response("[]");
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        puts.push(body);
+        return new Response(JSON.stringify(whole(Math.round(14.2 * MIB), { content: body.content, revision: `r${puts.length + 1}` })));
+      }
+      if (!url.includes("full=true")) return new Response(JSON.stringify(paused(Math.round(14.2 * MIB))));
+      fulls += 1;
+      return fulls === 1 ? new Response(JSON.stringify(whole(Math.round(14.2 * MIB)))) : reread();
+    }),
+  );
+  return puts;
+}
+const OTHER = "id,name\n9,Other Writer\n";
+
+it("editor-large: a CSV changed by another writer before the re-read after a save shows their text and saves against their revision", async () => {
+  const puts = savedThenReread(() => new Response(JSON.stringify(whole(Math.round(14.2 * MIB), { content: OTHER, revision: "r3" }))));
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit data/export.csv" }), "A");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit data/export.csv" });
+  await waitFor(() => expect(box).toHaveValue(OTHER));
+  await userEvent.type(box, "B");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts).toHaveLength(2));
+  expect(puts[1]).toMatchObject({ content: `${OTHER}B`, base_revision: "r3" });
+});
+
+it("editor-large: a draft with unsaved edits keeps its own revision when a newer full read arrives, so the save can be refused", async () => {
+  let arrive!: () => void;
+  const late = new Promise<Response>((done) => {
+    arrive = () => done(new Response(JSON.stringify(whole(Math.round(14.2 * MIB), { content: OTHER, revision: "r3" }))));
+  });
+  const puts = savedThenReread(() => late);
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit data/export.csv" }), "A");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit data/export.csv" });
+  await userEvent.type(box, "B");
+  await act(async () => arrive());
+  expect(box).toHaveValue(`${CSV}AB`);
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts).toHaveLength(2));
+  expect(puts[1]).toMatchObject({ content: `${CSV}AB`, base_revision: "r2" });
+});
+
 it("editor-large: a file over 32 MiB is refused with file_too_large and offers nothing more", async () => {
   serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "This file is too large to open here: 50331648 bytes, over the 33554432 byte limit." } });
   open();
