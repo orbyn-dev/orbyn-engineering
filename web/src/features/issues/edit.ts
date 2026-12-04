@@ -31,9 +31,11 @@ export function updateProblem(input: IssueUpdateInput): string | null {
   const { title, body, labels, assignees } = input;
   if (title === undefined && body === undefined && labels === undefined && assignees === undefined) return "There is nothing to change.";
   if (title !== undefined) {
-    if (title.trim() === "") return "The title cannot be empty.";
-    if (/[\r\n]/.test(title)) return "The title must be one line.";
-    if (title.length > TITLE_MAX) return `The title is over ${TITLE_MAX} characters.`;
+    // The service trims, then counts Unicode scalar values and refuses any control character (`checked_title`), so this does too.
+    const trimmed = title.trim();
+    if (trimmed === "") return "The title cannot be empty.";
+    if (/\p{Cc}/u.test(trimmed)) return "The title must be one line.";
+    if (Array.from(trimmed).length > TITLE_MAX) return `The title is over ${TITLE_MAX} characters.`;
   }
   if (body !== undefined && byteLength(body) > BODY_MAX) return `The description is over ${BODY_MAX / 1024} KiB.`;
   if (labels !== undefined && labels.length > LABELS_MAX) return `An issue can have at most ${LABELS_MAX} labels.`;
