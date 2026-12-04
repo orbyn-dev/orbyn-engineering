@@ -220,8 +220,10 @@ they report nothing. When they run, a pull request reports the light set, `Cheap
 from their own workflows; the full suite (browser suite, Rust on macOS and Windows,
 the unsigned desktop builds, the packaged app) runs on every push to main, nightly and on
 manual runs. Add the `full-ci` label to a risky pull request to run the full suite on every
-OS for it. If a merge turns main red, the person who merged it fixes or reverts it in the
-same working session. Never weaken a check or merge red.
+OS for it, but only once CI is enabled again: a disabled workflow starts nothing, so while
+it is off the label changes nothing; run the local commands above instead. If a merge turns
+main red, the person who merged it fixes or reverts it in the same working session. Never
+weaken a check or merge red.
 
 With the `full-ci` label the unsigned desktop build on a pull request uses the `ci-release` Cargo profile (no link-time
 optimisation, so it builds faster). Main, the nightly run and releases build the real `release`
@@ -229,7 +231,7 @@ profile. `ORBYN_CARGO_PROFILE` (empty or unset means `release`) is read by `scri
 `scripts/smoke-app.mjs` and `ci.yml`; Tauri does not read it, so `ci.yml` passes `--profile` to `tauri build`.
 A job on pushes to main warms the `ci-release` cache, so a new pull request's first desktop build starts warm.
 
-With the `full-ci` label, a pull request runs everything on every OS, whatever it changes. On main, the Windows Rust tests
+With the `full-ci` label (once CI is enabled), a pull request runs everything on every OS, whatever it changes. On main, the Windows Rust tests
 are split into three shards plus a
 lint job, and the `Rust (windows-2022)` check is the job that passes only when all of them did (or when the change needs none of them).
 On the light set, a heavy job a change cannot affect is skipped at the job level, so a docs-only or web-only pull
