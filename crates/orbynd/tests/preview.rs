@@ -241,6 +241,20 @@ async fn an_agent_is_told_when_a_page_does_not_load() {
     );
     assert!(text.contains(REFUSED), "{text}");
     assert!(text.contains(&dead), "{text}");
+    // Opening a refused address is an error too, and leaves no tab behind to close.
+    let refused = call("orbyn_preview_open", json!({ "url": dead })).await;
+    assert!(refused.contains("tool error=true"), "{refused}");
+    assert!(refused.contains(REFUSED), "{refused}");
+    let listed = call("orbyn_preview_list", json!({})).await;
+    assert!(
+        listed.contains(&id),
+        "the earlier tab is still there: {listed}"
+    );
+    assert_eq!(
+        listed.matches("\"thread_id\"").count(),
+        1,
+        "only the earlier tab: {listed}"
+    );
     call("orbyn_preview_close", json!({ "tab_id": id })).await;
     service.stop().await;
 }

@@ -688,7 +688,17 @@ impl Core {
                     &actor,
                     crate::browser::preview::OpenHow::default(),
                 );
-                json!(opened.await?)
+                let opened = opened.await?;
+                // The agent asked for a page, not for a tab to retry in: a refused address is an error,
+                // and the tab it would otherwise have to close is closed here.
+                if let ("failed", Some(why)) = (opened.load.as_str(), &opened.load_error) {
+                    let _ = self.previews.close(&own.id, &opened.id);
+                    return Err(CoreError::Computer(format!(
+                        "Couldn’t load {}: {} ({})",
+                        why.url, why.reason, why.code
+                    )));
+                }
+                json!(opened)
             }
             "orbyn_preview_navigate" => {
                 let tab = self.own_preview(&own, args)?;
