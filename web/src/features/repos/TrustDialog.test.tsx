@@ -40,7 +40,7 @@ it("in a browser tab says the desktop app is needed and offers no button the ser
   expect(screen.getByRole("button", { name: "Don’t trust" })).toBeVisible();
 });
 
-it("trust: asks Trust orbyn-engine?, warns what agents may do, shows the Path and offers Don’t trust and Trust folder", () => {
+it("the trust dialog asks Trust orbyn-engine?, warns what agents may do, shows the Path and offers Don’t trust and Trust folder", () => {
   show();
   const dialog = screen.getByRole("dialog", { name: "Trust orbyn-engine?" });
   expect(within(dialog).getByRole("heading", { name: "Trust orbyn-engine?" })).toBeVisible();
