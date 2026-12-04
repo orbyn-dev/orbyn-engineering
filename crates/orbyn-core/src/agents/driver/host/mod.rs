@@ -1,7 +1,8 @@
 //! The engine host driver: runs an engine SDK in `orbyn-engine-host` and speaks
 //! docs/engine-host-protocol.md to it. Used only when the desktop shell sets `ORBYN_ENGINE_HOST`; with it missing the
 //! Rust drivers run exactly as before. Claude is on by default (`ORBYN_ENGINE_HOST_CLAUDE=0` opts out, `1` and
-//! an unset or empty flag mean on); Cursor and ACP stay opt-in (`ORBYN_ENGINE_HOST_CURSOR=1`, `ORBYN_ENGINE_HOST_ACP=1`).
+//! an unset or empty flag mean on); Cursor, ACP and Pi stay opt-in (`ORBYN_ENGINE_HOST_CURSOR=1`, `ORBYN_ENGINE_HOST_ACP=1`,
+//! `ORBYN_ENGINE_HOST_PI=1`).
 //! Muse runs whenever the host is there: the same `muse` argument, no flag.
 //!
 //! With the Claude host on, the person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the
@@ -24,6 +25,7 @@ mod frames;
 mod muse_delta;
 mod options;
 mod outcome;
+mod pi_delta;
 mod pool;
 mod process;
 mod run;
@@ -63,6 +65,8 @@ pub struct HostConfig {
     pub cursor: bool,
     /// `ORBYN_ENGINE_HOST_ACP=1`.
     pub acp: bool,
+    /// `ORBYN_ENGINE_HOST_PI=1`.
+    pub pi: bool,
     pub timings: Timings,
 }
 
@@ -76,6 +80,7 @@ impl HostConfig {
             claude: claude_flag != Some("0"),
             cursor: false,
             acp: false,
+            pi: false,
             timings: Timings::default(),
         })
     }
@@ -84,6 +89,13 @@ impl HostConfig {
     #[must_use]
     pub fn with_cursor(mut self, cursor_flag: Option<&str>) -> Self {
         self.cursor = cursor_flag == Some("1");
+        self
+    }
+
+    /// Also reads `ORBYN_ENGINE_HOST_PI`, which wants exactly `1`.
+    #[must_use]
+    pub fn with_pi(mut self, pi_flag: Option<&str>) -> Self {
+        self.pi = pi_flag == Some("1");
         self
     }
 
@@ -211,6 +223,26 @@ impl HostHub {
                 ))
             } else {
                 Slot::NotUsed("cursor", NotUsed::UnsupportedPlatform)
+            });
+        }
+        // Off means no slot at all, as for Cursor: Pi does not exist for the core until the flag is on.
+        if config.pi {
+            slots.push(if platform_supported() {
+                Slot::Pool(Pool::new(
+                    "pi",
+                    HostSpec {
+                        program: config.program.clone(),
+                        args: vec!["pi".into()],
+                        env: vec![("ORBYN_ENGINE_HOST_PI".into(), "1".into())],
+                        instance: "pi-default".into(),
+                    },
+                    config.timings.clone(),
+                    // Pi signs in through its own configuration and the environment the core allows; no engine key
+                    // is allowlisted under this family, so there is no spawn secret to ask for.
+                    None,
+                ))
+            } else {
+                Slot::NotUsed("pi", NotUsed::UnsupportedPlatform)
             });
         }
         slots.push(muse);

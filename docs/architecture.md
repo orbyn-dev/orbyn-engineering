@@ -487,6 +487,14 @@ run on an engine that does not offer it runs Supervised, never the nearest loose
 and the composer shows and offers the same. Every run launches its own engine process
 with the mode stated, so a mode change takes effect from the next turn's process.
 
+Pi is an engine only while `ORBYN_ENGINE_HOST_PI=1` is set for the service: the flag adds the `pi` host family (the host process gets the same
+variable) and the known engine `pi` ("Pi", the person's own `pi` program, never bundled); with it off, Pi is absent from the engine list
+and shows only as a planned row. Pi has no approval gate, so its one mode is No approvals, like Cursor's: Supervised and Auto edits are refused at
+run start with the typed `engine_mode_refused` body and the one-time notice applies. The `permission_modes::offered` row for `pi` is a
+stand-in table entry and is not what a running Pi offers. Its events map to the timeline in `agents/driver/host/pi_delta.rs`, and the `session` frame's
+file path is stored as the engine session. Native rollback is not wired, MCP injection is not built, and nothing has run against a real `pi`
+(parity I25, I48).
+
 How a run ends, for every engine, is in [engine-run-contract.md](engine-run-contract.md).
 
 Parsers are tested against recorded real frames in `driver/fixtures`, named by version.

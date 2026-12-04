@@ -248,8 +248,8 @@ async fn begin(
 impl EngineDriver for HostDriver {
     fn descriptor(&self) -> EngineDescriptor {
         let mut descriptor = self.inner.descriptor();
-        // The Cursor SDK has no approval request: its one mode is No approvals, whatever the Rust driver offered.
-        if self.pool.family == "cursor" {
+        // The Cursor SDK and Pi have no approval request: the one mode is No approvals, whatever the Rust driver offered.
+        if matches!(self.pool.family.as_str(), "cursor" | "pi") {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
         }
@@ -408,6 +408,7 @@ impl EngineDriver for HostDriver {
             "claude" => options::claude(&spec, claude_path.as_deref()),
             "cursor" => options::cursor(&spec),
             "muse" => options::muse(&spec),
+            "pi" => options::pi(&spec, &self.program),
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
                 None => {
@@ -420,7 +421,7 @@ impl EngineDriver for HostDriver {
         };
         // Cursor's model and mode are per-send overrides as well as per-agent options; the
         // host hands them to `agent.send`. Muse takes the effort the same way.
-        let send_options = if matches!(family.as_str(), "cursor" | "muse") {
+        let send_options = if matches!(family.as_str(), "cursor" | "muse" | "pi") {
             options.clone()
         } else {
             json!({})
@@ -506,8 +507,8 @@ impl EngineDriver for HostDriver {
         refresh: bool,
         probe: &crate::agents::tools_report::ToolsProbe,
     ) -> Result<Option<orbyn_contracts::EngineTools>> {
-        // Muse Code has no ACP mode: the wrapped driver would start `muse` as an ACP agent, which it is not.
-        if self.pool.family == "muse" {
+        // Muse Code and Pi have no ACP mode: the wrapped driver would start them as ACP agents, which they are not.
+        if matches!(self.pool.family.as_str(), "muse" | "pi") {
             return Ok(None);
         }
         self.inner.tools(cwd, init, refresh, probe).await
@@ -518,7 +519,7 @@ impl EngineDriver for HostDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        if self.pool.family == "muse" {
+        if matches!(self.pool.family.as_str(), "muse" | "pi") {
             return Ok(None);
         }
         let Some(agent) = &self.acp else {

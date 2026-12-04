@@ -7,6 +7,7 @@ mod asks;
 mod control;
 mod cursor;
 mod muse;
+mod pi;
 mod pool;
 mod real;
 mod runs;
