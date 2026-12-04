@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetStreamHub, withoutSharedStream } from "./streamHub";
 import type { EnvironmentTheme } from "../generated/EnvironmentTheme";
 import { followEnvironmentTheme } from "./environmentEvents";
+import { adoptEnvironmentTheme } from "../app/environmentTheme";
+import { useUi } from "../product/state/ui";
 
 const frame = (theme: EnvironmentTheme) => `data: ${JSON.stringify(theme)}\n\n`;
 
@@ -56,5 +58,29 @@ describe("followEnvironmentTheme", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
+  });
+
+  it("adopts a streamed theme once per newer publication, not an older or repeated one", async () => {
+    useUi.getState().setPrefs({ theme: "dark", lightPreset: null, darkPreset: null, environmentThemeAppliedAt: 0 });
+    const adopted: boolean[] = [];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        streamOf(
+          frame({ name: "light", set_at: 10 }) +
+            frame({ name: "light", set_at: 10 }) +
+            frame({ name: "dark", set_at: 5 }) +
+            frame({ name: "dark", set_at: 11 }),
+        ),
+      )
+      .mockReturnValue(new Promise(() => undefined));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const stop = followEnvironmentTheme((theme) => adopted.push(adoptEnvironmentTheme(theme)));
+    await vi.waitFor(() => expect(adopted).toHaveLength(4));
+    expect(adopted).toEqual([true, false, false, true]);
+    expect(useUi.getState().theme).toBe("dark");
+    expect(useUi.getState().environmentThemeAppliedAt).toBe(11);
+    stop();
   });
 });

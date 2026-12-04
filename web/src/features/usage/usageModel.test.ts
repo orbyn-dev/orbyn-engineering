@@ -8,6 +8,7 @@ const engine = (over: Partial<EngineUsage>): EngineUsage => ({
   status: "scanned",
   files_scanned: 1,
   files_skipped: 0,
+  history_path: null,
   models: [],
   days: [],
   ...over,

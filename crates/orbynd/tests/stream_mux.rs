@@ -263,3 +263,63 @@ async fn the_connection_count_is_a_test_hook_that_answers_only_when_asked_for() 
     let response = service.get("/api/stream/connections").send().await.unwrap();
     assert_eq!(response.status(), 404);
 }
+
+#[tokio::test]
+async fn a_vcs_branch_topic_sends_the_status_first_then_each_change_and_refuses_like_the_explorer()
+{
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let folder = dir.path().join("app");
+    repo(&folder);
+    let project = service.project(&folder, true).await;
+    let listed = service
+        .json(&format!("/api/projects/{project}/worktrees"))
+        .await;
+    let worktree = listed["worktrees"][0]["id"].as_str().unwrap().to_owned();
+    let mut open = Open::start(&service).await;
+    let id = open.hello().await;
+    let path = format!("/api/stream/{id}/subscribe");
+
+    // The explorer's own refusals: an empty list, bad pairs, an unknown project.
+    let (status, body) = service.send(&path, json!({ "topic": "vcs-branch:" })).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["message"], "That topic is not valid.");
+    let (status, body) = service
+        .send(&path, json!({ "topic": "vcs-branch:not json" }))
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["message"], "Expected project and worktree id pairs.");
+    let unknown = format!("vcs-branch:{}", json!([["no-such-project", worktree]]));
+    let (vcs, _) = service.send(&path, json!({ "topic": unknown })).await;
+    let (explorer, _) = service
+        .send(
+            &path,
+            json!({ "topic": format!("explorer:{}", json!([["no-such-project", worktree]])) }),
+        )
+        .await;
+    assert_eq!(vcs, explorer);
+    assert_eq!(vcs, 404);
+
+    let topic = format!("vcs-branch:{}", json!([[project, worktree]]));
+    let (status, body) = service.send(&path, json!({ "topic": topic })).await;
+    assert_eq!(status, 204, "{body}");
+    let (event, _, data) = open.frame().await;
+    assert_eq!(event, "topic");
+    assert_eq!(data["topic"], json!(topic));
+    assert_eq!(data["seq"], Value::Null);
+    assert_eq!(data["event"]["branch"], "main");
+    assert_eq!(data["event"]["project_id"], json!(project));
+    assert_eq!(data["event"]["worktree_id"], json!(worktree));
+    assert_eq!(data["event"]["ahead"], 0);
+
+    // A branch switch in the checkout touches a file, which the explorer's watch announces; the topic sends the new branch.
+    run_git(&folder, &["switch", "-q", "-c", "feature"]);
+    std::fs::write(folder.join("a.txt"), "two\n").unwrap();
+    loop {
+        let (_, _, data) = open.frame().await;
+        if data["event"]["branch"] == "feature" {
+            assert_eq!(data["topic"], json!(topic));
+            break;
+        }
+    }
+}

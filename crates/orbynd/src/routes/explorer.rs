@@ -135,11 +135,7 @@ pub(super) async fn explorer_lease(
     ),
     CoreError,
 > {
-    if raw.len() > 8192 {
-        return Err(CoreError::Invalid("Too many worktrees to watch.".into()));
-    }
-    let pairs: Vec<(String, String)> = serde_json::from_str(raw)
-        .map_err(|_| CoreError::Invalid("Expected project and worktree id pairs.".into()))?;
+    let pairs = watch_pairs(raw)?;
     let watches = core.explorer_watch(&pairs).await?;
     let ready = pairs
         .into_iter()
@@ -151,6 +147,15 @@ pub(super) async fn explorer_lease(
         })
         .collect();
     Ok((ready, watches))
+}
+
+/// The project and worktree id pairs of a watch request, as the explorer's own stream and the `vcs-branch:` topic read them.
+pub(super) fn watch_pairs(raw: &str) -> Result<Vec<(String, String)>, CoreError> {
+    if raw.len() > 8192 {
+        return Err(CoreError::Invalid("Too many worktrees to watch.".into()));
+    }
+    serde_json::from_str(raw)
+        .map_err(|_| CoreError::Invalid("Expected project and worktree id pairs.".into()))
 }
 
 /// This stream owns the leases; actual changes use the existing shell event channel.
