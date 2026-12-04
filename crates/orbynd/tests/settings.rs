@@ -885,6 +885,18 @@ async fn a_build_from_a_git_checkout_links_the_playbook_to_its_exact_commit() {
             revision.len() == 40 && revision.chars().all(|c| c.is_ascii_hexdigit()),
             "the link names a commit, not a branch: {url}"
         );
+        // And it is the build's own revision: the environment's when it was set, else this checkout's HEAD.
+        let expected = option_env!("ORBYN_SOURCE_REVISION")
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let head = std::process::Command::new("git")
+                    .args(["rev-parse", "HEAD"])
+                    .current_dir(env!("CARGO_MANIFEST_DIR"))
+                    .output()
+                    .expect("git runs in the checkout");
+                String::from_utf8(head.stdout).unwrap().trim().to_owned()
+            });
+        assert_eq!(revision, expected, "the link names another revision");
         assert!(
             playbook["prompt"]
                 .as_str()
