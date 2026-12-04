@@ -1,5 +1,5 @@
 import { AppWindow, Copy, Download, ExternalLink, Paperclip } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openThreadFileInBrowser, readThreadFile, saveThreadFile } from "../api";
 import type { FileContent } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -36,6 +36,7 @@ function FileBody({
   repoId,
   repoName,
   onSaved,
+  readOnly = false,
 }: {
   threadId: string;
   path: string;
@@ -47,6 +48,8 @@ function FileBody({
   /** That repository's name, so a line comment says where the file is. */
   repoName?: string;
   onSaved(): void;
+  /** The service says the file cannot be written: Preview and Source stay, Edit and Save go. */
+  readOnly?: boolean;
 }) {
   const kind = previewKind(path);
   const [mode, setMode] = useState<"preview" | "source" | "edit">(kind && !line ? "preview" : "source");
@@ -78,14 +81,16 @@ function FileBody({
         <button type="button" role="radio" aria-checked={mode === "source"} onClick={() => setMode("source")}>
           Source
         </button>
-        <button type="button" role="radio" aria-checked={mode === "edit"} onClick={() => setMode("edit")}>
-          Edit
-        </button>
+        {readOnly ? null : (
+          <button type="button" role="radio" aria-checked={mode === "edit"} onClick={() => setMode("edit")}>
+            Edit
+          </button>
+        )}
       </div>
       {mode === "preview" && kind ? <FilePreview kind={kind} text={file.content} {...(repoId === undefined ? {} : { repoId })} /> : null}
       {mode === "source" ? <FileComments key={`${threadId}:${cwd}:${path}:${file.revision}:${repoId ?? ""}`} threadId={threadId} cwd={cwd}
         path={path} revision={file.revision} repoId={repoId} repoName={repoName} text={file.content} revealedLine={line} /> : null}
-      {mode === "edit" ? (
+      {mode === "edit" && !readOnly ? (
         <div className="file-editor">
           <textarea aria-label={`Edit ${path}`} value={text} spellCheck={false} onChange={(event) => setText(event.target.value)} />
           {error ? (
@@ -132,13 +137,26 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
   const whole = opened?.key === readKey ? opened.whole : null;
   // After a save the plain read would be cut at the cap again: a file opened in full is read in full, revision included.
   const [stale, setStale] = useState<string | null>(null);
+  // A full re-read belongs to the file it was asked for: leaving it (or asking again) makes the answer of an older one worthless.
+  const ticket = useRef(0);
+  useEffect(
+    () => () => {
+      // Leaving this file forgets what was opened in full, so a return to it shows a fresh ordinary read, not the old answer.
+      ticket.current += 1;
+      setOpened(null);
+      setStale(null);
+    },
+    [readKey],
+  );
   const reloadWhole = async () => {
+    const mine = (ticket.current += 1);
     try {
       const fresh = await readThreadFile(threadId, path, undefined, repoId, true);
+      if (ticket.current !== mine) return;
       setOpened({ key: readKey, whole: fresh });
       setStale(null);
     } catch (failure) {
-      setStale(toFailure(failure).message);
+      if (ticket.current === mine) setStale(toFailure(failure).message);
     }
   };
   const file = { ...read, data: read.data?.cwd === cwd && read.data.path === path ? (whole ?? read.data.content) : null };
@@ -278,7 +296,7 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
             <div className="ed-banner-end"><Button small onClick={() => void reloadWhole()}>Try again</Button></div>
           </div>
         ) : null}
-        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={whole === null ? file.reload : () => void reloadWhole()} />
+        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={whole === null ? file.reload : () => void reloadWhole()} readOnly={file.data.read_only === true} />
         </>
       )}
     </div>

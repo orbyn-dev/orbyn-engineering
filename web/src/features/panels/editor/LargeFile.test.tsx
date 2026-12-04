@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Viewer } from "../files/FileViewer";
@@ -156,6 +156,76 @@ it("editor-large: a CSV saved after opening in full says when the full re-read f
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   expect(fulls).toBe(3);
+});
+
+const move = (cwd: string) => act(() => useWorkspace.setState({ threads: { t: { id: "t", cwd } as never } }));
+
+it("editor-large: a file opened in full in one checkout does not shadow the fresh read when the thread comes back to it", async () => {
+  let plain = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url.includes("/api/editors")) return new Response("[]");
+      if (url.includes("full=true")) return new Response(JSON.stringify(whole(Math.round(14.2 * MIB), { content: "OLD-FULL" })));
+      plain += 1;
+      if (plain === 1) return new Response(JSON.stringify(paused(Math.round(14.2 * MIB))));
+      return new Response(JSON.stringify(whole(100, { content: plain === 2 ? "OTHER-CHECKOUT" : "FRESH-ON-DISK" })));
+    }),
+  );
+  open(LOG);
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByRole("textbox", { name: "Edit data/export.log" })).toHaveValue("OLD-FULL");
+  move("/other");
+  expect(await screen.findByRole("textbox", { name: "Edit data/export.log" })).toHaveValue("OTHER-CHECKOUT");
+  move("/repo");
+  expect(await screen.findByRole("textbox", { name: "Edit data/export.log" })).toHaveValue("FRESH-ON-DISK");
+  expect(screen.queryByText(/Opened in full/)).not.toBeInTheDocument();
+});
+
+it("editor-large: a full re-read that fails after the thread moved on is not shown on the file it moved to", async () => {
+  let fail!: () => void;
+  const late = new Promise<Response>((_, reject) => {
+    fail = () => reject(new Error("The disk did not answer."));
+  });
+  let fulls = 0;
+  let plain = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/editors")) return new Response("[]");
+      if (init?.method === "PUT") return new Response(JSON.stringify(whole(Math.round(14.2 * MIB), { revision: "r2" })));
+      if (url.includes("full=true")) {
+        fulls += 1;
+        return fulls === 1 ? new Response(JSON.stringify(whole(Math.round(14.2 * MIB)))) : late;
+      }
+      plain += 1;
+      return plain === 1 ? new Response(JSON.stringify(paused(Math.round(14.2 * MIB)))) : new Response(JSON.stringify(whole(100, { content: "id,name\n9,Other Person\n" })));
+    }),
+  );
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit data/export.csv" }), "A");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(fulls).toBe(2));
+  move("/other");
+  expect(await screen.findByText("Other Person")).toBeInTheDocument();
+  await act(async () => fail());
+  expect(screen.queryByText(/Could not read the whole file again/)).not.toBeInTheDocument();
+  expect(screen.getByText("Other Person")).toBeInTheDocument();
+});
+
+it("editor-large: a CSV opened in full that the service says is read_only keeps Preview and Source and offers no Edit", async () => {
+  serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB), { read_only: true }) });
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Opened in full · 14.2 MiB.")).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Preview" })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Source" })).toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: "Edit" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
 });
 
 it("editor-large: a file over 32 MiB is refused with file_too_large and offers nothing more", async () => {
