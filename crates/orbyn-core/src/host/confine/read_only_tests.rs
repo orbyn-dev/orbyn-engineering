@@ -821,10 +821,15 @@ fn a_relative_git_config_file_name_refuses_the_worker() {
     let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
     let plain = c.data.join("workspace/repo/plain");
     std::fs::create_dir_all(&plain).unwrap();
-    for at in [&c.path, &plain] {
+    let xdg = UserGit {
+        config_files: Vec::new(),
+        xdg_config_home: Some(PathBuf::from("local-xdg")),
+        ..user.clone()
+    };
+    for (at, user) in [(&c.path, &user), (&plain, &user), (&c.path, &xdg)] {
         assert_refused(
-            close_checkout(rules.clone(), at, &[], &user),
-            "relative Git config file name",
+            close_checkout(rules.clone(), at, &[], user),
+            "relative Git settings name",
         );
     }
 }
@@ -1090,6 +1095,31 @@ fn a_nested_submodules_git_pointer_is_closed_too() {
         &rules,
         &c.path,
         "echo 'gitdir: /tmp/elsewhere' > sub/inner/.git",
+    );
+    assert!(!out.status.success(), "{out:?}");
+}
+
+#[test]
+fn a_submodules_external_hooks_folder_is_closed() {
+    let c = checkout();
+    with_submodule(&c, "libsrc", "sub");
+    let hooks = c.base.join("subhooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    crate::testing::run_git(
+        &c.path.join("sub"),
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    let rules = rules(&c, &[("crates/a/src", true), ("sub", true)]);
+    let hooks = std::fs::canonicalize(hooks).unwrap();
+    assert!(
+        rules.read_only.contains(&hooks),
+        "{hooks:?} is not closed: {:?}",
+        rules.read_only
+    );
+    let out = run(
+        &rules,
+        &c.path,
+        &format!("echo x > {}/pre-commit", hooks.display()),
     );
     assert!(!out.status.success(), "{out:?}");
 }

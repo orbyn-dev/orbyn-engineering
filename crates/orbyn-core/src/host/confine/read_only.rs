@@ -189,10 +189,11 @@ impl UserGit {
         match self
             .config_files
             .iter()
+            .chain(&self.xdg_config_home)
             .find(|file| !file.as_os_str().is_empty() && !file.is_absolute())
         {
             Some(file) => Err(read_only_refusal(format!(
-                "{} is a relative Git config file name",
+                "{} is a relative Git settings name",
                 file.display()
             ))),
             None => Ok(()),
@@ -416,6 +417,13 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
             }
         } else {
             add(dot_git);
+        }
+        // The Git folder Git names for the submodule (a relative `gitdir:` may lead outside the module folders) and a
+        // `core.hooksPath` it sets get the same closure as the checkout's own.
+        if sub.join(".git").exists() {
+            for path in git_control_paths(&sub)? {
+                add(path);
+            }
         }
     }
     // `core.hooksPath` outside the checkout. One inside it is a tracked or leased path, left to the lease and the scope check.
