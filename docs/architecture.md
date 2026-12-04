@@ -2587,9 +2587,7 @@ only while Crew Preview is on, so the row is left out when the service says Crew
 off rather than linking to a page this device lacks.
 
 The ACP driver offers plain protocol version 1 unless `ORBYN_ACP_V2=1` is set; the rest of this paragraph
-describes the flag-on behavior. Planned, not yet covered in version 2: `capabilities.auth.terminal`
-is an object that Orbyn does not yet read. With
-the flag on, the driver offers protocol version 2 and carries both versions' fields in one
+describes the flag-on behavior. With the flag on, the driver offers protocol version 2 and carries both versions' fields in one
 `initialize` (`info` and `capabilities` beside `clientInfo` and `clientCapabilities`), as the
 engine host does. An agent that answers 1, or 2 in version 1's shape (`agentInfo`,
 `agentCapabilities`), as Kiro does, runs as before. A reply in version 2's own shape (`info`,
@@ -2611,7 +2609,11 @@ The handshake tells an agent Orbyn can show a terminal sign-in (`auth.terminal`)
 the method's arguments. The provider card shows it to copy, and a run that fails for want of a
 login names it. Orbyn never runs it, never calls `authenticate` or `logout`, and offers no
 `env_var` method, since that means collecting a key. A method that sets variables, or a word
-a Windows or Unix shell would read differently, gives no command.
+a Windows or Unix shell would read differently, gives no command. The offer sends `auth.terminal` as `{}`
+in version 2's field and `true` in version 1's; the agent's reply carries no matching capability (its
+`capabilities.auth` holds only the logout extension), so nothing is read from there. What Orbyn reads is
+the method itself: version 2 names it `methodId` and lists `env` as `{name, value}` entries, so an
+empty list means no variables.
 
 The provider status also keeps the last start's issue: the ACP driver records `signed_out` when
 a handshake or session open is refused with ACP's auth-required code, and `failed` when it

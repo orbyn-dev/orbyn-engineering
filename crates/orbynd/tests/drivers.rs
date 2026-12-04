@@ -1012,6 +1012,42 @@ async fn an_acp_version_two_cancel_ends_with_the_cancelled_idle_state() {
 }
 
 #[tokio::test]
+async fn an_acp_version_two_terminal_sign_in_with_an_empty_env_list_is_offered_to_copy() {
+    let dir = TempDir::new();
+    let mut env = vec![
+        ("ORBYN_ACP_V2".to_owned(), "1".to_owned()),
+        ("ORBYN_FAKE_ACP_VERSION".to_owned(), "2".to_owned()),
+        ("ORBYN_FAKE_ACP_TERMINAL_AUTH".to_owned(), "1".to_owned()),
+    ];
+    env.push((
+        "ORBYN_FAKE_LAUNCH_FILE".into(),
+        dir.path().join("l").to_string_lossy().into_owned(),
+    ));
+    let options = Options {
+        env,
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+    custom_engine(&service, "acp", FAKE, json!(["acp"])).await;
+    let projects = service.json("/api/projects").await;
+    let thread = service
+        .thread(projects[0]["id"].as_str().unwrap(), "custom")
+        .await;
+    service.admit(&thread, "hi").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    let engines = service.json("/api/engines").await;
+    let custom = engines
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|engine| engine["id"] == "custom")
+        .unwrap();
+    // The launch command and the method's arguments; Orbyn only shows it, and never runs it.
+    let command = custom["sign_in_command"].as_str().unwrap_or_default();
+    assert!(command.ends_with(" acp login"), "{custom}");
+}
+
+#[tokio::test]
 async fn the_default_acp_handshake_is_plain_version_one() {
     let dir = TempDir::new();
     let inits = acp_turn_with(

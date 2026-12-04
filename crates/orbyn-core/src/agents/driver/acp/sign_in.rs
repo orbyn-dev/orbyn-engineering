@@ -49,6 +49,9 @@ pub(super) fn terminal_sign_in(launch: &[String], init: &Value) -> Option<String
     match method.get("env") {
         None | Some(Value::Null) => {}
         Some(Value::Object(env)) if env.is_empty() => {}
+        // Version 2 lists the variables as `{name, value}` entries (T3 Code, MIT, T3 Tools Inc.,
+        // `packages/effect-acp/src/_generated/schema.gen.ts`, `AuthMethod` terminal and `EnvVariable`).
+        Some(Value::Array(env)) if env.is_empty() => {}
         Some(_) => return None,
     }
     let args: Vec<&str> = match method.get("args") {

@@ -88,7 +88,13 @@ pub(crate) fn acp() {
                         "mcp": if std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() { json!({ "http": {} }) } else { json!({}) },
                         "delete": {},
                     }},
-                    "authMethods": [],
+                    // Version 2's terminal sign-in: `methodId`, `args`, and `env` as a list of entries.
+                    "authMethods": if std::env::var_os("ORBYN_FAKE_ACP_TERMINAL_AUTH").is_some() {
+                        json!([{ "type": "terminal", "methodId": "fake-login", "name": "Sign in",
+                            "args": ["login"], "env": [] }])
+                    } else {
+                        json!([])
+                    },
                 }}));
             }
 

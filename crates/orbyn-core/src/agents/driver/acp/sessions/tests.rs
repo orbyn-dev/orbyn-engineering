@@ -798,3 +798,25 @@ fn a_version_one_agent_reopens_a_saved_session_as_before() {
         "session/load"
     );
 }
+
+#[test]
+fn a_version_two_terminal_method_with_an_empty_env_list_is_a_sign_in() {
+    // Version 2 lists a terminal method's variables as `{name, value}` entries, not a map.
+    let method = |env: Value| {
+        json!({"protocolVersion": 2, "info": {"name": "a"}, "capabilities": {"session": {}},
+            "authMethods": [{"type": "terminal", "methodId": "login", "name": "Sign in",
+                "args": ["auth"], "env": env}]})
+    };
+    let launch = ["agent".to_owned()];
+    let init = accept_version(method(json!([])), true).unwrap();
+    assert_eq!(
+        super::super::sign_in::terminal_sign_in(&launch, &init).as_deref(),
+        Some("agent auth")
+    );
+    // A method that sets variables still gives no command, in either shape.
+    let init = accept_version(method(json!([{"name": "MODE", "value": "1"}])), true).unwrap();
+    assert_eq!(
+        super::super::sign_in::terminal_sign_in(&launch, &init),
+        None
+    );
+}
