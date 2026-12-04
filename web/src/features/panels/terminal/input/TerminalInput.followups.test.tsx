@@ -247,6 +247,14 @@ describe("path completion while the listing is read", () => {
     expect(await screen.findByText("No suggestions for “zzq”.")).toBeTruthy();
     expect(field.value).toBe("cat zzq");
   });
+  it("input-completions-none: Tab on an unmatched word still answers when no worktree lists the thread", async () => {
+    // The worktrees are read, and none of them holds this thread, so no listing can ever arrive.
+    useExplorer.setState({ worktrees: { "p-app": { data: { project_id: "p-app", git: true, worktrees: [{ id: "w9", path: "/elsewhere", threads: [{ id: "other" }] }] }, loading: false, error: null } } } as never);
+    const { field, user } = setup();
+    await user.type(field, "cat zzq");
+    await user.keyboard("{Tab}");
+    expect(await screen.findByText("No suggestions for “zzq”.")).toBeTruthy();
+  });
   it("says when the folder could not be read", async () => {
     // The worktree root is listed first, then the folder the line names: both reads are refused.
     mock.fail("/api/projects/p-app/worktrees/p-app-main/tree", 2, 404, "not_found", "That worktree's folder is gone.");
