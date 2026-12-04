@@ -46,7 +46,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("opens on the thread's own project and worktree, and reads a folder only when it is unfolded", async () => {
+it("explorer-default: opens on the thread's own project and worktree, and reads a folder only when it is unfolded", async () => {
   const user = userEvent.setup();
   render(<App />);
   // The open thread's worktree (main) is unfolded and marked; its root is read, the folders in it are not.
@@ -100,7 +100,7 @@ it("lists the threads of a project under it, and a click opens the thread", asyn
   expect(window.location.hash).toBe("#/threads/t-failed");
 });
 
-it("opens a file as a tab in the side panel and marks its row", async () => {
+it("explorer-file-tab: opens a file as a tab in the side panel and marks its row", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findRow(/^README\.md/));
@@ -113,7 +113,7 @@ it("opens a file as a tab in the side panel and marks its row", async () => {
   expect(screen.queryByText(/Read-only/)).toBeNull();
 });
 
-it("reads another worktree's file read-only, with a way to start a thread there", async () => {
+it("explorer-readonly-worktree: reads another worktree's file read-only, with a way to start a thread there", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findRow("approval-timeout"));
@@ -132,7 +132,7 @@ it("reads another worktree's file read-only, with a way to start a thread there"
   expect(window.location.hash).toBe("#/new/p-app");
 });
 
-it("shows a worktree whose folder is gone muted and Missing, with nothing to unfold, and its tab says so", async () => {
+it("explorer-readonly-locked: shows a worktree whose folder is gone muted and Missing, with nothing to unfold, and its tab says so", async () => {
   const user = userEvent.setup();
   render(<App />);
   const gone = await findRow("feat/gone");
@@ -142,13 +142,14 @@ it("shows a worktree whose folder is gone muted and Missing, with nothing to unf
   await user.click(gone);
   expect(await screen.findByText("This worktree is missing from disk.")).toBeInTheDocument();
   expect(screen.getByText("Nothing to browse")).toBeInTheDocument();
+  expect(screen.getByText("Its folder was moved or deleted. Restore the folder and refresh, or remove the worktree from the list.")).toBeInTheDocument();
   expect(within(screen.getByRole("tabpanel")).getByRole("button", { name: "Refresh" })).toBeInTheDocument();
   // No flow removes a worktree yet, so none is offered.
   expect(screen.queryByRole("button", { name: /Remove worktree/ })).toBeNull();
   expect(folderReads("")).toHaveLength(1);
 });
 
-it("shows a folder that cannot be read as one error row with Try again, and keeps the rows above usable", async () => {
+it("explorer-error: shows a folder that cannot be read as one error row with Try again, and keeps the rows above usable", async () => {
   const user = userEvent.setup();
   const real = fetch;
   let failing = true;
@@ -159,13 +160,15 @@ it("shows a folder that cannot be read as one error row with Try again, and keep
   const alert = await screen.findByRole("treeitem", { name: "Couldn’t read this folder." });
   expect(alert).toHaveTextContent("Couldn’t read this folder.");
   expect(within(alert).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  // The reason the service gives is in the tooltip.
+  expect(within(alert).getByRole("button", { name: "Try again" })).toHaveAttribute("title", "Permission denied.");
   expect(row("main")).toBeInTheDocument();
   failing = false;
   await user.click(within(alert).getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("treeitem", { name: /^guide\.md/ })).toBeInTheDocument();
 });
 
-it("reads a locked worktree and marks it Read-only", async () => {
+it("explorer-readonly-locked: reads a locked worktree and marks it Read-only", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findRow("feat/locked"));
@@ -180,7 +183,7 @@ it("reads a locked worktree and marks it Read-only", async () => {
   expect(screen.queryByRole("button", { name: "Start a thread here" })).toBeNull();
 });
 
-it("says a folder with nothing in it is empty, not an error", async () => {
+it("explorer-empty: says a folder with nothing in it is empty, not an error", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findRow("empty"));
@@ -188,7 +191,7 @@ it("says a folder with nothing in it is empty, not an error", async () => {
   expect(screen.queryByRole("treeitem", { name: "Couldn’t read this folder." })).toBeNull();
 });
 
-it("shows a large folder 200 children at a time", async () => {
+it("explorer-many: shows a large folder 200 children at a time", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findRow("src"));
@@ -201,7 +204,7 @@ it("shows a large folder 200 children at a time", async () => {
   expect(screen.queryByText(/Show \d+ more/)).toBeNull();
 });
 
-it("closes a folder the service cut with one quiet row naming what is shown of how many, once all of it is on screen", async () => {
+it("explorer-truncated: closes a folder the service cut with one quiet row naming what is shown of how many, once all of it is on screen", async () => {
   const user = userEvent.setup();
   const dir = (path: string) => folderKey("p-app", "p-app-main", path);
   useUi.setState({ explorerOpen: { [projectKey("p-app")]: true, [worktreeKey("p-app", "p-app-main")]: true, [dir("src")]: true, [dir("src/renders")]: true } });
@@ -220,7 +223,7 @@ it("closes a folder the service cut with one quiet row naming what is shown of h
   expect(screen.queryAllByText(/ shown$/)).toHaveLength(1);
 });
 
-it("opens a file with no thread open as a read-only tab beside the new-thread composer, with no thread's tabs", async () => {
+it("explorer-no-thread: opens a file with no thread open as a read-only tab beside the new-thread composer, with no thread's tabs", async () => {
   const user = userEvent.setup();
   window.location.hash = "#/";
   useUi.setState({ explorerOpen: { [projectKey("p-app")]: true, [worktreeKey("p-app", "p-app-main")]: true } });
@@ -267,7 +270,7 @@ it("draws only the rows on screen in a long list", async () => {
   expect(drawn().length).toBeLessThan(40);
 });
 
-it("moves with the arrow keys, opens and closes with right and left, and opens a file with Enter", async () => {
+it("explorer-keyboard: moves with the arrow keys, opens and closes with right and left, and opens a file with Enter", async () => {
   const user = userEvent.setup();
   render(<App />);
   await screen.findByText("README.md");
@@ -309,7 +312,7 @@ it("lets a file of the thread's own worktree be dragged into its message, and no
   expect(within(treeOf()).getAllByRole("treeitem", { name: /^README\.md/ }).at(-1)).not.toHaveAttribute("draggable");
 });
 
-it("offers Open and the path copies on a file, and no worktree removal", async () => {
+it("explorer-file-menu: offers Open and the path copies on a file, and no worktree removal", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.pointer({ keys: "[MouseRight]", target: await findRow(/^README\.md/) });
@@ -364,7 +367,7 @@ it("reads a project's files again, quietly, when the service says they changed",
   stop();
 });
 
-it("switches between Threads and Files, remembers the choice, and shortens the switch to icons at the minimum width", async () => {
+it("explorer-threads-files-pair, explorer-switch-narrow: switches between Threads and Files, remembers the choice, and shortens the switch to icons at the minimum width", async () => {
   const user = userEvent.setup();
   useUi.setState({ leftBarView: "threads" });
   render(<App />);
@@ -372,9 +375,13 @@ it("switches between Threads and Files, remembers the choice, and shortens the s
   expect(screen.getByRole("tab", { name: "Threads" })).toHaveAttribute("aria-selected", "true");
   await user.click(files);
   expect(await screen.findByText("README.md")).toBeInTheDocument();
+  // The tools at the right of the switch in the Files view.
+  expect(screen.getByRole("button", { name: "Collapse all" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem("orbyn.prefs.v1") ?? "{}").leftBarView).toBe("files");
   await user.click(screen.getByRole("tab", { name: "Threads" }));
   expect(screen.queryByRole("tree", { name: "Projects, worktrees and files" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Collapse all" })).toBeNull();
   act(() => useUi.setState({ sidebarWidth: 180 }));
   expect(screen.getByRole("tab", { name: "Files" })).toHaveTextContent("");
 });
@@ -469,12 +476,15 @@ it("keeps Alt+Enter, like the menu, to files the thread's own folder holds", asy
   await waitFor(() => expect(open).toHaveBeenCalledWith("t-done", { path: "main.rs", editor: "code" }));
 });
 
-it("offers New thread here on the primary checkout, and on a linked worktree only when Orbyn made it", async () => {
+it("explorer-worktree-menu: offers New thread here on the primary checkout, and on a linked worktree only when Orbyn made it", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.pointer({ keys: "[MouseRight]", target: await findRow("main") });
   const main = await screen.findByRole("menu", { name: "Worktree actions" });
   expect(within(main).getByRole("menuitem", { name: "New thread here" })).toBeInTheDocument();
+  expect(within(main).getByRole("menuitem", { name: "Copy path" })).toBeInTheDocument();
+  // Open in editor, Reveal in Finder and Remove worktree… are Planned in the design: the app offers none.
+  for (const planned of [/^Open in editor/, /^Reveal in Finder/, /^Remove worktree/]) expect(within(main).queryByRole("menuitem", { name: planned })).toBeNull();
   await user.keyboard("{Escape}");
   // approval-timeout belongs to a thread of ours; locked is not one Orbyn knows.
   await user.pointer({ keys: "[MouseRight]", target: row("approval-timeout") });
@@ -503,7 +513,7 @@ it("gives each row its place among its siblings, and a thread one level below it
   expect(row(/^README\.md/)).toHaveAttribute("aria-posinset", "5");
 });
 
-it("draws every change letter, a conflict in neutral ink and a deleted file struck through", async () => {
+it("explorer-conflict-states: draws every change letter, a conflict in neutral ink and a deleted file struck through", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findRow("src"));
@@ -518,7 +528,7 @@ it("draws every change letter, a conflict in neutral ink and a deleted file stru
   expect(within(row(/^token\.ts/)).getByText("!")).toHaveClass("xg-bang");
 });
 
-it("lists a project that is not a Git repository as one folder with its files, no worktrees", async () => {
+it("explorer-non-git: lists a project that is not a Git repository as one folder with its files, no worktrees", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findRow("vendor-sdk"));
@@ -528,4 +538,87 @@ it("lists a project that is not a Git repository as one folder with its files, n
   const at = items.findIndex((text) => text?.startsWith("vendor-sdk"));
   expect(items.slice(at + 1, at + 3).join()).toMatch(/index\.html/);
   expect(items.slice(at + 1).some((text) => text === "Worktrees")).toBe(false);
+});
+
+it("explorer-collapsed: folding Worktrees leaves the project's Threads open and Worktrees one row, and Collapse all folds every row", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByText("README.md");
+  expect(row("Worktrees")).toHaveAttribute("aria-expanded", "true");
+  await user.click(row("Worktrees"));
+  expect(row("Worktrees")).toHaveAttribute("aria-expanded", "false");
+  expect(row("Threads")).toHaveAttribute("aria-expanded", "true");
+  expect(row("Upgrade tokio and fix the fallout")).toBeInTheDocument();
+  // Worktrees is one row: none of its worktrees or files is drawn.
+  expect(maybeRow("approval-timeout")).toBeNull();
+  expect(screen.queryByText("README.md")).toBeNull();
+  // What was folded is remembered on this device.
+  expect(useUi.getState().explorerOpen[row("Worktrees").getAttribute("data-key")!]).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Collapse all" }));
+  expect(maybeRow("Threads")).toBeNull();
+  expect(maybeRow("Worktrees")).toBeNull();
+  expect(Object.values(useUi.getState().explorerOpen).every((open) => open === false)).toBe(true);
+});
+
+it("explorer-file-menu: a file of the thread's own folder also has Open in an outside editor and Reveal in the file manager", async () => {
+  vi.spyOn(api, "editors").mockResolvedValue([...OUTSIDE_EDITOR, { id: "finder", name: "Finder", launch_style: "goto", file_manager: true }]);
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const user = userEvent.setup();
+  render(<App />);
+  const readme = await findRow(/^README\.md/);
+  // The editors are read by the time the menu is built.
+  await waitFor(() => expect(api.editors).toHaveBeenCalled());
+  await act(async () => {});
+  await user.pointer({ keys: "[MouseRight]", target: readme });
+  const menu = await screen.findByRole("menu", { name: "File actions" });
+  await within(menu).findByRole("menuitem", { name: /^Reveal in Finder/ });
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(
+    expect.arrayContaining(["Open↵", "Open in an outside editor⌥↵", "Add to this thread@", "Copy path", "Copy relative path", "Reveal in Finder"]),
+  );
+});
+
+it("explorer-other-worktree-file-menu: a file of another worktree has only Open and the two path copies", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findRow("approval-timeout"));
+  await waitFor(() => expect(within(treeOf()).getAllByRole("treeitem", { name: /^README\.md/ })).toHaveLength(2));
+  await user.pointer({ keys: "[MouseRight]", target: within(treeOf()).getAllByRole("treeitem", { name: /^README\.md/ }).at(-1)! });
+  const menu = await screen.findByRole("menu", { name: "File actions" });
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open↵", "Copy path", "Copy relative path"]);
+  expect(within(menu).queryByRole("menuitem", { name: /outside editor/ })).toBeNull();
+  expect(within(menu).queryByRole("menuitem", { name: /Add to this thread/ })).toBeNull();
+  expect(within(menu).queryByRole("menuitem", { name: /Reveal in/ })).toBeNull();
+});
+
+it("explorer-other-project: browses another project's worktree without leaving the thread, read-only, and keeps its rows when the tab closes", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findRow("marketing-site"));
+  // Any project's worktree can be unfolded; the project row says Read-only because no thread of the open one runs there.
+  await waitFor(() => expect(within(row("marketing-site")).getByText("Read-only")).toBeInTheDocument());
+  await waitFor(() => expect(within(treeOf()).getAllByRole("treeitem", { name: /^main/ })).toHaveLength(2));
+  await user.click(within(treeOf()).getAllByRole("treeitem", { name: /^main/ }).at(-1)!);
+  await user.click(await findRow(/^index\.html/));
+  // The header line names the project and the worktree; the banner says the file is read-only, with a way to a new thread.
+  expect(await screen.findByText("marketing-site · main")).toBeInTheDocument();
+  expect(await screen.findByText("Read-only · not this thread’s worktree.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start a thread here" })).toBeInTheDocument();
+  expect(window.location.hash).toBe("#/threads/t-done");
+  // Closing the tab does not close the unfolded rows.
+  act(() => useUi.getState().closePanelTab(fileTabId({ kind: "explorer", projectId: "p-site", worktreeId: "p-site-main", path: "index.html" })));
+  expect(row(/^index\.html/)).toBeInTheDocument();
+  expect(row("marketing-site")).toHaveAttribute("aria-expanded", "true");
+});
+
+it("explorer-keyboard: Space opens a file and keeps focus in the tree, and Shift F10 opens the row's menu", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByText("README.md");
+  row(/^README\.md/).focus();
+  await user.keyboard(" ");
+  expect(await screen.findByRole("tab", { name: "README.md", selected: true })).toBeInTheDocument();
+  expect(row(/^README\.md/)).toHaveFocus();
+  await user.keyboard("{Shift>}{F10}{/Shift}");
+  const menu = await screen.findByRole("menu", { name: "File actions" });
+  expect(within(menu).getAllByRole("menuitem", { name: /^Open/ }).length).toBeGreaterThan(0);
 });
