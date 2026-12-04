@@ -896,6 +896,115 @@ async fn an_acp_turn_that_stopped_early_or_unexplained_is_not_success() {
     }
 }
 
+/// The `initialize` params the fake ACP agent recorded, one per handshake.
+fn acp_initializes(file: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|entry| entry["mode"] == "acp-initialize")
+        .map(|entry| serde_json::from_str(entry["args"][0].as_str().unwrap()).unwrap())
+        .collect()
+}
+
+async fn acp_turn_with(env: Vec<(String, String)>, dir: &TempDir) -> Vec<Value> {
+    let file = dir.path().join("launches");
+    let mut env = env;
+    env.push((
+        "ORBYN_FAKE_LAUNCH_FILE".into(),
+        file.to_string_lossy().into_owned(),
+    ));
+    let options = Options {
+        env,
+        ..Options::default()
+    };
+    let (service, _) = setup(dir, options, "codex").await;
+    custom_engine(&service, "acp", FAKE, json!(["acp"])).await;
+    let projects = service.json("/api/projects").await;
+    let thread = service
+        .thread(projects[0]["id"].as_str().unwrap(), "custom")
+        .await;
+    service.admit(&thread, "hi").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    assert_eq!(
+        text_of(&service.all_events(&thread).await),
+        "hello from acp"
+    );
+    acp_initializes(&file)
+}
+
+#[tokio::test]
+async fn an_acp_agent_that_answers_version_two_in_its_own_shape_runs_a_turn() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_VERSION".into(), "2".into()),
+        ],
+        &dir,
+    )
+    .await;
+    let params = &inits[0];
+    assert_eq!(params["protocolVersion"], 2);
+    assert_eq!(params["info"]["name"], "orbyn");
+    assert_eq!(params["info"], params["clientInfo"]);
+    assert_eq!(params["capabilities"], json!({"auth": {"terminal": {}}}));
+    assert_eq!(
+        params["clientCapabilities"],
+        json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false,
+            "auth": {"terminal": true}})
+    );
+}
+
+#[tokio::test]
+async fn the_default_acp_handshake_is_plain_version_one() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into())],
+        &dir,
+    )
+    .await;
+    assert_eq!(inits.len(), 1);
+    assert_eq!(inits[0]["protocolVersion"], 1);
+    assert!(inits[0].get("info").is_none() && inits[0].get("capabilities").is_none());
+}
+
+#[tokio::test]
+async fn an_acp_agent_that_answers_version_one_still_runs_unchanged() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into()),
+        ],
+        &dir,
+    )
+    .await;
+    // With version 2 on, Orbyn offers the same fields to every agent; this one answered 1 and ran.
+    assert_eq!(inits[0]["protocolVersion"], 2);
+    assert_eq!(inits[0]["clientInfo"]["name"], "orbyn");
+}
+
+#[tokio::test]
+async fn an_acp_agent_that_rejects_version_two_is_started_again_with_version_one() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_REJECT_V2".into(), "1".into()),
+        ],
+        &dir,
+    )
+    .await;
+    assert_eq!(inits[0]["protocolVersion"], 2);
+    assert_eq!(inits[1]["protocolVersion"], 1);
+    assert!(
+        inits[1].get("info").is_none(),
+        "the retry is plain version 1"
+    );
+    assert_eq!(inits[1]["clientInfo"]["name"], "orbyn");
+}
+
 #[tokio::test]
 async fn an_acp_agent_without_http_mcp_reaches_tools_through_the_stdio_bridge() {
     let dir = TempDir::new();
