@@ -1143,8 +1143,7 @@ Found in the post-merge review of the create, comment, react, template and bindi
 
 ## What T3 has that this does not (Planned)
 
-The event timeline's state changes (the closed event and a reopen) are read for GitHub, GitLab, Forgejo and Linear (Azure DevOps
-reads none yet) and carried in
+The event timeline's state changes (the closed event and a reopen) are read for all five trackers and carried in
 `IssueDetail.activity`; the page draws every carried change as one activity row, oldest first, closes and reopens
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
