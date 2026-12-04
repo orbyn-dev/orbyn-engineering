@@ -237,6 +237,16 @@ describe("path completion while the listing is read", () => {
     expect(write).toHaveBeenCalledWith("cat src/\r");
     slow.release();
   });
+  it("input-completions-none: Tab on an unmatched word waits for the folder listing, then says so", async () => {
+    const slow = holdFetch("GET", /^\/api\/projects\/p-app\/worktrees\/[^/]+\/tree/);
+    const { field, user } = setup();
+    await user.type(field, "cat zzq");
+    await user.keyboard("{Tab}");
+    expect(screen.queryByText(/No suggestions/)).toBeNull();
+    slow.release();
+    expect(await screen.findByText("No suggestions for “zzq”.")).toBeTruthy();
+    expect(field.value).toBe("cat zzq");
+  });
   it("says when the folder could not be read", async () => {
     // The worktree root is listed first, then the folder the line names: both reads are refused.
     mock.fail("/api/projects/p-app/worktrees/p-app-main/tree", 2, 404, "not_found", "That worktree's folder is gone.");

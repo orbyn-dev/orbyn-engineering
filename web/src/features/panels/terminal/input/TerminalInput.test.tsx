@@ -174,4 +174,15 @@ describe("terminal input", () => {
     await user.keyboard("y");
     expect(screen.queryByText(/No suggestions/)).toBeNull();
   });
+  it("input-completions-none: a second Tab after Escape brings the row back", async () => {
+    const { field, user } = setup();
+    await user.type(field, "wwv");
+    await user.keyboard("{Tab}");
+    expect(screen.getByText("No suggestions for “wwv”.")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText(/No suggestions/)).toBeNull();
+    await user.keyboard("{Tab}");
+    expect(screen.getByText("No suggestions for “wwv”.")).toBeTruthy();
+    expect(field.value).toBe("wwv");
+  });
 });
