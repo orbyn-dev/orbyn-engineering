@@ -1257,8 +1257,8 @@ async fn an_issue_state_move_refuses_arguments_the_tool_cannot_take() {
 
 #[tokio::test]
 async fn an_issue_state_move_passes_an_unsupported_edit_through_as_a_failure() {
-    // The fake GitLab reader keeps its edit unbuilt, as GitLab, Forgejo, Azure DevOps and Linear do:
-    // the route's 422 unsupported reaches the tool as a plain failure, and nothing is read or sent.
+    // The fake GitLab reader keeps its edit unbuilt: the route's 422 unsupported reaches the tool as a
+    // plain failure, and nothing is read or sent.
     let w = issue_world(true).await;
     let (text, error) = w
         .call_text(
