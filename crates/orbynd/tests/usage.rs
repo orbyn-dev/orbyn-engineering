@@ -176,6 +176,11 @@ async fn usage_comes_from_history_alone_and_never_from_credentials() {
                 claude.to_string_lossy().into_owned(),
             ),
             ("CODEX_HOME".into(), codex.to_string_lossy().into_owned()),
+            // A home that is not above `claude-home`, so the folder is named by its absolute path whatever TMPDIR is.
+            (
+                "HOME".into(),
+                dir.path().join("person").to_string_lossy().into_owned(),
+            ),
         ],
         ..Options::default()
     };
