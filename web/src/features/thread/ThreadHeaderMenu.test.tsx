@@ -72,7 +72,7 @@ describe("the thread header menu", () => {
     vi.mocked(actions.wakeThreads).mockClear();
   });
 
-  it("starts with Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
+  it("thread-header-menu: starts with Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
     const { menu } = await open(base);
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
     expect(names).toEqual(["Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
@@ -96,7 +96,7 @@ describe("the thread header menu", () => {
     expect(actions.unsettleThreads).toHaveBeenCalledWith([both]);
   });
 
-  it("opens a Snooze… submenu from the Settings presets, by keyboard too, and snoozes with the same action as the row", async () => {
+  it("thread-header-menu-snooze: opens a Snooze… submenu from the Settings presets, by keyboard too, and snoozes with the same action as the row", async () => {
     const { user, menu } = await open(base);
     const snooze = within(menu).getByRole("menuitem", { name: "Snooze…" });
     expect(snooze).toHaveAttribute("aria-haspopup", "menu");
@@ -107,12 +107,16 @@ describe("the thread header menu", () => {
     expect(labels).toHaveLength(3);
     expect(labels[0]).toMatch(/^An hour/);
     expect(labels[2]).toMatch(/^Tomorrow morning/);
+    expect(labels[0]).toMatch(/^An hour \(.+\)$/);
+    expect(labels[1]).toMatch(/^Later today \(.+\)$/);
     expect(within(sub).queryByRole("menuitem", { name: /Custom/ })).toBeNull();
     await user.click(within(sub).getAllByRole("menuitem")[1]!);
     expect(actions.snoozeThreads).toHaveBeenCalledTimes(1);
     const [threads, until] = vi.mocked(actions.snoozeThreads).mock.calls[0]!;
     expect(threads).toEqual([base]);
     expect((until as Date).getTime() - Date.now()).toBeGreaterThan(239 * 60_000);
+    // Choosing a preset closes both menus.
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
   it("exports the transcript between Copy folder path and Archive", async () => {

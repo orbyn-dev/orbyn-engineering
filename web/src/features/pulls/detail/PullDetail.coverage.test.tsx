@@ -286,13 +286,16 @@ describe("the base branch field", () => {
 });
 
 describe("the page's own states", () => {
-  it("offers sign-in when the first read failed and nobody is signed in", async () => {
+  it("pr-detail-signedout: offers sign-in when the first read failed and nobody is signed in", async () => {
     vi.mocked(pullsApi.forges).mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: false, enabled: true, accounts: [], viewer: undefined, problem: null }]);
     vi.mocked(pullsApi.detail).mockRejectedValue(new ApiFailure("unauthorized", "Not signed in.", 401));
     render(<PullDetail layout="page" projectId="p" number={142} />);
     await flush();
     await flush();
     expect(screen.getByRole("heading", { name: "Sign in to GitHub" })).toBeInTheDocument();
+    expect(screen.getByText("Your GitHub sign-in ended, so Orbyn can’t load pull request #142. Nothing is posted without you.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pull request #142" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sign in to GitHub" }));
     expect(window.location.hash).toContain("source-control");
   });

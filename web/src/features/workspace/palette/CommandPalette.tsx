@@ -6,6 +6,7 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { navigate, parseRoute, SETTINGS_SECTIONS, type Route } from "../../../product/state/route";
 import { useUi, type PaletteStart } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { reopenWelcome, useWelcomeProgress } from "../../../product/state/welcomeSteps";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { useAccountAvailable } from "../../account";
 import { usePickedRepo, useThreadRepos, TrustOffer } from "../../repos";
@@ -29,6 +30,7 @@ interface Entry {
     | "new-in"
     | "toggle-theme"
     | "restart-session"
+    | "welcome-steps"
     | { file: string; line: number | null; threadId: string; repoId?: string }
     | { message: string; thread: string };
 }
@@ -193,6 +195,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const { found: fileFound, retry: retrySearch } = useCheckoutSearch(start, query);
   const messages = useMessageSearch(query, !searchTitle[start] && !newIn);
   const accountOn = useAccountAvailable();
+  const welcome = useWelcomeProgress();
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !newIn);
   const [book, setBook] = useState(() => loadFrecency());
   const entries = useMemo<Entry[]>(() => {
@@ -219,6 +222,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       { key: "new", group: "Actions", label: "New thread", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
       { key: "new-in", group: "Actions", label: "New thread in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
       { key: "welcome", group: "Actions", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
+      { key: "welcome-steps", group: "Actions", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
       { key: "add", group: "Actions", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
         ? [
@@ -307,6 +311,11 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         () => pushToast("The next message starts a fresh agent session"),
         (failure: unknown) => pushToast(`Couldn't restart. ${toFailure(failure).message}`),
       );
+      return;
+    }
+    if (entry.route === "welcome-steps") {
+      onClose();
+      reopenWelcome(welcome.next?.at ?? null);
       return;
     }
     if (entry.route === "toggle-theme") {

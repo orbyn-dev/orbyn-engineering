@@ -1,4 +1,5 @@
 //! Capacity regressions use real merges and the public store writers.
+use super::crew_escape_person::EVENTS_PER_PROJECT_MAX;
 use super::crew_escapes_tests::{PROJECT, escapes, open, seed};
 use super::*;
 use orbyn_contracts::{EscapeGap, EscapeSeen, EscapeState};
@@ -27,6 +28,37 @@ fn fill(store: &Store, id: &str, count: u32) {
             params![id, count],
         )
         .unwrap();
+}
+
+#[test]
+fn a_repeated_revert_does_not_clear_history_when_the_log_is_full() {
+    let (_dir, store) = open();
+    // A merge a release older than the escape store left `reverted`: it has no escape of its own, so the revert
+    // lookup still finds its project even though the UPDATE below changes nothing.
+    let old = seed(
+        &store.writer(),
+        900,
+        "reverted",
+        Some("feed01"),
+        "alpha",
+        100,
+    );
+    // Another merge's one possible escape holds the project's whole event budget.
+    let (_, id) = possible(&store, 1);
+    fill(&store, &id, EVENTS_PER_PROJECT_MAX);
+    assert_eq!(escapes(&store).len(), 1);
+    // A repair names the old merge again: the row keeps its commit, and history it never needed room in stays.
+    store.set_merge_reverted(&old, "feed02").unwrap();
+    assert_eq!(escapes(&store).len(), 1);
+    assert_eq!(
+        store
+            .crew_merge(&old)
+            .unwrap()
+            .unwrap()
+            .reverted_commit
+            .as_deref(),
+        Some("feed01")
+    );
 }
 
 #[test]

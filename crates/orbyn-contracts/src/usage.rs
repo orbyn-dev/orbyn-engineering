@@ -64,6 +64,10 @@ pub struct EngineUsage {
     pub status: String,
     pub files_scanned: u32,
     pub files_skipped: u32,
+    /// The folder this engine's history is read from, `~/` for a folder under the person's
+    /// home. Empty when there is no local history to name.
+    #[serde(default)]
+    pub history_path: Option<String>,
     pub models: Vec<ModelUsage>,
     pub days: Vec<DailyUsage>,
 }

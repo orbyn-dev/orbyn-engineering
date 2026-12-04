@@ -2,10 +2,10 @@
 
 Design note for the escape backend (beta item 4k, U2). Status: PRs 1 to 4 are built, the web screens of PR 5 (5a-5c) are built, and
 capacity-pressure retention (issue #686, built in #757, migration 58) is built, as the as-built sections below record.
-Not built: the report backend (so `escape-dashboard` stays drawn) and the web wiring of the per-area counts read, the Review
+Not built: the Review
 queue that would open `escape-report`'s mark dialog and the scan from the merge and revert paths. Retention
 is capacity-driven, not age-based: nothing is pruned until a project's log is full. The screens are Crew Designs v79 on the real reads
-(`escape-*`, [crew.md](../crew.md) "slice 4f, UI part C"); 22 of 28 frames are live and six are still drawn: four redrawn at v79 and
+(`escape-*`, [crew.md](../crew.md) "slice 4f, UI part C"); 25 of 28 frames are live and three are still drawn: one redrawn at v79 and
 the two `escape-create-check*` at v20. All of them open by `#/preview/crew/<frame>`, which exists only in a build with the dev-only
 previews flag. **Reached from the app (Crew Designs v87, behind `crew_preview`):** Settings › Crew has an Escapes row (button "Open", read out as "Open Escapes", no value
 chip) that opens the live log at `#/settings/crew/escapes`; a row of the log opens that escape's page at `#/settings/crew/escapes/detail?id=`;
@@ -18,8 +18,8 @@ shows "Back to escapes" or "Back to Review capacity" at its top left only when i
 `?from=capacity`, set by the two Coverage links); with no origin, or one it does not know, there is no control, and history is never read. The
 escape thresholds page shows "Back to escapes" above its title (the log, `#/settings/crew/escapes`), and the log and the possible list show
 "Back to Review" above the title in a 640 px window and in the 320 px panel (not at the full width, which keeps its crumb; Crew Designs v371).
-Review is Planned, so "Back to Review" returns to Settings › Crew (`#/settings/crew`) until a Review tab exists. The
-Review-tab Escapes section (`entry-crew-review-escapes*`) is not built because the beta has no Review tab, and the log keeps its existing
+"Back to Review" returns to Settings › Crew (`#/settings/crew`). The
+Review-tab Escapes section (`entry-crew-review-escapes*`) is not built, and the log keeps its existing
 "Dashboard › Escape log" crumb, which no beta page backs. Browser Back works. See "Propose a check" below for the act wired inside the detail page.
 
 ## What an escape is
@@ -70,6 +70,42 @@ counts, checks added, being written and failed, and a per-week series, grouped b
 (`risk::area_of`) and **lane**. A group under 10 merges returns `rate: null`, `low_sample: true`; a rate uses confirmed escapes only. An escape counts
 against the engine, model and area copied from the merge **when logged**. A hard-deleted lead thread drops out, as for 4j.
 
+**As built: the report.** `GET /api/crew/escapes/report?project=<id>&days=<30|60|90>` (core: `crew/escapes/report.rs`; wire types
+`EscapeReport` and its parts in `crates/orbyn-contracts/src/crew_escapes.rs`, generated to `web/src/generated/EscapeReport.ts`). `days`
+defaults to 60; any other value is `400 invalid_input`; an unknown project is refused (404), never served as an empty report. A read:
+class **Local**, in `READS`, writes nothing, and **display only** (the Router and every gate ignore it). Answer, snake_case:
+
+- `project`, `days`, `as_of` (Unix s), `min_merges` (the stored threshold the log and the counts use), `merges`, `possible`, `confirmed`,
+  `dismissed` (never added together), `reverted` (escapes whose source is a revert, in any state: also counted in their own state).
+- `gaps` `{test_gap, tooling_gap, unset}`: confirmed escapes by gap. `checks` `{added, being_written, failed}` over the window's escapes,
+  from `crew_escape_checks.state`: `merged` is `added`; `proposed`, `writing` and `proven` (not yet merged) are `being_written`;
+  `failed` is `failed`; `withdrawn` is in none.
+- `weeks`: `[{week_start, merges, possible, confirmed}]`, every week the window touches, oldest first, empty weeks as zeros;
+  `week_start` is the UTC Monday 00:00 in Unix s. A merge and its escape are counted in the week the merge reached the branch; a
+  dismissed escape is in no weekly column.
+- `by_engine`, `by_area`, `by_lane`: each `{rows, truncated}`, a row `{key, model (string or null), merges (number or null), possible,
+  confirmed, dismissed, rate (number or null), low_sample}`. At most 16 rows (`ESCAPE_REPORT_ROWS_MAX`), busiest first (merges, then
+  escapes, then key); `truncated` says when more groups existed, and the top-level `merges` counts every group.
+- **Rate** = confirmed / merges as a fraction from 0 to 1; possible and dismissed are left out. `rate` is null and `low_sample` true
+  when `merges < min_merges` (the doc's 10 is the default) or `merges` is null.
+- **What merges record.** A merge row has an engine and areas, no model and no lane. So `by_engine` has one row per engine with its
+  merges and rate, plus one row per (engine, model) for an escape that carries a model: `merges` null, `rate` null, `low_sample`
+  true, `model` set. An escape with no model is in the engine row only. `by_area` counts a merge in each area it touched and an escape
+  in each area copied onto it. `by_lane` rows are escape counts alone (`merges` null, no rate); an escape with no lane is keyed
+  `unknown`. Escapes use the engine, model, area and lane copied onto them when they were logged.
+- Merges use the counts read's query, so a hard-deleted lead thread drops out as for 4j. A damaged log is `500 unreadable`.
+
+**As built: the Dashboard.** `escape-dashboard` reads the report in `web/src/features/crew/escape/live/LiveEscapeDashboard.tsx`
+(figures in `DashboardParts.tsx`, the pure rules in `report-model.ts`), at `#/settings/crew/escapes/dashboard` (`?repo=`), behind the same
+`crew_preview` flag as the log; no link points at it yet. The window is the log's stored window (`report_days`) while that is 30, 60 or 90
+(the report refuses any other, so the page marks no window, sends no read and offers 60), and the switch offers only those three; a press
+reads again and drops the other window's figures. Rows are keyed by engine (a model row sits under its engine and shares its 16 rows), area
+and lane, with Merges, Confirmed, Possible · dismissed and Rate; there is no project-wide rate. A rate shows on a row with merges and a
+rate; a row with merges under `min_merges` says "Not enough merges yet", and a row with null merges (a model, a lane) says Not measured.
+The low-sample banner is the page's own test (`merges < min_merges`). A cut list says "Showing the N busiest areas. More areas had
+merges." (engines and lanes the same, with their own noun). A figure that was not read is a dash, never a zero. Tests: `live/dashboard.test.tsx`,
+one per frame id.
+
 **As built: the per-area counts.** `GET /escapes/counts?project=&area=` answers one area of that report (built with the escape log's
 own window, `report_days`): the merges in the window that touched the area and the escapes logged against them, one row per engine,
 possible, confirmed and dismissed never added together and **no rate**. `low_sample` is the log's own test (fewer merges in the area
@@ -78,18 +114,17 @@ busiest first, so the list is useful cut: at most 16 rows (`ESCAPE_COUNT_ENGINES
 merge in the area. The area's `merges` total counts every engine's merges, cut list or not. An unknown project and an area that is not
 a name (empty, over 300 characters, a control character) are refused, never answered as an empty list; an area the project never
 merged into is an honest empty answer. Read only: it is in `READS` (class **Local**), and the Router reads no escape count in v1, so
-nothing here decides an engine. The two route-counts frames stay drawn until they are wired to it.
+nothing here decides an engine. The two route-counts frames are wired to it (see "As built: PR 5, web screens").
 
 ## Screens and the reads they need
 
 All are `#/preview/crew/<frame>` in `web/src/features/crew/escape/`, reachable only in a build with the dev-only previews flag
-(`__ORBYN_PREVIEWS__`); the log and an escape's page are also reached from Settings › Crew (see above), the other frames are not. Since PR 5 (see "As built: PR 5, web screens") every frame except the six drawn ones below reads the real
+(`__ORBYN_PREVIEWS__`); the log and an escape's page are also reached from Settings › Crew (see above), the other frames are not. Since PR 5 (see "As built: PR 5, web screens") every frame except the three drawn ones below reads the real
 service. The table keeps the read each frame needs; `web/mock/` has no escape data. Frame ids: Crew Designs v20 in `orbyn-designs`
 (path in `docs/match-kit.md`).
 
-Still drawn on sample data, every button disabled: `escape-report`, `escape-dashboard`, `escape-route-counts`, `-route-shifted`,
-`escape-create-check` and `-tooling`. The per-area counts read the two route-counts frames draw is built (`/escapes/counts`); they
-stay drawn until they are wired to it.
+Still drawn on sample data, every button disabled: `escape-report`,
+`escape-create-check` and `-tooling`. The dashboard is live on `/escapes/report` (see "As built: the Dashboard") and the two route-counts frames on `/escapes/counts`.
 
 | Frame | Needs |
 | --- | --- |
@@ -97,8 +132,9 @@ stay drawn until they are wired to it.
 | `escape-possible` | `GET /escapes/possible`, `POST .../confirm`, `.../dismiss` |
 | `escape-create-check`, `-tooling`, `escape-report` | the Review queue's merge row, `POST /escapes/mark`, `POST .../check` |
 | `escape-detail`, `-detail-tooling`, `-check-invalid` | `GET /escapes/{id}`: events, the check and its proof results, counts against, area record |
-| `escape-dashboard`, `escape-narrow-*` | `GET /escapes/report` by week, engine, area, lane (narrow: layout only) |
-| `escape-route-counts`, `-route-shifted` | per-engine counts for the task's area (`GET /escapes/counts?project=&area=`, **built**); display only: the Router does not read them in v1 |
+| `escape-narrow-window`, `-narrow-panel` | `GET /escapes`: the log in a 640 px window and the 320 px side panel |
+| `escape-dashboard` (and its figures, low-sample, cut-list, model-lane, window, loading, refused, empty, error and narrow states) | `GET /escapes/report` by week, engine, area, lane (**built** and read) |
+| `escape-route-counts`, `-route-shifted` | per-engine counts for the task's area (`GET /escapes/counts?project=&area=`, **built and wired**); display only: the Router does not read them in v1 |
 | `escape-settings` | `GET /escapes/thresholds` (the stored config below); "ask each time" stays fixed in v1 |
 
 ## Data model
@@ -146,8 +182,7 @@ Confirm, dismiss and gap take a `seen` token (a mismatch is `409 stale`, as area
 4. **Create a check.** Brief, proof, merge-queue path, `failed` state. Tests: passes-on-both refused; no lane removed; fake engine.
 5. **Report and screens.** `/report`, `/counts`, web client, bindings, mock, the 17 frames on real data. Tests: week buckets,
    low-sample boundary, web tests per frame state. Counts into the 4j breaker or Router tie-break are **not** in this plan.
-   Built so far: `/counts` only (its own paragraph under "Report", above). `/report`, the bindings of the two route-counts
-   frames and the 17-frames-on-real-data step are still open.
+   Built so far: `/counts` and `/report` (their own paragraphs under "Report", above), both wired: the dashboard reads `/report` and the two route-counts frames `/counts`. The 17-frames-on-real-data step is still open.
 
 ## As built: PR 1, store and revert log
 
@@ -377,7 +412,7 @@ run, fix_commit, task_id, state, proof, note, attempts, diff_commit, diff_hash, 
 ## As built: PR 5, web screens
 
 Three web PRs (5a, 5b, 5c): no migration, no route, no read field and no new write. The web binds the reads and person acts
-PR 1 to PR 4 already serve; 22 of the 28 frame ids in `web/src/features/crew/escape/names.ts` are live, and six stay drawn.
+PR 1 to PR 4 already serve; 25 of the 28 frame ids in `web/src/features/crew/escape/names.ts` are live, and three stay drawn.
 
 - **Live (real reads).** `escape-log`, `-empty`, `-low-sample` and `-error` (5a) and `escape-limit` (5b) on `GET /escapes`;
   `escape-possible` (5a) on `GET /escapes/possible`; `escape-detail`, `-detail-tooling`, `-confirmed`, `-dismissed` and
@@ -393,16 +428,21 @@ PR 1 to PR 4 already serve; 22 of the 28 frame ids in `web/src/features/crew/esc
   writes a row: accepting stays the only act that starts a worker. The path rules are the service's, so the form checks none.
   The Planned pill on the button is gone; the model row and the tooling-gap proposal keep theirs. `escape-settings` (5c) reads `GET /escapes/thresholds` (read only); `escape-narrow-window` and `-narrow-panel`
   (5c) are the same log read in the design's 640 px window and its 320 px side panel.
-- **Still drawn samples, six.** `escape-report` (the Review item's mark dialog: the beta has no Review queue to open it from,
-  and its how-found and the fix fields are Planned), `escape-dashboard` and `escape-route-counts` / `-shifted` (the report
-  route is not built; every figure is Not measured, never a zero; the per-area counts read those two frames draw **is** built,
-  see "Report" above, and only the wiring is missing), and `escape-create-check*` (the
+- **Still drawn samples, three.** `escape-report` (the Review item's mark dialog: the beta has no Review queue to open it from,
+  and its how-found and the fix fields are Planned) and `escape-create-check*` (the
   v20 sample with the Review queue behind it; its dialog is built on the escape's own page, see Propose a check above).
-  They are drawn at v79 with Planned pills, and `escape-create-check*` stays at v20.
+  `escape-report` is drawn at v79 with Planned pills, and `escape-create-check*` stays at v20.
+- **Route counts, live.** `escape-route-counts` and `-route-shifted` (`live/LiveRouteCounts.tsx`) read `GET /escapes/counts?project=&area=`
+  for one area: one row per engine with its merges and its possible, confirmed and dismissed counts apart (never added), " · low sample"
+  under the threshold, and "Rate: Not measured" because the read carries no rate. A cut list says so; a failed read says "Can’t read the escape counts"
+  with a retry, never a zero; an area with no merge says so. Display only: the Router does not read these counts in v1, and the card says so.
+  No screen of the app has a task's chosen engine or area to show yet, so the chosen engine and the task beside the counts stay the design's
+  sample (labelled as such), and the area comes from `?area=` in the hash (the frame's own sample area when absent) and the project from the
+  project chip. Nothing is read while Crew Preview is off.
 - **Where it lives.** `web/src/features/crew/escape/live/screens.tsx` maps each live frame to its read, and
-  `LiveEscapeLog.tsx`, `LiveEscapePossible.tsx`, `LiveEscapeDetail.tsx`, `live/check.tsx` and `LiveEscapeSettings.tsx`
-  draw them over `live/api.ts` and `live/useEscapes.ts`; `screens.ts` splits live from drawn and `names.ts` lists every
-  frame. The drawn frames are `report.tsx`, `dashboard.tsx`, `route-counts.tsx`, `route-shifted.tsx`, `create-check.tsx`
+  `LiveEscapeLog.tsx`, `LiveEscapePossible.tsx`, `LiveEscapeDetail.tsx`, `live/check.tsx`, `LiveEscapeSettings.tsx`,
+  `LiveRouteCounts.tsx` and `LiveEscapeDashboard.tsx` draw them over `live/api.ts` and `live/useEscapes.ts`; `screens.ts` splits live from drawn and `names.ts` lists every
+  frame. The drawn frames are `report.tsx`, `create-check.tsx`
   and `create-check-tooling.tsx`. Tests: `live/*.test.tsx`, `frames.test.ts` and `web/e2e/crew-designs.spec.ts`.
 - **Writes stay a person's.** Every act is a person's click carrying `seen`; a stale answer shows the service's own words and
   reloads, and drawing a screen never writes. Settings save stays Planned (the thresholds read is bound; no write).
@@ -413,8 +453,8 @@ PR 1 to PR 4 already serve; 22 of the 28 frame ids in `web/src/features/crew/esc
   The log read carries the total but no kept count and no retention result, so that figure reads Not measured with a Planned pill.
   The 20,000-event limit is not on the read, so the banner does not name it. The log's heading names the count the read returns; the narrow panel
   draws the frame's first four cards, the narrow window the page's rows. Rate, gap and check counts read Not measured while the
-  report route does not exist.
-- **Not built.** The report backend (`/escapes/report`; its per-area counts read is built, above) and the web wiring of either; a
+  report route is not wired to them.
+- **Not built.** The web wiring of the report (`/escapes/report`, built) and of the per-area counts read (built); a
   merged escape's "Merged to main" timeline row and the escape page's as-of line are absent because
   the detail read carries no `as_of` (the log read does, and its page shows it) and no read carries the merge row; the Review queue item that would open Propose a check is not in the beta, so the dialog opens from the escape's own page.
 

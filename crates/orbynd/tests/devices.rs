@@ -546,7 +546,7 @@ async fn a_second_action_while_one_runs_is_device_busy_and_starts_no_tool() {
     let mut service = service(&dir);
     // The shared fake holds the first action open, so the second meets the service's
     // one-writer-per-device guard instead of racing it.
-    std::fs::write(dir.path().join("action_delay_ms"), "2000").unwrap();
+    std::fs::write(dir.path().join("action_hold"), "1").unwrap();
     let first = async {
         service
             .send(action_path(), json!({ "type": "button", "value": "home" }))
@@ -557,6 +557,12 @@ async fn a_second_action_while_one_runs_is_device_busy_and_starts_no_tool() {
         service
             .send(action_path(), json!({ "type": "button", "value": "back" }))
             .await
+    };
+    // The gate opens once the refused second action has answered, so the first one ends on state, not a timer.
+    let second = async {
+        let answer = second.await;
+        let _ = std::fs::remove_file(dir.path().join("action_hold"));
+        answer
     };
     let ((first_status, first_body), (second_status, second_body)) = tokio::join!(first, second);
     assert_eq!(first_status, 200, "{first_body}");
@@ -920,4 +926,28 @@ async fn the_tools_state_is_a_local_read_and_a_change_or_push_needs_the_person()
         .await;
     assert_ne!(status, 200, "{answer}");
     assert_eq!(answer["code"], "action_unsupported", "{answer}");
+}
+
+#[tokio::test]
+async fn show_elements_is_a_local_read_for_android_and_unsupported_on_ios() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+    // Only the service token: no person key is sent.
+    let answer = service.json("/api/devices/android:Pixel_8/elements").await;
+    assert_eq!(answer["truncated"], false, "{answer}");
+    assert_eq!(answer["elements"][0]["label"], "Sign in", "{answer}");
+    assert_eq!(answer["elements"][0]["role"], "Button", "{answer}");
+    assert_eq!(answer["elements"][0]["bounds"]["right"], 500, "{answer}");
+    assert!(calls(&dir).contains("uiautomator"), "{}", calls(&dir));
+
+    let before = calls(&dir);
+    let response = service
+        .get("/api/devices/ios:UDID-1/elements")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 422);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "action_unsupported", "{body}");
+    assert_eq!(calls(&dir), before, "iOS started a tool");
 }

@@ -24,7 +24,7 @@ const open = async () => {
 const row = (title: string) => screen.getByRole("switch", { name: title });
 
 describe("Settings › Secrets", () => {
-  it("lists where values are hidden, the formats and the patterns, with the ledger locked on", async () => {
+  it("redact-settings: lists where values are hidden, the formats and the patterns, with the ledger locked on", async () => {
     await open();
     expect(row("Terminal blocks")).toBeChecked();
     // No switch for what agents read: it is per project, through Manage.
@@ -69,7 +69,7 @@ describe("Settings › Secrets", () => {
     await waitFor(() => expect(view().terminal).toBe(true));
   });
 
-  it("asks once before turning a format off, says what changes, and Cancel changes nothing", async () => {
+  it("redact-builtin-off: asks once before turning a format off, says what changes, and Cancel changes nothing", async () => {
     const user = userEvent.setup();
     await open();
     await user.click(row("Slack token"));
@@ -100,13 +100,15 @@ describe("Settings › Secrets", () => {
     expect(within(dialog).getByText(/Environment values named like a secret will be shown/)).toBeVisible();
   });
 
-  it("lists projects with their state, warns before turning one off and turns it back on plainly", async () => {
+  it("redact-manage-projects, redact-off-project: lists projects with their state, warns before turning one off and turns it back on plainly", async () => {
     const user = userEvent.setup();
     await open();
     await user.click(screen.getByRole("button", { name: "Manage" }));
     const list = await screen.findByRole("dialog", { name: "Projects with redaction off" });
     const buttons = await within(list).findAllByRole("button", { name: /^Turn off redaction for / });
     expect(within(list).getAllByText(/Redaction on/).length).toBe(buttons.length);
+    // The dialog closes from its header: it has no Done button.
+    expect(within(list).queryByRole("button", { name: "Done" })).toBeNull();
     const name = buttons[0]!.getAttribute("aria-label")!.replace("Turn off redaction for ", "");
     await user.click(buttons[0]!);
     const warning = await screen.findByRole("dialog", { name: `Turn off redaction for ${name}?` });
@@ -172,7 +174,7 @@ describe("Settings › Secrets › patterns", () => {
     expect(within(dialog).getByRole("button", { name: "Add pattern" })).toBeDisabled();
   });
 
-  it("shows what would be hidden and adds the pattern to the list", async () => {
+  it("redact-pattern-add: shows what would be hidden and adds the pattern to the list", async () => {
     const user = userEvent.setup();
     const dialog = await openDialog(user);
     await fill(user, dialog, "Acme key", part("acme", "_[a-z]{8}"), part("KEY=", "acme", "_", "abcdefgh"));
@@ -190,7 +192,7 @@ describe("Settings › Secrets › patterns", () => {
     expect(view().patterns).toHaveLength(1);
   });
 
-  it("refuses an invalid pattern in words, keeps the text and leaves Add disabled", async () => {
+  it("redact-pattern-error: refuses an invalid pattern in words, keeps the text and leaves Add disabled", async () => {
     const user = userEvent.setup();
     const dialog = await openDialog(user);
     await fill(user, dialog, "Broken", part("ab", "_([a-z]{4}"), "ab_wxyz");
@@ -203,7 +205,7 @@ describe("Settings › Secrets › patterns", () => {
     expect(view().patterns).toEqual([]);
   });
 
-  it("says a pattern is very broad with the numbers and adds it only as Add anyway", async () => {
+  it("redact-pattern-broad: says a pattern is very broad with the numbers and adds it only as Add anyway", async () => {
     const user = userEvent.setup();
     const dialog = await openDialog(user);
     await fill(user, dialog, "Everything", ".*", "npm run build");
@@ -239,7 +241,7 @@ describe("Settings › Secrets › patterns", () => {
     expect(screen.getByRole("dialog", { name: "Add a pattern" })).toBeVisible();
   });
 
-  it("edits a pattern from its menu and removes one after asking", async () => {
+  it("redact-pattern-menu, redact-pattern-remove: edits a pattern from its menu and removes one after asking", async () => {
     const user = userEvent.setup();
     mock.handle("POST", "/api/settings/secrets/patterns", { name: "Acme key", pattern: "acme-token", kind: "text", applies_to: "anywhere" });
     await open();
