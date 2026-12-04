@@ -32,7 +32,8 @@ export function updateProblem(input: IssueUpdateInput): string | null {
   if (title === undefined && body === undefined && labels === undefined && assignees === undefined) return "There is nothing to change.";
   if (title !== undefined) {
     // The service trims, then counts Unicode scalar values and refuses any control character (`checked_title`), so this does too.
-    const trimmed = title.trim();
+    // Its trim is Rust's `str::trim` (Unicode White_Space), not JS `trim()`: they differ on U+0085 (Rust trims) and U+FEFF (Rust keeps).
+    const trimmed = title.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
     if (trimmed === "") return "The title cannot be empty.";
     if (/\p{Cc}/u.test(trimmed)) return "The title must be one line.";
     if (Array.from(trimmed).length > TITLE_MAX) return `The title is over ${TITLE_MAX} characters.`;

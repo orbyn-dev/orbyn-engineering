@@ -132,7 +132,8 @@ export function createHttpIssuesApi(): IssuesApi {
       // before anything is sent. Only the fields present are written.
       const problem = updateProblem(input) ?? assigneeIdsProblem(issue.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
-      const fields = {
+      // Typed against the generated shape, so a field removed or renamed there fails `tsc` (a spread skips excess-property checks).
+      const fields: Pick<WireUpdate, "title" | "body" | "labels" | "assignees"> = {
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.body !== undefined ? { body: input.body } : {}),
         ...(input.labels !== undefined ? { labels: input.labels } : {}),
@@ -140,7 +141,10 @@ export function createHttpIssuesApi(): IssuesApi {
       };
       return readDetail(await request<IssueDetail>("POST", "/api/issues/item/update", { ...named(issue), ...fields } satisfies WireUpdate));
     },
-    setState: async (issue, state) => readDetail(await request<IssueDetail>("POST", "/api/issues/item/state", { ...named(issue), state: state.name, ...(state.close_reason ? { close_reason: state.close_reason } : {}) } satisfies IssueSetStateInput)),
+    setState: async (issue, state) => {
+      const closeReason: Pick<IssueSetStateInput, "close_reason"> = state.close_reason ? { close_reason: state.close_reason } : {};
+      return readDetail(await request<IssueDetail>("POST", "/api/issues/item/state", { ...named(issue), state: state.name, ...closeReason } satisfies IssueSetStateInput));
+    },
     comment: async (issue, body) => {
       // Blank or over a limit: refused here, before anything is sent.
       const problem = commentProblem(body);
@@ -156,10 +160,13 @@ export function createHttpIssuesApi(): IssuesApi {
       // person's: refused here, before anything is sent. One call creates one issue.
       const problem = createProblem(input) ?? assigneeIdsProblem(input.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
-      const body = {
-        tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [],
+      const optional: Pick<CreateIssue, "body" | "template"> = {
         ...(input.body !== undefined ? { body: input.body } : {}),
         ...(input.template !== undefined ? { template: input.template } : {}),
+      };
+      const body = {
+        tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [],
+        ...optional,
       } satisfies CreateIssue;
       return readDetail(await request<IssueDetail>("POST", "/api/issues/item/create", body));
     },
