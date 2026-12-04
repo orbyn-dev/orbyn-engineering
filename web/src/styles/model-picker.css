@@ -117,6 +117,11 @@ button.composer-control:hover:not(:disabled) {
     0 10px 30px var(--color-shadow),
     0 0 0 1px var(--color-borderStrong);
 }
+/* Two paths with a note and a state each need the frame's 480 px; the list grows to its content and still scrolls. */
+.model-picker.has-claude-paths {
+  width: min(480px, calc(100vw - 12px));
+}
+/* After the wide rule: same specificity, so the later one wins in a phone-width window. */
 @media (max-width: 640px) {
   .model-picker {
     width: min(300px, calc(100vw - 12px));
@@ -124,10 +129,6 @@ button.composer-control:hover:not(:disabled) {
   .model-picker.has-claude-paths {
     width: min(320px, calc(100vw - 12px));
   }
-}
-/* Two paths with a note and a state each need the frame's 480 px; the list grows to its content and still scrolls. */
-.model-picker.has-claude-paths {
-  width: min(480px, calc(100vw - 12px));
 }
 .model-picker.has-claude-paths .model-list {
   height: auto;

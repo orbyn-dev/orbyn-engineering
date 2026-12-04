@@ -137,8 +137,10 @@ type IssueList = { issues: IssueSummary[]; counts: { open: number; closed: numbe
   and all, oldest first, 50 a page) is read for its `close` and `reopen` entries, with no reason for a
   close. With `X-Total-Count` the page size is what the first page held (an admin can cap a page below 50), and the
   pages are read from the end for the newest 50; without it the pages are read forward up to four, and a longer
-  timeline then leaves `activity` empty. The other three trackers report no
-  timeline, so the field is left out of their answer (an absent `activity` means no event known, never an empty `[]`).
+  timeline then leaves `activity` empty. Linear reads its issue `history` the same way (a move into a closed state
+  type is a close, a move out of one a reopen; no reason, as Linear keeps none). A tracker whose timeline is not
+  read leaves the field out of its answer
+  (an absent `activity` means no event known, never an empty `[]`).
   It rides on `IssueDetail`: no route and no stored field. These events are tracker text like the rest and never reach an
   engine ("Issue text is untrusted"). The issue page draws every event as one activity row, oldest first: a small dot,
   the sentence, then the relative time on the right. A close reads `<actor> closed this[ as not planned]`; a reopen
@@ -608,6 +610,26 @@ below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a 
 - A write the tracker refuses answers the usual error (`forbidden`, `not_found`, `rate_limited`,
   `tracker_unavailable`) and changes nothing here. Issue text going in is as untrusted as issue text coming
   out: it is sent as a field value, never in an argument position, and never rendered as markup by this side.
+
+### Saved views (web only)
+
+A Views control sits beside Sort in the Issues toolbar (frames `issues-views-empty`, `-menu`, `-save`, `-save-refused`, `-applied`,
+`-row-menu`, `-failed`; `web/src/features/issues/IssueViews.tsx`, `views.ts`). Views live in the browser on this device and nothing
+goes through the service: one flat list for the whole Issues page, kept as one JSON array in `localStorage` under
+`orbyn.issues.views`, every access in a try/catch.
+
+- A view stores the state tab, the labels, the assignee, the search text and the sort, and not the tracker. Choosing one sets
+  those and leaves the tracker as it is; a sort the service does not offer is not applied and not compared. The control reads the
+  applied name, and `· edited` once any of the five differs (a tracker change does not count). An edited view offers Update this
+  view and Save as new view.
+- At most 20 views. A name is trimmed, 1 to 40 characters, unique ignoring case; the form says why in one sentence and keeps Save
+  off. Save current filters is off while the tab is Open with no search text, label or assignee and the sort is Updated. Rename and
+  Delete (which asks first) are in each row's menu; Delete removes only the saved view.
+- Nothing stored is trusted. An entry that is not exactly a view (or repeats a name) is left out, counted as "1 saved view couldn't
+  be read and was left out." with Forget it, which removes just that entry; a save and a rename keep such entries as they are.
+  Stored text that is not a list is one such entry and is never overwritten by a save. A browser that refuses the write leaves the
+  form open with "Views can't be saved in this browser. Nothing changed."
+- On a phone the views sit at the top of the Filters sheet; the save form opens in place there.
 
 ### As built, GitHub (R15 PR3)
 
@@ -1141,7 +1163,7 @@ Found in the post-merge review of the create, comment, react, template and bindi
 
 ## What T3 has that this does not (Planned)
 
-The event timeline's state changes (the closed event and a reopen) are read for GitHub and Forgejo and carried in
+The event timeline's state changes (the closed event and a reopen) are read for all five trackers and carried in
 `IssueDetail.activity`; the page draws every carried change as one activity row, oldest first, closes and reopens
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
@@ -1163,7 +1185,7 @@ every tracker.
 - `get` takes the whole ref, `get(tracker, scope, key)`: a key is unique only within a scope.
 - `TrackerRow` adds `host` and `detail`; `connect` and `disconnect` are new calls (Person-class).
 - `IssueSummary` adds `closed_at`; `IssueDetail` adds `linked_pull_requests`, `linked_threads` and
-  `activity` (the state changes its tracker's timeline reports, GitHub only), and
+  `activity` (the state changes its tracker's timeline reports), and
   `reactions` (the tracker's own words and counts, absent when it does not report them); `IssueList` adds
   `next_cursors`. A linked pull request adds `checks` (the pull request list's own counts, absent when the
   read did not answer).

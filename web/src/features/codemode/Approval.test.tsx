@@ -115,7 +115,7 @@ describe("an approval asked for by a script", () => {
     expect(screen.getByText("The script got a refusal: denied.")).toBeInTheDocument();
   });
 
-  it("shows when a Code Mode call was decided, and nothing extra when the service sent no time (frame tc-denied-resolved)", () => {
+  it("tc-denied-resolved: shows when a Code Mode call was decided, and nothing extra when the service sent no time", () => {
     const decidedAt = "2026-11-21T10:02:07.000Z";
     const time = clockTime(decidedAt, useUi.getState().timestampFormat);
     const { rerender } = render(<ApprovalCard approval={withVia({ state: "allowed", decided_at: decidedAt })} />);

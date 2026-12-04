@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -177,6 +177,35 @@ it("gives the Limits row an age line and a refresh that forces a read and keeps 
     expect(screen.getByText("5h 62% left")).toBeVisible();
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   } finally { vi.useRealTimers(); }
+});
+
+it("J19: usage-checked-row-failed, usage-checked-row-minutes: a failed refresh after 12 minutes keeps the figures, alerts, and still reads Checked 12 min ago", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    const read = vi.spyOn(api.api, "threadLimits").mockResolvedValueOnce(codexRead(38) as never).mockRejectedValue(new Error("down"));
+    render(<LimitsRow threadId="row-minutes" engine="codex" />);
+    expect(await screen.findByText("Checked just now")).toBeVisible();
+    act(() => { vi.advanceTimersByTime(12 * 60_000); });
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Refresh limits" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn\u2019t check limits");
+    expect(screen.getByText("5h 62% left")).toBeVisible();
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("J19: usage-checked-row-failed: a service limits event whose read fails blanks the figures and the row", async () => {
+  const read = vi.spyOn(api.api, "threadLimits").mockResolvedValueOnce(codexRead(38) as never).mockRejectedValue(new Error("new account unavailable"));
+  const stop = startDataRefresh();
+  try {
+    render(<LimitsRow threadId="row-event" engine="codex" />);
+    expect(await screen.findByText("5h 62% left")).toBeVisible();
+    act(() => { dataChanged("limits"); });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("5h 62% left")).toBeNull());
+    expect(screen.queryByText(/Checked/)).toBeNull();
+  } finally { stop(); }
 });
 
 it("draws the Limits row through StrictMode's replay, which cancels the first read", async () => {

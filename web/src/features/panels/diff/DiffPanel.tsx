@@ -6,6 +6,8 @@ import { useAsync } from "../../../lib/useAsync";
 import { useWaited } from "../../../lib/motion";
 import { pullsApi } from "../api";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useOnBranchChange } from "../../workspace";
+import { listedCurrent } from "../../../product/git/branchList";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
@@ -204,6 +206,8 @@ export function DiffPanel({ threadId }: { threadId: string }) {
     const scope = `branch&base=${encodeURIComponent(aheadBase)}`;
     return repoId === undefined ? api.diff(threadId, signal, scope) : api.diff(threadId, signal, scope, repoId);
   });
+  // A branch switched outside the app: the branch list, the changes shown, the commits and the branch-ahead check are read again together.
+  useOnBranchChange(thread, () => Promise.all([branches.refreshQuietly(), diff.refreshQuietly(), branchAhead.refreshQuietly(), commits.refreshQuietly()]), listedCurrent(branches));
   const ignoreSpace = useUi((state) => state.diffIgnoreWhitespace);
   const hideTests = useUi((state) => state.diffHideTests);
   const collapsed = useUi((state) => state.diffFilesCollapsed);

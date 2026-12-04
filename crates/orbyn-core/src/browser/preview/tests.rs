@@ -104,7 +104,7 @@ fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
                 "width": 100, "height": 100, "can_go_back": false,
                 "can_go_forward": false, "title": "", "zoom": 1.0,
                 "appearance": "system", "mobile": false, "private": false,
-                "profile": null, "opened_by": "person", "crashed": false
+                "profile": null, "opened_by": "person", "crashed": false, "load": "idle"
             }))
             .unwrap(),
         ),
@@ -115,6 +115,7 @@ fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
         trace: Mutex::new(crate::browser::preview_trace::Trace::default()),
         recording: Mutex::new(None),
         stop: CancellationToken::new(),
+        stop_load: tokio::sync::Notify::new(),
         // No real browser or profile exists in this protocol fixture.
         profile: PathBuf::new(),
         keep_profile: true,

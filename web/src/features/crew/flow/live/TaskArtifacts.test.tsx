@@ -20,7 +20,7 @@ describe("the artifacts view", () => {
     expect(fetch.mock.calls[0]![0]).toBe("/api/crew/flow/tasks/task-redirect/artifacts");
   });
 
-  it("draws the checks, the artifacts they named and the diff pinned to the commit the task started from", async () => {
+  it("flow-artifact-diff: draws the diff pinned to the commit the task started from with its file and line counts, beside the checks and the artifacts they named", async () => {
     vi.stubGlobal("fetch", vi.fn(read));
     render(<TaskArtifacts id="task-redirect" name="Use next in the auth redirect" onBack={() => undefined} />);
     const view = await screen.findByRole("region", { name: "Artifacts" });

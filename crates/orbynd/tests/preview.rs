@@ -77,14 +77,253 @@ fn serve_page() -> u16 {
             } else {
                 PAGE
             };
+            let status = if buffer.starts_with(b"GET /missing") {
+                "404 Not Found"
+            } else {
+                "200 OK"
+            };
             let reply = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
+                "HTTP/1.1 {status}\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
                 page.len()
             );
             let _ = stream.write_all(reply.as_bytes());
         }
     });
     port
+}
+
+/// A port nothing listens on: bound, then let go.
+fn closed_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// A server that holds every request for `hold` before it answers.
+fn slow_page(hold: Duration) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut buffer = [0u8; 2048];
+                let _ = stream.read(&mut buffer);
+                std::thread::sleep(hold);
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{PAGE}",
+                    PAGE.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            });
+        }
+    });
+    port
+}
+
+const REFUSED: &str = "Nothing is listening on this port. The dev server may have stopped.";
+
+#[tokio::test]
+async fn a_page_nobody_answers_is_failed_with_its_reason_and_an_error_status_is_not() {
+    let Some(env) = support::browser_env(&[]) else {
+        return;
+    };
+    let dir = TempDir::new();
+    let (service, thread) = setup(
+        &dir,
+        Options {
+            env,
+            ..Options::default()
+        },
+        "codex",
+    )
+    .await;
+    let port = serve_page();
+    let base = format!("/api/threads/{thread}/previews");
+    let (code, tab) = service
+        .send(
+            &base,
+            json!({ "url": format!("http://127.0.0.1:{port}/"), "width": 600, "height": 400 }),
+        )
+        .await;
+    assert_eq!(code, 201, "{tab}");
+    let id = tab["id"].as_str().unwrap();
+    assert_eq!(tab["load"], "idle", "{tab}");
+    assert!(tab.get("load_error").is_none(), "{tab}");
+
+    // A refused connection is a failed load that names the address and why.
+    let dead = format!("http://127.0.0.1:{}/", closed_port());
+    let (code, failed) = service
+        .send(&format!("{base}/{id}/navigate"), json!({ "url": dead }))
+        .await;
+    assert_eq!(code, 200, "{failed}");
+    assert_eq!(failed["load"], "failed", "{failed}");
+    assert_eq!(failed["load_error"]["url"], dead.as_str());
+    assert_eq!(failed["load_error"]["code"], "net::ERR_CONNECTION_REFUSED");
+    assert_eq!(failed["load_error"]["reason"], REFUSED);
+    assert_eq!(service.json(&base).await[0]["load"], "failed");
+    // The pump looks again after a second or so; the failure stays, naming the address asked for.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let later = service.json(&base).await;
+    assert_eq!(later[0]["load"], "failed", "{later}");
+    assert_eq!(later[0]["load_error"]["url"], dead.as_str(), "{later}");
+
+    // An HTTP error page is a page: no card, no error.
+    let (code, missing) = service
+        .send(
+            &format!("{base}/{id}/navigate"),
+            json!({ "url": format!("http://127.0.0.1:{port}/missing") }),
+        )
+        .await;
+    assert_eq!(code, 200, "{missing}");
+    assert_eq!(missing["load"], "idle", "{missing}");
+    assert!(missing.get("load_error").is_none(), "{missing}");
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_is_told_when_a_page_does_not_load() {
+    let Some(env) = support::browser_env(&[]) else {
+        return;
+    };
+    let dir = TempDir::new();
+    let (service, thread) = setup(
+        &dir,
+        Options {
+            env,
+            ..Options::default()
+        },
+        "codex",
+    )
+    .await;
+    let (code, _) = service
+        .patch(&thread, json!({ "permission_mode": "full_access" }))
+        .await;
+    assert_eq!(code, 200);
+    let port = serve_page();
+    let mut seen = None;
+    let mut call = async |name: &str, args: serde_json::Value| {
+        service
+            .admit(&thread, &format!("[mcp-call:{name}]{args}[/mcp-call]"))
+            .await;
+        let events = service
+            .events_until(&thread, seen, |event| {
+                event["event"]["type"] == "RUN_FINISHED"
+            })
+            .await;
+        seen = events.last().unwrap()["seq"].as_i64();
+        service.finished(&thread).await;
+        support::text_of(&events)
+    };
+    let opened = call(
+        "orbyn_preview_open",
+        json!({ "url": format!("http://127.0.0.1:{port}/") }),
+    )
+    .await;
+    let id = {
+        let reply = opened.rsplit("tool error=false ").next().unwrap().trim();
+        serde_json::from_str::<serde_json::Value>(reply).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let dead = format!("http://127.0.0.1:{}/", closed_port());
+    let text = call(
+        "orbyn_preview_navigate",
+        json!({ "tab_id": id, "url": dead }),
+    )
+    .await;
+    assert!(
+        text.contains("tool error=true"),
+        "never reported as success: {text}"
+    );
+    assert!(text.contains(REFUSED), "{text}");
+    assert!(text.contains(&dead), "{text}");
+    // Opening a refused address is an error too, and leaves no tab behind to close.
+    let refused = call("orbyn_preview_open", json!({ "url": dead })).await;
+    assert!(refused.contains("tool error=true"), "{refused}");
+    assert!(refused.contains(REFUSED), "{refused}");
+    let listed = call("orbyn_preview_list", json!({})).await;
+    assert!(
+        listed.contains(&id),
+        "the earlier tab is still there: {listed}"
+    );
+    assert_eq!(
+        listed.matches("\"thread_id\"").count(),
+        1,
+        "only the earlier tab: {listed}"
+    );
+    call("orbyn_preview_close", json!({ "tab_id": id })).await;
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
+    let Some(env) = support::browser_env(&[]) else {
+        return;
+    };
+    let dir = TempDir::new();
+    let (service, thread) = setup(
+        &dir,
+        Options {
+            env,
+            ..Options::default()
+        },
+        "codex",
+    )
+    .await;
+    let port = serve_page();
+    let slow = slow_page(Duration::from_secs(2));
+    // Held far longer than the stop is allowed to take, so only a real interruption can pass.
+    let held = slow_page(Duration::from_secs(20));
+    let base = format!("/api/threads/{thread}/previews");
+    let (_, tab) = service
+        .send(
+            &base,
+            json!({ "url": format!("http://127.0.0.1:{port}/"), "width": 600, "height": 400 }),
+        )
+        .await;
+    let id = tab["id"].as_str().unwrap().to_owned();
+    let go = |port: u16, path: &'static str| {
+        let (service, base, id) = (&service, base.clone(), id.clone());
+        async move {
+            service
+                .send(
+                    &format!("{base}/{id}/navigate"),
+                    json!({ "url": format!("http://127.0.0.1:{port}/{path}") }),
+                )
+                .await
+        }
+    };
+    // While the page is held, the tab says it is loading; once it answers, it is idle.
+    let (answered, listed) = tokio::join!(go(slow, "answers"), async {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        service.json(&base).await
+    });
+    assert_eq!(listed[0]["load"], "loading", "{listed}");
+    assert_eq!(answered.0, 200);
+    assert_eq!(answered.1["load"], "idle", "{}", answered.1);
+
+    // Stop ends a load that is still going and leaves the tab idle, with no error.
+    let started = std::time::Instant::now();
+    let (navigated, stopped) = tokio::join!(go(held, "again"), async {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let (code, body) = service.send(&format!("{base}/{id}/stop"), json!({})).await;
+        assert_eq!(code, 200, "{body}");
+        body
+    });
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the navigation and Stop ended well before the held page would have answered: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(navigated.0, 200, "{}", navigated.1);
+    assert_eq!(navigated.1["load"], "idle", "{}", navigated.1);
+    assert_eq!(stopped["load"], "idle", "{stopped}");
+    assert!(stopped.get("load_error").is_none(), "{stopped}");
+    service.stop().await;
 }
 
 async fn next_frame<S>(socket: &mut S) -> String

@@ -44,7 +44,14 @@ const fail = (message) => {
   process.exit(1);
 };
 const out = (value) => process.stdout.write(typeof value === "string" ? `${value}\n` : `${JSON.stringify(value)}\n`);
-const pull = (number) => state.pulls.find((entry) => entry.number === Number(number)) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
+// A fixture may carry `repoDir`, the end of the path of the one checkout it belongs to: a folder name, or more of the path
+// when two checkouts share a name. The call's working directory picks it, matched on whole path segments.
+// Without one, a number has a single fixture for every repository, as before.
+const callerPath = process.cwd().split("\\").join("/");
+const ownedBy = (entry) => `/${callerPath}`.replace(/\/+/g, "/").endsWith(`/${String(entry.repoDir).replace(/^\/+/, "")}`);
+const pull = (number) =>
+  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir !== undefined && ownedBy(entry)) ??
+  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir === undefined) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
 
 /** The fields only `gh pr view` shows, on top of a list row. */
 const view = (entry) => ({
@@ -411,7 +418,8 @@ switch (route) {
     // non-zero exit. The service reports that in the list's per-project `failed` rows instead of failing the whole
     // read. Off by default; set and cleared through the service's `ghEdit(0, …)` helper, like `delayMs`.
     if (state.pullListError) fail(state.pullListError);
-    out(state.pulls.filter((entry) => (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
+    // A fixture marked `unlisted` is reachable by number (`pr view`) but not in the list, so it cannot be auto-linked by branch.
+    out(state.pulls.filter((entry) => !entry.unlisted && (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
     break;
   case "pr view":
     out(view(pull(args[2])));
