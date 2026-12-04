@@ -1085,10 +1085,10 @@ The tracker field is required: a body without it is `400 invalid_input`, never r
   `{ project, tracker, scope }` — ids and names only, never a secret. An unbind writes no audit row and answers
   `204` again when there was nothing bound: "no binding" is the desired end state, so the call is idempotent rather
   than a `404`.
-- **Read side**: the contract specifies no read route for the binding, so none is added and nothing defaults to it
-  yet: the page does not draw a bound tracker, and the engine tools (N24) keep reading the project's own tracker and
-  scope from its git remote. A later read (and the page/engine defaulting) can read the stored row; the storage is the
-  minimal write-only slice.
+- **Read side**: `GET /api/projects/{id}/issue-tracker` answers the stored binding, and Settings › Source control ›
+  Issue trackers draws it as the Repository row of the connected tracker the project is bound to, where Choose… moves
+  it; the engine tools (N24) still read the project's own tracker and scope from its git remote, so defaulting them to
+  the stored row is later work.
 - **Not verified.** No real tracker was contacted: the binding stores names the connection already reports, and the
   route is tested through the real service with a stand-in `gh` and a local fake tracker connection. No real
   `orbynd` service run with a real connected tracker exercises it.

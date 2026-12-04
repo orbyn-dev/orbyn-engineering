@@ -124,5 +124,5 @@ have.
   and why), while the diff is not on the run page at all, so a chooser cannot offer the sections the frame names. One
   limited to the sections this page does have would be a different panel, so it waits on the plan rows and the route
   table instead of inventing them.
-- Save as file, Show in Finder, Copy the path and the "Couldn't save the file" line (`runpage-published`,
-  `runpage-publish-error`) are not drawn: the host commands above are built, the web side is pending.
+- Show in Finder and Copy the path (`runpage-published`, `runpage-publish-error`) are not drawn: the host commands
+  above are built, while the page saves through the Blob download above and calls neither.
