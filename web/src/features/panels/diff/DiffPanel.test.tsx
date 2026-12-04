@@ -726,6 +726,21 @@ it("a comment reads Sent with your next message until the message is sent, then 
   expect(within(after).queryByRole("button", { name: "Remove comment" })).toBeNull();
 });
 
+it("comment-thread: a sent comment stays under its line as You, its text and Sent to the agent, with no reply or resolve", async () => {
+  const user = userEvent.setup();
+  setup();
+  await open();
+  await user.click(screen.getByRole("button", { name: "Comment on line 16" }));
+  await user.type(screen.getByRole("textbox", { name: /Review comment on/ }), "Does inside() reject //evil.com");
+  await user.click(screen.getByRole("button", { name: "Comment" }));
+  act(() => useComposerChips.getState().consume("t", useComposerChips.getState().chips.t!));
+  const note = screen.getByRole("note", { name: "Review comment auth/redirect.ts:16" });
+  expect(note).toHaveTextContent("You · Does inside() reject //evil.com Sent to the agent");
+  // It sits directly under the line it is on.
+  expect(note.previousElementSibling).toHaveTextContent("inside(next)");
+  expect(within(note).queryByRole("button")).toBeNull();
+});
+
 // review fixes
 it("picking another file while find has a match keeps that file; only stepping opens the match's file", async () => {
   const user = userEvent.setup();
