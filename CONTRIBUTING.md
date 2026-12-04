@@ -238,7 +238,7 @@ On the light set, a heavy job a change cannot affect is skipped at the job level
 request never starts the Rust, Windows or desktop jobs, and a docs-only one starts no browser job either. Each aggregate check name
 belongs to a small job that always runs and passes when its heavy job succeeded or was skipped by that
 scope (`Rust (linux)`, `Rust (macos-15)`, `Web`, `E2E`, `Unsigned desktop build (macos-15)` and `(windows-2022)` follow
-`Rust (windows-2022)`); the heavy jobs have other names, such as `Rust build (ubuntu-24.04)`. `Cheap checks`, `Rust (linux)` and `Web` are the light set a pull request reports in full; the others pass there by design and run for real on main after the merge. A skipped matrix
+`Rust (windows-2022)`); the heavy jobs have other names, such as `Rust build (ubuntu-24.04)`. `Cheap checks`, `Rust (linux)` and `Web` are the light set the workflow reports in full when it runs on a pull request; the others pass there by design and run for real on main after the merge. A skipped matrix
 job reports an unexpanded name, so never give one of these names to a matrix job:
 `scripts/check_ci_required_names.py` fails the cheap checks when one of these names is missing, duplicated
 or produced by a job that can skip.

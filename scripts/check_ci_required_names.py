@@ -29,7 +29,8 @@ import re
 import sys
 from pathlib import Path
 
-# The check names a pull request reports in full. The AI usage section,
+# The check names the workflow reports when it runs (a pull request reports
+# nothing while the check workflows are disabled). The AI usage section,
 # commit trailers and CLA checks come from other workflows.
 REQUIRED = (
     "Cheap checks",
@@ -41,8 +42,8 @@ REQUIRED = (
 # aggregator: the cheap checks run after the scope job and need no aggregator.
 UNCONDITIONAL = ("Cheap checks",)
 
-# Pass on a light pull request by design (it skips their heavy jobs), and report for real
-# on main and the nightly run, so they keep the aggregator rules.
+# When the workflow runs, they pass on a light pull request by design (it skips their
+# heavy jobs), and report for real on main and the nightly run, so they keep the aggregator rules.
 KEPT = (
     "Rust (macos-15)",
     "Rust (windows-2022)",
