@@ -704,6 +704,44 @@ pub struct PushOutcome {
 }
 
 wire! {
+/// The pixel box of one on-screen element, in the device's own screen pixels.
+/// Not verified: no real `adb` run backs this read.
+#[serde(deny_unknown_fields)]
+pub struct ElementBounds {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+}
+
+wire! {
+/// One element the device is showing: its label (the accessibility description,
+/// else its text), its role (the widget class without its package) and its box.
+/// The label is cut and has secrets hidden before it is sent. Not verified: no
+/// real `adb` run backs this read.
+#[serde(deny_unknown_fields)]
+pub struct DeviceElement {
+    pub label: String,
+    pub role: String,
+    pub bounds: ElementBounds,
+}
+}
+
+wire! {
+/// `GET /api/devices/{id}/elements`: the labelled elements on the Android
+/// screen now (show elements, H26), at most 500 and in screen-tree order.
+/// `truncated` is true when more were on screen than were sent. iOS has no read
+/// and answers `action_unsupported`. A Local read. Not verified: no real `adb`
+/// run backs this read.
+#[serde(deny_unknown_fields)]
+pub struct DeviceElements {
+    pub elements: Vec<DeviceElement>,
+    pub truncated: bool,
+}
+}
+
+wire! {
 /// `GET /api/devices/{id}`: the device's own fields, flat, plus the actions it
 /// supports right now. The web reads `detail.id` and `detail.actions`.
 pub struct DeviceDetail {
@@ -1134,6 +1172,33 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<DeviceToolChange>(body).is_err());
         }
+    }
+
+    #[test]
+    fn the_elements_answer_round_trips_and_refuses_unknown_fields() {
+        let answer = DeviceElements {
+            elements: vec![DeviceElement {
+                label: "Sign in".into(),
+                role: "Button".into(),
+                bounds: ElementBounds {
+                    left: 10,
+                    top: 20,
+                    right: 110,
+                    bottom: 70,
+                },
+            }],
+            truncated: false,
+        };
+        let value = serde_json::to_value(&answer).unwrap();
+        assert_eq!(value["elements"][0]["bounds"]["right"], 110);
+        assert_eq!(value["truncated"], false);
+        assert_eq!(
+            serde_json::from_value::<DeviceElements>(value.clone()).unwrap(),
+            answer
+        );
+        let mut unknown = value;
+        unknown["elements"][0]["id"] = json!("x");
+        assert!(serde_json::from_value::<DeviceElements>(unknown).is_err());
     }
 
     #[test]

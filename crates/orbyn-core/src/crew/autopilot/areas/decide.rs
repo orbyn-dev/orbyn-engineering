@@ -193,6 +193,7 @@ mod tests {
             comment: None,
             watch: "unknown".into(),
             reverted_commit: None,
+            reverted_reason: None,
             needs_person: None,
         };
         let merges = [

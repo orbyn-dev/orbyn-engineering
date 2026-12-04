@@ -50,6 +50,15 @@ it("escape-route-shifted: a damaged log answers 500 on the counts read too", () 
   expect(api.handle("GET", "/api/crew/escapes/counts?project=p-app&area=web%2Fapp", undefined).status).toBe(500);
 });
 
+it("escape-route-shifted: the default scenario has web/api merges for both engines at the threshold, within the project's totals", () => {
+  const api = createMockApi();
+  api.reset("crew-escapes");
+  const body = api.handle("GET", "/api/crew/escapes/counts?project=p-app&area=web%2Fapi", undefined).body as { engines: { engine: string; merges: number; low_sample: boolean }[] };
+  expect(body.engines).toEqual([expect.objectContaining({ engine: "claude", merges: 11, low_sample: false }), expect.objectContaining({ engine: "codex", merges: 10, low_sample: false })]);
+  expect(body.engines[0]?.merges).toBeLessThanOrEqual(21);
+  expect(body.engines[1]?.merges).toBeLessThanOrEqual(12);
+});
+
 it("escape-route-counts: the low-sample repo's feed escape is counted in web/feed, within the project's merges", () => {
   const api = createMockApi();
   api.reset("crew-escapes-low");

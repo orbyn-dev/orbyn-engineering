@@ -3,7 +3,7 @@ import { routeHref, type CrewOrigin, type Route } from "../../../product/state/r
 
 /** A place the Crew entry pages send a person to. `project` is the project the page was showing, so the next page opens on it. */
 export type CrewPlace =
-  /** Settings › Crew itself: the page the Review tab will be, until it exists. */
+  /** Settings › Crew itself: the page whose rows open the other Crew pages. */
   | { page: "crew" }
   | { page: "capacity"; project?: string }
   /** `from` is the page whose link opens the map, so the map can offer the way back to it. */
