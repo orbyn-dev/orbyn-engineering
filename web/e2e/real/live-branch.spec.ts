@@ -1,0 +1,52 @@
+import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openExplorer, openPanelTab, startProject, type Service } from "./service";
+
+/**
+ * A checkout or commit made outside the app, in the project folder, reaches an open window without a reload: the title bar's
+ * branch, the explorer's row and the Changes panel all follow it. The branch comes from the service's own `vcs-branch` stream
+ * (a real orbynd watching a real Git checkout), not from frames injected in the page. Not asserted: a detached HEAD, a
+ * worktree other than the primary checkout, or a service with no shared stream.
+ */
+let service: Service;
+let projectId = "";
+
+const git = (...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { cwd: service.repo, encoding: "utf8" }).trim();
+
+test.beforeAll(async () => {
+  ({ service, projectId } = await startProject({ fakeEngines: true }));
+});
+test.afterAll(async () => { await service?.stop(); });
+
+test("an outside checkout and commit move the title bar, the explorer row and the Changes panel without a reload", async ({ page }) => {
+  const before = git("rev-parse", "--abbrev-ref", "HEAD");
+  const next = "live-branch-outside";
+  const { id } = await service.api<{ id: string }>("POST", "/api/threads", {
+    project_id: projectId, engine: "codex", model: null, title: "Live branch", worktree: null, skill_profile: null,
+  });
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${service.page}#/threads/${id}`);
+  const crumb = page.locator(".page-sub");
+  await expect(crumb).toContainText(before, { timeout: 30_000 });
+  const tree = await openExplorer(page);
+  await expect(tree.getByRole("treeitem", { name: new RegExp(before) }).first()).toBeVisible();
+  const panel = await openPanelTab(page, "Diff");
+  await expect(panel.locator("[data-diff-file]")).toHaveCount(0);
+
+  // The window stays on this page from here: nothing below reloads or navigates.
+  const url = page.url();
+  git("checkout", "-q", "-b", next);
+  writeFileSync(join(service.repo, "live.txt"), "one\n");
+  git("add", "live.txt");
+  git("commit", "-qm", "Outside commit");
+  writeFileSync(join(service.repo, "live.txt"), "one\ntwo\n");
+
+  await expect(crumb).toContainText(next, { timeout: 30_000 });
+  await expect(crumb).not.toContainText(before);
+  await expect(tree.getByRole("treeitem", { name: new RegExp(next) }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(panel.locator("[data-diff-file='live.txt']")).toBeVisible({ timeout: 30_000 });
+  expect(page.url()).toBe(url);
+});
