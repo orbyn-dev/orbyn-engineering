@@ -2,8 +2,10 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
+import type { ServiceProcess } from "../../../generated/ServiceProcess";
 import { createEngineHostMock } from "../../../../mock/engineHost";
 import { type HostRow, setEngineHostApi, processLine, runningFor } from "../../enginehost";
+import { ServiceProcesses } from "../maintenance/Processes";
 import { HostProcessRows, useHostProcesses } from "./HostProcesses";
 
 afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); });
@@ -127,4 +129,30 @@ it("cuts a failure message the service chose before the Stop question shows it",
   expect(alert.textContent!.length).toBeLessThan(330);
   expect(baseElement.querySelector("dialog b")).toBeNull();
   expect(screen.queryByRole("button", { name: /anyway/ })).toBeNull();
+});
+
+function Maintenance({ processes }: { processes: ServiceProcess[] }) {
+  const { rows, reload } = useHostProcesses();
+  return <ServiceProcesses processes={processes} hosts={rows} reloadHosts={reload} canPause={false} onPause={() => undefined} onStop={() => undefined} />;
+}
+
+it("enginehost-maint-processes-readonly, enginehost-maint-processes-readonly-narrow: with no stop or restart route a host is a status line with nothing on its right, and the ordinary process keeps its Stop", async () => {
+  const sample = hosts().map((row): HostRow => (row.id === "codex" ? { id: "codex", name: "Codex", state: "restarting", restart_count: 2, can_retry: false } : row));
+  // Idle, never started and mismatched hosts are not processes: Muse, Pi and Old stay out.
+  setEngineHostApi({ ...createEngineHostMock({ hosts: sample }), writable: false });
+  const dev: ServiceProcess = { pid: 5173, parent: null, name: "localhost:5173", memory_bytes: 0, running_seconds: 38 * 60, started: 0, paused_seconds: null };
+  render(<Maintenance processes={[dev]} />);
+  await screen.findByText("Claude Code engine host");
+  const titles = screen.getAllByRole("listitem").map((item) => item.querySelector(".setting-line-title")?.textContent);
+  expect(titles).toEqual(["Claude Code engine host", "Cursor engine host", "Codex engine host", "OpenCode engine host", "localhost:5173"]);
+  expect(screen.getByText("Running 3 h 4 min · orbyn-engine-host 0.1.0")).toBeVisible();
+  expect(screen.getByText("Running 1 h 12 min · shared by every Cursor thread")).toBeVisible();
+  expect(screen.getByText("Restarting · restarted 2 times")).toBeVisible();
+  expect(screen.getByText("Can’t start · stopped 5 times in 5 minutes")).toBeVisible();
+  expect(screen.getByText("Running 38m")).toBeVisible();
+  // No Stop, no Restart, nothing greyed out on a host; the one button on the page is the ordinary process's red Stop.
+  const buttons = screen.getAllByRole("button");
+  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["Stop localhost:5173"]);
+  expect(buttons[0]).toHaveTextContent("Stop");
+  expect(buttons[0]).toHaveClass("set-red-link");
 });

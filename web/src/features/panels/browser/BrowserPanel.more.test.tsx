@@ -1,0 +1,106 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { PreviewTab } from "../../../api/types";
+import { BrowserPanel } from "./BrowserPanel";
+import { useBrowserPanels } from "./browserPanels";
+
+class FakeSocket {
+  onmessage: ((event: { data: string }) => void) | null = null;
+  close() {}
+}
+
+beforeEach(() => {
+  useBrowserPanels.setState({ moved: {} });
+  vi.stubGlobal("WebSocket", FakeSocket);
+});
+
+/** One open tab, with the posts the page sends recorded for the test to read. */
+function serve(over: Partial<PreviewTab> = {}) {
+  const tab: PreviewTab = {
+    id: "one", thread_id: "t", url: "http://localhost:5173/login", title: "Acme", control: "none", recording: false, viewers: 0,
+    width: 1280, height: 800, can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
+    mobile: false, private: false, profile: null, opened_by: "person", crashed: false, ...over,
+  };
+  const posts: { path: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method === "POST") posts.push({ path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+    const body = path === "/api/shell" ? { attached: false, windows: 1, facts: {} } : path.endsWith("/previews") ? [tab] : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  return posts;
+}
+
+/** The panel with its tab loaded and the more menu open. */
+async function openMore() {
+  const user = userEvent.setup();
+  render(<BrowserPanel threadId="t" />);
+  await screen.findAllByRole("tab");
+  await user.click(screen.getByRole("button", { name: "More page actions" }));
+  return { user, menu: await screen.findByRole("menu") };
+}
+
+describe("the Preview's more menu", () => {
+  it("preview-more-menu: lists the menu's items in order, plain, with the last two in the danger colour and no Open DevTools", async () => {
+    serve();
+    const { menu } = await openMore();
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Hard reload",
+      "Zoom in",
+      "Zoom out",
+      "Actual size",
+      "Appearance",
+      "Show device toolbar",
+      "Float over chat",
+      "Move to another panel",
+      "Open in separate window",
+      "Clear cookies",
+      "Clear cache",
+    ]);
+    // No key hints or icons beside the labels.
+    expect(menu.querySelector(".menu-shortcut")).toBeNull();
+    expect(menu.querySelector("svg:not(.menu-chev)")).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: "Clear cookies" })).toHaveAttribute("data-destructive", "true");
+    expect(within(menu).getByRole("menuitem", { name: "Clear cache" })).toHaveAttribute("data-destructive", "true");
+    expect(within(menu).getByRole("menuitem", { name: "Hard reload" })).not.toHaveAttribute("data-destructive");
+    expect(within(menu).getByRole("menuitem", { name: "Appearance" })).toHaveAttribute("aria-haspopup", "menu");
+    expect(screen.queryByRole("menuitem", { name: /DevTools/ })).toBeNull();
+  });
+
+  it("preview-more-appearance: Appearance opens System, Light and Dark with the tab's choice marked, and a choice is sent for this tab", async () => {
+    const posts = serve({ appearance: "dark" });
+    const { user } = await openMore();
+    await user.click(screen.getByRole("menuitem", { name: "Appearance" }));
+    const submenu = await screen.findByRole("menu", { name: "Appearance" });
+    expect(within(submenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["System", "Light", "Dark"]);
+    expect(within(submenu).getByRole("menuitem", { name: "Dark" })).toHaveAttribute("aria-current", "true");
+    expect(within(submenu).getByRole("menuitem", { name: "System" })).not.toHaveAttribute("aria-current");
+    await user.click(within(submenu).getByRole("menuitem", { name: "Light" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/threads/t/previews/one/view", body: { appearance: "light" } }]));
+  });
+
+  it("preview-more-zoom: Zoom in, Zoom out and Actual size step the page 25% at a time", async () => {
+    const posts = serve({ zoom: 1.25 });
+    const { user, menu } = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "Actual size" })).toBeEnabled();
+    await user.click(within(menu).getByRole("menuitem", { name: "Zoom in" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "More page actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Zoom out" }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    await user.click(screen.getByRole("button", { name: "More page actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Actual size" }));
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts.map((post) => post.path)).toEqual(Array(3).fill("/api/threads/t/previews/one/view"));
+    expect(posts.map((post) => post.body)).toEqual([{ zoom: 1.5 }, { zoom: 1 }, { zoom: 1 }]);
+  });
+
+  it("preview-more-zoom: Actual size is disabled while the page is at 100%", async () => {
+    serve({ zoom: 1 });
+    const { menu } = await openMore();
+    expect(within(menu).getByRole("menuitem", { name: "Actual size" })).toBeDisabled();
+    expect(within(menu).getByRole("menuitem", { name: "Zoom in" })).toBeEnabled();
+    expect(within(menu).getByRole("menuitem", { name: "Zoom out" })).toBeEnabled();
+  });
+});

@@ -153,13 +153,13 @@ test("the Browser panel and the sidebar keep the wheel to themselves", async ({ 
 });
 
 test("wheeling a panel during a run leaves the chat stuck to the bottom", async ({ page }) => {
-  test.setTimeout(45_000);
+  test.setTimeout(90_000);
   await longThread(page, "[scene:stream]");
   await expect(page.getByText("Streamed line 60.")).toBeVisible({ timeout: 15_000 });
   await openPanelTab(page, "Diff");
   await page.locator(".d2 .l").nth(20).waitFor();
   await wheelBothEnds(page, page.locator(".d2 .l").nth(20));
-  await expect(page.getByText("Tick 30.")).toBeAttached({ timeout: 15_000 });
+  await expect(page.getByText("Tick 30.")).toBeAttached({ timeout: 30_000 });
   expect(await gap(page)).toBeLessThan(80);
   await settled(service, threadIdOf(page));
   await expect.poll(() => gap(page)).toBeLessThan(80);

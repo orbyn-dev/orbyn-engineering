@@ -69,7 +69,7 @@ describe("the Browser without the network", () => {
 });
 
 describe("the Browser while the Orbyn service is away", () => {
-  it("stays usable and turns off only what sends to the thread, with a line that says why", async () => {
+  it("conn-service-down-browser: stays usable and turns off only what sends to the thread, with a line that says why", async () => {
     serve("http://localhost:5173/login");
     useConnection.setState({ serviceDown: true });
     render(<BrowserPanel threadId="t" />);

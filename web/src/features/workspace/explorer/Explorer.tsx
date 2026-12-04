@@ -21,6 +21,7 @@ import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
 import { arrangeThreads, attentionRank } from "../sidebar/groups";
 import { ExplorerRow, type RowHandlers } from "./ExplorerRow";
 import { useExplorerWatch } from "./watch";
+import { useBranchWatch } from "./liveBranch";
 import { LeftBarSwitch } from "./LeftBarSwitch";
 import { buildRows, checkoutFileTarget, fileMention, threadPathOf, type Row, type ThreadCheckout } from "./model";
 import { RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
@@ -114,6 +115,8 @@ export function Explorer({ route }: { route: Route }) {
   );
 
   useExplorerWatch(rows);
+  // A checkout or commit made outside the app moves the branch a row draws.
+  useBranchWatch();
 
   // A row that waits for its data asks for it: a folder is read when it is unfolded, not before.
   useEffect(() => {

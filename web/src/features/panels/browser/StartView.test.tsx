@@ -143,3 +143,18 @@ describe("the Browser start view's profiles, servers and recent pages", () => {
     expect(screen.queryByRole("list", { name: "Recent pages" })).not.toBeInTheDocument();
   });
 });
+
+describe("the Browser panel with no page open", () => {
+  it("x-browser-empty: with no page open and nothing listed, the heading and the two-sentence line are all it draws", async () => {
+    serveAll();
+    const { container } = render(<StartView threadId="t-empty" onOpen={() => undefined} profile="" setProfile={() => undefined} isPrivate={false} />);
+    expect(await screen.findByRole("heading", { name: "No preview yet" })).toBeVisible();
+    expect(
+      screen.getByText("Type a URL above, or run a dev script. Browser-ready localhost servers running when you open this tab are listed here."),
+    ).toBeVisible();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+    expect(container.querySelector(".browser-start")?.children).toHaveLength(2);
+  });
+});

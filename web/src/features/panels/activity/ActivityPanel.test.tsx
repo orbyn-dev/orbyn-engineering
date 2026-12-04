@@ -1,7 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { Thread } from "../../../api/types";
 import { useThreadLogs } from "../../../product/state/threadLogs";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { TimelineEntry } from "../../../product/timeline/types";
 import { ActivityPanel } from "./ActivityPanel";
@@ -40,4 +43,62 @@ it("x-activity-filtered: filters the calls by kind, the summary keeps counting e
   await user.click(screen.getByRole("radio", { name: "Edits" }));
   expect(screen.getByText("Nothing matches this filter")).toBeInTheDocument();
   expect(document.querySelector(".timeline")).toBeNull();
+});
+
+describe("panel-activity frames", () => {
+  const thread = { id: "t", active_run: null } as unknown as Thread;
+  const entry = (seq: number, ts: string, label: string, detail: string | null = null, tone: TimelineEntry["tone"] = "neutral"): TimelineEntry => ({ seq, ts, label, detail, tone });
+
+  // The calls of the frame's thread, oldest first: seven calls over 1m 16s, an approval waiting at the end.
+  const timeline: TimelineEntry[] = [
+    entry(1, "2026-11-08T14:01:20Z", "Tool: Read"),
+    entry(2, "2026-11-08T14:01:20Z", "Tool: Read"),
+    entry(3, "2026-11-08T14:01:21Z", "Tool: Search"),
+    entry(4, "2026-11-08T14:01:57Z", "Tool: Edit"),
+    entry(5, "2026-11-08T14:01:57Z", "Files changed", "1 file"),
+    entry(6, "2026-11-08T14:01:58Z", "Tool: Bash"),
+    entry(7, "2026-11-08T14:02:12Z", "Tool: Edit"),
+    entry(8, "2026-11-08T14:02:12Z", "Files changed", "1 file"),
+    entry(9, "2026-11-08T14:02:36Z", "Tool: Bash"),
+    entry(10, "2026-11-08T14:02:41Z", "Approval requested", "Run git push origin fix/login", "attention"),
+  ];
+
+  beforeEach(() => {
+    useUi.setState({ timestampFormat: "24-hour" });
+    useWorkspace.setState({ threads: { t: thread } });
+    useThreadLogs.setState({ logs: { t: { ...emptyLog, timeline } }, streams: {}, prompts: {} });
+  });
+
+  const listed = () => screen.getAllByRole("listitem").map((item) => item.querySelector(".timeline-label")?.textContent);
+
+  it("panel-activity: lists the thread's activity newest first with a clock time, and counts the calls and the time they took", () => {
+    render(<ActivityPanel threadId="t" />);
+    const filter = screen.getByRole("radiogroup", { name: "Activity filter" });
+    expect(within(filter).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["All", "Commands", "Edits"]);
+    expect(within(filter).getByRole("radio", { name: "All" })).toBeChecked();
+    expect(screen.getByText("7 calls · 1m 16s")).toBeVisible();
+    // Newest first: the approval waiting on the person leads, then the calls back to the first read.
+    expect(listed()).toEqual(["Approval requested", "Tool: Bash", "Files changed", "Tool: Edit", "Tool: Bash", "Files changed", "Tool: Edit", "Tool: Search", "Tool: Read", "Tool: Read"]);
+    const first = screen.getAllByRole("listitem")[0]!;
+    expect(within(first).getByText("Run git push origin fix/login")).toBeVisible();
+    expect(first).toHaveAttribute("data-tone", "attention");
+    const clock = first.querySelector("time")!;
+    expect(clock).toHaveAttribute("datetime", "2026-11-08T14:02:41Z");
+    expect(clock.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(screen.getAllByText("1 file")).toHaveLength(2);
+  });
+
+  it("panel-activity: Commands and Edits filter the list, and a filter with no match says so", async () => {
+    const user = userEvent.setup();
+    render(<ActivityPanel threadId="t" />);
+    await user.click(screen.getByRole("radio", { name: "Commands" }));
+    expect(listed()).toEqual(["Tool: Bash", "Tool: Bash"]);
+    await user.click(screen.getByRole("radio", { name: "Edits" }));
+    expect(listed()).toEqual(["Files changed", "Tool: Edit", "Files changed", "Tool: Edit"]);
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(10);
+    act(() => useThreadLogs.setState({ logs: { t: { ...emptyLog, timeline: [entry(1, "2026-11-08T14:01:20Z", "Tool: Read")] } } }));
+    await user.click(await screen.findByRole("radio", { name: "Commands" }));
+    expect(screen.getByText("Nothing matches this filter")).toBeVisible();
+  });
 });

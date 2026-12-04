@@ -136,6 +136,8 @@ test("the database notice appears only past 1 GiB reclaimable", async ({ page })
 });
 
 test("Maintenance lists the service's processes and can stop one", async ({ page }) => {
+  // It starts its own service, a thread and a process that must run over 2 s; alone it takes about 20 s of the default 30.
+  test.setTimeout(90_000);
   const { service: own, projectId } = await startProject({ scenes: true });
   try {
     await page.goto(`${own.page}#/new/${projectId}`);

@@ -42,7 +42,7 @@ function serve(attached = false) {
   return { calls, tabs };
 }
 
-it("moves the selected live tab between two panels without opening or deleting a browser", async () => {
+it("preview-more-moved: moves the selected live tab between two panels without opening or deleting a browser", async () => {
   const { calls } = serve();
   const user = userEvent.setup();
   render(<BrowserPanel threadId="t" />);

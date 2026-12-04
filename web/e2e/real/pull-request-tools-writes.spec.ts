@@ -10,7 +10,8 @@ import { startProject, settled, type PullFixture, type Service } from "./service
  *
  * Not covered, and why: a non-GitHub project for the ci tools' "GitHub only" refusal would need a second forge in this one
  * service, and the GitHub fixture makes the other CLIs fail; the crew-worker refusal is Core-test-only (tests.rs); comment
- * replies and line comments are the respond/comment paths already covered, not the plain comment this spec asserts.
+ * replies and line comments are the respond/comment paths already covered, not the plain comment this spec asserts. The tools'
+ * own `draft` (update) and `delete_branch` (merge) arguments are asserted at the end.
  */
 
 test.setTimeout(90_000);
@@ -44,6 +45,8 @@ const fixtures: PullFixture[] = [
     ],
   },
   { number: 23, title: "Ship it", headRefName: "ship", author: { login: "grace" }, headRefOid: HEAD },
+  { number: 24, title: "Ship and tidy", headRefName: "ship-tidy", author: { login: "grace" }, headRefOid: HEAD },
+  { number: 25, title: "Toggle draft", headRefName: "toggle-draft", author: { login: "ada" } },
 ];
 
 let service: Service;
@@ -222,4 +225,40 @@ test("ci_logs reads one check's redacted last 32 KiB, and ci_rerun re-runs only 
   expect(answerOf(answer)).toEqual({ rerun: true, number: 22, check: "ci" });
   expect(service.ghCalls().slice(before)).toEqual([checks(22), ["run", "rerun", "123", "--failed"]]);
   await audited("orbyn_pull_request_ci_rerun", "git.ci_rerun", "22");
+});
+
+test("update's draft argument marks a pull request as draft and ready with `pr ready`, and sends no `pr edit` for it alone", async () => {
+  const thread = await newThread("Draft toggle");
+  await allow(thread);
+  expect(service.ghPull(25).isDraft).toBeFalsy();
+
+  let before = service.ghCalls().length;
+  let answer = await call(thread, "orbyn_pull_request_update", { number: 25, draft: true });
+  expect(answer).toContain("tool error=false");
+  expect(service.ghCalls().slice(before)).toEqual([["pr", "ready", "25", "--undo"], view(25), checks(25)]);
+  expect(service.ghPull(25).isDraft).toBe(true);
+  expect(answerOf(answer)).toMatchObject({ number: 25 });
+
+  before = service.ghCalls().length;
+  answer = await call(thread, "orbyn_pull_request_update", { number: 25, draft: false });
+  expect(answer).toContain("tool error=false");
+  expect(service.ghCalls().slice(before)).toEqual([["pr", "ready", "25"], view(25), checks(25)]);
+  expect(service.ghPull(25).isDraft).toBe(false);
+  await audited("orbyn_pull_request_update", "git.pull_update", "25");
+});
+
+test("merge's delete_branch argument adds `--delete-branch` to the one merge call", async () => {
+  const thread = await newThread("Merge and tidy");
+  await allow(thread);
+  const read = await call(thread, "orbyn_pull_request_read", { number: 24 });
+  const head = String(answerOf(read).head_sha);
+  const before = service.ghCalls().length;
+  const merged = await call(thread, "orbyn_pull_request_merge", { number: 24, method: "squash", head_sha: head, delete_branch: true });
+  expect(merged).toContain("tool error=false");
+  expect(answerOf(merged)).toEqual({ merged: true, number: 24, method: "squash" });
+  const calls = service.ghCalls().slice(before);
+  expect(calls.filter((one) => one[0] === "pr" && one[1] === "merge")).toEqual([
+    ["pr", "merge", "24", "--squash", "--delete-branch", "--match-head-commit", HEAD],
+  ]);
+  expect(service.ghPull(24).state).toBe("MERGED");
 });

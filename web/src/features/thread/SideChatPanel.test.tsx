@@ -127,7 +127,7 @@ it("does not show a side chat that belongs to another thread", () => {
   expect(screen.queryByTestId("composer")).toBeNull();
 });
 
-it("marks a running side chat live and disables Bring back while the parent runs", () => {
+it("panel-side: marks a running side chat live and disables Bring back while the parent runs", () => {
   const parent = thread({
     active_run: { id: "r", thread_id: "t-done", state: "running", error: null, started_at: "", ended_at: null },
   });
