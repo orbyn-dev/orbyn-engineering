@@ -3,14 +3,15 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 /**
  * shell-thread-row-actions in a browser, on the mock: a sidebar thread row's Snooze and Settle strip is hidden at rest,
  * appears on pointer hover and on keyboard focus (and stays while focus is inside it), goes away when the pointer or focus
- * leaves, and on a narrow touch window a left swipe reveals it and a right swipe puts it away. Visibility is read from the
- * computed style, which is what the fade and the Tab order follow. Not asserted: Tab from a focused row into its Snooze and Settle buttons (the row's hover card, once open, takes that Tab and closes, so focus never reaches the strip: reported separately), the fade's timing curve, the strip's
- * gradient, or the multi-selected row that always shows it.
+ * leaves, and on a narrow touch window a left swipe reveals it and a right swipe puts it away. Tab from a focused row reaches
+ * Snooze then Settle, and Shift+Tab walks back, under both motion preferences. Visibility is read from the computed style,
+ * which is what the fade and the Tab order follow. Not asserted: the fade's timing curve, the strip's gradient, or the
+ * multi-selected row that always shows it.
  */
 // A narrow window shows the thread list only on the home route; a thread route hides it behind the chat.
-async function open(page: Page, width: number, to = "/%23/threads/t-done") {
+async function open(page: Page, width: number, to = "/%23/threads/t-done", motion: "reduce" | "no-preference" = "reduce") {
   await page.setViewportSize({ width, height: 800 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ reducedMotion: motion });
   await page.goto(`/__mock/scenario/default?to=${to}`);
   const rows = page.locator(".thread-row");
   await expect(rows.nth(1)).toBeVisible();
@@ -72,3 +73,32 @@ test("shell-thread-row-actions: on a narrow touch window a left swipe reveals th
   await touch("pointerup", 190);
   await expect(row.getByRole("button", { name: "Snooze thread" })).toBeHidden();
 });
+
+// The hover card opens on focus after 150 ms. Tab from the focused row must still land on Snooze, then Settle, and Shift+Tab must
+// walk back, with the strip staying visible the whole way, under either motion preference.
+for (const motion of ["no-preference", "reduce"] as const) {
+  test(`shell-thread-row-actions: Tab from a focused row reaches Snooze then Settle and Shift+Tab walks back, with ${motion === "reduce" ? "reduced" : "full"} motion`, async ({ page }) => {
+    const rows = await open(page, 1400, "/%23/threads/t-done", motion);
+    await expect(rows.nth(1)).toBeVisible();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const focused = page.locator("a.thread-row:focus");
+    for (let presses = 0; presses < 60 && (await focused.count()) === 0; presses += 1) await page.keyboard.press("Tab");
+    await expect(focused).toHaveCount(1);
+    await focused.first().evaluate((element) => element.setAttribute("data-probe-row", ""));
+    const row = page.locator("a.thread-row[data-probe-row]");
+    const snooze = row.getByRole("button", { name: "Snooze thread" });
+    const settle = row.getByRole("button", { name: "Settle thread" });
+    await expect(snooze).toBeVisible();
+    // Past the hover card's delay, so the card is open when Tab is pressed.
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Tab");
+    await expect(snooze).toBeFocused();
+    await expect(settle).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(settle).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(snooze).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(row).toBeFocused();
+  });
+}
