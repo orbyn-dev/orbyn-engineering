@@ -9,20 +9,23 @@ import { EditorSurface } from "./EditorSurface";
 import { fileKey, isDirty, saveSession, useEditorSessions } from "./editorSessions";
 import { movedFromTab } from "../../../product/state/fileTabMoves";
 import { endingLabel, endingsOf, toLF } from "./editorModel";
+import { OpenedInFull } from "./LargeFile";
 
 /**
  * A text file of the thread's own checkout, edited in place (editor-default, -unsaved, -conflict, -save-error). Saving goes
  * through the service's write route, which checks the path and writes only if the file is still what this edit started
  * from; nothing is saved on its own.
  */
-export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, repoName, locked = false, onReload }: { threadId: string; tabId: string; path: string; file: FileContent; line: number | null; cwd: string; /** Another repository of the thread whose worktree holds `path`: the read, the write and the line comments carry it. */ repoId?: string; /** That repository's name, so a line comment says where the file is. */ repoName?: string; /** The worktree is locked: the file reads, and nothing is saved. */ locked?: boolean; onReload(): void }) {
+export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, repoName, locked = false, openedInFull = false, onReload }: { threadId: string; tabId: string; path: string; file: FileContent; line: number | null; cwd: string; /** Another repository of the thread whose worktree holds `path`: the read, the write and the line comments carry it. */ repoId?: string; /** That repository's name, so a line comment says where the file is. */ repoName?: string; /** The worktree is locked: the file reads, and nothing is saved. */ locked?: boolean; /** editor-large: the file is over the plain read's cap and was opened in full on request, so it says it may be slow and reads again in full. */ openedInFull?: boolean; onReload(fresh: FileContent): void }) {
   const key = fileKey(threadId, cwd, path, repoId);
+  // The file's permissions forbid writing (the service says so on the read), or its worktree is locked: it reads, nothing is saved.
+  const frozen = locked || file.read_only === true;
   const session = useEditorSessions((state) => state.sessions[key]);
   // A session that goes missing while the file is showing (given up on a close that was then cancelled) is made again.
   const missing = session === undefined;
   // A session of this file from an earlier visit carries unsaved text; a clean one is replaced by what the file holds now.
   useLayoutEffect(() => {
-    if (locked) return;
+    if (frozen) return;
     // A moved or renamed file's new tab takes the old tab's session: its unsaved text, revision and line stay put.
     const from = movedFromTab(tabId);
     const previous = from === undefined ? undefined : Object.values(useEditorSessions.getState().sessions).find((session) => session.tabs.includes(from) && session.threadId === threadId && session.cwd === cwd && session.repoId === repoId);
@@ -42,7 +45,7 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
       text: toLF(file.content), saved: toLF(file.content), ...endingsOf(file.content),
       revision: file.revision, saving: false, trouble: null,
     });
-  }, [key, tabId, threadId, cwd, path, repoId, file.content, file.revision, locked, missing, line]);
+  }, [key, tabId, threadId, cwd, path, repoId, file.content, file.revision, frozen, missing, line]);
   const { patch } = useEditorSessions.getState();
   const text = session?.text ?? toLF(file.content);
 
@@ -55,16 +58,16 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
     [key],
   );
   useEffect(() => {
-    useEditorSessions.getState().lock(threadId, tabId, locked);
+    useEditorSessions.getState().lock(threadId, tabId, frozen);
     return () => useEditorSessions.getState().lock(threadId, tabId, false);
-  }, [threadId, tabId, locked]);
+  }, [threadId, tabId, frozen]);
   const trouble = session?.trouble ?? null;
 
   const reload = async () => {
     try {
-      const fresh = repoId === undefined ? await readThreadFile(threadId, path) : await readThreadFile(threadId, path, undefined, repoId);
+      const fresh = repoId === undefined ? await readThreadFile(threadId, path, undefined, undefined, openedInFull) : await readThreadFile(threadId, path, undefined, repoId, openedInFull);
       patch(key, { text: toLF(fresh.content), saved: toLF(fresh.content), ...endingsOf(fresh.content), revision: fresh.revision, trouble: null });
-      onReload();
+      onReload(fresh);
     } catch (failure) {
       patch(key, { trouble: { kind: "error", reason: toFailure(failure).message } });
     }
@@ -74,7 +77,9 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
 
   const dirty = session ? isDirty(session) : false;
   const ends = session ?? endingsOf(file.content);
-  if (locked) {
+  // editor-large: said once the file is open, under any trouble the editor has to report.
+  const slow = openedInFull ? <OpenedInFull size={file.size} /> : null;
+  if (frozen) {
     return (
       <EditorSurface
         path={path}
@@ -83,10 +88,14 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
         reveal={line}
         standing="read-only"
         banner={
-          <div className="x2banner" role="status">
-            <Lock size={14} aria-hidden />
-            <span>This worktree is locked. Files open read-only.</span>
-          </div>
+          locked ? (
+            <div className="x2banner" role="status">
+              <Lock size={14} aria-hidden />
+              <span>This worktree is locked. Files open read-only.</span>
+            </div>
+          ) : (
+            slow
+          )
         }
       />
     );
@@ -153,7 +162,9 @@ export function FileEditor({ threadId, tabId, path, file, line, cwd, repoId, rep
               </Button>
             </div>
           </div>
-        ) : null
+        ) : (
+          slow
+        )
       }
     />
   );
