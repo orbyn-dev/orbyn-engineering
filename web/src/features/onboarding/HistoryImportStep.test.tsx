@@ -24,9 +24,9 @@ beforeEach(() => {
   mock = installMockFetch();
 });
 
-it("opening the import step writes nothing until Import is pressed (frame welcome-history-importing)", async () => {
+it("welcome-history: opening the import step writes nothing until Import is pressed (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
-  render(<HistoryImportStep sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
   // The ready state is on screen, its heading has focus, and no import has run.
   expect(screen.getByRole("heading", { name: "Bring in your agent history" })).toHaveFocus();
   expect(imports()).toEqual([]);
@@ -43,7 +43,7 @@ it("opening the import step writes nothing until Import is pressed (frame welcom
 it("Skip finishes the welcome without importing (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   const onFinish = vi.fn();
-  render(<HistoryImportStep sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={onFinish} />);
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={onFinish} />);
   await user.click(screen.getByRole("button", { name: "Skip" }));
   expect(onFinish).toHaveBeenCalledTimes(1);
   expect(imports()).toEqual([]);
@@ -52,15 +52,15 @@ it("Skip finishes the welcome without importing (frame welcome-history-importing
 it("Back from the ready state starts nothing (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   const onBack = vi.fn();
-  render(<HistoryImportStep sessions={[session("h1"), session("h2")]} onBack={onBack} onFinish={() => undefined} />);
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={onBack} onFinish={() => undefined} />);
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(onBack).toHaveBeenCalledTimes(1);
   expect(imports()).toEqual([]);
 });
 
-it("imports each session, shows progress and the heading takes focus (frame welcome-history-importing)", async () => {
+it("welcome-history-importing: imports each session, shows progress and the heading takes focus (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
-  render(<HistoryImportStep sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   // Focus moves to the progress-step heading for screen-reader and keyboard users.
   expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toHaveFocus();
@@ -77,7 +77,7 @@ it("imports each session, shows progress and the heading takes focus (frame welc
 it("keeps Finish off until the import settles, then calls onFinish (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   const onFinish = vi.fn();
-  render(<HistoryImportStep sessions={[session("h1")]} onBack={() => undefined} onFinish={onFinish} />);
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1")]} onBack={() => undefined} onFinish={onFinish} />);
   await user.click(screen.getByRole("button", { name: "Import 1 session" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Finish" }));
@@ -87,7 +87,7 @@ it("keeps Finish off until the import settles, then calls onFinish (frame welcom
 it("Run in background closes the welcome while the import carries on (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   const onFinish = vi.fn();
-  render(<HistoryImportStep sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={onFinish} />);
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={onFinish} />);
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   // Run in background is always available: it does not wait for the import to settle.
   await user.click(screen.getByRole("button", { name: "Run in background" }));
@@ -99,7 +99,7 @@ it("imports each session once and keeps the progress when the step is left and r
   // Hold the first import's reply so the step is left (Back) mid-import and re-entered (Continue).
   const held = holdFetch("POST", "/api/history/import", { times: 1 });
   const sessions = [session("h1"), session("h2")];
-  const first = render(<HistoryImportStep sessions={sessions} onBack={() => undefined} onFinish={() => undefined} />);
+  const first = render(<HistoryImportStep onScanAgain={async () => undefined} sessions={sessions} onBack={() => undefined} onFinish={() => undefined} />);
   // Press Import, then the first session's import is on its way, held before its reply lands.
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   await waitFor(() => expect(imports()).toHaveLength(1));
@@ -108,7 +108,7 @@ it("imports each session once and keeps the progress when the step is left and r
   held.release();
   // Continue: a fresh step over the same scan observes the running task instead of starting another,
   // so it shows the progress view directly, never the ready state.
-  render(<HistoryImportStep sessions={sessions} onBack={() => undefined} onFinish={() => undefined} />);
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={sessions} onBack={() => undefined} onFinish={() => undefined} />);
   expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
   // Each session was imported exactly once across both mounts; the progress carried on, it did not restart.
@@ -122,7 +122,7 @@ it("imports each session once and keeps the progress when the step is left and r
 it("counts a failed session and names where to retry it (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
   mock.fail("/api/history/import", 1);
-  render(<HistoryImportStep sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   await waitFor(() => expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100"));
   expect(screen.getByText(/1 session couldn't be imported/)).toBeInTheDocument();

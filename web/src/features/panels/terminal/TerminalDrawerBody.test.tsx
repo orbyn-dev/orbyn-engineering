@@ -91,7 +91,7 @@ describe("terminal drawer", () => {
     expect(document.querySelector(".term-wait")).toBeNull();
   });
 
-  it("marks a tab by how its process is doing and closes it from its own button", async () => {
+  it("x-term-tabs: marks a tab by how its process is doing and closes it from its own button", async () => {
     const user = await show([terminal({}), terminal({ id: "t3", group: "g3", title: "build", alive: false, exit_code: 0 }), terminal({ id: "t4", group: "g4", title: "lint", alive: false, exit_code: 2 })]);
     expect(screen.getAllByLabelText("Working")).not.toHaveLength(0);
     expect(screen.getByLabelText("Finished")).toBeInTheDocument();
@@ -100,7 +100,7 @@ describe("terminal drawer", () => {
     await waitFor(() => expect(deletes()).toEqual(["/api/threads/th/terminals/t3"]));
   });
 
-  it("shows how long a running process has gone, and clears or interrupts it", async () => {
+  it("x-term-running: shows how long a running process has gone, and clears or interrupts it", async () => {
     const clear = vi.fn();
     const interrupt = vi.fn();
     const stop = registerTerminal(terminalKey("th", "t2"), { clear, write: vi.fn(), interrupt, output: () => "", find: vi.fn(), onResults: () => () => undefined });
@@ -113,7 +113,7 @@ describe("terminal drawer", () => {
     stop();
   });
 
-  it("says a command failed with its code, sends the output to the agent and runs it again", async () => {
+  it("x-term-failed: says a command failed with its code, sends the output to the agent and runs it again", async () => {
     const stop = registerTerminal(terminalKey("th", "t2"), { clear: vi.fn(), write: vi.fn(), interrupt: vi.fn(), output: () => "1 failed | 47 passed", find: vi.fn(), onResults: () => () => undefined });
     const user = await show([terminal({ alive: false, exit_code: 1 })]);
     expect(screen.getByText("Exited with code 1")).toBeInTheDocument();
@@ -124,14 +124,14 @@ describe("terminal drawer", () => {
     stop();
   });
 
-  it("keeps the output of a process that ended and offers Close tab", async () => {
+  it("x-term-ended: keeps the output of a process that ended and offers Close tab", async () => {
     const user = await show([terminal({ alive: false, exit_code: 0 })]);
     expect(screen.getByText("Ended")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Close tab" }));
     await waitFor(() => expect(deletes()).toEqual(["/api/threads/th/terminals/t2"]));
   });
 
-  it("offers Clear, Copy and Watch from a tab's right-click menu, and End process only while it runs, after the split choices", async () => {
+  it("x-term-menu: offers Clear, Copy and Watch from a tab's right-click menu, and End process only while it runs, after the split choices", async () => {
     const user = await show([terminal({})]);
     await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: /npm test/ }) });
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Split right", "Split down", "Clear output", "Copy all output", "Clear all blocks…", "Watch only", "End process"]);
@@ -179,7 +179,7 @@ describe("terminal drawer", () => {
     await waitFor(() => expect(deletes()).toEqual(["/api/threads/th/terminals/t2", "/api/threads/th/terminals/t3"]));
   });
 
-  it("has Maximise and Collapse at the end of the row, a plus that opens a terminal, and no Close terminal or splits", async () => {
+  it("x-term-tabs: has Maximise and Collapse at the end of the row, a plus that opens a terminal, and no Close terminal or splits", async () => {
     const onClose = vi.fn();
     const onToggleMaximize = vi.fn();
     serve([terminal({})]);
@@ -196,7 +196,7 @@ describe("terminal drawer", () => {
     await waitFor(() => expect(opened()).toEqual([{}]));
   });
 
-  it("says No terminals open once every tab is closed, and offers New terminal", async () => {
+  it("x-term-empty: says No terminals open once every tab is closed, and offers New terminal", async () => {
     serve([]);
     const user = userEvent.setup();
     render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
@@ -206,7 +206,7 @@ describe("terminal drawer", () => {
     await waitFor(() => expect(opened()).toEqual([{}]));
   });
 
-  it("searches the output: Ctrl+F opens the field, Enter moves to the next match, and the count says where you are", async () => {
+  it("x-term-search: searches the output: Ctrl+F opens the field, Enter moves to the next match, and the count says where you are", async () => {
     const find = vi.fn();
     const stop = registerTerminal(terminalKey("th", undefined), { clear: vi.fn(), write: vi.fn(), interrupt: vi.fn(), output: () => "", find, onResults: (listener) => { listener({ index: 1, count: 3 }); return () => undefined; } });
     serve([]);
@@ -341,7 +341,7 @@ describe("terminal focus, search keys and the hidden main shell", () => {
 });
 
 describe("closed terminal bar", () => {
-  it("counts the processes still running and opens the drawer", async () => {
+  it("x-term-closed: counts the processes still running and opens the drawer", async () => {
     serve([terminal({}), terminal({ id: "t3", group: "g3", alive: false })]);
     const onOpen = vi.fn();
     const user = userEvent.setup();
@@ -469,7 +469,7 @@ describe("terminal split and vertical split", () => {
     expect(screen.getByRole("button", { name: "Split pane" })).toBeEnabled();
   });
 
-  it("keeps the direction of a group that is split already and stops at four panes", async () => {
+  it("x-term-split-menu, x-term-split-max: keeps the direction of a group that is split already and stops at four panes", async () => {
     serveSplits([shell(), shell({ id: "t3", title: "two", direction: "horizontal" })]);
     const user = await mountSplits();
     await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "dev (2)" }) });
@@ -488,7 +488,7 @@ describe("terminal split and vertical split", () => {
     expect(posts()).toHaveLength(2);
   });
 
-  it("closes one pane's terminal from its own button and leaves the others", async () => {
+  it("x-term-pane-close: closes one pane's terminal from its own button and leaves the others", async () => {
     serveSplits([shell(), shell({ id: "t3", title: "two", direction: "horizontal", alive: false, exit_code: 0 })]);
     const user = await mountSplits();
     await user.click(screen.getByRole("button", { name: "Close pane two" }));
@@ -497,7 +497,7 @@ describe("terminal split and vertical split", () => {
     expect(screen.getByText("Output of t2")).toBeInTheDocument();
   });
 
-  it("asks before it ends a pane whose shell is alive, as it does for a tab", async () => {
+  it("x-term-pane-close: asks before it ends a pane whose shell is alive, as it does for a tab", async () => {
     serveSplits([shell(), shell({ id: "t3", title: "two", direction: "horizontal" })]);
     const user = await mountSplits();
     await user.click(screen.getByRole("button", { name: "Close pane two" }));
@@ -584,5 +584,59 @@ describe("terminal split and vertical split", () => {
     await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text).join()).toContain("Couldn't do that. Trust this folder before running an engine in it."));
     expect(screen.queryByText("Output of t-new1")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Split pane" })).toBeEnabled();
+  });
+
+  it("x-term-split: two panes of one tab each have a title row with their own X, side by side", async () => {
+    serveSplits([shell(), shell({ id: "t3", title: "tests", direction: "horizontal" })]);
+    await mountSplits();
+    expect(screen.getByRole("tab", { name: "dev (2)" })).toBeInTheDocument();
+    expect(document.querySelector(".terminal-splits")).toHaveAttribute("data-direction", "horizontal");
+    const titles = [...document.querySelectorAll(".term-view-title")].map((row) => row.textContent);
+    expect(titles).toEqual(["dev", "tests"]);
+    expect(screen.getByRole("button", { name: "Close pane dev" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close pane tests" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Split pane" })).toBeEnabled();
+  });
+
+  it("x-term-split-down: panes stacked in one tab keep their direction, so Split right is off and Split down stays on", async () => {
+    serveSplits([shell(), shell({ id: "t3", title: "tests", direction: "vertical" })]);
+    const user = await mountSplits();
+    expect(document.querySelector(".terminal-splits")).toHaveAttribute("data-direction", "vertical");
+    expect([...document.querySelectorAll(".term-view-title")].map((row) => row.textContent)).toEqual(["dev", "tests"]);
+    expect(screen.getByRole("button", { name: "Close pane dev" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close pane tests" })).toBeInTheDocument();
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "dev (2)" }) });
+    expect(screen.getByRole("menuitem", { name: "Split right" })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: "Split down" })).toBeEnabled();
+  });
+
+  it("x-term-split-max: a tab with four panes has Split right, Split down and the Split pane button all off, and the rest of the menu on", async () => {
+    serveSplits([
+      shell(),
+      shell({ id: "t3", title: "tests", direction: "horizontal" }),
+      shell({ id: "t4", title: "lint", direction: "horizontal" }),
+      shell({ id: "t5", title: "build", direction: "horizontal" }),
+    ]);
+    const user = await mountSplits();
+    expect(screen.getByRole("button", { name: "Split pane" })).toBeDisabled();
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "dev (4)" }) });
+    expect(screen.getByRole("menuitem", { name: "Split right" })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: "Split down" })).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: "Watch only" })).toBeEnabled();
+    expect(screen.getByRole("menuitem", { name: "End process" })).toBeEnabled();
+  });
+
+  it("x-term-maximised: a maximised drawer offers Restore in place of Maximise terminal, and Collapse still hides it", async () => {
+    const onClose = vi.fn();
+    const onToggleMaximize = vi.fn();
+    serve([terminal({})]);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" maximized onToggleMaximize={onToggleMaximize} onClose={onClose} />);
+    await screen.findByRole("tab", { name: /npm test/ });
+    expect(screen.queryByRole("button", { name: "Maximise terminal" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    expect(onToggleMaximize).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Collapse terminal" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

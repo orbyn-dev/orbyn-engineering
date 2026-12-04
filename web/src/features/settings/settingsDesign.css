@@ -1172,3 +1172,41 @@ html[data-inspecting] .main-view[hidden] { display: block; }
   min-height: var(--hit);
   min-width: var(--hit);
 }
+
+/* Worktree cleanup: each project's mode, then its three rules (s-x-worktrees-cleanup-rules). A rule row wraps instead of
+   querying a width: its controls drop under the name and helper line when the pane is too narrow for both, as in
+   s-x-worktrees-cleanup-rules-narrow. (Only the Providers table may be a container; see rowLayout.test.tsx.) */
+.set-tbl.cleanup .set-tr {
+  grid-template-columns: minmax(0, 1fr) 270px;
+}
+.set-tbl.cleanup .set-tr.cleanup-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 12px;
+  padding: 6px 4px 6px 22px;
+}
+.cleanup-rule-name {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.cleanup-rule > [role="cell"]:last-child {
+  flex: 0 1 270px;
+  min-width: 0;
+}
+.cleanup-rule-help {
+  font-size: var(--text-meta);
+}
+.cleanup-rule-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.cleanup-note {
+  padding: 8px 4px 0;
+  font-size: var(--text-meta);
+}

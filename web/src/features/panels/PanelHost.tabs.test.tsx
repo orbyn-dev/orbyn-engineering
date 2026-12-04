@@ -145,7 +145,7 @@ describe("surface tabs", () => {
     expect(screen.getByText("Side chat content")).toBeInTheDocument();
   });
 
-  it("keeps the layout controls: maximise and close", async () => {
+  it("x-panel-maximised: keeps the layout controls: maximise and close", async () => {
     const user = userEvent.setup();
     const onReturn = vi.fn();
     const onToggleMaximize = vi.fn();
@@ -157,7 +157,7 @@ describe("surface tabs", () => {
     expect(onReturn).toHaveBeenCalled();
   });
 
-  it("is a full-screen sheet on the phone: Back to thread and Close, with nothing to maximise", () => {
+  it("x-phone-panel: is a full-screen sheet on the phone: Back to thread and Close, with nothing to maximise", () => {
     panel({ mode: "sheet" });
     expect(screen.getByRole("button", { name: "Back to thread" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close side panel" })).toBeInTheDocument();
@@ -309,7 +309,7 @@ describe("surface tabs", () => {
     expect(labels).not.toContain("Files");
   });
 
-  it("always draws the plus; it lists everything that can be opened, and Reset tab order only once the order has changed", async () => {
+  it("panel-launcher-menu: always draws the plus; it lists everything that can be opened, and Reset tab order only once the order has changed", async () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
@@ -386,7 +386,7 @@ describe("surface tabs", () => {
     expect(screen.getByRole("menuitem", { name: /^Changes/ })).toBeEnabled();
   });
 
-  it("with one tab left, the tab menu has only Maximise panel, Delete keeps the tab, and the × closes the panel without forgetting it", async () => {
+  it("panel-tabs-single: with one tab left, the tab menu has only Maximise panel, Delete keeps the tab, and the × closes the panel without forgetting it", async () => {
     const user = userEvent.setup();
     const onReturn = vi.fn();
     const onToggleMaximize = vi.fn();
@@ -405,7 +405,7 @@ describe("surface tabs", () => {
     expect(useUi.getState().panelTabsClosed).toEqual(["browser", "activity", "side", "tools"]);
   });
 
-  it("closes the other tabs, or all of them, from the tab menu, and Close all returns to the empty panel", async () => {
+  it("panel-tab-menu: closes the other tabs, or all of them, from the tab menu, and Close all returns to the empty panel", async () => {
     const user = userEvent.setup();
     useUi.setState({ panelTab: "browser" });
     panel();
@@ -427,7 +427,7 @@ describe("surface tabs", () => {
     expect(useUi.getState().panelOpen).toBe(true);
   });
 
-  it("has no tab menu and a launcher with three choices when nothing is open, and a choice opens its tab", async () => {
+  it("panel-empty: has no tab menu and a launcher with three choices when nothing is open, and a choice opens its tab", async () => {
     const user = userEvent.setup();
     useUi.setState({ panelTabsClosed: ["diff", "browser", "activity", "side", "tools"], panelTabOrder: ["diff", "browser", "activity", "side", "tools"] });
     panel();
@@ -496,7 +496,7 @@ describe("reordering by drag", () => {
   const move = (x: number, y = 16) => fireEvent.pointerMove(window, { pointerId: 1, clientX: x, clientY: y });
   const release = (x: number) => fireEvent.pointerUp(window, { pointerId: 1, clientX: x, clientY: 16 });
 
-  it("lifts the dragged tab, shows a line where it lands and slides the others aside, then reorders on release", async () => {
+  it("panel-tabs-drag: lifts the dragged tab, shows a line where it lands and slides the others aside, then reorders on release", async () => {
     const user = userEvent.setup();
     const rects = layout();
     try {
@@ -596,7 +596,7 @@ describe("a drag that cannot finish", () => {
 describe("connection states in the panel", () => {
   afterEach(() => useConnection.setState({ offline: false, serviceDown: false }));
 
-  it("puts no mark on a slot when offline, and says so over the content of a tab that needs the network", () => {
+  it("x-panel-offline: puts no mark on a slot when offline, and says so over the content of a tab that needs the network", () => {
     useConnection.setState({ offline: true });
     useUi.setState({ panelTab: "side" });
     panel();
@@ -604,7 +604,7 @@ describe("connection states in the panel", () => {
     expect(screen.getByText("You’re offline.")).toBeInTheDocument();
   });
 
-  it("says Diff is waiting for the Orbyn service when it does not answer", () => {
+  it("conn-service-down: says Diff is waiting for the Orbyn service when it does not answer", () => {
     useConnection.setState({ serviceDown: true });
     useUi.setState({ panelTab: "diff" });
     panel();
@@ -613,13 +613,13 @@ describe("connection states in the panel", () => {
     expect(screen.queryByRole("button", { name: "Scope: Working tree" })).not.toBeInTheDocument();
   });
 
-  it("names the maximise button Restore once the panel is maximised", () => {
+  it("x-panel-maximised: names the maximise button Restore once the panel is maximised", () => {
     panel({ maximized: true });
     expect(screen.getByRole("button", { name: "Restore" })).toHaveAttribute("title", "Restore");
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
   });
 
-  it("tells each tab what is waiting while the service is away, and leaves the Browser usable", () => {
+  it("conn-service-down-files, conn-service-down-activity, conn-service-down-side: tells each tab what is waiting while the service is away, and leaves the Browser usable", () => {
     useConnection.setState({ serviceDown: true });
     const lines: [RightTab, string][] = [
       [FILE, "Files open again as soon as it is back."],
@@ -641,7 +641,7 @@ describe("connection states in the panel", () => {
     expect(screen.queryByText("Waiting for the Orbyn service")).not.toBeInTheDocument();
   });
 
-  it("leaves the offline note to the Browser, and no slot carries a mark", () => {
+  it("x-panel-offline: leaves the offline note to the Browser, and no slot carries a mark", () => {
     useConnection.setState({ offline: true });
     useUi.setState({ panelTab: "browser" });
     panel();
@@ -671,7 +671,7 @@ describe("tabs that do not fit", () => {
   let restore = () => {};
   afterEach(() => restore());
 
-  it("folds the last tabs into a ... menu that names them, and keeps the open tab visible", async () => {
+  it("panel-tabs-overflow: folds the last tabs into a ... menu that names them, and keeps the open tab visible", async () => {
     const user = userEvent.setup();
     restore = narrow(244);
     useUi.setState({ panelTab: "side" });
@@ -731,7 +731,7 @@ describe("tabs that do not fit", () => {
     expect(screen.getByText("No activity yet")).toBeInTheDocument();
   });
 
-  it("fits all six tabs at 320px with Tools open, with no more button", () => {
+  it("panel-tabs-narrow: fits all six tabs at 320px with Tools open, with no more button", () => {
     // The strip is 319px inside the panel's left border; the end buttons take 58.
     restore = narrow(319);
     useUi.setState({ panelTabsClosed: ["linked", "review", "devices", "library"] });
@@ -765,7 +765,7 @@ describe("unsaved files and the tab menu", () => {
   });
   beforeEach(() => useEditorSessions.setState({ sessions: {}, locked: {} }));
 
-  it("marks the tab of this thread's unsaved file and asks before Close all tabs, file by file", async () => {
+  it("x-files-edit: marks the tab of this thread's unsaved file and asks before Close all tabs, file by file", async () => {
     const user = userEvent.setup();
     useEditorSessions.setState({ sessions: { [`k-thread-1`]: unsaved("thread-1") } });
     panel();

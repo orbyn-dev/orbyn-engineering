@@ -12,4 +12,9 @@ count: bigint, bytes: bigint,
 /**
  * Named by the rules but kept: uncommitted work, or in use.
  */
-held: bigint, };
+held: bigint, 
+/**
+ * How many of `held` are kept because another live thread uses the folder; the rest
+ * have uncommitted work. `held` stays the total for older clients.
+ */
+held_in_use: bigint, };

@@ -11,6 +11,7 @@ use crate::agents::driver::claude::SdkMapper;
 
 use super::cursor_delta::CursorMapper;
 use super::muse_delta::MuseMapper;
+use super::pi_delta::PiMapper;
 
 pub enum DeltaMapper {
     /// The Claude Agent SDK's messages, mapped as the CLI driver maps stream-json.
@@ -21,6 +22,8 @@ pub enum DeltaMapper {
     Cursor(CursorMapper),
     /// Muse Code's `muse serve` notification object.
     Muse(MuseMapper),
+    /// Pi's `--mode rpc` event object.
+    Pi(PiMapper),
     /// The fake family's `{type:"text", text}`, for the transport tests.
     #[cfg(test)]
     Fake { open: bool },
@@ -34,6 +37,7 @@ impl DeltaMapper {
             "acp" => Some(Self::Acp(UpdateMapper::default())),
             "cursor" => Some(Self::Cursor(CursorMapper::default())),
             "muse" => Some(Self::Muse(MuseMapper::default())),
+            "pi" => Some(Self::Pi(PiMapper::default())),
             #[cfg(test)]
             "fake" => Some(Self::Fake { open: false }),
             _ => None,
@@ -46,6 +50,7 @@ impl DeltaMapper {
             Self::Acp(mapper) => mapper.on_update(update),
             Self::Cursor(mapper) => mapper.map(update),
             Self::Muse(mapper) => mapper.map(update),
+            Self::Pi(mapper) => mapper.map(update),
             #[cfg(test)]
             Self::Fake { open } => {
                 use orbyn_contracts::AgUiEvent;
@@ -88,6 +93,7 @@ impl DeltaMapper {
         match self {
             Self::Cursor(mapper) => mapper.note_result_usage(usage),
             Self::Muse(mapper) => mapper.note_result_usage(usage),
+            Self::Pi(mapper) => mapper.note_result_usage(usage),
             _ => {}
         }
     }
@@ -99,6 +105,7 @@ impl DeltaMapper {
             Self::Acp(mapper) => mapper.close(),
             Self::Cursor(mapper) => mapper.finish(),
             Self::Muse(mapper) => mapper.finish(),
+            Self::Pi(mapper) => mapper.finish(),
             #[cfg(test)]
             Self::Fake { open } => {
                 if std::mem::take(open) {

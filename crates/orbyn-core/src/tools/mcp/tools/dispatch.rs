@@ -1136,6 +1136,17 @@ impl Core {
                 )
                 .await?
             }
+            "orbyn_device_open" => {
+                let id = text(args, "device_id")?;
+                self.audit_device_tool(
+                    binding,
+                    "device.tool.open",
+                    audit_device_target(id),
+                    json!({}),
+                )?;
+                let device = Box::pin(self.devices.open(id)).await?;
+                json!({ "ok": true, "device": device })
+            }
             other => return Err(CoreError::NotFound(format!("tool {other}"))),
         })
     }

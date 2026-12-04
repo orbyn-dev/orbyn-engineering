@@ -295,7 +295,7 @@ mod tests {
         core.store
             .set_setting("pref:worktree_cleanup", r#"{"mode":"corrupt"}"#)
             .unwrap();
-        assert!(core.storage_cleanup(false).await.is_err());
+        assert!(core.storage_cleanup(false, None).await.is_err());
         assert!(file.exists());
         assert!(core.cleanup_report().unwrap().is_none());
     }

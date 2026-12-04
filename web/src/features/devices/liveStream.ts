@@ -2,11 +2,10 @@
  * The production live screen of H20: a best-effort poll of the built `frame` action
  * (`POST /api/devices/{id}/actions` with `{"type":"frame"}`), which answers one PNG per call and no read-back.
  *
- * The stream only starts when `GET /api/devices/{id}` lists `frame`; without it it answers `null`, exactly like the
- * Planned live members do. One request is in flight at a time, the next starts 400 ms after the previous answer (about
- * one to two frames a second at most), a `device_busy` answer waits a second without counting as a failure, and a
- * hidden window does no frame work until it is visible again. Pointer, typing and agent state remain Planned and are
- * not part of this file.
+ * The stream only starts when `GET /api/devices/{id}` lists `frame`; without it it answers `null`. One request is in
+ * flight at a time, the next starts 400 ms after the previous answer (about one to two frames a second at most), a
+ * `device_busy` answer waits a second without counting as a failure, and a hidden window does no frame work until it
+ * is visible again. Pointer and typing live in `liveInput.ts`, and the agent's hold in `agent/useDeviceAgent.ts`.
  */
 import { ApiFailure } from "../../api/client";
 import type { DevicesApi } from "./contract";

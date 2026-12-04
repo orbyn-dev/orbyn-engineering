@@ -1,0 +1,157 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { MockApi } from "../../../../mock/api";
+import { useConnection } from "../../../product/state/connection";
+import { installMockFetch } from "../../../test-support";
+import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
+import { ProjectsSection } from "../projects/Projects";
+import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
+import { SourceControlSection } from "./SourceControlSection";
+import { WorktreesSection } from "./WorktreesSection";
+
+/** The project-scoped Settings pages (frames s-projects, s-source, s-x-source-more, s-x-source-states, s-worktrees, s-x-worktrees-cleanup). */
+let mock: MockApi;
+beforeEach(() => {
+  mock = installMockFetch();
+  window.location.hash = "";
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  useConnection.setState({ offline: false });
+});
+
+/** Answers the host scan with this body, or never, and leaves every other request to the mock service. */
+function serveForges(answer: unknown[] | "hang" | { status: number; message: string }) {
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (!String(url).startsWith("/api/forges")) return service(url, init);
+    if (answer === "hang") return new Promise<Response>(() => undefined);
+    if (!Array.isArray(answer)) {
+      return new Response(JSON.stringify({ code: "internal", message: answer.message }), { status: answer.status, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } });
+  }));
+}
+const forge = (id: string, name: string, patch: Record<string, unknown> = {}) =>
+  ({ id, name, program: id, installed: true, version: "1.0.0", signed_in: false, enabled: true, accounts: [], problem: null, ...patch });
+
+it("s-source: Source control draws Writing style, Automatically pull and the Hosts list with their states", async () => {
+  mock.handle("PUT", "/api/preferences", { values: { auto_pull: true } });
+  serveForges([
+    forge("github", "GitHub", { signed_in: true, accounts: ["sam-arden"] }),
+    forge("gitlab", "GitLab"),
+    forge("azure", "Azure DevOps", { installed: false, problem: "Install az and sign in to it to use this." }),
+  ]);
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  expect(await screen.findByText("Writing style")).toBeVisible();
+  expect(screen.getByText("How generated commit messages read")).toBeVisible();
+  const writing = await screen.findByRole("combobox", { name: "Source control writing style" });
+  for (const name of ["Repository conventions", "Conventional Commits", "Custom instructions"]) expect(within(writing).getByRole("option", { name })).toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: "Follow change request templates" })).toBeVisible();
+  expect(screen.getByText("Automatically pull")).toBeVisible();
+  expect(screen.getByText("Keep tracked branches up to date in the background")).toBeVisible();
+  expect(screen.getByText("Hosts")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Rescan" })).toBeVisible();
+  const table = await screen.findByRole("table", { name: "Hosts" });
+  const github = within(table).getByText("GitHub").closest("[role=row]") as HTMLElement;
+  expect(within(github).getByText("sam-arden")).toBeVisible();
+  expect(within(github).getByText("Signed in")).toBeVisible();
+  const gitlab = within(table).getByText("GitLab").closest("[role=row]") as HTMLElement;
+  expect(within(gitlab).getByText("Not signed in")).toBeVisible();
+  const azure = within(table).getByText("Azure DevOps").closest("[role=row]") as HTMLElement;
+  expect(within(azure).getByText("Install az and sign in to it to use this.")).toBeVisible();
+  expect(within(azure).getByText("Can’t reach Azure DevOps")).toBeVisible();
+});
+
+it("s-x-source-more: a host with two accounts lists both, and a custom writing style opens its instructions", async () => {
+  const user = userEvent.setup();
+  serveForges([forge("github", "GitHub", { signed_in: true, accounts: ["sam-arden", "sam-work"] })]);
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  const style = await screen.findByRole("combobox", { name: "Source control writing style" });
+  await user.selectOptions(style, "custom");
+  expect(await screen.findByRole("textbox", { name: "Custom source control writing instructions" })).toBeVisible();
+  expect(await screen.findByText("sam-arden, sam-work")).toBeVisible();
+  expect(screen.getByText("Signed in")).toBeVisible();
+  // The design also draws Sign in and Sign out buttons marked Planned; the app signs in through each host's own command line tool.
+  expect(screen.queryByRole("button", { name: /^Sign (in|out)$/ })).toBeNull();
+});
+
+it("s-x-source-states: scanning, no hosts, a failed check and offline each say so in their own words", async () => {
+  serveForges("hang");
+  const scanning = render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  expect(await screen.findByText("Rescanning your remotes…")).toBeInTheDocument();
+  scanning.unmount();
+
+  serveForges([]);
+  const none = render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  expect(await screen.findByText("No Git hosts found")).toBeVisible();
+  expect(screen.getByText("Add a project with a remote and they appear here.")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Rescan" })).toHaveLength(2);
+  none.unmount();
+
+  serveForges({ status: 500, message: "The scan failed." });
+  const failed = render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  expect(await screen.findByText("Couldn't check source control")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  failed.unmount();
+
+  serveForges([forge("github", "GitHub", { signed_in: true, accounts: ["you"] })]);
+  useConnection.setState({ offline: true });
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  expect(await screen.findByText(/^You’re offline\. Showing the last scan( from \d{2}:\d{2})?\. Rescan and sign-in are unavailable\.$/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Rescan" })).toBeDisabled();
+});
+
+it("s-worktrees: Worktrees draws the folder, Start from origin, Submodules, Branch naming and prefix, and the cleanup rule", async () => {
+  window.location.hash = "#/settings/worktrees?project=mock%3Ap-app&checkout=p-app";
+  mock.handle("PUT", "/api/preferences", { values: { branch_naming_mode: "semantic", branch_name_prefix: "orbyn" } });
+  render(<SettingsScopeProvider section="worktrees"><WorktreesSection /></SettingsScopeProvider>);
+  expect(screen.getByText("Worktree folder")).toBeVisible();
+  expect(screen.getByText("Next to each project")).toBeVisible();
+  expect(screen.getByText("<project>-wt/<purpose>")).toBeVisible();
+  expect(await screen.findByText("Start from origin")).toBeVisible();
+  expect(screen.getByText("Base new worktrees on the remote branch, not the local one")).toBeVisible();
+  expect(screen.getByText("Submodules")).toBeVisible();
+  expect(screen.getByText("Initialise submodules in each new worktree")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Submodules" })).toBeVisible();
+  const naming = await screen.findByRole("radiogroup", { name: "Branch naming" });
+  for (const name of ["Static", "From the thread", "Custom"]) expect(within(naming).getByRole("radio", { name })).toBeVisible();
+  expect(await screen.findByText("Named from the thread automatically.")).toBeVisible();
+  expect(screen.getByText("Branch prefix")).toBeVisible();
+  expect(screen.getByText("Added in front of every branch Orbyn creates. A / is added after the prefix, so orbyn gives orbyn/fix-login.")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Branch prefix" })).toHaveValue("orbyn");
+  expect(await screen.findByRole("combobox", { name: "Automatic worktree cleanup" })).toBeVisible();
+  // Delete settled worktrees is drawn here too, beside the cleanup rule.
+  expect(await screen.findByText("Delete settled worktrees")).toBeVisible();
+});
+
+it("s-x-worktrees-cleanup: with every project in scope, cleanup is a table with one rule for each project", async () => {
+  render(<SettingsScopeProvider section="worktrees"><WorktreeCleanup /></SettingsScopeProvider>);
+  const table = await screen.findByRole("table", { name: "Automatic worktree cleanup by project" });
+  expect(within(table).getByRole("columnheader", { name: "Project and cleanup rules" })).toBeVisible();
+  expect(within(table).getByRole("columnheader", { name: "Automatic worktree cleanup" })).toBeVisible();
+  // Each project row has a mode select named for its project, beside the rule rows' own selects.
+  await waitFor(() => expect(within(table).getAllByRole("combobox", { name: /^Automatic worktree cleanup for / }).length).toBeGreaterThan(0));
+});
+
+it("s-projects: a selected project draws its icon, name, checkouts, actions, defaults and the Danger group", async () => {
+  window.location.hash = "#/settings/projects?project=mock:p-app&checkout=p-app";
+  render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
+  expect(await screen.findByText("Project icon")).toBeVisible();
+  expect(screen.getByText("Emoji, an icon or your own image")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Choose a project icon" })).toHaveTextContent("Choose icon");
+  expect(screen.getByRole("button", { name: "Choose a project icon file" })).toHaveTextContent("Choose file");
+  expect(screen.getByText("Name")).toBeVisible();
+  expect(screen.getByText("Checkouts")).toBeVisible();
+  expect(screen.getByText("Folders for this project")).toBeVisible();
+  expect((await screen.findAllByText("Actions")).length).toBeGreaterThan(0);
+  expect(await screen.findByRole("button", { name: "Add action" })).toBeVisible();
+  expect(screen.getByText("Fallback model")).toBeVisible();
+  expect(screen.getByText("Danger")).toBeVisible();
+  expect(screen.getByText("Remove project")).toBeVisible();
+  expect(screen.getByText("Stops tracking it in Orbyn. Files on disk stay.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Remove…" })).toBeVisible();
+  // The design draws a Planned Add checkout button next to the folders; the app has none.
+  expect(screen.queryByRole("button", { name: "Add checkout" })).toBeNull();
+});

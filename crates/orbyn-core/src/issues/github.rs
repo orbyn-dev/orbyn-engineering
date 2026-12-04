@@ -4,7 +4,9 @@
 
 use super::frame::cut;
 use super::query::{AssigneeFilter, IssueQuery, IssueSort, StateFilter};
-use super::template::{MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template};
+use super::template::{
+    MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template, template_file,
+};
 use super::{
     DependencyFeed, DependencyUpdate, IssueEdit, IssueSource, LabelEvent, LabelFeed,
     MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue, ScopeList,
@@ -825,6 +827,29 @@ fn contents_endpoint(scope: &str, path: &str) -> String {
     format!("repos/{scope}/contents/{}", escaped_path(path))
 }
 
+/// One markdown issue template from one contents answer: its file name as both its id and its fallback name, plus the
+/// front matter's `name`, `about` and `labels` when the file carries them. `None` when the answer is not a base64 body
+/// this reader can carry, so the read keeps the templates it can read rather than failing on the one it cannot.
+fn read_template(name: &str, file: &Value) -> Option<IssueTemplate> {
+    if file.get("encoding").and_then(Value::as_str) != Some("base64") {
+        return None;
+    }
+    let bytes = decoded(file.get("content").and_then(Value::as_str)?)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let (header, body) = markdown_template(&text);
+    Some(IssueTemplate {
+        // The template's id is its file name: it is what a create names, and the same file answers the same id on
+        // every read.
+        id: name.to_owned(),
+        name: header
+            .name
+            .unwrap_or_else(|| name.chars().take(MAX_TEMPLATE_NAME_CHARS).collect()),
+        description: header.about,
+        body: cut(body, MAX_TEMPLATE_BODY_BYTES).to_owned(),
+        labels: header.labels,
+    })
+}
+
 #[async_trait]
 impl IssueSource for GitHub {
     async fn list(&self, scope: &str, query: &IssueQuery) -> Result<ScopeList> {
@@ -1166,6 +1191,29 @@ impl IssueSource for GitHub {
         Ok(detail)
     }
 
+    /// One template of this repository by id, read as cheaply as the read allows (docs/issues.md, "As built
+    /// (#1548, GitHub repository templates)"). A create names one template, and GitHub's contents API answers one
+    /// file, so that file alone is read: never the listing and never the other templates' bodies. Only a `.md` file
+    /// in [`TEMPLATE_DIR`] is a template, so any other id is no template before a request is sent, and an id the
+    /// folder does not hold is `None`; a failed read is not `None` and answers as the list does.
+    async fn template(&self, scope: &str, id: &str) -> Result<Option<IssueTemplate>> {
+        scope_ok(scope)?;
+        if !template_file(id) {
+            return Ok(None);
+        }
+        let args = vec![
+            "api".to_owned(),
+            contents_endpoint(scope, &format!("{TEMPLATE_DIR}/{id}")),
+        ];
+        match run(&self.cwd, &args).await {
+            Ok(file) => Ok(read_template(id, &file)),
+            // A path this folder does not have is no template, exactly as a folder the repository does not have is
+            // no templates at all.
+            Err(CoreError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The repository's own issue templates (docs/issues.md, "As built"): GitHub has no template endpoint, so the
     /// read is the contents API's listing of `.github/ISSUE_TEMPLATE` and one body per markdown file. A `.yml` issue
     /// form is skipped, because its shape needs a YAML reader Orbyn does not carry and a form is not a body; a
@@ -1193,38 +1241,17 @@ impl IssueSource for GitHub {
             let name = entry.get("name").and_then(Value::as_str)?;
             let path = entry.get("path").and_then(Value::as_str)?;
             let file = entry.get("type").and_then(Value::as_str) == Some("file");
-            (file && name.to_ascii_lowercase().ends_with(".md") && !path.is_empty())
-                .then_some((name, path))
+            (file && template_file(name) && !path.is_empty()).then_some((name, path))
         });
         let mut templates = Vec::new();
         for (name, path) in readable.take(MAX_TEMPLATES) {
             let args = vec!["api".to_owned(), contents_endpoint(scope, path)];
             let file = run(&self.cwd, &args).await?;
-            // A body GitHub did not send as base64 (a file over 1 MB, `encoding: "none"`) is skipped: the list keeps
-            // the templates it can read rather than failing on the one it cannot.
-            if file.get("encoding").and_then(Value::as_str) != Some("base64") {
-                continue;
+            // A body GitHub did not send as base64 (a file over 1 MB, `encoding: "none"`, or content that does not
+            // decode) is skipped: the list keeps the templates it can read rather than failing on the one it cannot.
+            if let Some(template) = read_template(name, &file) {
+                templates.push(template);
             }
-            let Some(bytes) = file
-                .get("content")
-                .and_then(Value::as_str)
-                .and_then(decoded)
-            else {
-                continue;
-            };
-            let text = String::from_utf8_lossy(&bytes);
-            let (header, body) = markdown_template(&text);
-            templates.push(IssueTemplate {
-                // The template's id is its file name: it is what a create names, and the same file answers the same
-                // id on every read.
-                id: name.to_owned(),
-                name: header
-                    .name
-                    .unwrap_or_else(|| name.chars().take(MAX_TEMPLATE_NAME_CHARS).collect()),
-                description: header.about,
-                body: cut(body, MAX_TEMPLATE_BODY_BYTES).to_owned(),
-                labels: header.labels,
-            });
         }
         Ok(templates)
     }

@@ -149,7 +149,7 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | K30 | partial | OpenTelemetry export: per-signal OTLP URL with test | traces have no producer because the service records no spans; native and Windows qualification |
 | K34 | partial | Triage: playbook thread with source for server version | no release tags or build revision exist yet, so the link is the main branch until releases set `ORBYN_SOURCE_REVISION`; the source is linked, not checked out |
 | K35 | partial | Welcome wizard: computers, agents, project import | not walked end to end against a real `orbynd` with real Claude or Codex history |
-| K36 | partial | Agent history import: scans Claude, Codex, Pi with limits | Pi is not an engine here; imported threads show no earlier messages; a real Claude or Codex resume of an imported session was not observed |
+| K36 | partial | Agent history import: scans Claude, Codex, Pi with limits | Pi is not an engine here; a real Claude or Codex resume of an imported session was not observed |
 | K38 | partial | GitHub star prompt: occasional prompt | one real restart in a packaged app (the page origin is the bundled one, not per launch, so storage is shared by design) and packaged Windows/macOS walkthrough |
 | K48 | partial | Reserved keys: mod+w never closes the desktop window; browsers need alt+w style rebind | the packaged desktop window was not observed with mod+w |
 | K49 | open | Snap Shot settings: shortcut (including both Shift keys), sound choice, flash, animations, include accessibility data, setup dialog |  |
@@ -175,7 +175,7 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | O10 | partial | `t3 service`: install, update, restart, status, uninstall | real macOS service installation, update, restart, status and uninstall have not been exercised in an isolated OS service manager; Windows unsupported response awaits matrix execution |
 | O13 | partial | `t3 update`: exact version, channel, downgrade | no signed release endpoint exists, so no real CLI-started install was observed; Windows execution awaits CI |
 | O14 | partial | `t3 uninstall`: removes launcher, service, versions | real launchd removal is not exercised in an isolated service manager (as O10); Windows execution awaits CI |
-| O19 | partial | `t3 theme`: set, clear, show | UI adoption is once per newer published theme at startup or on focus (`web/src/app/App.tsx` and `environmentTheme.ts`); CLI writes preferences, with no live preference/file watcher; native OS… |
+| O19 | partial | `t3 theme`: set, clear, show | an open window adopts a changed default theme through the environment stream, once per newer publication (start and focus re-check remain fallbacks); no real-window observation of the push recorded; native OS… |
 | O22 | partial | `t3 triage`: starts Claude or Codex in terminal | real macOS/Windows terminal and Ctrl-C observations; context deliberately excludes live service state and raw diagnostics |
 | O26 | partial | Try without install: `npx t3@latest`; `t3 help` full reference | no standalone npm launcher package or npx distribution; no try-without-install run is claimed |
 | O27 | partial | Render benchmark: replay a seeded 50 KB reply in fixed deltas into this UI and the reference UI in fresh browsers, record main-thread time, heap and mutations | comparative reference numbers and a certified quiet-machine baseline are still missing; owner applications remained open, with no current macOS run |

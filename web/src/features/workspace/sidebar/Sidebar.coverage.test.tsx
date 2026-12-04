@@ -7,6 +7,7 @@ import type { Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { useAttention } from "../../panels/terminal/attention/store";
 import { Sidebar } from "./Sidebar";
 
 const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
@@ -291,6 +292,28 @@ describe("folders and Ledger", () => {
     const heads = [...document.querySelectorAll(".ledger-head")].map((head) => head.textContent);
     expect(heads).toEqual(expect.arrayContaining(["Failed1", "Running1", "Done today1"]));
   });
+
+  it("thread-details-ledger: a thread whose terminal waits for the person sits in Needs you with Terminal as its reason, not in Done", () => {
+    useUi.setState({ workspaceLayout: "ledger" });
+    load([thread("t1", "Rebuild search index"), thread("t2", "Finished")]);
+    useAttention.getState().reset();
+    useAttention.getState().receive({
+      seq: 1,
+      ts: "2026-11-22T14:12:03Z",
+      thread_id: "t1",
+      event: {
+        type: "CUSTOM",
+        name: "orbyn.terminal_attention",
+        value: { v: 1, op: "waiting", id: "a1", terminal_id: "tm1", terminal_title: "dev", engine: "claude", kind: "yes_no", since: "2026-11-22T14:12:00Z", excerpt: ["Overwrite? (y/N)"] },
+      },
+    } as never);
+    render(<Sidebar route={home} />);
+    const heads = [...document.querySelectorAll(".ledger-head")].map((head) => head.textContent);
+    expect(heads).toEqual(expect.arrayContaining(["Needs you1", "Done today1"]));
+    // The Ledger row names the reason in lower case.
+    expect(within(screen.getByRole("link", { name: /Rebuild search index/ })).getByText("terminal")).toBeVisible();
+    useAttention.getState().reset();
+  });
 });
 
 describe("searching threads", () => {
@@ -458,6 +481,51 @@ describe("selecting and acting on threads", () => {
     link(/Fix login/).focus();
     await user.keyboard("{ContextMenu}");
     expect(await screen.findByRole("menu", { name: "Actions for Fix login" })).toBeVisible();
+  });
+
+  it("thread-menu: the row menu lists the thread actions in order with three submenus, only Delete is red, and Archive thread needs no confirmation and leaves an Archived notice with Undo", async () => {
+    useUi.setState({ confirmArchive: false });
+    // The service must know the thread, or the archive is refused and no notice is left.
+    installMockFetch().threads.push(thread("t1", "Fix login"));
+    load([thread("t1", "Fix login")]);
+    const user = userEvent.setup();
+    render(<Sidebar route={home} />);
+    fireEvent.contextMenu(link(/Fix login/), { clientX: 4, clientY: 4 });
+    const menu = await screen.findByRole("menu", { name: "Actions for Fix login" });
+    const items = within(menu).getAllByRole("menuitem");
+    // "New thread on <branch>" rows come first when the project reports a branch; the frame draws none.
+    expect(items.map((item) => item.textContent?.trim() ?? "").filter((label) => !label.startsWith("New thread"))).toEqual([
+      "Pin thread",
+      "Settle thread",
+      "Snooze",
+      "Find in thread",
+      "Rename thread",
+      "Regenerate title",
+      "Mark unread",
+      "Filter by Alpha",
+      "Auto-settle behavior",
+      "Copy",
+      "Export transcript",
+      "Project settings",
+      "Archive thread",
+      "Delete",
+    ]);
+    for (const name of ["Snooze", "Auto-settle behavior", "Copy"]) {
+      expect(within(menu).getByRole("menuitem", { name })).toHaveAttribute("aria-haspopup", "menu");
+    }
+    expect(items.filter((item) => item.hasAttribute("data-destructive")).map((item) => item.textContent?.trim())).toEqual(["Delete"]);
+    expect(menu.querySelector(".menu-shortcut")).toBeNull();
+    await user.click(within(menu).getByRole("menuitem", { name: "Archive thread" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const notice = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".undo-notice");
+      if (!found) throw new Error("no undo notice yet");
+      return found;
+    });
+    expect(notice).toHaveTextContent(/^Archived,/);
+    expect(within(notice).getByRole("button", { name: /Z to undo$/ })).toBeVisible();
+    await waitFor(() => expect(calls("PATCH", "/api/threads/t1")).toHaveLength(1));
+    expect(JSON.parse(String(calls("PATCH", "/api/threads/t1")[0]?.[1]?.body))).toMatchObject({ archived: true });
   });
 
   it("offers filter by project from the menu and applies it", async () => {

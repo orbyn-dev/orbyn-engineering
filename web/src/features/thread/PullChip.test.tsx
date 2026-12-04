@@ -6,8 +6,10 @@ import { ApiFailure } from "../../api/client";
 import { pullsApi } from "../../api/pulls";
 import type { PullRequest, Thread } from "../../api/types";
 import { useConnection } from "../../product/state/connection";
+import { useWorkspace } from "../../product/state/workspace";
+import { setViewportWidth } from "../../test-support";
 import { usePopover } from "../../ui/usePopover";
-import { PullChip, PullsRow } from "./PullChip";
+import { PullChip, PullList, PullsRow } from "./PullChip";
 import { useThreadPulls } from "../pulls";
 import { WATCH_TIP } from "../../product/pulls/labels";
 
@@ -58,7 +60,7 @@ const open = async () => {
 };
 
 describe("pull request chip", () => {
-  it("is not there when nothing is linked", async () => {
+  it("thread-prs-empty: is not there when nothing is linked", async () => {
     serve([]);
     render(<PullChip thread={thread} />);
     await waitFor(() => expect(pullsApi.linked).toHaveBeenCalled());
@@ -86,7 +88,7 @@ describe("pull request chip", () => {
 });
 
 describe("pull request popover", () => {
-  it("lists the pull requests by number with their status, checks and branch, and puts focus on the first row", async () => {
+  it("thread-prs-three: lists the pull requests by number with their status, checks and branch, and puts focus on the first row", async () => {
     serve(three);
     await open();
     const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
@@ -96,6 +98,8 @@ describe("pull request popover", () => {
     await waitFor(() => expect(rows[0]).toHaveFocus());
     expect(within(rows[0]!).getByText("Ready to merge")).toBeInTheDocument();
     expect(within(rows[0]!).getByText("4 of 4 checks passed")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("Open")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("feat/3")).toBeInTheDocument();
     expect(within(rows[1]!).getByText("Draft")).toBeInTheDocument();
     expect(within(rows[1]!).getByText("No checks")).toBeInTheDocument();
     expect(within(rows[2]!).getByText("1 of 4 checks failed")).toBeInTheDocument();
@@ -109,7 +113,7 @@ describe("pull request popover", () => {
     expect(window.location.hash).toBe("#/pulls/p1/57");
   });
 
-  it("moves between rows with the arrow keys", async () => {
+  it("thread-prs-focus: moves between rows with the arrow keys", async () => {
     serve(three);
     const user = await open();
     const rows = await screen.findAllByRole("button", { name: /^#\d+ / });
@@ -118,7 +122,7 @@ describe("pull request popover", () => {
     expect(rows[1]).toHaveFocus();
   });
 
-  it("turns Watch on and off at once, with the tooltip text", async () => {
+  it("thread-prs-watch: turns Watch on and off at once, with the tooltip text", async () => {
     serve(three);
     vi.spyOn(pullsApi, "watch").mockResolvedValue(undefined);
     vi.spyOn(pullsApi, "unwatch").mockResolvedValue(undefined);
@@ -140,7 +144,7 @@ describe("pull request popover", () => {
     expect(pullsApi.refreshLinked).toHaveBeenCalledWith("t1");
   });
 
-  it("keeps the list and says so when a refresh fails, with Try again", async () => {
+  it("thread-prs-refresh-failed: keeps the list and says so when a refresh fails, with Try again", async () => {
     serve(three);
     const user = await open();
     await screen.findAllByRole("button", { name: /^#\d+ / });
@@ -153,7 +157,7 @@ describe("pull request popover", () => {
     await waitFor(() => expect(screen.queryByText(/didn’t answer/)).not.toBeInTheDocument());
   });
 
-  it("offline: shows what was loaded with no button, and mutes Refresh and Watch", async () => {
+  it("thread-prs-offline: shows what was loaded with no button, and mutes Refresh and Watch", async () => {
     serve(three);
     await open();
     await screen.findAllByRole("button", { name: /^#\d+ / });
@@ -164,7 +168,7 @@ describe("pull request popover", () => {
     for (const one of screen.getAllByRole("switch")) expect(one).toBeDisabled();
   });
 
-  it("unlinks a pull request and reads the list again", async () => {
+  it("thread-prs-unlink-hover: unlinks a pull request and reads the list again", async () => {
     serve(three);
     vi.spyOn(pullsApi, "unlink").mockResolvedValue(undefined);
     const user = await open();
@@ -187,7 +191,7 @@ describe("pull request popover", () => {
     expect([...row.querySelectorAll("button, input")].every((control) => (control as HTMLElement).tabIndex >= 0)).toBe(true);
   });
 
-  it("links one by number from the footer, and says when there is no such pull request", async () => {
+  it("thread-prs-link-by-number-error: links one by number from the footer, and says when there is no such pull request", async () => {
     serve(three);
     vi.spyOn(pullsApi, "link").mockRejectedValueOnce(new ApiFailure("not_found", "gone", 404)).mockResolvedValue(undefined);
     const user = await open();
@@ -199,7 +203,7 @@ describe("pull request popover", () => {
     await waitFor(() => expect(pullsApi.link).toHaveBeenLastCalledWith("t1", 9));
   });
 
-  it("writes a GitLab merge request as !number, and names GitLab when it does not answer", async () => {
+  it("thread-prs-refresh-failed-gitlab: writes a GitLab merge request as !number, and names GitLab when it does not answer", async () => {
     serve([pull(3, { url: "https://gitlab.com/acme/orbyn/-/merge_requests/3" })]);
     const user = await open();
     expect(screen.getByRole("button", { name: "Pull requests" })).toHaveTextContent("!3");
@@ -330,7 +334,7 @@ describe("pull request cache", () => {
 });
 
 describe("details card Pull requests row", () => {
-  it("says how many, and opens the same list in place", async () => {
+  it("thread-prs-inline: says how many, and opens the same list in place", async () => {
     serve(three);
     const user = userEvent.setup();
     render(<PullsRow thread={thread} />);
@@ -341,14 +345,14 @@ describe("details card Pull requests row", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
   });
 
-  it("says there is none yet, and offers to link one", async () => {
+  it("thread-prs-empty: says there is none yet, and offers to link one", async () => {
     serve([]);
     render(<PullsRow thread={thread} />);
     expect(await screen.findByText("No pull request yet")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Link by number" })).toBeInTheDocument();
   });
 
-  it("says the host did not answer and offers Try again", async () => {
+  it("thread-details-error: says the host did not answer and offers Try again", async () => {
     vi.spyOn(pullsApi, "linked").mockRejectedValue(new Error("no"));
     vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
     render(<PullsRow thread={thread} />);
@@ -449,5 +453,168 @@ describe("pull request store", () => {
     await screen.findByRole("button", { name: "Pull requests" });
     unmount();
     await waitFor(() => expect(useThreadPulls.getState().byThread["t1"]).toBeUndefined());
+  });
+});
+
+describe("the thread's link to its pull request", () => {
+  it("pr-detail-thread: a thread with one linked pull request carries a #142 chip with a blue dot while checks run, and its row opens the pull request page", async () => {
+    serve([
+      pull(142, { title: "Return to the page people came from", head: "fix/login", checks_state: "pending", checks: { total: 4, passing: 2, failing: 0, running: 2, failing_names: [] } }),
+    ]);
+    const user = await open();
+    const chip = screen.getByRole("button", { name: "Pull requests" });
+    expect(chip).toHaveTextContent("#142");
+    expect(chip.querySelector(".pr-dot")).toHaveAttribute("data-tone", "blue");
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    // One pull request has no count heading; its row names the number and the title.
+    expect(within(dialog).queryByText(/linked pull requests/)).toBeNull();
+    const row = within(dialog).getByRole("button", { name: "#142 Return to the page people came from" });
+    expect(row).toHaveTextContent("fix/login");
+    expect(row.querySelector(".pr-checks")).toHaveAttribute("data-tone", "running");
+    // The frame's transcript card text and its Open pull request button, and Review requested from @sam, are not drawn here.
+    expect(within(dialog).queryByRole("button", { name: "Open pull request" })).toBeNull();
+    expect(within(dialog).queryByText(/Review requested from/)).toBeNull();
+    await user.click(row);
+    expect(window.location.hash).toBe("#/pulls/p1/142");
+  });
+});
+
+describe("pull request frames", () => {
+  it("thread-prs-one: one linked pull request reads #142 with a blue dot on the chip, and its popover has no heading, the status, checks and branch, a Watch switch, Link a pull request… and Refresh", async () => {
+    const before = useWorkspace.getState().projects;
+    useWorkspace.setState({ projects: { data: [{ id: "p1", name: "orbyn-engineering" }] as never, error: null, loading: false } });
+    try {
+      serve([
+        pull(142, {
+          title: "Return to the page people came from",
+          head: "fix/login",
+          checks_state: "pending",
+          checks: { total: 4, passing: 2, failing: 0, running: 2, failing_names: [] },
+        }),
+      ]);
+      const user = userEvent.setup();
+      render(<PullChip thread={thread} />);
+      const chip = await screen.findByRole("button", { name: "Pull requests" });
+      expect(chip).toHaveTextContent("#142");
+      expect(chip.querySelector(".pr-dot")).toHaveAttribute("data-tone", "blue");
+      await user.click(chip);
+      const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+      const row = await within(dialog).findByRole("button", { name: "#142 Return to the page people came from" });
+      expect(within(dialog).queryByText(/linked pull requests/)).not.toBeInTheDocument();
+      expect(within(row).getByText("Open")).toBeInTheDocument();
+      expect(within(row).getByText("2 of 4 checks done")).toBeInTheDocument();
+      expect(within(row).getByText("orbyn-engineering · fix/login")).toBeInTheDocument();
+      expect(within(dialog).getByRole("switch", { name: "Watch" })).not.toBeChecked();
+      expect(within(dialog).queryByText("Review requested")).not.toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Link a pull request…" })).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+      expect(await within(dialog).findByText("Updated just now")).toBeInTheDocument();
+      await user.click(row);
+      expect(window.location.hash).toBe("#/pulls/p1/142");
+    } finally {
+      useWorkspace.setState({ projects: before });
+    }
+  });
+
+  it("thread-prs-link-by-number: the form from the footer has the number field with focus, Cancel and Link, and Enter links that number", async () => {
+    serve(three);
+    const link = vi.spyOn(pullsApi, "link").mockResolvedValue(undefined);
+    const user = await open();
+    await user.click(await screen.findByRole("button", { name: "Link a pull request…" }));
+    const field = screen.getByRole("textbox", { name: "Pull request number" });
+    const form = field.closest("form")!;
+    expect(within(form).getByText("Link a pull request")).toBeInTheDocument();
+    expect(within(form).getByText("Pull request number")).toBeInTheDocument();
+    expect(within(form).getByText("#")).toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Link" })).toBeEnabled();
+    expect(field).toHaveFocus();
+    await user.type(field, "143{Enter}");
+    await waitFor(() => expect(link).toHaveBeenCalledExactlyOnceWith("t1", 143));
+  });
+
+  it("thread-prs-loading: shows nothing new for 400 ms, then three still skeleton rows under Linked pull requests with Updating… in the footer", async () => {
+    vi.spyOn(pullsApi, "linked").mockReturnValue(new Promise<PullRequest[]>(() => undefined));
+    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    // Its own thread id: a read of "t1" that lands late from an earlier test cannot fill this list.
+    const own = { id: "t-loading", project_id: "p1" } as Thread;
+    const { container } = render(<PullList thread={own} onOpen={() => undefined} />);
+    // The list only reads the store; the chip's popover is what starts the load.
+    act(() => void useThreadPulls.getState().load(own));
+    expect(container.querySelector("[data-skeleton]")).toBeNull();
+    expect(screen.queryByText("Updating…")).not.toBeInTheDocument();
+    // Real wait for the 400 ms: the rows draw when it ends, and nothing else announces it.
+    await waitFor(() => expect(container.querySelectorAll("[data-skeleton]")).toHaveLength(3), { timeout: 3000 });
+    expect(screen.getByText("Linked pull requests")).toBeInTheDocument();
+    expect(screen.getByText("Updating…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  });
+
+  it("thread-prs-focus, thread-prs-focus-closed: Enter on the chip puts focus on the first row, Tab reaches its Watch switch, and Escape closes the popover with focus back on the chip, not pressed", async () => {
+    serve(three);
+    const user = userEvent.setup();
+    render(<PullChip thread={thread} />);
+    const chip = await screen.findByRole("button", { name: "Pull requests" });
+    chip.focus();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    const rows = await within(dialog).findAllByRole("button", { name: /^#\d+ / });
+    await waitFor(() => expect(rows[0]).toHaveFocus());
+    expect(chip).toHaveAttribute("aria-expanded", "true");
+    await user.tab();
+    expect(within(dialog).getAllByRole("switch", { name: "Watch" })[0]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    // The leaving popover is aria-hidden and inert at once but stays mounted until its exit ends; the chip is pressed until then.
+    await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "false"));
+    await waitFor(() => expect(chip).toHaveFocus());
+    expect(document.querySelector(".pr-pop")).toBeNull();
+  });
+
+  it("thread-details-loading: the Pull requests row keeps its label, shows nothing for 400 ms, then a still bar", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(pullsApi, "linked").mockReturnValue(new Promise<PullRequest[]>(() => undefined));
+      vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+      const { container } = render(<PullsRow thread={thread} />);
+      expect(screen.getByText("Pull requests")).toBeInTheDocument();
+      expect(container.querySelector(".sk")).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      expect(container.querySelector(".sk")).not.toBeNull();
+      expect(screen.getByText("Pull requests")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("thread-details-offline: with no network the Pull requests row says Offline and has no Try again", async () => {
+    vi.spyOn(pullsApi, "linked").mockRejectedValue(new Error("no"));
+    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    act(() => useConnection.setState({ offline: true }));
+    render(<PullsRow thread={thread} />);
+    expect(await screen.findByText("Offline")).toBeInTheDocument();
+    expect(screen.getByText("Pull requests")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("thread-prs-phone: on a phone the chip opens the same list as a sheet with Close, a Watch switch for each row and Refresh, and Escape closes it with focus back on the chip", async () => {
+    setViewportWidth(500);
+    try {
+      serve(three);
+      const user = userEvent.setup();
+      render(<PullChip thread={thread} />);
+      const chip = await screen.findByRole("button", { name: "Pull requests" });
+      await user.click(chip);
+      const sheet = await screen.findByRole("dialog", { name: "Pull requests" });
+      expect(await within(sheet).findAllByRole("button", { name: /^#\d+ / })).toHaveLength(3);
+      expect(within(sheet).getAllByText("3 linked pull requests").length).toBeGreaterThan(0);
+      expect(within(sheet).getByRole("button", { name: "Close" })).toBeInTheDocument();
+      expect(within(sheet).getAllByRole("switch", { name: "Watch" })).toHaveLength(3);
+      expect(within(sheet).getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "false"));
+      await waitFor(() => expect(chip).toHaveFocus());
+    } finally {
+      setViewportWidth(1400);
+    }
   });
 });

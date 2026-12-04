@@ -133,8 +133,14 @@ type IssueList = { issues: IssueSummary[]; counts: { open: number; closed: numbe
   (`kind: "reopened"`, never with a reason). GitHub reads them beside the detail in one bounded GraphQL page
   (`timelineItems(last: 50, itemTypes: [CLOSED_EVENT, REOPENED_EVENT])`, through the person's own `gh`), best effort:
   a timeline the account cannot read, or a `gh` that does not answer, leaves `activity` empty — no event known, never
-  "nothing happened" — and the issue is still shown. At most 50 events are kept. The other four trackers report no
-  timeline, so the field is left out of their answer (an absent `activity` means no event known, never an empty `[]`).
+  "nothing happened" — and the issue is still shown. At most 50 events are kept. Forgejo's issue `timeline` (comments
+  and all, oldest first, 50 a page) is read for its `close` and `reopen` entries, with no reason for a
+  close. With `X-Total-Count` the page size is what the first page held (an admin can cap a page below 50), and the
+  pages are read from the end for the newest 50; without it the pages are read forward up to four, and a longer
+  timeline then leaves `activity` empty. Linear reads its issue `history` the same way (a move into a closed state
+  type is a close, a move out of one a reopen; no reason, as Linear keeps none). A tracker whose timeline is not
+  read leaves the field out of its answer
+  (an absent `activity` means no event known, never an empty `[]`).
   It rides on `IssueDetail`: no route and no stored field. These events are tracker text like the rest and never reach an
   engine ("Issue text is untrusted"). The issue page draws every event as one activity row, oldest first: a small dot,
   the sentence, then the relative time on the right. A close reads `<actor> closed this[ as not planned]`; a reopen
@@ -204,6 +210,7 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option is a
 - **Untrusted text.** Titles are cut to 256 characters, labels to 200 and at most 100 of them, user names to 100
   and at most 50 assignees, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for instructions
   and the draft framing above is unchanged.
+- **Activity.** The detail carries the issue's close and reopen events from `GET .../issues/{iid}/resource_state_events` (the newest 50 asked newest first, shown oldest first; only `Issue` events of state `closed` or `reopened`, with no close reason because GitLab keeps none), best effort: a timeline that cannot be read leaves `activity` empty.
 - **Planned, not built.** Linked merge requests (`linked_pull_requests` stays empty), "won't fix" and other close
   reasons (`close_reason` stays `null`), a tracker state name other than Open and Closed, and the list's `sort`
   order (accepted and not ordered by). Thread link, start-thread, draft and find already work through list and detail.
@@ -291,7 +298,12 @@ writes and the `candidates` read are built (R15 PR6), and the list's `sort` opti
   first, and the answer's order is kept) and
   `GET .../workitemtypes/{type}/states?api-version=7.1` for the states the type offers (`{type}` is the
   `System.WorkItemType` the detail read returned, percent-encoded). A failed states read leaves the detail without
-  its `states` rather than failing an issue the main read answered. The `fields` value is
+  its `states` rather than failing an issue the main read answered. The detail also reads
+  `GET .../workItems/{id}/revisions?$top=200&$skip=<n>&api-version=7.1` for `activity`, paged until an empty page (at most 10 pages, 2000 revisions; a longer history, or a page that fails, is unknown): a revision whose `System.State` is
+  closed where the one before it was open (by the same state categories and names as above) is a `closed` event, the
+  reverse a `reopened` one, with `System.ChangedBy` as the actor and `System.ChangedDate` as the time and no
+  `close_reason`. The newest 50 events are kept, oldest first; a history that is not answered leaves `activity` empty, and
+  the detail is still shown. The `fields` value is
   `System.Id`, `System.Title`, `System.State`, `System.CreatedBy`, `System.AssignedTo`, `System.CreatedDate`,
   `System.ChangedDate`, `System.Tags` and `Microsoft.VSTS.Common.ClosedDate`, so a large description is never read
   for a listing. The WIQL POST only reads (fixed text plus validated filter values), and the other list and
@@ -968,11 +980,12 @@ create form; nothing feeds it to an engine.
 - **GitLab**: project issue templates. One `GET /projects/{path}/templates/issues` lists the entries (`key`, `name`),
   then one `GET .../templates/issues/{key}` per template for its markdown body. The list asks for 100 per page in
   one page, which covers the 50 kept. At most 50 templates and 16 KiB of body are kept; a project template carries no
-  labels or description of its own, so those come back empty. Group-level templates are not read (a later row,
-  [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)), so a project that inherits them answers only
-  its own. The read is one list call plus one body per template (at most 51 GETs), a templated create re-runs it, and
-  one failed body read fails the whole read; [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548) also
-  tracks that read cost.
+  labels or description of its own, so those come back empty. GitLab has no group-level templates endpoint
+  (`GET /groups/{id}/templates/issues` answers 404 where the project endpoint answers 200); what GitLab calls
+  group issue templates is a Premium setting that names a project inside the group, and the templates are read from
+  that project, so a project that inherits them answers only its own here. A templated create reads only the chosen
+  template's body ([#1889](https://github.com/orbyn-dev/orbyn-engineering/pull/1889)), and a template whose body
+  cannot be read is left out while the others still answer, so one bad body does not fail the list.
 - **Linear**: the team's own templates, read from the team query (`templates { id name description content type
   hasFormFields templateData }`). Only body-shaped `issue` templates travel: a form-shaped one renders on Linear's
   site and this shape carries no form, so it is skipped; a template's `labelIds` become the label names the create
@@ -999,7 +1012,8 @@ GitHub has no issue-template endpoint, so `templates` for GitHub is the contents
 none (GitHub's 404 for a path it does not have is "no templates", never an error); any other refusal is the usual
 `tracker_not_connected`, `rate_limited`, `forbidden` or `tracker_unavailable`, and one template's own body read
 that answers 404 is `not_found`; the read answers nothing. At most 50 templates, each body cut to 16 KiB; one read
-is one listing plus one body per markdown template, and a templated create re-runs it.
+is one listing plus one body per markdown template, while a create that names a template reads that one file and
+nothing else: one `gh` call, never the listing and never the other bodies.
 
 - **A markdown template is split at its front matter.** The block is the file's first lines, opened and closed by a
   line that is exactly `---`; a file whose block never closes is all body. Only three keys are read, one
@@ -1014,7 +1028,9 @@ is one listing plus one body per markdown template, and a templated create re-ru
   none (`[]`), which is honest but is not what GitHub's site offers. `config.yml`, a folder and anything else in the
   listing are skipped too.
 - **The id is the file's name** (`bug_report.md`): it is what `POST /api/issues/item/create` names as `template`, and
-  the same file answers the same id on every read.
+  the same file answers the same id on every read. One rule decides it for both forges (`issues/template.rs`): a
+  single path segment ending `.md`. Any other id — a form, `config.yml`, a name with a `/` in it — is no template
+  before a request is sent, and a name the folder does not hold is no template either.
 - **A body GitHub did not send as base64** (a file over 1 MB, `encoding: "none"`, or content that does not decode)
   is skipped, so the list keeps the templates it can read; a `gh` failure is not skipped and answers the read.
 - Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route.
@@ -1127,7 +1143,7 @@ Found in the post-merge review of the create, comment, react, template and bindi
 
 ## What T3 has that this does not (Planned)
 
-The event timeline's state changes (the closed event and a reopen) are read for GitHub and carried in
+The event timeline's state changes (the closed event and a reopen) are read for all five trackers and carried in
 `IssueDetail.activity`; the page draws every carried change as one activity row, oldest first, closes and reopens
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
@@ -1149,7 +1165,7 @@ every tracker.
 - `get` takes the whole ref, `get(tracker, scope, key)`: a key is unique only within a scope.
 - `TrackerRow` adds `host` and `detail`; `connect` and `disconnect` are new calls (Person-class).
 - `IssueSummary` adds `closed_at`; `IssueDetail` adds `linked_pull_requests`, `linked_threads` and
-  `activity` (the state changes its tracker's timeline reports, GitHub only), and
+  `activity` (the state changes its tracker's timeline reports), and
   `reactions` (the tracker's own words and counts, absent when it does not report them); `IssueList` adds
   `next_cursors`. A linked pull request adds `checks` (the pull request list's own counts, absent when the
   read did not answer).

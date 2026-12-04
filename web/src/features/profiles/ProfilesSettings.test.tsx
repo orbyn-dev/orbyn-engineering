@@ -194,3 +194,42 @@ it("shows service text escaped and cut: a name with markup is text, never an ele
   expect(container.textContent).not.toContain("n".repeat(80));
 });
 
+
+const builtinsOnly = () => profileFixtures().filter((one) => one.builtin);
+
+it("profile-none: with no saved profile it says so and offers Careful, Fast and Cheap, creating nothing yet", async () => {
+  const mock = createProfilesMock({ profiles: builtinsOnly() });
+  setProfilesApi(mock);
+  render(<ProfilesSettings />);
+  expect(await screen.findByText("No profiles yet")).toBeVisible();
+  expect(screen.getByText("Threads use each engine’s own settings. Add a profile to reuse a set of choices.")).toBeVisible();
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Start from Careful", "Start from Fast", "Start from Cheap"]);
+  expect(screen.queryByRole("list", { name: "Profiles" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add profile" })).toBeNull();
+  expect(mock.writes).toEqual([]);
+});
+
+it("profile-none: a starting point opens the editor with its choices and saves through the create path, then the list takes over", async () => {
+  const mock = createProfilesMock({ profiles: builtinsOnly() });
+  setProfilesApi(mock);
+  render(<ProfilesSettings />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Start from Fast" }));
+  expect(await screen.findByLabelText("Name")).toHaveValue("Fast (2)");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(mock.writes).toEqual(["create:Fast (2)"]));
+  expect(await screen.findByText("Saved Fast (2).")).toBeVisible();
+  expect(await screen.findByRole("list", { name: "Profiles" })).toBeVisible();
+  expect(screen.queryByText("No profiles yet")).toBeNull();
+});
+
+it("profile-none: cancelling a starting point creates nothing and keeps the empty state", async () => {
+  const mock = createProfilesMock({ profiles: builtinsOnly() });
+  setProfilesApi(mock);
+  render(<ProfilesSettings />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Start from Cheap" }));
+  await user.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(screen.getByText("No profiles yet")).toBeVisible();
+  expect(mock.writes).toEqual([]);
+});

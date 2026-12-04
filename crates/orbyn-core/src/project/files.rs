@@ -83,7 +83,10 @@ pub(crate) fn opened_path(_: &std::fs::File) -> std::io::Result<PathBuf> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
+/// What a plain read returns; a larger file is `truncated` until asked for in full.
 const MAX_READ_BYTES: u64 = 4 * 1024 * 1024;
+/// What a `full` read returns at most. Past it the read is refused, never cut.
+const MAX_FULL_READ_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_HITS: usize = 200;
 const MAX_LIST: usize = 5_000;
 
@@ -333,14 +336,6 @@ pub(crate) fn inside(scope: &WriteScope, path: &str) -> Result<PathBuf> {
 /// Opens the resolved file without following a link at the last step, then checks the
 /// path again. That way a folder swapped for a link after the first check cannot point
 /// this read somewhere else.
-fn read_inside(scope: &WriteScope, path: &str, full: &Path) -> Result<Vec<u8>> {
-    let (mut file, opened) = open_inside(scope, path, full)?;
-    let mut bytes = Vec::with_capacity(usize::try_from(opened.len()).unwrap_or(0));
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// The open handle behind `read_inside`, for a read that streams.
 pub(crate) fn open_inside(
     scope: &WriteScope,
     path: &str,
@@ -780,25 +775,66 @@ impl Core {
     }
 
     pub async fn read_file(&self, thread_id: &str, path: &str) -> Result<FileContent> {
+        self.read_file_sized(thread_id, path, false).await
+    }
+
+    /// A file read; `full` raises the cap from `MAX_READ_BYTES` to `MAX_FULL_READ_BYTES`
+    /// and nothing else: the scope, trust and link checks are the same, and a file over
+    /// the hard cap is refused with `FileTooLarge` rather than cut.
+    pub async fn read_file_sized(
+        &self,
+        thread_id: &str,
+        path: &str,
+        full: bool,
+    ) -> Result<FileContent> {
         let (_, scope) = self.file_scope(thread_id)?;
-        let full = inside(&scope, path)?;
-        let meta = std::fs::metadata(&full).map_err(|_| CoreError::NotFound("file".into()))?;
+        let full_path = inside(&scope, path)?;
+        let meta = std::fs::metadata(&full_path).map_err(|_| CoreError::NotFound("file".into()))?;
         if !meta.is_file() {
             return Err(CoreError::Invalid("That path is not a file.".into()));
         }
+        let cap = if full {
+            MAX_FULL_READ_BYTES
+        } else {
+            MAX_READ_BYTES
+        };
         let size = meta.len();
-        if size > MAX_READ_BYTES {
-            return Ok(FileContent {
-                path: path.to_owned(),
-                content: String::new(),
-                revision: String::new(),
-                size,
-                binary: false,
-                truncated: true,
-            });
+        let read_only = meta.permissions().readonly();
+        let refuse = |size: u64| {
+            if full {
+                Err(CoreError::FileTooLarge {
+                    size,
+                    limit: MAX_FULL_READ_BYTES,
+                })
+            } else {
+                Ok(FileContent {
+                    path: path.to_owned(),
+                    content: String::new(),
+                    revision: String::new(),
+                    size,
+                    binary: false,
+                    truncated: true,
+                    max_bytes: MAX_READ_BYTES,
+                    read_only,
+                })
+            }
+        };
+        if size > cap {
+            return refuse(size);
         }
-        let bytes = read_inside(&scope, path, &full)?;
+        // The size is read again from the opened file, and the read is bounded, so a file
+        // that grows after the check above cannot push more than the cap into memory.
+        let (file, opened) = open_inside(&scope, path, &full_path)?;
+        if opened.len() > cap {
+            return refuse(opened.len());
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(opened.len()).unwrap_or(0));
+        file.take(cap + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > cap {
+            return refuse(bytes.len() as u64);
+        }
         let revision = revision_of(&bytes);
+        let size = bytes.len() as u64;
         let text = String::from_utf8(bytes);
         let binary = text.is_err();
         Ok(FileContent {
@@ -808,6 +844,8 @@ impl Core {
             size,
             binary,
             truncated: false,
+            max_bytes: MAX_READ_BYTES,
+            read_only: opened.permissions().readonly(),
         })
     }
 
@@ -871,7 +909,8 @@ impl Core {
             let _ = std::fs::remove_file(&partial);
             return Err(error.into());
         }
-        self.read_file(thread_id, &request.path).await
+        // The answer to a save carries the new revision whatever the file's size.
+        self.read_file_sized(thread_id, &request.path, true).await
     }
 
     /// File names, or lines of content, matching `query`. Content search covers

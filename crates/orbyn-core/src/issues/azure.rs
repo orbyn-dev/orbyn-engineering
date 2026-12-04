@@ -23,11 +23,9 @@ use super::{IssueEdit, IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use base64::Engine as _;
-#[cfg(test)]
-use orbyn_contracts::IssueStateCategory;
 use orbyn_contracts::{
-    IssueActor, IssueCandidates, IssueCloseReason, IssueComment, IssueDetail, IssueLabel,
-    IssueReaction, IssueSummary, TrackerKind,
+    IssueActivity, IssueActivityKind, IssueActor, IssueCandidates, IssueCloseReason, IssueComment,
+    IssueDetail, IssueLabel, IssueReaction, IssueStateCategory, IssueSummary, TrackerKind,
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -503,6 +501,55 @@ fn wiql(query: &IssueQuery) -> Result<String> {
 
 fn clip(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
+}
+
+/// How many events one work item read keeps (docs/issues.md), and how many revisions are read to find them.
+const MAX_ACTIVITY: usize = 50;
+/// One revisions page, and the most pages one read walks (2000 revisions).
+const REVISIONS_PAGE: usize = 200;
+const MAX_REVISION_PAGES: usize = 10;
+
+/// The close and reopen events in a work item's revisions, which Azure DevOps lists oldest first: an event is a
+/// revision whose `System.State` is closed where the one before it was open, or open where it was closed. Closed
+/// is the reader's own rule (the work item type's state categories, then the state name); the first revision has
+/// nothing before it, so it is no event. Actor and time are the revision's `System.ChangedBy` and
+/// `System.ChangedDate`; Azure DevOps keeps no close reason, so none is carried. The newest 50 are kept, oldest
+/// first.
+fn activity(revisions: &[Value], closed: impl Fn(&str) -> bool) -> Vec<IssueActivity> {
+    let mut events = Vec::new();
+    let mut was_closed: Option<bool> = None;
+    for revision in revisions {
+        let fields = revision.get("fields");
+        let Some(state) = fields
+            .and_then(|fields| fields.get("System.State"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let now_closed = closed(state);
+        let before = was_closed.replace(now_closed);
+        let at = fields
+            .map(|fields| clip(&text(fields, "System.ChangedDate"), MAX_DATE))
+            .unwrap_or_default();
+        if before.is_none_or(|before| before == now_closed) || at.is_empty() {
+            continue;
+        }
+        events.push(IssueActivity {
+            kind: if now_closed {
+                IssueActivityKind::Closed
+            } else {
+                IssueActivityKind::Reopened
+            },
+            actor: fields
+                .and_then(|fields| fields.get("System.ChangedBy"))
+                .and_then(actor),
+            at,
+            close_reason: None,
+        });
+    }
+    let skip = events.len().saturating_sub(MAX_ACTIVITY);
+    events.drain(..skip);
+    events
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -1134,6 +1181,40 @@ impl Azure {
     }
 }
 
+impl Azure {
+    /// Every revision of a work item, oldest first, read in pages of `$top`/`$skip` until a page is short. The
+    /// order is the API's own and an empty page is the end, so a history longer than the bound, or any page that
+    /// fails or is not a list, is unknown (`None`) rather than a cut one that would show stale events.
+    async fn revisions(&self, base: &str, key: &str) -> Option<Vec<Value>> {
+        let mut all = Vec::new();
+        for _ in 0..MAX_REVISION_PAGES {
+            let fetched = self
+                .fetch(
+                    Method::GET,
+                    &format!("{base}/_apis/wit/workItems/{key}/revisions"),
+                    &[
+                        ("$top", REVISIONS_PAGE.to_string()),
+                        // `$skip` counts the revisions already received, so a server that caps a page below `$top` loses none.
+                        ("$skip", all.len().to_string()),
+                        ("api-version", "7.1".to_owned()),
+                    ],
+                    None,
+                    "work item",
+                )
+                .await
+                .ok()?;
+            let value = parse(&fetched.body).ok()?;
+            let rows = value.get("value")?.as_array()?;
+            all.extend(rows.iter().cloned());
+            // A server may cap a page below `$top`, so only an empty page is the end.
+            if rows.is_empty() {
+                return Some(all);
+            }
+        }
+        None
+    }
+}
+
 #[async_trait]
 impl IssueSource for Azure {
     fn can_write(&self) -> bool {
@@ -1386,6 +1467,18 @@ impl IssueSource for Azure {
         let states = self
             .states_for_item(&base, fields, &mut summary, None)
             .await;
+        // The state changes come from the revisions, best effort: a history Azure DevOps will not answer, or one
+        // longer than the pages read, leaves the work item shown with no event known (docs/issues.md).
+        let activity = match self.revisions(&base, key).await {
+            Some(revisions) => activity(&revisions, |name| {
+                states
+                    .as_ref()
+                    .and_then(|states| states.iter().find(|state| state.name == name.trim()))
+                    .map_or_else(|| state_of(name).category, |state| state.category)
+                    == IssueStateCategory::Closed
+            }),
+            None => Vec::new(),
+        };
         Ok(IssueDetail {
             summary,
             body: cut(
@@ -1401,7 +1494,7 @@ impl IssueSource for Azure {
             comments,
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
-            activity: Vec::new(),
+            activity,
             reactions: None,
             states,
         })
@@ -1426,3 +1519,7 @@ mod read_tests;
 #[cfg(test)]
 #[path = "azure_write_tests.rs"]
 mod write_tests;
+
+#[cfg(test)]
+#[path = "azure_activity_tests.rs"]
+mod activity_tests;

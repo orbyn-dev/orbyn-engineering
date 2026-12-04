@@ -8,6 +8,15 @@ pub(super) enum Role {
     Capture,
     Difference,
 }
+impl Role {
+    /// The contract kind this kept image is, so the record says what the file is.
+    fn kind(&self) -> ArtifactKind {
+        match self {
+            Role::Capture => ArtifactKind::Screenshot,
+            Role::Difference => ArtifactKind::Diff,
+        }
+    }
+}
 struct Pending(PathBuf);
 impl Drop for Pending {
     fn drop(&mut self) {
@@ -62,7 +71,7 @@ pub(super) fn keep(dir: &Path, png: &[u8], role: Role) -> Result<EvidenceArtifac
         Err(e) => return Err(e.to_string()),
     }
     Ok(EvidenceArtifact {
-        kind: ArtifactKind::Screenshot,
+        kind: role.kind(),
         hash: CrewHash::new(format!("sha256:{digest}"))?,
         name: Some(CrewShortText::new(match role {
             Role::Capture => "Page capture",

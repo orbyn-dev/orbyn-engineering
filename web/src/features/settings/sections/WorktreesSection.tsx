@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { PreferenceGroups } from "../rows/PreferenceRows";
+import { DeleteWorktreesRow } from "../maintenance/DeleteWorktrees";
 import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
 
 const NAMING_MODES = [
@@ -71,6 +72,7 @@ export function WorktreesSection() {
         ]}
       />
       <WorktreeCleanup />
+      <DeleteWorktreesRow />
     </>
   );
 }

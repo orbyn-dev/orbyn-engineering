@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
@@ -8,6 +8,7 @@ import { useWorkspace } from "../../product/state/workspace";
 import { useUi } from "../../product/state/ui";
 import { Toasts } from "../../product/ui/Toasts";
 import { applyEvents, emptyLog } from "../../product/timeline/projection";
+import { ThreadErrorBanner } from "./ThreadBanners";
 import { ThreadItemView } from "./items";
 import { TimelineThread } from "./timelineThread";
 
@@ -74,7 +75,15 @@ it("offers Resend on a lost-conversation failure", () => {
   expect(screen.getByRole("button", { name: "Resend" })).toBeTruthy();
 });
 
-it("shows no Resend and keeps the code pill for another failure", () => {
+it("x-chat-error: a failed run is a red notice with Run failed, the service's message and its error code", () => {
+  view(failedLog("Claude Code exited with code 1"));
+  const notice = screen.getByRole("alert");
+  expect(within(notice).getByText("Run failed")).toBeInTheDocument();
+  expect(within(notice).getByText("Claude Code exited with code 1")).toBeInTheDocument();
+  expect(within(notice).getByText("engine_failed")).toBeInTheDocument();
+});
+
+it("x-chat-error: shows no Resend and keeps the code pill for another failure", () => {
   view(failedLog("Codex exited unexpectedly with status 137."));
   expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
   expect(screen.getByText("engine_failed")).toBeTruthy();
@@ -105,4 +114,41 @@ it("keeps Resend disabled while the thread has a run going", () => {
   useWorkspace.setState({ threads: { t: thread } });
   view(failedLog(NO_REPLY));
   expect(screen.getByRole("button", { name: "Resend" }).getAttribute("disabled")).not.toBeNull();
+});
+
+const failedThread: Thread = {
+  id: "t", project_id: "p", title: "Failed", engine: "codex", model: null, cwd: "/fixture",
+  worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: "failed", created_at: "", updated_at: "",
+};
+
+/** The failed run on the transcript and the line above the composer, as the thread draws them together. */
+function viewWithLine(item: ReturnType<typeof failedLog>) {
+  return render(
+    <>
+      <TimelineThread value="t">
+        <ThreadItemView item={item} live={false} />
+      </TimelineThread>
+      <ThreadErrorBanner thread={failedThread} />
+    </>,
+  );
+}
+
+function expectRunFailed(message: string) {
+  viewWithLine(failedLog(message));
+  const card = screen.getByRole("alert");
+  expect(within(card).getByText("Run failed")).toBeVisible();
+  expect(within(card).getByText(message)).toBeVisible();
+  expect(within(card).getByRole("button", { name: "Resend" })).toBeEnabled();
+  expect(screen.getAllByText(message)).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Dismiss error" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByText("engine_failed")).toBeNull();
+}
+
+it("thread-run-no-reply, thread-run-no-reply-narrow: the run card says Run failed with the core's no-reply sentence and Resend, the line above the composer repeats it with Dismiss error, and neither has Retry or an error-code pill", () => {
+  expectRunFailed(NO_REPLY);
+});
+
+it("thread-run-session-lost, thread-run-session-lost-narrow: the run card says Run failed with the lost-conversation sentence and Resend, the line above the composer repeats it with Dismiss error, and neither has Retry or an error-code pill", () => {
+  expectRunFailed(LOST);
 });

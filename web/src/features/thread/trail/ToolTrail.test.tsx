@@ -135,7 +135,7 @@ describe("the trail of tool calls", () => {
   const noResult = (name: string, args: unknown) => make(name, args, { result: null, done: false, endedAt: undefined });
   const interrupt = cancelRun;
 
-  it("counts a collapsed group's failed calls apart and keeps its count, without naming the call or its exit code", () => {
+  it("tc-failed-collapsed: counts a collapsed group's failed calls apart and keeps its count, without naming the call or its exit code", () => {
     render(<Trail items={[ok("ls"), failed("npm test")]} />);
     const group = screen.getByRole("button", { name: "Ran 2 commands · 1 failed 7.8s, failed" });
     expect(group).toHaveAttribute("aria-expanded", "false");
@@ -200,6 +200,30 @@ describe("the trail of tool calls", () => {
     expect(group).not.toHaveTextContent("outcome unknown");
   });
 
+  it("summary-outcomes: an open group shows each call's own outcome, and an interrupted call names its cause", async () => {
+    // The build's run was interrupted; the fetch's run ended normally without a result for it.
+    useThreadLogs.setState((state) => ({
+      logs: { ...state.logs, t1: { ...emptyLog, runs: { r2: { startedAt: "2026-11-08T10:00:00.000Z", endedAt: "2026-11-08T10:00:09.000Z", outcome: "cancelled" } } } },
+    }));
+    render(
+      <Trail
+        items={[
+          make("Bash", { command: "npm test auth" }, { exitCode: 0, endedAt: "2026-11-08T10:00:04.100Z" }),
+          failed("npm run lint"),
+          noResult("Bash", { command: "git fetch origin" }),
+          make("Bash", { command: "npm run build" }, { result: null, done: false, endedAt: undefined, runId: "r2" }),
+        ]}
+      />,
+    );
+    const group = rows()[0]!;
+    expect(group.querySelector(".tla")).toHaveTextContent(/^Ran 4 commands · 1 failed$/);
+    await userEvent.click(group);
+    expect(screen.getByRole("button", { name: "npm test auth 4.1s" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "npm run lint Failed · exit code 1" })).toHaveClass("s-fail");
+    expect(screen.getByRole("button", { name: "git fetch origin No result reported · ended without one" })).toHaveClass("s-stop");
+    expect(screen.getByRole("button", { name: "npm run build Outcome unknown · run interrupted" })).toBeInTheDocument();
+  });
+
   it("keeps an edit group's diff stat and appends the outcome note", () => {
     const edit = (outcome?: "success") =>
       make("Edit", { file_path: "/w/a.ts", old_string: "a\nb", new_string: "a\nc\nd" }, { exitCode: null, ...(outcome ? { outcome } : {}) });
@@ -248,7 +272,7 @@ describe("the trail of tool calls", () => {
     expect(block().scrollTop).toBe(0);
   });
 
-  it("offers Wrap lines only when a line is wider than the block", async () => {
+  it("tc-long-lines: offers Wrap lines only when a line is wider than the block", async () => {
     const width = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get");
     width.mockReturnValue(0);
     const first = render(<Trail items={[make("Bash", { command: "echo" }, { exitCode: 0, result: "short" })]} />);
@@ -265,7 +289,7 @@ describe("the trail of tool calls", () => {
     expect(await screen.findByRole("button", { name: /Wrap lines/ })).toBeInTheDocument();
   });
 
-  it("says when a command printed nothing, and keeps the footer", async () => {
+  it("tc-empty: says when a command printed nothing, and keeps the footer", async () => {
     render(<Trail items={[make("Bash", { command: "true" }, { exitCode: 0, result: "" })]} />);
     await openAll();
     expect(screen.getByText("No output")).toBeInTheDocument();
@@ -282,7 +306,7 @@ describe("the trail of tool calls", () => {
     expect(await screen.findByText("Copied")).toBeInTheDocument();
   });
 
-  it("moves between rows with the arrow keys, opens with Right, closes with Left, and shows a key hint", async () => {
+  it("tc-focus: moves between rows with the arrow keys, opens with Right, closes with Left, and shows a key hint", async () => {
     render(<Trail items={[make("Bash", { command: "a" }, { exitCode: 0 }), make("Read", { file_path: "/x/f.ts" }), make("Grep", { pattern: "q" })]} />);
     const user = userEvent.setup();
     await user.tab();
@@ -297,7 +321,7 @@ describe("the trail of tool calls", () => {
     expect(screen.queryByText("Copy command")).toBeNull();
   });
 
-  it("copies the focused command with C and says Copied", async () => {
+  it("tc-focus: copies the focused command with C and says Copied", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -518,23 +542,23 @@ describe("Expand all and Collapse all", () => {
     make("Grep", { pattern: "q" }, { outcome: "success" }),
     make("Edit", { file_path: "/p/a.ts", old_string: "a", new_string: "b" }, { outcome: "success" }),
   ];
-  const turn = (items: ToolItem[]) => [
-    { kind: "message" as const, key: "u", seq: 0, runId: "r", ts: "", role: "user", text: "go", done: true },
+  const turn = (items: ToolItem[], said: readonly [string, string] = ["go", "done"]) => [
+    { kind: "message" as const, key: "u", seq: 0, runId: "r", ts: "", role: "user", text: said[0], done: true },
     ...items,
-    { kind: "message" as const, key: "a", seq: 99, runId: "r", ts: "", role: "assistant", text: "done", done: true },
+    { kind: "message" as const, key: "a", seq: 99, runId: "r", ts: "", role: "assistant", text: said[1], done: true },
   ];
-  const renderTurn = (items: ToolItem[], live = false) =>
+  const renderTurn = (items: ToolItem[], live = false, said?: readonly [string, string]) =>
     render(
       <TimelineThread value="t1">
         <OpenStateScope value="t1">
-          {arrangeTimeline(turn(items), {}, null).map((entry) => (
+          {arrangeTimeline(turn(items, said), {}, null).map((entry) => (
             <TimelineRow key={entry.key} entry={entry} live={live} tools={[]} />
           ))}
         </OpenStateScope>
       </TimelineThread>,
     );
 
-  it("opens and folds every group of a turn with four or more", async () => {
+  it("tc-many: opens and folds every group of a turn with four or more", async () => {
     renderTurn(kinds);
     await userEvent.click(document.querySelector<HTMLElement>("button.work-summary")!);
     expect(screen.getByText("4 tool calls · 4 succeeded")).toBeInTheDocument();
@@ -581,7 +605,7 @@ describe("Expand all and Collapse all", () => {
     expect(screen.getByText("4 tool calls · 3 succeeded · 1 outcome unknown")).toBeInTheDocument();
   });
 
-  it("draws the count line under an open single-group trail, without the bulk controls", async () => {
+  it("summary-outcomes: draws the count line under an open single-group trail, without the bulk controls", async () => {
     renderTurn([
       make("Bash", { command: "npm test" }, { exitCode: 0 }),
       make("Bash", { command: "npm run lint" }, { exitCode: 1, result: "1 failed" }),
@@ -619,6 +643,49 @@ describe("Expand all and Collapse all", () => {
     ], true);
     await userEvent.click(document.querySelector<HTMLElement>("button.work-summary")!);
     expect(screen.getByText("4 tool calls · 3 succeeded")).toBeInTheDocument();
+  });
+
+  it("summary-work-group: names each kind of action with its count, counts failures apart, and totals only what the engine reported", async () => {
+    const read = (name: string) => make("Read", { file_path: `/p/${name}.ts` }, { outcome: "success" });
+    const edit = (name: string) => make("Edit", { file_path: `/p/${name}.ts`, old_string: "a", new_string: "b" }, { outcome: "success" });
+    const failed = (command: string) => make("Bash", { command }, { exitCode: 1, result: "1 failed" });
+    const noResult = (name: string, args: unknown) => make(name, args, { result: null, done: false, endedAt: undefined });
+    const ask = "Run the tests, fix what fails and check the docs link.";
+    const answer = "The failing test is fixed. I could not confirm the docs link: the page fetch returned no result.";
+    renderTurn(
+      [
+        read("a"), read("b"), read("c"),
+        edit("a"), edit("b"),
+        ...["a", "b", "c", "d", "e"].map((n) => make("Bash", { command: `npm run step-${n}` }, { exitCode: 0 })),
+        failed("npm test"),
+        make("Grep", { pattern: "x" }, { outcome: "success" }), make("Grep", { pattern: "y" }, { outcome: "success" }), make("Grep", { pattern: "z" }, { outcome: "success" }),
+        make("WebFetch", { url: "https://example.com/a" }, { exitCode: 0 }),
+        noResult("WebFetch", { url: "https://example.com/b" }),
+      ],
+      false,
+      [ask, answer],
+    );
+    expect(screen.getByText(ask)).toBeInTheDocument();
+    expect(screen.getByText(answer)).toBeInTheDocument();
+    await userEvent.click(document.querySelector<HTMLElement>("button.work-summary")!);
+    // The group rows only: each names its kind and count. A failed command stands as its own row
+    // outside the "Ran" group and each fetch is its own row, so the frame's "Ran 6 commands · 1 failed"
+    // and "Fetched 2 pages" totals are not asserted here (reported to the Designer as a difference).
+    const visible = rows().filter((row) => !row.closest("[hidden]"));
+    const groups = visible.filter((row) => /^(Read|Edited|Ran|Searched) .*\d/.test(row.querySelector(".tla")?.textContent ?? ""));
+    expect(groups.map((row) => row.querySelector(".tla")?.textContent)).toEqual([
+      "Read 3 files",
+      "Edited 2 files",
+      "Ran 5 commands",
+      "Searched the code 3 times",
+    ]);
+    // The failed command and each fetch stand as their own visible rows, outside the groups.
+    const standalone = visible.filter((row) => !groups.includes(row));
+    expect(standalone).toHaveLength(3);
+    expect(standalone[0]).toHaveTextContent("npm test");
+    expect(standalone.slice(1).map((row) => row.querySelector(".tla")?.textContent)).toEqual(["Fetched", "Fetched"]);
+    // The unanswered fetch is not drawn as a failure.
+    expect(visible.some((row) => row.querySelector(".tla-fail"))).toBe(false);
   });
 
   it("is not offered for a turn with fewer than four groups", async () => {

@@ -430,7 +430,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   reason with no control.
 - **Start and restart (built, not run against a real simulator or emulator).** `POST /api/devices/{id}/start` and `POST /api/devices/{id}/restart` take
   an empty body and answer the `Device` row read back after the call. Person-only (the person key, like every device write), local only,
-  gated by the same flag as the other device routes, and never reachable through the agent shim: an agent gets no start or stop. The id is
+  gated by the same flag as the other device routes, and never reachable through the agent shim: an agent gets no start or stop through the REST route. The agent's one start is the gated MCP tool `orbyn_device_open` (see the agent tools section), ruled on 4 Dec 2026, which supersedes the 2 Dec decision that no tool starts a device. The id is
   matched to the list this call builds (unknown or gone is `device_not_found`, 404), and only the listed UDID reaches argv. iOS: start is
   `xcrun simctl boot <udid>`; restart is `xcrun simctl shutdown <udid>` then the boot. Simctl's exit 149 ("already in that state") counts as
   success. Orbyn never opens Simulator.app. Android is described below. One call runs per device at a time
@@ -666,12 +666,19 @@ that (Android: `adb` and the emulator; iOS: `xcrun`). On a machine with none the
 `tools/list` and a call is not found, like any unknown tool; the check is the service's own
 `Devices::tools_available`, read once per process.
 
-Group 2's `orbyn_device_open` and `orbyn_device_close` are not built. The device panel and live view
-they belong to are built (H20, H22 and H23; H21 is device setup), the live view polling the built
-`frame` action. What the two tools lack is a boot action: `DeviceActionType` is a closed enum with
-none (`crates/orbyn-contracts/src/devices.rs:112-125`). They also need thread-scoped panel state,
-which no service holds: the open tabs and the last device are per-person UI state in the web client.
-So nothing stands in for them until a boot command exists (see issue #1611).
+Group 2: `orbyn_device_open` is built (4 Dec 2026 ruling by the owner and the Lead, superseding the 2 Dec "skipped"
+decision). It is an effect tool over `Devices::open`, which reads the list and then calls the same `Devices::start` the person-only
+`POST /api/devices/{id}/start` route uses, outside the closed `DeviceActionType` enum. The REST route stays person-only; the agent
+path is the per-call approval gate (summary `Start device <id>`), Crew workers refused, and one `device.tool.open` audit row (target
+the device id, fixed empty detail) written before the call. It boots only a listed device whose state is `shutdown`; a `booted` or
+`booting` device is answered as it is with no second boot, and any other state (`frozen`, `crashed`) is
+`409 device_not_shutdown` ("Only a shut down device can be started."). The service's own `device_not_found`, `device_busy`,
+`tool_missing` and `429 device_start_rate_limited` pass through. The answer is `{ok, device}`, the row read back. **Not run against a
+real simulator or emulator.**
+
+`orbyn_device_close` is deliberately not built: it would release a device from the thread's Device panel, and Orbyn has no
+thread-scoped panel state on the service (open tabs and the last device are per-person web UI state), so there is nothing to release
+and a tool answering ok would be fake. Revisit only if the service gains panel state.
 `power_off` is built because the service already had the power-off action; it adds no new service
 capability, though it is new gated agent authority: it goes through the same approval gate as the other
 tools.

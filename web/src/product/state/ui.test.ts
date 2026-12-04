@@ -9,7 +9,7 @@ beforeEach(() => {
 });
 
 describe("thread layouts", () => {
-  it("restores each thread's tab, width, terminal and maximize; open or closed is one global choice", () => {
+  it("panel-tabs-per-thread: restores each thread's tab, width, terminal and maximize; open or closed is one global choice", () => {
     ui().setLayoutKey("a");
     ui().togglePanel("diff");
     ui().setPanelWidth(420);

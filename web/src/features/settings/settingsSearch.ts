@@ -17,6 +17,7 @@ export interface SettingSearchItem {
 /** Labels shared by the actual rows and search; dynamic records are not settings. */
 export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "projects-actions", "title": "Actions", "section": "projects"},
+  {"id": "general-welcome-steps", "title": "Welcome steps", "section": "general"},
   {"id": "general-thread-notifications", "title": "Thread notifications", "section": "general"},
   {"id": "general-in-app-notifications", "title": "In-app notifications", "section": "general"},
   {"id": "general-terminal-agents-waiting", "title": "Terminal agents waiting for you", "section": "general"},

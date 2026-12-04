@@ -91,3 +91,49 @@ describe("path completion follows the shell's folder", () => {
     expect(field.value).toBe("echo one\necho two");
   });
 });
+
+describe("completions as the input frames draw them", () => {
+  beforeEach(() => {
+    loadLevel.mockClear();
+    useConnection.setState({ offline: false, serviceDown: false });
+  });
+  const details = () => screen.queryAllByRole("option").map((item) => item.querySelector("span")?.textContent);
+
+  it("input-completions: opens a list of the subcommands that fit what is typed, ArrowDown picks one, Tab inserts it and Escape closes the list", async () => {
+    const { field, user } = setup("th:main");
+    await user.type(field, "git ch");
+    expect(screen.getByRole("listbox", { name: "Completions" })).toBeVisible();
+    expect(shown()).toEqual(["checkout"]);
+    expect(details()).toEqual(["Switch branch or restore files"]);
+    expect(screen.getByRole("option")).toHaveAttribute("aria-selected", "false");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("option")).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Tab}");
+    expect(field.value).toBe("git checkout ");
+    expect(screen.queryByRole("listbox", { name: "Completions" })).toBeNull();
+    await user.clear(field);
+    await user.type(field, "git st");
+    expect(shown()).toEqual(["status", "stash"]);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox", { name: "Completions" })).toBeNull();
+    expect(field.value).toBe("git st");
+  });
+
+  it("input-completions-flag: lists a command's flags with what each does when a dash is typed, and Tab inserts one", async () => {
+    const { field, user } = setup("th:main");
+    await user.type(field, "ls -");
+    expect(shown()).toEqual(["-l", "-a", "-h", "-R", "-t"]);
+    expect(details()).toEqual(["Long format", "Include hidden files", "Readable sizes", "Recurse", "Newest first"]);
+    await user.keyboard("{Tab}");
+    expect(field.value).toBe("ls -l ");
+  });
+
+  it("input-completions-path: completes names from the worktree's folder, a folder ending in a slash, and says File or Folder on each row", async () => {
+    const { field, user } = setup("th:main");
+    await user.type(field, "cat src/");
+    expect(shown()).toEqual(["main.tsx", "lib/"]);
+    expect(details()).toEqual(["File", "Folder"]);
+    await user.keyboard("{ArrowDown}{Tab}");
+    expect(field.value).toBe("cat src/main.tsx ");
+  });
+});

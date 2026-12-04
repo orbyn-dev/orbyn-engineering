@@ -788,7 +788,7 @@ after it, settles such entries from git (passes of at most 16 entries, 30 second
 each recovery pass (startup and every watch tick) waits for the merge lane's lock, which a live merge holds, so it never touches one, and a pass can hold the lane for up to about
 8 minutes). The watch has no periodic tick unless its interval is set, so the startup pass is the one that counts by default. The branch moves by one atomic `update-ref`, so: the branch holds the queue's own merge commit for the candidate
 (the merge is recorded, flagged for a person to look at); or the branch lacks the candidate (nothing landed: the entry is `queued` again with a
-note, and only the lane's own pass runs it; a scratch checkout the crash left is left for git's `worktree prune`); or git cannot say (unreadable repository, a branch that holds the candidate without a merge the
+note, and only the lane's own pass runs it; a scratch checkout the crash left is removed by the same recovery, with the worktree record git kept for it), or git cannot say (unreadable repository, a branch that holds the candidate without a merge the
 queue made in its last 256 commits, no answer in time): the entry is `waiting` with the reason, for a person. The lane rejects an entry whose candidate the branch already holds ("already on the branch"), and refuses to move the branch to any commit that is not a merge of exactly the tip and the candidate, so a released entry of that kind never records a merge. A forge entry is never read here;
 its intent has its own reconcile above.
 
@@ -1495,7 +1495,7 @@ bounded at 16 engine rows (`ESCAPE_COUNT_ENGINES_MAX`) and `truncated` says when
 silently. It is a read: class **Local**, in `crew::changes::READS`, and it answers no route that changes state. An unknown project
 and an area that is not a name (empty, over 300 characters, a control character) are refused, never answered as an empty list; an
 area the project never merged into is an honest empty answer. **Display only:** the Router reads no escape count in v1, so the
-counts decide no engine. `escape-route-counts` and `escape-route-shifted` still draw sample data until they are wired to it.
+counts decide no engine. `escape-route-counts` and `escape-route-shifted` still draw sample data until they are wired to it. The report read (`GET /api/crew/escapes/report`, class Local) is built the same way; `escape-dashboard` draws sample data until it is wired.
 
 **As built (slice 4f, UI part D):** the independent oracle (Crew Designs v22, 18 frames) and the reviewer backtest (v23, 16
 frames) in `web/src/features/crew/{oracle,backtest}`, on the same stage and with the same rules as part C: drawn sample
