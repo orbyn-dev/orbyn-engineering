@@ -53,7 +53,7 @@ const LOAD_STATE: &str = r"(() => ({
 
 /// Follows a load the page started itself, such as a link or a script, which no request told this side about.
 /// `loading` is the main frame's own start-to-stop, which is known before the new document commits.
-fn note_load(tab: &Tab, state: &serde_json::Value, loading: bool) {
+fn note_load(tab: &Tab, state: &serde_json::Value, loading: bool, destination_known: bool) {
     let ready = state["ready"].as_str().unwrap_or("complete");
     let at = state["at"].as_str().unwrap_or_default();
     let mut info = lock(&tab.info);
@@ -63,6 +63,10 @@ fn note_load(tab: &Tab, state: &serde_json::Value, loading: bool) {
             load::set(&mut info, load::LOADING, None);
         }
     } else if at.starts_with(load::ERROR_PAGE) {
+        // Without this poll's history the tab's address may still be the page before; Reload would go back there.
+        if !destination_known {
+            return;
+        }
         // The tab's address is the destination that failed once its history has been read; the code is the browser's.
         let asked = info.url.clone();
         let current = info.load_error.as_ref().map(|failure| failure.url.as_str());
@@ -91,12 +95,13 @@ async fn refresh_metadata(tab: &Tab) {
     let icon = session.read_within(FAVICON, READ_TIMEOUT).await;
     let state = session.read_within(LOAD_STATE, READ_TIMEOUT).await;
     let loading = session.main_frame_loading();
+    let destination_known = history.is_ok();
     if let Ok(history) = history {
         tab.note_history(&history);
     }
     // After history, so a failed page is named by the address the tab now shows.
     if let Ok(state) = state {
-        note_load(tab, &state, loading);
+        note_load(tab, &state, loading, destination_known);
     }
     if let Ok(title) = title {
         lock(&tab.info).title = title;

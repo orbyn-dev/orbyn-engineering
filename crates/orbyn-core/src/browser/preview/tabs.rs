@@ -116,8 +116,10 @@ impl PreviewManager {
             // The error page's own address is the browser's; the person asked for this one.
             lock(&tab.info).url.clone_from(&url);
         }
+        // Read before the session is released: the answer is this navigation's, not a queued one's.
+        let view = tab.view();
         drop(session);
-        Ok(tab.view())
+        Ok(view)
     }
 
     /// Ends a load that is still going. The page stays as it was, with no error. Without one
