@@ -663,6 +663,8 @@ it("explorer-filter: Left or Enter on a folder the filter holds open leaves the 
   // The folder stays open and focus leaves it for the row above, not a fold of the saved tree.
   expect(row("src")).toHaveAttribute("aria-expanded", "true");
   expect(row("src")).not.toHaveFocus();
+  // Collapse all is off while filtering, so it cannot save the forced-open folders as closed.
+  expect(screen.getByRole("button", { name: "Collapse all" })).toBeDisabled();
   // Enter on it changes nothing saved either.
   row("src").focus();
   await user.keyboard("{Enter}");

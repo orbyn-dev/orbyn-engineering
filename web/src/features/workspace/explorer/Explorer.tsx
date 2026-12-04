@@ -481,7 +481,7 @@ export function Explorer({ route }: { route: Route }) {
               <Plus size={14} aria-hidden />
             </IconButton>
           ) : null}
-          <IconButton label="Collapse all" onClick={collapseAll}>
+          <IconButton label="Collapse all" onClick={collapseAll} disabled={filtering}>
             <Minus size={14} aria-hidden />
           </IconButton>
           <IconButton label="Refresh" onClick={refresh}>
