@@ -2391,11 +2391,25 @@ and subscribes topics with plain POSTs. The old routes stay.
   `not_found` (the thread is gone) or `gone` (an explorer watch stopped).
 - `POST /api/stream/{id}/subscribe` `{topic, last_seq?}` and `POST /api/stream/{id}/unsubscribe` `{topic}` answer 204. A
   subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
-  explorer pairs); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
+  explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
-- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}` and `explorer:{json [[project, worktree], ...]}` (the
-  worktree filter belongs to that subscription). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
+- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `explorer:{json [[project, worktree], ...]}` (the
+  worktree filter belongs to that subscription) and `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
   newest answers `resync`. The other topics send a snapshot on subscribe and `seq: null`.
+- `vcs-branch:` sends, first and per worktree, `{project_id, worktree_id, branch, detached, head, upstream, ahead, behind}` read
+  from Git now (`branch` is null when HEAD is detached; the counts are against the upstream, 0 with none), then one more frame
+  each time any of those differs from the last one sent. The topic takes the same explorer lease as `explorer:` (its limits and
+  refusals: at most 32 worktrees, unknown ids 404) and adds no timer. Two things cue a read: the explorer's
+  `data_changed` `explorer:<project>`, and a change to the few Git files that say where a followed checkout stands (the checkout's
+  own git dir `HEAD`, the current branch's ref file and `packed-refs` in the common git dir), so a switch or commit made outside
+  Orbyn is seen at once. That watch is non-recursive on the git dir, the common dir and the folder holding the branch ref (at
+  most three directory handles per followed worktree, re-pointed after each read because a switch moves the ref), filtered to
+  those names and their `.lock` renames, and stops when the topic ends. A burst of cues is folded into one read after 500 ms, and
+  a read equal to the last sent sends nothing; a failed read keeps the last frame. If the watcher cannot start the topic runs on
+  the explorer cue alone. Limit: a fetch run outside Orbyn changes only `refs/remotes`, which is not watched, so behind counts
+  move at the next cue. When the lease stops it ends
+  with `closed` `gone`, like `explorer:`. Core: `project/explorer/branch.rs`; the read is the one `POST .../vcs/refresh-status`
+  uses (`source_control::scm::checkout_position`).
 - A stream belongs to the credential that opened it; another credential, or an id that ended or never was, is 410 `gone` (so a client can tell it from an unknown thread, 404 `not_found`).
   Limits: 64 topics per stream (400), 16 open streams per credential (429 `rate_limited`), a queue of 1,024 frames. A client
   that takes no frame for 30 seconds with the queue full has its whole stream closed, which ends every topic task and releases
@@ -4265,7 +4279,7 @@ every method, path and which routes need a credential.
 | `GET /api/threads/:id/files/metadata?path=` | `FileMetadata`: one entry's own kind, size, mode, modified time and whether a final link stays inside; no bytes read; `exists: false` for a missing path |
 | `GET /api/threads/:id/files/ignored` | Ignored paths |
 | `GET /api/threads/:id/files/search?q=&content=&repo_id=` | `SearchHit[]` by name or by line; `repo_id` names one repository of a multi-repository thread, absent is its primary |
-| `GET, PUT /api/threads/:id/files/content` | `FileContent`; a stale `base_revision` is `409 file_conflict` |
+| `GET, PUT /api/threads/:id/files/content?path=&full=` | `FileContent`; a stale `base_revision` is `409 file_conflict`. A read stops at `max_bytes` (4 MiB): a larger file answers `truncated` with its `size` and no content or revision. `full=true` opens it up to a hard 32 MiB with the same trust, scope and link checks; a larger file is `413 file_too_large` (`size`, `limit`), never cut. `read_only` is true when the file's permissions forbid writing. A save answers with a full read, so its revision is kept at any size |
 | `POST /api/threads/:id/files/mutate` | `ExplorerFileAction`: create, move (rename) or nonrecursive delete in the thread's checkout; `204`, `403` active session/untrusted, `404` unknown thread, `400` invalid path or destination |
 | `GET /api/threads/:id/files/raw?path=&download=` | Bytes with `Range`, `If-Range` and `If-None-Match`; `206`, `304`, `413 file_too_large`, `416`; `download` forces an attachment |
 | `POST /api/threads/:id/files/open`, `GET /api/editors` | `OpenInEditor` with optional `line` and `column`, and `repo_id` for another repository of a multi-repository thread; `file_manager` reveals the file |
@@ -4351,7 +4365,7 @@ every method, path and which routes need a credential.
 | `POST, DELETE /api/acp/registry/:id` | `InstallAcpAgent` to `EngineStatus`, `422` if refused; remove, `409 engine_busy` |
 | `GET /api/skills`, `POST /api/skills/rebuild` | Library skills; rebuild only re-reads them |
 | `GET, POST /api/skills/profiles`, `DELETE /api/skills/profiles/:id` | Profiles |
-| `GET /api/usage?days=` | `UsageReport` from local history, rescanned on each read |
+| `GET /api/usage?days=` | `UsageReport` from local history, rescanned on each read; each engine row names its `history_path` (`~/` under the person's home, absolute elsewhere, `null` with no local history) |
 | `POST /api/usage/refresh?days=` | Forgets scans and limits, then reports |
 | `GET /api/limits?force=` | `LimitsOverview`: pooled windows, each engine, and what could not be read |
 | `GET /api/engines/:id/limits?force=`, `GET /api/threads/:id/limits?force=` | `EngineLimits`; `422 unsupported` if the engine reports none |

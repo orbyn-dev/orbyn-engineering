@@ -49,3 +49,51 @@ describe("HistoryPop with a secret-named assignment", () => {
     expect(await screen.findByText("export API_TOKEN=••••••")).toBeTruthy();
   });
 });
+
+describe("HistoryPop as the input-history frames draw it", () => {
+  const now = Date.now();
+  // Oldest first, as the shell's history is kept: the newest row leads the list.
+  const rows: HistoryEntry[] = [
+    { command: "git status", ok: true, at: now - 3 * 86_400_000 },
+    { command: "npm test --coverage", ok: true, at: now - 86_400_000 },
+    { command: "npm test -- --watch", ok: true, at: now - 5 * 3_600_000 },
+    { command: "npm test auth", ok: true, at: now - 2 * 3_600_000 },
+    { command: "npm test", ok: false, at: now - 4 * 60_000 },
+  ];
+
+  it("input-history: names its scope, narrows as the person types with the match in bold, moves with the arrows, picks with Enter and closes with Escape", async () => {
+    const onPick = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<HistoryPop shell={rows} project={[{ command: "make lint", ok: null, at: now }]} scope="shell" onPick={onPick} onClose={onClose} />);
+    expect(screen.getByRole("button", { name: "This shell, widen to this project" })).toHaveTextContent("This shell");
+    expect(screen.getAllByRole("option")).toHaveLength(5);
+    await user.type(screen.getByRole("textbox", { name: "Search history" }), "npm te");
+    // Newest first, only the commands that match, and the matching part of each is bold.
+    expect(screen.getAllByRole("option").map((option) => option.querySelector("code")?.textContent)).toEqual(["npm test", "npm test auth", "npm test -- --watch", "npm test --coverage"]);
+    expect(screen.getAllByText("npm te", { selector: "b" })).toHaveLength(4);
+    expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Enter}");
+    expect(onPick).toHaveBeenCalledExactlyOnceWith("npm test auth");
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // The scope chip widens the search to the project's terminals.
+    await user.click(screen.getByRole("button", { name: "This shell, widen to this project" }));
+    expect(screen.getByRole("button", { name: "This project, narrow to this shell" })).toHaveTextContent("This project");
+  });
+
+  it("input-history-empty: says no command matches and keeps the search text, and says a shell with no history has none yet", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<HistoryPop shell={rows} project={[]} scope="shell" onPick={() => undefined} onClose={() => undefined} />);
+    const search = screen.getByRole("textbox", { name: "Search history" });
+    await user.type(search, "kubectl rollo");
+    expect(screen.getByText("No match.")).toBeVisible();
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(search).toHaveValue("kubectl rollo");
+    rerender(<HistoryPop shell={[]} project={[]} scope="shell" onPick={() => undefined} onClose={() => undefined} />);
+    expect(screen.getByText("Nothing run from this editor yet.")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Search history" })).toHaveValue("kubectl rollo");
+  });
+});
