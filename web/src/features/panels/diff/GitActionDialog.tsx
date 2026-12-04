@@ -38,9 +38,9 @@ function Phase({ phase }: { phase: GitPhase }) {
 }
 
 /** `repo` names the repository a multi-repository thread acts on: `id` is the `repo_id` to send, `undefined` for the primary. Left out for any other thread. */
-export function GitActionDialog({ thread, plan, repo, onClose }: { thread: Thread; plan: Plan; repo?: { id: string | undefined; name: string }; onClose(): void }) {
+export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose }: { thread: Thread; plan: Plan; repo?: { id: string | undefined; name: string }; /** The pull request title the field starts with, when the page that opened the dialog already drafted one. */ initialTitle?: string; onClose(): void }) {
   const [message, setMessage] = useState("");
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(initialTitle);
   const [body, setBody] = useState("");
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);

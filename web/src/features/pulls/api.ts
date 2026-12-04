@@ -3,3 +3,4 @@
 // already calls, so no file in the feature imports `api/` directly.
 export { ApiFailure } from "../../api/client";
 export { pullsApi } from "../../api/pulls";
+export { api as threadApi } from "../../api/client";
