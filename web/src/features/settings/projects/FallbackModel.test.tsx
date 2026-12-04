@@ -30,7 +30,7 @@ beforeEach(async () => {
   await useWorkspace.getState().refreshEngines();
 });
 
-it("picks a known model from the select", async () => {
+it("s-x-projects-fallback: picks a known model from the select", async () => {
   const save = vi.fn();
   render(<FallbackControl value="" save={save} disabled={false} />);
   expect(screen.getByRole("option", { name: "Other…" })).toBeInTheDocument();
@@ -39,7 +39,7 @@ it("picks a known model from the select", async () => {
   expect(save).toHaveBeenCalledWith("opus");
 });
 
-it("reveals a model id field for Other… and saves it when you leave it", async () => {
+it("s-x-projects-fallback-other: reveals a model id field for Other… and saves it when you leave it", async () => {
   const save = vi.fn();
   const user = userEvent.setup();
   render(<FallbackControl value="sonnet" save={save} disabled={false} />);

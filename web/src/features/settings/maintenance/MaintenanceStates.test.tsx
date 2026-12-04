@@ -43,7 +43,7 @@ beforeEach(async () => {
   await setApp();
 });
 
-it("shows the service facts and lists recent problems from the last 24 hours only when asked", async () => {
+it("s-x-maint-diagnostics: shows the service facts and lists recent problems from the last 24 hours only when asked", async () => {
   mock.patchDiagnostics({ events: [{ at: hour(1), level: "WARN", target: "t", message: "Codex health check timed out." },
     { at: hour(30), level: "ERROR", target: "t", message: "Too old to list." }] });
   const user = userEvent.setup();
@@ -60,14 +60,14 @@ it("shows the service facts and lists recent problems from the last 24 hours onl
   expect(screen.queryByText("Too old to list.")).toBeNull();
 });
 
-it("says there are no problems instead of showing an empty list", async () => {
+it("s-x-maint-diag-states: says there are no problems instead of showing an empty list", async () => {
   mock.patchDiagnostics({ events: [] });
   render(<MaintenanceSection />);
   expect(await screen.findByText("Nothing went wrong in the last 24 hours.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Show" })).toBeNull();
 });
 
-it("says so when the service can't be asked", async () => {
+it("s-x-maint-diag-states: says so when the service can't be asked", async () => {
   mock.fail("/api/diagnostics", 1, 500, "internal", internal);
   render(<MaintenanceSection />);
   expect(await screen.findByText("Can’t reach the Orbyn service, so there is nothing to show.")).toBeVisible();
@@ -104,7 +104,7 @@ it("shows the download with its percentage and no button, then Restart to update
   expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
 });
 
-it("asks before repairing the database, with Cancel focused", async () => {
+it("s-x-maint-repair-confirm: asks before repairing the database, with Cancel focused", async () => {
   const user = userEvent.setup();
   render(<MaintenanceSection />);
   await user.click(await screen.findByRole("button", { name: "Repair database" }));
@@ -116,7 +116,7 @@ it("asks before repairing the database, with Cancel focused", async () => {
   await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/repair" }]));
 });
 
-it("lists running processes with a red Stop that asks first, and says when there are none", async () => {
+it("s-x-maint-stop-confirm, s-x-maint-processes-empty: lists running processes with a red Stop that asks first, and says when there are none", async () => {
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700)] });
   const user = userEvent.setup();
   const { unmount } = render(<MaintenanceSection />);

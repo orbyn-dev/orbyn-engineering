@@ -49,7 +49,7 @@ it("drops a link to a task that no longer exists without opening an editor", asy
   expect(screen.queryByRole("dialog", { name: "Edit scheduled task" })).toBeNull();
 });
 
-it("deletes a task only after the second question inside Edit", async () => {
+it("s-x-task-edit: deletes a task only after the second question inside Edit", async () => {
   ready();
   window.location.hash = "#/settings/tasks";
   installMockFetch();
@@ -77,7 +77,7 @@ it("opens a task from its row and starts a run from there", async () => {
   await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.path.endsWith("/task-review/run"))).toBe(true));
 });
 
-it("puts Name first, typed by the person, and refuses to save without one", async () => {
+it("s-x-task-edit-error: puts Name first, typed by the person, and refuses to save without one", async () => {
   ready();
   window.location.hash = "#/settings/tasks?task=task-review";
   installMockFetch();
@@ -119,7 +119,7 @@ it("opens the task page from a row click, with Edit and Run now in its header an
   expect(await screen.findByRole("dialog", { name: "Edit scheduled task" })).toBeVisible();
 });
 
-it("names each of the eight outcomes and gives a refused or skipped run its reason", async () => {
+it("s-x-task-history: names each of the eight outcomes and gives a refused or skipped run its reason", async () => {
   await openIncomingHook();
   const runs = await screen.findByRole("table", { name: "Runs" });
   const results = within(runs).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[2]?.textContent);
@@ -136,7 +136,7 @@ it("draws Interrupted, Refused and Skipped as neutral marks: only Failed is red 
   expect(pill("Running")).toHaveClass("blue");
 });
 
-it("lists each task with when it runs and nothing under it but the schedule", async () => {
+it("s-x-tasks-list: lists each task with when it runs and nothing under it but the schedule", async () => {
   ready();
   window.location.hash = "#/settings/tasks";
   installMockFetch();
@@ -145,7 +145,7 @@ it("lists each task with when it runs and nothing under it but the schedule", as
   expect(within(row).getAllByRole("cell")[1]).toHaveTextContent(/^Every 30 min$/);
 });
 
-it("shows who sent each delivery as the sender's own claim, cut at 80 characters, and nothing when it names none", async () => {
+it("s-x-task-history-deliveries: shows who sent each delivery as the sender's own claim, cut at 80 characters, and nothing when it names none", async () => {
   const user = await openIncomingHook();
   await user.click(screen.getByRole("tab", { name: "Webhook deliveries" }));
   const table = await screen.findByRole("table", { name: "Deliveries" });
@@ -158,7 +158,7 @@ it("shows who sent each delivery as the sender's own claim, cut at 80 characters
   expect(screen.queryByText("From", { exact: true })).toBeNull();
 });
 
-it("answers a delivery as 202 Accepted or 200 with one of six outcomes, each explained, and only Failed in the failed style", async () => {
+it("s-x-task-deliveries-outcomes: answers a delivery as 202 Accepted or 200 with one of six outcomes, each explained, and only Failed in the failed style", async () => {
   const delivery = (id: string, status: string) => ({ id, task_id: "task-hook", status, received_at: "2026-10-30T10:00:00Z", headers: {}, body: "{}", prompt: null, thread_id: null });
   vi.spyOn(api, "taskDeliveries").mockResolvedValue(["accepted", "bad_signature", "filtered", "duplicate", "stale", "disabled", "failed"].map((status, at) => delivery(`d${at}`, status)));
   const user = await openIncomingHook();
@@ -173,7 +173,7 @@ it("answers a delivery as 202 Accepted or 200 with one of six outcomes, each exp
   expect(within(table).getByText("200 Bad signature")).not.toHaveClass("bad");
 });
 
-it("with no address yet, the deliveries tab says there are none and how to get some", async () => {
+it("s-x-task-webhook-none: with no address yet, the deliveries tab says there are none and how to get some", async () => {
   vi.spyOn(api, "taskWebhook").mockResolvedValue({ configured: false, path_prefix: "/hooks/task-hook/" });
   vi.spyOn(api, "taskDeliveries").mockResolvedValue([]);
   const user = await openIncomingHook();
@@ -191,7 +191,7 @@ it("Run now reloads the Runs tab as well as the task list", async () => {
   await waitFor(() => expect(runs).toHaveBeenCalledTimes(2));
 });
 
-it("shows the stored webhook address as configured, and the full address with Copy only right after it is regenerated", async () => {
+it("s-x-task-webhook, s-x-task-webhook-created: shows the stored webhook address as configured, and the full address with Copy only right after it is regenerated", async () => {
   const user = await openIncomingHook();
   expect(await screen.findByText("Configured · /hooks/task-hook/…")).toBeVisible();
   expect(screen.getByText("Anyone with this address can start the task. Keep it private.")).toBeVisible();
@@ -203,7 +203,7 @@ it("shows the stored webhook address as configured, and the full address with Co
   expect(screen.queryByRole("button", { name: "Regenerate address" })).toBeNull();
 });
 
-it("offers Create address while a webhook task has none, and Regenerate address once it does", async () => {
+it("s-x-task-webhook-none: offers Create address while a webhook task has none, and Regenerate address once it does", async () => {
   vi.spyOn(api, "taskWebhook").mockResolvedValue({ configured: false, path_prefix: "/hooks/task-hook/" });
   const user = await openIncomingHook();
   expect(await screen.findByText("No webhook address yet.")).toBeVisible();
@@ -214,14 +214,14 @@ it("offers Create address while a webhook task has none, and Regenerate address 
   expect(screen.getByText("Copy it now. It isn’t shown again.")).toBeVisible();
 });
 
-it("says so when a task has no runs yet", async () => {
+it("s-x-task-history-empty: says so when a task has no runs yet", async () => {
   vi.spyOn(api, "taskRuns").mockResolvedValue([]);
   await openIncomingHook();
   expect(await screen.findByText("No runs yet.")).toBeVisible();
   expect(screen.getByText("Runs appear here once the task has run.")).toBeVisible();
 });
 
-it("shows the two task defaults on the settings page, with Run while closed gone", async () => {
+it("s-tasks: shows the two task defaults on the settings page, with Run while closed gone", async () => {
   ready();
   window.location.hash = "#/settings/tasks";
   installMockFetch();
@@ -414,7 +414,7 @@ it("names what Save still needs instead of disabling silently", async () => {
   expect(within(dialog).queryByText(/^Save task needs/)).toBeNull();
 });
 
-it("shows New task once while the list is empty (the empty state's) and in the header once tasks exist", async () => {
+it("s-x-tasks-states: shows New task once while the list is empty (the empty state's) and in the header once tasks exist", async () => {
   ready();
   window.location.hash = "#/settings/tasks";
   installMockFetch();
