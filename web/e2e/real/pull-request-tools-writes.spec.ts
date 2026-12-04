@@ -257,7 +257,8 @@ test("merge's delete_branch argument adds `--delete-branch` to the one merge cal
   expect(merged).toContain("tool error=false");
   expect(answerOf(merged)).toEqual({ merged: true, number: 24, method: "squash" });
   const calls = service.ghCalls().slice(before);
-  const merge = calls.find((one) => one[0] === "pr" && one[1] === "merge");
-  expect(merge).toEqual(["pr", "merge", "24", "--squash", "--delete-branch", "--match-head-commit", HEAD]);
+  expect(calls.filter((one) => one[0] === "pr" && one[1] === "merge")).toEqual([
+    ["pr", "merge", "24", "--squash", "--delete-branch", "--match-head-commit", HEAD],
+  ]);
   expect(service.ghPull(24).state).toBe("MERGED");
 });
