@@ -34,8 +34,39 @@ export function proofPhrases(item: Pick<AutopilotReviewItem, "proof" | "not_veri
   return phrases;
 }
 
+const asText = (value: string | null | undefined): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
+
+/**
+ * A merge the read says was reverted (`review-reverted`): who reverted it, why when the store holds a reason, the commit or the
+ * corrective task of the revert, and the engine and model that built it. The read carries no time of the revert and no word on a
+ * queued fix brief, so the card says neither.
+ */
+function revertedEntryOf(item: AutopilotReviewItem): QueueEntry {
+  const by = item.reverted_by === "crew" || item.reverted_by === "person" ? item.reverted_by : undefined;
+  const reason = asText(item.reverted_reason);
+  const commit = asText(item.revert_commit);
+  const who = by === "crew" ? "Crew" : by === "person" ? "you" : undefined;
+  const built = [asText(item.engine), asText(item.model)].filter((part): part is string => part !== undefined);
+  const footer = [
+    by === "crew" ? "Reverted automatically" : by === "person" ? "Reverted by you" : "Reverted",
+    ...(commit ? [`in ${commit.slice(0, 7)}`] : []),
+  ].join(" ");
+  return {
+    id: item.task_id,
+    mergeCommit: item.merge_commit,
+    tier: item.risk,
+    title: item.candidate || item.task_id,
+    meta: [`Merged ${when(item.merged_unix)}`, who ? `reverted by ${who}` : "reverted", ...built, item.merge_commit.slice(0, 7)].join(" · "),
+    proof: item.certain_run ? ["Cause was certain"] : [],
+    state: "reverted",
+    footer: reason ? `${footer} · ${reason}` : footer,
+    revert: { by, reason, commit, taskId: asText(item.revert_task_id) },
+  };
+}
+
 /** One merge of the service's Review queue as the card draws it. The service ranks the list; the first entry is the top one. */
 export function entryOf(item: AutopilotReviewItem): QueueEntry {
+  if (item.review_state === "reverted") return revertedEntryOf(item);
   const overdue = item.overdue;
   const footer = item.needs_person?.trim()
     ? item.needs_person
@@ -60,6 +91,7 @@ export function entryOf(item: AutopilotReviewItem): QueueEntry {
 export function queueOf(items: readonly AutopilotReviewItem[]): QueueData {
   const entries = items.map(entryOf);
   const first = entries[0];
-  if (first) first.top = true;
-  return { entries, health: items.some((item) => item.watch === "broken") ? "Main broke after a merge" : "" };
+  if (first && first.state !== "reverted") first.top = true;
+  // A reverted merge keeps the watch state it had; the revert is the fix, so it no longer says main is broken.
+  return { entries, health: items.some((item) => item.watch === "broken" && item.review_state !== "reverted") ? "Main broke after a merge" : "" };
 }

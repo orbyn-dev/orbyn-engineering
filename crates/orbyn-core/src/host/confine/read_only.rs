@@ -8,12 +8,20 @@
 //! short, and it is the safer side. A directory the brief only partly covers has its other tracked files denied one by one, so
 //! untracked and ignored paths at the top (`target/`, `notes.txt`) and inside the covered folders stay writable. A new file outside
 //! the lease in a partly covered folder is still left to the verifier's `file_scope`.
+//!
+//! The same list carries the files that make Git run a program (`git_control_paths`): a worker that could plant `.git/hooks/pre-commit`
+//! or write `.git/config` (`alias`, `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`) would have it run as the person, outside
+//! the profile, the first time Orbyn runs `git commit`, a check or a merge in that checkout. They are closed in the checkout's real
+//! Git folders, which for a linked worktree are the main checkout's `.git` and `.git/worktrees/<name>`. A worker still writes the
+//! index, objects, refs, logs, `info/exclude` and the rest it needs; `git config` and `git remote` writes, and the upstream a branch
+//! started at a remote branch records, are refused.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::error::{CoreError, Result};
+use super::{Confinement, read_only_refusal};
+use crate::error::Result;
 
 /// The most paths one worker's profile may name. More than this means the lease is spread too thinly through the checkout
 /// for a profile to carry, and the worker is refused rather than started with fewer rules than it was promised.
@@ -27,26 +35,31 @@ struct Node {
     children: BTreeMap<String, Node>,
 }
 
+/// Runs `git` in `checkout` against that checkout's own repository: the variables that point Git at another one are removed, and
+/// the language is fixed, since the "not a git repository" answer is matched as text and Git must not translate it.
+fn git_in(checkout: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut command = Command::new("git");
+    command.args(args).current_dir(checkout);
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+    ] {
+        command.env_remove(name);
+    }
+    command.env("LC_ALL", "C").output()
+}
+
 /// The tracked files of `checkout` (`/`-separated, relative to the checkout, so a checkout that is a subfolder of its repository
 /// names only its own files), or `None` when it is not a Git work tree (Git says so explicitly): there is nothing tracked to protect
 /// and the scope check, which reads Git, has nothing to read either. Any other Git failure refuses the worker.
 pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
-    let refuse = |why: &str| {
-        CoreError::EngineUnavailable(format!(
-            "A crew worker could not be restricted to its files: {why}."
-        ))
-    };
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .args(args)
-            .current_dir(checkout)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            // The "not a git repository" answer below is matched as text, so Git must not translate it.
-            .env("LC_ALL", "C")
-            .output()
-    };
+    let refuse = |why: &str| read_only_refusal(why.to_owned());
+    let git = |args: &[&str]| git_in(checkout, args);
     let inside = git(&["rev-parse", "--is-inside-work-tree"])
         .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
     if inside.status.success() {
@@ -110,13 +123,103 @@ pub fn tracked_files(checkout: &Path) -> Result<Option<Vec<String>>> {
     Ok(Some(names.into_iter().collect()))
 }
 
+/// The checkout's rules as a worker starts: its tracked files outside `writable` read-only, and (in a Git work tree) the files
+/// that make Git run a program. A folder that is not a Git work tree is left as it was.
+pub fn close_checkout(
+    confinement: Confinement,
+    checkout: &Path,
+    writable: &[Writable],
+) -> Result<Confinement> {
+    let Some(tracked) = tracked_files(checkout)? else {
+        return Ok(confinement);
+    };
+    let git = git_control_paths(checkout)?;
+    confinement
+        .with_read_only(checkout, &outside_writable(&tracked, writable))?
+        .with_git_control(&git)
+}
+
+/// The places that make Git run a program or load settings for `checkout`, as absolute paths no worker process may write, rename
+/// over or remove. A planted hook or config key would run later as the person, outside the profile, the first time Orbyn runs
+/// `git commit`, a check or a merge there:
+/// - `hooks` of the common Git folder (whole, so a new hook, a link or a replaced folder is refused), and the folder `core.hooksPath`
+///   names when it is outside the checkout;
+/// - `config` of the common Git folder (`alias`, `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `filter.*`, `include`...);
+/// - `config.worktree` of the checkout's own Git folder and of the common one (read when `extensions.worktreeConfig` is on);
+/// - for a linked worktree, `commondir` of its own Git folder and the `.git` file of the checkout: either one, rewritten, makes
+///   Git read another folder's hooks and config.
+///
+/// `info/attributes` is left writable: a `filter` or `diff` attribute only names a driver that `config` must define, and `config` is
+/// closed. A link at any of these names is closed at its target too, since a write through a link lands there.
+fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
+    let refuse = |why: &str| read_only_refusal(why.to_owned());
+    let git = |args: &[&str]| git_in(checkout, args);
+    let asked = git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+        "--show-toplevel",
+        "--git-path",
+        "hooks",
+    ])
+    .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
+    if !asked.status.success() {
+        return Err(refuse("Git could not name the checkout's Git folders"));
+    }
+    let text = String::from_utf8(asked.stdout)
+        .map_err(|_| refuse("a Git folder has a name that is not text"))?;
+    let lines: Vec<&str> = text.lines().collect();
+    let [git_dir, common, top, hooks] = lines[..] else {
+        return Err(refuse("Git named the checkout's Git folders unexpectedly"));
+    };
+    let real = |path: &str| {
+        std::fs::canonicalize(path).map_err(|_| refuse(&format!("{path} does not resolve")))
+    };
+    let (git_dir, common, top) = (real(git_dir)?, real(common)?, real(top)?);
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut add = |path: PathBuf| {
+        // The name as given and, when it is a link, where it leads: a write through the link lands at the target.
+        if let Ok(target) = std::fs::canonicalize(&path)
+            && target != path
+            && !found.contains(&target)
+        {
+            found.push(target);
+        }
+        if !found.contains(&path) {
+            found.push(path);
+        }
+    };
+    add(common.join("hooks"));
+    add(common.join("config"));
+    for dir in [&git_dir, &common] {
+        add(dir.join("config.worktree"));
+    }
+    if git_dir != common {
+        add(git_dir.join("commondir"));
+    }
+    // A linked worktree's `.git` is a file; a checkout's own `.git` folder is covered by the names above and by the rename rule.
+    let dot_git = top.join(".git");
+    if dot_git.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+        add(dot_git);
+    }
+    // `core.hooksPath` outside the checkout. One inside it is a tracked or leased path, left to the lease and the scope check.
+    // Compared with the checkout, not the repository's top: a checkout that is a subfolder has its own files only under it.
+    let hooks = Path::new(hooks);
+    if hooks != common.join("hooks") && hooks.is_absolute() {
+        let hooks = std::fs::canonicalize(hooks).unwrap_or_else(|_| hooks.to_path_buf());
+        let checkout =
+            std::fs::canonicalize(checkout).map_err(|_| refuse("the checkout does not resolve"))?;
+        if !hooks.starts_with(&checkout) {
+            add(hooks);
+        }
+    }
+    Ok(found)
+}
+
 /// HEAD is a branch that has no commit yet. Only this lets the committed list be empty; a ref that exists but cannot be read is not it.
 fn unborn_head(git: &impl Fn(&[&str]) -> std::io::Result<std::process::Output>) -> Result<bool> {
-    let refuse = |error: std::io::Error| {
-        CoreError::EngineUnavailable(format!(
-            "A crew worker could not be restricted to its files: Git did not start ({error})."
-        ))
-    };
+    let refuse = |error: std::io::Error| read_only_refusal(format!("Git did not start ({error})"));
     let symbolic = git(&["symbolic-ref", "-q", "HEAD"]).map_err(refuse)?;
     if !symbolic.status.success() {
         return Ok(false);

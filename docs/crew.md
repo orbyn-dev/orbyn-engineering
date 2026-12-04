@@ -517,7 +517,11 @@ Guards, all enforced in code:
   at the gate with the lease's own words, before the write; the verifier's `file_scope` is no longer what catches it. On
   macOS the worker's process also cannot write a tracked file outside the brief's write files, whatever tool it uses
   (`host/confine/read_only.rs`, issue #441); Windows and Linux workers are refused, so there a shell command is not read
-  and nothing stops it. A new untracked file outside the lease in a folder the brief partly covers, and a tracked file inside the brief's write files but
+  and nothing stops it. The same profile closes the checkout's `.git/hooks`, `.git/config`, `config.worktree` and, for a linked
+  worktree, its `commondir` and `.git` file, so a worker cannot plant a hook or a config key (`alias`, `core.hooksPath`,
+  `core.fsmonitor`, `core.sshCommand`) for the person's own later `git commit`, check or merge; `git config` and `git remote`
+  fail with Git's own refusal, and `git add`, `commit` and `checkout -b` still work. Still open: `.git/modules`, the person's
+  global Git config (the profile never closed the home folder) and a `core.hooksPath` that points inside the checkout. A new untracked file outside the lease in a folder the brief partly covers, and a tracked file inside the brief's write files but
   outside the lease the worker asked for, are still left to the verifier's `file_scope` and the gate. A refused write is
   recorded as a denial. It counts toward the trip wires (3 in a row, 20 in a run) only when Autopilot's chain is bound;
   otherwise the refusal is an `action.deny` audit row and does not count. The gate asks the lease whether or not
@@ -862,6 +866,19 @@ and `revert_commit` is the last, the revert of the merge asked about. If a rever
 `reverted`), none is undone, and the rest are not attempted. A forge merge takes `alone` only (its corrective PR is queued, not made),
 and `with_later` on one is refused. The guard is on this answer; the core's own `crew_answer_review` and the watch's automatic
 revert are unchanged. The check lists at most 50 later merges; the refusal counts all of them.
+
+**Web, the Review queue answers (M31, `web/src/features/crew/autopilot/review/`).** The Revert dialog (`LiveRevertDialog.tsx`) reads `revert-check`
+first and sends the optional "Why?" as `reason` (trimmed, 2000 characters at most). Each later merge's `depends` decides the footer: with none that
+depends, "Open the revert" sends the default scope; with one or more, "Revert this one alone" is held with the sentence the service would answer (it
+refuses a 400 anyway, and a refusal that still comes back stays in the dialog) and "Revert both together" (or "Revert all together") sends
+`scope: "with_later"`; the result line counts `revert_commits`. The Cost row draws only the parts of the typed `revert_estimate` (tokens, minutes, USD)
+and reads "Not measured" while it is `null`, as it is today. The Comment dialog asks `POST .../comment-preview` after the text rests for 350 ms and draws
+the brief's `outcome` and `stop_when` in "The brief Crew will write"; while it loads or fails the draft and "Send as a fix brief" stay, and "Try again"
+asks again. The brief is not editable (the comment route takes only `text`), so the box says to change the comment instead. A reverted row of the review
+read draws the `review-reverted` card below what waits: who reverted it (`reverted_by`), the stored reason, the revert commit, "Open the revert" as a link
+to the corrective task's page when `revert_task_id` names one (a revert on the branch has no page, so no link), "Cause was certain" when `certain_run` is
+present, and engine and model. It draws no time of the revert and no "fix brief is queued" line (the read carries neither), and no Comment (the service
+refuses an answer on a reverted merge). Looks good, Comment and Revert are not drawn on it. "Propose a check" stays Planned.
 
 The marker `crew::changes` lists the Crew routes that change state, as `account::changes` does for the account, and N1 refuses an agent's
 request to any of them (or to any path under `/api/crew` that is not a listed read) in every mode. The route-table test checks the list
@@ -1462,7 +1479,7 @@ branch as of the last fetch** (`refs/remotes/origin/HEAD`, else `origin/main`, `
 side blocks every engine (a write start that inherits the repository's checks, and whose starting commit cannot be read, is refused at start instead, as above), and the route card says in words when the two files differ. So an agent that moves HEAD to a commit without the file, or commits a
 looser one, does not loosen the next task. A remote-tracking ref is moved by `git fetch` and `git pull`, not by `checkout`, `switch`, `reset` or a commit in any
 worktree; a local branch is moved by a commit or `git branch -f` on it, so it is the weaker fallback. **Neither is out of an agent's reach:** a worker runs as the person, the
-macOS confinement of #441 closes the data folder and not the repository's `.git`, and Windows and Linux workers are refused, so an agent that runs git plumbing
+macOS confinement of #441 closes the data folder and the checkout's hooks and config but not the rest of `.git` (refs, objects), and Windows and Linux workers are refused, so an agent that runs git plumbing
 or edits `.git` can still move either ref. N7 holds `git update-ref`, `fast-import`, `send-pack`, a writing `symbolic-ref`, any fetch or push whose refspec ends under
 `refs/remotes/` (also spelled `remotes/` or `origin/`, in any case) and `fetch --stdin`, the `git remote` commands that repoint or remove the remote (`set-head`, `rename`, `remove`,
 `add`, `set-url`, `set-branches`), `branch -r` with a delete, move or copy, and a checkout, restore, reset, stash, rm, add, commit and the like that names `.orbyn/crew.json` or `.orbyn`,
@@ -1514,7 +1531,7 @@ marks Proposed (the 60-day window, the 10-merge and 2x router tie-break, a limit
 stay Proposed on the screen. The settings rows are drawn in the Preview frame only: in the real Settings page they would
 show a state ("Not set") that nothing stores yet. The v22 units apply to the v19 frames too: the header line reads
 "Codex 62% of its weekly limit", per-merge cost is tokens and minutes in the engine's own unit, and the review-reverted
-card offers "Create a check".
+card offers "Propose a check", Planned until a route serves it from a review item (the escape page's own dialog is built, see `docs/crew/escapes.md`).
 
 **As built (slice 4k, per-area counts read):** `GET /api/crew/escapes/counts?project=&area=` answers the one part of the escape
 report that the design names and the backend did not have: the merges in the log's stored window (`report_days`) that touched one
