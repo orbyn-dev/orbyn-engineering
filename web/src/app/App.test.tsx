@@ -40,7 +40,7 @@ describe("App against the mock API", () => {
     expect(bar).not.toHaveAttribute("data-tauri-drag-region");
   });
 
-  it("heads a thread with Terminal then Show side panel, each pressed while its panel is open", async () => {
+  it("x-panel-collapsed: heads a thread with Terminal then Show side panel, each pressed while its panel is open", async () => {
     const user = userEvent.setup();
     useUi.setState({ panelOpen: false, terminalOpen: false });
     go("#/threads/t-approval");

@@ -145,7 +145,7 @@ describe("surface tabs", () => {
     expect(screen.getByText("Side chat content")).toBeInTheDocument();
   });
 
-  it("keeps the layout controls: maximise and close", async () => {
+  it("x-panel-maximised: keeps the layout controls: maximise and close", async () => {
     const user = userEvent.setup();
     const onReturn = vi.fn();
     const onToggleMaximize = vi.fn();
@@ -157,7 +157,7 @@ describe("surface tabs", () => {
     expect(onReturn).toHaveBeenCalled();
   });
 
-  it("is a full-screen sheet on the phone: Back to thread and Close, with nothing to maximise", () => {
+  it("x-phone-panel: is a full-screen sheet on the phone: Back to thread and Close, with nothing to maximise", () => {
     panel({ mode: "sheet" });
     expect(screen.getByRole("button", { name: "Back to thread" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close side panel" })).toBeInTheDocument();
@@ -596,7 +596,7 @@ describe("a drag that cannot finish", () => {
 describe("connection states in the panel", () => {
   afterEach(() => useConnection.setState({ offline: false, serviceDown: false }));
 
-  it("puts no mark on a slot when offline, and says so over the content of a tab that needs the network", () => {
+  it("x-panel-offline: puts no mark on a slot when offline, and says so over the content of a tab that needs the network", () => {
     useConnection.setState({ offline: true });
     useUi.setState({ panelTab: "side" });
     panel();
@@ -613,7 +613,7 @@ describe("connection states in the panel", () => {
     expect(screen.queryByRole("button", { name: "Scope: Working tree" })).not.toBeInTheDocument();
   });
 
-  it("names the maximise button Restore once the panel is maximised", () => {
+  it("x-panel-maximised: names the maximise button Restore once the panel is maximised", () => {
     panel({ maximized: true });
     expect(screen.getByRole("button", { name: "Restore" })).toHaveAttribute("title", "Restore");
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
@@ -641,7 +641,7 @@ describe("connection states in the panel", () => {
     expect(screen.queryByText("Waiting for the Orbyn service")).not.toBeInTheDocument();
   });
 
-  it("leaves the offline note to the Browser, and no slot carries a mark", () => {
+  it("x-panel-offline: leaves the offline note to the Browser, and no slot carries a mark", () => {
     useConnection.setState({ offline: true });
     useUi.setState({ panelTab: "browser" });
     panel();
@@ -765,7 +765,7 @@ describe("unsaved files and the tab menu", () => {
   });
   beforeEach(() => useEditorSessions.setState({ sessions: {}, locked: {} }));
 
-  it("marks the tab of this thread's unsaved file and asks before Close all tabs, file by file", async () => {
+  it("x-files-edit: marks the tab of this thread's unsaved file and asks before Close all tabs, file by file", async () => {
     const user = userEvent.setup();
     useEditorSessions.setState({ sessions: { [`k-thread-1`]: unsaved("thread-1") } });
     panel();

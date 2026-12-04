@@ -93,7 +93,7 @@ it("opens a text file as an editor: crumb, text, cursor, language, and Saved (ed
   expect(screen.queryByRole("button", { name: "Copy contents" })).toBeNull();
 });
 
-it("marks unsaved changes in the header and the status bar, and saves with the revision it started from (editor-unsaved)", async () => {
+it("x-files-edit: marks unsaved changes in the header and the status bar, and saves with the revision it started from (editor-unsaved)", async () => {
   const served = serve();
   open();
   const box = await editor();
@@ -503,7 +503,7 @@ it("keeps a CRLF file's line ending: no false unsaved mark, and the save writes 
   expect(served.puts[0]?.content).toBe("one\r\ntwo\r\nx");
 });
 
-it("writes nothing for a locked worktree: the file reads, says Read-only and has no Save", async () => {
+it("x-files-readonly: writes nothing for a locked worktree: the file reads, says Read-only and has no Save", async () => {
   serve();
   render(
     <>
