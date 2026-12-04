@@ -137,8 +137,10 @@ type IssueList = { issues: IssueSummary[]; counts: { open: number; closed: numbe
   and all, oldest first, 50 a page) is read for its `close` and `reopen` entries, with no reason for a
   close. With `X-Total-Count` the page size is what the first page held (an admin can cap a page below 50), and the
   pages are read from the end for the newest 50; without it the pages are read forward up to four, and a longer
-  timeline then leaves `activity` empty. The other three trackers report no
-  timeline, so the field is left out of their answer (an absent `activity` means no event known, never an empty `[]`).
+  timeline then leaves `activity` empty. Linear reads its issue `history` the same way (a move into a closed state
+  type is a close, a move out of one a reopen; no reason, as Linear keeps none). A tracker whose timeline is not
+  read leaves the field out of its answer
+  (an absent `activity` means no event known, never an empty `[]`).
   It rides on `IssueDetail`: no route and no stored field. These events are tracker text like the rest and never reach an
   engine ("Issue text is untrusted"). The issue page draws every event as one activity row, oldest first: a small dot,
   the sentence, then the relative time on the right. A close reads `<actor> closed this[ as not planned]`; a reopen
@@ -1141,7 +1143,7 @@ Found in the post-merge review of the create, comment, react, template and bindi
 
 ## What T3 has that this does not (Planned)
 
-The event timeline's state changes (the closed event and a reopen) are read for GitHub and Forgejo and carried in
+The event timeline's state changes (the closed event and a reopen) are read for all five trackers and carried in
 `IssueDetail.activity`; the page draws every carried change as one activity row, oldest first, closes and reopens
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
@@ -1163,7 +1165,7 @@ every tracker.
 - `get` takes the whole ref, `get(tracker, scope, key)`: a key is unique only within a scope.
 - `TrackerRow` adds `host` and `detail`; `connect` and `disconnect` are new calls (Person-class).
 - `IssueSummary` adds `closed_at`; `IssueDetail` adds `linked_pull_requests`, `linked_threads` and
-  `activity` (the state changes its tracker's timeline reports, GitHub only), and
+  `activity` (the state changes its tracker's timeline reports), and
   `reactions` (the tracker's own words and counts, absent when it does not report them); `IssueList` adds
   `next_cursors`. A linked pull request adds `checks` (the pull request list's own counts, absent when the
   read did not answer).
