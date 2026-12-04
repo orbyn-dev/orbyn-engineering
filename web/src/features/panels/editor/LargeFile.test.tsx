@@ -45,12 +45,20 @@ it("editor-large: writes sizes in MiB with one decimal only when it has one", ()
   expect(mib(4 * MIB)).toBe("4 MiB");
 });
 
+it("editor-large: the paused file’s body line points at Open anyway, in plain words", async () => {
+  serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
+  open();
+  expect(await screen.findByText("Nothing is shown until you open it in full.")).toBeInTheDocument();
+  expect(screen.queryByText(/service answered truncated/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/No content/)).not.toBeInTheDocument();
+});
+
 it("editor-large: a file over 4 MiB opens nothing, says so and offers Open anyway", async () => {
   const urls = serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
   open();
   expect(await screen.findByText("Not opened · 14.2 MiB.")).toBeInTheDocument();
   expect(screen.getByText(/Over the 4 MiB limit, so nothing was read\. Open anyway loads the whole file\./)).toBeInTheDocument();
-  expect(screen.getByText("No content: the service answered truncated.")).toBeInTheDocument();
+  expect(screen.getByText("Nothing is shown until you open it in full.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Open anyway" })).toBeEnabled();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   expect(screen.queryByText(/\bMB\b/)).not.toBeInTheDocument();
@@ -307,11 +315,45 @@ it("editor-large: a file over 32 MiB is refused with file_too_large and offers n
   await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
   expect(await screen.findByText("Too large to open here · 48 MiB.")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("Over the 32 MiB limit (413 file_too_large).");
-  expect(screen.getByText("No content.")).toBeInTheDocument();
+  expect(screen.getByText("This file can’t be opened here.")).toBeInTheDocument();
+  expect(screen.queryByText(/No content/)).not.toBeInTheDocument();
   expect(screen.getByText("CSV · UTF-8")).toBeInTheDocument();
   expect(screen.queryByText(/Ln 1, Col 1/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Open anyway" })).not.toBeInTheDocument();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+});
+
+it("editor-large: the failed open’s body line points at Try again, and the paused line is gone", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url.includes("/api/editors")) return new Response("[]");
+      if (!url.includes("full=true")) return new Response(JSON.stringify(paused(Math.round(14.2 * MIB))));
+      return new Response(JSON.stringify({ code: "internal", message: "The disk did not answer." }), { status: 500 });
+    }),
+  );
+  open(LOG);
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Nothing is shown. Try again to open it in full.")).toBeInTheDocument();
+  expect(screen.queryByText("Nothing is shown until you open it in full.")).not.toBeInTheDocument();
+});
+
+it("editor-large: a refusal that carries limit_bytes and size names the service's own limit, not 32 MiB", async () => {
+  serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "Too large.", detail: { limit_bytes: 16 * MIB, size: 20 * MIB } } });
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Too large to open here · 20 MiB.")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Over the 16 MiB limit (413 file_too_large).");
+  expect(screen.queryByText(/32 MiB/)).not.toBeInTheDocument();
+});
+
+it("editor-large: a refusal with a limit_bytes that is not a positive number falls back to 32 MiB", async () => {
+  serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "Too large.", detail: { limit_bytes: "big", size: -1 } } });
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Too large to open here · 48 MiB.")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Over the 32 MiB limit (413 file_too_large).");
 });
 
 it("editor-large: an open in full that fails is shown with the reason and can be tried again", async () => {

@@ -91,6 +91,11 @@ of those declarations and supplies no new runtime evidence.
   partial for their explicit method-level gaps; R6 is declared checked as `server done`
   and infers no fresh desktop or platform run. Nearby HTTP/SSE/WebSocket routes
   and cited tests do not prove every reference method works.
+- **Performance (measured, not a beta blocker):** on a release `orbynd` (4 December 2026,
+  `crates/orbynd/tests/perf_open_switch.rs`), opening a thread replays its whole log
+  (about 12.6 µs per event, no cap or snapshot; 359 ms p50 at 28.5k events) and switching
+  project returns every thread of the project unpaginated (about 9.3 µs per thread; 18.6 ms
+  p50 at 2,000 threads). Both grow linearly; nothing is quadratic.
 - **Refused or not doable:** retain A54/P20's missing predecessor, I24's managed
   runtime restriction and H35's streamed-page DevTools limit. B40 does not permit
   shell-profile installation; B47 does not pass question attachments to engines.
