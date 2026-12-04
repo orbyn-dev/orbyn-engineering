@@ -36,6 +36,7 @@
 #[path = "tool_settings_table.rs"]
 mod tool_settings_table;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -248,7 +249,10 @@ impl Devices {
         result
     }
 
-    async fn resolve_tool_device(&self, reference: &DeviceRef) -> Result<(Device, String)> {
+    pub(super) async fn resolve_tool_device(
+        &self,
+        reference: &DeviceRef,
+    ) -> Result<(Device, String)> {
         let listed = self.listed().await;
         if let Some(error) = unavailable_error(&listed.platforms, reference.platform) {
             return Err(error);
@@ -265,7 +269,7 @@ impl Devices {
         Ok((listed.device, listed.tool_id))
     }
 
-    fn tool_for(&self, device: &Device) -> Option<Tool> {
+    pub(super) fn tool_for(&self, device: &Device) -> Option<Tool> {
         match device.platform {
             DevicePlatform::Android => self.tools.adb.get(),
             DevicePlatform::Ios => self.tools.xcrun.get(),
@@ -310,7 +314,10 @@ impl Devices {
             .read_user_apps(platform, tool, tool_id, exit)
             .await
             .unwrap_or_default();
-        let permissions = permission_rows(platform, &apps);
+        let decisions = self
+            .read_permission_decisions(platform, tool, tool_id, &apps, exit)
+            .await;
+        let permissions = permission_rows(platform, &apps, &decisions);
         let push_apps = if platform == DevicePlatform::Ios {
             apps
         } else {
@@ -374,6 +381,30 @@ impl Devices {
             DevicePlatform::Android => android_apps(&text),
             DevicePlatform::Ios => ios_apps(&text),
         })
+    }
+
+    /// The runtime decision of each app's permissions, for the first 20 apps. Android reads
+    /// `dumpsys package <pkg>` once per app; a failed or unparseable read leaves that app's
+    /// decisions out, so its rows stay Unknown. iOS has no `simctl` read, so it is always empty.
+    async fn read_permission_decisions(
+        &self,
+        platform: DevicePlatform,
+        tool: &Tool,
+        tool_id: &str,
+        apps: &[String],
+        exit: &mut Option<i32>,
+    ) -> HashMap<String, HashMap<String, PermissionDecision>> {
+        let mut decisions = HashMap::new();
+        if platform != DevicePlatform::Android {
+            return decisions;
+        }
+        for app in apps.iter().take(MAX_PERMISSION_APPS) {
+            let argv = table::permission_read(tool_id, app);
+            if let Some(text) = self.read_value(tool, &argv, exit).await {
+                let _ = decisions.insert(app.clone(), runtime_decisions(&text));
+            }
+        }
+        decisions
     }
 
     async fn write_change(
@@ -727,17 +758,60 @@ fn text_step(platform: DevicePlatform, text: &str) -> Option<u8> {
     }
 }
 
-fn permission_rows(platform: DevicePlatform, apps: &[String]) -> Vec<ToolsPermission> {
+/// Apps whose permission rows are listed, and so read.
+const MAX_PERMISSION_APPS: usize = 20;
+
+/// The decision of each runtime permission in a `dumpsys package` document, by permission constant.
+/// Only the lines directly under a `runtime permissions:` heading count, and a line that is not
+/// `<name>: granted=true|false` ends the block, so install permissions and other sections never
+/// leak in. `granted=true` is a grant and `granted=false` a revoke; anything else is left out.
+fn runtime_decisions(text: &str) -> HashMap<String, PermissionDecision> {
+    let mut decisions = HashMap::new();
+    let mut inside = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line == "runtime permissions:" {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let Some((name, rest)) = line.split_once(": granted=") else {
+            inside = false;
+            continue;
+        };
+        let value = rest.split([',', ' ']).next().unwrap_or_default();
+        let decision = match value {
+            "true" => PermissionDecision::Grant,
+            "false" => PermissionDecision::Revoke,
+            _ => continue,
+        };
+        if !name.contains(char::is_whitespace) {
+            let _ = decisions.insert(name.to_owned(), decision);
+        }
+    }
+    decisions
+}
+
+fn permission_rows(
+    platform: DevicePlatform,
+    apps: &[String],
+    decisions: &HashMap<String, HashMap<String, PermissionDecision>>,
+) -> Vec<ToolsPermission> {
     let fixed = table::permissions(platform);
     let mut rows = Vec::new();
-    for app in apps.iter().take(20) {
+    for app in apps.iter().take(MAX_PERMISSION_APPS) {
         for permission in fixed {
             rows.push(ToolsPermission {
                 id: permission.id.to_owned(),
                 name: permission.name.to_owned(),
                 app: app.as_str().to_owned(),
                 asked_once: None,
-                decision: None,
+                decision: decisions
+                    .get(app)
+                    .and_then(|app| app.get(permission.target))
+                    .copied(),
             });
         }
     }

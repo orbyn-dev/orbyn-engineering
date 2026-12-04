@@ -397,6 +397,11 @@ pub(super) fn apps_read(platform: DevicePlatform, tool_id: &str) -> Vec<String> 
     }
 }
 
+// UNVERIFIED: `adb -s <serial> shell dumpsys package <package>`; `package` is an id from the installed list.
+pub(super) fn permission_read(serial: &str, package: &str) -> Vec<String> {
+    adb(serial, &["shell", "dumpsys", "package", package])
+}
+
 pub(super) fn push_command(udid: &str, bundle: &str, file: &str) -> Vec<String> {
     simctl(&["push", udid, bundle, file])
 }
