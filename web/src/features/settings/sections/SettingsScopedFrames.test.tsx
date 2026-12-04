@@ -122,8 +122,8 @@ it("s-worktrees: Worktrees draws the folder, Start from origin, Submodules, Bran
   expect(screen.getByText("Added in front of every branch Orbyn creates. A / is added after the prefix, so orbyn gives orbyn/fix-login.")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Branch prefix" })).toHaveValue("orbyn");
   expect(await screen.findByRole("combobox", { name: "Automatic worktree cleanup" })).toBeVisible();
-  // Delete settled worktrees (Planned in the design) has no row here: the app deletes settled worktrees from Maintenance > Delete now.
-  expect(screen.queryByText("Delete settled worktrees")).toBeNull();
+  // Delete settled worktrees is drawn here too, beside the cleanup rule.
+  expect(await screen.findByText("Delete settled worktrees")).toBeVisible();
 });
 
 it("s-x-worktrees-cleanup: with every project in scope, cleanup is a table with one rule for each project", async () => {
