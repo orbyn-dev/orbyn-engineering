@@ -76,6 +76,7 @@ async fn valid_branch(cwd: &Path, name: &str) -> Result<()> {
 pub(crate) struct Position {
     pub branch: Option<String>,
     pub detached: bool,
+    /// Empty on a branch with no commit yet.
     pub head: String,
     pub upstream: Option<String>,
     pub ahead: u32,
@@ -85,7 +86,13 @@ pub(crate) struct Position {
 pub(crate) async fn checkout_position(cwd: &Path) -> Result<Position> {
     let branch = text(&git(cwd, &["branch", "--show-current"]).await?);
     let detached = branch.is_empty();
-    let head = text(&git(cwd, &["rev-parse", "--short", "HEAD"]).await?);
+    // A repository with no commit yet (just initialized) has a branch name and no HEAD commit: its `head` is empty. A detached HEAD
+    // that cannot be read is still an error.
+    let head = match git(cwd, &["rev-parse", "--short", "HEAD"]).await {
+        Ok(bytes) => text(&bytes),
+        Err(_) if !detached => String::new(),
+        Err(error) => return Err(error),
+    };
     let upstream = git(
         cwd,
         &[

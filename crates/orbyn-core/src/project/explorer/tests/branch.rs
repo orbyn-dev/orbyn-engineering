@@ -104,3 +104,18 @@ async fn an_unknown_project_or_worktree_and_a_folder_outside_git_are_refused() {
             .map(|_| ()),
     );
 }
+
+#[tokio::test]
+async fn a_repository_with_no_commit_yet_reads_its_branch_and_an_empty_head() {
+    let dir = TempDir::new();
+    let unborn = dir.path().join("unborn");
+    std::fs::create_dir_all(&unborn).unwrap();
+    run_git(&unborn, &["init", "-q", "-b", "main"]);
+    let position = crate::source_control::scm::checkout_position(&unborn)
+        .await
+        .unwrap();
+    assert_eq!(position.branch.as_deref(), Some("main"));
+    assert!(!position.detached);
+    assert_eq!(position.head, "");
+    assert_eq!((position.ahead, position.behind), (0, 0));
+}

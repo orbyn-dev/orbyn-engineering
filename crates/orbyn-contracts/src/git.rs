@@ -71,7 +71,7 @@ pub struct VcsStatus {
     /// The branch HEAD points at; `None` when HEAD is detached.
     pub branch: Option<String>,
     pub detached: bool,
-    /// The abbreviated checked-out commit.
+    /// The abbreviated checked-out commit; empty on a branch with no commit yet.
     pub head: String,
     /// The ref the branch tracks, such as `origin/main`; `None` when it tracks none.
     pub upstream: Option<String>,
@@ -94,7 +94,7 @@ pub struct VcsBranch {
     /// The branch HEAD points at; `None` when HEAD is detached.
     pub branch: Option<String>,
     pub detached: bool,
-    /// The abbreviated checked-out commit.
+    /// The abbreviated checked-out commit; empty on a branch with no commit yet.
     pub head: String,
     /// The ref the branch tracks, such as `origin/main`; `None` when it tracks none.
     pub upstream: Option<String>,
