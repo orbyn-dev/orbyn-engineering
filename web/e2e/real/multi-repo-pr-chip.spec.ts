@@ -50,7 +50,14 @@ const SHARED_TITLE = "Shared pull";
 const PRIMARY_ONLY_PULL = 32;
 const PRIMARY_ONLY_TITLE = "Primary-only pull";
 
+/** Two different pull requests that share one number: the stand-in answers each repository's folder with its own. */
+const SPLIT_PULL = 41;
+const SPLIT_PRIMARY_TITLE = "Primary's forty-one";
+const SPLIT_SECOND_TITLE = "Second's forty-one";
+
 const fixtures: PullFixture[] = [
+  { number: SPLIT_PULL, title: SPLIT_PRIMARY_TITLE, headRefName: "split-primary", baseRefName: "main", author: { login: "ada" } },
+  { number: SPLIT_PULL, title: SPLIT_SECOND_TITLE, headRefName: "split-second", baseRefName: "main", author: { login: "grace" }, repoDir: "second-repo" },
   {
     number: SHARED_PULL,
     title: SHARED_TITLE,
@@ -369,4 +376,31 @@ test("an ordinary one-repository thread sends no repo_id to pulls or watches rou
     ]),
   );
   expect(offenders).toEqual([]);
+});
+
+test("two different pull requests with one number in two repositories stay two rows with their own titles", async ({ page }) => {
+  const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {
+    repos: [
+      { repo_id: projectId, base_branch: "main" },
+      { repo_id: secondRepoId, base_branch: "main" },
+    ],
+    engine: "codex",
+    model: null,
+    permission_mode: "supervised",
+  });
+  const folder = await service.api<TaskFolder>("GET", `/api/threads/${thread.id}/task-folder`);
+  const primary = folder.repos.find((repo) => repo.repo_id === projectId)?.name;
+  const second = folder.repos.find((repo) => repo.repo_id === secondRepoId)?.name;
+  if (!primary || !second) throw new Error("The task folder is missing a repository.");
+  await link(thread.id, undefined, SPLIT_PULL);
+  await link(thread.id, secondRepoId, SPLIT_PULL);
+
+  const chip = await openThread(page, thread.id);
+  await expect(chip).toHaveText("PRs 2", { timeout: 30_000 });
+  const dialog = await openChip(page, chip);
+  // Each repository's #41 is read from its own checkout, so the two rows differ in title, not only in repository name.
+  await expect(dialog.getByRole("button", { name: `${primary} #${SPLIT_PULL} ${SPLIT_PRIMARY_TITLE}`, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: `${second} #${SPLIT_PULL} ${SPLIT_SECOND_TITLE}`, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: `${primary} #${SPLIT_PULL} ${SPLIT_SECOND_TITLE}`, exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: `${second} #${SPLIT_PULL} ${SPLIT_PRIMARY_TITLE}`, exact: true })).toHaveCount(0);
 });
