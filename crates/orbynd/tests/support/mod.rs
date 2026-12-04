@@ -616,8 +616,15 @@ impl Service {
         let below = descendants(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
-        for pid in below {
-            end(pid);
+        for pid in &below {
+            end(*pid);
+        }
+        // `kill` returns before its target is gone, so wait until every one has exited.
+        for _ in 0..500 {
+            if !below.iter().any(|pid| running(*pid)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 

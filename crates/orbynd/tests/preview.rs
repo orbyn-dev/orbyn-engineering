@@ -259,6 +259,7 @@ async fn an_agent_is_told_when_a_page_does_not_load() {
     service.stop().await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_killed_service_leaves_no_browser_behind() {
     let Some(env) = support::browser_env(&[]) else {
