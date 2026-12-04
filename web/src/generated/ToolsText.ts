@@ -3,9 +3,9 @@
 /**
  * The device's text size on the one 12-step scale both platforms share: step 1
  * is smallest, step 12 largest, and step 3 is Default. The service maps the
- * step to the platform's own value; the Android `font_scale` table is core
- * work not built yet. Not verified: no real `adb` or `simctl` run backs this
- * control.
+ * step to the platform's own value through fixed tables: Android's
+ * `font_scale` values and iOS's content-size categories. Not verified: no real
+ * `adb` or `simctl` run backs this control.
  */
 export type ToolsText = { 
 /**

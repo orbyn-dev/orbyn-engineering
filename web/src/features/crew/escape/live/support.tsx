@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type { Project } from "../../../../api/types";
 import type { EscapeCheckRow } from "../../../../generated/EscapeCheckRow";
+import type { EscapeCounts } from "../../../../generated/EscapeCounts";
 import type { EscapeDetail } from "../../../../generated/EscapeDetail";
 import type { EscapeLog } from "../../../../generated/EscapeLog";
 import type { EscapePossible } from "../../../../generated/EscapePossible";
@@ -75,6 +76,21 @@ export const log = (over: Partial<EscapeLog> = {}): EscapeLog => ({
   ...over,
 });
 
+export const areaCounts = (over: Partial<EscapeCounts> = {}): EscapeCounts => ({
+  project: "p-app",
+  area: "web/app",
+  as_of: 1_762_536_000,
+  window_days: 60,
+  min_merges: 10,
+  merges: 16,
+  engines: [
+    { engine: "codex", merges: 12, possible: 1, confirmed: 2, dismissed: 0, low_sample: false },
+    { engine: "claude", merges: 4, possible: 0, confirmed: 0, dismissed: 0, low_sample: true },
+  ],
+  truncated: false,
+  ...over,
+});
+
 export const possible = (over: Partial<EscapePossible> = {}): EscapePossible => ({
   project: "p-app",
   as_of: 1_762_536_000,
@@ -109,7 +125,7 @@ export type Call = { url: string; init?: RequestInit };
 
 /** One fetch stub for the escape screens: answer each route from `answers` and record every call. */
 export function stubFetch(
-  answers: { preview: Answer; projects: Answer; log: Answer; logConfirmed: Answer; possible: Answer; detail: Answer; decide: Answer; gap: Answer; check?: Answer; thresholds?: Answer },
+  answers: { preview: Answer; projects: Answer; log: Answer; logConfirmed: Answer; possible: Answer; detail: Answer; decide: Answer; gap: Answer; check?: Answer; thresholds?: Answer; counts?: Answer },
   calls: Call[],
 ) {
   vi.stubGlobal(
@@ -121,6 +137,7 @@ export function stubFetch(
       if (url.includes("/api/crew/preview")) return json(answers.preview);
       if (url.includes("/api/crew/escapes/thresholds"))
         return json(answers.thresholds ?? { status: 200, body: { report_days: 60, follow_up_days: 14, min_merges: 10, rate_multiple: 2, stored: false } });
+      if (url.includes("/api/crew/escapes/counts")) return json(answers.counts ?? { status: 404, body: { code: "not_found", message: "No such route." } });
       if (url.includes("/api/crew/escapes/possible")) return json(answers.possible);
       if (url.includes("/api/crew/escapes?") && url.includes("state=confirmed")) return json(answers.logConfirmed);
       if (url.includes("/api/crew/escapes?")) return json(answers.log);

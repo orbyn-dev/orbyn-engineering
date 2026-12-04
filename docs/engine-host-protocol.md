@@ -5,7 +5,7 @@ engine SDKs and libraries (Claude Agent SDK, Cursor SDK, OpenCode, Muse, ACP, Co
 The Rust `HostDriver{family}` implements `EngineDriver` against this document; the host implements
 the other side. Neither side reads the other's code.
 
-Status: slices 1 and 2 of the Rust side are built (spawn and handshake, runs, steer, cancel, restarts, status; then permissions, questions, stop, restart and the spawn secret); the Claude, Cursor, ACP and Pi families are behind their own flags and the Codex family is registered without one; there is no Rust wiring for Pi yet. The shape follows the
+Status: slices 1 and 2 of the Rust side are built (spawn and handshake, runs, steer, cancel, restarts, status; then permissions, questions, stop, restart and the spawn secret); the Claude, Cursor, ACP and Pi families are behind their own flags and the Codex family is registered without one; the Rust side of Pi is wired behind the same flag (see the Pi family below). The shape follows the
 worker protocol of T3 Code's Cursor provider (MIT, `CursorAgentSdkWorkerProtocol.ts`), with three
 changes: a version handshake, `permission`/`question` frames so policy stays in Rust, and
 per-run confinement inputs supplied by Rust.
@@ -361,8 +361,8 @@ beta, with a subagent transcript panel.
 ## Pi family
 
 Family `pi` (`src/families/pi.mjs`) speaks Pi's own newline-delimited JSON RPC (`pi --mode rpc`; not ACP) to one `pi` process per open
-session, the person's own binary (`options.piPath`, default `pi`; never bundled). It is registered only when `ORBYN_ENGINE_HOST_PI=1`, and the
-core has no driver for it yet. Capabilities: `steer` and `rollback`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
+session, the person's own binary (`options.piPath`, default `pi`; never bundled). It is registered only when `ORBYN_ENGINE_HOST_PI=1`; the core
+reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer` and `rollback`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
 provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725430b515b44e1551544af`).
 
 - **No approval gate.** Pi has none of its own (T3 injects an extension for it; this host does not). The family never sends a `permission`
@@ -390,6 +390,8 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   `invalid_request`. After a reopen the turn list is rebuilt from Pi's entries with each user message as a turn.
 - **Loss.** A Pi process that exits, closes its output, never answers the idle probe, or starts agent work outside a run ends the open run
   `failed` with `threadDisposition: "broken"` and the session must be opened again.
+
+The core does not send `rollback` yet: `EngineDriver::revert_session` returns no value, so Pi's new `engineSessionId` has nowhere to go, and a rewind leaves a handoff. The `session` frame's `engineSessionId` is stored.
 
 Not run against a real Pi: every behaviour above comes from replayed T3 Code recordings (Pi 1.0.0) and synthetic frames; see `engine-host/README.md`.
 

@@ -97,7 +97,7 @@ describe("a row's details cells", () => {
     expect(words).toEqual([["Approved", "quiet"], ["Changes", "quiet"], ["Changes", "act"]]);
   });
 
-  it("shows nothing for 400 ms from the request, then quiet bars that are replaced by the values", async () => {
+  it("pr-row-pending: shows nothing for 400 ms from the request, then quiet bars that are replaced by the values", async () => {
     render(<PullsPage />);
     await settle();
     expect(row().querySelectorAll(".pull-pending")).toHaveLength(0);
@@ -109,7 +109,7 @@ describe("a row's details cells", () => {
     expect(within(row()).getByText("You commented")).toBeInTheDocument();
   });
 
-  it("shows an en dash with the reason, and the header offers Retry, when details cannot load", async () => {
+  it("pr-row-pending-failed: shows an en dash with the reason, and the header offers Retry, when details cannot load", async () => {
     render(<PullsPage />);
     await settle();
     await act(async () => refuse());
@@ -151,7 +151,7 @@ describe("a filter that needs details", () => {
     await settle();
   };
 
-  it("keeps the rows as they are for 400 ms, then shows the loading rows with a spinner on its chip", async () => {
+  it("pr-tb-filter-waiting: keeps the rows as they are for 400 ms, then shows the loading rows with a spinner on its chip", async () => {
     await chooseThenSwitchList();
     expect(screen.getByRole("button", { name: /PR 9/ })).toBeInTheDocument();
     expect(document.querySelectorAll(".pull-skel > li")).toHaveLength(0);
@@ -161,7 +161,7 @@ describe("a filter that needs details", () => {
     expect(document.querySelector(".pulls-table")).toHaveAttribute("aria-busy", "true");
   });
 
-  it("falls back to the unfiltered rows with a banner, and Remove filter takes the chip away", async () => {
+  it("pr-tb-filter-failed: falls back to the unfiltered rows with a banner, and Remove filter takes the chip away", async () => {
     await chooseThenSwitchList();
     await act(async () => refuse());
     expect(screen.getByRole("button", { name: /PR 9/ })).toBeInTheDocument();
@@ -184,7 +184,7 @@ describe("a filter that needs details", () => {
     expect(screen.getByRole("button", { name: /PR 9/ })).toBeInTheDocument();
   });
 
-  it("when the rate limit pauses reviewers, shows every row, a neutral banner without Retry and a paused chip, then asks again at the reset", async () => {
+  it("pr-tb-filter-rate-limited: when the rate limit pauses reviewers, shows every row, a neutral banner without Retry and a paused chip, then asks again at the reset", async () => {
     render(<PullsPage />);
     await settle();
     await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
@@ -215,7 +215,7 @@ describe("a filter that needs details", () => {
     await settle();
   };
 
-  it("when the reset passes and the forge still limits, the banner says so with the next time, and goes when a check succeeds", async () => {
+  it("pr-tb-filter-still-limited: when the reset passes and the forge still limits, the banner says so with the next time, and goes when a check succeeds", async () => {
     await limitedList();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"], resume_at: new Date(Date.now() + 30_000).toISOString() } as never));
     await act(async () => void (await vi.advanceTimersByTimeAsync(31_000)));
@@ -288,7 +288,7 @@ describe("one details chunk failing", () => {
     expect(screen.getAllByRole("button", { name: /^Merge #/ }).map((one) => one.getAttribute("aria-label"))).toEqual(["Merge #1"]);
   });
 
-  it("draws a row's actions as text buttons: Merge only on a Ready to merge row, then Close", async () => {
+  it("pr-row-actions-hover: draws a row's actions as text buttons: Merge only on a Ready to merge row, then Close", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1, { review_state: "approved" })], failed: [] });
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [], paused: [] });
     render(<PullsPage />);
@@ -298,7 +298,7 @@ describe("one details chunk failing", () => {
     expect(within(row()).getByRole("button", { name: "Close #1" })).toHaveTextContent("Close");
   });
 
-  it("adds a small bar with Close and Clear once rows are selected", async () => {
+  it("pr-row-actions-hover: adds a small bar with Close and Clear once rows are selected", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [entry(1), entry(2)], failed: [] });
     vi.mocked(pullsApi.details).mockResolvedValue({ details: [], paused: [] });
     render(<PullsPage />);
@@ -374,7 +374,7 @@ describe("the phone row's checks line", () => {
     await settle();
   };
 
-  it("carries the checks word, the neutral Changes requested label and the amber Review asked marker", async () => {
+  it("pr-phone-list, pr-list-narrow-580: carries the checks word, the neutral Changes requested label and the amber Review asked marker", async () => {
     setViewportWidth(390);
     vi.mocked(pullsApi.list).mockResolvedValue({
       pulls: [entry(1, { review_state: "changes_requested", checks: { total: 2, passing: 0, failing: 2, running: 0, failing_names: ["e2e", "lint"] } })],
@@ -402,7 +402,7 @@ describe("the phone row's checks line", () => {
     expect(line()!.textContent ?? "").not.toContain("Review asked");
   });
 
-  it("keeps Review requested in the Your review column at 640, where the row has no marker", async () => {
+  it("pr-list-narrow-640: keeps Review requested in the Your review column at 640, where the row has no marker", async () => {
     setViewportWidth(640);
     await settleDetails({ viewer_review_state: "none", requested_reviewers: [{ kind: "user", name: "me" }] });
     expect(line()).toBeNull();

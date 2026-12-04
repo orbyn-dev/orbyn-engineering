@@ -4,4 +4,9 @@ import type { AutopilotRisk } from "./AutopilotRisk";
 /**
  * A later merge on the same branch that a revert has to leave alone or ask about.
  */
-export type AutopilotLaterMerge = { task_id: string, merge_commit: string, risk: AutopilotRisk, };
+export type AutopilotLaterMerge = { task_id: string, merge_commit: string, risk: AutopilotRisk, 
+/**
+ * The core's verdict: this merge changed a file the reverted merge also changed, or the core could not read either
+ * merge's files (it then assumes the worst). A revert alone is refused while any later merge depends.
+ */
+depends: boolean, };

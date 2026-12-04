@@ -52,8 +52,28 @@
   font-size: var(--text-body);
 }
 .usage-scan {
-  padding: 0 28px 24px;
+  padding: 4px 28px 12px;
+  color: var(--color-muted);
   font-size: var(--text-meta);
+}
+.usage-scan b {
+  font-weight: 400;
+  color: var(--color-textSoft);
+}
+.usage-scan-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.usage-scan-details {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-env {
+  min-width: 150px;
+  justify-content: space-between;
 }
 .usage-refresh-status {
   padding: 4px 28px 0;
@@ -66,6 +86,10 @@
 }
 .usage-history[data-refreshing] :is(.usage-stat strong, .usage-engine strong, .usage-share, .usage-table td:not(:first-child), .usage-chart) {
   opacity: 0.4;
+}
+/* Figures from an older scan stay, dimmed; the dimming is neutral, never amber (usage-env-stale). */
+.usage-history[data-stale] .usage-data {
+  opacity: 0.5;
 }
 /* Shown only after a skeleton: the report fades in as the skeleton leaves. */
 .usage-data[data-reveal] {

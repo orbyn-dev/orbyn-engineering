@@ -12,7 +12,9 @@
 use super::frame::cut;
 use super::host::{tracker_origin_override, validate_host};
 use super::query::{AssigneeFilter, IssueQuery, StateFilter};
-use super::template::{MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template};
+use super::template::{
+    MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template, template_file,
+};
 use super::{
     IssueEdit, IssueSource, MAX_SCOPE_BYTES, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue,
     ScopeList,
@@ -20,9 +22,10 @@ use super::{
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueAssigneeCandidate, IssueCandidateLabel, IssueCandidates, IssueCloseReason,
-    IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction, IssueReactionCount,
-    IssueState, IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
+    IssueActivity, IssueActivityKind, IssueActor, IssueAssigneeCandidate, IssueCandidateLabel,
+    IssueCandidates, IssueCloseReason, IssueComment, IssueCounts, IssueDetail, IssueLabel,
+    IssueReaction, IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, IssueTemplate,
+    TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -473,6 +476,101 @@ impl Forgejo {
         Ok((present, complete))
     }
 
+    /// One page of the issue timeline: its entries and the total Forgejo says the timeline holds, when it says.
+    async fn timeline_page(
+        &self,
+        issue_path: &str,
+        page: u32,
+    ) -> Option<(Vec<Value>, Option<u64>)> {
+        let fetched = self
+            .fetch(
+                &format!("{issue_path}/timeline"),
+                &[
+                    ("page", page.to_string()),
+                    ("limit", PAGE_LIMIT.to_string()),
+                ],
+                "issue",
+            )
+            .await
+            .ok()?;
+        let Value::Array(rows) = parse(&fetched.body).ok()? else {
+            return None;
+        };
+        let total = fetched
+            .headers
+            .get("x-total-count")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        Some((rows, total))
+    }
+
+    /// The issue's close and reopen events from its timeline, oldest first and at most 50 (the newest when more),
+    /// best effort: a timeline Forgejo will not answer or answers unreadably leaves the issue shown with no event known
+    /// (docs/issues.md). Forgejo lists the whole timeline (comments and all) oldest first, and an admin can cap a page
+    /// below the 50 asked for, so a short page is not the end. With `X-Total-Count` the page size is what the first page
+    /// held, the pages are counted from it and read from the end, so the newest events are found however long the
+    /// timeline is (a total no larger than the first page is not trusted); without it the pages are read forward until one is empty, and a timeline longer than
+    /// [`ACTIVITY_PAGES`] pages is then unknown rather than shown without its end.
+    async fn timeline(&self, issue_path: &str) -> Vec<IssueActivity> {
+        let Some((first, total)) = self.timeline_page(issue_path, 1).await else {
+            return Vec::new();
+        };
+        let mut newest_first: Vec<Vec<IssueActivity>> = Vec::new();
+        match total {
+            // A total no larger than the page read says nothing: some releases set `X-Total-Count` to the length of the
+            // page returned, so it counts only when it exceeds that page and the pages can be counted from it.
+            Some(total) if !first.is_empty() && total > first.len() as u64 => {
+                let size = first.len() as u64;
+                let pages = u32::try_from(total.div_ceil(size))
+                    .unwrap_or(u32::MAX)
+                    .max(1);
+                let mut kept = 0usize;
+                let mut page = pages;
+                let mut read = 0;
+                while page > 1 && kept < MAX_ACTIVITY && read < ACTIVITY_PAGES {
+                    let Some((rows, _)) = self.timeline_page(issue_path, page).await else {
+                        return Vec::new();
+                    };
+                    let events = activity(&rows);
+                    kept += events.len();
+                    newest_first.push(events);
+                    page -= 1;
+                    read += 1;
+                }
+                // The first page is the oldest one: it counts only when the pages above it did not fill the cap.
+                if page == 1 && kept < MAX_ACTIVITY {
+                    newest_first.push(activity(&first));
+                } else if page > 1 && kept < MAX_ACTIVITY {
+                    // The page budget ran out before the start with fewer than the cap found: a tail is not the
+                    // newest 50, so the activity is unknown rather than partial.
+                    return Vec::new();
+                }
+            }
+            _ => {
+                let mut events = activity(&first);
+                let mut full = !first.is_empty();
+                let mut page = 2;
+                while full && page <= ACTIVITY_PAGES {
+                    let Some((rows, _)) = self.timeline_page(issue_path, page).await else {
+                        return Vec::new();
+                    };
+                    full = !rows.is_empty();
+                    events.extend(activity(&rows));
+                    page += 1;
+                }
+                // Every page read held something: more may follow, so the end of the timeline is unknown.
+                if full {
+                    return Vec::new();
+                }
+                newest_first.push(events);
+                newest_first.reverse();
+            }
+        }
+        let mut events: Vec<IssueActivity> = newest_first.into_iter().rev().flatten().collect();
+        let skip = events.len().saturating_sub(MAX_ACTIVITY);
+        events.split_off(skip)
+    }
+
     /// The issue's reactions as Forgejo reports them, each under its own content word. `None` when the read fails:
     /// the reaction is already written, so its answer is the issue without counts rather than an error.
     async fn issue_reactions(
@@ -747,13 +845,6 @@ fn clip(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
-/// True when a name is a single markdown file name the list and per-id reader can both carry. A `.yml`/`.yaml` issue
-/// form needs a YAML reader Orbyn does not carry and is a form, not a body, and `config.yml` is not a template at all
-/// (docs/issues.md, "As built (#1548)").
-fn template_file(name: &str) -> bool {
-    !name.is_empty() && !name.contains('/') && name.to_ascii_lowercase().ends_with(".md")
-}
-
 /// One markdown issue template from one contents answer: its file name as both its id and its fallback name, plus the
 /// front matter's `name`, `about` and `labels` when the file carries them. `None` when the answer is not a base64 body
 /// this reader can carry, so the list keeps the templates it can read rather than failing on the one it cannot.
@@ -915,6 +1006,39 @@ fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
             .and_then(Value::as_u64)
             .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
     })
+}
+
+/// How many events one issue read keeps (docs/issues.md); a hostile answer is cut here again.
+const MAX_ACTIVITY: usize = 50;
+/// The most timeline pages one read takes beyond the first. Forgejo lists the whole timeline (comments and all)
+/// oldest first with no way to ask for the newest, so a timeline whose length it does not state is read forward up to
+/// these pages, and one that states it is read from its end.
+const ACTIVITY_PAGES: u32 = 4;
+
+/// The state changes in one `timeline` answer: a close and a reopen, as Forgejo's own timeline dates them, in the
+/// order the answer lists them. Every other entry (comments, labels, references, commits) and an entry nothing dates
+/// is not shown. Forgejo keeps no reason for a close, so none is carried.
+fn activity(entries: &[Value]) -> Vec<IssueActivity> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let kind = match entry.get("type").and_then(Value::as_str) {
+                Some("close") => IssueActivityKind::Closed,
+                Some("reopen") => IssueActivityKind::Reopened,
+                _ => return None,
+            };
+            let at = text(entry, "created_at");
+            if at.is_empty() {
+                return None;
+            }
+            Some(IssueActivity {
+                kind,
+                actor: entry.get("user").and_then(actor),
+                at,
+                close_reason: None,
+            })
+        })
+        .collect()
 }
 
 /// The people's comments from this answer, oldest first as Forgejo returns them.
@@ -1272,13 +1396,14 @@ impl IssueSource for Forgejo {
             .await?;
         let parsed = parse(&comments.body)?;
         let rows = parsed.as_array().ok_or_else(unreadable)?;
+        let activity = self.timeline(&issue_path).await;
         Ok(IssueDetail {
             summary,
             body: cut(&text(&value, "body"), MAX_BODY_BYTES).to_owned(),
             comments: comments_from(rows),
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
-            activity: Vec::new(),
+            activity,
             reactions: None,
             states: Some(forgejo_states()),
         })
@@ -1473,3 +1598,7 @@ mod tests;
 #[cfg(test)]
 #[path = "forgejo_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "forgejo_activity_tests.rs"]
+mod activity_tests;

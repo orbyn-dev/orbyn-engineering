@@ -37,6 +37,17 @@ struct PathQuery {
     repo_id: Option<String>,
 }
 
+/// `full=true` opens a file past the plain read's cap, up to the hard limit.
+#[derive(Deserialize)]
+struct ReadQuery {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    repo_id: Option<String>,
+    #[serde(default)]
+    full: bool,
+}
+
 async fn file_tree(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -73,12 +84,12 @@ async fn ignored_files(
 async fn read_file(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Query(query): Query<PathQuery>,
+    Query(query): Query<ReadQuery>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(
         orbyn_core::in_repo(
             query.repo_id.clone(),
-            state.core.read_file(&id, &query.path),
+            state.core.read_file_sized(&id, &query.path, query.full),
         )
         .await?,
     ))

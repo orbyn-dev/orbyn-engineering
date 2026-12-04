@@ -8,6 +8,7 @@ pub mod bridge;
 mod crash;
 mod expressions;
 mod favicon;
+mod load;
 mod open;
 mod profiles;
 mod pump;
@@ -70,6 +71,8 @@ pub(crate) struct Tab {
     trace: Mutex<crate::browser::preview_trace::Trace>,
     recording: Mutex<Option<Arc<Recording>>>,
     stop: CancellationToken,
+    /// Woken by a person's Stop: it ends the navigation that is waiting on the page.
+    stop_load: tokio::sync::Notify,
     profile: PathBuf,
     /// A named profile stays when the tab ends.
     keep_profile: bool,

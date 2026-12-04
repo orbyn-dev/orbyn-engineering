@@ -58,6 +58,22 @@ pub struct PreviewTab {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<PreviewDownload>>", optional)]
     pub downloads: Vec<PreviewDownload>,
+    /// `idle`, `loading` or `failed`. Only a load the network refused is `failed`; an HTTP error page is a page.
+    pub load: String,
+    /// Why the page did not load, while `load` is `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub load_error: Option<PreviewLoadError>,
+}
+}
+
+wire! {
+/// A page the network could not bring up: the address asked for, the browser's code and a sentence a person can act on.
+pub struct PreviewLoadError {
+    pub url: String,
+    /// The browser's own code, such as `net::ERR_CONNECTION_REFUSED`.
+    pub code: String,
+    pub reason: String,
 }
 }
 

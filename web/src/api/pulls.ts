@@ -24,6 +24,7 @@ import type {
   Thread,
 } from "./types";
 import type { PullRevision } from "../generated/PullRevision";
+import type { BranchDetail } from "../generated/BranchDetail";
 import type { PullChangeBreakdown } from "../generated/PullChangeBreakdown";
 
 const q = encodeURIComponent;
@@ -43,6 +44,9 @@ export const pullsApi = {
    */
   details: (body: PullDetailsRequest, signal?: AbortSignal) =>
     request<PullDetailsResponse>("POST", "/api/pulls/details", body, signal),
+  /** A branch as its forge sees it: whether origin has it and the pull request that already comes from it, `null` when none does (`pr-detail-none`). */
+  branchDetail: (projectId: string, branch: string, signal?: AbortSignal, repoId?: string) =>
+    request<BranchDetail>("GET", `/api/projects/${q(projectId)}/branches/detail?branch=${q(branch)}${repoId ? `&repo_id=${q(repoId)}` : ""}`, undefined, signal),
   detail: (projectId: string, number: number, signal?: AbortSignal, options?: RequestOptions, force = false) =>
     request<PullRequestDetail>("GET", `${base(projectId, number)}${force ? "?refresh=1" : ""}`, undefined, signal, options),
   checks: (projectId: string, number: number, signal?: AbortSignal) =>

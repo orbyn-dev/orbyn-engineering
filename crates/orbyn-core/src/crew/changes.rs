@@ -26,6 +26,8 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/autopilot/merge-queue/{id}/resolve"),
     ("POST", "/api/crew/autopilot/review/{id}/looks-good"),
     ("POST", "/api/crew/autopilot/review/{id}/comment"),
+    // A read in a POST (the comment is in the body): marked so an agent cannot ask it, and local only.
+    ("POST", "/api/crew/autopilot/review/{id}/comment-preview"),
     ("POST", "/api/crew/autopilot/review/{id}/revert"),
     ("POST", "/api/crew/approvals/{id}/approve-once"),
     ("POST", "/api/crew/approvals/{id}/deny"),
@@ -123,6 +125,7 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/escapes/thresholds"),
     ("GET", "/api/crew/escapes/possible"),
     ("GET", "/api/crew/escapes/counts"),
+    ("GET", "/api/crew/escapes/report"),
     ("GET", "/api/crew/escapes/{id}"),
     ("GET", "/api/crew/lessons"),
     ("GET", "/api/crew/lessons/{id}"),
