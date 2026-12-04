@@ -339,6 +339,23 @@ it("editor-large: the failed open’s body line points at Try again, and the pau
   expect(screen.queryByText("Nothing is shown until you open it in full.")).not.toBeInTheDocument();
 });
 
+it("editor-large: a refusal that carries limit_bytes and size names the service's own limit, not 32 MiB", async () => {
+  serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "Too large.", detail: { limit_bytes: 16 * MIB, size: 20 * MIB } } });
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Too large to open here · 20 MiB.")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Over the 16 MiB limit (413 file_too_large).");
+  expect(screen.queryByText(/32 MiB/)).not.toBeInTheDocument();
+});
+
+it("editor-large: a refusal with a limit_bytes that is not a positive number falls back to 32 MiB", async () => {
+  serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "Too large.", detail: { limit_bytes: "big", size: -1 } } });
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Too large to open here · 48 MiB.")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Over the 32 MiB limit (413 file_too_large).");
+});
+
 it("editor-large: an open in full that fails is shown with the reason and can be tried again", async () => {
   let answers = 0;
   vi.stubGlobal(
