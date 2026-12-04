@@ -29,9 +29,9 @@ import re
 import sys
 from pathlib import Path
 
-# The check names the workflow reports when it runs (a pull request reports
-# nothing while the check workflows are disabled). The AI usage section,
-# commit trailers and CLA checks come from other workflows.
+# The check names the workflow reports when it runs (a pull request does not
+# report these CI check names while the check workflows are disabled). The AI
+# usage section, commit trailers and CLA checks come from other workflows.
 REQUIRED = (
     "Cheap checks",
     "Rust (linux)",
