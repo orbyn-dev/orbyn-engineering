@@ -1002,7 +1002,7 @@ async fn invalid_push_requests_are_four_hundred_and_run_no_tool() {
 #[tokio::test]
 async fn a_second_change_while_one_hangs_is_device_busy() {
     let fake = Fake::new();
-    fake.set("action_delay_ms", 500);
+    fake.hold_actions();
     let devices = Arc::new(fake.devices());
     let first = {
         let devices = devices.clone();
@@ -1025,6 +1025,7 @@ async fn a_second_change_while_one_hangs_is_device_busy() {
     assert_eq!(error.code(), "device_busy");
     assert_eq!(error.status(), 409);
     assert_eq!(error.public_message(), DEVICE_BUSY_MESSAGE);
+    fake.release_actions();
     first.await.unwrap().unwrap();
     // The slot is released once the first change reads back.
     devices
@@ -1085,7 +1086,14 @@ async fn a_failed_tool_is_tool_failed_with_fixed_copy_and_no_tool_text() {
 async fn a_hung_tool_is_tool_timeout() {
     let fake = Fake::new();
     fake.set("action_timeout", 1);
-    let devices = fake.devices_with(fake.all_tools(), Fake::fast_timeouts());
+    // Only the action is meant to time out: the reads before it get a generous limit, so a
+    // loaded machine starting node slowly cannot make a read time out first.
+    let timeouts = Timeouts {
+        list: Duration::from_secs(30),
+        action: Duration::from_secs(1),
+        screenshot: Duration::from_secs(30),
+    };
+    let devices = fake.devices_with(fake.all_tools(), timeouts);
     let error = devices
         .change_tool(
             ANDROID,

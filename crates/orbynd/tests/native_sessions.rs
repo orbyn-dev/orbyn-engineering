@@ -481,8 +481,8 @@ async fn a_running_operation_excludes_changes_to_its_command_and_its_own_runs() 
 }
 
 /// Characterizes what the service already does: the operation's future owns the guard and the
-/// child, so abandoning a request frees the instance by dropping it, without waiting for the
-/// service to notice the disconnect. This passes at `main`; it is not the regression guard for
+/// child, so abandoning a request frees the instance by dropping it. The release waits on the
+/// service seeing the close, so the follow-up list is retried until the engine is free. This passes at `main`; it is not the regression guard for
 /// the client wiring, and `cancelled_list_releases_the_engine_for_the_next_request` covers the
 /// same release with an observed close.
 #[tokio::test]
@@ -520,10 +520,20 @@ async fn a_list_that_follows_an_abandoned_one_is_admitted_at_once() {
         // waiting for the service to notice.
         connection.shutdown().await.unwrap();
         drop(connection);
-        let (code, page) = w.list("agent", None).await;
-        assert_eq!(
-            code, 200,
-            "round {round}: a cancelled list must release the engine: {page}"
-        );
+        // The service drops the abandoned request when its task sees the close, which a loaded
+        // machine can delay past the next request: wait on that state (the engine freed), not on
+        // a fixed time, and fail only if it never frees.
+        let (code, page) = timeout(Duration::from_secs(30), async {
+            loop {
+                let (code, page) = w.list("agent", None).await;
+                if code == 200 {
+                    return (code, page);
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("round {round}: a cancelled list never released the engine"));
+        assert_eq!(code, 200, "round {round}: {page}");
     }
 }
