@@ -32,7 +32,7 @@ import { engineById, useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton, LinkButton } from "../../ui/controls";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
 import { openAttentionTerminal, PanelHost, TerminalAttention, TerminalBar, TerminalDrawerBody } from "../panels";
-import { threadRunState } from "../workspace";
+import { threadRunState, useThreadBranch } from "../workspace";
 import { Composer } from "./composer/Composer";
 import { DetailsPopover } from "./details/DetailsPopover";
 import { ThreadHeaderMenu } from "./ThreadHeaderMenu";
@@ -77,7 +77,9 @@ export function TopBar({
   const projectBranch = useWorkspace(
     (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
   );
-  const branch = thread.worktree?.branch ?? projectBranch;
+  // The checkout's own branch while the explorer follows it; until then the thread's, or its project's as the shell last read it.
+  const liveBranch = useThreadBranch(thread);
+  const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
   const state = threadRunState(thread);
   const narrow = layout === "phone";
   const connection = useConnectionKind();

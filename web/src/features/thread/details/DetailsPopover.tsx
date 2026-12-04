@@ -13,6 +13,7 @@ import { IssuesRow } from "../../issues";
 import { EngineNote } from "../../cursorthread";
 import { ToolsRow } from "../../tools";
 import { BranchRow } from "../GitControl";
+import { useThreadBranch } from "../../workspace";
 import { OpenInEditor } from "../OpenInEditor";
 import { PullsRow } from "../PullChip";
 import { ThreadAutomations } from "../ThreadAutomations";
@@ -52,7 +53,8 @@ export function DetailsPopover({ thread, onClose }: { thread: Thread; onClose():
   const { dismiss } = usePopover({ kind: "fields", root, trigger, onClose });
   const loads = useDetailsLoads(thread.id, shows);
   const projectBranch = useWorkspace((state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null);
-  const branch = thread.worktree?.branch ?? projectBranch;
+  const liveBranch = useThreadBranch(thread);
+  const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
   const engineName = useWorkspace((state) => state.engines.data?.find((entry) => entry.id === thread.engine)?.name ?? thread.engine);
   const modelName = resolveModel(useEngineModels(thread.engine), thread.model)?.label ?? thread.model;
 
