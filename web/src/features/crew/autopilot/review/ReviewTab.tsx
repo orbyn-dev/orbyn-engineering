@@ -79,9 +79,11 @@ function ReviewQueueView() {
   const data = useMemo(() => (read.status === "ready" ? queueOf(read.data.items) : null), [read]);
   const repo = useRepo();
   const actions = useReviewActions(() => read.reload());
-  // The open dialog is the second child whatever the read says, so a failed read and its retry never unmount it or its draft.
+  // The result line and the open dialog sit at fixed positions whatever the read says: a failed read and its retry never unmount the
+  // dialog or its draft, and an answer's result (a refusal too) stays on screen beside a queue that could not be read again.
   return (
     <>
+      {actions.note}
       <ReviewQueueBody read={read} data={data} repo={repo} actions={actions} />
       {actions.dialogs}
     </>
@@ -105,7 +107,6 @@ function ReviewQueueBody({
   const watch = (
     <>
       <WatchSection refresh={actions.answers} />
-      {actions.note}
     </>
   );
   const line =

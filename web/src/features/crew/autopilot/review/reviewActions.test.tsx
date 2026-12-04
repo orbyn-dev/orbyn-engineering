@@ -263,4 +263,19 @@ describe("M23: the Review queue answers", () => {
     await waitFor(() => expect(screen.queryByText("crew/keys-rotate")).toBeNull());
     await waitFor(() => expect(within(screen.getByText("crew/docs-login").closest("article")!).getByRole("button", { name: "Looks good" })).toBeEnabled());
   });
+
+  it("M23: review-queue: a refused Looks good and a queue read that then fails both stay on screen", async () => {
+    mock.reset("crew-review-queue");
+    mock.fail("/api/crew/autopilot/review/task-keys/looks-good", 1, 400, "invalid_input", REFUSED, "POST");
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    const card = await cardOf("crew/keys-rotate");
+    mock.fail("/api/crew/autopilot/review", 1, 500, "internal", "Something went wrong.", "GET");
+    await user.click(within(card).getByRole("button", { name: "Looks good" }));
+    expect(await screen.findByText("Can’t read the Review queue")).toBeVisible();
+    expect(screen.getAllByRole("alert").some((one) => one.textContent?.includes(REFUSED))).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
+    expect(screen.getAllByText(/Looks good was not saved/)).toHaveLength(1);
+  });
 });
