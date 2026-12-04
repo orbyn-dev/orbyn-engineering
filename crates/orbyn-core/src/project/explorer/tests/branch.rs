@@ -300,7 +300,7 @@ async fn a_full_wake_channel_keeps_every_followed_worktree_pending() {
     let mut seen = BTreeSet::new();
     for _ in 0..100 {
         seen.extend(dirty.take());
-        if seen.contains(&1) {
+        if seen.contains(&0) && seen.contains(&1) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
