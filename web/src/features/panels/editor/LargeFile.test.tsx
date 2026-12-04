@@ -127,6 +127,37 @@ it("editor-large: a CSV opened in full and saved is read in full again, so the n
   expect(puts[1]?.base_revision).toBe("r2");
 });
 
+it("editor-large: a CSV saved after opening in full says when the full re-read fails and reads again on Try again", async () => {
+  let fulls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/editors")) return new Response("[]");
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        return new Response(JSON.stringify(whole(Math.round(14.2 * MIB), { content: body.content, revision: "r2" })));
+      }
+      if (!url.includes("full=true")) return new Response(JSON.stringify(paused(Math.round(14.2 * MIB))));
+      fulls += 1;
+      if (fulls === 2) return new Response(JSON.stringify({ code: "internal", message: "The disk did not answer." }), { status: 500 });
+      return new Response(JSON.stringify(whole(Math.round(14.2 * MIB), { revision: fulls === 1 ? "r1" : "r2" })));
+    }),
+  );
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit data/export.csv" }), "A");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not read the whole file again");
+  expect(alert).toHaveTextContent("The disk did not answer.");
+  expect(alert).toHaveTextContent("may be out of date");
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  expect(fulls).toBe(3);
+});
+
 it("editor-large: a file over 32 MiB is refused with file_too_large and offers nothing more", async () => {
   serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "This file is too large to open here: 50331648 bytes, over the 33554432 byte limit." } });
   open();
