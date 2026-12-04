@@ -135,7 +135,7 @@ describe("the trail of tool calls", () => {
   const noResult = (name: string, args: unknown) => make(name, args, { result: null, done: false, endedAt: undefined });
   const interrupt = cancelRun;
 
-  it("counts a collapsed group's failed calls apart and keeps its count, without naming the call or its exit code", () => {
+  it("tc-failed-collapsed: counts a collapsed group's failed calls apart and keeps its count, without naming the call or its exit code", () => {
     render(<Trail items={[ok("ls"), failed("npm test")]} />);
     const group = screen.getByRole("button", { name: "Ran 2 commands · 1 failed 7.8s, failed" });
     expect(group).toHaveAttribute("aria-expanded", "false");
@@ -248,7 +248,7 @@ describe("the trail of tool calls", () => {
     expect(block().scrollTop).toBe(0);
   });
 
-  it("offers Wrap lines only when a line is wider than the block", async () => {
+  it("tc-long-lines: offers Wrap lines only when a line is wider than the block", async () => {
     const width = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get");
     width.mockReturnValue(0);
     const first = render(<Trail items={[make("Bash", { command: "echo" }, { exitCode: 0, result: "short" })]} />);
@@ -265,7 +265,7 @@ describe("the trail of tool calls", () => {
     expect(await screen.findByRole("button", { name: /Wrap lines/ })).toBeInTheDocument();
   });
 
-  it("says when a command printed nothing, and keeps the footer", async () => {
+  it("tc-empty: says when a command printed nothing, and keeps the footer", async () => {
     render(<Trail items={[make("Bash", { command: "true" }, { exitCode: 0, result: "" })]} />);
     await openAll();
     expect(screen.getByText("No output")).toBeInTheDocument();
@@ -282,7 +282,7 @@ describe("the trail of tool calls", () => {
     expect(await screen.findByText("Copied")).toBeInTheDocument();
   });
 
-  it("moves between rows with the arrow keys, opens with Right, closes with Left, and shows a key hint", async () => {
+  it("tc-focus: moves between rows with the arrow keys, opens with Right, closes with Left, and shows a key hint", async () => {
     render(<Trail items={[make("Bash", { command: "a" }, { exitCode: 0 }), make("Read", { file_path: "/x/f.ts" }), make("Grep", { pattern: "q" })]} />);
     const user = userEvent.setup();
     await user.tab();
@@ -297,7 +297,7 @@ describe("the trail of tool calls", () => {
     expect(screen.queryByText("Copy command")).toBeNull();
   });
 
-  it("copies the focused command with C and says Copied", async () => {
+  it("tc-focus: copies the focused command with C and says Copied", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -534,7 +534,7 @@ describe("Expand all and Collapse all", () => {
       </TimelineThread>,
     );
 
-  it("opens and folds every group of a turn with four or more", async () => {
+  it("tc-many: opens and folds every group of a turn with four or more", async () => {
     renderTurn(kinds);
     await userEvent.click(document.querySelector<HTMLElement>("button.work-summary")!);
     expect(screen.getByText("4 tool calls · 4 succeeded")).toBeInTheDocument();
