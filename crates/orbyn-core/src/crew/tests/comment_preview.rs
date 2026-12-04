@@ -85,6 +85,8 @@ async fn the_preview_brief_is_the_brief_of_the_task_the_comment_creates() {
             &wire::AutopilotAnswerBody {
                 merge_commit: merge_commit.clone(),
                 text: Some(text.to_owned()),
+                reason: None,
+                scope: None,
             },
             Answering::Comment,
             NOW + 2,
