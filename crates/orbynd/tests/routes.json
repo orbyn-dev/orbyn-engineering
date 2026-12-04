@@ -109,6 +109,7 @@
     ["GET","/api/devices/agent-access","local"],
     ["GET","/api/devices/tools","local"],
     ["GET","/api/devices/{id}","local"],
+    ["GET","/api/devices/{id}/elements","local"],
     ["GET","/api/devices/{id}/tools","local"],
     ["GET","/api/diagnostics","local"],
     ["GET","/api/diagnostics/host","local"],
