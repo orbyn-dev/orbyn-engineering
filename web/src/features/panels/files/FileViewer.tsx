@@ -130,6 +130,17 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
   // editor-large: a file over the plain read's cap that the person asked to open in full, until this read's key changes.
   const [opened, setOpened] = useState<{ key: string; whole: FileContent } | null>(null);
   const whole = opened?.key === readKey ? opened.whole : null;
+  // After a save the plain read would be cut at the cap again: a file opened in full is read in full, revision included.
+  const [stale, setStale] = useState<string | null>(null);
+  const reloadWhole = async () => {
+    try {
+      const fresh = await readThreadFile(threadId, path, undefined, repoId, true);
+      setOpened({ key: readKey, whole: fresh });
+      setStale(null);
+    } catch (failure) {
+      setStale(toFailure(failure).message);
+    }
+  };
   const file = { ...read, data: read.data?.cwd === cwd && read.data.path === path ? (whole ?? read.data.content) : null };
   const pushToast = useUi((state) => state.pushToast);
   const [copying, setCopying] = useState(false);
@@ -261,7 +272,13 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
       ) : (
         <>
         {whole ? <OpenedInFull size={whole.size} /> : null}
-        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={file.reload} />
+        {stale !== null ? (
+          <div className="ed-banner" data-tone="error" role="alert">
+            <div><b>Could not read the whole file again.</b> {stale} What is shown may be out of date.</div>
+            <div className="ed-banner-end"><Button small onClick={() => void reloadWhole()}>Try again</Button></div>
+          </div>
+        ) : null}
+        <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={whole === null ? file.reload : () => void reloadWhole()} />
         </>
       )}
     </div>

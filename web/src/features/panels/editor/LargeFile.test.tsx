@@ -93,6 +93,40 @@ it("editor-large: a CSV opened in full keeps its preview and wears the same noti
   expect(screen.getByText("Maya Chen")).toBeInTheDocument();
 });
 
+it("editor-large: a CSV opened in full and saved is read in full again, so the next save carries the new revision", async () => {
+  const puts: { content: string; base_revision: string | null }[] = [];
+  let saved = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/editors")) return new Response("[]");
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        puts.push(body);
+        saved = true;
+        return new Response(JSON.stringify(whole(Math.round(14.2 * MIB), { content: body.content, revision: `r${puts.length + 1}` })));
+      }
+      if (!url.includes("full=true")) return new Response(JSON.stringify(paused(Math.round(14.2 * MIB))));
+      return new Response(JSON.stringify(saved ? whole(Math.round(14.2 * MIB), { content: puts.at(-1)?.content, revision: `r${puts.length + 1}` }) : whole(Math.round(14.2 * MIB))));
+    }),
+  );
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit data/export.csv" }), "A");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]?.base_revision).toBe("r1");
+  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit data/export.csv" });
+  expect(box).toHaveValue(puts[0]?.content);
+  await userEvent.type(box, "B");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts).toHaveLength(2));
+  expect(puts[1]?.base_revision).toBe("r2");
+});
+
 it("editor-large: a file over 32 MiB is refused with file_too_large and offers nothing more", async () => {
   serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "This file is too large to open here: 50331648 bytes, over the 33554432 byte limit." } });
   open();

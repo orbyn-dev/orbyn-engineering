@@ -123,6 +123,8 @@ interface ServedFile {
   binary: boolean;
   truncated: boolean;
   size: number;
+  max_bytes?: number;
+  read_only?: boolean;
 }
 
 /**
@@ -231,10 +233,17 @@ it("leaves Copy contents disabled for a media file", async () => {
   expect(screen.getByRole("img")).toBeInTheDocument();
 });
 
-it("leaves Copy contents disabled for a truncated file", async () => {
-  serve({ content: "", binary: false, truncated: true, size: 12 * 1024 * 1024 });
+it("keeps the bar, with Copy contents disabled, while a preview file is still being read", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
   render(<Viewer threadId="t" tabId="tab" path="huge.md" line={null} onBack={() => undefined} />);
   expect(await screen.findByRole("button", { name: "Copy contents" })).toBeDisabled();
+});
+
+it("editor-large: a paused file has nothing to copy, so the bar is gone once the read answers", async () => {
+  serve({ content: "", binary: false, truncated: true, size: 12 * 1024 * 1024, max_bytes: 4 * 1024 * 1024, read_only: false });
+  render(<Viewer threadId="t" tabId="tab" path="huge.md" line={null} onBack={() => undefined} />);
+  expect(await screen.findByText(/Not opened · 12 MiB\./)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Copy contents" })).not.toBeInTheDocument();
 });
 
 it("opens a Word document in the document viewer rather than the hex view", async () => {
