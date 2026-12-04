@@ -73,7 +73,7 @@ export function LargeFile({ threadId, path, file, repoId, onOpened }: { threadId
           </div>
         }
       >
-        No content.
+        This file can’t be opened here.
       </EditorHeld>
     );
   }
@@ -108,7 +108,7 @@ export function LargeFile({ threadId, path, file, repoId, onOpened }: { threadId
         )
       }
     >
-      No content: the service answered truncated.
+      {failure === null ? "Nothing is shown until you open it in full." : "Nothing is shown. Try again to open it in full."}
     </EditorHeld>
   );
 }
