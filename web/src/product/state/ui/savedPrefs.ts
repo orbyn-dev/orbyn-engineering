@@ -84,6 +84,7 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   environmentThemeAppliedAt: state.environmentThemeAppliedAt,
   environmentIdentification: state.environmentIdentification,
   welcomeDone: state.welcomeDone,
+  welcomeHistoryDone: state.welcomeHistoryDone,
   snapshotEnabled: state.snapshotEnabled,
   snapshotShortcut: state.snapshotShortcut,
   snapshotIncludeAccessibility: state.snapshotIncludeAccessibility,
