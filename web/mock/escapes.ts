@@ -262,6 +262,13 @@ const AREA_MERGES: Record<string, Record<string, number>> = {
   "docs/guides": { claude: 3 },
 };
 
+/** The merges of the 14-merge repo (the empty, stored and other fallback scenarios): no area has more per engine than the project. */
+const SMALL_AREA_MERGES: Record<string, Record<string, number>> = {
+  "web/auth": { claude: 6, codex: 4 },
+  "web/app": { codex: 3, claude: 2 },
+  "docs/guides": { claude: 1 },
+};
+
 /** The low-sample repo's merges per engine in its one area: every engine under the threshold. */
 const LOW_AREA_MERGES: Record<string, Record<string, number>> = { "web/app": { claude: 3, codex: 1 } };
 
@@ -305,7 +312,7 @@ export function createEscapesMock() {
         { engine: "codex", merges: 5, possible: 0, confirmed: 0, dismissed: 0, low_sample: true },
       ];
       merges = 14;
-      if (scenario === "crew-escapes-empty") areaMerges = {};
+      areaMerges = scenario === "crew-escapes-empty" ? {} : SMALL_AREA_MERGES;
     }
     unreadable = scenario === "crew-escapes-unreadable";
     staleOnce = scenario === "crew-escapes-stale";
