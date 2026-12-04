@@ -80,6 +80,11 @@ pub struct ReviewItem {
     pub cost: Value,
     /// A break the crew was not certain enough to revert; the person decides.
     pub needs_person: Option<String>,
+    /// The stored review state: `waiting` or `reverted` (the two the queue reads).
+    pub review_state: String,
+    /// The commit that reverted the merge, once it is reverted.
+    pub reverted_commit: Option<String>,
+    pub reverted_reason: Option<String>,
 }
 
 /// What the person says about a merge.
@@ -121,28 +126,34 @@ fn item(record: &MergeRecord, now: i64) -> ReviewItem {
             .filter_map(|n| n.as_str().map(str::to_owned))
             .collect(),
         needs_person: record.needs_person.clone(),
+        review_state: record.review_state.clone(),
+        reverted_commit: record.reverted_commit.clone(),
+        reverted_reason: record.reverted_reason.clone(),
     }
 }
 
 impl Core {
     /// What waits for the person: the merges, most urgent first (a break that needs a decision, then by risk, then oldest),
-    /// and the background runs that stopped without a merge, oldest first. A background run stopped by the person's own
+    /// then the merges that were reverted, which stay readable, and the background runs that stopped without a merge, oldest first. A background run stopped by the person's own
     /// switch, one still running, and one whose review the person already acknowledged is not waiting.
     pub fn crew_review_queue(&self, now: i64) -> Result<ReviewQueue> {
         let mut merges: Vec<ReviewItem> = self
             .store
             .crew_all_merges()?
             .iter()
-            .filter(|m| m.review_state == "waiting")
+            .filter(|m| matches!(m.review_state.as_str(), "waiting" | "reverted"))
             .map(|m| item(m, now))
             .collect();
+        // What waits comes first; a reverted merge stays below it, newest first, so the person can still read it.
         merges.sort_by(|a, b| {
             (
+                a.review_state == "reverted",
                 b.needs_person.is_some(),
                 b.risk,
                 std::cmp::Reverse(a.merged_unix),
             )
                 .cmp(&(
+                    b.review_state == "reverted",
                     a.needs_person.is_some(),
                     a.risk,
                     std::cmp::Reverse(b.merged_unix),

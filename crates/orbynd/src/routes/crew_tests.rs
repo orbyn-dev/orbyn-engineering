@@ -1278,3 +1278,186 @@ fn the_wire_types_round_trip_and_carry_no_key_or_secret_field() {
         row
     );
 }
+
+/// Everything a comment answer could touch, as one comparable value: the crew's tasks, every merge row, the autopilot ledger
+/// of the task and the audit log.
+fn written(core: &Core, task: &str) -> String {
+    format!(
+        "{:?}\n{:?}\n{:?}\n{:?}",
+        core.store.crew_work_tasks("crew-1", 100).unwrap(),
+        core.store.crew_all_merges().unwrap(),
+        core.store.crew_autopilot_events(task).unwrap(),
+        core.store.list_audit(None, 1000).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn a_comment_preview_returns_the_brief_and_writes_nothing() {
+    let app = serve("comment-preview", true, false).await;
+    let (task, _) = seed_task(&app.core, "preview");
+    app.core
+        .store
+        .add_crew_merge(&merge_record(&task, "/nowhere", "main", "plain"))
+        .unwrap();
+    let path = format!("/api/crew/autopilot/review/{task}/comment-preview");
+    let seen = "b".repeat(40);
+    let before = written(&app.core, &task);
+    let secret_label = format!("ghp_{}", "c3".repeat(19));
+    let (status, body) = app
+        .call(
+            "POST",
+            &path,
+            Some(json!({ "merge_commit": seen, "text": format!("  rotate {secret_label} now  ") })),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let outcome = body["brief"]["outcome"].as_str().unwrap();
+    assert!(outcome.contains(&format!("review comment on task {task}")));
+    assert!(outcome.contains("rotate "), "{outcome}");
+    assert!(!outcome.contains(&secret_label), "a secret is redacted");
+    assert_eq!(
+        body["brief"]["stop_when"][0],
+        "The review comment is addressed within the original task's writable files, or stop for a person."
+    );
+    assert_eq!(
+        body["brief"]["files"],
+        json!([{ "path": "src/**", "mode": "write" }]),
+        "the original task's scope is kept"
+    );
+    // The same refusals as the answer, and none of them writes either.
+    for (case, want) in [
+        (json!({ "merge_commit": seen }), 400),
+        (json!({ "merge_commit": seen, "text": "   " }), 400),
+        (
+            json!({ "merge_commit": seen, "text": "x".repeat(2001) }),
+            400,
+        ),
+        (json!({ "merge_commit": "zz", "text": "hi" }), 400),
+        (json!({ "merge_commit": "d".repeat(40), "text": "hi" }), 400),
+    ] {
+        let (status, body) = app.call("POST", &path, Some(case.clone())).await;
+        assert_eq!(status, want, "{case}: {body}");
+    }
+    let (status, _) = app
+        .call(
+            "POST",
+            "/api/crew/autopilot/review/other-task/comment-preview",
+            Some(json!({ "merge_commit": seen, "text": "hi" })),
+        )
+        .await;
+    assert_eq!(status, 404);
+    assert_eq!(
+        written(&app.core, &task),
+        before,
+        "no task, merge row, event or audit row was written"
+    );
+    let stored = app.core.store.crew_merge(&task).unwrap().unwrap();
+    assert_eq!(
+        (stored.review_state.as_str(), stored.comment.as_deref()),
+        ("waiting", None)
+    );
+    // A reverted merge takes no comment, and the preview says so as the answer does.
+    app.core
+        .store
+        .set_merge_reverted(&task, &"e".repeat(40))
+        .unwrap();
+    let (status, body) = app
+        .call(
+            "POST",
+            &path,
+            Some(json!({ "merge_commit": seen, "text": "hi" })),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("already"));
+}
+
+#[tokio::test]
+async fn a_reverted_merge_stays_in_the_review_read_with_who_reverted_it() {
+    let app = serve("review-reverted", true, false).await;
+    let ids: Vec<String> = ["waits", "by-person", "by-crew", "good", "said"]
+        .iter()
+        .enumerate()
+        .map(|(n, label)| {
+            let (task, _) = seed_task(&app.core, label);
+            let mut record = merge_record(&task, "/nowhere", "main", "plain");
+            record.merge_commit = format!("{n:0>40}");
+            app.core.store.add_crew_merge(&record).unwrap();
+            task
+        })
+        .collect();
+    let [waits, by_person, by_crew, good, said] = &ids[..] else {
+        unreachable!()
+    };
+    let revert_commit = "e".repeat(40);
+    app.core
+        .store
+        .set_merge_reverted(by_person, &revert_commit)
+        .unwrap();
+    app.core
+        .store
+        .set_merge_reverted(by_crew, &"f".repeat(40))
+        .unwrap();
+    app.core
+        .store
+        .add_crew_autopilot_event(
+            by_crew,
+            "crew-1",
+            "person_told",
+            &json!({ "about": "reverted", "revert": "f".repeat(40) }),
+        )
+        .unwrap();
+    app.core
+        .store
+        .set_merge_review(good, "looks_good", None)
+        .unwrap();
+    app.core
+        .store
+        .set_merge_review(said, "commented", Some("fix it"))
+        .unwrap();
+    let (status, queue) = app.call("GET", "/api/crew/autopilot/review", None).await;
+    assert_eq!(status, 200);
+    let items = queue["items"].as_array().unwrap();
+    let row = |task: &str| items.iter().find(|item| item["task_id"] == task);
+    // What waits comes first, the reverted merges stay below it.
+    assert_eq!(items[0]["task_id"], waits.as_str());
+    assert_eq!(items[0]["review_state"], "pending");
+    for field in [
+        "reverted_by",
+        "reverted_reason",
+        "revert_commit",
+        "revert_task_id",
+    ] {
+        assert!(items[0][field].is_null(), "a pending merge has no {field}");
+    }
+    let person = row(by_person).expect("a reverted merge stays");
+    assert_eq!(person["review_state"], "reverted");
+    assert_eq!(person["reverted_by"], "person");
+    assert_eq!(person["revert_commit"], revert_commit.as_str());
+    assert!(
+        person["reverted_reason"].is_null(),
+        "the store holds no reason yet"
+    );
+    assert!(
+        person["revert_task_id"].is_null(),
+        "a local revert has no corrective task"
+    );
+    let crew = row(by_crew).expect("a reverted merge stays");
+    assert_eq!(crew["review_state"], "reverted");
+    assert_eq!(crew["reverted_by"], "crew");
+    assert_eq!(crew["revert_commit"], "f".repeat(40).as_str());
+    // The fields the page already reads are as they were, and answered merges are not listed.
+    assert_eq!(
+        person["merge_commit"],
+        app.core
+            .store
+            .crew_merge(by_person)
+            .unwrap()
+            .unwrap()
+            .merge_commit
+            .as_str()
+    );
+    assert!(row(good).is_none() && row(said).is_none());
+    assert_eq!(queue["total"], 3);
+    assert_eq!(items.len(), 3);
+}

@@ -248,12 +248,18 @@ async fn under_full_a_high_risk_diff_merges_and_goes_to_the_top_of_the_review_qu
             .unwrap()
             .unwrap();
     assert_eq!(m.tip().await, revert);
-    assert!(
+    // The looked-at merge leaves the queue; the reverted one stays, as reverted.
+    let kept: Vec<_> =
         m.w.core
             .crew_review_queue(NOW + 3)
             .unwrap()
             .merges
-            .is_empty()
+            .into_iter()
+            .map(|item| (item.task_id, item.review_state, item.reverted_commit))
+            .collect();
+    assert_eq!(
+        kept,
+        [(high.clone(), "reverted".to_owned(), Some(revert.clone()))]
     );
     let gone = git(
         &m.w.repo,

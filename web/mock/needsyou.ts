@@ -52,6 +52,7 @@ const reviewItem = (): AutopilotReviewItem => ({
   cost: {},
   watch: "broken",
   needs_person: "Main broke after this merge and the cause is not certain.",
+  review_state: "pending",
 });
 
 /** `crew-review-queue`: a High merge with its proof inside its window, and an overdue Medium one whose record holds no proof. */

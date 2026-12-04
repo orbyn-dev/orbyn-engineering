@@ -665,6 +665,11 @@ impl Core {
         let breaks = self
             .store
             .crew_autopilot_events_of_tasks(&task_ids, &["main_broken"])?;
+        // Who reverted a merge: the watch tells the person after it reverts by itself, and a person's own revert writes no
+        // such row (the same rule the dashboard reads).
+        let told = self
+            .store
+            .crew_autopilot_events_of_tasks(&task_ids, &["person_told"])?;
         let items = merges
             .into_iter()
             .map(|item| {
@@ -710,7 +715,32 @@ impl Core {
                 let model = route
                     .as_ref()
                     .map(|route| cut_safely(&scrub.text(route.model.as_str()), 80));
+                let reverted = item.review_state == "reverted";
+                let reverted_by = reverted.then(|| {
+                    let by_crew = told.get(&item.task_id).is_some_and(|events| {
+                        events.iter().any(|event| {
+                            event.body.get("about").and_then(|about| about.as_str())
+                                == Some("reverted")
+                        })
+                    });
+                    (if by_crew { "crew" } else { "person" }).to_owned()
+                });
+                // A forge revert goes through a corrective task; a local revert has the commit alone.
+                let revert_task_id = if reverted {
+                    self.store
+                        .crew_forge_correction(&item.task_id)
+                        .ok()
+                        .flatten()
+                        .map(|correction| correction.task_id)
+                } else {
+                    None
+                };
                 wire::AutopilotReviewItem {
+                    review_state: if reverted { "reverted" } else { "pending" }.to_owned(),
+                    reverted_by,
+                    reverted_reason: item.reverted_reason.as_deref().map(|r| scrub.text(r)),
+                    revert_commit: item.reverted_commit,
+                    revert_task_id,
                     risk: risk_wire(item.risk.name()),
                     reasons: scrub.texts(&item.reasons),
                     merge_commit: item.merge_commit,
@@ -832,16 +862,7 @@ impl Core {
                 }
                 ReviewAnswer::Revert(reason.clone())
             }
-            Answering::Comment => {
-                let text = body.text.as_deref().map(str::trim).unwrap_or_default();
-                if text.is_empty() || text.chars().count() > COMMENT_MAX {
-                    return Err(CoreError::Invalid(format!(
-                        "A comment is 1 to {COMMENT_MAX} characters."
-                    )));
-                }
-                let needles = Scrubs::for_storing(self).of(task_id).needles.clone();
-                ReviewAnswer::Comment(withhold(&redact(text), &needles))
-            }
+            Answering::Comment => ReviewAnswer::Comment(self.clean_comment(task_id, body)?),
         };
         let target = MergeTarget {
             repo: PathBuf::from(&record.repo),
@@ -892,6 +913,59 @@ impl Core {
             candidate: correction.as_ref().map(|c| c.candidate.clone()),
             base: correction.map(|c| c.base),
         })
+    }
+
+    /// The comment as it is stored and shown: 1 to `COMMENT_MAX` characters, a secret redacted and the answer key's text
+    /// withheld. The one rule for the answer and its preview.
+    fn clean_comment(&self, task_id: &str, body: &wire::AutopilotAnswerBody) -> Result<String> {
+        let text = body.text.as_deref().map(str::trim).unwrap_or_default();
+        if text.is_empty() || text.chars().count() > COMMENT_MAX {
+            return Err(CoreError::Invalid(format!(
+                "A comment is 1 to {COMMENT_MAX} characters."
+            )));
+        }
+        let needles = Scrubs::for_storing(self).of(task_id).needles.clone();
+        Ok(withhold(&redact(text), &needles))
+    }
+
+    /// The brief a Comment would give the crew's fix task, for the person to read before sending it. A read: the same
+    /// checks as the answer (the merge, the whole commit the person saw, the comment's bounds), the same function builds
+    /// the brief, and nothing is stored, started or logged.
+    pub fn autopilot_comment_preview(
+        &self,
+        task_id: &str,
+        body: &wire::AutopilotCommentPreviewBody,
+    ) -> Result<wire::AutopilotCommentPreview> {
+        self.crew_preview_only()?;
+        valid_id(task_id)?;
+        valid_commit(&body.merge_commit)?;
+        let record = self
+            .store
+            .crew_merge(task_id)?
+            .ok_or_else(|| CoreError::NotFound("merge".into()))?;
+        if !record.merge_commit.eq_ignore_ascii_case(&body.merge_commit) {
+            return Err(CoreError::Invalid(
+                "This merge changed since it was shown. Reload the Review queue.".into(),
+            ));
+        }
+        if record.review_state == "reverted" {
+            return Err(CoreError::Invalid("this merge was already reverted".into()));
+        }
+        let comment = self.clean_comment(
+            task_id,
+            &wire::AutopilotAnswerBody {
+                merge_commit: body.merge_commit.clone(),
+                text: body.text.clone(),
+            },
+        )?;
+        let original = self
+            .store
+            .crew_brief(task_id)?
+            .ok_or_else(|| CoreError::NotFound("original brief".into()))?;
+        let brief = super::comment::comment_fix_draft(&original, task_id, &comment);
+        // The same mask every other field of the Review read goes through.
+        let brief = Scrubs::new(self)?.of(task_id).json(&brief);
+        Ok(wire::AutopilotCommentPreview { brief })
     }
 
     /// What waits to merge, in the order queued, one page, with what the queue will do next and what a dry run of the

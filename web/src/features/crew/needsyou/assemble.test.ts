@@ -18,7 +18,7 @@ const hold = (over: Partial<AutopilotHeld> = {}): AutopilotHeld => ({
 const rowsOf = (...items: AutopilotHeld[]) => items.flatMap((one) => heldRow(one, 600, NOW, null, false) ?? []);
 
 const review = (over: Partial<AutopilotReviewItem> = {}): AutopilotReviewItem => ({
-  task_id: "t-main", risk: "high", reasons: [], merge_commit: "9be4410c0ffee", before_commit: "f1a0c63", candidate: "crew/x", files: 1, lines: 2, merged_unix: 1_000, due_unix: null, overdue: false, proof: {}, not_verified: [], cost: {}, watch: "broken", needs_person: "cause unclear", ...over,
+  task_id: "t-main", risk: "high", reasons: [], merge_commit: "9be4410c0ffee", before_commit: "f1a0c63", candidate: "crew/x", files: 1, lines: 2, merged_unix: 1_000, due_unix: null, overdue: false, proof: {}, not_verified: [], cost: {}, watch: "broken", needs_person: "cause unclear", review_state: "pending", ...over,
 });
 
 const wire = (over: Partial<AutopilotLogRow>): AutopilotLogRow => ({ id: 1, task_id: "task-client", crew_id: "c", kind: "tripwire", at: "2026-11-07T14:27:00", paths: [], needs_second_engine: false, body: { wire: "denials", in_a_row: 3, in_a_run: 3 }, ...over });
