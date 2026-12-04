@@ -117,7 +117,7 @@ describe("the Run page's save or copy panel", () => {
     expect(calls[0]!.args).toMatchObject({ name: "use-next-in-the-auth-redirect-run.html" });
     expect(String(calls[0]!.args!.contents)).toContain("<!doctype html>");
     expect(created).toHaveLength(0);
-    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Run page saved on this device"));
+    expect(await screen.findByRole("status")).toHaveTextContent("/Users/someone/Desktop/run.html");
     await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Copy PR comment" }));
     expect(written[0]).toContain(SAVED_ON_DEVICE);
@@ -138,7 +138,7 @@ describe("the Run page's save or copy panel", () => {
     answerWith = () => Promise.reject({ code: "write_failed", reason: "Permission denied" });
     await user.click(screen.getByRole("button", { name: "Save as file" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save as file" }));
-    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn’t save the file."));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t save the file. Nothing was written.");
   });
 
   it("runpage-publish-menu: a browser download that throws says the file could not be saved and does not mark it saved", async () => {

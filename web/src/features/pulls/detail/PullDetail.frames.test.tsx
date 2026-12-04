@@ -254,3 +254,110 @@ describe("the page's states", () => {
     expect(within(side).getByText("Squash and merge")).toBeInTheDocument();
   });
 });
+
+describe("the page's tabs and checks", () => {
+  const failed = (): PullCheck[] => [
+    check("lint", "pass"),
+    check("unit", "pass"),
+    { ...check("e2e (macOS)", "fail"), url: "https://example.com/log", description: "login ignores unsafe next values" },
+    check("e2e (Linux)", "pass"),
+  ];
+  const failing = { total: 4, passing: 3, failing: 1, running: 0, failing_names: ["e2e (macOS)"] };
+
+  it("pull-detail: the pull request opens as a page with five tabs, a side column of status, the checks and Merge, and Merge waits while checks run", async () => {
+    vi.mocked(pullsApi.checks).mockResolvedValue([
+      check("lint", "pass"),
+      check("unit", "pass"),
+      check("build", "pass"),
+      check("e2e (macOS)", "pass"),
+      check("e2e (Linux)", "pending"),
+      check("e2e (Windows)", "pending"),
+    ]);
+    vi.mocked(pullsApi.conversation).mockResolvedValue({
+      comments: [],
+      threads: [
+        { id: "th-pull-detail", resolved: false, path: "auth/redirect.ts", line: 16, comments: [{ id: "c-pull-detail", kind: "review", author: "sam", body: "Should this reject //evil.com ?", created_at: null, path: "auth/redirect.ts", line: 16 }] },
+      ],
+    });
+    details({ comment_count: 2, requested_reviewers: [{ name: "me", kind: "user" }] });
+    await show(detail({ review_state: "review_required", checks_state: "pending", checks: { total: 6, passing: 4, failing: 0, running: 2, failing_names: [] } }, "mergeable", { reviewers: ["me"] }));
+    expect(screen.getByRole("heading", { name: "Return to the page people came from" })).toBeInTheDocument();
+    expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-engineering");
+    expect(screen.getByRole("link", { name: "Open on GitHub" })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Guide", "Conversation · 2", "Files changed · 2", "Checks · 6"]);
+    expect(row("Status")).toHaveTextContent("Open");
+    expect(row("Branch")).toHaveTextContent("fix/login → main");
+    expect(row("Review")).toHaveTextContent("Requested from you");
+    expect(row("Conflicts")).toHaveTextContent("None");
+    const head = screen.getByText("Checks", { selector: ".pull-checks-card .pull-kv > span" }).nextElementSibling as HTMLElement;
+    expect(head).toHaveTextContent("4 of 6 done");
+    expect(screen.getByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
+    expect(merge()).toBeDisabled();
+    expect(screen.getByText("Checks are still running.")).toBeInTheDocument();
+    // A reviewer's line comment is a thread in Conversation with Reply and Resolve; the side column stays.
+    fireEvent.click(screen.getByRole("tab", { name: /^Conversation/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    const thread = document.querySelector(".pull-thread") as HTMLElement;
+    expect(thread).toHaveTextContent("auth/redirect.ts:16");
+    expect(thread).toHaveTextContent("Should this reject //evil.com ?");
+    expect(within(thread).getByRole("button", { name: "Reply" })).toBeInTheDocument();
+    expect(within(thread).getByRole("button", { name: "Resolve" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Leave a comment" })).toBeInTheDocument();
+    // The frame's Planned "Send to a new thread" is not drawn.
+    expect(screen.queryByRole("button", { name: "Send to a new thread" })).toBeNull();
+    expect(document.querySelector(".pull-side")).toHaveTextContent("Squash and merge");
+  });
+
+  it("pr-detail-checks: a failed check shows the count above the Checks tab, lists every job with its state and a link to its log, and blocks Merge", async () => {
+    vi.mocked(pullsApi.checks).mockResolvedValue(failed());
+    await show(detail({ checks_state: "fail", checks: failing }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Checks/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.getByRole("tab", { name: "Checks · 4" })).toHaveAttribute("aria-selected", "true");
+    expect(banner()).toHaveTextContent("1 check failed");
+    expect(banner()).toHaveAttribute("data-tone", "err");
+    const list = document.querySelector(".pull-checks") as HTMLElement;
+    expect([...list.querySelectorAll("li > span")].map((one) => one.textContent)).toEqual(["lint", "unit", "e2e (macOS)", "e2e (Linux)"]);
+    expect(within(list).getByRole("link", { name: "Open e2e (macOS)" })).toHaveAttribute("href", "https://example.com/log");
+    expect(list).toHaveTextContent("login ignores unsafe next values");
+    // The side card: the count, then each job with how it ended.
+    const side = document.querySelector(".pull-checks-card") as HTMLElement;
+    expect(side.querySelector(".pull-kv")).toHaveTextContent("Checks1 failed");
+    expect([...side.querySelectorAll(".pull-check-name")].map((one) => [one.textContent, one.closest(".pull-kv")?.querySelector("b")?.textContent])).toEqual([
+      ["lint", "Passed"],
+      ["unit", "Passed"],
+      ["e2e (macOS)", "Failed"],
+      ["e2e (Linux)", "Passed"],
+    ]);
+    expect(merge()).toBeDisabled();
+    // Planned in the frame and not drawn: Re-run, Fix in a thread and the log pane.
+    for (const name of ["Re-run", "Fix in a thread"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("pr-phone-detail: a failed check leads and names only the check, then Review, Conflicts, Branch and the checks; a ready pull request ends in the merge row", async () => {
+    vi.mocked(pullsApi.checks).mockResolvedValue(failed());
+    await show(detail({ checks_state: "fail", checks: failing }));
+    const lead = banner()!;
+    expect(lead).toHaveTextContent("e2e (macOS) failed");
+    expect(within(lead).getByRole("link", { name: "View log" })).toHaveAttribute("href", "https://example.com/log");
+    expect(row("Review")).toHaveTextContent("Requested from @sam");
+    expect(row("Conflicts")).toHaveTextContent("None");
+    expect(row("Branch")).toHaveTextContent("fix/login → main");
+    expect(screen.getByText("Checks", { selector: ".pull-checks-card .pull-kv > span" }).nextElementSibling).toHaveTextContent("1 failed");
+    expect(screen.queryByRole("button", { name: "Fix in a thread" })).toBeNull();
+    cleanup();
+    vi.mocked(pullsApi.checks).mockResolvedValue(allPassed);
+    details({ approval_count: 1 });
+    await show(detail({ review_state: "approved" }));
+    expect(banner()).toHaveTextContent("1 approval. Checks passed and there are no conflicts.");
+    expect(document.querySelector(".pull-summary")).toHaveTextContent("Login now returns people to the page they came from");
+    expect([...document.querySelectorAll(".pull-check-name")].map((one) => [one.textContent, one.closest(".pull-kv")?.querySelector("b")?.textContent])).toEqual([
+      ["lint", "Passed"],
+      ["unit", "Passed"],
+      ["e2e (macOS)", "Passed"],
+      ["e2e (Linux)", "Passed"],
+    ]);
+    expect(screen.getByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
+    expect(merge()).toBeEnabled();
+  });
+});

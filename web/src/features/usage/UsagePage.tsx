@@ -1,4 +1,4 @@
-import { ChevronDown, RefreshCw } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import "./usage.css";
 import { useEffect, useId, useRef, useState } from "react";
 import { tabKeys } from "../../ui/tabKeys";
@@ -9,7 +9,7 @@ import { readJson, writeJson } from "../../lib/storage";
 import { under } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button, IconButton } from "../../ui/controls";
+import { Button } from "../../ui/controls";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { PageBar } from "../../product/ui/PageBar";
@@ -17,7 +17,8 @@ import { ErrorState, Loading } from "../../product/ui/states";
 import { useUsageReport } from "./useUsageReport";
 import { USAGE_PERIODS, type UsageDays, type UsageMetric } from "./usageModel";
 import { UsageView } from "./UsageView";
-import { ScanStatus, Segment } from "./UsageParts";
+import { Segment } from "./UsageParts";
+import { ScanLine, foundEngines, isStale } from "./UsageEnv";
 import { LIMITS_WAIT_MS, LimitsAsking, LimitsView } from "./UsageLimits";
 import { engineLimitsKey, forgetLimits, limitsRefreshOn, readLimits } from "../../lib/limitsStore";
 import { useLimitsChecked } from "../../lib/limitsChecked";
@@ -42,6 +43,7 @@ export function UsagePage() {
   const tabsId = useId();
   const lastMetric = useRef<"cost" | "tokens">(saved?.metric && saved.metric !== "limits" ? saved.metric : "tokens");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [envMenu, setEnvMenu] = useState<{ x: number; y: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const engines = useWorkspace((state) => state.engines.data);
   const nameOf = (id: string) => engines?.find((engine) => engine.id === id)?.name ?? id;
@@ -121,8 +123,9 @@ export function UsagePage() {
     await Promise.all([useWorkspace.getState().refreshEngines(), refresh()]);
   };
 
-  const providers = usage.data?.engines ?? [];
-  const pending = metric === "limits" ? refreshing : usage.pending;
+  const providers = foundEngines(usage.data);
+  const now = Date.now();
+  const stale = usage.data !== null && isStale(usage.data, now);
 
   return (
     <section className="usage-page" aria-label="Usage">
@@ -133,11 +136,7 @@ export function UsagePage() {
               <LimitsAge checked={checked} />
               <LimitsRefresh checked={checked} busy={refreshing} onRefresh={() => void refresh()} />
             </>
-          ) : (
-            <IconButton label="Refresh usage" disabled={pending} onClick={() => void refresh()}>
-              <RefreshCw size={14} className={pending ? "spin" : undefined} aria-hidden />
-            </IconButton>
-          )
+          ) : undefined
         }
       >
         <h1 tabIndex={-1} data-page-title>
@@ -167,6 +166,19 @@ export function UsagePage() {
       </div>
       {metric === "limits" ? null : (
         <div className="usage-filters">
+          <button
+            type="button"
+            className="usage-picker usage-env"
+            aria-haspopup="menu"
+            aria-label="Environment"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setEnvMenu({ x: rect.left, y: rect.bottom + 4 });
+            }}
+          >
+            This computer
+            <ChevronDown size={14} aria-hidden />
+          </button>
           <Segment
             label="Usage period"
             value={days}
@@ -223,8 +235,9 @@ export function UsagePage() {
             </div>
           )
         ) : (
-          <div className="usage-history" data-refreshing={dimmed || undefined}>
+          <div className="usage-history" data-refreshing={dimmed || undefined} data-stale={stale || undefined}>
             {usage.pending && usage.data ? <p className="usage-refresh-status" role="status">Refreshing usage…</p> : null}
+            {usage.data ? <ScanLine report={usage.data} stale={stale} now={now} pending={usage.pending} nameOf={nameOf} onScan={() => void usage.refresh()} /> : null}
             {usage.error ? (
               <ErrorState
                 title={usage.data ? "Couldn't refresh usage" : "Couldn't load usage"}
@@ -236,7 +249,6 @@ export function UsagePage() {
               {usage.data ? (
                 <div className="usage-data" data-reveal={revealed || undefined}>
                   <UsageView report={usage.data} metric={metric} days={days} only={only} nameOf={nameOf} onSaved={() => void usage.reload()} />
-                  <ScanStatus report={usage.data} nameOf={nameOf} />
                 </div>
               ) : usage.pending && firstVisit && skeletonShown ? (
                 // The first scan reads the whole history, which takes a while and happens once (usage-first-load).
@@ -251,6 +263,18 @@ export function UsagePage() {
           </div>
         )}
       </div>
+      <Presence>{envMenu ? (
+        <Menu
+          {...envMenu}
+          label="Environment"
+          onClose={() => setEnvMenu(null)}
+          items={[
+            { label: "This computer", selected: true, leadCheck: true, heading: "Environment", onSelect: () => undefined },
+            // Usage is read from this computer's agent history only; the item says so instead of hiding.
+            { label: "Other computers", disabled: true, shortcut: "Not in the beta" },
+          ]}
+        />
+      ) : null}</Presence>
       <Presence>{menu ? (
         <Menu
           {...menu}

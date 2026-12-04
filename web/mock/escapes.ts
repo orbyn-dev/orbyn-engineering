@@ -1,3 +1,4 @@
+import type { EscapeCounts } from "../src/generated/EscapeCounts.ts";
 import type { EscapeDetail } from "../src/generated/EscapeDetail.ts";
 import type { EscapeEventRow } from "../src/generated/EscapeEventRow.ts";
 import type { EscapeLog } from "../src/generated/EscapeLog.ts";
@@ -5,6 +6,7 @@ import type { EscapePossible } from "../src/generated/EscapePossible.ts";
 import type { EscapeRow } from "../src/generated/EscapeRow.ts";
 import type { EscapeThresholds } from "../src/generated/EscapeThresholds.ts";
 import type { MockResponse, Scenario } from "./api.ts";
+import { escapeReportOf, type ReportKind } from "./escapeReport.ts";
 
 /**
  * The escape log's mock (slice 4k): the routes the web client reads, with the Crew Designs v79 sample rows. Scenarios:
@@ -15,7 +17,8 @@ import type { MockResponse, Scenario } from "./api.ts";
  * confirmed, every group low sample), "crew-escapes-unreadable" (every read answers 500 "unreadable", as a damaged log
  * does), "crew-escapes-stale" (the first person write is refused stale, as an escape that changed since it was opened
  * is) and "crew-escapes-stored" (a person stored other thresholds, so the settings rows read their values, not the
- * defaults). A write moves its escape and its check like the service does and answers with them as they now stand.
+ * defaults). The report (`GET /api/crew/escapes/report`, ./escapeReport.ts) follows the scenario: the design's figures, the low-sample
+ * repo, or merges with no escape ("crew-escapes-empty"; "crew-escapes-unreadable" answers 500). A write moves its escape and its check like the service does and answers with them as they now stand.
  */
 
 /** Sat 7 Nov 2026, 00:00 UTC: the day the design's sample rows live on. */
@@ -254,19 +257,40 @@ const lowSeed = (): Seed[] => [
   },
 ];
 
+/** Merges per engine in the areas the sample project merged into, in the window; an area not named here has had no merge. */
+const AREA_MERGES: Record<string, Record<string, number>> = {
+  "web/auth": { claude: 14, codex: 9 },
+  "web/app": { codex: 12, claude: 4 },
+  "docs/guides": { claude: 3 },
+};
+
+/** The merges of the 14-merge repo (the empty, stored and other fallback scenarios): no area has more per engine than the project. */
+const SMALL_AREA_MERGES: Record<string, Record<string, number>> = {
+  "web/auth": { claude: 6, codex: 4 },
+  "web/app": { codex: 3, claude: 2 },
+  "docs/guides": { claude: 1 },
+};
+
+/** The low-sample repo's merges per engine in the areas it merged into (its escape is in web/feed): every engine under the threshold, and no engine above its project total of 4 and 2. */
+const LOW_AREA_MERGES: Record<string, Record<string, number>> = { "web/app": { claude: 3, codex: 1 }, "web/feed": { claude: 1 } };
+
 const UNREADABLE = { code: "unreadable", message: "The escape log on this device can’t be read." };
 
 export function createEscapesMock() {
   let rows: (Seed & { line?: string })[] = [];
   let engines: EscapeLog["engines"] = [];
   let merges = 0;
+  // Merges per engine and area for the active scenario: the low-sample repo has few, the repo with no escape has none in these areas.
+  let areaMerges = AREA_MERGES;
   let unreadable = false;
   let staleOnce = false;
   let atLimit = false;
+  let reportKind: ReportKind = "figures";
   // The thresholds the service would read from its settings table: the defaults, or a person's stored values.
   let thresholds: EscapeThresholds = { report_days: 60, follow_up_days: 14, min_merges: 10, rate_multiple: 2, stored: false };
 
   function reset(scenario: Scenario) {
+    areaMerges = AREA_MERGES;
     if (scenario === "crew-escapes" || scenario === "crew-escapes-checks" || scenario === "crew-escapes-limit") {
       rows = scenario === "crew-escapes-checks" ? checkSeeds() : seeds();
       engines = [
@@ -283,6 +307,7 @@ export function createEscapesMock() {
         { engine: "codex", merges: 2, possible: 0, confirmed: 0, dismissed: 0, low_sample: true },
       ];
       merges = 6;
+      areaMerges = LOW_AREA_MERGES;
     } else {
       rows = [];
       engines = [
@@ -290,7 +315,9 @@ export function createEscapesMock() {
         { engine: "codex", merges: 5, possible: 0, confirmed: 0, dismissed: 0, low_sample: true },
       ];
       merges = 14;
+      areaMerges = scenario === "crew-escapes-empty" ? {} : SMALL_AREA_MERGES;
     }
+    reportKind = scenario === "crew-escapes-low" ? "low" : scenario === "crew-escapes-empty" || scenario === "crew-escapes-unreadable" ? "quiet" : "figures";
     unreadable = scenario === "crew-escapes-unreadable";
     staleOnce = scenario === "crew-escapes-stale";
     thresholds =
@@ -343,12 +370,42 @@ export function createEscapesMock() {
       if (unreadable) return { status: 500, body: UNREADABLE };
       return { status: 200, body: { ...thresholds } satisfies EscapeThresholds };
     }
+    if (method === "GET" && pathname === "/api/crew/escapes/report") {
+      const known = project(search);
+      if (known) return known;
+      if (unreadable) return { status: 500, body: UNREADABLE };
+      const asked = search.get("days");
+      const days = asked === null ? 60 : Number(asked);
+      if (![30, 60, 90].includes(days) || !/^\d+$/.test(asked ?? "60")) return { status: 400, body: { code: "invalid_input", message: "The window is 30, 60 or 90 days." } };
+      return { status: 200, body: escapeReportOf(reportKind, days, T + hours(17), thresholds.min_merges) };
+    }
     if (method === "GET" && pathname === "/api/crew/escapes/possible") {
       const known = project(search);
       if (known) return known;
       if (unreadable) return { status: 500, body: UNREADABLE };
       const all = rows.filter((row) => row.state === "possible").sort((a, b) => b.found_unix - a.found_unix);
       return { status: 200, body: { project: "p-app", as_of: T + hours(17), total: all.length, rows: all.map(wire) } satisfies EscapePossible };
+    }
+    if (method === "GET" && pathname === "/api/crew/escapes/counts") {
+      const known = project(search);
+      if (known) return known;
+      const area = search.get("area") ?? "";
+      if (!area.trim()) return { status: 400, body: { code: "invalid_input", message: "area is required" } };
+      if (unreadable) return { status: 500, body: UNREADABLE };
+      const merged = areaMerges[area] ?? {};
+      // Busiest first, then by name, as the service orders them; escapes count in the area copied onto them.
+      const list = Object.entries(merged)
+        .map(([engine, n]) => {
+          const mine = rows.filter((row) => row.engine === engine && row.areas.includes(area));
+          const of = (state: EscapeRow["state"]) => mine.filter((row) => row.state === state).length;
+          return { engine, merges: n, possible: of("possible"), confirmed: of("confirmed"), dismissed: of("dismissed"), low_sample: n < thresholds.min_merges };
+        })
+        .sort((a, b) => b.merges - a.merges || a.engine.localeCompare(b.engine));
+      const body: EscapeCounts = {
+        project: "p-app", area, as_of: T + hours(17), window_days: thresholds.report_days, min_merges: thresholds.min_merges,
+        merges: list.reduce((all, one) => all + one.merges, 0), engines: list, truncated: false,
+      };
+      return { status: 200, body };
     }
     if (method === "GET" && !suffix && id) {
       if (unreadable) return { status: 500, body: UNREADABLE };

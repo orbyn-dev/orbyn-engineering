@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AppearanceMode, DevicePlatform, DeviceToolChange, PermissionDecision, PushRequest, ToolControl,
+    AppearanceMode, DevicePlatform, DeviceToolChange, DeviceToolsState, PermissionDecision,
+    PushRequest, ToolControl,
 };
 use serde_json::Value;
 
@@ -230,6 +231,152 @@ async fn android_state_reads_every_field_and_lists_reduce_motion() {
         ]
     );
     assert!(state.push.apps.is_empty());
+}
+
+/// One `dumpsys package` document whose runtime-permission block holds `rows`.
+fn dumpsys(rows: &[&str]) -> String {
+    let mut text = String::from(
+        "Packages:\n  Package [com.example.app] (1):\n    install permissions:\n      android.permission.INTERNET: granted=true\n    User 0: installed=true\n      runtime permissions:\n",
+    );
+    for row in rows {
+        text.push_str(&format!("        {row}\n"));
+    }
+    text.push_str("    Shared libraries:\n      android.permission.RECORD_AUDIO: granted=true\n");
+    text
+}
+
+fn decision(state: &DeviceToolsState, app: &str, id: &str) -> Option<PermissionDecision> {
+    state
+        .permissions
+        .iter()
+        .find(|row| row.app == app && row.id == id)
+        .unwrap_or_else(|| panic!("no {id} row for {app}"))
+        .decision
+}
+
+#[tokio::test]
+async fn android_permission_rows_read_their_runtime_decision_from_dumpsys() {
+    let fake = Fake::new();
+    fake.set("android_apps", pm_apps(&[APP, "com.orbyn.preview"]));
+    let state = fake.devices().tools_state(ANDROID).await.unwrap();
+    // The default dump: camera granted, contacts denied, notifications granted.
+    assert_eq!(
+        decision(&state, APP, "camera"),
+        Some(PermissionDecision::Grant)
+    );
+    assert_eq!(
+        decision(&state, APP, "contacts"),
+        Some(PermissionDecision::Revoke)
+    );
+    assert_eq!(
+        decision(&state, APP, "notifications"),
+        Some(PermissionDecision::Grant)
+    );
+    // Not in the runtime block (the RECORD_AUDIO line sits in another section): unknown.
+    assert_eq!(decision(&state, APP, "microphone"), None);
+    assert_eq!(decision(&state, APP, "location"), None);
+    assert!(state.permissions.iter().all(|row| row.asked_once.is_none()));
+    // Each app is read on its own, with its own package id as the last argument.
+    expect_ran(
+        &fake,
+        &["-s", "emulator-5554", "shell", "dumpsys", "package", APP],
+    );
+    expect_ran(
+        &fake,
+        &[
+            "-s",
+            "emulator-5554",
+            "shell",
+            "dumpsys",
+            "package",
+            "com.orbyn.preview",
+        ],
+    );
+    fake.set(
+        "dumpsys_package_com.orbyn.preview",
+        dumpsys(&["android.permission.CAMERA: granted=false, flags=[ ]"]),
+    );
+    let state = fake.devices().tools_state(ANDROID).await.unwrap();
+    assert_eq!(
+        decision(&state, "com.orbyn.preview", "camera"),
+        Some(PermissionDecision::Revoke)
+    );
+    assert_eq!(
+        decision(&state, APP, "camera"),
+        Some(PermissionDecision::Grant)
+    );
+}
+
+#[tokio::test]
+async fn android_decisions_come_from_user_zero_whatever_the_block_order() {
+    let fake = Fake::new();
+    let user = |n: u32, rows: &str| {
+        format!("    User {n}: installed=true\n      runtime permissions:\n{rows}")
+    };
+    let zero = "        android.permission.CAMERA: granted=true\n";
+    let ten = "        android.permission.CAMERA: granted=false\n        android.permission.READ_CONTACTS: granted=true\n";
+    for text in [
+        format!("Packages:\n{}{}", user(0, zero), user(10, ten)),
+        format!("Packages:\n{}{}", user(10, ten), user(0, zero)),
+    ] {
+        fake.set("dumpsys_package", text);
+        let state = fake.devices().tools_state(ANDROID).await.unwrap();
+        assert_eq!(
+            decision(&state, APP, "camera"),
+            Some(PermissionDecision::Grant)
+        );
+        // Only user 10 decided contacts, and the writes never act on user 10.
+        assert_eq!(decision(&state, APP, "contacts"), None);
+    }
+}
+
+#[tokio::test]
+async fn hung_permission_reads_share_one_action_timeout() {
+    let fake = Fake::new();
+    fake.set(
+        "android_apps",
+        pm_apps(&[APP, "com.orbyn.preview", "com.b.c"]),
+    );
+    fake.set("dumpsys_package_timeout", 1);
+    let devices = fake.devices_with(fake.all_tools(), Fake::fast_timeouts());
+    let state = devices.tools_state(ANDROID).await.unwrap();
+    assert!(state.permissions.iter().all(|row| row.decision.is_none()));
+    // The first read used the whole budget; the other apps were not read.
+    let reads = fake
+        .calls()
+        .iter()
+        .filter(|call| {
+            call["args"].as_array().is_some_and(|args| {
+                args.iter().any(|arg| arg == "dumpsys") && args.iter().any(|arg| arg == "package")
+            })
+        })
+        .count();
+    assert_eq!(reads, 1);
+}
+
+#[tokio::test]
+async fn an_unparseable_or_failed_dumpsys_leaves_the_android_decisions_unknown() {
+    let fake = Fake::new();
+    let devices = fake.devices();
+    for text in [
+        "",
+        "Unable to find package: com.example.app",
+        "runtime permissions:\n  android.permission.CAMERA: granted=maybe",
+        "runtime permissions:\n  android.permission.CAMERA granted=true",
+    ] {
+        fake.set("dumpsys_package", text);
+        let state = devices.tools_state(ANDROID).await.unwrap();
+        assert_eq!(state.permissions.len(), 14, "{text}");
+        assert!(
+            state.permissions.iter().all(|row| row.decision.is_none()),
+            "{text}: {:#?}",
+            state.permissions
+        );
+    }
+    fake.set("dumpsys_package", "");
+    fake.set("read_exit", 2);
+    let state = devices.tools_state(ANDROID).await.unwrap();
+    assert!(state.permissions.iter().all(|row| row.decision.is_none()));
 }
 
 #[tokio::test]
@@ -1002,7 +1149,7 @@ async fn invalid_push_requests_are_four_hundred_and_run_no_tool() {
 #[tokio::test]
 async fn a_second_change_while_one_hangs_is_device_busy() {
     let fake = Fake::new();
-    fake.set("action_delay_ms", 500);
+    fake.hold_actions();
     let devices = Arc::new(fake.devices());
     let first = {
         let devices = devices.clone();
@@ -1025,6 +1172,7 @@ async fn a_second_change_while_one_hangs_is_device_busy() {
     assert_eq!(error.code(), "device_busy");
     assert_eq!(error.status(), 409);
     assert_eq!(error.public_message(), DEVICE_BUSY_MESSAGE);
+    fake.release_actions();
     first.await.unwrap().unwrap();
     // The slot is released once the first change reads back.
     devices
@@ -1085,7 +1233,14 @@ async fn a_failed_tool_is_tool_failed_with_fixed_copy_and_no_tool_text() {
 async fn a_hung_tool_is_tool_timeout() {
     let fake = Fake::new();
     fake.set("action_timeout", 1);
-    let devices = fake.devices_with(fake.all_tools(), Fake::fast_timeouts());
+    // Only the action is meant to time out: the reads before it get a generous limit, so a
+    // loaded machine starting node slowly cannot make a read time out first.
+    let timeouts = Timeouts {
+        list: Duration::from_secs(30),
+        action: Duration::from_secs(1),
+        screenshot: Duration::from_secs(30),
+    };
+    let devices = fake.devices_with(fake.all_tools(), timeouts);
     let error = devices
         .change_tool(
             ANDROID,

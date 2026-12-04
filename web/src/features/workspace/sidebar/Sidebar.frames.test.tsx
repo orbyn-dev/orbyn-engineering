@@ -1,0 +1,66 @@
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { Project, Thread } from "../../../api/types";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { Sidebar } from "./Sidebar";
+
+const project = (id: string, name: string): Project => ({
+  id, name, path: `/code/${name}`, trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false,
+});
+const thread = (id: string, title: string, project_id: string): Thread => ({
+  id, project_id, title, engine: "claude", model: null, cwd: `/code/${id}`, worktree: null, skill_profile: null, active_run: null,
+  last_run_state: "completed", created_at: "2026-01-01T00:00:00Z", updated_at: new Date().toISOString(), scratch: false,
+  lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null, position: 0,
+    parent_thread_id: null, relation: null, permission_mode: "supervised" },
+});
+
+beforeEach(() => {
+  installMockFetch();
+  document.elementFromPoint = () => null;
+  const threads = [thread("frame-sb-a", "Fix login redirect", "frame-sb-p1"), thread("frame-sb-b", "Usage cost filters", "frame-sb-p1")];
+  useWorkspace.setState({
+    projects: { data: [project("frame-sb-p1", "orbyn-engineering"), project("frame-sb-p2", "orbyn-planner")], error: null, loading: false },
+    threadIds: {
+      "frame-sb-p1": { data: threads.map((entry) => entry.id), error: null, loading: false },
+      "frame-sb-p2": { data: [], error: null, loading: false },
+    },
+    threads: Object.fromEntries(threads.map((entry) => [entry.id, entry])),
+    approvals: { data: [], error: null, loading: false },
+  });
+  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true });
+});
+afterEach(cleanup);
+
+it("shell-thread-row-actions: every thread row carries Snooze and Settle after its age, the open row too, and the title keeps its own span", async () => {
+  render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const open = screen.getByRole("link", { name: /Fix login redirect/ });
+  expect(open).toHaveAttribute("aria-current", "page");
+  for (const row of [open, screen.getByRole("link", { name: /Usage cost filters/ })]) {
+    expect(within(row).getByText(/Fix login redirect|Usage cost filters/)).toHaveClass("thread-row-title");
+    const rest = row.querySelector(".row-rest")!;
+    const actions = row.querySelector(".row-actions")!;
+    expect(rest.querySelector("time")).not.toBeNull();
+    expect(rest.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Snooze thread" })).toHaveAttribute("title", "Snooze");
+    expect(within(row).getByRole("button", { name: "Settle thread" })).toHaveAttribute("title", "Settle");
+  }
+});
+
+it("shell-project-controls: Projects get search, filter and add buttons, a chosen-icon or swatch per project, and a New thread in project plus", async () => {
+  render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const tools = screen.getByRole("button", { name: "Search threads" }).parentElement!;
+  expect([...tools.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Search threads", "Filter threads by project", "Add project",
+  ]);
+  const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
+  expect(first.querySelector(".project-swatch")).not.toBeNull();
+  expect(within(first).getByRole("link", { name: "New thread in orbyn-engineering" })).toHaveAttribute("title", "New thread in orbyn-engineering");
+  expect(screen.getByRole("link", { name: "Open orbyn-planner" })).toHaveTextContent("No threads yet");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "224");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
+});

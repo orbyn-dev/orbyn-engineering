@@ -1,0 +1,19 @@
+/* Saved views (issues-views-*): the menu under the Views control and, on a phone, the top of the Filters sheet. */
+.iss-views { display: flex; flex-direction: column; gap: 2px; padding: 6px; min-width: 0; }
+.iss-view-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.iss-view-row { position: relative; display: flex; align-items: center; gap: 4px; }
+.iss-view-menu { position: absolute; top: 100%; right: 0; z-index: 1; display: flex; flex-direction: column; min-width: 120px; padding: 4px; border: 1px solid var(--color-divider); border-radius: 8px; background: var(--color-surface); }
+.iss-view-menu button { padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--text-meta); text-align: left; cursor: pointer; }
+.iss-view-menu button:hover { background: var(--color-rowHover); }
+.iss-view-none, .iss-view-note { margin: 0; padding: 6px 8px; font-size: var(--text-meta); }
+.iss-view-lost { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 6px 8px; color: var(--color-muted); font-size: var(--text-label); }
+.iss-view-actions { display: flex; flex-direction: column; border-top: 1px solid var(--color-divider); margin-top: 4px; }
+.iss-view-actions .iss-pop-foot { border-top: 0; margin-top: 0; }
+.iss-view-actions .iss-pop-foot:disabled { opacity: 0.6; cursor: default; }
+.iss-view-form, .iss-view-ask { display: flex; flex-direction: column; gap: 6px; padding: 8px; font-size: var(--text-meta); }
+.iss-view-form input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--color-borderStrong); border-radius: 6px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-meta); }
+.iss-view-form input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.iss-view-sum { margin: 0; color: var(--color-muted); font-size: var(--text-label); overflow-wrap: anywhere; }
+.iss-view-foot { display: flex; justify-content: flex-end; gap: 6px; }
+.iss-view-name { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iss-view-edited { color: var(--color-muted); }

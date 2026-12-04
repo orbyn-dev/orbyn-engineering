@@ -40,14 +40,14 @@ it("keeps the same period mounted and uses the refresh response without another 
   render(<UsagePage />);
   expect(await screen.findByRole("row", { name: /local-model/ })).toHaveTextContent("101");
   const original = row();
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   expect(row()).toBe(original);
   expect(screen.getByRole("status")).toHaveTextContent("Refreshing usage");
   await act(async () => refresh.resolve(report(202)));
   expect(row()).toBe(original);
   expect(row()).toHaveTextContent("202");
   expect(api.usage).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Scan again" })).toBeEnabled();
 });
 
 it("usage-env-error: retains unpriced figures on refresh failure and retries the refresh", async () => {
@@ -55,7 +55,7 @@ it("usage-env-error: retains unpriced figures on refresh failure and retries the
   vi.spyOn(api, "refreshUsage").mockReturnValueOnce(refresh.promise).mockResolvedValue(report(303));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await act(async () => refresh.reject(new ApiFailure("unavailable", "Local scan failed.", 503)));
   expect(row()).toHaveTextContent("101");
   expect(row()).toHaveTextContent("Unpriced");
@@ -73,7 +73,7 @@ it.each(["success", "failure"])("rejects an old period refresh %s without cleari
   vi.mocked(api.usage).mockImplementation((days) => days === 7 ? week.promise : Promise.resolve(report(101)));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await userEvent.click(screen.getByRole("radio", { name: "7 days" }));
   expect(screen.queryByRole("row", { name: /local-model/ })).toBeNull();
   await act(async () => {
@@ -82,10 +82,11 @@ it.each(["success", "failure"])("rejects an old period refresh %s without cleari
   });
   expect(screen.queryByRole("row", { name: /local-model/ })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByRole("button", { name: "Refresh usage" })).toBeDisabled();
+  // The new period has no figures yet, so there is no scan line to scan from.
+  expect(screen.queryByRole("button", { name: "Scan again" })).toBeNull();
   await act(async () => week.resolve(report(707)));
   expect(row()).toHaveTextContent("707");
-  expect(screen.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Scan again" })).toBeEnabled();
 });
 
 it("retries an initial read without pretending a previous report exists", async () => {
@@ -105,7 +106,7 @@ it("does not revive a refresh after leaving and returning to its period", async 
     .mockResolvedValueOnce(report(303));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await userEvent.click(screen.getByRole("radio", { name: "7 days" }));
   await waitFor(() => expect(row()).toHaveTextContent("707"));
   await userEvent.click(screen.getByRole("radio", { name: "30 days" }));
@@ -125,7 +126,7 @@ it("keeps provider selection when the same-period report refreshes", async () =>
   await userEvent.click(screen.getByRole("button", { name: "All providers" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "claude" }));
   expect(screen.queryByRole("row", { name: /second-model/ })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await waitFor(() => expect(row()).toHaveTextContent("202"));
   expect(screen.queryByRole("row", { name: /second-model/ })).toBeNull();
   expect(screen.getByRole("button", { name: "claude" })).toBeVisible();
@@ -190,15 +191,16 @@ it("draws a provider share bar and a daily cost chart for the period", async () 
   expect(screen.getByRole("img", { name: "Daily estimated cost by engine" })).toBeInTheDocument();
 });
 
-it("says what the local scan read, including engines with no history and unreadable files", async () => {
+it("usage-env-filter: the scan line details name engines with no history and unreadable files", async () => {
   const data = report(5);
   data.engines[0] = { ...data.engines[0]!, files_scanned: 3, files_skipped: 1 };
   data.engines.push({ engine: "codex", status: "no_history", files_scanned: 0, files_skipped: 0, history_path: null, models: [], days: [] });
   vi.mocked(api.usage).mockResolvedValue(data);
   render(<UsagePage />);
-  const status = await screen.findByLabelText("Scan status");
-  expect(status).toHaveTextContent("claude: 3 files, 1 unreadable");
-  expect(status).toHaveTextContent("codex: no local history");
+  await userEvent.click(await screen.findByRole("button", { name: "Details" }));
+  const details = screen.getByRole("list", { name: "Scan details" });
+  expect(details).toHaveTextContent("claude: 1 file could not be read.");
+  expect(details).toHaveTextContent("codex: no history on this computer.");
 });
 
 const engine = (id: string, name: string, over: Record<string, unknown> = {}) =>

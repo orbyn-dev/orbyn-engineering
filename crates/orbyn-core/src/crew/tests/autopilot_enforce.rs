@@ -102,6 +102,7 @@ fn merge_row(w: &World, task: &str, at: i64) -> MergeRecord {
         comment: None,
         watch: "unknown".into(),
         reverted_commit: None,
+        reverted_reason: None,
         needs_person: None,
     }
 }
@@ -460,7 +461,7 @@ async fn a_breaker_that_fails_after_a_revert_is_in_the_ledger_and_tried_again() 
     m.w.core.store.break_area_modes_for_test();
     let reverted =
         m.w.core
-            .crew_answer_review(&id, ReviewAnswer::Revert, &m.target, NOW + 5)
+            .crew_answer_review(&id, ReviewAnswer::Revert(None), &m.target, NOW + 5)
             .await
             .unwrap();
     assert!(reverted.is_some(), "the revert itself stands");
