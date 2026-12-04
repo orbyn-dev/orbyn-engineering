@@ -569,15 +569,18 @@ fn a_branch_started_from_a_remote_branch_gets_no_upstream_and_says_so() {
 fn run_as_user(c: &Checkout, rules: &Confinement, cwd: &Path, script: &str) -> Output {
     let mut command = crate::host::process::resolve("sh").expect("sh");
     rules.wrap(&mut command).expect("the tool is there");
-    std::process::Command::new(&command.program)
+    let mut shell = std::process::Command::new(&command.program);
+    shell
         .args(&command.prefix)
         .args(["-c", script])
         .current_dir(cwd)
         .env("HOME", c.base.join("home"))
         .env("XDG_CONFIG_HOME", c.base.join("xdg"))
-        .env_remove("GIT_CONFIG_GLOBAL")
-        .output()
-        .expect("starts")
+        .env_remove("GIT_CONFIG_GLOBAL");
+    for name in GIT_LOCATION_VARS {
+        shell.env_remove(name);
+    }
+    shell.env("LC_ALL", "C").output().expect("starts")
 }
 
 fn user_files(c: &Checkout) -> Vec<PathBuf> {
@@ -971,4 +974,20 @@ fn a_checkout_without_modules_cannot_grow_one_and_too_many_modules_are_refused()
     )
     .unwrap();
     assert!(close_checkout(rules, &c.path, &[], &fake_user(&c)).is_err());
+}
+
+#[test]
+fn a_folder_that_is_not_a_work_tree_still_closes_the_persons_git_settings() {
+    let c = checkout();
+    fill_user(&c);
+    let plain = c.data.join("workspace/repo/plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&plain]).unwrap();
+    let closed = close_checkout(rules, &plain, &[], &fake_user(&c)).unwrap();
+    for file in [".gitconfig", ".git-credentials"] {
+        assert!(
+            closed.read_only.contains(&c.base.join("home").join(file)),
+            "{file} stays writable"
+        );
+    }
 }

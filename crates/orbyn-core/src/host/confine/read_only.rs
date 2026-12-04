@@ -136,7 +136,8 @@ pub fn close_checkout(
     user_git: &UserGit,
 ) -> Result<Confinement> {
     let Some(tracked) = tracked_files(checkout)? else {
-        return Ok(confinement);
+        // Not a work tree: the person's own Git settings still apply to every repository Orbyn runs Git in.
+        return confinement.with_git_control(&user_git.paths());
     };
     let mut git = git_control_paths(checkout)?;
     git.extend(user_git.paths());
