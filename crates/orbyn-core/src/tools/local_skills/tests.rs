@@ -781,8 +781,8 @@ fn a_skill_whose_revision_cannot_advance_is_not_edited() {
     );
 }
 
-/// Windows only, and not yet run on Windows (#1406): the area as a junction must be refused like a symbolic link, with nothing
-/// written through it. If this fails there, `root_is_link` needs a reparse-point check.
+/// Windows only: the area as a junction must be refused like a symbolic link, with nothing written through it. If this
+/// fails on Windows, `root_is_link` needs a reparse-point check.
 #[cfg(windows)]
 #[test]
 fn an_area_that_is_a_junction_is_refused_and_nothing_is_written_through_it() {

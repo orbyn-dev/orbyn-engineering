@@ -194,7 +194,7 @@ describe("the way back above the title (Crew Designs v371)", () => {
       draw();
       const mounted = render(<LiveEscapes view={view} panel={panel} />);
       const back = await screen.findByRole("link", { name: "Back to Review" });
-      // Review is Planned: until the Review tab exists the link returns to Settings › Crew, and it sends nothing.
+      // The link returns to Settings › Crew, the page the log is opened from, and it sends nothing.
       expect(back).toHaveAttribute("href", "#/settings/crew");
       expect(back.compareDocumentPosition(screen.getByText("Escape log"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       mounted.unmount();

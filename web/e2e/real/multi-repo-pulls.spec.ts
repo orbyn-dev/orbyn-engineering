@@ -19,12 +19,11 @@ import { openPanelTab, startProject, type PullFixture, type Service } from "./se
  * Review and Merge, and merges #7 with that repository's `repo_id` (the stand-in gh log has one `pr merge`, for
  * number 7 only).
  *
- * Not reached: the header PR chip, its list and its Watch switch read the primary repository only — `PullChip`
- * and its list call `pullsApi.linked` / `refreshLinked` without a `repo_id` (docs/multi-repo.md, "Not done"), so
- * a Watch for another repository is not reachable from the UI today. That is a missing UI route, not a stand-in
- * forge limitation: the real service already takes `repo_id` on the watch routes, and the other repository's
- * pull request is reached from its own Git menu, which this spec drives. A pull request screen per repository
- * is likewise not built, so the second repository's pull request is shown only in that menu.
+ * Not reached here: the header PR chip, its list and its Watch switch. They read every repository of the thread — the
+ * primary with no `repo_id` and one `?repo_id=` read per other repository, with Watch and Unlink sending that row's
+ * `repo_id` (docs/multi-repo.md, "As built") — and the mock covers them; this spec drives the other repository's pull
+ * request from its own Git menu instead. A pull request screen per repository is not built (the pulls page is keyed by
+ * project, not repository), so the second repository's pull request is shown only in that menu.
  */
 
 test.setTimeout(120_000);

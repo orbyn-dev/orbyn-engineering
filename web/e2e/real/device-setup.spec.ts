@@ -7,8 +7,9 @@ import { openPanelTab, startProject, type Service } from "./service";
 /**
  * H21: the setup hub's optional agent-device row and its one install against the real orbynd. Stand-in `adb` and
  * `emulator` programs make Android available, so the Devices tab opens; a stand-in `agent-device` on PATH proves the
- * service never runs the PATH copy. The Tools step reads every row from the service (#2157); the agent-access switch and
- * the ready summary stay on the Planned client, so this spec stops at the Tools step.
+ * service never runs the PATH copy. The Tools step reads every row from the service (#2157). The agent-access switch is
+ * drawn only where the page can send the person key, and a browser tab has no shell to send it, so this spec stops at
+ * the Tools step.
  */
 
 let service: Service;
