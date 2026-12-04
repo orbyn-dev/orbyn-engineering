@@ -44,7 +44,7 @@ describe("which pages need the network or the service", () => {
 });
 
 describe("the Browser without the network", () => {
-  it("says the page needs the network, with Retry that looks again", async () => {
+  it("x-browser-offline, x-panel-offline: says the page needs the network, with Retry that looks again", async () => {
     serve("https://example.com/login");
     useConnection.setState({ offline: true });
     const user = userEvent.setup();
@@ -59,7 +59,7 @@ describe("the Browser without the network", () => {
     expect(await screen.findByRole("combobox", { name: "Search or enter URL" })).toBeInTheDocument();
   });
 
-  it("still opens a page on this machine", async () => {
+  it("x-browser-offline: still opens a page on this machine", async () => {
     serve("http://localhost:5173/login");
     useConnection.setState({ offline: true });
     render(<BrowserPanel threadId="t" />);

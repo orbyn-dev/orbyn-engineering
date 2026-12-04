@@ -19,13 +19,13 @@ const load = (items: ThreadItem[]) => useThreadLogs.setState((state) => ({ logs:
 beforeEach(() => useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} }));
 afterEach(() => vi.useRealTimers());
 
-it("marks where a run was stopped, with the time, and keeps it in view", () => {
+it("x-chat-interrupted: marks where a run was stopped, with the time, and keeps it in view", () => {
   const notice: ThreadItem = { kind: "notice", key: "n", seq: 2, runId: "r1", ts: "2026-11-08T14:02:00Z", tone: "neutral", text: "Stopped", code: "run_stopped" };
   render(<TimelineRow entry={notice} live={false} tools={[]} />);
   expect(screen.getByText(/Stopped/)).toHaveTextContent(/^Stopped · /);
 });
 
-it("shows the compact step while a compact run is going, and not for any other run", () => {
+it("x-chat-compacting: shows the compact step while a compact run is going, and not for any other run", () => {
   load([user("/compact")]);
   const view = render(<CompactingStep thread={{ ...thread, active_run: running }} />);
   expect(screen.getByRole("status")).toHaveTextContent("Compacting");
@@ -33,6 +33,24 @@ it("shows the compact step while a compact run is going, and not for any other r
   load([user("hello")]);
   render(<CompactingStep thread={{ ...thread, active_run: running }} />);
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("x-chat-compacting: says the size the compact started from, and that files, the plan and messages are kept", () => {
+  load([user("/compact")]);
+  useThreadLogs.setState((state) => ({ logs: { ...state.logs, t: { ...emptyLog, items: [user("/compact")], usage: { total_tokens: 184_000, context_window: 200_000 } } } }));
+  render(<CompactingStep thread={{ ...thread, active_run: running }} />);
+  const step = screen.getByRole("status");
+  expect(step).toHaveTextContent("Compacting · 184k tokens");
+  expect(step).toHaveTextContent("Files, the plan and your messages are kept. Older tool output is summarised.");
+  expect(step.querySelector(".spin")).not.toBeNull();
+});
+
+it("x-chat-archived: offers Fork to new thread beside Unarchive once the thread has a run to fork from", () => {
+  load([user("Find out why login sends people back to /home.")]);
+  render(<ArchivedBanner thread={thread} />);
+  expect(screen.getByRole("status")).toHaveTextContent("This thread is archived and read-only.");
+  expect(screen.getByRole("button", { name: "Fork to new thread" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Unarchive" })).toBeEnabled();
 });
 
 it("tells the composer to wait only while compacting", () => {
@@ -47,7 +65,7 @@ it("tells the composer to wait only while compacting", () => {
   expect(seen).toEqual([true, false]);
 });
 
-it("says an archived thread is read-only, with Unarchive, and not unarchivable until its folder is back", () => {
+it("x-chat-archived: says an archived thread is read-only, with Unarchive, and not unarchivable until its folder is back", () => {
   const view = render(<ArchivedBanner thread={thread} />);
   expect(screen.getByText("This thread is archived and read-only.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Unarchive" })).toBeEnabled();
@@ -56,7 +74,7 @@ it("says an archived thread is read-only, with Unarchive, and not unarchivable u
   expect(screen.getByRole("button", { name: "Unarchive" })).toBeDisabled();
 });
 
-it("counts down a rate limit outside the live region, and ends the wait at zero", () => {
+it("x-chat-ratelimit: counts down a rate limit outside the live region, and ends the wait at zero", () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-08T14:00:00Z"));
   const limited = { ...thread, lifecycle: { ...thread.lifecycle!, limit: { message: "Usage limit reached.", stopped_at: "2026-11-08T13:58:00Z", resets_at: "2026-11-08T14:02:14Z", resume_at: null } } };

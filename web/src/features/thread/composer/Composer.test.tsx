@@ -16,6 +16,7 @@ import type {
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
+import type { ThreadItem } from "../../../product/timeline/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -388,7 +389,111 @@ describe("Composer", () => {
     commands.mockRestore();
   });
 
-  it("picks a thread from @ as a labelled chip and sends its block with the draft", async () => {
+  it("x-chat-mention: lists the matching files, then the project's threads, six rows at most, with the typed match marked and Thread on a thread row", async () => {
+    const files = ["auth/redirect.ts", "auth/redirect.test.ts", "web/redirect.tsx", "docs/redirect-1.md", "docs/redirect-2.md", "docs/redirect-3.md", "docs/redirect-4.md"];
+    const mentions = vi.spyOn(api, "mentions").mockResolvedValue({ skills: [], files, threads: [{ id: "t9", title: "Redirect loop on logout" }] });
+    setup();
+    await userEvent.type(box(), "Also check @redir");
+    const list = await screen.findByRole("listbox", { name: "Suggestions" });
+    const rows = within(list).getAllByRole("option");
+    expect(rows).toHaveLength(6);
+    expect(rows.map((row) => row.querySelector(".mention-name")?.textContent)).toEqual([
+      "@auth/redirect.ts", "@auth/redirect.test.ts", "@web/redirect.tsx", "@docs/redirect-1.md", "@docs/redirect-2.md", "@Redirect loop on logout",
+    ]);
+    expect(rows.map((row) => row.querySelector(".mention-name b")?.textContent?.toLowerCase())).toEqual(Array(6).fill("redir"));
+    expect(rows.map((row) => row.querySelector(".mention-detail")?.textContent ?? null)).toEqual([null, null, null, null, null, "Thread"]);
+    expect(rows[0]).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{Tab}");
+    expect(box()).toHaveValue("Also check @auth/redirect.ts ");
+    mentions.mockRestore();
+  });
+
+  it("x-chat-slash: typing filters the commands with their descriptions, the first result is ready for Enter and picking sends nothing", async () => {
+    const commands = vi.spyOn(api, "commands").mockResolvedValue([
+      { name: "review", description: "Review the changes", source: "engine" },
+      { name: "resume", description: "Pick up an earlier thread", source: "engine" },
+      { name: "rename", description: "Rename this thread", source: "engine" },
+      { name: "init", description: "Set up the project", source: "engine" },
+    ] as SlashCommand[]);
+    const mentions = vi.spyOn(api, "mentions").mockResolvedValue({ skills: [], files: [], threads: [] });
+    const start = vi.spyOn(api, "startRun").mockResolvedValue(run);
+    setup();
+    await userEvent.type(box(), "/re");
+    const list = await screen.findByRole("listbox", { name: "Suggestions" });
+    await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(3));
+    const rows = within(list).getAllByRole("option");
+    expect(rows.map((row) => row.querySelector(".mention-name")?.textContent)).toEqual(["/review", "/resume", "/rename"]);
+    expect(rows.map((row) => row.querySelector(".mention-detail")?.textContent)).toEqual(["Review the changes", "Pick up an earlier thread", "Rename this thread"]);
+    expect(rows[0]).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{Enter}");
+    expect(box()).toHaveValue("/review ");
+    expect(start).not.toHaveBeenCalled();
+    commands.mockRestore();
+    mentions.mockRestore();
+    start.mockRestore();
+  });
+
+  it("x-chat-mention-thread-chip: Copy puts the chip on the clipboard with a Chip copied toast, and remove drops it and leaves the text", async () => {
+    vi.stubGlobal("ClipboardItem", undefined);
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    useUi.setState({ toasts: [] });
+    const mentions = vi.spyOn(api, "mentions").mockResolvedValue({ skills: [], files: [], threads: [{ id: "t9", title: "Redirect loop on logout" }] });
+    setup();
+    await userEvent.type(box(), "Also check @redir");
+    await screen.findByRole("option", { name: /Redirect loop on logout/ });
+    await userEvent.keyboard("{Enter}");
+    expect(box()).toHaveValue("Also check ");
+    expect(screen.getByTitle("Redirect loop on logout")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Copy thread chip" }));
+    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Chip copied"));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0]?.[0]).toContain("Redirect loop on logout");
+    await userEvent.click(screen.getByRole("button", { name: "Remove thread chip" }));
+    expect(useComposerChips.getState().chips.t1).toHaveLength(0);
+    expect(box()).toHaveValue("Also check ");
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    vi.unstubAllGlobals();
+    mentions.mockRestore();
+  });
+
+  it("x-chat-streaming, x-phone-stream: a running turn shows Stop in place of Send, and Stop cancels that run", async () => {
+    const cancel = vi.spyOn(api, "cancelRun").mockResolvedValue(undefined as never);
+    const refreshAll = vi.spyOn(useWorkspace.getState(), "refreshAll").mockResolvedValue(undefined);
+    setup({ active_run: { ...run, state: "running" } as Run });
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith("r1"));
+    cancel.mockRestore();
+    refreshAll.mockRestore();
+  });
+
+  it("x-side-streaming: a running side chat reply shows Stop, and Stop cancels the side chat's own run", async () => {
+    const cancel = vi.spyOn(api, "cancelRun").mockResolvedValue(undefined as never);
+    const refreshAll = vi.spyOn(useWorkspace.getState(), "refreshAll").mockResolvedValue(undefined);
+    const sideThread: Thread = { ...thread, id: "side1", active_run: { id: "side-run", state: "running" } as Run };
+    vi.spyOn(api, "thread").mockResolvedValue(sideThread);
+    if (!vi.isMockFunction(api.queue)) vi.spyOn(api, "queue").mockResolvedValue([]);
+    render(<Composer thread={sideThread} engine={null} showContext={false} side />);
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith("side-run"));
+    cancel.mockRestore();
+    refreshAll.mockRestore();
+  });
+
+  it("x-chat-compacting: while the thread compacts the composer waits and says so", async () => {
+    const prompt: ThreadItem = { kind: "message", key: "u1", seq: 1, runId: "r1", ts: "", role: "user", text: "/compact", done: true };
+    useThreadLogs.setState({ logs: { t1: { ...emptyLog, items: [prompt] } } });
+    try {
+      setup({ active_run: { ...run, state: "running" } as Run });
+      expect(screen.getByPlaceholderText("Waiting for compact to finish")).toBeInTheDocument();
+    } finally {
+      useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} });
+    }
+  });
+
+  it("x-chat-mention-thread-chip: picks a thread from @ as a labelled chip and sends its block with the draft", async () => {
     const mentions = vi.spyOn(api, "mentions").mockResolvedValue({
       skills: [], files: [], threads: [{ id: "t9", title: "Calendar feed token" }],
     });
