@@ -180,6 +180,8 @@ struct Document {
     generation: u64,
     /// An `alert`, `confirm` or `prompt` holds the page; its scripts wait on it.
     dialog: bool,
+    /// The main frame has started a navigation or load that has not stopped yet.
+    loading: bool,
     /// The isolated world made for the document of this generation.
     world: Option<(u64, i64)>,
 }
@@ -194,6 +196,18 @@ impl Document {
         match method {
             "Page.javascriptDialogOpening" => self.dialog = true,
             "Page.javascriptDialogClosed" => self.dialog = false,
+            _ => {}
+        }
+        let main =
+            !self.frame.is_empty() && params["frameId"].as_str() == Some(self.frame.as_str());
+        match method {
+            "Page.frameStartedLoading" | "Page.frameStartedNavigating" if main => {
+                self.loading = true
+            }
+            // A change inside the document has no stop of its own.
+            "Page.frameStoppedLoading" | "Page.navigatedWithinDocument" if main => {
+                self.loading = false
+            }
             _ => {}
         }
         let changed =
@@ -370,6 +384,12 @@ impl BrowserSession {
         Ok(session)
     }
 
+    /// True while the main frame is between a navigation starting and its load stopping, which
+    /// the document's own `readyState` cannot say before the new document commits.
+    pub fn main_frame_loading(&self) -> bool {
+        self.connection.client.state().document.loading
+    }
+
     pub fn document_generation(&self) -> u64 {
         self.connection.client.state().document.generation
     }
@@ -453,10 +473,19 @@ impl BrowserSession {
     }
 
     pub async fn navigate(&mut self, url: &str) -> Result<Value> {
+        self.navigate_checked(url).await?.map_err(failed)
+    }
+
+    /// Like `navigate`, but a load the network refused comes back as the browser's own
+    /// code (`net::ERR_CONNECTION_REFUSED`) rather than as a failure of the control.
+    pub async fn navigate_checked(
+        &mut self,
+        url: &str,
+    ) -> Result<std::result::Result<Value, String>> {
         self.connection.client.state().navigation_events.clear();
         let reply = self.call("Page.navigate", json!({ "url": url })).await?;
         if let Some(error) = reply.get("errorText").and_then(Value::as_str) {
-            return Err(failed(error));
+            return Ok(Err(error.to_owned()));
         }
         // A reply without a frame is the main frame.
         let frame = reply.get("frameId").and_then(Value::as_str).map_or_else(
@@ -465,7 +494,12 @@ impl BrowserSession {
         );
         let loader = reply.get("loaderId").and_then(Value::as_str);
         self.wait_for_navigation(&frame, loader).await;
-        Ok(json!({ "url": self.current_url().await? }))
+        Ok(Ok(json!({ "url": self.current_url().await? })))
+    }
+
+    /// Ends a load still in flight. With none, it changes nothing.
+    pub async fn stop_loading(&mut self) -> Result<()> {
+        self.call("Page.stopLoading", json!({})).await.map(|_| ())
     }
 
     /// Correlate readiness with this navigation, including signals received while

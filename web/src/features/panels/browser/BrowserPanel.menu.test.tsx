@@ -28,7 +28,7 @@ function serve(attached = false) {
     id, thread_id: "t", url: `https://example.com/${id}`, title: id,
     control: "none", recording: false, viewers: 0, width: 1280, height: 800,
     can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-    mobile: false, private: false, profile: null, opened_by: "person", crashed: false,
+    mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
   }));
   const calls: { method: string; path: string }[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {

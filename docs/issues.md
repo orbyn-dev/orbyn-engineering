@@ -611,6 +611,26 @@ below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a 
   `tracker_unavailable`) and changes nothing here. Issue text going in is as untrusted as issue text coming
   out: it is sent as a field value, never in an argument position, and never rendered as markup by this side.
 
+### Saved views (web only)
+
+A Views control sits beside Sort in the Issues toolbar (frames `issues-views-empty`, `-menu`, `-save`, `-save-refused`, `-applied`,
+`-row-menu`, `-failed`; `web/src/features/issues/IssueViews.tsx`, `views.ts`). Views live in the browser on this device and nothing
+goes through the service: one flat list for the whole Issues page, kept as one JSON array in `localStorage` under
+`orbyn.issues.views`, every access in a try/catch.
+
+- A view stores the state tab, the labels, the assignee, the search text and the sort, and not the tracker. Choosing one sets
+  those and leaves the tracker as it is; a sort the service does not offer is not applied and not compared. The control reads the
+  applied name, and `· edited` once any of the five differs (a tracker change does not count). An edited view offers Update this
+  view and Save as new view.
+- At most 20 views. A name is trimmed, 1 to 40 characters, unique ignoring case; the form says why in one sentence and keeps Save
+  off. Save current filters is off while the tab is Open with no search text, label or assignee and the sort is Updated. Rename and
+  Delete (which asks first) are in each row's menu; Delete removes only the saved view.
+- Nothing stored is trusted. An entry that is not exactly a view (or repeats a name) is left out, counted as "1 saved view couldn't
+  be read and was left out." with Forget it, which removes just that entry; a save and a rename keep such entries as they are.
+  Stored text that is not a list is one such entry and is never overwritten by a save. A browser that refuses the write leaves the
+  form open with "Views can't be saved in this browser. Nothing changed."
+- On a phone the views sit at the top of the Filters sheet; the save form opens in place there.
+
 ### As built, GitHub (R15 PR3)
 
 - **`update`** is one `PATCH /repos/{owner}/{repo}/issues/{n}` through the person's own `gh`, carrying only the
@@ -1092,10 +1112,10 @@ The tracker field is required: a body without it is `400 invalid_input`, never r
   `{ project, tracker, scope }` — ids and names only, never a secret. An unbind writes no audit row and answers
   `204` again when there was nothing bound: "no binding" is the desired end state, so the call is idempotent rather
   than a `404`.
-- **Read side**: the contract specifies no read route for the binding, so none is added and nothing defaults to it
-  yet: the page does not draw a bound tracker, and the engine tools (N24) keep reading the project's own tracker and
-  scope from its git remote. A later read (and the page/engine defaulting) can read the stored row; the storage is the
-  minimal write-only slice.
+- **Read side**: `GET /api/projects/{id}/issue-tracker` answers the stored binding, and Settings › Source control ›
+  Issue trackers draws it as the Repository row of the connected tracker the project is bound to, where Choose… moves
+  it; the engine tools (N24) still read the project's own tracker and scope from its git remote, so defaulting them to
+  the stored row is later work.
 - **Not verified.** No real tracker was contacted: the binding stores names the connection already reports, and the
   route is tested through the real service with a stand-in `gh` and a local fake tracker connection. No real
   `orbynd` service run with a real connected tracker exercises it.

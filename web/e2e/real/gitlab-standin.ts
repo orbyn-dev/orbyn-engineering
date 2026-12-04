@@ -5,7 +5,9 @@
  * (docs/issues.md, "GitLab as built" and "As built, GitLab (R15 PR4)"), all under `/api/v4/projects/{path}` where `{path}` is the
  * project path with every `/` sent as `%2F`:
  *
- * - `GET /issues/{iid}` and `GET /issues/{iid}/notes` (a detail, and the stored-issue read an edit makes first);
+ * - `GET /issues/{iid}`, `GET /issues/{iid}/notes` and `GET /issues/{iid}/resource_state_events` (a detail, which reads the
+ *   close and reopen events after the notes, and the stored-issue read an edit makes first); a `PUT` with `state_event` records
+ *   one such event;
  * - `GET /labels` and `GET /members/all` (candidates, 100 a page);
  * - `PUT /issues/{iid}` (`title`, `description`, `labels` as one comma-joined value, `assignee_ids` as the whole set, and
  *   `state_event` `close|reopen`);
@@ -178,6 +180,14 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
   let nextAward = 900 + awards.length;
   const awardRow = (award: (typeof awards)[number]) => ({ id: award.id, name: award.name, user: { username: award.user } });
   const closedAt = new Map<number, string>();
+  /** The close and reopen events a `state_event` write recorded, per issue, as `resource_state_events` lists them. */
+  const stateEvents = new Map<number, { id: number; resource_type: string; state: string; created_at: string; user: { username: string } }[]>();
+  let nextStateEvent = 1;
+  const recordStateEvent = (iid: number, state: "closed" | "reopened") => {
+    const rows = stateEvents.get(iid) ?? [];
+    rows.push({ id: nextStateEvent++, resource_type: "Issue", state, created_at: LATER, user: { username: user } });
+    stateEvents.set(iid, rows);
+  };
   const updatedAt = new Map<number, string>();
   for (const issue of issues.values()) if (issue.state === "closed") closedAt.set(issue.iid, STAMP);
   const requests: RecordedGitLabRequest[] = [];
@@ -292,7 +302,7 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
           return answer(204, undefined);
         }
       }
-      const match = /^\/issues\/(\d+)(\/notes)?$/.exec(rest);
+      const match = /^\/issues\/(\d+)(\/notes|\/resource_state_events)?$/.exec(rest);
       const issue = match ? issues.get(Number(match[1])) : undefined;
       if (match && issue) {
         const sub = match[2];
@@ -303,6 +313,7 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
             (issue.notes ?? []).map((note) => ({ id: note.id, body: note.body, author: { username: note.user }, system: note.system === true, created_at: STAMP })),
           );
         }
+        if (method === "GET" && sub === "/resource_state_events") return answer(200, paged(stateEvents.get(issue.iid) ?? []));
         if (method === "POST" && sub === "/notes") {
           const text = object(body).body;
           const id = Math.max(100, ...[...issues.values()].flatMap((stored) => (stored.notes ?? []).map((note) => note.id))) + 1;
@@ -318,10 +329,12 @@ export async function startGitLabStandIn(options: GitLabStandInOptions = {}): Pr
           if (patch.state_event === "close" && issue.state !== "closed") {
             issue.state = "closed";
             closedAt.set(issue.iid, LATER);
+            recordStateEvent(issue.iid, "closed");
           }
           if (patch.state_event === "reopen") {
             issue.state = "opened";
             closedAt.delete(issue.iid);
+            recordStateEvent(issue.iid, "reopened");
           }
           updatedAt.set(issue.iid, LATER);
           return answer(200, wire(issue));

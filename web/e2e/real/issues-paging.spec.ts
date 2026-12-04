@@ -275,8 +275,10 @@ test.describe("tracker menu with two trackers", () => {
     await expect(rows(page)).toHaveCount(3);
     await expect(githubRows).toHaveCount(0);
     for (const text of await rows(page).allInnerTexts()) expect(text).toContain("GitLab menu issue");
-    // The menu closes on a pick; reopen it only once it is gone, so the click does not land on a closing menu.
-    await expect(page.getByRole("group", { name: "Tracker" })).toHaveCount(0);
+    // The menu closes on a pick; reopen it only once it is gone, so the click does not land on a closing menu. The leaving menu is
+    // aria-hidden and inert at once but stays mounted for its exit, and the trigger still toggles it shut until it unmounts, so
+    // wait for the element itself (includeHidden), not for the accessible group, which vanishes the moment the exit starts.
+    await expect(page.getByRole("group", { name: "Tracker", includeHidden: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Tracker: GitLab" }).click();
     await expect(page.getByRole("group", { name: "Tracker" }).getByRole("button", { name: /^GitLab/ })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("group", { name: "Tracker" }).getByRole("button", { name: /^GitHub/ })).toHaveAttribute("aria-pressed", "false");

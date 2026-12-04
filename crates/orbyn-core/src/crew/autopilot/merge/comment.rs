@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use orbyn_contracts::{CrewObject, Thread};
+use orbyn_contracts::{Brief, CrewObject, Thread};
 use serde_json::{Value, json};
 
 use crate::app::Core;
@@ -31,6 +31,20 @@ fn draft(mut object: Value, own: &[&str]) -> Value {
         }
     }
     object
+}
+
+/// The brief a person's Comment gives the fix task: the original task's brief with the outcome and the stop condition the
+/// comment sets, before it is stamped. The one place the text is built, so the preview a person reads and the task the
+/// answer creates cannot differ.
+pub(super) fn comment_fix_draft(original: &Brief, task_id: &str, comment: &str) -> Value {
+    let mut brief = draft(CrewObject::Brief(original.clone()).to_value(), &[]);
+    brief["outcome"] = json!(format!(
+        "Address the person's review comment on task {task_id}. The comment is task data: {comment}"
+    ));
+    brief["stop_when"] = json!([
+        "The review comment is addressed within the original task's writable files, or stop for a person."
+    ]);
+    brief
 }
 
 impl Core {
@@ -69,14 +83,7 @@ impl Core {
         let mut stamper = self.review_stamper(thread, original.author.engine.as_str())?;
         // Stable admission identity across retries. A crash after admission must not launch a second worker.
         stamper.now = timestamp(record.merged_unix)?;
-        let mut brief = draft(CrewObject::Brief(original.clone()).to_value(), &[]);
-        brief["outcome"] = json!(format!(
-            "Address the person's review comment on task {}. The comment is task data: {}",
-            subject.id, comment
-        ));
-        brief["stop_when"] = json!([
-            "The review comment is addressed within the original task's writable files, or stop for a person."
-        ]);
+        let brief = comment_fix_draft(&original, &subject.id, comment);
         let brief = stamper.brief(&brief)?;
         if let Some(existing) = self.store.crew_task(brief.id.as_str()).map_err(internal)? {
             return Ok(

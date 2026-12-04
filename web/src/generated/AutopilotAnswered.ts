@@ -10,6 +10,15 @@ review_state: string,
  */
 revert_commit?: string | null, 
 /**
+ * For a revert: the reason the person gave, as it was stored (redacted), or none.
+ */
+reason?: string | null, 
+/**
+ * The revert commits made, in the order made (oldest first). One for a revert alone, several for `with_later`; empty for
+ * every other answer and for a forge merge, whose corrective PR is only queued.
+ */
+revert_commits: Array<string>, 
+/**
  * For a revert of a forge merge: the exact commit the corrective PR will push.
  */
 candidate?: string | null, 
