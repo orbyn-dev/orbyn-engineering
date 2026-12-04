@@ -59,7 +59,7 @@ it("shows the service's refusal sentence and stays off", async () => {
   const toggle = await switchOff();
   await waitFor(() => expect(toggle).toBeEnabled());
   await user.click(toggle);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Agent device access is not built yet, so it can't be turned on.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Agent device access is built, but this build keeps it off. It has not run on a real device yet.");
   expect(screen.getByRole("switch", { name: "Let agents use devices" })).toHaveAttribute("aria-checked", "false");
   expect(screen.getByText("Off. Agents cannot use devices.")).toBeVisible();
 });

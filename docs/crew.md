@@ -788,7 +788,7 @@ after it, settles such entries from git (passes of at most 16 entries, 30 second
 each recovery pass (startup and every watch tick) waits for the merge lane's lock, which a live merge holds, so it never touches one, and a pass can hold the lane for up to about
 8 minutes). The watch has no periodic tick unless its interval is set, so the startup pass is the one that counts by default. The branch moves by one atomic `update-ref`, so: the branch holds the queue's own merge commit for the candidate
 (the merge is recorded, flagged for a person to look at); or the branch lacks the candidate (nothing landed: the entry is `queued` again with a
-note, and only the lane's own pass runs it; a scratch checkout the crash left is left for git's `worktree prune`); or git cannot say (unreadable repository, a branch that holds the candidate without a merge the
+note, and only the lane's own pass runs it; a scratch checkout the crash left is removed by the same recovery, with the worktree record git kept for it), or git cannot say (unreadable repository, a branch that holds the candidate without a merge the
 queue made in its last 256 commits, no answer in time): the entry is `waiting` with the reason, for a person. The lane rejects an entry whose candidate the branch already holds ("already on the branch"), and refuses to move the branch to any commit that is not a merge of exactly the tip and the candidate, so a released entry of that kind never records a merge. A forge entry is never read here;
 its intent has its own reconcile above.
 
