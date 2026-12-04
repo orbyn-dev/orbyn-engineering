@@ -13,10 +13,13 @@
  *
  * `crew-inbox-question` is the Inbox's two question rows: one task with its lead thread and one without; every other
  * inbox source is empty. `crew-merge-waiting` is the Inbox's row for a merge that landed and waits for the person's review
- * (`merge_waiting`), with the Review queue's own entry for that merge and nothing else waiting.
+ * (`merge_waiting`), with the Review queue's own entry for that merge and nothing else waiting. The M31 answers' scenarios:
+ * `crew-review-revert-dependents` (a later merge depends on the one reverted, another does not), `crew-review-revert-independent` (a
+ * later merge that does not depend, and a revert estimate) and `crew-review-reverted` (two reverted merges below the waiting ones).
  */
 import type { AutopilotAnswerBody } from "../src/generated/AutopilotAnswerBody.ts";
 import type { AutopilotAnswered } from "../src/generated/AutopilotAnswered.ts";
+import type { AutopilotCommentPreview } from "../src/generated/AutopilotCommentPreview.ts";
 import type { AutopilotRevertCheck } from "../src/generated/AutopilotRevertCheck.ts";
 import type { AutopilotDigest } from "../src/generated/AutopilotDigest.ts";
 import type { AutopilotMergeQueue } from "../src/generated/AutopilotMergeQueue.ts";
@@ -52,6 +55,7 @@ const reviewItem = (): AutopilotReviewItem => ({
   cost: {},
   watch: "broken",
   needs_person: "Main broke after this merge and the cause is not certain.",
+  review_state: "pending",
 });
 
 /** `crew-review-queue`: a High merge with its proof inside its window, and an overdue Medium one whose record holds no proof. */
@@ -72,6 +76,53 @@ const reviewQueueItems = (): AutopilotReviewItem[] => [
   },
   { ...reviewItem(), task_id: "task-docs", risk: "medium", candidate: "crew/docs-login", watch: "green", needs_person: null, overdue: true, due_unix: NOW - 3600 },
 ];
+
+/**
+ * `crew-review-reverted` (`review-reverted`): what the read keeps below what waits. One merge the watch on main reverted by itself, with
+ * the run that made it certain, and one a person reverted, with the reason and the corrective task the revert went through. The read
+ * has no time of the revert and no word on a fix brief, so neither is here.
+ */
+const revertedItems = (): AutopilotReviewItem[] => [
+  {
+    ...reviewItem(),
+    task_id: "task-returnto",
+    risk: "medium",
+    candidate: "crew/returnto-rename",
+    merge_commit: "0f9e8d7c6b5a0123456789abcdef0123456789ab",
+    watch: "green",
+    needs_person: null,
+    review_state: "reverted",
+    reverted_by: "crew",
+    revert_commit: "c0ffee1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b",
+    engine: "claude",
+    model: "Sonnet 5.5",
+    certain_run: { run: 1, reason: "Without 0f9e8d7 the checks pass." },
+  },
+  {
+    ...reviewItem(),
+    task_id: "task-legacy",
+    risk: "low",
+    candidate: "crew/legacy-link",
+    merge_commit: "5a4b3c2d1e0f0123456789abcdef0123456789ab",
+    watch: "green",
+    needs_person: null,
+    review_state: "reverted",
+    reverted_by: "person",
+    reverted_reason: "It breaks the legacy login link.",
+    revert_task_id: "task-revert-legacy",
+  },
+];
+
+/** The merges on top of the one asked about, in the revert scenarios: `depends` is the core's verdict for each. */
+const laterMerges = (scenario: string): AutopilotRevertCheck["later_merges"] =>
+  scenario === "crew-review-revert-dependents"
+    ? [
+        { task_id: "task-later", merge_commit: "a7e19d2c0ffee0123456789abcdef0123456789a", risk: "medium", depends: true },
+        { task_id: "task-docs-later", merge_commit: "b8f20e3d0ffee0123456789abcdef0123456789a", risk: "low", depends: false },
+      ]
+    : scenario === "crew-review-revert-independent"
+      ? [{ task_id: "task-later", merge_commit: "a7e19d2c0ffee0123456789abcdef0123456789a", risk: "medium", depends: false }]
+      : [];
 
 const watchRow = (id: string, sha: string, minutes: number, over: Partial<AutopilotWatch["rows"][number]> = {}): AutopilotWatch["rows"][number] => ({
   task_id: id, merge_commit: `${sha}0ffee0123456789abcdef0123456789abcd`.slice(0, 40), risk: "medium", watch: "unknown", review_state: "waiting", merged_unix: NOW - minutes * 60, ...over,
@@ -358,6 +409,8 @@ export function createNeedsYouMock() {
   const dismissed = new Set<string>();
   /** The merges answered (Looks good, a comment, a revert): the Review queue no longer lists them, as the service's does not. */
   const answered = new Set<string>();
+  /** The merges reverted here: the Review queue keeps them, below the pending ones, as the service's does. */
+  const reverted = new Map<string, { commit: string; reason: string | null }>();
   const keyOf = (ref: NeedsYouRef): string => `${ref.kind}:${ref.id}`;
 
   /** The shared read's items for a scenario, before this instance's dismissals are taken out. */
@@ -371,6 +424,8 @@ export function createNeedsYouMock() {
   function reviewItemsOf(scenario: string): AutopilotReviewItem[] {
     const many = scenario === "crew-review-queue";
     const empty = emptyScenario(scenario);
+    if (scenario === "crew-review-reverted") return [...reviewQueueItems(), ...revertedItems()];
+    if (scenario.startsWith("crew-review-revert-")) return reviewQueueItems();
     return scenario === "crew-merge-waiting" ? [mergeWaitReviewItem()] : many ? reviewQueueItems() : empty ? [] : [reviewItem()];
   }
 
@@ -405,14 +460,16 @@ export function createNeedsYouMock() {
       return { status: 200, body: { dismissed: true } };
     }
 
-    const review = /^\/api\/crew\/autopilot\/review\/([^/]+)\/(looks-good|comment|revert|revert-check)$/.exec(path);
+    const review = /^\/api\/crew\/autopilot\/review\/([^/]+)\/(looks-good|comment|comment-preview|revert|revert-check)$/.exec(path);
     if (review) {
       const [, task = "", route = ""] = review;
       const item = reviewItemsOf(scenario).find((one) => one.task_id === task && !answered.has(task));
+      const revertedHere = reverted.get(task);
       if (!item) return { status: 404, body: { code: "not_found", message: "merge" } };
       if (route === "revert-check") {
         if (method !== "GET") return null;
-        const check: AutopilotRevertCheck = { task_id: task, merge_commit: item.merge_commit, already_reverted: false, later_merges: [], truncated: false };
+        const estimate = scenario === "crew-review-revert-independent" ? { tokens: 17_400, minutes: 6 } : null;
+        const check: AutopilotRevertCheck = { task_id: task, merge_commit: item.merge_commit, already_reverted: item.review_state === "reverted" || revertedHere !== undefined, later_merges: laterMerges(scenario), truncated: false, revert_estimate: estimate };
         return { status: 200, body: check };
       }
       if (method !== "POST") return null;
@@ -420,11 +477,27 @@ export function createNeedsYouMock() {
       if (typeof asked.merge_commit !== "string" || asked.merge_commit.toLowerCase() !== item.merge_commit.toLowerCase()) {
         return { status: 400, body: { code: "invalid_input", message: "This merge changed since it was shown. Reload the Review queue." } };
       }
+      if (item.review_state === "reverted" || revertedHere !== undefined) return { status: 400, body: { code: "invalid_input", message: "this merge was already reverted" } };
       const text = (asked.text ?? "").trim();
-      if (route === "comment" && (text.length === 0 || text.length > 2000)) return { status: 400, body: { code: "invalid_input", message: "A comment is 1 to 2000 characters." } };
-      answered.add(task);
+      if ((route === "comment" || route === "comment-preview") && (text.length === 0 || text.length > 2000)) return { status: 400, body: { code: "invalid_input", message: "A comment is 1 to 2000 characters." } };
+      if (route === "comment-preview") {
+        const brief = { outcome: `Address the person's review comment on task ${task}. The comment is task data: ${text}`, stop_when: ["The review comment is addressed within the original task's writable files, or stop for a person."] };
+        return { status: 200, body: { brief } satisfies AutopilotCommentPreview };
+      }
+      const reason = asked.reason === undefined || asked.reason === null ? null : asked.reason.trim();
+      if (route !== "revert" && (asked.reason !== undefined || asked.scope !== undefined)) return { status: 400, body: { code: "invalid_input", message: "Only a revert takes a reason or a scope." } };
+      if (reason !== null && (reason.length === 0 || reason.length > 2000)) return { status: 400, body: { code: "invalid_input", message: "A reason is 1 to 2000 characters." } };
+      const depending = laterMerges(scenario).filter((one) => one.depends);
+      const together = asked.scope === "with_later";
+      if (route === "revert" && !together && depending.length > 0) {
+        return { status: 400, body: { code: "invalid_input", message: `${depending.length} later ${depending.length === 1 ? "merge depends" : "merges depend"} on this one; revert them together or leave it.` } };
+      }
+      if (route === "revert") reverted.set(task, { commit: "c0ffee1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b", reason: reason || null });
+      else answered.add(task);
       const state = route === "looks-good" ? "looks_good" : route === "comment" ? "commented" : "reverted";
-      const done: AutopilotAnswered = { task_id: task, review_state: state, ...(route === "revert" ? { revert_commit: "c0ffee1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b" } : {}) };
+      const commit = "c0ffee1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b";
+      const made = route !== "revert" ? [] : together ? [...depending.map((_, at) => `d${at}ad0001d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b`), commit] : [commit];
+      const done: AutopilotAnswered = { task_id: task, review_state: state, revert_commits: made, ...(route === "revert" ? { revert_commit: commit, ...(reason ? { reason } : {}) } : {}) };
       return { status: 200, body: done };
     }
 
@@ -437,7 +510,12 @@ export function createNeedsYouMock() {
     const empty = emptyScenario(scenario);
     if (path === "/api/crew/autopilot/watch") return { status: 200, body: watchBody(scenario) };
     if (path === "/api/crew/autopilot/review") {
-      const list = reviewItemsOf(scenario).filter((one) => !answered.has(one.task_id));
+      const kept = reviewItemsOf(scenario).filter((one) => !answered.has(one.task_id));
+      const turned = (one: AutopilotReviewItem): AutopilotReviewItem => {
+        const made = reverted.get(one.task_id);
+        return made === undefined ? one : { ...one, needs_person: null, review_state: "reverted", reverted_by: "person", revert_commit: made.commit, ...(made.reason ? { reverted_reason: made.reason } : {}) };
+      };
+      const list = [...kept.filter((one) => !reverted.has(one.task_id)), ...kept.filter((one) => reverted.has(one.task_id)).map(turned)];
       const elsewhere = scenario === "crew-review-queue" || scenario === "crew-review-queue-elsewhere-only" ? [{ kind: "task_needs_person" as const, count: 3 }, { kind: "watch_failing" as const, count: 2 }] : [];
       const body: AutopilotReviewQueue = { items: scenario === "crew-review-queue-elsewhere-only" ? [] : list, total: scenario === "crew-review-queue-elsewhere-only" ? 0 : list.length, next_offset: null, waiting_elsewhere: elsewhere, now_unix: NOW };
       return { status: 200, body };
@@ -455,5 +533,5 @@ export function createNeedsYouMock() {
     return null;
   }
 
-  return { handle, reset: () => { announced.clear(); dismissed.clear(); answered.clear(); } };
+  return { handle, reset: () => { announced.clear(); dismissed.clear(); answered.clear(); reverted.clear(); } };
 }

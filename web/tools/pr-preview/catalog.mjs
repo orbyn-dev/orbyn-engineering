@@ -1080,6 +1080,8 @@ export const FRAMES = {
   "escape-low-sample": { route: "#/preview/crew/escape-low-sample", scenario: "crew-escapes-low" },
   "escape-error": { route: "#/preview/crew/escape-error", scenario: "crew-escapes-unreadable" },
   "escape-possible": { route: "#/preview/crew/escape-possible", scenario: "crew-escapes" },
+  /** The escape Dashboard on the real report read (Crew Designs v407). */
+  "escape-dashboard": { route: "#/preview/crew/escape-dashboard", scenario: "crew-escapes" },
   "escape-detail": { route: "#/preview/crew/escape-detail?id=esc-returnto", scenario: "crew-escapes" },
   "escape-detail-tooling": { route: "#/preview/crew/escape-detail?id=esc-next", scenario: "crew-escapes" },
   "escape-detail-narrow": { route: "#/preview/crew/escape-detail?id=esc-returnto", scenario: "crew-escapes", width: 640 },
@@ -1123,10 +1125,8 @@ export const FRAMES = {
   /** The Route card's escape counts on the real per-area counts read: the area is named in the address. */
   "escape-route-counts": { route: "#/preview/crew/escape-route-counts?area=web/auth", scenario: "crew-escapes" },
   "escape-route-shifted": { route: "#/preview/crew/escape-route-shifted?area=web/app", scenario: "crew-escapes" },
-  /** Drawn samples with no read behind them, matched to Crew Designs v79: the mark dialog (no Review queue to open it from)
-   *  and the dashboard (no report route). */
+  /** A drawn sample with no read behind it, matched to Crew Designs v79: the mark dialog (no Review queue to open it from). */
   "escape-report": { route: "#/preview/crew/escape-report" },
-  "escape-dashboard": { route: "#/preview/crew/escape-dashboard" },
 
   /** Crew, Settings › Review capacity (Crew Designs v77), on the real capacity and settings routes: the editor that
    *  Change the limit and Set a limit open, that editor in a 640 px window, and a save the service refused for want of

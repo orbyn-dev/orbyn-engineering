@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { EscapeCounts } from "../../../../generated/EscapeCounts";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
@@ -38,9 +38,48 @@ function EngineRow({ engine }: { engine: EscapeCounts["engines"][number] }) {
   );
 }
 
+type Read = ReturnType<typeof useAreaCounts>;
+
+/** The one read of the active project and area. Null with no project, so nothing under it can claim what no read shows. */
+const ReadContext = createContext<Read | null>(null);
+
+/** Reads the counts once for this project and area; the card's copy and its counts both take that read, so neither can outlive it. */
+function Reader({ project, area, children }: { project: string; area: string; children: ReactNode }) {
+  return <ReadContext.Provider value={useAreaCounts(project, area)}>{children}</ReadContext.Provider>;
+}
+
+/** The card's body under the one read of the active project, or under none when there is no project. */
+function Scope({ project, area, children }: { project: string | undefined; area: string; children: ReactNode }) {
+  return project === undefined ? <>{children}</> : <Reader key={`${project}:${area}`} project={project} area={area}>{children}</Reader>;
+}
+
+/** Only a ready read says anything about merges: some engine under the threshold, both enough (equal), or neither claim. */
+const sampleOf = (read: Read | null): "low" | "equal" | "none" => {
+  const engines = read?.status === "ready" ? read.data.engines : [];
+  // One engine is never "not equal" to another: the unequal sentence names two engines, so it needs two.
+  if (engines.length < 2) return "none";
+  return engines.some((engine) => engine.low_sample) ? "low" : "equal";
+};
+
+/** "at least N merges" with the minimum the read carries (a stored setting), or "the minimum number of merges" while no read says. */
+function AtLeast() {
+  const read = useContext(ReadContext);
+  return <>{read?.status === "ready" ? `at least ${count(read.data.min_merges)} merges` : "at least the minimum number of merges"}</>;
+}
+
+/** What the shifted card says of the two engines, from the current read alone. */
+function ShiftedWhy() {
+  const sample = sampleOf(useContext(ReadContext));
+  const neutral = "The Router does not read escape counts in v1, so they did not decide, and you can pin either engine.";
+  if (sample === "equal") return <>Both engines suit the task equally. The Router does not read escape counts in v1, so they did not decide between them, and you can pin either engine.</>;
+  if (sample === "low") return <>The engines are not shown as equal here: both need <AtLeast /> in this area, and they don’t. {neutral}</>;
+  return <>{neutral}</>;
+}
+
 /** The counts of one area: loading, a failed read (never a zero), no merge in the area, or one row per engine. */
-function Counts({ project, area }: { project: string; area: string }) {
-  const read = useAreaCounts(project, area);
+function Counts({ area }: { area: string }) {
+  const read = useContext(ReadContext);
+  if (read === null) return null;
   if (read.status === "loading") return <Loading label="Reading the escape counts" rows={2} />;
   if (read.status === "error") return <ErrorState title="Can’t read the escape counts" failure={read.error} onRetry={read.reload} compact />;
   const counts = read.data;
@@ -96,6 +135,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
           <div className="cx-frh"><b>Why codex · GPT-5.5 was picked</b><span className="cx-cwpv">Preview</span></div>
           <small style={{ color: "var(--color-muted)" }}>The chosen engine and the task are the design’s sample. Only the escape counts are read from this device.</small>
         </div>
+        <Scope project={project?.id} area={area}>
         <div className="cx-rtc">
           <div className="cx-col">
             <div className="cx-fbx" style={{ boxShadow: "inset 0 0 0 1.5px var(--color-muted)" }}>
@@ -103,7 +143,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
               <p style={{ color: "var(--color-textSoft)" }}>
                 {variant === "counts"
                   ? "It is signed in, the rules allow it, and it can be steered live. It passed this kind of task before in this repo (Sample data: 9 of 11 passed · last 30 days). Escape counts did not decide this: the Router does not read them in v1."
-                  : "Both engines suit the task equally. The Router does not read escape counts in v1, so they did not decide between them, and you can pin either engine."}
+                  : <ShiftedWhy />}
               </p>
             </div>
             <div className="cx-fbx">
@@ -128,7 +168,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
             {projects === null ? (
               failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} compact /> : <Loading label="Reading projects" rows={2} />
             ) : project ? (
-              <Counts key={`${project.id}:${area}`} project={project.id} area={area} />
+              <Counts area={area} />
             ) : (
               <Empty title="No project to show" />
             )}
@@ -136,13 +176,14 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
               <h6>{variant === "counts" ? "How the router uses them" : "What this changes"}</h6>
               <p>
                 {variant === "counts"
-                  ? "In v1 escape counts decide nothing: confirmed escapes do not feed the Router. A tie-break between engines that suit a task equally (both with at least 10 merges in the area, one rate at least double the other) is Proposed and Planned."
+                  ? <>In v1 escape counts decide nothing: confirmed escapes do not feed the Router. A tie-break between engines that suit a task equally (both with <AtLeast /> in the area, one rate at least double the other) is Proposed and Planned.</>
                   : "In v1 it decides nothing: confirmed escapes do not feed the Router. A tie-break between equal engines is Planned. It won’t block claude, doesn’t change the risk tier, and you can pin either engine."}{" "}
                 <Planned why={WHY.router} />
               </p>
             </div>
           </div>
         </div>
+        </Scope>
         <div style={{ display: "flex", gap: "8px", padding: "0 20px 8px" }}>
           {project ? <a className="cx-ghost" href={href({ page: "escapes", project: project.id })}>Open the escape log</a> : <Btn className="cx-ghost" reason="Needs a project">Open the escape log</Btn>}
           <Btn className="cx-ghost" reason="Planned: the app has no page for the rule yet">Open the rule</Btn>

@@ -152,6 +152,7 @@ test("update writes the present fields: one PATCH for title, body and assignees,
     "PUT /issues/1/labels",
     "GET /issues/1",
     "GET /issues/1/comments",
+    "GET /issues/1/timeline",
   ]);
   expect(made[2]?.body).toEqual({ title: "Retry the queue on restart", body: "Edited body.", assignees: ["grace"] });
   expect(made[3]?.body).toEqual({ labels: [2] });
@@ -169,13 +170,13 @@ test("an empty assignee list clears them, and a title alone reads nothing first 
   let from = forgejo.requests.length;
   const cleared = await service.api<Detail>("POST", "/api/issues/item/update", { tracker: "forgejo", scope: SCOPE, key: "1", assignees: [] });
   expect(cleared.assignees).toEqual([]);
-  expect(since(from).map(line)).toEqual(["GET /issues/1", "PATCH /issues/1", "GET /issues/1", "GET /issues/1/comments"]);
+  expect(since(from).map(line)).toEqual(["GET /issues/1", "PATCH /issues/1", "GET /issues/1", "GET /issues/1/comments", "GET /issues/1/timeline"]);
   expect(since(from)[1]?.body).toEqual({ assignees: [] });
   expect(forgejo.issue(1)?.assignees).toEqual([]);
 
   from = forgejo.requests.length;
   await service.api<Detail>("POST", "/api/issues/item/update", { tracker: "forgejo", scope: SCOPE, key: "1", title: "Retry the queue" });
-  expect(since(from).map(line)).toEqual(["PATCH /issues/1", "GET /issues/1", "GET /issues/1/comments"]);
+  expect(since(from).map(line)).toEqual(["PATCH /issues/1", "GET /issues/1", "GET /issues/1/comments", "GET /issues/1/timeline"]);
   expect(since(from)[0]?.body).toEqual({ title: "Retry the queue" });
   expect(forgejo.issue(1)?.labels.map((label) => label.name)).toEqual(["docs"]);
 });
