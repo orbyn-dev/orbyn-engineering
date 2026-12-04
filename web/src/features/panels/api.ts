@@ -100,9 +100,9 @@ export function stopThreadServer(threadId: string, pid: number) {
   return request<void>("POST", `${thread(threadId)}/servers/${pid}/stop`);
 }
 
-/** `repoId` names the repository of a multi-repository thread whose worktree holds the repo-relative `path`; left out, it is the primary repository (docs/multi-repo.md, "Per-repository Git routes"). */
-export function readThreadFile(threadId: string, path: string, signal?: AbortSignal, repoId?: string) {
-  return request<FileContent>("GET", `${thread(threadId)}/files/content?path=${q(path)}${repoId === undefined ? "" : `&repo_id=${q(repoId)}`}`, undefined, signal);
+/** `repoId` names the repository of a multi-repository thread whose worktree holds the repo-relative `path`; left out, it is the primary repository (docs/multi-repo.md, "Per-repository Git routes"). `full` opens a file past the plain read's cap (`max_bytes`), up to the service's hard limit (`413 file_too_large` above it). */
+export function readThreadFile(threadId: string, path: string, signal?: AbortSignal, repoId?: string, full = false) {
+  return request<FileContent>("GET", `${thread(threadId)}/files/content?path=${q(path)}${repoId === undefined ? "" : `&repo_id=${q(repoId)}`}${full ? "&full=true" : ""}`, undefined, signal);
 }
 
 /** `repo_id` is in the body beside the repo-relative `path`, only for a file of a repository that is not the primary. */

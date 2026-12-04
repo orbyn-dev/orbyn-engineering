@@ -1,0 +1,126 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Viewer } from "../files/FileViewer";
+import { useEditorSessions } from "./editorSessions";
+import { useWorkspace } from "../../../product/state/workspace";
+import { mib } from "./LargeFile";
+
+const MIB = 1_048_576;
+const LOG = "data/export.log";
+const CSV = "id,name,email\n1,Maya Chen,maya@example.com\n2,Jordan Blake,jordan@example.com\n";
+
+/** What the service answers a read of a file over the plain cap: no content, no revision, the size and the cap. */
+const paused = (size: number) => ({ path: "data/export.csv", content: "", revision: "", size, binary: false, truncated: true, max_bytes: 4 * MIB, read_only: false });
+const whole = (size: number, over: object = {}) => ({ path: "data/export.csv", content: CSV, revision: "r1", size, binary: false, truncated: false, max_bytes: 4 * MIB, read_only: false, ...over });
+
+/** The read route: a plain read gets `plain`, a read with `full=true` gets `full` (a status and a body). */
+function serve(plain: object, full: { status: number; body: unknown }) {
+  const urls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url.includes("/api/editors")) return new Response("[]");
+      urls.push(url);
+      return url.includes("full=true") ? new Response(JSON.stringify(full.body), { status: full.status }) : new Response(JSON.stringify(plain));
+    }),
+  );
+  return urls;
+}
+
+function open(path = "data/export.csv") {
+  return render(<Viewer threadId="t" tabId="tab" path={path} line={null} />);
+}
+
+beforeEach(() => {
+  useEditorSessions.setState({ sessions: {}, locked: {} });
+  useWorkspace.setState({ threads: { t: { id: "t", cwd: "/repo" } as never } });
+});
+afterEach(() => vi.restoreAllMocks());
+
+it("editor-large: editor-large: writes sizes in MiB with one decimal only when it has one", () => {
+  expect(mib(Math.round(14.2 * MIB))).toBe("14.2 MiB");
+  expect(mib(48 * MIB)).toBe("48 MiB");
+  expect(mib(4 * MIB)).toBe("4 MiB");
+});
+
+it("editor-large: editor-large: a file over 4 MiB opens nothing, says so and offers Open anyway", async () => {
+  const urls = serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
+  open();
+  expect(await screen.findByText("Not opened · 14.2 MiB.")).toBeInTheDocument();
+  expect(screen.getByText(/Over the 4 MiB limit, so nothing was read\. Open anyway loads the whole file\./)).toBeInTheDocument();
+  expect(screen.getByText("No content: the service answered truncated.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open anyway" })).toBeEnabled();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.queryByText(/\bMB\b/)).not.toBeInTheDocument();
+  // Nothing asks for the whole file until the person does.
+  expect(urls.some((url) => url.includes("full=true"))).toBe(false);
+});
+
+it("editor-large: editor-large: Open anyway reads the whole file, says it may be slow and leaves it editable", async () => {
+  const urls = serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
+  open(LOG);
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  const editor = await screen.findByRole("textbox", { name: "Edit data/export.log" });
+  expect(editor).toHaveValue(CSV);
+  expect(screen.getByText("Opened in full · 14.2 MiB.")).toBeInTheDocument();
+  expect(screen.getByText(/It may be slow to edit\./)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open anyway" })).not.toBeInTheDocument();
+  expect(urls.filter((url) => url.includes("full=true"))).toHaveLength(1);
+  expect(screen.getByText("Saved")).toBeInTheDocument();
+});
+
+it("editor-large: editor-large: a file opened in full is read-only only when the service says read_only", async () => {
+  serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB), { read_only: true }) });
+  open(LOG);
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Opened in full · 14.2 MiB.")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Read data/export.log" })).toHaveValue(CSV);
+  expect(screen.queryByRole("textbox", { name: "Edit data/export.log" })).not.toBeInTheDocument();
+  expect(screen.getByText("Read-only")).toBeInTheDocument();
+});
+
+it("editor-large: editor-large: a CSV opened in full keeps its preview and wears the same notice", async () => {
+  serve(paused(Math.round(14.2 * MIB)), { status: 200, body: whole(Math.round(14.2 * MIB)) });
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Opened in full · 14.2 MiB.")).toBeInTheDocument();
+  expect(screen.getByText("Maya Chen")).toBeInTheDocument();
+});
+
+it("editor-large: editor-large: a file over 32 MiB is refused with file_too_large and offers nothing more", async () => {
+  serve(paused(48 * MIB), { status: 413, body: { code: "file_too_large", message: "This file is too large to open here: 50331648 bytes, over the 33554432 byte limit." } });
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  expect(await screen.findByText("Too large to open here · 48 MiB.")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Over the 32 MiB limit (413 file_too_large).");
+  expect(screen.getByText("No content.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open anyway" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+});
+
+it("editor-large: editor-large: an open in full that fails is shown with the reason and can be tried again", async () => {
+  let answers = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url.includes("/api/editors")) return new Response("[]");
+      if (!url.includes("full=true")) return new Response(JSON.stringify(paused(Math.round(14.2 * MIB))));
+      answers += 1;
+      return answers === 1
+        ? new Response(JSON.stringify({ code: "internal", message: "The disk did not answer." }), { status: 500 })
+        : new Response(JSON.stringify(whole(Math.round(14.2 * MIB))));
+    }),
+  );
+  open(LOG);
+  await userEvent.click(await screen.findByRole("button", { name: "Open anyway" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn’t open export.log.");
+  expect(alert).toHaveTextContent("The disk did not answer.");
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("textbox", { name: "Edit data/export.log" })).toHaveValue(CSV);
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});

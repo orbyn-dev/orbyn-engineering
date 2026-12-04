@@ -22,6 +22,7 @@ import { formatBytes } from "../../../lib/format";
 import { BinaryFile } from "../editor/BinaryFile";
 import { EditorLoading } from "../editor/EditorShell";
 import { FileEditor } from "../editor/FileEditor";
+import { LargeFile, OpenedInFull } from "../editor/LargeFile";
 import { useEditorSessions } from "../editor/editorSessions";
 
 
@@ -117,7 +118,8 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
   const office = officeKind(path);
   // A person's file action in the explorer changed this path: read it again, so a deleted file says it is gone.
   const fileOpVersion = useFileTabRefresh(path);
-  const read = useAsync(`file:${JSON.stringify(foreign ? [threadId, cwd, path, repoId] : [threadId, cwd, media ? "" : path])}:${fileOpVersion}`, async (signal) => {
+  const readKey = `file:${JSON.stringify(foreign ? [threadId, cwd, path, repoId] : [threadId, cwd, media ? "" : path])}:${fileOpVersion}`;
+  const read = useAsync(readKey, async (signal) => {
     // A media element asks for its own bytes: the thread's own checkout skips the read as it always has, while another
     // repository's file reads it only to hear a refusal (an untrusted or missing repository) before an element fails to load.
     const content = media && !foreign ? null : await readThreadFile(threadId, path, signal, repoId);
@@ -125,7 +127,10 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
     return { cwd, path, content };
   });
   // Key changes are cleared by an effect; never expose old bytes in that render.
-  const file = { ...read, data: read.data?.cwd === cwd && read.data.path === path ? read.data.content : null };
+  // editor-large: a file over the plain read's cap that the person asked to open in full, until this read's key changes.
+  const [opened, setOpened] = useState<{ key: string; whole: FileContent } | null>(null);
+  const whole = opened?.key === readKey ? opened.whole : null;
+  const file = { ...read, data: read.data?.cwd === cwd && read.data.path === path ? (whole ?? read.data.content) : null };
   const pushToast = useUi((state) => state.pushToast);
   const [copying, setCopying] = useState(false);
   // Only a complete, non-binary file has text to copy: a media file is never
@@ -159,13 +164,15 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
   // line comments all carry the tab's repo_id (issue #1060).
   const preview = !media && !zip && !office && previewKind(path) !== null;
   const plain = !media && !zip && !office && !preview;
+  // A file of any text kind over the plain read's cap (editor-large): a preview kind such as CSV is paused the same way.
+  const large = !media && !zip && !office && !!file.data?.truncated;
   const editing = plain && !!file.data && !file.data.binary && !file.data.truncated;
   const locked = plain && !!file.data && file.data.binary;
-  // Everything but an error, an unfinished read or a file too big to read in full wears the editor's own frame.
-  const bare = plain && file.status !== "error" && !file.data?.truncated;
+  // Everything but an error wears the editor's own frame, a file over the plain read's cap (editor-large) included.
+  const bare = (plain || large) && file.status !== "error";
   // A rendered preview keeps the bar that reads it, saves it and copies it; the editor carries its own frame, and a
   // refusal is drawn without one.
-  const bar = !bare && (!foreign || (file.status !== "error" && (!plain || !!file.data?.truncated)));
+  const bar = !bare && (!foreign || (file.status !== "error" && !plain));
   const setLock = useEditorSessions((state) => state.lock);
   useEffect(() => {
     setLock(threadId, tabId, locked);
@@ -245,12 +252,17 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, primaryR
         <BinaryFile threadId={threadId} path={path} size={Number(file.data.size)} repoId={repoId} />
       ) : file.data.binary ? (
         <FileBytes threadId={threadId} path={path} size={file.data.size} as="hex" repoId={repoId} />
+      ) : large ? (
+        <LargeFile threadId={threadId} path={path} file={file.data} repoId={repoId} onOpened={(next) => setOpened({ key: readKey, whole: next })} />
       ) : file.data.truncated ? (
         <FileBytes threadId={threadId} path={path} size={file.data.size} as="text" repoId={repoId} />
       ) : editing ? (
-        <FileEditor threadId={threadId} tabId={tabId} path={path} file={file.data} line={line} cwd={cwd} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} locked={worktreeLocked} onReload={file.reload} />
+        <FileEditor threadId={threadId} tabId={tabId} path={path} file={file.data} line={line} cwd={cwd} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} locked={worktreeLocked} openedInFull={whole !== null} onReload={(fresh) => (whole === null ? file.reload() : setOpened({ key: readKey, whole: fresh }))} />
       ) : (
+        <>
+        {whole ? <OpenedInFull size={whole.size} /> : null}
         <FileBody threadId={threadId} cwd={cwd} path={path} file={file.data} line={line} {...(repoId === undefined ? {} : { repoId })} {...(repoName === undefined ? {} : { repoName })} onSaved={file.reload} />
+        </>
       )}
     </div>
   );

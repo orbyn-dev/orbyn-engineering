@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useWaited } from "../../../lib/motion";
 import { formatShortcut } from "../../../product/shell/shortcuts";
 import { IconButton } from "../../../ui/controls";
+import { languageOf } from "./editorModel";
 
 /** The folders and name of a file, with Find and Go to line (off, for a file that has no text to search). */
 function EditorCrumb({ path, disabled }: { path: string; disabled?: boolean }) {
@@ -60,6 +61,24 @@ export function EditorEmpty({ path, icon, title, children, actions }: { path: st
         <h4>{title}</h4>
         <span>{children}</span>
         {actions ? <div className="ed-chips">{actions}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/** editor-large: a file the editor holds no text of (paused over the limit, or too large to open): the folders, a banner, and a line saying there is nothing to show. */
+export function EditorHeld({ path, banner, children }: { path: string; banner: ReactNode; children: ReactNode }) {
+  return (
+    <div className="ed">
+      <EditorCrumb path={path} disabled />
+      {banner}
+      <div className="ed-empty">
+        <span>{children}</span>
+      </div>
+      <div className="ed-status">
+        <span>Ln 1, Col 1</span>
+        <span className="ed-meta">{languageOf(path).label} · UTF-8</span>
+        <span />
       </div>
     </div>
   );

@@ -233,7 +233,7 @@ it("leaves Copy contents disabled for a media file", async () => {
 
 it("leaves Copy contents disabled for a truncated file", async () => {
   serve({ content: "", binary: false, truncated: true, size: 12 * 1024 * 1024 });
-  render(<Viewer threadId="t" tabId="tab" path="huge.log" line={null} onBack={() => undefined} />);
+  render(<Viewer threadId="t" tabId="tab" path="huge.md" line={null} onBack={() => undefined} />);
   expect(await screen.findByRole("button", { name: "Copy contents" })).toBeDisabled();
 });
 
