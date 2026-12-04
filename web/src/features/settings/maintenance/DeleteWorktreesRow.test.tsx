@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { CleanupPreview, CleanupReport } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
@@ -190,4 +190,34 @@ it("names the first three failures and counts the rest", async () => {
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("5 worktrees could not be removed: a (Permission denied), b (Permission denied), c (Permission denied) and 2 more");
   expect(alert).not.toHaveTextContent("d (");
+});
+
+it("keeps the dialog mounted and busy through a preview reload while the deletion is pending", async () => {
+  mock.setCleanupPreview(preview(four));
+  mock.setCleanupRun(four.map((one) => doneRun(one.path.slice("/work/".length))));
+  // Hold the cleanup POST until released; every other request goes on to the mock.
+  const real = globalThis.fetch;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (input.startsWith("/api/storage/cleanup") && !input.includes("preview") && init?.method === "POST") await gate;
+    return real(input, init);
+  }));
+  render(<DeleteWorktreesRow />);
+  await userEvent.click(await screen.findByRole("button", { name: "Delete…" }));
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete 4 worktrees" }));
+  await waitFor(() => expect(cleanups()).toHaveLength(1));
+  // A settings save resolves: the preview is read again while the deletion is still pending.
+  const reads = previewReads().length;
+  act(() => useUi.getState().bumpPreferencesRevision());
+  await waitFor(() => expect(previewReads().length).toBeGreaterThan(reads));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Delete 4 worktrees" })).toBeDisabled();
+  expect(cleanups()).toHaveLength(1);
+  release();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(cleanups()).toHaveLength(1);
 });

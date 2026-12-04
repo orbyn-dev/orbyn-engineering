@@ -96,6 +96,8 @@ export function DeleteWorktreesRow() {
   const [opened, setOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
+  // The preview the dialog was confirmed on, held while the deletion runs: a preview reload must not unmount the dialog or change its list.
+  const [running, setRunning] = useState<CleanupPreview | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const data = preview.data;
@@ -103,18 +105,19 @@ export function DeleteWorktreesRow() {
   // Only a settled failure closes the dialog: while a retry runs, the old error is still held and must not close it again.
   const failed = preview.status === "error" && !preview.refreshing ? preview.error.message : null;
   useEffect(() => {
-    if (opened && failed !== null) { setOpened(false); setError(failed); }
-  }, [opened, failed]);
-  useEffect(() => { if (line === null) setOpened(false); }, [line]);
+    if (opened && running === null && failed !== null) { setOpened(false); setError(failed); }
+  }, [opened, running, failed]);
+  useEffect(() => { if (line === null && running === null) setOpened(false); }, [line, running]);
   // The first read failed and nothing was kept: say so, with a way to read again, where the row would be.
   if (!data && failed !== null) return <SettingGroup><p className="field-error" role="alert">{failed} <Button small onClick={reload}>Retry</Button></p></SettingGroup>;
-  if (!data || line === null) return null;
+  if ((!data || line === null) && running === null) return null;
   const open = () => { setError(null); setOpened(true); void reload(); };
-  const confirming = opened && preview.status === "ready" && !preview.refreshing;
+  const confirming = running === null && opened && preview.status === "ready" && !preview.refreshing;
   // As Delete old files now? does: the dialog closes, a failure shows in the group, and the preview is read again.
   const run = async () => {
     if (pending.current) return;
     pending.current = true;
+    setRunning(data ?? null);
     setError(null);
     try {
       const failures = removalFailures(await runCleanup(KINDS));
@@ -123,14 +126,16 @@ export function DeleteWorktreesRow() {
       if (mounted.current) setError(toFailure(failure).message);
     } finally {
       pending.current = false;
+      if (mounted.current) { setOpened(false); setRunning(null); }
       preview.reload();
     }
   };
   return <SettingGroup>
-    <SettingRow title="Delete settled worktrees" description={line}>
-      <Button small tone="danger" disabled={opened && !confirming} onClick={open}>Delete…</Button>
-    </SettingRow>
-    {confirming ? <DeleteWorktreesDialog preview={data} onClose={() => setOpened(false)} onConfirm={run} /> : null}
+    {line !== null ? <SettingRow title="Delete settled worktrees" description={line}>
+      <Button small tone="danger" disabled={opened && !confirming && running === null} onClick={open}>Delete…</Button>
+    </SettingRow> : null}
+    {running !== null ? <DeleteWorktreesDialog preview={running} onClose={() => setOpened(false)} onConfirm={run} />
+      : confirming && data ? <DeleteWorktreesDialog preview={data} onClose={() => setOpened(false)} onConfirm={run} /> : null}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
   </SettingGroup>;
 }

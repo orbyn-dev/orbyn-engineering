@@ -1115,8 +1115,12 @@ export function createMockApi(options: MockOptions = {}) {
           // Like the service: a `kinds` list, in the body or the query, limits what the run touches; none means every kind.
           const kinds = Array.isArray(data.kinds) ? data.kinds.map(String) : query.get("kinds")?.split(",") ?? null;
           const report = cleanupPreview(Date.now());
-          if (cleanupRunEntries && query.get("dry_run") !== "true") return { status: 200, body: { ...report, dry_run: false, entries: cleanupRunEntries } };
-          const kept = { ...report, entries: kinds ? report.entries.filter((entry) => kinds.includes(entry.kind)) : report.entries };
+          // Configured entries stand in for the default ones, and the kind limit applies to either.
+          const dryRun = query.get("dry_run") === "true";
+          const source = cleanupRunEntries && !dryRun ? cleanupRunEntries : report.entries;
+          const entries = kinds ? source.filter((entry) => kinds.includes(entry.kind)) : source;
+          if (cleanupRunEntries && !dryRun) return { status: 200, body: { ...report, dry_run: false, entries } };
+          const kept = { ...report, entries };
           return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
         }
       case "GET /api/settings":
