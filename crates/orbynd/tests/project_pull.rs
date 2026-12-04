@@ -128,3 +128,33 @@ async fn a_pull_runs_without_the_tracking_ref_and_on_a_branch_with_no_commit() {
     let _ = other;
     service.stop().await;
 }
+
+#[tokio::test]
+async fn a_pull_names_the_upstream_through_the_remotes_fetch_mapping() {
+    let dir = TempDir::new();
+    let (work, _other) = remote_and_clones(&dir);
+    let service = Service::start(&dir.path().join("data"), Options::default());
+
+    let project = service.project(&canonical(&work), true).await;
+    // Only `merge` is set: git's own pull refuses it, so the route says the branch has no upstream.
+    run_git(&work, &["config", "--unset", "branch.main.remote"]);
+    let (status, body) = pull(&service, &project).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["message"], "This branch has no upstream to pull from.");
+
+    // The remote's branches land under another name, and the tracking ref is not there yet.
+    run_git(&work, &["config", "branch.main.remote", "origin"]);
+    run_git(
+        &work,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/company/*",
+        ],
+    );
+    run_git(&work, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    let (status, body) = pull(&service, &project).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["upstream"], "company/main", "{body}");
+    service.stop().await;
+}
