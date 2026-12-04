@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 describe("Undo after the engine started", () => {
-  it("says it stops the run, really cancels it and tells the person it did", async () => {
+  it("english-undo: says it stops the run, really cancels it and tells the person it did", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Enter}");
     expect(await screen.findByText(/Undo stops the run that started/)).toBeTruthy();
@@ -166,10 +166,13 @@ describe("the service proposes a command (typed field)", () => {
     answer("Try this.\n<proposed_command>rm -rf x</proposed_command>");
     expect(document.querySelector(".term-proposal")).toBeNull();
   });
-  it("shows the command as plain text with Run, Edit and Cancel, and writes nothing by itself", async () => {
+  it("english-proposed: shows the command as plain text with Run, Edit and Cancel, and writes nothing by itself", async () => {
     await asked();
     propose("git diff --name-only main...HEAD");
     expect(await screen.findByText("git diff --name-only main...HEAD")).toBeTruthy();
+    expect(screen.getByText("Claude proposes a command")).toBeTruthy();
+    expect(screen.getByText("Not run")).toBeTruthy();
+    expect(screen.getByText("Lists the files changed. It does not change files.")).toBeTruthy();
     expect(screen.getByText(/It does not run until you press Run/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();

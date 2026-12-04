@@ -604,7 +604,7 @@ describe("connection states in the panel", () => {
     expect(screen.getByText("You’re offline.")).toBeInTheDocument();
   });
 
-  it("says Diff is waiting for the Orbyn service when it does not answer", () => {
+  it("conn-service-down: says Diff is waiting for the Orbyn service when it does not answer", () => {
     useConnection.setState({ serviceDown: true });
     useUi.setState({ panelTab: "diff" });
     panel();
@@ -619,7 +619,7 @@ describe("connection states in the panel", () => {
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
   });
 
-  it("tells each tab what is waiting while the service is away, and leaves the Browser usable", () => {
+  it("conn-service-down-files, conn-service-down-activity, conn-service-down-side: tells each tab what is waiting while the service is away, and leaves the Browser usable", () => {
     useConnection.setState({ serviceDown: true });
     const lines: [RightTab, string][] = [
       [FILE, "Files open again as soon as it is back."],

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
 import type {
@@ -14,6 +14,7 @@ import type {
   WireThreadEvent,
 } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
+import { useConnection } from "../../../product/state/connection";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -515,5 +516,27 @@ describe("Composer", () => {
     expect(screen.getAllByText("Unmanaged").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Orbyn cannot ask before Kiro acts.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+  });
+});
+
+describe("Composer while the Orbyn service is away", () => {
+  afterEach(() => useConnection.setState({ serviceDown: false, restarting: false }));
+
+  it("conn-service-down: keeps the draft, says sending waits for the Orbyn service, and Send is unavailable", () => {
+    useConnection.setState({ serviceDown: true });
+    useUi.setState({ drafts: { t1: "Fix the redirect" } });
+    setup();
+    expect(box()).toHaveValue("Fix the redirect");
+    expect(box()).toHaveAttribute("placeholder", "Your draft is kept. Sending waits for the Orbyn service.");
+    expect(screen.getByRole("button", { name: "Send, unavailable" })).toBeDisabled();
+  });
+
+  it("conn-service-restart: a restarting service keeps the draft and Send stays unavailable", () => {
+    useConnection.setState({ serviceDown: true, restarting: true });
+    useUi.setState({ drafts: { t1: "Fix the redirect" } });
+    setup();
+    expect(box()).toHaveValue("Fix the redirect");
+    expect(box()).toHaveAttribute("placeholder", "Your draft is kept. Sending waits for the Orbyn service.");
+    expect(screen.getByRole("button", { name: "Send, unavailable" })).toBeDisabled();
   });
 });
