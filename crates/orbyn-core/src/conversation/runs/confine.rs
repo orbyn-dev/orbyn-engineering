@@ -75,7 +75,7 @@ impl RunManager {
         checkout: &Path,
         confinement: Confinement,
     ) -> Result<Confinement> {
-        use crate::host::confine::read_only::close_checkout;
+        use crate::host::confine::read_only::{UserGit, close_checkout};
         let Some(brief) = self.store.crew_brief(task_id)? else {
             return Err(CoreError::EngineUnavailable(
                 "A crew worker could not be restricted to its files: its brief is not there."
@@ -91,7 +91,7 @@ impl RunManager {
                 (path.to_owned(), tree)
             })
             .collect();
-        close_checkout(confinement, checkout, &writable)
+        close_checkout(confinement, checkout, &writable, &UserGit::from_process())
     }
 }
 

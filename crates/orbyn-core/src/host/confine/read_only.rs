@@ -15,6 +15,10 @@
 //! Git folders, which for a linked worktree are the main checkout's `.git` and `.git/worktrees/<name>`. A worker still writes the
 //! index, objects, refs, logs, `info/exclude` and the rest it needs; `git config` and `git remote` writes, and the upstream a branch
 //! started at a remote branch records, are refused.
+//!
+//! Git also applies the person's own settings to every repository, so `UserGit` closes the global config and credential files (read-only,
+//! with their link targets, whether or not they exist yet), and `git_control_paths` closes each submodule's hooks and config. See
+//! `docs/crew/protocol/SPEC.md` for what stays open.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -129,14 +133,224 @@ pub fn close_checkout(
     confinement: Confinement,
     checkout: &Path,
     writable: &[Writable],
+    user_git: &UserGit,
 ) -> Result<Confinement> {
+    user_git.refuse_relative_files()?;
     let Some(tracked) = tracked_files(checkout)? else {
-        return Ok(confinement);
+        // Not a work tree: the person's own Git settings still apply to every repository Orbyn runs Git in.
+        return confinement.with_git_control(&user_git.paths()?);
     };
-    let git = git_control_paths(checkout)?;
+    let mut git = git_control_paths(checkout)?;
+    git.extend(user_git.paths()?);
     confinement
         .with_read_only(checkout, &outside_writable(&tracked, writable))?
         .with_git_control(&git)
+}
+
+/// Where the person's own Git settings live, read from the core's environment and never the worker's: Git applies these to every
+/// repository, so a `core.fsmonitor`, `alias.*`, `core.hooksPath` or `include.path` there would run a program as the person the first
+/// time Orbyn runs Git in any checkout. A worker may read them (Git has to), not write, create, rename or remove them.
+#[derive(Clone, Debug, Default)]
+pub struct UserGit {
+    /// The person's home folders: `HOME` (else `USERPROFILE`), which Git reads, and the account's own home, which Git falls back to.
+    pub homes: Vec<PathBuf>,
+    /// `XDG_CONFIG_HOME`, when the core has it set.
+    pub xdg_config_home: Option<PathBuf>,
+    /// Files the core's own environment points Git at (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`).
+    pub config_files: Vec<PathBuf>,
+}
+
+impl UserGit {
+    pub fn from_process() -> Self {
+        let mut homes = Vec::new();
+        for home in [crate::util::home_dir(), crate::util::account_home()]
+            .into_iter()
+            .flatten()
+        {
+            if !homes.contains(&home) {
+                homes.push(home);
+            }
+        }
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        Self {
+            homes,
+            xdg_config_home: var("XDG_CONFIG_HOME"),
+            config_files: ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"]
+                .iter()
+                .filter_map(|name| var(name))
+                .collect(),
+        }
+    }
+
+    /// Git takes `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` as a file name, and a relative one resolves against whichever folder
+    /// Git runs in, which no rule can name; a worker could create that file in a checkout. Refused, not ignored. An empty one is
+    /// the way to say "no file" and stays no rule.
+    fn refuse_relative_files(&self) -> Result<()> {
+        match self
+            .config_files
+            .iter()
+            .chain(&self.xdg_config_home)
+            .find(|file| !file.as_os_str().is_empty() && !file.is_absolute())
+        {
+            Some(file) => Err(read_only_refusal(format!(
+                "{} is a relative Git settings name",
+                file.display()
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// The global config, attributes, ignore and credential files, and the folders that hold them, with each link's target: Git's
+    /// `~/.gitconfig`, the `git` folder of `XDG_CONFIG_HOME` (else `~/.config`) and `~/.git-credentials`. A name that is empty or
+    /// relative names nothing Git would read, so it makes no rule. A path that does not exist yet is named as it would be made.
+    fn paths(&self) -> Result<Vec<PathBuf>> {
+        let mut named: Vec<PathBuf> = Vec::new();
+        for home in self.homes.iter().filter(|home| home.is_absolute()) {
+            named.push(home.join(".gitconfig"));
+            named.push(home.join(".config/git"));
+            named.push(home.join(".git-credentials"));
+        }
+        if let Some(xdg) = self.xdg_config_home.iter().find(|xdg| xdg.is_absolute()) {
+            named.push(xdg.join("git"));
+        }
+        named.extend(
+            self.config_files
+                .iter()
+                .filter(|file| file.is_absolute())
+                .cloned(),
+        );
+        let mut found = Vec::new();
+        for path in named {
+            // A folder between the home and the file may itself be a link (`~/.config -> ~/dotfiles/config`): replaced, it would
+            // send Git to other settings, so its own name is closed along with its target.
+            for folder in path.ancestors().skip(1) {
+                let below_home = self
+                    .homes
+                    .iter()
+                    .any(|home| folder.starts_with(home) && folder != home.as_path());
+                if below_home && folder.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                    closed_names(folder, &mut found)?;
+                }
+            }
+            closed_names(&path, &mut found)?;
+            // The names Git reads by name are closed without listing the folder, which may not be listable.
+            if path.is_dir() {
+                for name in ["config", "attributes", "ignore"] {
+                    closed_names(&path.join(name), &mut found)?;
+                }
+                // A link inside a settings folder (`config -> ~/dotfiles/gitconfig`) leads out of it.
+                match std::fs::read_dir(&path) {
+                    Ok(entries) => {
+                        for entry in entries {
+                            let entry = entry.map_err(|error| {
+                                read_only_refusal(format!(
+                                    "{} could not be listed ({error})",
+                                    path.display()
+                                ))
+                            })?;
+                            closed_names(&entry.path(), &mut found)?;
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(read_only_refusal(format!(
+                            "{} could not be listed ({error})",
+                            path.display()
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// `path` as the sandbox sees it (its folders resolved, its own name kept, so a file that does not exist yet is still named) and, for
+/// a link, every place a write through it lands, including a target that does not exist yet. Added to `found` without repeats.
+fn closed_names(path: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+    let mut current = path.to_path_buf();
+    // More than the 32 links the system itself follows, so a chain that resolves anywhere is followed to its end.
+    for _ in 0..40 {
+        let named = anchored(&current);
+        // A name that is not there yet is closed at its highest missing folder: a link made there (`ln -s /elsewhere ~/.config`) would
+        // lead every name below it somewhere else.
+        let closed = highest_missing(&named);
+        if !found.contains(&closed) {
+            found.push(closed);
+        }
+        let Ok(target) = std::fs::read_link(&named) else {
+            return Ok(());
+        };
+        current = named
+            .parent()
+            .map_or(target.clone(), |dir| dir.join(target));
+    }
+    // A chain this long ends nowhere known: the last target would stay writable, so the worker is refused.
+    Err(read_only_refusal(format!(
+        "{} leads through more links than a profile follows",
+        path.display()
+    )))
+}
+
+/// `path`, or when it is not there, the highest folder above it that is not there either.
+fn highest_missing(path: &Path) -> PathBuf {
+    let missing = |path: &Path| path.symlink_metadata().is_err();
+    let mut highest = path;
+    while missing(highest)
+        && let Some(parent) = highest.parent()
+        && missing(parent)
+    {
+        highest = parent;
+    }
+    highest.to_path_buf()
+}
+
+/// The path with its longest existing part resolved, which is how the sandbox compares it.
+fn anchored(path: &Path) -> PathBuf {
+    if let Some(name) = path.file_name()
+        && let Some(parent) = path.parent()
+    {
+        if let Ok(parent) = std::fs::canonicalize(parent) {
+            return parent.join(name);
+        }
+        return anchored(parent).join(name);
+    }
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The checkout of every submodule under `dir`, and of the submodules of those, as far as they are initialized: each one's `.git`
+/// names the folder Git reads its hooks and config from.
+fn submodule_checkouts(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> {
+    let refuse = |why: &str| read_only_refusal(why.to_owned());
+    if depth > 8 {
+        return Err(refuse("its submodules nest deeper than a profile follows"));
+    }
+    let listed = git_in(dir, &["ls-files", "-s", "-z"])
+        .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
+    if !listed.status.success() {
+        // A submodule that is not initialized has no index to list: its checkout holds nothing to close further down.
+        return if depth == 0 {
+            Err(refuse("Git could not list the checkout's submodules"))
+        } else {
+            Ok(())
+        };
+    }
+    for entry in listed.stdout.split(|byte| *byte == 0) {
+        let Some(rest) = entry.strip_prefix(b"160000 ") else {
+            continue;
+        };
+        let Some(tab) = rest.iter().position(|byte| *byte == b'\t') else {
+            continue;
+        };
+        let name = std::str::from_utf8(&rest[tab + 1..])
+            .map_err(|_| refuse("a submodule has a name that is not text"))?;
+        let sub = dir.join(name);
+        found.push(sub.clone());
+        if sub.join(".git").exists() {
+            submodule_checkouts(&sub, depth + 1, found)?;
+        }
+    }
+    Ok(())
 }
 
 /// The places that make Git run a program or load settings for `checkout`, as absolute paths no worker process may write, rename
@@ -178,16 +392,10 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
     };
     let (git_dir, common, top) = (real(git_dir)?, real(common)?, real(top)?);
     let mut found: Vec<PathBuf> = Vec::new();
+    let mut failed: Option<crate::error::CoreError> = None;
     let mut add = |path: PathBuf| {
-        // The name as given and, when it is a link, where it leads: a write through the link lands at the target.
-        if let Ok(target) = std::fs::canonicalize(&path)
-            && target != path
-            && !found.contains(&target)
-        {
-            found.push(target);
-        }
-        if !found.contains(&path) {
-            found.push(path);
+        if let Err(error) = closed_names(&path, &mut found) {
+            failed.get_or_insert(error);
         }
     };
     add(common.join("hooks"));
@@ -203,6 +411,53 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
     if dot_git.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
         add(dot_git);
     }
+    // Submodules: each module's Git folder has its own `hooks` and `config`, which Git reads when it runs inside the submodule.
+    let mut module_roots = vec![common.join("modules")];
+    if git_dir != common {
+        module_roots.push(git_dir.join("modules"));
+    }
+    for root in &module_roots {
+        let mut dirs = Vec::new();
+        if root.exists() {
+            module_git_dirs(root, 0, &mut dirs).map_err(|why| refuse(&why))?;
+        } else {
+            // No module exists, so none can be made for a submodule added during the turn (`mkdir -p .git/modules/x/hooks`).
+            add(root.clone());
+        }
+        for dir in dirs {
+            add(dir.join("hooks"));
+            add(dir.join("config"));
+            add(dir.join("config.worktree"));
+            // Git reads a module folder's hooks and config from the folder `commondir` names, so closed even when absent.
+            add(dir.join("commondir"));
+        }
+    }
+    // Each submodule's checkout holds a `.git` file naming its module folder; rewritten, it points Git at another folder. An
+    // embedded `.git` folder has its own hooks and config instead.
+    let own = real(
+        checkout
+            .to_str()
+            .ok_or_else(|| refuse("the checkout has a name that is not text"))?,
+    )?;
+    let mut submodules = Vec::new();
+    submodule_checkouts(&own, 0, &mut submodules)?;
+    for sub in submodules {
+        let dot_git = sub.join(".git");
+        if dot_git.is_dir() && dot_git.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            for part in ["hooks", "config", "config.worktree"] {
+                add(dot_git.join(part));
+            }
+        } else {
+            add(dot_git);
+        }
+        // The Git folder Git names for the submodule (a relative `gitdir:` may lead outside the module folders) and a
+        // `core.hooksPath` it sets get the same closure as the checkout's own.
+        if sub.join(".git").exists() {
+            for path in git_control_paths(&sub)? {
+                add(path);
+            }
+        }
+    }
     // `core.hooksPath` outside the checkout. One inside it is a tracked or leased path, left to the lease and the scope check.
     // Compared with the checkout, not the repository's top: a checkout that is a subfolder has its own files only under it.
     let hooks = Path::new(hooks);
@@ -214,7 +469,51 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
             add(hooks);
         }
     }
+    if let Some(error) = failed {
+        return Err(error);
+    }
     Ok(found)
+}
+
+/// The Git folders under a `modules` folder: a folder holding `HEAD` is one, and its own `modules` folder is searched too; any other
+/// folder is a namespace (a module named `a/b`) and is searched. More than [`MAX_PATHS`] of them, or a tree deeper than a real one
+/// goes, is an error: the profile could not name them, and the worker is refused rather than started with fewer rules.
+fn module_git_dirs(
+    root: &Path,
+    depth: usize,
+    found: &mut Vec<PathBuf>,
+) -> std::result::Result<(), String> {
+    if depth > 16 {
+        return Err("its checkout's submodules are nested too deeply".to_owned());
+    }
+    let entries = std::fs::read_dir(root)
+        .map_err(|error| format!("{} cannot be read ({error})", root.display()))?;
+    // An entry that cannot be read is an error, not a module folder left without rules.
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| format!("{} cannot be listed ({error})", root.display()))?;
+        names.push(entry.path());
+    }
+    names.sort();
+    for path in names {
+        if !path.is_dir() {
+            continue;
+        }
+        if path.join("HEAD").exists() {
+            found.push(path.clone());
+            if found.len() > MAX_PATHS {
+                return Err("its checkout has more submodules than a profile can name".to_owned());
+            }
+            let inner = path.join("modules");
+            if inner.is_dir() {
+                module_git_dirs(&inner, depth + 1, found)?;
+            }
+        } else {
+            module_git_dirs(&path, depth + 1, found)?;
+        }
+    }
+    Ok(())
 }
 
 /// HEAD is a branch that has no commit yet. Only this lets the committed list be empty; a ref that exists but cannot be read is not it.
