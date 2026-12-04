@@ -527,13 +527,15 @@ async fn run_protocol(
 ) {
     let (rpc, mut inbound) = RpcClient::start(process.stdin, process.stdout, true);
     let agent_label;
+    let async_turns;
     let opened = tokio::select! {
         biased;
         () = cancel.cancelled() => Err(StartFailure::core(CoreError::RunClosed)),
         result = open_session(&rpc, &mut inbound, &spec, &slot, &notes.id) => result,
     };
     let session = match opened {
-        Ok((session, persistent, agent)) => {
+        Ok((session, persistent, agent, v2_wire)) => {
+            async_turns = v2_wire;
             notes.started();
             agent_label = agent_label_for(&agent, &path);
             if persistent
@@ -572,9 +574,20 @@ async fn run_protocol(
     let mut mapper = UpdateMapper::default();
     let mut sent = 0usize;
     let mut cancel_sent = false;
+    // Version 2: `session/prompt` answers when the prompt is accepted, and the turn ends on
+    // the idle `state_update` that follows. `accepted` is the first, `idle` the second.
+    let mut accepted = false;
+    let mut idle: Option<Value> = None;
+    let idle_deadline = tokio::time::Instant::now() + PROMPT_TIMEOUT;
     // The re-advert correction in flight, joined before the run acts on the prompt's answer (see below).
     let mut correction: Option<tokio::task::JoinHandle<()>> = None;
     let outcome = loop {
+        if let Some(update) = idle.as_ref().filter(|_| accepted) {
+            if let Some(correction) = correction.take() {
+                let _ = tokio::time::timeout(KIRO_CORRECTION_TIMEOUT, correction).await;
+            }
+            break stop_outcome_after(update, sent, &agent_label);
+        }
         tokio::select! {
             biased;
             () = cancel.cancelled(), if !cancel_sent => {
@@ -585,6 +598,9 @@ async fn run_protocol(
             }
             () = tokio::time::sleep(CANCEL_GRACE), if cancel_sent => {
                 break EngineOutcome::Cancelled;
+            }
+            () = tokio::time::sleep_until(idle_deadline), if accepted => {
+                break EngineOutcome::Failed("The agent did not finish its turn in time.".into());
             }
             message = inbound.recv() => {
                 match message {
@@ -604,6 +620,9 @@ async fn run_protocol(
                                 }
                                 sent += 1;
                             }
+                            if async_turns && sessions::is_idle_update(update) {
+                                idle = Some(update.clone());
+                            }
                         }
                     }
                     Some(Inbound::Request { id, method, params }) => {
@@ -619,9 +638,14 @@ async fn run_protocol(
                     }
                 }
             }
-            result = &mut prompt_call => {
+            result = &mut prompt_call, if !accepted => {
                 // Updates sent before the reply are already queued; drain them.
                 while let Ok(message) = inbound.try_recv() {
+                    // A request drained here (a permission ask) still needs its answer, or the agent waits on it.
+                    if let Inbound::Request { id, method, params } = message {
+                        answer_request(&rpc, &events, &cancel, id, method, params);
+                        continue;
+                    }
                     if let Inbound::Notification { method, params } = message
                         && method == "session/update"
                         && about_session(&params, &session)
@@ -638,7 +662,17 @@ async fn run_protocol(
                             let _ = events.send(event).await;
                             sent += 1;
                         }
+                        if async_turns && sessions::is_idle_update(update) {
+                            idle = Some(update.clone());
+                        }
                     }
+                }
+                // A version 2 agent that still names the stop reason in the reply (as version 1
+                // does) has ended the turn there.
+                if async_turns && result.as_ref().is_ok_and(|reply| reply.get("stopReason").is_none()) {
+                    // Accepted: the turn's end is the idle update, now or later.
+                    accepted = true;
+                    continue;
                 }
                 // A correction fired from an advert must land before the run acts on (or ends with) the prompt's
                 // answer, so it is joined here, bounded: no later prompt step can race ahead of it, and an
@@ -739,7 +773,7 @@ async fn open_session(
     spec: &RunSpec,
     slot: &SignInSlot,
     engine: &str,
-) -> std::result::Result<(String, bool, (String, String)), StartFailure> {
+) -> std::result::Result<(String, bool, (String, String), bool), StartFailure> {
     if spec
         .resume
         .as_deref()
@@ -824,7 +858,12 @@ async fn open_session(
         .map_err(|error| {
             StartFailure::core_at(error, "the agent did not take the supervised setting")
         })?;
-    Ok((id, persistent, agent_info(&init)))
+    Ok((
+        id,
+        persistent,
+        agent_info(&init),
+        sessions::is_v2_wire(&init),
+    ))
 }
 
 /// Initializes and opens a session, returning its id and the agent's whole reply.
@@ -881,12 +920,45 @@ fn agent_label_for((name, version): &(String, String), path: &str) -> String {
 }
 
 async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure> {
-    let init = rpc
-        .call_detailed("initialize", sessions::initialize_params(), CALL_TIMEOUT)
+    let v2 = sessions::v2_enabled();
+    let mut refused = false;
+    let first = match rpc
+        .call_detailed("initialize", sessions::offer(v2), CALL_TIMEOUT)
         .await
-        .map_err(|error| StartFailure::agent(error, "the agent did not answer its handshake"))?;
-    sessions::check_version(&init).map_err(StartFailure::core)?;
-    Ok(init)
+    {
+        Ok(init) => sessions::accept_version(init, v2).map_err(|error| {
+            refused = true;
+            StartFailure::core(error)
+        }),
+        Err(error) => {
+            // Only an answer that refused the offer is worth a second try: a closed pipe or a
+            // timeout would fail again.
+            refused = error.code.is_some();
+            Err(StartFailure::agent(
+                error,
+                "the agent did not answer its handshake",
+            ))
+        }
+    };
+    match first {
+        Ok(init) => {
+            tracing::debug!(version = ?init.get("protocolVersion"), "ACP handshake");
+            Ok(init)
+        }
+        Err(failure) if !v2 || !refused => Err(failure),
+        Err(_) => {
+            // An agent that errors on an offer of version 2 (an unknown field or version) gets
+            // the plain version 1 handshake once, as it did before version 2 was offered.
+            tracing::info!("the agent refused ACP version 2; trying version 1");
+            let init = rpc
+                .call_detailed("initialize", sessions::initialize_params_v1(), CALL_TIMEOUT)
+                .await
+                .map_err(|error| {
+                    StartFailure::agent(error, "the agent did not answer its handshake")
+                })?;
+            sessions::accept_version(init, v2).map_err(StartFailure::core)
+        }
+    }
 }
 
 fn mcp_servers(init: &Value, url: Option<&str>, run_dir: &std::path::Path) -> Value {

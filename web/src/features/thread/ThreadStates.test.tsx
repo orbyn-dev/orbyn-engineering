@@ -1,9 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/types";
 import { LimitBanner } from "./ThreadBanners";
 import { TimelineRow } from "./items";
-import type { ThreadItem } from "../../product/timeline/types";
+import type { StoppedItem, ThreadItem } from "../../product/timeline/types";
 import { emptyLog } from "../../product/timeline/projection";
 import { ArchivedBanner, CompactingStep, useCompacting, useThreadChip } from "./ThreadStates";
 import { useThreadLogs } from "../../product/state/threadLogs";
@@ -19,13 +19,13 @@ const load = (items: ThreadItem[]) => useThreadLogs.setState((state) => ({ logs:
 beforeEach(() => useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} }));
 afterEach(() => vi.useRealTimers());
 
-it("marks where a run was stopped, with the time, and keeps it in view", () => {
+it("x-chat-interrupted: marks where a run was stopped, with the time, and keeps it in view", () => {
   const notice: ThreadItem = { kind: "notice", key: "n", seq: 2, runId: "r1", ts: "2026-11-08T14:02:00Z", tone: "neutral", text: "Stopped", code: "run_stopped" };
   render(<TimelineRow entry={notice} live={false} tools={[]} />);
   expect(screen.getByText(/Stopped/)).toHaveTextContent(/^Stopped · /);
 });
 
-it("shows the compact step while a compact run is going, and not for any other run", () => {
+it("x-chat-compacting: shows the compact step while a compact run is going, and not for any other run", () => {
   load([user("/compact")]);
   const view = render(<CompactingStep thread={{ ...thread, active_run: running }} />);
   expect(screen.getByRole("status")).toHaveTextContent("Compacting");
@@ -33,6 +33,24 @@ it("shows the compact step while a compact run is going, and not for any other r
   load([user("hello")]);
   render(<CompactingStep thread={{ ...thread, active_run: running }} />);
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("x-chat-compacting: says the size the compact started from, and that files, the plan and messages are kept", () => {
+  load([user("/compact")]);
+  useThreadLogs.setState((state) => ({ logs: { ...state.logs, t: { ...emptyLog, items: [user("/compact")], usage: { total_tokens: 184_000, context_window: 200_000 } } } }));
+  render(<CompactingStep thread={{ ...thread, active_run: running }} />);
+  const step = screen.getByRole("status");
+  expect(step).toHaveTextContent("Compacting · 184k tokens");
+  expect(step).toHaveTextContent("Files, the plan and your messages are kept. Older tool output is summarised.");
+  expect(step.querySelector(".spin")).not.toBeNull();
+});
+
+it("x-chat-archived: offers Fork to new thread beside Unarchive once the thread has a run to fork from", () => {
+  load([user("Find out why login sends people back to /home.")]);
+  render(<ArchivedBanner thread={thread} />);
+  expect(screen.getByRole("status")).toHaveTextContent("This thread is archived and read-only.");
+  expect(screen.getByRole("button", { name: "Fork to new thread" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Unarchive" })).toBeEnabled();
 });
 
 it("tells the composer to wait only while compacting", () => {
@@ -47,7 +65,7 @@ it("tells the composer to wait only while compacting", () => {
   expect(seen).toEqual([true, false]);
 });
 
-it("says an archived thread is read-only, with Unarchive, and not unarchivable until its folder is back", () => {
+it("x-chat-archived: says an archived thread is read-only, with Unarchive, and not unarchivable until its folder is back", () => {
   const view = render(<ArchivedBanner thread={thread} />);
   expect(screen.getByText("This thread is archived and read-only.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Unarchive" })).toBeEnabled();
@@ -56,7 +74,7 @@ it("says an archived thread is read-only, with Unarchive, and not unarchivable u
   expect(screen.getByRole("button", { name: "Unarchive" })).toBeDisabled();
 });
 
-it("counts down a rate limit outside the live region, and ends the wait at zero", () => {
+it("x-chat-ratelimit: counts down a rate limit outside the live region, and ends the wait at zero", () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-08T14:00:00Z"));
   const limited = { ...thread, lifecycle: { ...thread.lifecycle!, limit: { message: "Usage limit reached.", stopped_at: "2026-11-08T13:58:00Z", resets_at: "2026-11-08T14:02:14Z", resume_at: null } } };
@@ -108,4 +126,51 @@ it("labels a stopped Claude or Codex subagent Subagent, a shell Shell and anythi
   const { container } = render(<TimelineRow entry={item} live={false} tools={[]} />);
   const kinds = [...container.querySelectorAll(".stopped-kind")].map((el) => el.textContent);
   expect(kinds).toEqual(["Subagent", "Subagent", "Shell", "Background task"]);
+});
+
+const stoppedItem = (tasks: StoppedItem["tasks"]): StoppedItem => ({
+  kind: "stopped", key: "stopped:r1", seq: 3, runId: "r1", ts: "", tasks,
+});
+const stoppedRows = () =>
+  [...screen.getByRole("region", { name: "Stopped when the run ended" }).querySelectorAll(".stopped-row")].map((row) => row.textContent);
+
+it("thread-background-stopped-narrow: says Stopped when the run ended with one Type · description row for a shell and a subagent, and nothing to press; the long description is kept whole", () => {
+  const long = "Review every caller of after() in the auth module for open redirects and report any that pass the next parameter through unchecked";
+  render(
+    <TimelineRow
+      entry={stoppedItem([
+        { taskId: "s", taskType: "local_bash", description: "pnpm dev --port 5173" },
+        { taskId: "a", taskType: "local_agent", description: long },
+      ])}
+      live={false}
+      tools={[]}
+    />,
+  );
+  expect(screen.getByText("Stopped when the run ended")).toBeVisible();
+  expect(stoppedRows()).toEqual(["Shell · pnpm dev --port 5173", `Subagent · ${long}`]);
+  expect(within(screen.getByRole("region", { name: "Stopped when the run ended" })).queryAllByRole("button")).toHaveLength(0);
+});
+
+it("thread-background-stopped-many, thread-background-stopped-many-narrow: lists five tasks one row each in the order the engine reported them, with no grouping or count, and a task with no description shows its type alone", () => {
+  render(
+    <TimelineRow
+      entry={stoppedItem([
+        { taskId: "a1", taskType: "local_agent", description: "Review callers of after()" },
+        { taskId: "a2", taskType: "local_agent", description: "Check the login tests for stale redirects" },
+        { taskId: "s1", taskType: "local_bash", description: "pnpm dev --port 5173" },
+        { taskId: "s2", taskType: "local_bash", description: "pnpm typecheck --watch" },
+        { taskId: "m1", taskType: "monitor", description: null },
+      ])}
+      live={false}
+      tools={[]}
+    />,
+  );
+  expect(stoppedRows()).toEqual([
+    "Subagent · Review callers of after()",
+    "Subagent · Check the login tests for stale redirects",
+    "Shell · pnpm dev --port 5173",
+    "Shell · pnpm typecheck --watch",
+    "Background task",
+  ]);
+  expect(screen.getAllByText("Stopped when the run ended")).toHaveLength(1);
 });

@@ -505,7 +505,7 @@ async fn tap_swipe_and_type_text_need_a_booted_device() {
 #[tokio::test]
 async fn a_second_pointer_action_is_device_busy() {
     let fake = Fake::new();
-    fake.set("action_delay_ms", 500);
+    fake.hold_actions();
     let devices = Arc::new(fake.devices());
     let first = {
         let devices = devices.clone();
@@ -528,6 +528,7 @@ async fn a_second_pointer_action_is_device_busy() {
     assert_eq!(error.code(), "device_busy");
     assert_eq!(error.status(), 409);
     assert_eq!(error.public_message(), DEVICE_BUSY_MESSAGE);
+    fake.release_actions();
     first.await.unwrap().unwrap();
 }
 

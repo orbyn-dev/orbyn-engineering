@@ -18,9 +18,10 @@ name: CI
 # packaging, Windows or macOS only code) gets the same full run on demand: add the
 # `full-ci` label, or run this workflow by hand on the branch. The label runs everything
 # on every OS on each push while it stays on the pull request.
-# Branch protection requires only Cheap checks, Rust (linux) and Web. The other check names
-# below still run on every event and pass when their heavy job was left out by design;
-# main needs them. If a merge turns main red, the person who merged it fixes or reverts it.
+# The ruleset on main requires one code-owner approval and no status checks, so no check
+# name below gates a merge; the names below are the ones these jobs report, and each passes
+# when its heavy job was left out by design. If a merge turns main red, the person who
+# merged it fixes or reverts it.
 on:
   push:
     branches: [main]
@@ -42,11 +43,11 @@ concurrency:
 jobs:
   # Decides which checks a pull request can affect. A heavy job the change cannot affect
   # is skipped at the job level, so it never takes a runner or waits in the queue. A
-  # skipped matrix job reports under its unexpanded name, so no required check is a heavy
-  # job: each required name belongs to a small always-running job (the "required checks"
+  # skipped matrix job reports under its unexpanded name, so no aggregate name is a heavy
+  # job: each aggregate name belongs to a small always-running job (the "aggregate checks"
   # below) that passes when the heavy job succeeded or was skipped by the scope, and fails
   # when it failed, was cancelled, or was skipped although the scope asked for it.
-  # scripts/check_ci_required_names.py keeps every required name produced exactly once.
+  # scripts/check_ci_required_names.py keeps each of these names produced exactly once.
   # Pushes to main, nightly, manual runs, a pull request with the `full-ci` label and any
   # path this does not recognise run everything on every OS. Any other pull request runs the
   # light set: only the Rust (Linux) and Web scopes below can be true.
@@ -110,8 +111,8 @@ jobs:
 
   # Format, types and lint, in about a minute and a half. The Linux Rust and Web jobs no longer
   # wait for it: they start with it, which takes it off the critical path (they used to start
-  # only after it ended). The required aggregates below still need it and fail when it failed,
-  # so a lint failure still turns the required check red; the heavy jobs now finish their run
+  # only after it ended). The aggregate jobs below still need it and fail when it failed,
+  # so a lint failure still turns the aggregate check red; the heavy jobs now finish their run
   # instead of being skipped. The Windows, macOS and browser jobs still wait for it.
   lint:
     name: Cheap checks
@@ -240,8 +241,8 @@ jobs:
           git diff --exit-code --stat -- web/src/generated
 
   # Rust on Linux, lint half: clippy in its own job so it runs beside the tests, not inside
-  # them. Same runner, scope and timeout as rust-linux-build, but its own cache key: a check build shares no artifacts with the test build, and one key would let whichever job finishes first on main save a cache the other cannot use. Not a required name:
-  # the required "Rust (linux)" aggregate below needs it.
+  # them. Same runner, scope and timeout as rust-linux-build, but its own cache key: a check build shares no artifacts with the test build, and one key would let whichever job finishes first on main save a cache the other cannot use. Not an aggregate name:
+  # the "Rust (linux)" aggregate below needs it.
   rust-linux-clippy:
     name: Rust clippy (ubuntu-24.04)
     needs: changes
@@ -266,7 +267,7 @@ jobs:
           node-version: 22
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
-  # The required "Rust (linux)" check; see the note on the changes job. It needs the test shard
+  # The "Rust (linux)" aggregate check; see the note on the changes job. It needs the test shard
   # job and the clippy job. A matrix job reports one result (success only when both shards
   # succeeded), so the aggregate passes only when that and clippy succeeded or the scope left both out.
   rust-linux:
@@ -322,7 +323,7 @@ jobs:
           git add --intent-to-add web/src/generated
           git diff --exit-code --stat -- web/src/generated
 
-  # The required "Rust (macos-15)" check; see the note on the changes job.
+  # The "Rust (macos-15)" aggregate check; see the note on the changes job.
   rust-macos:
     name: Rust (macos-15)
     needs: [changes, lint, rust-macos-build]
@@ -408,7 +409,7 @@ jobs:
           shared-key: rust-windows-clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
-  # The required "Rust (windows-2022)" check: green only when every shard and the lint job
+  # The "Rust (windows-2022)" aggregate check: green only when every shard and the lint job
   # passed or the scope left them out. A failed or cancelled shard, or one skipped although
   # the scope asked for it, is a failure.
   rust-windows:
@@ -431,7 +432,7 @@ jobs:
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
           [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$SHARDS" "$SCOPE" && need "$CLIPPY" "$SCOPE"
 
-  # Starts with Cheap checks (needs only changes); the required "Web" aggregate below still
+  # Starts with Cheap checks (needs only changes); the "Web" aggregate below still
   # needs lint and fails when it failed.
   web-build:
     name: Web build
@@ -455,8 +456,8 @@ jobs:
       - run: npm run build
         working-directory: web
 
-  # The required "Web" check. The job is not skipped at the job level (a skipped required
-  # check is only usually treated as passing); it runs at once and reports the result.
+  # The "Web" aggregate check. The job is not skipped at the job level (a skipped check is
+  # only usually treated as passing); it runs at once and reports the result.
   web:
     name: Web
     needs: [changes, lint, web-build]
@@ -597,7 +598,7 @@ jobs:
           path: web/test-results
           retention-days: 7
 
-  # The required "E2E" check: green only when the build and every shard passed or the scope
+  # The "E2E" aggregate check: green only when the build and every shard passed or the scope
   # left them out.
   e2e:
     name: E2E
@@ -619,7 +620,7 @@ jobs:
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
           [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE" && need "$SHARDS" "$SCOPE"
 
-  # The build's own name is not a required check (see the note on the changes job). The matrix
+  # The build's own name is not an aggregate name (see the note on the changes job). The matrix
   # comes from the changes job: the Windows leg is left out when Windows has nothing to do.
   desktop-build:
     name: Desktop build (${{ matrix.os }})
@@ -708,7 +709,7 @@ jobs:
       # The shell crate is outside the Cargo workspace, so the Rust clippy job never sees it (#1966).
       # prepare-bundle above staged the sidecars and resources its build script needs. The Windows leg
       # is not linted yet: its Windows-only modules have not been run through clippy, so a lint there
-      # would turn a required check red without anyone having seen it first.
+      # would turn an aggregate check red without anyone having seen it first.
       - name: Lint the shell (macOS)
         if: runner.os == 'macOS'
         shell: bash
@@ -732,7 +733,7 @@ jobs:
 
   # Lints the desktop shell crate on a light pull request that changes it (#1966). The crate is outside the Cargo
   # workspace, and it has macOS-only modules, so this runs on macOS with empty stand-ins for the sidecars and resources
-  # its build script requires; nothing is built or run. Not a required check: branch protection is the owner's.
+  # its build script requires; nothing is built or run. Not an aggregate check: the ruleset on main requires no status checks.
   desktop-lint:
     name: Desktop lint (macos-15)
     needs: [changes]
@@ -764,7 +765,7 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
 
-  # The required "Unsigned desktop build" checks, one per OS. They read the whole matrix, so a
+  # The "Unsigned desktop build" aggregate checks, one per OS. They read the whole matrix, so a
   # failed leg on one OS turns both red; a leg the scope left out passes.
   desktop-macos:
     name: Unsigned desktop build (macos-15)

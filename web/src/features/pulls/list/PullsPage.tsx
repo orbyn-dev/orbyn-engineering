@@ -17,6 +17,7 @@ import { checkConnectionNow, useConnectionKind } from "../../../product/state/co
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { PageBar } from "../../../product/ui/PageBar";
 import { ErrorState } from "../../../product/ui/states";
+import { BranchNoPull, type BranchGitDialog } from "../detail/BranchNoPull";
 import { PullDetail } from "../detail/PullDetail";
 import { RowMergeDialog } from "../detail/MergeDialog";
 import { PullsToolbar } from "./PullsToolbar";
@@ -58,7 +59,8 @@ async function loadPulls(states: readonly string[], query: string, signal: Abort
 
 const sentence = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
-export function PullsPage() {
+/** `gitDialog` is the git dialog a branch with no pull request opens (`pr-detail-none`); the shell passes it. */
+export function PullsPage({ gitDialog }: { gitDialog?: BranchGitDialog } = {}) {
   const [text, setText] = useState("");
   const [tokens, setTokens] = useState<string[]>([]);
   const [submitted, setSubmitted] = useState("");
@@ -214,6 +216,13 @@ export function PullsPage() {
   const failure = list.status === "error" && !list.data;
   const unreachable = list.status === "ready" && all.length === 0 && list.data.failed.length > 0;
 
+  if (route.name === "pulls" && route.project !== undefined && route.branch !== undefined && gitDialog) {
+    return (
+      <div className="pulls-page">
+        <BranchNoPull key={`${route.project}:${route.branch}`} projectId={route.project} branch={route.branch} GitDialog={gitDialog} />
+      </div>
+    );
+  }
   if (selected) {
     return (
       <div className="pulls-page">

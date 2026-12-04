@@ -6,6 +6,7 @@ import { ApiFailure, api } from "../api/client";
 import { useWorkspace } from "../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../test-support";
 import { useUi } from "../product/state/ui";
+import { fileTabId } from "../product/state/ui/fileTab";
 import "./routeScreens.test-support";
 import { App } from "./App";
 
@@ -40,7 +41,7 @@ describe("App against the mock API", () => {
     expect(bar).not.toHaveAttribute("data-tauri-drag-region");
   });
 
-  it("heads a thread with Terminal then Show side panel, each pressed while its panel is open", async () => {
+  it("x-panel-collapsed: heads a thread with Terminal then Show side panel, each pressed while its panel is open", async () => {
     const user = userEvent.setup();
     useUi.setState({ panelOpen: false, terminalOpen: false });
     go("#/threads/t-approval");
@@ -363,6 +364,60 @@ describe("App against the mock API", () => {
       go("#/settings/maintenance");
       render(<App />);
       expect(await screen.findByText("Updates aren't set up for this build.")).toBeInTheDocument();
+    });
+
+    it("update-current: lists the app, the CLI and the Skills library up to date, each with its kind, and only the update rows get What’s new", async () => {
+      idle();
+      mock.patchUpdates({ library: { ...mock.updates.library, behind: 0, incoming: [] } });
+      const user = userEvent.setup();
+      render(<App />);
+      const pill = await screen.findByRole("button", { name: /Updates available/ });
+      expect(pill).toHaveTextContent("App 1 · Engines 1");
+      await user.click(pill);
+      const dialog = await screen.findByRole("dialog", { name: "Update everything" });
+      expect(within(dialog).getByRole("heading", { name: "Update everything" })).toBeVisible();
+      expect(within(dialog).getByText("Updates install one at a time; a running agent keeps going and picks up its CLI next turn.")).toBeVisible();
+      const [app, cli, library] = within(dialog).getAllByRole("listitem");
+      expect(app).toHaveTextContent("Orbyn Engineering0.1.0 → 0.2.0What’s newRestarts the app");
+      expect(cli).toHaveTextContent("Claude Code2.1.14 → 2.1.20CLI");
+      expect(library).toHaveTextContent("Skills library8ede3c40 · Up to dateLibrary");
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
+      expect(within(cli!).queryByRole("button", { name: "What’s new" })).toBeNull();
+      expect(within(library!).queryByRole("button", { name: "What’s new" })).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Not now" })).toBeVisible();
+      expect(within(dialog).getByRole("button", { name: "Update everything" })).toBeEnabled();
+    });
+
+    it("update-notes: opening What’s new on the app row shows its release notes inline and leaves the other rows collapsed", async () => {
+      idle();
+      const user = userEvent.setup();
+      render(<App />);
+      const dialog = await openDialog(user);
+      const [app, cli, library] = within(dialog).getAllByRole("listitem");
+      await user.click(within(app!).getByRole("button", { name: "What’s new" }));
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "true");
+      expect(within(app!).getByText("Faster thread loading")).toBeVisible();
+      expect(within(app!).getByText("Fixes terminal resize on Windows")).toBeVisible();
+      expect(within(library!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
+      expect(within(library!).queryByText("2 new changes")).toBeNull();
+      expect(within(cli!).queryByRole("button", { name: "What’s new" })).toBeNull();
+    });
+
+    it("update-notes-library: opening What’s new on the Skills library row lists the count, then each change with its short id", async () => {
+      idle();
+      const user = userEvent.setup();
+      render(<App />);
+      const dialog = await openDialog(user);
+      const [app, , library] = within(dialog).getAllByRole("listitem");
+      await user.click(within(library!).getByRole("button", { name: "What’s new" }));
+      expect(library).toHaveTextContent("Skills library8ede3c40 → a1b2c3d0What’s newLibrary");
+      expect(within(library!).getByText("2 new changes")).toBeVisible();
+      const changes = within(library!).getAllByRole("listitem");
+      expect(changes.map((change) => change.textContent)).toEqual([
+        "a1b2c3d Add statechart review guidance",
+        "d4e5f6a Tighten worktree cleanup rules",
+      ]);
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
     });
   });
 
@@ -729,6 +784,94 @@ describe("App against the mock API", () => {
     } finally {
       await act(async () => { releaseKeybindings(); });
     }
+  });
+
+  it("palette-go-to-file: Ctrl+P opens the palette as Go to file, its rows are the checkout's files from the search, and picking one opens it in a panel tab", async () => {
+    const user = userEvent.setup();
+    const search = vi.spyOn(api, "searchFiles").mockResolvedValue([
+      { path: "src/auth/redirect.ts", line: 0, text: "" },
+      { path: "src/auth/session.ts", line: 0, text: "" },
+    ]);
+    go("#/threads/t-done");
+    render(<App />);
+    await screen.findByRole("textbox", { name: /^Message/ });
+    await user.keyboard("{Control>}p{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    const field = within(palette).getByRole("combobox", { name: "Search" });
+    expect(field).toHaveAttribute("placeholder", "Go to file");
+    await user.type(field, "auth");
+    // The rows are the paths the file search answered for this thread, not the palette's own actions or threads.
+    expect(await within(palette).findByText("src/auth/redirect.ts")).toBeInTheDocument();
+    expect(within(palette).getByText("src/auth/session.ts")).toBeInTheDocument();
+    expect(search).toHaveBeenCalledWith("t-done", "auth", false, expect.anything(), undefined);
+    await user.click(within(palette).getByText("src/auth/session.ts"));
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    const ui = useUi.getState();
+    expect(ui.panelOpen).toBe(true);
+    expect(ui.panelTab).toBe(fileTabId({ kind: "thread", path: "src/auth/session.ts" }));
+    search.mockRestore();
+  });
+
+  /** Ctrl+P on a thread, then `redir` typed, with the checkout's search answering `answer`. */
+  async function goToFile(answer: () => ReturnType<typeof api.searchFiles>) {
+    const user = userEvent.setup();
+    const search = vi.spyOn(api, "searchFiles").mockImplementation(answer);
+    go("#/threads/t-done");
+    render(<App />);
+    await screen.findByRole("textbox", { name: /^Message/ });
+    await user.keyboard("{Control>}p{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.type(within(palette).getByRole("combobox", { name: "Search" }), "redir");
+    return { user, palette, search };
+  }
+
+  it("palette-go-to-file: each row is a file icon and the path, under the Go to file heading, and nothing else", async () => {
+    const { palette, search } = await goToFile(async () => [
+      { path: "auth/redirect.ts", line: 0, text: "" },
+      { path: "auth/redirect.test.ts", line: 0, text: "" },
+      { path: "web/pages/redirectNotice.tsx", line: 0, text: "" },
+    ]);
+    await within(palette).findByText("auth/redirect.ts");
+    expect(palette.querySelector(".palette-group")).toHaveTextContent("Go to file");
+    const rows = [...palette.querySelectorAll<HTMLButtonElement>("#palette-list button")];
+    expect(rows.map((row) => row.textContent)).toEqual(["auth/redirect.ts", "auth/redirect.test.ts", "web/pages/redirectNotice.tsx"]);
+    for (const row of rows) {
+      expect(row.querySelector("svg")).not.toBeNull();
+      expect(row.querySelectorAll("span")).toHaveLength(1);
+    }
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: Enter opens the highlighted file in a panel tab and closes the palette", async () => {
+    const { user, palette, search } = await goToFile(async () => [
+      { path: "auth/redirect.ts", line: 0, text: "" },
+      { path: "auth/redirect.test.ts", line: 0, text: "" },
+    ]);
+    await within(palette).findByText("auth/redirect.ts");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    const ui = useUi.getState();
+    expect(ui.panelOpen).toBe(true);
+    expect(ui.panelTab).toBe(fileTabId({ kind: "thread", path: "auth/redirect.test.ts" }));
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: a search that finds nothing says No results", async () => {
+    const { palette, search } = await goToFile(async () => []);
+    expect(await within(palette).findByText("No results")).toBeInTheDocument();
+    expect(palette.querySelectorAll("#palette-list button")).toHaveLength(0);
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: a repository that is not trusted gets a note instead of an empty list", async () => {
+    const { palette, search } = await goToFile(async () => {
+      throw new ApiFailure("repo_untrusted", "Trust this repository to search its files.", 409);
+    });
+    const note = await within(palette).findByRole("status");
+    expect(note).toHaveTextContent("Trust this repository to search its files.");
+    expect(within(palette).queryByText("No results")).toBeNull();
+    expect(palette.querySelectorAll("#palette-list button")).toHaveLength(0);
+    search.mockRestore();
   });
 
   it("settles a thread from its menu", async () => {

@@ -6,6 +6,7 @@ import { cursorFamily, isBenignSdkRejection } from "./families/cursor.mjs";
 import { fake } from "./families/fake.mjs";
 import { museFamily } from "./families/muse.mjs";
 import { opencodeFamily } from "./families/opencode.mjs";
+import { piFamily } from "./families/pi.mjs";
 import { importSdk } from "./sdkLocation.mjs";
 
 const families = {
@@ -42,6 +43,9 @@ if (process.env.ORBYN_ENGINE_HOST_CURSOR === "1") {
       }),
   });
 }
+// Gated until a real Pi has been driven: Pi has no approval gate of its own, so a Pi session runs its tools unattended inside the
+// core's confinement (src/families/pi.mjs). It is the person's own `pi`, never bundled; no SDK.
+if (process.env.ORBYN_ENGINE_HOST_PI === "1") families.pi = piFamily();
 const name = process.argv[2];
 const family = families[name];
 if (!family) {

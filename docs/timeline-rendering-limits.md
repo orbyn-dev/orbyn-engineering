@@ -189,7 +189,7 @@ timeline. Opening the completed turn showed a five-call group labelled
 The rendered child rows contained the six fixture reads and the missing-file read
 in order. The final turn folded to the outcome-aware C4 summary.
 
-This observes the group-of-five boundary with real Codex events. It does not
+This observed a five-call group boundary with real Codex events, from before groups lost their five-call cap. It does not
 qualify the live thirty-activity bound, recovery of older live rows or the native
 desktop shell. Those live-bound paths retain their existing protocol-double and
 component evidence, and C37 remains partial. No second paid turn was run to

@@ -64,6 +64,10 @@ pub struct EngineUsage {
     pub status: String,
     pub files_scanned: u32,
     pub files_skipped: u32,
+    /// The folder this engine's history is read from, `~/` for a folder under the person's
+    /// home. Empty when there is no local history to name.
+    #[serde(default)]
+    pub history_path: Option<String>,
     pub models: Vec<ModelUsage>,
     pub days: Vec<DailyUsage>,
 }
@@ -75,6 +79,26 @@ pub struct UsageReport {
     pub host_id: String,
     pub scanned_at: String,
     pub engines: Vec<EngineUsage>,
+}
+}
+
+wire! {
+/// How far one engine's history scan has got.
+pub struct EngineScanProgress {
+    pub engine: String,
+    /// Files counted so far, read or skipped.
+    pub files_done: u32,
+    /// Files found. 0 until the engine's files are listed, and for an engine with no history.
+    pub files_total: u32,
+}
+}
+
+wire! {
+/// `GET /api/usage/scan`: the scan behind the usage read, while it runs.
+pub struct UsageScanProgress {
+    pub running: bool,
+    /// Every scanned engine, in the report's order. After a scan, done equals total.
+    pub engines: Vec<EngineScanProgress>,
 }
 }
 

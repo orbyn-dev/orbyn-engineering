@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/crew/escapes/thresholds", get(thresholds))
         .route("/api/crew/escapes/possible", get(possible))
         .route("/api/crew/escapes/counts", get(counts))
+        .route("/api/crew/escapes/report", get(report))
         .route("/api/crew/escapes/{id}", get(detail))
 }
 
@@ -91,6 +92,22 @@ async fn counts(State(state): State<AppState>, query: QueryMap) -> ApiResult<imp
         .get("area")
         .ok_or_else(|| CoreError::Invalid("area is required".into()))?;
     Ok(Json(state.core.crew_escape_counts(project, area)?))
+}
+
+/// `project` (required) and `days` (30, 60 or 90; default 60). Read-only and display only. Any other `days` is `400 invalid_input`, and
+/// an unknown project is refused, never served as an empty report.
+async fn report(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
+    let project = query
+        .0
+        .get("project")
+        .ok_or_else(|| CoreError::Invalid("project is required".into()))?;
+    let days = match query.0.get("days") {
+        None => orbyn_core::crew::escapes::ESCAPE_REPORT_DAYS_DEFAULT,
+        Some(text) => text
+            .parse::<u32>()
+            .map_err(|_| CoreError::Invalid("days must be 30, 60 or 90".into()))?,
+    };
+    Ok(Json(state.core.crew_escape_report(project, days)?))
 }
 
 async fn mark(

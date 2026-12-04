@@ -2,7 +2,9 @@
 //! the branch with one compare-and-swap `update-ref` and records the merge. A crash anywhere in that leaves the row `merging` for
 //! good, which the queue never reads again and which refuses a withdraw of an escape check. The only effect on the repository is the
 //! `update-ref`, so git tells which way it went: the branch holds the merge commit the queue makes (recorded now), or it does not
-//! (nothing landed and the entry is `queued` again; a scratch checkout the crash left is only removed by git's own `worktree prune`), or git cannot say (a person decides).
+//! (nothing landed and the entry is `queued` again), or git cannot say (a person decides). A recovery first removes the scratch
+//! checkouts a crash left under the lane's root, with the records git kept for them ([`gitops::clear_scratch`]), because an
+//! operation that ended without its `finish` leaves its checkout and nothing else ever removes it.
 //!
 //! In flight is the merge lane's lock: `crew_process_merges` holds it from before it writes `merging` until the entry leaves it, so
 //! with the lock held here no `merging` row is live. A pass waits for the lock (a live merge holds it, so a pass can wait for one merge and then hold the lane for up to 16 x 30 s), and passes repeat until one moves nothing, at most 8. A forge entry is
@@ -37,6 +39,9 @@ impl Core {
     /// under the lane's lock and stopping at the first that moves nothing. Returns how many entries it moved. Reads git only; never
     /// touches a forge. A failure on one entry leaves it for a person and does not stop the rest.
     pub(crate) async fn recover_crew_merging(self: &Arc<Self>, now: i64) -> Result<usize> {
+        // The scratch checkouts a crash left go first, under the lane like every other pass: a folder still there when no
+        // merge is live belongs to an operation that ended without its `finish` (see [`gitops::clear_scratch`]).
+        self.clear_stale_scratch().await;
         let mut total = 0;
         for _ in 0..MAX_PASSES {
             let moved = self.recover_merging_pass(now).await?;
@@ -46,6 +51,19 @@ impl Core {
             }
         }
         Ok(total)
+    }
+
+    /// Removes the scratch checkouts a crash left in the merge lane, and their worktree records. Waits for the lane, so a
+    /// live merge's checkout is never one of them.
+    async fn clear_stale_scratch(&self) {
+        let _lane = self.crew_merges.lock().await;
+        let removed = gitops::clear_scratch(&self.config.data_dir.join("crew-merge")).await;
+        if removed > 0 {
+            tracing::info!(
+                removed,
+                "removed the scratch checkouts a crash left in the merge lane"
+            );
+        }
     }
 
     async fn recover_merging_pass(self: &Arc<Self>, now: i64) -> Result<usize> {

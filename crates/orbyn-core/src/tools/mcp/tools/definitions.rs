@@ -693,4 +693,12 @@ pub(super) const TOOLS: &[Tool] = &[
         &[("device_id", "string")],
         &["device_id"],
     ),
+    act(
+        "orbyn_device_open",
+        "Start one of this machine's shut down devices by id through the service's own start \
+         action. A device that is already booted or booting is answered as it is, with no second \
+         boot. The answer is {ok, device}: the device read back after the start.",
+        &[("device_id", "string")],
+        &["device_id"],
+    ),
 ];

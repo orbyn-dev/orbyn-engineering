@@ -59,12 +59,13 @@ function Harness({
 const field = () => screen.getByRole("textbox", { name: "Search pull requests" });
 
 describe("pull requests toolbar", () => {
-  it("turns a typed label:bug into a removable token inside the one field", async () => {
+  it("pr-tb-search: turns a typed label:bug into a removable token inside the one field", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.type(field(), "label:bug login");
     expect(screen.getByRole("button", { name: "Remove label:bug" })).toBeInTheDocument();
     expect(field()).toHaveValue("login");
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remove label:bug" }));
     expect(screen.queryByRole("button", { name: "Remove label:bug" })).not.toBeInTheDocument();
   });
@@ -77,7 +78,7 @@ describe("pull requests toolbar", () => {
     expect(screen.getByRole("button", { name: "Filters · 2" })).toBeInTheDocument();
   });
 
-  it("removes one filter from its chip and all of them with Clear all", async () => {
+  it("pr-tb-chips: removes one filter from its chip and all of them with Clear all", async () => {
     const user = userEvent.setup();
     render(<Harness initial={{ ...noFilters, review: ["approved"], checks: ["failing"] }} />);
     await user.click(screen.getByRole("button", { name: "Remove filter Checks: failing" }));
@@ -99,7 +100,7 @@ describe("pull requests toolbar", () => {
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
   });
 
-  it("shows the live count on the phone sheet's footer button", async () => {
+  it("pr-tb-phone: shows the live count on the phone sheet's footer button", async () => {
     const user = userEvent.setup();
     render(<Harness phone />);
     await user.click(screen.getByRole("button", { name: "Filters" }));
@@ -108,7 +109,7 @@ describe("pull requests toolbar", () => {
     expect(within(sheet).getByRole("button", { name: "Clear all" })).toBeInTheDocument();
   });
 
-  it("says who matches, or that no one does, under the Author search", async () => {
+  it("pr-tb-author, pr-tb-author-none: says who matches, or that no one does, under the Author search", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(screen.getByRole("button", { name: "Filters" }));
@@ -154,7 +155,7 @@ describe("pull requests toolbar", () => {
   });
 });
 
-it("reads the Open and Drafts counts as an ellipsis while the list loads, never 0", () => {
+it("pr-tb-loading: reads the Open and Drafts counts as an ellipsis while the list loads, never 0", () => {
   render(<Harness loading />);
   expect(screen.getByRole("button", { name: "Open · \u2026" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Drafts · \u2026" })).toBeInTheDocument();
@@ -234,5 +235,90 @@ describe("Filters popover focus", () => {
     await user.click(screen.getByRole("checkbox", { name: "riley" }));
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Remove filter Review requested from: riley" })).toBeInTheDocument();
+  });
+});
+
+describe("the toolbar frames", () => {
+  const all: PullData = { reviewRequests: true, viewerLogin: true, commentCount: true, createdAt: false };
+
+  it("pr-tb-default: the bar reads Open · 4, Drafts · 1, Merged and Closed, a search with its / hint, All projects, Filters and Sort: Updated, with no chip row", () => {
+    render(<Harness />);
+    const pills = within(screen.getByRole("group", { name: "Quick filters" })).getAllByRole("button");
+    expect(pills.map((pill) => pill.textContent)).toEqual(["Open · 4", "Drafts · 1", "Merged", "Closed"]);
+    expect(pills[0]).toHaveAttribute("aria-pressed", "true");
+    expect(field()).toHaveAttribute("placeholder", "Search, or label:bug");
+    expect(document.querySelector(".pulls-inp kbd")).toHaveTextContent("/");
+    expect(screen.getByRole("button", { name: "All projects" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sort: Updated" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Active filters" })).not.toBeInTheDocument();
+  });
+
+  it("pr-tb-filters: the Filters popover groups State, Draft, Review, Review requested from, Checks, Author and Label, with Clear all and the active count", async () => {
+    const user = userEvent.setup();
+    render(<Harness has={all} viewer="me" initial={{ ...noFilters, review: ["review_required"], checks: ["failing"] }} />);
+    expect(screen.getByRole("button", { name: "Filters · 2" })).toBeInTheDocument();
+    const chips = within(screen.getByRole("group", { name: "Active filters" }));
+    expect(chips.getByText("Review: needs my review")).toBeInTheDocument();
+    expect(chips.getByText("Checks: failing")).toBeInTheDocument();
+    expect(chips.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Filters · 2" }));
+    const panel = within(screen.getByRole("dialog", { name: "Filters" }));
+    for (const heading of ["State", "Draft", "Review", "Review requested from", "Checks", "Author", "Label"]) expect(panel.getByText(heading)).toBeInTheDocument();
+    for (const name of ["Open", "Closed", "Merged", "Needs my review", "Approved", "Changes requested", "Me", "Passing", "Failing", "Running"]) {
+      expect(panel.getByRole("checkbox", { name })).toBeInTheDocument();
+    }
+    expect(panel.getByRole("checkbox", { name: "Needs my review" })).toBeChecked();
+    expect(panel.getByRole("checkbox", { name: "Failing" })).toBeChecked();
+    expect(panel.getAllByRole("radio", { name: /^(Include|Exclude|Only)$/ })).toHaveLength(3);
+    expect(panel.getByRole("radio", { name: "Anyone" })).toBeInTheDocument();
+    expect(panel.getByRole("combobox", { name: "Search people" })).toBeInTheDocument();
+    expect(panel.getByRole("textbox", { name: "Search labels" })).toBeInTheDocument();
+    expect(panel.getByRole("checkbox", { name: /^bug/ })).toHaveTextContent("3");
+    expect(panel.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
+    expect(panel.getByText("2 active")).toBeInTheDocument();
+  });
+
+  it("pr-tb-sort: the Sort menu names the current sort on its button, offers the sorts, and Direction", async () => {
+    const user = userEvent.setup();
+    render(<Harness has={all} />);
+    await user.click(screen.getByRole("button", { name: "Sort: Updated" }));
+    const menu = within(screen.getByRole("menu", { name: "Sort" }));
+    expect(menu.getByText("Sort by")).toBeInTheDocument();
+    expect(menu.getByText("Direction")).toBeInTheDocument();
+    expect(menu.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Updated", "Created", "Most comments", "Oldest"]);
+    expect(menu.getByRole("menuitemradio", { name: "Updated" })).toHaveAttribute("aria-checked", "true");
+    // The frame says Newest and Oldest; the app says Newest first and Oldest first.
+    expect(menu.getByRole("radio", { name: "Newest first" })).toHaveAttribute("aria-checked", "true");
+    expect(menu.getByRole("radio", { name: "Oldest first" })).toBeInTheDocument();
+    await user.click(menu.getByRole("menuitemradio", { name: "Most comments" }));
+    expect(screen.getByRole("button", { name: "Sort: Most comments" })).toBeInTheDocument();
+  });
+
+  it("pr-tb-project: the Project menu lists All projects with the total and each project with its count, and choosing one names it on the button", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "All projects" }));
+    const menu = within(screen.getByRole("menu", { name: "Project" }));
+    expect(menu.getByText("Project")).toBeInTheDocument();
+    expect(menu.getByRole("menuitemradio", { name: /^All projects/ })).toHaveAttribute("aria-checked", "true");
+    expect(menu.getByRole("menuitemradio", { name: /^All projects/ })).toHaveTextContent("2");
+    expect(menu.getByRole("menuitemradio", { name: /^orbyn-engineering/ })).toHaveTextContent("2");
+    await user.click(menu.getByRole("menuitemradio", { name: /^orbyn-engineering/ }));
+    expect(screen.getByRole("button", { name: "orbyn-engineering" })).toBeInTheDocument();
+  });
+
+  it("pr-tb-phone: on a phone the Filters sheet carries its header, every group, a sticky footer with Clear all and the live count", async () => {
+    const user = userEvent.setup();
+    render(<Harness phone />);
+    expect(field()).toHaveAttribute("placeholder", "Search, or label:bug");
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Filters" }));
+    expect(sheet.getByRole("button", { name: "Close filters" })).toBeInTheDocument();
+    for (const heading of ["State", "Draft", "Review", "Checks", "Author", "Label"]) expect(sheet.getByText(heading)).toBeInTheDocument();
+    expect(sheet.getByRole("combobox", { name: "Search people" })).toBeInTheDocument();
+    expect(sheet.getByRole("textbox", { name: "Search labels" })).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "Show 2 pull requests" })).toBeInTheDocument();
   });
 });

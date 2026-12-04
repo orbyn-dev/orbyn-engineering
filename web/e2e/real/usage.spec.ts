@@ -66,7 +66,7 @@ test.afterAll(() => service.stop());
 test("a model takes a price, follows another model and refreshes; keys move the page", async ({ page }) => {
   await page.goto(`${service.page}#/usage`);
   const usage = page.getByRole("region", { name: "Usage" });
-  await usage.getByRole("button", { name: "Refresh usage" }).click();
+  await usage.getByRole("button", { name: "Scan again" }).click();
   await usage.getByRole("button", { name: "Set price for house-model" }).click();
   const dialog = page.getByRole("dialog", { name: "Price for house-model" });
   await dialog.getByLabel("Input", { exact: true }).fill("2");
@@ -139,9 +139,11 @@ test("the provider menu opens above the usage dialog and goes back to all provid
   const picker = usage.getByRole("button", { name: "All providers" });
   await picker.click();
   // A click lands only on what is on top, so this fails while the menu sits under the dialog.
-  await page.getByRole("menuitem", { name: "Codex" }).click();
-  await expect(usage.getByRole("button", { name: "Codex" })).toBeVisible();
-  await usage.getByRole("button", { name: "Codex" }).click();
+  // The picker lists only engines with history on this computer; the synthetic history here is Claude's.
+  await expect(page.getByRole("menuitem", { name: "Codex" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: /^Claude/ }).click();
+  await expect(usage.getByRole("button", { name: /^Claude/ })).toBeVisible();
+  await usage.getByRole("button", { name: /^Claude/ }).click();
   await page.getByRole("menuitem", { name: "All providers" }).click();
   await expect(picker).toBeVisible();
 });

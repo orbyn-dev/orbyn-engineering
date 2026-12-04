@@ -6,11 +6,13 @@ import type { EscapeCheckAct } from "../../../../generated/EscapeCheckAct";
 import type { EscapeCheckAnswer } from "../../../../generated/EscapeCheckAnswer";
 import type { EscapeCheckApprove } from "../../../../generated/EscapeCheckApprove";
 import type { EscapeCheckPropose } from "../../../../generated/EscapeCheckPropose";
+import type { EscapeCounts } from "../../../../generated/EscapeCounts";
 import type { EscapeDecide } from "../../../../generated/EscapeDecide";
 import type { EscapeDetail } from "../../../../generated/EscapeDetail";
 import type { EscapeGapSet } from "../../../../generated/EscapeGapSet";
 import type { EscapeLog } from "../../../../generated/EscapeLog";
 import type { EscapePossible } from "../../../../generated/EscapePossible";
+import type { EscapeReport } from "../../../../generated/EscapeReport";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
 import type { EscapeState } from "../../../../generated/EscapeState";
 import type { EscapeThresholds } from "../../../../generated/EscapeThresholds";
@@ -31,8 +33,14 @@ export const escapeApi = {
   /** What Crew's scan found and nobody has decided. A read never writes: the scan runs on the service's own tick. */
   possible: (project: string, signal?: AbortSignal) =>
     request<EscapePossible>("GET", `/api/crew/escapes/possible?${query(project)}`, undefined, signal),
+  /** One project's report for 30, 60 or 90 days: a Local read that writes nothing. Any other window is refused by the service, so the page never sends one. */
+  report: (project: string, days: number, signal?: AbortSignal) =>
+    request<EscapeReport>("GET", `/api/crew/escapes/report?${query(project)}&days=${days}`, undefined, signal),
   /** One escape and its trail, oldest first. */
   detail: (id: string, signal?: AbortSignal) => request<EscapeDetail>("GET", path(id), undefined, signal),
+  /** One area's per-engine counts in the log's own window: display only, since the Router reads no escape count in v1. */
+  counts: (project: string, area: string, signal?: AbortSignal) =>
+    request<EscapeCounts>("GET", `/api/crew/escapes/counts?${query(project)}&area=${encodeURIComponent(area)}`, undefined, signal),
   /** The four constants the log reads, as stored on this device (or the defaults). A read, never a write: the PUT is Planned. */
   thresholds: (signal?: AbortSignal) => request<EscapeThresholds>("GET", "/api/crew/escapes/thresholds", undefined, signal),
   /** A person confirms one possible escape. Their own click sends it; the answer is the escape as it now stands. */
