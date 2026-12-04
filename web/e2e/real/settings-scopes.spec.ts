@@ -8,6 +8,8 @@ import type { ScopedPreferencesQuery } from "../../src/generated/ScopedPreferenc
 import type { ScopedPreferencesResult } from "../../src/generated/ScopedPreferencesResult";
 
 test("logical project settings resolve Mixed and reset explicit overrides through real orbynd", async ({ page }, info) => {
+  // Two projects, four scope changes and two reloads against its own service; alone it takes about 25 s of the default 30.
+  test.setTimeout(90_000);
   const service = await startService();
   try {
     await service.api("POST", "/api/workspace/setup", {});

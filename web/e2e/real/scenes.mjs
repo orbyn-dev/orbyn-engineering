@@ -213,8 +213,10 @@ ${Array.from({ length: 30 }, (_, at) => `- Step ${at + 1}`).join("\n")}
   long: message("ln", Array.from({ length: 120 }, (_, at) => `Paragraph ${at + 1} of a long answer.`).join("\n\n")),
   stream: [
     ...message("st", Array.from({ length: 60 }, (_, at) => `Streamed line ${at + 1}.`).join("\n\n")),
+    // The run is paced to outlast a loaded box: the spec opens a panel and wheels it while ticks still arrive, and a run that
+    // ended first would fold the turn and leave no tick to wait for.
     ...Array.from({ length: 40 }, (_, at) => [
-      { wait: 150 },
+      { wait: 400 },
       started(item(`s${at}`, "agentMessage", { text: "" })),
       { method: "item/agentMessage/delta", params: { itemId: `s${at}`, delta: `Tick ${at}.` } },
       completed(item(`s${at}`, "agentMessage", { text: `Tick ${at}.` })),
