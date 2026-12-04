@@ -1,0 +1,465 @@
+[
+  {
+    "name": "trackers",
+    "method": "GET",
+    "route": "GET /api/issues/trackers",
+    "path": "/api/issues/trackers",
+    "query": [],
+    "body": null
+  },
+  {
+    "name": "list, no filter",
+    "method": "GET",
+    "route": "GET /api/issues",
+    "path": "/api/issues",
+    "query": [
+      [
+        "state",
+        "open"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "list, every filter and a page",
+    "method": "GET",
+    "route": "GET /api/issues",
+    "path": "/api/issues",
+    "query": [
+      [
+        "tracker",
+        "linear"
+      ],
+      [
+        "state",
+        "closed"
+      ],
+      [
+        "label",
+        "bug"
+      ],
+      [
+        "label",
+        "good first"
+      ],
+      [
+        "assignee",
+        "me"
+      ],
+      [
+        "q",
+        "icon picker"
+      ],
+      [
+        "sort",
+        "created"
+      ],
+      [
+        "cursors",
+        "{\"github o/r\":\"abc\",\"gitlab a/b\":\"p2\"}"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "list, unassigned, all states",
+    "method": "GET",
+    "route": "GET /api/issues",
+    "path": "/api/issues",
+    "query": [
+      [
+        "tracker",
+        "azure_devops"
+      ],
+      [
+        "state",
+        "all"
+      ],
+      [
+        "assignee",
+        "none"
+      ],
+      [
+        "sort",
+        "updated"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "item",
+    "method": "GET",
+    "route": "GET /api/issues/item",
+    "path": "/api/issues/item",
+    "query": [
+      [
+        "tracker",
+        "gitlab"
+      ],
+      [
+        "scope",
+        "acme/app"
+      ],
+      [
+        "key",
+        "42"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "draft",
+    "method": "GET",
+    "route": "GET /api/issues/draft",
+    "path": "/api/issues/draft",
+    "query": [
+      [
+        "tracker",
+        "gitlab"
+      ],
+      [
+        "scope",
+        "acme/app"
+      ],
+      [
+        "key",
+        "42"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "links",
+    "method": "GET",
+    "route": "GET /api/issues/links",
+    "path": "/api/issues/links",
+    "query": [],
+    "body": null
+  },
+  {
+    "name": "find",
+    "method": "GET",
+    "route": "GET /api/issues/find",
+    "path": "/api/issues/find",
+    "query": [
+      [
+        "q",
+        "icon picker"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "find with the failed trackers",
+    "method": "GET",
+    "route": "GET /api/issues/find",
+    "path": "/api/issues/find",
+    "query": [
+      [
+        "q",
+        "#42"
+      ],
+      [
+        "detail",
+        "1"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "templates",
+    "method": "GET",
+    "route": "GET /api/issues/templates",
+    "path": "/api/issues/templates",
+    "query": [
+      [
+        "tracker",
+        "gitlab"
+      ],
+      [
+        "scope",
+        "acme/app"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "candidates",
+    "method": "GET",
+    "route": "GET /api/issues/candidates",
+    "path": "/api/issues/candidates",
+    "query": [
+      [
+        "tracker",
+        "gitlab"
+      ],
+      [
+        "scope",
+        "acme/app"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "candidates, the not-offered probe",
+    "method": "GET",
+    "route": "GET /api/issues/candidates",
+    "path": "/api/issues/candidates",
+    "query": [],
+    "body": null
+  },
+  {
+    "name": "scopes",
+    "method": "GET",
+    "route": "GET /api/issues/trackers/{tracker}/scopes",
+    "path": "/api/issues/trackers/gitlab/scopes",
+    "query": [],
+    "body": null
+  },
+  {
+    "name": "scopes, searched",
+    "method": "GET",
+    "route": "GET /api/issues/trackers/{tracker}/scopes",
+    "path": "/api/issues/trackers/forgejo/scopes",
+    "query": [
+      [
+        "search",
+        "app"
+      ]
+    ],
+    "body": null
+  },
+  {
+    "name": "binding",
+    "method": "GET",
+    "route": "GET /api/projects/{id}/issue-tracker",
+    "path": "/api/projects/p1/issue-tracker",
+    "query": [],
+    "body": null
+  },
+  {
+    "name": "connect with a host and a token",
+    "method": "POST",
+    "route": "POST /api/issues/trackers/{tracker}/connect",
+    "path": "/api/issues/trackers/gitlab/connect",
+    "query": [],
+    "body": {
+      "host": "https://gitlab.com",
+      "token": "fixture-token"
+    }
+  },
+  {
+    "name": "connect with a scope",
+    "method": "POST",
+    "route": "POST /api/issues/trackers/{tracker}/connect",
+    "path": "/api/issues/trackers/linear/connect",
+    "query": [],
+    "body": {
+      "scope": "ENG",
+      "token": "fixture-token"
+    }
+  },
+  {
+    "name": "disconnect",
+    "method": "POST",
+    "route": "POST /api/issues/trackers/{tracker}/disconnect",
+    "path": "/api/issues/trackers/gitlab/disconnect",
+    "query": [],
+    "body": null
+  },
+  {
+    "name": "bind",
+    "method": "POST",
+    "route": "POST /api/projects/{id}/issue-tracker",
+    "path": "/api/projects/p1/issue-tracker",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app"
+    }
+  },
+  {
+    "name": "unbind",
+    "method": "POST",
+    "route": "POST /api/projects/{id}/issue-tracker",
+    "path": "/api/projects/p1/issue-tracker",
+    "query": [],
+    "body": {
+      "tracker": null
+    }
+  },
+  {
+    "name": "link",
+    "method": "POST",
+    "route": "POST /api/threads/{id}/issue-links",
+    "path": "/api/threads/t1/issue-links",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42"
+    }
+  },
+  {
+    "name": "unlink",
+    "method": "POST",
+    "route": "POST /api/threads/{id}/issue-links/remove",
+    "path": "/api/threads/t1/issue-links/remove",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42"
+    }
+  },
+  {
+    "name": "start a thread",
+    "method": "POST",
+    "route": "POST /api/issues/start-thread",
+    "path": "/api/issues/start-thread",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42",
+      "message": "Start here.",
+      "project_id": "p1"
+    }
+  },
+  {
+    "name": "create, every field",
+    "method": "POST",
+    "route": "POST /api/issues/item/create",
+    "path": "/api/issues/item/create",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "title": "New",
+      "labels": [
+        "bug"
+      ],
+      "assignees": [
+        "7"
+      ],
+      "body": "Why.",
+      "template": "bug.md"
+    }
+  },
+  {
+    "name": "create, title only",
+    "method": "POST",
+    "route": "POST /api/issues/item/create",
+    "path": "/api/issues/item/create",
+    "query": [],
+    "body": {
+      "tracker": "github",
+      "scope": "acme/app",
+      "title": "New",
+      "labels": [],
+      "assignees": []
+    }
+  },
+  {
+    "name": "update, every field",
+    "method": "POST",
+    "route": "POST /api/issues/item/update",
+    "path": "/api/issues/item/update",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42",
+      "title": "T",
+      "body": "B",
+      "labels": [
+        "a"
+      ],
+      "assignees": [
+        "7"
+      ]
+    }
+  },
+  {
+    "name": "update, a clear",
+    "method": "POST",
+    "route": "POST /api/issues/item/update",
+    "path": "/api/issues/item/update",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42",
+      "labels": [],
+      "assignees": []
+    }
+  },
+  {
+    "name": "state, with a close reason",
+    "method": "POST",
+    "route": "POST /api/issues/item/state",
+    "path": "/api/issues/item/state",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42",
+      "state": "Closed",
+      "close_reason": "not_planned"
+    }
+  },
+  {
+    "name": "state, without one",
+    "method": "POST",
+    "route": "POST /api/issues/item/state",
+    "path": "/api/issues/item/state",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42",
+      "state": "Open"
+    }
+  },
+  {
+    "name": "comment",
+    "method": "POST",
+    "route": "POST /api/issues/item/comment",
+    "path": "/api/issues/item/comment",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42",
+      "body": "Hi."
+    }
+  },
+  {
+    "name": "react",
+    "method": "POST",
+    "route": "POST /api/issues/item/react",
+    "path": "/api/issues/item/react",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42",
+      "reaction": "thumbs_up",
+      "on": true
+    }
+  },
+  {
+    "name": "react, taken back",
+    "method": "POST",
+    "route": "POST /api/issues/item/react",
+    "path": "/api/issues/item/react",
+    "query": [],
+    "body": {
+      "tracker": "gitlab",
+      "scope": "acme/app",
+      "key": "42",
+      "reaction": "heart",
+      "on": false
+    }
+  }
+]
