@@ -121,3 +121,18 @@ it("reads the preview fresh when the dialog opens and lists the fresh entries", 
   expect(within(dialog).queryByText("fix-login")).toBeNull();
   expect(previewReads().length).toBeGreaterThanOrEqual(2);
 });
+
+it("opens the dialog on a retry that succeeds after a failed opening read, and drops the stale error", async () => {
+  mock.setCleanupPreview(preview(four));
+  render(<DeleteWorktreesRow />);
+  const open = await screen.findByRole("button", { name: "Delete…" });
+  mock.fail("/api/storage/cleanup/preview", 1, 500, "internal", "Preview unavailable.", "GET");
+  await userEvent.click(open);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Preview unavailable.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  mock.setCleanupPreview(preview(four.slice(0, 1)));
+  await userEvent.click(screen.getByRole("button", { name: "Delete…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("heading", { name: "Delete 1 worktree?" })).toBeVisible();
+  expect(screen.queryByText("Preview unavailable.")).toBeNull();
+});

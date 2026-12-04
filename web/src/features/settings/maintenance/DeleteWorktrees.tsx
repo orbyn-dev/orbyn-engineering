@@ -91,7 +91,8 @@ export function DeleteWorktreesRow() {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const data = preview.data;
   const line = data ? deleteWorktreesLine(data) : null;
-  const failed = preview.status === "error" ? preview.error.message : null;
+  // Only a settled failure closes the dialog: while a retry runs, the old error is still held and must not close it again.
+  const failed = preview.status === "error" && !preview.refreshing ? preview.error.message : null;
   useEffect(() => {
     if (opened && failed !== null) { setOpened(false); setError(failed); }
   }, [opened, failed]);
