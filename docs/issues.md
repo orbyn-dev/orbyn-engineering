@@ -94,8 +94,8 @@ type IssueList = { issues: IssueSummary[]; counts: { open: number; closed: numbe
 ```
 
 - **Filters** are `state` (`open | closed | all`), `label` (every one must match), `assignee` (`any | me | none`
-  or a login; for Linear, the person's name) and `q` (text the tracker itself matches). Nothing else; no sort option
-  (newest update first).
+  or a login; for Linear, the person's name) and `q` (text the tracker itself matches). Nothing else; `sort` is not a
+  filter but the order of the answer, newest update first unless `created` is asked for (below).
 - **Paging.** `next_cursors` maps `"<tracker> <scope>"` to an opaque cursor (one per tracker and scope that has
   more). To carry on, send `cursors` once, as that same object encoded as JSON and then URL-encoded
   (`cursors=%7B%22github%20o%2Fr%22%3A%22abc%22%7D`), at most 4 KiB, with the same filters. The service applies the
@@ -166,7 +166,8 @@ A message never contains a token or a raw tracker body.
 
 `gitlab` reads issues in `crates/orbyn-core/src/issues/gitlab.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR4), and the list's `sort` option is accepted but not ordered by.
+and the `candidates` read are built (R15 PR4), and the list's `sort` is accepted and re-orders the page, though the
+fetch and the cut stay by update date.
 
 - **Requests.** `GET {host}/api/v4/projects/{path}/issues` (`state` `opened|closed|all`, `labels`, `search`,
   `assignee_username`, `assignee_id=None`, `scope=assigned_to_me`, `order_by=updated_at`, `per_page` up to 100,
@@ -210,8 +211,9 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option is a
   and the draft framing above is unchanged.
 - **Activity.** The detail carries the issue's close and reopen events from `GET .../issues/{iid}/resource_state_events` (the newest 50 asked newest first, shown oldest first; only `Issue` events of state `closed` or `reopened`, with no close reason because GitLab keeps none), best effort: a timeline that cannot be read leaves `activity` empty.
 - **Planned, not built.** Linked merge requests (`linked_pull_requests` stays empty), "won't fix" and other close
-  reasons (`close_reason` stays `null`), a tracker state name other than Open and Closed, and the list's `sort`
-  order (accepted and not ordered by). Thread link, start-thread, draft and find already work through list and detail.
+  reasons (`close_reason` stays `null`), a tracker state name other than Open and Closed, and the list's `sort` in the
+  fetch (accepted, and the page is re-ordered by it, but the reader still asks for newest update first). Thread link,
+  start-thread, draft and find already work through list and detail.
   `find` parses only `https://github.com/.../issues/<n>` links: a pasted GitLab link is not parsed as one and goes
   to the tracker as search text. A bare number is looked up as the `iid` in every connected scope.
 - **Not verified.** No real GitLab (gitlab.com or self-managed) was contacted. The reader is tested against a
@@ -222,7 +224,8 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option is a
 
 `forgejo` reads issues in `crates/orbyn-core/src/issues/forgejo.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR5), and the list's `sort` option is accepted but not ordered by.
+and the `candidates` read are built (R15 PR5), and the list's `sort` is accepted and re-orders the page, though the
+fetch and the cut stay by update date.
 
 - **Requests.** `GET {host}/api/v1/repos/{owner}/{repo}/issues` (`type=issues`, `state` `open|closed|all`, `q`,
   `labels` as comma-separated names, `assigned_by`, `sort=recentupdate`, `page`, `limit` up to Forgejo's 50), two
@@ -272,8 +275,8 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` option is a
   and at most 50 assignees, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for instructions
   and the draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons (`close_reason`
-  stays `null`), a tracker state name other than Open and Closed, and the T3 list `sort` option (the reader always
-  asks for newest update first). Thread link,
+  stays `null`), a tracker state name other than Open and Closed, and the T3 list `sort` in the fetch (the reader always
+  asks for newest update first, so a `created` sort re-orders the page it read). Thread link,
   start-thread, draft and find already work through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Forgejo link is not parsed as one and goes to the tracker as
   search text. A bare number is looked up as the issue `number` in every connected scope.
@@ -286,7 +289,8 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` option is a
 
 `azure_devops` reads work items in `crates/orbyn-core/src/issues/azure.rs`, behind the same `ORBYN_ISSUES` flag.
 List and detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state`
-writes and the `candidates` read are built (R15 PR6), and the list's `sort` option is accepted but not ordered by.
+writes and the `candidates` read are built (R15 PR6), and the list's `sort` is accepted and re-orders the page, though
+the fetch and the cut stay by update date.
 
 - **Requests.** A listing is one `POST {host}/{org}/{project}/_apis/wit/wiql?api-version=7.1&$top=<n>` whose JSON
   body is a WIQL `SELECT` (below), then, when it names ids, one
@@ -400,7 +404,8 @@ writes and the `candidates` read are built (R15 PR6), and the list's `sort` opti
   Comments are plain text or markdown, not HTML, so they are only cut. Text is never read for instructions and the
   draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
-  (`close_reason` stays `null`), counts, comment paging beyond the first 50, the T3 list `sort` option, and parsing
+  (`close_reason` stays `null`), counts, comment paging beyond the first 50, the T3 list `sort` in the fetch (a
+  `created` sort re-orders the page, and the WIQL still orders by `ChangedDate`), and parsing
   a pasted Azure DevOps work item link in `find` (it goes to the tracker as search text). Thread link,
   start-thread, draft and find already work through list and detail. A bare number is looked up as the work item
   id in every connected scope.
@@ -418,7 +423,8 @@ writes and the `candidates` read are built (R15 PR6), and the list's `sort` opti
 
 `linear` reads issues in `crates/orbyn-core/src/issues/linear.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR7), and the list's `sort` option is accepted but not ordered by.
+and the `candidates` read are built (R15 PR7), and the list's `sort` is accepted and re-orders the page, though the
+fetch and the cut stay by update date.
 
 - **Requests.** `POST https://api.linear.app/graphql` with a JSON body of `{ query, variables }`. The list query is
   `issues(filter: { team: { key: { eq: $team } }, state: { type: { in: $state } }, assignee: ..., labels: ..., or:
@@ -507,8 +513,9 @@ and the `candidates` read are built (R15 PR7), and the list's `sort` option is a
   instructions and the draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
   (`close_reason` stays `null`), the list's open and closed totals (`counts` stays `null`), a comment count in a
-  listing (`comment_count` is `0` there), and the T3 list `sort` option (the reader always asks for newest update
-  first). Thread link, start-thread, draft and find already work through list and detail. `find` parses only
+  listing (`comment_count` is `0` there), and the T3 list `sort` in the fetch (the reader always asks for newest update
+  first, so a `created` sort re-orders the page it read). Thread link, start-thread, draft and find already work
+  through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Linear link or a bare `ENG-123` is search text, not a lookup by
   identifier. A bare number is looked up as the key in every connected scope, which Linear's identifier check refuses.
 - **Not verified.** No real Linear workspace was contacted and no real tracker token was used. The reader is tested
@@ -548,9 +555,10 @@ into them, so they are **data**, never instructions to an engine, and never reac
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
 `state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6)
-and Linear (R15 PR7), and the list's `sort` for GitHub only: every other tracker accepts it without ordering by it. No
-tracker keeps any of the four Planned, and none answers `422 unsupported` for them: each of the five has its own section
-below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a write answers the updated `IssueDetail`.
+and Linear (R15 PR7), and the list's `sort` for every tracker: the core sorts what the answer carries, and only GitHub
+also fetches in that order. No tracker keeps any of the four Planned, and none answers `422 unsupported` for them:
+each of the five has its own section below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a
+write answers the updated `IssueDetail`.
 
 | Route | Person | Answers |
 |---|---|---|
@@ -585,11 +593,20 @@ below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a 
   `not_planned` closes the issue with what it does store — `completed` where it stores a reason, `null` where it
   stores none — and the answer's `IssueState.close_reason` says which. A
   `close_reason` on an open state, or a name the issue does not declare, is `400 invalid_input`.
-- `sort` defaults to `updated`; an unknown value is `400 invalid_input`. Only GitHub orders by it: the other trackers accept
-  `sort=created` but still fetch by updated date, and the cut at 100 issues is made in that order. Every GitHub list is now a
-  `gh issue list --search sort:...` call, so it reads through GitHub's search API: a lower rate limit than the plain list,
-  and a result that can lag a new or changed issue by a short while. The `label` (repeat, all must match) and `assignee`
-  filters already exist in the read route above and are built; the web side sends T3's `labels[]` as repeated `label`.
+- `sort` defaults to `updated`; an unknown value is `400 invalid_input`. It orders every tracker's answer: the service
+  sorts the issues the answer carries newest first by that date (`crates/orbyn-core/src/issues/mod.rs`, `list_issues`),
+  whatever order the tracker sent them in, and a page taken with `cursors` is sorted the same way within itself. Only
+  GitHub also fetches in that order (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search`
+  qualifier); GitLab (`order_by=updated_at`), Forgejo (`sort=recentupdate`), Azure DevOps
+  (`ORDER BY [System.ChangedDate] DESC`) and Linear (`orderBy: updatedAt`) always ask for newest update first. So
+  `sort=created` on those four re-orders the newest-updated page; it does not choose the newest-created issues, and the
+  cut (the `limit`, at most 100 per tracker and scope) is still made in update order. The answer is therefore sorted,
+  while the list it was cut from is not: unless the tracker itself can order by creation date, the newest-created
+  issues in a scope may be missing, and a list assembled from several pages is an update-order list of pages each
+  sorted on its own. Every GitHub list is now a `gh issue list --search sort:...` call, so it reads through GitHub's
+  search API: a lower rate limit than the plain list, and a result that can lag a new or changed issue by a short while.
+  The `label` (repeat, all must match) and `assignee` filters already exist in the read route above and are built; the
+  web side sends T3's `labels[]` as repeated `label`.
 - `candidates` is read when a picker opens, not with every issue: `{ labels: { name, color? }[], assignees:
   { login, name?, id }[], truncated }`. `id` is how the tracker addresses the person on a write, which is not
   always the login; on Linear the `login` is the display name a read reports, so two candidates can carry the same
@@ -811,7 +828,7 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   display name a read reports, with the person's own `name` when Linear gives one.
 - **`states`** is `Some` for every Linear detail, its create answer and both write answers: the team's workflow
   states. every tracker now offers states, and Linear's list `sort` is
-  accepted but still fetched and cut by update date.
+  accepted and re-orders the page, but it is still fetched and cut by update date.
 
 ## Create, comment, react, templates and project binding (contract)
 
@@ -1146,8 +1163,8 @@ The event timeline's state changes (the closed event and a reopen) are read for 
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
 PR1b), templates in R15 PR2 and project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3),
-GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7); the list's order is
-built for GitHub only. The engine-facing issue tools (N24)
+GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7); the list's `sort` is
+built for every tracker, and only GitHub also fetches in the order it names. The engine-facing issue tools (N24)
 list, read, create, comment, set a state, link, unlink and list a thread's linked issues; a state move is built for
 every tracker.
 
