@@ -41,6 +41,10 @@ export function reloadPreview(threadId: string, tabId: string, hard: boolean) {
   return request("POST", `${preview(threadId, tabId)}/reload`, { hard });
 }
 
+export function stopPreview(threadId: string, tabId: string) {
+  return request("POST", `${preview(threadId, tabId)}/stop`, {});
+}
+
 export function clearPreview(threadId: string, tabId: string, what: { cookies?: boolean; cache?: boolean }) {
   return request("POST", `${preview(threadId, tabId)}/clear`, what);
 }

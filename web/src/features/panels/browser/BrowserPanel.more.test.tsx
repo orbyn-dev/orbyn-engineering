@@ -20,7 +20,7 @@ function serve(over: Partial<PreviewTab> = {}) {
   const tab: PreviewTab = {
     id: "one", thread_id: "t", url: "http://localhost:5173/login", title: "Acme", control: "none", recording: false, viewers: 0,
     width: 1280, height: 800, can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-    mobile: false, private: false, profile: null, opened_by: "person", crashed: false, ...over,
+    mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle", ...over,
   };
   const posts: { path: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {

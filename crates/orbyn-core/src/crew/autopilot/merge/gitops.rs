@@ -3,6 +3,7 @@
 //! branch moves only by a compare-and-swap `update-ref`, and only when no worktree has it checked out. Nothing here
 //! fetches, pushes or contacts a remote: the merge is local.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -528,6 +529,29 @@ pub async fn diff_facts(repo: &Path, branch: &str, candidate: &str) -> Result<(V
         }
     }
     Ok((paths, lines))
+}
+
+/// The files a merge changed: `git diff-tree -r --name-only --no-renames -z <before> <merge>`. A rename counts as its two paths.
+pub async fn changed_paths(repo: &Path, before: &str, merge: &str) -> Result<BTreeSet<String>> {
+    let out = git_hardened(
+        repo,
+        &[
+            "diff-tree",
+            "-r",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "-z",
+            before,
+            merge,
+        ],
+    )
+    .await?;
+    Ok(String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
 
 #[derive(Default, Deserialize)]

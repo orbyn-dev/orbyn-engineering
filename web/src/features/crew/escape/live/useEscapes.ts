@@ -9,6 +9,9 @@ export const useEscapeLog = (project: string, state?: EscapeState) =>
 /** What Crew's scan found and nobody has decided. */
 export const usePossible = (project: string) => useAsync(`crew-escapes-possible:${project}`, (signal) => escapeApi.possible(project, signal));
 
+/** One project's escape report for one window. The key holds both, so a new window drops the old figures and never shows them against it. */
+export const useEscapeReport = (project: string, days: number) => useAsync(`crew-escapes-report:${project}:${days}`, (signal) => escapeApi.report(project, days, signal));
+
 /** One escape and its trail. */
 export const useEscapeDetail = (id: string) => useAsync(`crew-escape:${id}`, (signal) => escapeApi.detail(id, signal));
 
