@@ -54,6 +54,7 @@ enum Topic {
     Thread(String),
     Explorer(String),
     VcsBranch(String),
+    Setup(String),
 }
 
 impl Topic {
@@ -75,6 +76,9 @@ impl Topic {
                 }
                 Some(("vcs-branch", pairs)) if !pairs.is_empty() => {
                     Ok(Self::VcsBranch(pairs.to_owned()))
+                }
+                Some(("setup", id)) if !id.is_empty() && id.len() <= 128 => {
+                    Ok(Self::Setup(id.to_owned()))
                 }
                 _ => Err(bad()),
             },
@@ -302,6 +306,34 @@ async fn start(
                 )
                 .await;
                 put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
+            })
+        }
+        Topic::Setup(thread) => {
+            // A thread nobody has is the topic's refusal; the first frame is the setup as it stands, `null` when it has none.
+            core.store.thread(&thread)?;
+            let mut changes = core.setup_changes();
+            tokio::spawn(async move {
+                let mut last: Option<Value> = None;
+                loop {
+                    let Ok(now) = core.thread_setup(&thread) else {
+                        // The thread was deleted.
+                        put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
+                        return;
+                    };
+                    let now = serde_json::to_value(now).unwrap_or(Value::Null);
+                    if last.as_ref() != Some(&now) {
+                        let Some(out) = event(&key, None, &now) else {
+                            return;
+                        };
+                        if !put(&hub, &id, &tx, out).await {
+                            return;
+                        }
+                        last = Some(now);
+                    }
+                    if changes.changed().await.is_err() {
+                        return;
+                    }
+                }
             })
         }
         Topic::VcsBranch(pairs) => {

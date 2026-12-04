@@ -60,6 +60,12 @@ impl crate::Core {
         self.setups.status(thread)
     }
 
+    /// A receiver that moves each time any thread's setup changes (its record, its terminal's exit, a cancel). A reader asks
+    /// `thread_setup` after each move: the value says only that something changed.
+    pub fn setup_changes(&self) -> watch::Receiver<u64> {
+        self.setups.changes.subscribe()
+    }
+
     /// Stops the thread's setup action and audits that it was asked to.
     pub fn cancel_setup(
         &self,
@@ -165,6 +171,7 @@ impl SetupManager {
             session.kill();
             return Err(error);
         }
+        let mut exited = session.exited();
         sessions.insert(
             thread.into(),
             OwnedSetup {
@@ -174,6 +181,19 @@ impl SetupManager {
         );
         drop(sessions);
         self.notify();
+        // The process ending is a change too (its phase turns to finished and its code appears), though nothing is written for
+        // it: tell the readers, so a stream topic need not poll.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let changes = self.changes.clone();
+            runtime.spawn(async move {
+                while exited.borrow().is_none() {
+                    if exited.changed().await.is_err() {
+                        break;
+                    }
+                }
+                changes.send_modify(|version| *version = version.wrapping_add(1));
+            });
+        }
         Ok(())
     }
 
