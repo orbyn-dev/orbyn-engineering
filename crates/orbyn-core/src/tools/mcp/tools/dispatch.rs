@@ -688,12 +688,30 @@ impl Core {
                     &actor,
                     crate::browser::preview::OpenHow::default(),
                 );
-                json!(opened.await?)
+                let opened = opened.await?;
+                // The agent asked for a page, not for a tab to retry in: a refused address is an error,
+                // and the tab it would otherwise have to close is closed here.
+                if let ("failed", Some(why)) = (opened.load.as_str(), &opened.load_error) {
+                    let _ = self.previews.close(&own.id, &opened.id);
+                    return Err(CoreError::Computer(format!(
+                        "Couldn’t load {}: {} ({})",
+                        why.url, why.reason, why.code
+                    )));
+                }
+                json!(opened)
             }
             "orbyn_preview_navigate" => {
                 let tab = self.own_preview(&own, args)?;
                 if let Some(url) = args.get("url").and_then(Value::as_str) {
-                    json!(self.previews.navigate(&own.id, &tab, url).await?)
+                    let moved = self.previews.navigate(&own.id, &tab, url).await?;
+                    // A page the network refused is not a successful visit.
+                    if let ("failed", Some(why)) = (moved.load.as_str(), &moved.load_error) {
+                        return Err(CoreError::Computer(format!(
+                            "Couldn’t load {}: {} ({})",
+                            why.url, why.reason, why.code
+                        )));
+                    }
+                    json!(moved)
                 } else {
                     let back = args.get("back").and_then(Value::as_bool);
                     let back = back.ok_or_else(|| {

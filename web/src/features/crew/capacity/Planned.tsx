@@ -14,5 +14,5 @@ export const WHY = {
   editor: "the app has no editor for the limit, the sampling or the pause switch; nothing here is sent",
   gaps: "the app draws the banner only, no list of the merges that are not measured and no way to try them again",
   files: "the app draws no link from an area to its files",
-  queue: "the app has no page for one merge and no merge queue tab, so there is no button to open them",
+  queue: "the app has no page for one merge, so there is no button to open it",
 } as const;

@@ -8,8 +8,8 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use orbyn_contracts::{
-    AgentAccessState, Device, DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceList,
-    DeviceToolChange, DeviceToolInstallResult, DeviceToolInstallState, DeviceToolList,
+    AgentAccessState, Device, DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceElements,
+    DeviceList, DeviceToolChange, DeviceToolInstallResult, DeviceToolInstallState, DeviceToolList,
     DeviceToolsState, PushOutcome, PushRequest,
 };
 use orbyn_core::devices::{INVALID_ACTION_MESSAGE, VERSION};
@@ -37,6 +37,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/devices/{id}/start", post(start))
         .route("/api/devices/{id}/restart", post(restart))
         .route("/api/devices/{id}/tools", get(tools_state).put(change_tool))
+        .route("/api/devices/{id}/elements", get(elements))
         .route("/api/devices/{id}/push", post(push))
 }
 
@@ -164,6 +165,14 @@ async fn tools_state(
     Path(id): Path<String>,
 ) -> ApiResult<Json<DeviceToolsState>> {
     Ok(Json(state.core.devices.tools_state(&id).await?))
+}
+
+/// Show elements (H26): the labelled elements on the Android screen now. A Local read; iOS answers `action_unsupported`.
+async fn elements(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<DeviceElements>> {
+    Ok(Json(state.core.devices.elements(&id).await?))
 }
 
 /// One typed change, then the state read back. Person-class by the route table.
