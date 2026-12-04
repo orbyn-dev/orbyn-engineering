@@ -1665,12 +1665,17 @@ lower the schema marker or reopen this database with an older cleanup writer.
 Storage cleanup removes logs, browser artifacts and worktrees settled past their
 retention. A worktree goes only through `git worktree remove` with no force, so Git
 keeps uncommitted work. Candidates observed as owned by another live thread are
-kept. Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
+kept. A preview group counts both as `held`; `held_in_use` counts those kept for a live thread, and each such entry says why in `held_by` (`changes` or `thread`). Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
 is a whole number of days from 1 through 90, or null/absent for Off. The hourly
 lifecycle tick then runs a real pass when no report is stored or its `ran_at` is at
 least that many days old, and records the report like a manual run. A pass already
 running makes it skip, a failure is logged at debug and retried on the next tick, and
 a stored preference that is not valid never starts one. `?dry_run=true` only reports.
+`kinds` (`worktree`, `artifact`, `log`; a JSON body list on the POST or `?kinds=a,b` on
+either route) limits a pass to those kinds, which alone are read and removed. A filtered real run is
+returned but not stored: only a pass over all three kinds replaces the stored report, so a
+filtered run never moves the `ran_at` that schedules the next automatic pass. Absent means all, and an unknown or empty list is a 400. A worktree entry names its
+owning `project` (`id`, `name`).
 Database repair is a `VACUUM`, refused during a run, and suggested at
 1 GiB reclaimable. The OTLP check posts an empty export to the entered absolute
 HTTP(S) URL and reports its status without following redirects. Localhost and LAN

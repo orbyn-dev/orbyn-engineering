@@ -34,7 +34,7 @@ it("keeps diagnostics and update controls without requesting a Network inventory
   expect(requested("GET", "/api/network")).toBe(false);
 });
 
-const group = (kind: string, count: number, megabytes: number) => ({ kind, count, bytes: megabytes * 1_000_000, held: 0 });
+const group = (kind: string, count: number, megabytes: number) => ({ kind, count, bytes: megabytes * 1_000_000, held: 0, held_in_use: 0 });
 const previewOf = (groups: ReturnType<typeof group>[], partial = false): CleanupPreview =>
   ({ groups, count: groups.reduce((sum, entry) => sum + entry.count, 0), bytes: 0, partial, entries: [] });
 /** The retention the person saved: browser files after 14 days and logs after 7. */

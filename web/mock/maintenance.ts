@@ -34,6 +34,6 @@ export function cleanupPreview(now: number): CleanupReport {
 
 /** What Delete now would remove: counts and sizes by kind, as the service's preview reports them. */
 export function cleanupSummary(): CleanupPreview {
-  const group = (kind: string, count: number, megabytes: number, held = 0) => ({ kind, count, bytes: megabytes * 1_000_000, held });
+  const group = (kind: string, count: number, megabytes: number, held = 0) => ({ kind, count, bytes: megabytes * 1_000_000, held, held_in_use: 0 });
   return { groups: [group("artifact", 3, 48), group("log", 1, 2), group("worktree", 2, 310, 1)], count: 6, bytes: 360_000_000, partial: false, entries: [] };
 }
