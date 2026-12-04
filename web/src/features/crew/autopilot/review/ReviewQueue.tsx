@@ -44,11 +44,15 @@ function visible(data: QueueData, filter: QueueFilter): QueueEntry[] {
 export function ReviewQueue({
   data,
   onOpen,
+  onAnswer,
   onLooksGood,
+  answering,
 }: {
   data: QueueData;
   onOpen?(entry: QueueEntry, dialog?: OpenDialog): void;
+  onAnswer?(entry: QueueEntry, dialog: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
+  answering?: boolean;
 }) {
   const [filter, setFilter] = useState<QueueFilter>("to-review");
   const counts = queueCounts(data);
@@ -82,7 +86,7 @@ export function ReviewQueue({
       <div className="crew-list" role="list" aria-label="Merges to review">
         {list.map((entry) => (
           <div role="listitem" key={entry.id}>
-            <ReviewCard entry={entry} onOpen={onOpen} onLooksGood={onLooksGood} />
+            <ReviewCard entry={entry} onOpen={onOpen} onAnswer={onAnswer} onLooksGood={onLooksGood} answering={answering} />
           </div>
         ))}
       </div>
