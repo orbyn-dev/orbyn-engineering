@@ -124,6 +124,63 @@ async fn a_person_can_prepare_a_distinct_core_correction_without_moving_their_ch
 }
 
 #[tokio::test]
+async fn a_revert_reason_is_stored_only_once_its_correction_is_queued() {
+    let s = setup().await;
+    let (_, fixture) = fake(&s).await;
+    with_crew_fixture(fixture, async {
+        s.w.core
+            .crew_queue_forge_merge(&s.task, &s.target, NOW)
+            .await
+            .unwrap();
+        s.w.core
+            .crew_process_forge_merges(&s.target, NOW)
+            .await
+            .unwrap();
+        let reason = || {
+            s.w.core
+                .store
+                .crew_merge(&s.task)
+                .unwrap()
+                .unwrap()
+                .reverted_reason
+        };
+        // Preparation fails (the target moved): no correction exists and no reason is kept.
+        let moved = MergeTarget {
+            branch: "elsewhere".into(),
+            ..s.target.clone()
+        };
+        s.w.core
+            .crew_answer_review(
+                &s.task,
+                ReviewAnswer::Revert(Some("too risky".into())),
+                &moved,
+                NOW + 1,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(reason(), None);
+        // A queued correction keeps the reason it was requested with.
+        s.w.core
+            .crew_answer_review(
+                &s.task,
+                ReviewAnswer::Revert(Some("login broke".into())),
+                &s.target,
+                NOW + 2,
+            )
+            .await
+            .unwrap();
+        assert_eq!(reason().as_deref(), Some("login broke"));
+        // A later request reuses that correction; its own reason (or none) replaces the old one.
+        s.w.core
+            .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 3)
+            .await
+            .unwrap();
+        assert_eq!(reason(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr() {
     let w = super::harness::world_forge_review(Arc::new(|turn, repo| {
         if turn == 0 {

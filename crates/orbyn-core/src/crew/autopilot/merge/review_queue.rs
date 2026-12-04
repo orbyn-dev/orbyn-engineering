@@ -272,10 +272,11 @@ impl Core {
                 Ok(None)
             }
             ReviewAnswer::Revert(reason) if self.store.crew_forge_merge(task_id)?.is_some() => {
-                self.store
-                    .set_merge_revert_reason(task_id, reason.as_deref())?;
                 drop(_one_at_a_time);
                 self.prepare_forge_correction(task_id, target, now).await?;
+                // Only a correction queued for this request owns its reason; a failed request leaves the stored one alone.
+                self.store
+                    .set_merge_revert_reason(task_id, reason.as_deref())?;
                 Ok(None)
             }
             ReviewAnswer::Revert(reason) => {

@@ -841,8 +841,7 @@ reverted stays reverted. Every free-text field and stored JSON value is redacted
 A revert may carry a `reason` (`POST .../revert` body `{merge_commit, reason?}`): 1 to 2000 characters once trimmed, else 400; the other
 two answers refuse one. It is redacted and has the task's key withheld before it is stored, in the same transaction that marks the merge
 reverted (`crew_merges.reverted_reason`, migration 100). The answer returns it as `reason`, and `GET /autopilot/watch` rows return it as
-`reverted_reason` once the merge reads `reverted`; a revert made by the watch has none. For a forge merge the reason is kept when the
-corrective PR is queued and read only after it merges. `GET .../revert-check` returns `revert_estimate: {usd?, tokens?, minutes?} | null`.
+`reverted_reason` once the merge reads `reverted`; a revert made by the watch has none. For a forge merge the reason is kept only after the corrective PR is queued for that request (a request that fails leaves the stored reason as it was; a later request that reuses the queued correction replaces it, or clears it when it has none) and read only after it merges. `GET .../revert-check` returns `revert_estimate: {usd?, tokens?, minutes?} | null`.
 It is `null` today: the core stores no duration or engine use for a revert, and the original task's cost is never reused.
 
 **Revert with later merges.** `GET .../revert-check` marks each later merge `depends: true|false`. A later merge depends on the one
