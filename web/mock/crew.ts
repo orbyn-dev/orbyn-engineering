@@ -297,14 +297,14 @@ const RULES: CrewClassRule[] = [
 ];
 const PROBLEMS = ["Rule 4 (keys): the path pattern **/keys/[ isn’t valid: the bracket isn’t closed.", "Rule 4 (keys): no engine is chosen.", "Rule 5 (billing): the name billing is already used by rule 2."];
 
-/** The file's globs as the service reads them: `/`-separated, `*` inside a part, a part that is `**` for any number of parts, case ignored. */
+/** The file's globs as the service reads them: `/`-separated, `*` inside a part, a part that is `**` for any number of parts, case ignored. The service refuses `? [ ]` in a rule; here one is matched as itself. */
 export function globMatch(pattern: string, path: string): boolean {
   const walk = (p: string[], s: string[]): boolean => {
     if (p.length === 0) return s.length === 0;
     const [head, ...rest] = p;
     if (head === "**") return walk(rest, s) || (s.length > 0 && walk(p, s.slice(1)));
     if (s.length === 0) return false;
-    const re = new RegExp(`^${(head as string).split("*").map((part) => part.replace(/[.+^${}()|\\]/g, "\\$&")).join(".*")}$`, "i");
+    const re = new RegExp(`^${(head as string).split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i");
     return re.test(s[0] as string) && walk(rest, s.slice(1));
   };
   return walk(pattern.split("/"), path.split("/"));
