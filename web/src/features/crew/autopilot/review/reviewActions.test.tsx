@@ -43,8 +43,8 @@ const cardOf = async (title: string) => {
   return card;
 };
 
-describe("M23: the Review queue answers", () => {
-  it("M23: review-queue: Looks good sends the merge commit the card showed, then the queue is read again without that merge", async () => {
+describe("M31: the Review queue answers", () => {
+  it("M31: review-queue: Looks good sends the merge commit the card showed, then the queue is read again without that merge", async () => {
     mock.reset("crew-review-queue");
     const user = userEvent.setup();
     render(<ReviewTab />);
@@ -56,7 +56,7 @@ describe("M23: the Review queue answers", () => {
     expect(screen.getByRole("button", { name: "To review 1" })).toBeVisible();
   });
 
-  it("M23: review-queue: a refused Looks good is named in an alert, not swallowed", async () => {
+  it("M31: review-queue: a refused Looks good is named in an alert, not swallowed", async () => {
     mock.reset("crew-review-queue");
     mock.fail("/api/crew/autopilot/review/task-keys/looks-good", 1, 400, "invalid_input", REFUSED, "POST");
     const user = userEvent.setup();
@@ -69,7 +69,7 @@ describe("M23: the Review queue answers", () => {
     expect(screen.getByText("crew/keys-rotate")).toBeVisible();
   });
 
-  it("M23: review-overdue: an overdue merge carries the same three actions as the others", async () => {
+  it("M31: review-overdue: an overdue merge carries the same three actions as the others", async () => {
     mock.reset("crew-review-queue");
     render(<ReviewTab />);
     const card = await cardOf("crew/docs-login");
@@ -78,7 +78,7 @@ describe("M23: the Review queue answers", () => {
     for (const name of ["Looks good", "Comment", "Revert"]) expect(within(card).getByRole("button", { name })).toBeEnabled();
   });
 
-  it("M23: review-comment: the text becomes a fix brief, sent with the merge commit, and the dialog closes on the result", async () => {
+  it("M31: review-comment: the text becomes a fix brief, sent with the merge commit, and the dialog closes on the result", async () => {
     mock.reset("crew-review-queue");
     const user = userEvent.setup();
     render(<ReviewTab />);
@@ -97,7 +97,7 @@ describe("M23: the Review queue answers", () => {
     await waitFor(() => expect(screen.queryByText("crew/keys-rotate")).toBeNull());
   });
 
-  it("M23: review-comment: a refused comment stays in the dialog with the service's sentence and the text kept, and can be sent again", async () => {
+  it("M31: review-comment: a refused comment stays in the dialog with the service's sentence and the text kept, and can be sent again", async () => {
     mock.reset("crew-review-queue");
     mock.fail("/api/crew/autopilot/review/task-keys/comment", 1, 400, "invalid_input", REFUSED, "POST");
     const user = userEvent.setup();
@@ -113,7 +113,7 @@ describe("M23: the Review queue answers", () => {
     expect(sent("/api/crew/autopilot/review/task-keys/comment")).toHaveLength(2);
   });
 
-  it("M23: review-comment: Cancel sends nothing", async () => {
+  it("M31: review-comment: Cancel sends nothing", async () => {
     mock.reset("crew-review-queue");
     const user = userEvent.setup();
     render(<ReviewTab />);
@@ -126,7 +126,7 @@ describe("M23: the Review queue answers", () => {
     expect(screen.getByText("crew/keys-rotate")).toBeVisible();
   });
 
-  it("M23: review-revert: names what it reverts and what sits on top, then opens the revert with the merge commit", async () => {
+  it("M31: review-revert: names what it reverts and what sits on top, then opens the revert with the merge commit", async () => {
     mock.reset("crew-review-queue");
     const user = userEvent.setup();
     render(<ReviewTab />);
@@ -142,7 +142,7 @@ describe("M23: the Review queue answers", () => {
     await waitFor(() => expect(screen.queryByText("crew/keys-rotate")).toBeNull());
   });
 
-  it("M23: review-revert: a revert the service refuses stays in the dialog with its sentence", async () => {
+  it("M31: review-revert: a revert the service refuses stays in the dialog with its sentence", async () => {
     mock.reset("crew-review-queue");
     mock.fail("/api/crew/autopilot/review/task-keys/revert", 1, 400, "invalid_input", "A later merge needs this one, so it cannot be reverted alone.", "POST");
     const user = userEvent.setup();
@@ -155,7 +155,7 @@ describe("M23: the Review queue answers", () => {
     expect(screen.getByText("crew/keys-rotate")).toBeVisible();
   });
 
-  it("M23: review-revert: a revert check that cannot be read says so and holds the revert back", async () => {
+  it("M31: review-revert: a revert check that cannot be read says so and holds the revert back", async () => {
     mock.reset("crew-review-queue");
     mock.fail("/api/crew/autopilot/review/task-keys/revert-check", 1, 500, "internal", "The check could not run.", "GET");
     const user = userEvent.setup();
@@ -167,7 +167,7 @@ describe("M23: the Review queue answers", () => {
     expect(sent("/api/crew/autopilot/review/task-keys/revert")).toEqual([]);
   });
 
-  it("M23: review-revert-dependents: merges on top are listed before the revert, which can go ahead alone", async () => {
+  it("M31: review-revert-dependents: merges on top are listed before the revert, which can go ahead alone", async () => {
     mock.reset("crew-review-queue");
     withLaterMerges();
     const user = userEvent.setup();
@@ -181,7 +181,7 @@ describe("M23: the Review queue answers", () => {
     expect(sent("/api/crew/autopilot/review/task-keys/revert")).toEqual([{ merge_commit: KEYS }]);
   });
 
-  it("M23: review-empty: answering the last merge leaves Nothing to review, with the result still said", async () => {
+  it("M31: review-empty: answering the last merge leaves Nothing to review, with the result still said", async () => {
     mock.reset("crew");
     const user = userEvent.setup();
     render(<ReviewTab />);
@@ -191,7 +191,7 @@ describe("M23: the Review queue answers", () => {
     expect(screen.getByText(/crew\/redirect-impl is marked as reviewed/)).toBeVisible();
   });
 
-  it("M23: review-queue: an answer reads Watch on main again, so a revert does not leave the strip as it was", async () => {
+  it("M31: review-queue: an answer reads Watch on main again, so a revert does not leave the strip as it was", async () => {
     mock.reset("crew-review-queue");
     const watchReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew/autopilot/watch")).length;
     const user = userEvent.setup();
@@ -206,7 +206,7 @@ describe("M23: the Review queue answers", () => {
     await waitFor(() => expect(watchReads()).toBeGreaterThan(before));
   });
 
-  it("M23: review-queue: Looks good on one card leaves a Comment dialog open on another, with its draft", async () => {
+  it("M31: review-queue: Looks good on one card leaves a Comment dialog open on another, with its draft", async () => {
     mock.reset("crew-review-queue");
     const real = vi.mocked(fetch).getMockImplementation()!;
     let release = () => {};
@@ -227,7 +227,7 @@ describe("M23: the Review queue answers", () => {
     expect(screen.getByRole("textbox", { name: "What should change?" })).toHaveValue("Link the old page");
   });
 
-  it("M23: review-comment: a queue read that fails while the dialog is open keeps the draft, through the retry", async () => {
+  it("M31: review-comment: a queue read that fails while the dialog is open keeps the draft, through the retry", async () => {
     mock.reset("crew-review-queue");
     const user = userEvent.setup();
     render(<ReviewTab />);
@@ -244,7 +244,7 @@ describe("M23: the Review queue answers", () => {
     expect(screen.getByRole("textbox", { name: "What should change?" })).toHaveValue("Link the old page");
   });
 
-  it("M23: review-queue: while one Looks good is being saved the other cards' Looks good wait, with the reason", async () => {
+  it("M31: review-queue: while one Looks good is being saved the other cards' Looks good wait, with the reason", async () => {
     mock.reset("crew-review-queue");
     const real = vi.mocked(fetch).getMockImplementation()!;
     let release = () => {};
@@ -264,7 +264,7 @@ describe("M23: the Review queue answers", () => {
     await waitFor(() => expect(within(screen.getByText("crew/docs-login").closest("article")!).getByRole("button", { name: "Looks good" })).toBeEnabled());
   });
 
-  it("M23: review-queue: a refused Looks good and a queue read that then fails both stay on screen", async () => {
+  it("M31: review-queue: a refused Looks good and a queue read that then fails both stay on screen", async () => {
     mock.reset("crew-review-queue");
     mock.fail("/api/crew/autopilot/review/task-keys/looks-good", 1, 400, "invalid_input", REFUSED, "POST");
     const user = userEvent.setup();
