@@ -19,7 +19,7 @@ function revertText(title: string, answered: AutopilotAnswered): string {
 }
 
 /**
- * The three answers of the Review queue (M23: `review-comment`, `review-revert`, `review-revert-dependents`, and Looks good on the
+ * The three answers of the Review queue (M31: `review-comment`, `review-revert`, `review-revert-dependents`, and Looks good on the
  * card), on the service's own routes. Each success reads the queue again; a refused answer is named, never dropped. Returns what the
  * queue draws: the handlers, the result line and the open dialog.
  */

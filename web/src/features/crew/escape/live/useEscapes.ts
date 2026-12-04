@@ -14,3 +14,7 @@ export const useEscapeDetail = (id: string) => useAsync(`crew-escape:${id}`, (si
 
 /** The constants the log reads, as stored on this device. No project: one document for the whole device. */
 export const useEscapeThresholds = () => useAsync(`crew-escapes-thresholds`, (signal) => escapeApi.thresholds(signal));
+
+/** One area's per-engine counts, for the Route card. A read, never a write; a retry reads again. */
+export const useAreaCounts = (project: string, area: string) =>
+  useAsync(`crew-escape-counts:${project}:${area}`, (signal) => escapeApi.counts(project, area, signal));

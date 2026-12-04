@@ -46,7 +46,7 @@ async fn the_device_action_row_is_written_before_the_device_answers() {
     let w = DeviceWorld::new(Fake::devices).await;
     // The fake logs the button command and then holds its answer, so the row has to be
     // there while the call is still running.
-    w.fake.set("action_delay_ms", 1000);
+    w.fake.hold_actions();
     let core = w.core.clone();
     let binding = w.binding.clone();
     let args = json!({ "device_id": "android:Pixel_8", "value": "home" });
@@ -59,6 +59,7 @@ async fn the_device_action_row_is_written_before_the_device_answers() {
     let row = the_one(&audit, "device.tool.button");
     assert_eq!(row.target, "android:Pixel_8");
     assert_eq!(row.detail, json!({}));
+    w.fake.release_actions();
     let answer = call.await.unwrap().unwrap();
     assert_eq!(answer["ok"], true);
     // One row for the one call, not a second one after the answer.

@@ -220,6 +220,20 @@ describe("Transcript windowing", () => {
     expect(screen.getByText("Answer 299")).toBeInTheDocument();
   });
 
+  it("x-chat-long: a very long thread draws one Jump to latest button only away from the end, with no load-earlier row or new count", async () => {
+    load("t-frame-long", turns(300));
+    render(<Transcript threadId="t-frame-long" active={false} />);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+    scrollTo(500);
+    const jump = screen.getByRole("button", { name: "Jump to latest" });
+    expect(screen.getAllByRole("button", { name: /Jump to latest/ })).toHaveLength(1);
+    expect(screen.queryByText(/earlier messages/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\d+ new/)).not.toBeInTheDocument();
+    await userEvent.click(jump);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+    expect(screen.getByText("Answer 299")).toBeInTheDocument();
+  });
+
   it("keeps the row you are reading in place when rows above it turn out taller", () => {
     load("t-above", turns(300));
     render(<Transcript threadId="t-above" active={false} />);

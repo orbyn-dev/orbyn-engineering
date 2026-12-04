@@ -71,3 +71,40 @@ it("a name that matches no branch shows the Create row and Enter creates it", as
   await user.keyboard("{Enter}");
   expect(create).toHaveBeenCalledExactlyOnceWith("writing", "fix/login-2");
 });
+
+it("dialog-switch-branch: lists the current branch first with Current, then the others with Remote only, the hint and the close X", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "branches").mockResolvedValue([
+    { name: "main", current: false, remote: false },
+    { name: "fix/login", current: true, remote: false },
+    { name: "feat/settings-icons", current: false, remote: false },
+    { name: "release/0.43", current: false, remote: true },
+  ] as never);
+  render(<BranchRow thread={{ ...thread, id: "frame-switch" }} branch="fix/login" />);
+  await user.click(screen.getByRole("button", { name: "Branch fix/login" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Switch branch" }));
+  expect(dialog.getByRole("heading", { name: "Switch branch" })).toBeVisible();
+  expect(dialog.getByRole("textbox", { name: "Search branches" })).toHaveAttribute("placeholder", "Find a branch");
+  const rows = await dialog.findAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual(["fix/loginCurrent", "main", "feat/settings-icons", "release/0.43Remote only"]);
+  expect(within(rows[0]!).getByRole("button")).toBeDisabled();
+  expect(dialog.getByText("Choosing a branch switches to it.")).toBeVisible();
+  expect(dialog.queryByRole("button", { name: /^Create branch/ })).toBeNull();
+  expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
+});
+
+it("dialog-switch-branch-create: a name that matches no branch ends the list in a Create row with Enter and the create hint, and keeps the close X", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "branches").mockResolvedValue([{ name: "fix/login", current: true, remote: false }] as never);
+  render(<BranchRow thread={{ ...thread, id: "frame-create" }} branch="fix/login" />);
+  await user.click(screen.getByRole("button", { name: "Branch fix/login" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Switch branch" }));
+  await dialog.findByText("fix/login");
+  const field = dialog.getByRole("textbox", { name: "Search branches" });
+  await user.type(field, "fix/login-2");
+  expect(field).toHaveValue("fix/login-2");
+  const row = dialog.getByRole("button", { name: /^Create branch/ });
+  expect(row).toHaveTextContent("Create branch “fix/login-2”Enter");
+  expect(dialog.getByText("No branch matches. Enter creates it from the current branch and switches to it.")).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
+});

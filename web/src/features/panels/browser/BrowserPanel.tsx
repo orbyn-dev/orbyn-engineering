@@ -1,6 +1,6 @@
 import { AppWindow, ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { changePreviewView, clearPreview, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory } from "../api";
+import { changePreviewView, clearPreview, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -17,6 +17,7 @@ import { PreviewRecordings } from "./previewRecording";
 import { PageBridge } from "./PageBridge";
 import { useBrowserPanels } from "./browserPanels";
 import { inDesktopApp } from "../api";
+import { LoadFailed, LoadingBar } from "./LoadState";
 import { DEVICES, TAB_POLL_MS, VIEWPORT, addRecent, isLocalUrl, resolveAddress, stepZoom } from "./browserModel";
 import { PageView } from "./PageView";
 import { StartView } from "./StartView";
@@ -139,6 +140,9 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   };
   const view = (change: { zoom?: number; appearance?: string; mobile?: boolean }) => {
     if (active) void act(() => changePreviewView(threadId, active.id, change));
+  };
+  const stopLoad = () => {
+    if (active) void act(() => stopPreview(threadId, active.id));
   };
   const reloadPage = (hard: boolean) => {
     if (active) void act(() => reloadPreview(threadId, active.id, hard));
@@ -446,7 +450,10 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
         </p>
       ) : null}
       {active ? <PageBridge threadId={threadId} tab={active} onChanged={reload} /> : null}
-      {active ? (
+      {active ? <LoadingBar tab={active} onStop={stopLoad} /> : null}
+      {active?.load === "failed" && active.load_error ? (
+        <LoadFailed tab={active} onReload={go} />
+      ) : active ? (
         <PageView
           threadId={threadId}
           tab={active}
