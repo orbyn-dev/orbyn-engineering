@@ -103,22 +103,7 @@ impl Devices {
     /// The agent tool's start: boots only a listed device that is shut down, and answers the row
     /// as it is when the device is already booted or booting. The same guards as [`Self::start`].
     pub async fn open(&self, id: &str) -> Result<Device> {
-        let reference = DeviceRef::parse(id).ok_or_else(device_not_found)?;
-        let listed = self.listed().await;
-        if let Some(error) = unavailable_error(&listed.platforms, reference.platform) {
-            return Err(error);
-        }
-        let device = listed
-            .devices
-            .into_iter()
-            .find(|listed| listed.device.id == reference.id)
-            .map(|listed| listed.device)
-            .ok_or_else(device_not_found)?;
-        match device.state {
-            DeviceState::Booted | DeviceState::Booting => Ok(device),
-            DeviceState::Shutdown => self.start(id).await,
-            _ => Err(refusal(409, "device_not_shutdown", NOT_SHUTDOWN_MESSAGE)),
-        }
+        self.bring_up_with(id, Kind::Start, true).await
     }
 
     /// Shuts a simulator down, boots it again and answers its row.
@@ -127,6 +112,12 @@ impl Devices {
     }
 
     async fn bring_up(&self, id: &str, kind: Kind) -> Result<Device> {
+        self.bring_up_with(id, kind, false).await
+    }
+
+    /// `only_shutdown` is the agent tool's rule, checked on the same listing the boot is chosen from, so a device that came up in
+    /// between is never booted a second time: booted or booting answers its row, anything else is refused.
+    async fn bring_up_with(&self, id: &str, kind: Kind, only_shutdown: bool) -> Result<Device> {
         let started = Instant::now();
         let name = kind.name();
         let reference = DeviceRef::parse(id).ok_or_else(device_not_found)?;
@@ -146,6 +137,13 @@ impl Devices {
             .into_iter()
             .find(|listed| listed.device.id == reference.id)
             .ok_or_else(device_not_found)?;
+        if only_shutdown {
+            match device.state {
+                DeviceState::Shutdown => {}
+                DeviceState::Booted | DeviceState::Booting => return Ok(device),
+                _ => return Err(refusal(409, "device_not_shutdown", NOT_SHUTDOWN_MESSAGE)),
+            }
+        }
         let busy = self.try_busy(&tool_id)?;
         self.starts.accept(&reference.id)?;
         let mut exit = None;
