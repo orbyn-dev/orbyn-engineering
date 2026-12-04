@@ -488,7 +488,13 @@ fn module_git_dirs(
     }
     let entries = std::fs::read_dir(root)
         .map_err(|error| format!("{} cannot be read ({error})", root.display()))?;
-    let mut names: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    // An entry that cannot be read is an error, not a module folder left without rules.
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| format!("{} cannot be listed ({error})", root.display()))?;
+        names.push(entry.path());
+    }
     names.sort();
     for path in names {
         if !path.is_dir() {
