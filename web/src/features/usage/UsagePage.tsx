@@ -1,4 +1,4 @@
-import { ChevronDown, RefreshCw } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import "./usage.css";
 import { useEffect, useId, useRef, useState } from "react";
 import { tabKeys } from "../../ui/tabKeys";
@@ -9,7 +9,7 @@ import { readJson, writeJson } from "../../lib/storage";
 import { under } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button, IconButton } from "../../ui/controls";
+import { Button } from "../../ui/controls";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { PageBar } from "../../product/ui/PageBar";
@@ -126,7 +126,6 @@ export function UsagePage() {
   const providers = foundEngines(usage.data);
   const now = Date.now();
   const stale = usage.data !== null && isStale(usage.data, now);
-  const pending = metric === "limits" ? refreshing : usage.pending;
 
   return (
     <section className="usage-page" aria-label="Usage">
@@ -137,11 +136,7 @@ export function UsagePage() {
               <LimitsAge checked={checked} />
               <LimitsRefresh checked={checked} busy={refreshing} onRefresh={() => void refresh()} />
             </>
-          ) : (
-            <IconButton label="Refresh usage" disabled={pending} onClick={() => void refresh()}>
-              <RefreshCw size={14} className={pending ? "spin" : undefined} aria-hidden />
-            </IconButton>
-          )
+          ) : undefined
         }
       >
         <h1 tabIndex={-1} data-page-title>

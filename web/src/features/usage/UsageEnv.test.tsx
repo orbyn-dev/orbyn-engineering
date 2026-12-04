@@ -90,3 +90,48 @@ it("usage-env-stale: Scan again recomputes the figures and the dimming goes", as
   expect(await screen.findByRole("group", { name: "Scan status" })).toHaveTextContent(/Scanned this computer at/);
   expect(screen.getByRole("group", { name: "Scan status" }).closest("[data-stale]")).toBeNull();
 });
+
+it("usage-env-filter: the page has no top-bar refresh; Scan again beside the scan line is the one control", async () => {
+  render(<UsagePage />);
+  await screen.findByRole("button", { name: "Scan again" });
+  expect(screen.queryByRole("button", { name: "Refresh usage" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Scan again" })).toHaveLength(1);
+});
+
+it("usage-env-filter: Details expands one line per engine by display name, problems first then clean", async () => {
+  const data = report();
+  data.engines[0] = { ...data.engines[0]!, files_scanned: 412, files_skipped: 0 };
+  data.engines[1] = { ...data.engines[1]!, files_scanned: 5, files_skipped: 3 };
+  data.engines.push({ engine: "gemini", status: "scanned", files_scanned: 1, files_skipped: 1, history_path: null, models: [], days: [] });
+  vi.mocked(api.usage).mockResolvedValue(data);
+  render(<UsagePage />);
+  const toggle = await screen.findByRole("button", { name: "Details" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const lines = within(screen.getByRole("list", { name: "Scan details" })).getAllByRole("listitem").map((item) => item.textContent);
+  expect(lines).toEqual([
+    "codex: 3 files could not be read.",
+    "gemini: 1 file could not be read.",
+    "cursor: no history on this computer.",
+    "claude: 412 files read.",
+  ]);
+});
+
+it("usage-env-stale: under 24 hours nothing dims and the line shows the scan time", async () => {
+  vi.mocked(api.usage).mockResolvedValue(report({ scanned_at: new Date(NOW - 23 * 3_600_000).toISOString() }));
+  render(<UsagePage />);
+  const line = await screen.findByRole("group", { name: "Scan status" });
+  expect(line).toHaveTextContent(/Scanned this computer at/);
+  expect(line.closest("[data-stale]")).toBeNull();
+});
+
+it("usage-env-stale: the age is in hours up to 47 hours and in days after", async () => {
+  vi.mocked(api.usage).mockResolvedValue(report({ scanned_at: new Date(NOW - 47 * 3_600_000).toISOString() }));
+  const { unmount } = render(<UsagePage />);
+  expect(await screen.findByRole("group", { name: "Scan status" })).toHaveTextContent("Showing the last scan: 47 hours ago");
+  unmount();
+  vi.mocked(api.usage).mockResolvedValue(report({ scanned_at: new Date(NOW - 48 * 3_600_000).toISOString() }));
+  render(<UsagePage />);
+  expect(await screen.findByRole("group", { name: "Scan status" })).toHaveTextContent("Showing the last scan: 2 days ago");
+});

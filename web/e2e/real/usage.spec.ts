@@ -66,7 +66,7 @@ test.afterAll(() => service.stop());
 test("a model takes a price, follows another model and refreshes; keys move the page", async ({ page }) => {
   await page.goto(`${service.page}#/usage`);
   const usage = page.getByRole("region", { name: "Usage" });
-  await usage.getByRole("button", { name: "Refresh usage" }).click();
+  await usage.getByRole("button", { name: "Scan again" }).click();
   await usage.getByRole("button", { name: "Set price for house-model" }).click();
   const dialog = page.getByRole("dialog", { name: "Price for house-model" });
   await dialog.getByLabel("Input", { exact: true }).fill("2");

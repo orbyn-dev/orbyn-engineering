@@ -24,6 +24,20 @@ export function scanAge(scannedAt: string, now: number): string {
 
 const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 
+/** One line per engine, named as the provider picker names it: engines with unreadable files first, then none, then clean. */
+export function detailLines(report: UsageReport, nameOf: (engine: string) => string) {
+  const rank = (engine: UsageReport["engines"][number]) => (engine.status === "no_history" ? 1 : engine.files_skipped > 0 ? 0 : 2);
+  const text = (engine: UsageReport["engines"][number]) => {
+    const name = nameOf(engine.engine);
+    if (engine.status === "no_history") return `${name}: no history on this computer.`;
+    if (engine.files_skipped > 0) return `${name}: ${files(engine.files_skipped)} could not be read.`;
+    return `${name}: ${files(engine.files_scanned)} read.`;
+  };
+  return report.engines
+    .map((engine, at) => ({ engine: engine.engine, text: text(engine), rank: rank(engine), at }))
+    .sort((x, y) => x.rank - y.rank || x.at - y.at);
+}
+
 /** The one line under the filters: what was scanned, with Details and Scan again (usage-env-filter, usage-env-stale). */
 export function ScanLine({
   report,
@@ -69,12 +83,8 @@ export function ScanLine({
       </div>
       {open ? (
         <ul id="usage-scan-details" className="usage-scan-details" aria-label="Scan details">
-          {report.engines.map((engine) => (
-            <li key={engine.engine}>
-              {engine.status === "no_history"
-                ? `${nameOf(engine.engine)}: no local history`
-                : `${nameOf(engine.engine)}: ${files(engine.files_scanned)}${engine.files_skipped > 0 ? `, ${engine.files_skipped} unreadable` : ""}`}
-            </li>
+          {detailLines(report, nameOf).map((line) => (
+            <li key={line.engine}>{line.text}</li>
           ))}
         </ul>
       ) : null}

@@ -285,9 +285,8 @@ test("the first usage read shows its loading state and heading spinner while it 
     await page.goto("/" + USAGE, { waitUntil: "domcontentloaded" });
     await held.waiting();
 
-    const refresh = page.getByRole("button", { name: "Refresh usage" });
-    await expect(refresh).toBeDisabled();
-    await expectSpinner(refresh.locator("svg.spin"), "heading refresh spinner");
+    // No report yet, so there is no scan line and no Scan again to show.
+    await expect(page.getByRole("button", { name: "Scan again" })).toHaveCount(0);
     // First visit: after the 400ms wait the page says what the one slow scan is doing.
     await expect(page.getByText("Reading your history…")).toBeVisible();
     await expect(page.getByText("This happens once.")).toBeVisible();
@@ -298,8 +297,8 @@ test("the first usage read shows its loading state and heading spinner while it 
     held.release();
   }
   await expect(page.getByRole("row", { name: /claude-sonnet/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Refresh usage" }).locator("svg.spin")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Scan again" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Scan again" }).locator("svg.spin")).toHaveCount(0);
   await expect(page.getByText("Reading your history…")).toHaveCount(0);
   const loaded = await usageFrames(page);
   expectNoSidewaysScroll(loaded);
