@@ -336,7 +336,7 @@ async fn forge_merge_pending_ci_cannot_merge_and_unknown_response_reconciles_onc
         );
         assert!(
             s.w.core
-                .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 5)
+                .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 5)
                 .await
                 .is_ok()
         );
