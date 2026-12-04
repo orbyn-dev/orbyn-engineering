@@ -4,8 +4,9 @@
  * It answers only what `crates/orbyn-core/src/issues/forgejo.rs` calls for the issue list, detail, candidates, update
  * and state paths (docs/issues.md, "Forgejo as built" and "As built, Forgejo (R15 PR5)"), all under `/api/v1/repos/{owner}/{repo}`:
  *
- * - `GET  /issues` (the list and the two `limit=1` totals) and `GET /issues/{n}`, `GET /issues/{n}/comments` (a detail, and the
- *   stored-issue read an edit makes first);
+ * - `GET  /issues` (the list and the two `limit=1` totals) and `GET /issues/{n}`, `GET /issues/{n}/comments` and
+ *   `GET /issues/{n}/timeline` (a detail, which reads the close and reopen entries of the timeline after the comments, and the
+ *   stored-issue read an edit makes first); a `PATCH` that changes `state` records one such entry;
  * - `GET  /labels` (candidates, and the name-to-id lookup of an update) and `GET /assignees` (candidates);
  * - `PATCH /issues/{n}` (title, body, assignees by login, and `state` `open|closed`) and `PUT /issues/{n}/labels` (the whole id set);
  * - `POST /issues` (create: number assigned, labels by id, assignees by login), `POST /issues/{n}/comments`, and reactions on an issue
@@ -142,6 +143,14 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
   const issues = new Map<number, ForgejoIssueFixture>();
   for (const issue of options.issues ?? DEFAULT_FORGEJO_ISSUES) issues.set(issue.number, structuredClone(issue));
   const closedAt = new Map<number, string>();
+  /** The close and reopen entries a `state` write recorded, per issue, as the issue `timeline` lists them (other entries are never needed). */
+  const timelineEntries = new Map<number, { id: number; type: "close" | "reopen"; created_at: string; user: { login: string } }[]>();
+  let nextTimelineEntry = 1;
+  const recordTimelineEntry = (number: number, type: "close" | "reopen") => {
+    const rows = timelineEntries.get(number) ?? [];
+    rows.push({ id: nextTimelineEntry++, type, created_at: LATER, user: { login: "grace" } });
+    timelineEntries.set(number, rows);
+  };
   const updatedAt = new Map<number, string>();
   for (const issue of issues.values()) if (issue.state === "closed") closedAt.set(issue.number, STAMP);
   const reactionRows = new Map<string, { login: string; content: string }[]>();
@@ -242,7 +251,7 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
           }
         }
       }
-      const match = /^\/issues\/(\d+)(\/comments|\/labels)?$/.exec(rest);
+      const match = /^\/issues\/(\d+)(\/comments|\/labels|\/timeline)?$/.exec(rest);
       const issue = match ? issues.get(Number(match[1])) : undefined;
       if (match && issue) {
         const sub = match[2];
@@ -250,6 +259,7 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
         if (method === "GET" && sub === "/comments") {
           return answer(200, (issue.comments ?? []).map((comment) => ({ id: comment.id, body: comment.body, user: { login: comment.user }, created_at: STAMP, updated_at: STAMP })));
         }
+        if (method === "GET" && sub === "/timeline") return answer(200, paged(timelineEntries.get(issue.number) ?? []));
         if (method === "POST" && sub === "/comments") {
           const text = object(body).body;
           if (typeof text !== "string") return answer(422, { message: "body is required" });
@@ -265,7 +275,11 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
           if (typeof patch.body === "string") issue.body = patch.body;
           if (Array.isArray(patch.assignees)) issue.assignees = patch.assignees.filter((login): login is string => typeof login === "string");
           if (patch.state === "closed" || patch.state === "open") {
-            if (patch.state === "closed" && issue.state !== "closed") closedAt.set(issue.number, LATER);
+            if (patch.state === "closed" && issue.state !== "closed") {
+              closedAt.set(issue.number, LATER);
+              recordTimelineEntry(issue.number, "close");
+            }
+            if (patch.state === "open" && issue.state !== "open") recordTimelineEntry(issue.number, "reopen");
             if (patch.state === "open") closedAt.delete(issue.number);
             issue.state = patch.state;
           }
