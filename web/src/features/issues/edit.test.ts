@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_SUCH_ROUTE, assigneeChoice, assigneeIdsProblem, routeAbsent } from "./edit";
+import { NO_SUCH_ROUTE, assigneeChoice, assigneeIdsProblem, createProblem, routeAbsent, updateProblem } from "./edit";
 
 /**
  * Whether an answer means "this service has no such route" (docs/issues.md, "Issue writes and list controls"). The two `404`s that
@@ -98,5 +98,37 @@ describe("an assignee id a write sends", () => {
     expect(assigneeIdsProblem("linear", ["riley"])).toMatch(/workspace user id/i);
     // The three that take a login: any id is theirs, and there is nothing else to check here.
     for (const tracker of ["github", "forgejo", "azure_devops"] as const) expect(assigneeIdsProblem(tracker, ["riley"])).toBeNull();
+  });
+});
+
+/**
+ * The title rule is the service's `checked_title` (`crates/orbyn-core/src/issues/mod.rs`): trimmed, 1 to 256 characters counted as
+ * Unicode scalar values, and one line, meaning no control character at all. The page refuses exactly what the service refuses.
+ */
+describe("a title as the service counts it", () => {
+  it("counts characters, not UTF-16 units: 256 emoji are 256 characters", () => {
+    expect(updateProblem({ title: "😀".repeat(256) })).toBeNull();
+    expect(updateProblem({ title: "😀".repeat(257) })).toMatch(/over 256 characters/);
+    expect(createProblem({ title: "😀".repeat(256) })).toBeNull();
+  });
+
+  it("counts the trimmed title, as the service trims before it counts", () => {
+    expect(updateProblem({ title: `  ${"a".repeat(256)}  ` })).toBeNull();
+    expect(updateProblem({ title: `${"a".repeat(257)}` })).toMatch(/over 256 characters/);
+  });
+
+  it("trims the boundary as the service does (Rust char::is_whitespace, Unicode White_Space), not as JS trim() does", () => {
+    // U+0085 is White_Space and a control character: Rust trims it at the edge, JS trim() keeps it.
+    expect(updateProblem({ title: "\u0085hello\u0085" })).toBeNull();
+    expect(updateProblem({ title: "\u0085\u0085" })).toMatch(/cannot be empty/);
+    // U+FEFF is not White_Space: Rust keeps it and counts it, JS trim() drops it.
+    expect(updateProblem({ title: `\uFEFF${"a".repeat(256)}` })).toMatch(/over 256 characters/);
+    expect(updateProblem({ title: `\uFEFF${"a".repeat(255)}` })).toBeNull();
+    expect(updateProblem({ title: "\uFEFF" })).toBeNull();
+  });
+
+  it("refuses any control character, not only a line break", () => {
+    for (const title of ["a\tb", "a\u0000b", "a\u001bb", "a\nb", "a\rb", "a\u0085b"]) expect(updateProblem({ title }), JSON.stringify(title)).toMatch(/one line/);
+    expect(updateProblem({ title: "a b\u00a0c" })).toBeNull();
   });
 });
