@@ -860,6 +860,19 @@ and `revert_commit` is the last, the revert of the merge asked about. If a rever
 and `with_later` on one is refused. The guard is on this answer; the core's own `crew_answer_review` and the watch's automatic
 revert are unchanged. The check lists at most 50 later merges; the refusal counts all of them.
 
+**Web, the Review queue answers (M31, `web/src/features/crew/autopilot/review/`).** The Revert dialog (`LiveRevertDialog.tsx`) reads `revert-check`
+first and sends the optional "Why?" as `reason` (trimmed, 2000 characters at most). Each later merge's `depends` decides the footer: with none that
+depends, "Open the revert" sends the default scope; with one or more, "Revert this one alone" is held with the sentence the service would answer (it
+refuses a 400 anyway, and a refusal that still comes back stays in the dialog) and "Revert both together" (or "Revert all together") sends
+`scope: "with_later"`; the result line counts `revert_commits`. The Cost row draws only the parts of the typed `revert_estimate` (tokens, minutes, USD)
+and reads "Not measured" while it is `null`, as it is today. The Comment dialog asks `POST .../comment-preview` after the text rests for 350 ms and draws
+the brief's `outcome` and `stop_when` in "The brief Crew will write"; while it loads or fails the draft and "Send as a fix brief" stay, and "Try again"
+asks again. The brief is not editable (the comment route takes only `text`), so the box says to change the comment instead. A reverted row of the review
+read draws the `review-reverted` card below what waits: who reverted it (`reverted_by`), the stored reason, the revert commit, "Open the revert" as a link
+to the corrective task's page when `revert_task_id` names one (a revert on the branch has no page, so no link), "Cause was certain" when `certain_run` is
+present, and engine and model. It draws no time of the revert and no "fix brief is queued" line (the read carries neither), and no Comment (the service
+refuses an answer on a reverted merge). Looks good, Comment and Revert are not drawn on it. "Propose a check" stays Planned.
+
 The marker `crew::changes` lists the Crew routes that change state, as `account::changes` does for the account, and N1 refuses an agent's
 request to any of them (or to any path under `/api/crew` that is not a listed read) in every mode. The route-table test checks the list
 against the router. N1 reads a command word by word with the quotes off, and undoes `//`, `/./` and `/x/../` first; it does not see a path built from a variable, string pieces or a script the agent wrote, which is the sandbox's work (#441). The person's answers to a held command are in the next paragraph.
@@ -1512,7 +1525,7 @@ marks Proposed (the 60-day window, the 10-merge and 2x router tie-break, a limit
 stay Proposed on the screen. The settings rows are drawn in the Preview frame only: in the real Settings page they would
 show a state ("Not set") that nothing stores yet. The v22 units apply to the v19 frames too: the header line reads
 "Codex 62% of its weekly limit", per-merge cost is tokens and minutes in the engine's own unit, and the review-reverted
-card offers "Create a check".
+card offers "Propose a check", Planned until a route serves it from a review item (the escape page's own dialog is built, see `docs/crew/escapes.md`).
 
 **As built (slice 4k, per-area counts read):** `GET /api/crew/escapes/counts?project=&area=` answers the one part of the escape
 report that the design names and the backend did not have: the merges in the log's stored window (`report_days`) that touched one

@@ -3,7 +3,8 @@ import { toFailure } from "../../../../lib/useAsync";
 import type { AutopilotAnswered } from "../../../../generated/AutopilotAnswered";
 import { needsApi } from "../../needsyou/api";
 import { Banner } from "./Banner";
-import { LiveCommentDialog, LiveRevertDialog } from "./LiveReviewDialogs";
+import { LiveCommentDialog } from "./LiveReviewDialogs";
+import { LiveRevertDialog } from "./LiveRevertDialog";
 import type { OpenDialog } from "./ReviewCard";
 import type { QueueEntry } from "./model";
 
@@ -13,6 +14,8 @@ const short = (commit: string) => commit.slice(0, 7);
 
 /** What the service did with a revert: the commit on the branch, the corrective pull request queued for a forge merge, or the task opened. */
 function revertText(title: string, answered: AutopilotAnswered): string {
+  const made = answered.revert_commits;
+  if (made.length > 1) return `${title} was reverted together with ${made.length - 1} later ${made.length === 2 ? "merge" : "merges"}, in ${made.map(short).join(", ")}.`;
   if (answered.revert_commit) return `${title} was reverted in ${short(answered.revert_commit)}.`;
   if (answered.candidate && answered.base) return `${title}: a corrective pull request is queued, with ${short(answered.candidate)} on ${short(answered.base)}.`;
   return `${title}: Crew opened the revert and will verify it before main changes.`;

@@ -57,6 +57,8 @@ export interface QueueEntry {
   overdueTag?: string;
   /** More than one Low merge reviewed together. */
   batchSize?: number;
+  /** Present on a live reverted merge: what the service's read says about its revert. The frames' samples carry none. */
+  revert?: { by: "crew" | "person" | undefined; reason: string | undefined; commit: string | undefined; taskId: string | undefined };
 }
 
 export interface QueueBanner {

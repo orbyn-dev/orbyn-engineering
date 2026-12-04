@@ -1,10 +1,21 @@
-import { Button } from "../../../../ui/controls";
+import { isCrewTaskId, routeHref } from "../../../../product/state/route";
+import { Button, LinkButton } from "../../../../ui/controls";
 import { Act, RiskChip, Tag } from "./Parts";
 import type { QueueEntry } from "./model";
 
 const HELD = "Another answer is being saved";
 
 export type OpenDialog = "comment" | "revert";
+
+/** The link to the revert's own task when the read names one (a forge merge is reverted through a corrective task); a revert made on the branch has no page, so none is drawn. */
+function OpenRevert({ taskId }: { taskId: string | undefined }) {
+  if (taskId === undefined || !isCrewTaskId(taskId)) return null;
+  return (
+    <LinkButton small tone="primary" href={routeHref({ name: "crew", tab: "flow", task: taskId })}>
+      Open the revert
+    </LinkButton>
+  );
+}
 
 /**
  * One merge in the Review queue. The title opens the item; Comment and Revert open the same item with
@@ -55,9 +66,10 @@ export function ReviewCard({
       <div className="crew-apq-ac">
         {entry.state === "reverted" ? (
           <>
-            <Act label="Open the revert" primary />
-            <Act label="Create a check" />
-            {ask ? (
+            {entry.revert ? <OpenRevert taskId={entry.revert.taskId} /> : <Act label="Open the revert" primary />}
+            <Act label="Propose a check" planned />
+            {/* The service refuses a comment on a reverted merge, so a live card (which carries its revert) draws none. */}
+            {ask && !entry.revert ? (
               <Button small onClick={() => ask(entry, "comment")}>
                 Comment
               </Button>

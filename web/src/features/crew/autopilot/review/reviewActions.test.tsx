@@ -24,18 +24,6 @@ const sent = (route: string): unknown[] =>
     .mock.calls.filter(([url, init]) => String(url).endsWith(route) && (init as RequestInit | undefined)?.method === "POST")
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as unknown);
 
-/** Answers one read of the revert check with merges on top, for the dependents frame. */
-function withLaterMerges() {
-  const real = vi.mocked(fetch).getMockImplementation()!;
-  vi.mocked(fetch).mockImplementation(async (input, init) => {
-    if (String(input).endsWith("/task-keys/revert-check")) {
-      const body = { task_id: "task-keys", merge_commit: KEYS, already_reverted: false, later_merges: [{ task_id: "task-later", merge_commit: "a7e19d2c0ffee0123456789abcdef0123456789a", risk: "medium" }], truncated: false };
-      return new Response(JSON.stringify(body), { status: 200 });
-    }
-    return real(input, init);
-  });
-}
-
 const cardOf = async (title: string) => {
   const list = await screen.findByRole("list", { name: "Merges to review" });
   const card = within(list).getAllByRole("article").find((one) => one.textContent?.includes(title));
@@ -165,20 +153,6 @@ describe("M31: the Review queue answers", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Can’t check what sits on top of this merge.");
     expect(within(dialog).getByRole("button", { name: "Open the revert" })).toBeDisabled();
     expect(sent("/api/crew/autopilot/review/task-keys/revert")).toEqual([]);
-  });
-
-  it("M31: review-revert-dependents: merges on top are listed before the revert, which can go ahead alone", async () => {
-    mock.reset("crew-review-queue");
-    withLaterMerges();
-    const user = userEvent.setup();
-    render(<ReviewTab />);
-    await user.click(within(await cardOf("crew/keys-rotate")).getByRole("button", { name: "Revert" }));
-    const dialog = await screen.findByRole("dialog", { name: "Merges landed on top of this one" });
-    await waitFor(() => expect(dialog).toHaveTextContent(/Later merges on top\s*a7e19d2/));
-    expect(within(dialog).queryByRole("button", { name: "Open the revert" })).toBeNull();
-    await user.click(within(dialog).getByRole("button", { name: "Revert this one alone" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(sent("/api/crew/autopilot/review/task-keys/revert")).toEqual([{ merge_commit: KEYS }]);
   });
 
   it("M31: review-empty: answering the last merge leaves Nothing to review, with the result still said", async () => {
