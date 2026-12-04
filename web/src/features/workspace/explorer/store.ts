@@ -3,6 +3,7 @@ import { ApiFailure } from "../../../api/client";
 import { asBackground } from "../../../api/lanes";
 import type { ExplorerTree } from "../../../generated/ExplorerTree";
 import type { ExplorerWorktrees } from "../../../generated/ExplorerWorktrees";
+import type { VcsBranch } from "../../../generated/VcsBranch";
 import { toFailure } from "../../../lib/useAsync";
 import { readRepoTree, readTree, readWorktrees } from "./api";
 
@@ -45,6 +46,8 @@ interface ExplorerStore {
   /** Reads again every repository level that thread has loaded. */
   reloadRepo(projectId: string, threadId: string, loads: Pick<Loads, "quiet" | "refresh">): Promise<void>;
   showMore(key: string): void;
+  /** Where a followed checkout now stands, as the `vcs-branch:` stream sends it. A worktree this store does not hold is left alone. */
+  applyBranch(branch: VcsBranch): void;
   /** Reads again what a project has loaded — its worktrees, their folders and its threads' repository folders: an event named it (`quiet`), or the person pressed Refresh. */
   reload(projectId: string, loads: Loads): Promise<void>;
   reset(): void;
@@ -161,6 +164,15 @@ export const useExplorer = create<ExplorerStore>((set, get) => ({
       quiet,
     );
   },
+  applyBranch: (next) =>
+    set((state) => {
+      const kept = state.worktrees[next.project_id];
+      const held = kept?.data?.worktrees.find((worktree) => worktree.id === next.worktree_id);
+      if (!kept?.data || !held) return state;
+      if (held.branch === next.branch && held.detached === next.detached && held.head === next.head) return state;
+      const worktrees = kept.data.worktrees.map((worktree) => worktree === held ? { ...worktree, branch: next.branch, detached: next.detached, head: next.head } : worktree);
+      return { worktrees: { ...state.worktrees, [next.project_id]: { ...kept, data: { ...kept.data, worktrees } } } };
+    }),
   showMore: (key) => set((state) => ({ shown: { ...state.shown, [key]: (state.shown[key] ?? PAGE) + PAGE } })),
   async reload(projectId, loads) {
     const { worktrees, levels, repoLevels } = get();
