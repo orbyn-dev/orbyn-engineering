@@ -83,6 +83,26 @@ pub struct UsageReport {
 }
 
 wire! {
+/// How far one engine's history scan has got.
+pub struct EngineScanProgress {
+    pub engine: String,
+    /// Files counted so far, read or skipped.
+    pub files_done: u32,
+    /// Files found. 0 until the engine's files are listed, and for an engine with no history.
+    pub files_total: u32,
+}
+}
+
+wire! {
+/// `GET /api/usage/scan`: the scan behind the usage read, while it runs.
+pub struct UsageScanProgress {
+    pub running: bool,
+    /// Every scanned engine, in the report's order. After a scan, done equals total.
+    pub engines: Vec<EngineScanProgress>,
+}
+}
+
+wire! {
 pub struct EngineLimits {
     pub engine: String,
     pub checked_at: String,

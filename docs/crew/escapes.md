@@ -10,8 +10,10 @@ the two `escape-create-check*` at v20. All of them open by `#/preview/crew/<fram
 previews flag. **Reached from the app (Crew Designs v87, behind `crew_preview`):** Settings › Crew has an Escapes row (button "Open", read out as "Open Escapes", no value
 chip) that opens the live log at `#/settings/crew/escapes`; a row of the log opens that escape's page at `#/settings/crew/escapes/detail?id=`;
 the log header carries a Coverage link to the coverage map for the same project (`entry-crew-coverage-link-log` and its narrow variants) and a
-Settings link to the thresholds page (`escape-settings`, read only) at `#/settings/crew/escapes/settings`. Under the header a tab strip, "All escapes"
-and "Possible N", opens the possible list (`escape-possible`) at `#/settings/crew/escapes/possible` for the same project (`?repo=`); N is the log's own
+Settings link to the thresholds page (`escape-settings`, read only) at `#/settings/crew/escapes/settings`. Under the header a tab strip, "All escapes",
+"Possible N" and "Report", sits on all three pages (the log, the possible list and the report page); "Possible N" opens the possible list (`escape-possible`)
+at `#/settings/crew/escapes/possible` for the same project (`?repo=`) and "Report" opens the Dashboard report (`escape-dashboard`, titled "Escape report")
+at `#/settings/crew/escapes/dashboard?repo=`, each selected on its own page (the report page draws "Possible" with no count and no header "Open the escape log" link, since All escapes replaces it); N is the log's own
 Possible count (`GET /escapes`), an ellipsis read out as "reading" while it loads and a dash read out as "can't read" when it fails, never a 0 that was
 not measured. With none waiting the list says "Nothing waits for you" (`entry-crew-possible-empty`) and draws no confirmed table. The coverage map
 shows "Back to escapes" or "Back to Review capacity" at its top left only when its address says where it was opened from (`?from=escapes` or
@@ -97,7 +99,7 @@ class **Local**, in `READS`, writes nothing, and **display only** (the Router an
 
 **As built: the Dashboard.** `escape-dashboard` reads the report in `web/src/features/crew/escape/live/LiveEscapeDashboard.tsx`
 (figures in `DashboardParts.tsx`, the pure rules in `report-model.ts`), at `#/settings/crew/escapes/dashboard` (`?repo=`), behind the same
-`crew_preview` flag as the log; no link points at it yet. The window is the log's stored window (`report_days`) while that is 30, 60 or 90
+`crew_preview` flag as the log; it is reached from the "Report" tab of the log's tab strip, which the report page draws too, and its title row reads "Escape report". The window is the log's stored window (`report_days`) while that is 30, 60 or 90
 (the report refuses any other, so the page marks no window, sends no read and offers 60), and the switch offers only those three; a press
 reads again and drops the other window's figures. Rows are keyed by engine (a model row sits under its engine and shares its 16 rows), area
 and lane, with Merges, Confirmed, Possible · dismissed and Rate; there is no project-wide rate. A rate shows on a row with merges and a
