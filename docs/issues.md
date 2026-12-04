@@ -597,7 +597,10 @@ write answers the updated `IssueDetail`.
   `close_reason` on an open state, or a name the issue does not declare, is `400 invalid_input`.
 - `sort` defaults to `updated`; an unknown value is `400 invalid_input`. It orders every tracker's answer: the service
   sorts the issues the answer carries newest first by that date (`crates/orbyn-core/src/issues/mod.rs`, `list_issues`),
-  whatever order the tracker sent them in, and a page taken with `cursors` is sorted the same way within itself. Only
+  whatever order the tracker sent them in, and a page taken with `cursors` is sorted the same way within itself. It
+  compares the timestamp text each reader carries, not parsed dates, so trackers that write the same instant with
+  different precision or offset (plain seconds against fractional seconds, say) can order a row by the string rather
+  than the moment. Only
   GitHub also fetches in that order (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search`
   qualifier); GitLab (`order_by=updated_at`), Forgejo (`sort=recentupdate`), Azure DevOps
   (`ORDER BY [System.ChangedDate] DESC`) and Linear (`orderBy: updatedAt`) always ask for newest update first. So
