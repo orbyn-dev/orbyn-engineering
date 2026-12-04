@@ -56,16 +56,23 @@ function Scope({ project, area, children }: { project: string | undefined; area:
 /** Only a ready read says anything about merges: some engine under the threshold, both enough (equal), or neither claim. */
 const sampleOf = (read: Read | null): "low" | "equal" | "none" => {
   const engines = read?.status === "ready" ? read.data.engines : [];
-  if (engines.some((engine) => engine.low_sample)) return "low";
-  return engines.length >= 2 ? "equal" : "none";
+  // One engine is never "not equal" to another: the unequal sentence names two engines, so it needs two.
+  if (engines.length < 2) return "none";
+  return engines.some((engine) => engine.low_sample) ? "low" : "equal";
 };
+
+/** "at least N merges" with the minimum the read carries (a stored setting), or "the minimum number of merges" while no read says. */
+function AtLeast() {
+  const read = useContext(ReadContext);
+  return <>{read?.status === "ready" ? `at least ${count(read.data.min_merges)} merges` : "at least the minimum number of merges"}</>;
+}
 
 /** What the shifted card says of the two engines, from the current read alone. */
 function ShiftedWhy() {
   const sample = sampleOf(useContext(ReadContext));
   const neutral = "The Router does not read escape counts in v1, so they did not decide, and you can pin either engine.";
   if (sample === "equal") return <>Both engines suit the task equally. The Router does not read escape counts in v1, so they did not decide between them, and you can pin either engine.</>;
-  if (sample === "low") return <>The engines are not shown as equal here: both need at least 10 merges in this area, and they don’t. {neutral}</>;
+  if (sample === "low") return <>The engines are not shown as equal here: both need <AtLeast /> in this area, and they don’t. {neutral}</>;
   return <>{neutral}</>;
 }
 
@@ -169,7 +176,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
               <h6>{variant === "counts" ? "How the router uses them" : "What this changes"}</h6>
               <p>
                 {variant === "counts"
-                  ? "In v1 escape counts decide nothing: confirmed escapes do not feed the Router. A tie-break between engines that suit a task equally (both with at least 10 merges in the area, one rate at least double the other) is Proposed and Planned."
+                  ? <>In v1 escape counts decide nothing: confirmed escapes do not feed the Router. A tie-break between engines that suit a task equally (both with <AtLeast /> in the area, one rate at least double the other) is Proposed and Planned.</>
                   : "In v1 it decides nothing: confirmed escapes do not feed the Router. A tie-break between equal engines is Planned. It won’t block claude, doesn’t change the risk tier, and you can pin either engine."}{" "}
                 <Planned why={WHY.router} />
               </p>

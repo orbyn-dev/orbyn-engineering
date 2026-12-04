@@ -141,6 +141,26 @@ describe("the Route card's escape counts on the real read", () => {
     expect(text).toContain("both need at least 10 merges in this area, and they don’t");
   });
 
+  it("escape-route-shifted: the not-equal sentence and the tie-break rule name the stored minimum, not a fixed 10", async () => {
+    answers.counts = { status: 200, body: areaCounts({ area: "web/api", merges: 20, min_merges: 20, engines: [{ engine: "codex", merges: 11, possible: 0, confirmed: 1, dismissed: 0, low_sample: true }, { engine: "claude", merges: 9, possible: 0, confirmed: 0, dismissed: 0, low_sample: true }] }) };
+    const { container } = open("escape-route-shifted");
+    expect(await screen.findByText(/9 merges · 0 possible · 0 confirmed · 0 dismissed · low sample/)).toBeInTheDocument();
+    const text = container.textContent ?? "";
+    expect(text).toContain("both need at least 20 merges in this area, and they don’t");
+    expect(text).not.toContain("at least 10 merges");
+  });
+
+  it("escape-route-shifted: one engine under the minimum says nothing of equal engines or of merges", async () => {
+    answers.counts = { status: 200, body: areaCounts({ area: "web/api", merges: 9, engines: [{ engine: "claude", merges: 9, possible: 0, confirmed: 0, dismissed: 0, low_sample: true }] }) };
+    const { container } = open("escape-route-shifted");
+    expect(await screen.findByText(/9 merges · 0 possible · 0 confirmed · 0 dismissed · low sample/)).toBeInTheDocument();
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("Both engines suit the task equally.");
+    expect(text).not.toContain("not shown as equal");
+    expect(text).not.toMatch(/at least \d+ merges in this area/);
+    expect(text).toContain("The Router does not read escape counts in v1, so they did not decide, and you can pin either engine.");
+  });
+
   it("escape-route-shifted: says nothing of equal engines or of merges when the counts can't be read", async () => {
     answers.counts = { status: 500, body: { code: "unreadable", message: "The escape log on this device can’t be read." } };
     const { container } = open("escape-route-shifted");
