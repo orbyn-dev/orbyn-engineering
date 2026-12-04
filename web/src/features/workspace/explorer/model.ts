@@ -349,3 +349,25 @@ export function fileMention(row: Row, thread: Pick<Thread, "cwd"> | null | undef
 
 /** The last parts of a folder path, for a deep row's tooltip. */
 export const crumb = (path: string) => path.split("/").filter(Boolean).join(" › ");
+
+/**
+ * The rows left when the file filter holds a name: each file already read whose name holds it (any case), under the rows
+ * that lead to it. A folder not yet read has no files to match; status rows are not kept.
+ */
+export function filterRows(rows: readonly Row[], query: string): readonly Row[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return rows;
+  const keep = new Set<string>();
+  rows.forEach((row, at) => {
+    if (row.kind !== "file" || !row.label.toLowerCase().includes(needle)) return;
+    keep.add(row.key);
+    let depth = row.depth;
+    for (let back = at - 1; back >= 0 && depth > 0; back--) {
+      if (rows[back]!.depth < depth) {
+        keep.add(rows[back]!.key);
+        depth = rows[back]!.depth;
+      }
+    }
+  });
+  return rows.filter((row) => keep.has(row.key));
+}

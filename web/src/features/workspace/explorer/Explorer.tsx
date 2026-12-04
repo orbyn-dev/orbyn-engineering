@@ -1,4 +1,4 @@
-import { Minus, Plus, RefreshCw } from "lucide-react";
+import { Minus, Plus, RefreshCw, Search } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { api } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
@@ -14,7 +14,7 @@ import { fileTabId, useUi, type FileTarget } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { copyText } from "../../../product/ui/copyText";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { IconButton } from "../../../ui/controls";
+import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
@@ -23,7 +23,7 @@ import { ExplorerRow, type RowHandlers } from "./ExplorerRow";
 import { useExplorerWatch } from "./watch";
 import { useBranchWatch } from "./liveBranch";
 import { LeftBarSwitch } from "./LeftBarSwitch";
-import { buildRows, checkoutFileTarget, fileMention, threadPathOf, type Row, type ThreadCheckout } from "./model";
+import { buildRows, checkoutFileTarget, fileMention, filterRows, threadPathOf, type Row, type ThreadCheckout } from "./model";
 import { RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { canStartThreadIn, startThreadIn } from "./startThread";
 import { levelKey, repoLevelKey, useExplorer } from "./store";
@@ -108,20 +108,25 @@ export function Explorer({ route }: { route: Route }) {
   }, [threads, now, waitingTerminals]);
 
   const repoLevels = useExplorer((state) => state.repoLevels);
-  const rows = useMemo(
+  const [filter, setFilter] = useState("");
+  const allRows = useMemo(
     () =>
       buildRows({ projects, threads: byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs }),
     [projects, byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs],
   );
 
-  useExplorerWatch(rows);
+  // The filter keeps the files already read that match, under the rows that lead to them; reads go on for every row.
+  const rows = useMemo(() => filterRows(allRows, filter), [allRows, filter]);
+  const filtering = filter.trim() !== "";
+
+  useExplorerWatch(allRows);
   // A checkout or commit made outside the app moves the branch a row draws.
   useBranchWatch();
 
   // A row that waits for its data asks for it: a folder is read when it is unfolded, not before.
   useEffect(() => {
     const store = useExplorer.getState();
-    for (const row of rows) {
+    for (const row of allRows) {
       if (row.kind !== "loading") continue;
       if (row.level) {
         const level = row.level;
@@ -129,7 +134,7 @@ export function Explorer({ route }: { route: Route }) {
         else void store.loadLevel(row.projectId, level.worktreeId, level.path);
       } else void store.loadWorktrees(row.projectId, { thread: currentThreadId });
     }
-  }, [rows, currentThreadId]);
+  }, [allRows, currentThreadId]);
 
   // What was read earlier is shown at once, then read again; the service says when a project's files changed.
   const latest = useRef(currentThreadId);
@@ -480,6 +485,24 @@ export function Explorer({ route }: { route: Route }) {
           <RepoChooser choice={repoChoice} />
         </div>
       ) : null}
+      <div className="x2filter">
+        <label className="flf">
+          <Search size={14} aria-hidden />
+          <input
+            type="search"
+            aria-label="Filter files in this worktree"
+            placeholder="Filter files in this worktree"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || filter === "") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setFilter("");
+            }}
+          />
+        </label>
+      </div>
       <div className="sidebar-scroll x2scroll" ref={scroller} onScroll={measure}>
         {projectsState.error && !projectsState.data ? (
           <ErrorState compact title="Couldn't load projects" failure={projectsState.error} onRetry={() => void refreshAll()} />
@@ -497,6 +520,12 @@ export function Explorer({ route }: { route: Route }) {
             data-motion={drag.reduced ? "still" : undefined}
             style={{ "--x2-drop-ms": `${DROP_RING_MS}ms` } as CSSProperties}
           >
+            {filtering && rows.length === 0 ? (
+              <div className="x2r x2note x2nomatch" role="status">
+                <span className="nm">No files match “{filter.trim()}”</span>
+                <Button small tone="quiet" onClick={() => setFilter("")}>Clear</Button>
+              </div>
+            ) : null}
             {start > 0 ? <div style={{ height: start * PITCH }} aria-hidden /> : null}
             {drawn.map((row, at) => (
               <Fragment key={row.key}>
