@@ -102,19 +102,32 @@ function signerBuildProblems(workflow) {
   const jobs = new Map();
   let job;
   let inJobs = false;
+  let jobIndent; // the indentation of the first key under `jobs:`; deeper lines belong to that job
   for (const line of lines) {
-    if (/^\S/.test(line)) inJobs = /^jobs:\s*$/.test(line);
-    else if (inJobs && /^ {2}[\w-]+:\s*$/.test(line)) jobs.set((job = line.trim().slice(0, -1)), []);
-    else if (inJobs && job) jobs.get(job).push(line);
+    if (/^\S/.test(line)) {
+      inJobs = /^jobs:\s*$/.test(line);
+      jobIndent = undefined;
+      continue;
+    }
+    if (!inJobs) continue;
+    const key = line.match(/^( +)[\w-]+:\s*$/);
+    if (key && (jobIndent === undefined || key[1].length === jobIndent)) {
+      jobIndent = key[1].length;
+      jobs.set((job = line.trim().slice(0, -1)), []);
+    } else if (job) jobs.get(job).push(line);
   }
   const problems = [];
   for (const [name, body] of jobs) {
     if (!body.some((line) => line.includes("sign-macos-release.sh"))) continue;
-    for (const command of body.filter((line) => /\btauri\s+(build|bundle)\b/.test(line))) {
+    // A run line may chain several commands (`a && b; c`), so each one is looked at on its own.
+    const commands = body.flatMap((line) => line.split(/&&|\|\||;/)).filter((command) => /\btauri\s+(build|bundle)\b/.test(command));
+    for (const command of commands) {
       const [, bundles] = command.match(/--bundles\s+(\S+)/) ?? [];
       // An expression such as ${{ matrix.bundles }} cannot be resolved here, so it counts as not `app`.
       if (bundles !== "app") problems.push(`${name}: bundles ${bundles ?? "(default)"} recreates the signed app: ${command.trim()}`);
-      if (/createUpdaterArtifacts"?\s*:\s*(?!false\b)/.test(command)) {
+      // Only an explicit `false` turns the updater archive off; whitespace around the colon does not matter.
+      const [, updater] = command.match(/createUpdaterArtifacts"?\s*:\s*"?(\w+)/) ?? [];
+      if (updater !== undefined && updater !== "false") {
         problems.push(`${name}: the updater archive would be made from the unsigned app: ${command.trim()}`);
       }
     }
@@ -153,4 +166,14 @@ test("the guard rejects a bundle list it cannot resolve, a default build and a b
 test("the guard allows an app-only build with the signer and any dmg build in a job without the signer", () => {
   assert.deepEqual(signerBuildProblems(signerJob(`${APP} --config '{"bundle":{"createUpdaterArtifacts":false}}'`, SIGNER, "hdiutil create x.dmg")), []);
   assert.deepEqual(signerBuildProblems(signerJob("npx tauri build --bundles app,dmg")), []);
+});
+
+test("the guard reads jobs at any indentation, every command of a chained step and a spaced updater value", () => {
+  const wide = `jobs:\n    package:\n        runs-on: macos-15\n        steps:\n          - run: ${APP}\n          - run: ${SIGNER}\n          - run: ${DMG}\n`;
+  assert.equal(signerBuildProblems(wide).length, 1);
+  const problems = signerBuildProblems(signerJob(`${APP} && ${SIGNER} && ${DMG}`));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /bundles dmg /);
+  assert.deepEqual(signerBuildProblems(signerJob(`${APP} --config '{"bundle":{"createUpdaterArtifacts": false}}'`, SIGNER)), []);
+  assert.equal(signerBuildProblems(signerJob(`${APP} --config '{"bundle":{"createUpdaterArtifacts": true}}'`, SIGNER)).length, 1);
 });
