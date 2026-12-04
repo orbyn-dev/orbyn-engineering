@@ -1183,7 +1183,7 @@ impl Azure {
 
 impl Azure {
     /// Every revision of a work item, oldest first, read in pages of `$top`/`$skip` until a page is short. The
-    /// order is the API's own and a short page is the end, so a history longer than the bound, or any page that
+    /// order is the API's own and an empty page is the end, so a history longer than the bound, or any page that
     /// fails or is not a list, is unknown (`None`) rather than a cut one that would show stale events.
     async fn revisions(&self, base: &str, key: &str) -> Option<Vec<Value>> {
         let mut all = Vec::new();
@@ -1205,7 +1205,8 @@ impl Azure {
             let value = parse(&fetched.body).ok()?;
             let rows = value.get("value")?.as_array()?;
             all.extend(rows.iter().cloned());
-            if rows.len() < REVISIONS_PAGE {
+            // A server may cap a page below `$top`, so only an empty page is the end.
+            if rows.is_empty() {
                 return Some(all);
             }
         }

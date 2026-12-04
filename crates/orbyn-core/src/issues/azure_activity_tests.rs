@@ -130,8 +130,12 @@ fn stamp(i: usize) -> String {
 async fn a_long_history_is_paged_and_the_newest_fifty_events_are_kept_oldest_first() {
     // 451 revisions: the first opens, then closes and reopens alternate, so the close is in the last page.
     let mut revisions = vec![revision("Active", "2026-01-01T00:00:00Z", None)];
-    for i in 0..450 {
-        let state = if i % 2 == 0 { "Closed" } else { "Active" };
+    for i in 0..450usize {
+        let state = if i.is_multiple_of(2) {
+            "Closed"
+        } else {
+            "Active"
+        };
         revisions.push(revision(state, &stamp(i), None));
     }
     let server = paged(revisions).await;
@@ -146,15 +150,20 @@ async fn a_long_history_is_paged_and_the_newest_fifty_events_are_kept_oldest_fir
         .filter(|req| req.path().ends_with("/revisions"))
         .filter_map(|req| req.param("$skip"))
         .collect();
-    assert_eq!(skips, ["0", "200", "400"]);
+    // Only an empty page is the end, so one more page is read after the short one.
+    assert_eq!(skips, ["0", "200", "400", "600"]);
 }
 
 #[tokio::test]
 async fn a_history_past_the_page_bound_is_unknown_not_cut() {
-    let revisions: Vec<_> = (0..2100)
+    let revisions: Vec<_> = (0..2100usize)
         .map(|i| {
             revision(
-                if i % 2 == 0 { "Active" } else { "Closed" },
+                if i.is_multiple_of(2) {
+                    "Active"
+                } else {
+                    "Closed"
+                },
                 &stamp(i),
                 None,
             )
