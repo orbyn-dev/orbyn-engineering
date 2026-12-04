@@ -1,0 +1,75 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it } from "vitest";
+import { installMockFetch, setViewportWidth } from "../test-support";
+import { useSidebarDrawer } from "../product/shell/sidebarDrawer";
+import { useUi } from "../product/state/ui";
+import "./routeScreens.test-support";
+import { App } from "./App";
+
+beforeEach(() => {
+  installMockFetch();
+  useUi.getState().setPrefs({ welcomeDone: true });
+  useUi.setState({ panelOpen: false, terminalOpen: false, workspaceLayout: "console" });
+  useSidebarDrawer.setState({ open: false });
+  window.location.hash = "#/threads/t-done";
+  setViewportWidth(1400);
+});
+
+const wait = { timeout: 8000 };
+const sidebar = () => screen.queryByRole("navigation", { name: "Workspace" });
+
+it("shell-console: draws the sidebar, the thread with its Details, Terminal and side panel buttons, and a side panel that starts with no tabs and opens them from +", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByRole("button", { name: "Details" }, wait)).toBeVisible();
+  expect(sidebar()).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Terminal" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Show side panel" }));
+  const panel = await screen.findByRole("complementary", { name: "Thread context" });
+  expect(panel).toHaveAttribute("data-mode", "docked");
+  // No tabs at the start: no tablist, and the + button is the way in.
+  expect(within(panel).queryByRole("tablist")).toBeNull();
+  await user.click(within(panel).getByRole("button", { name: "Open a tab" }));
+  const menu = await screen.findByRole("menu", { name: "Open a tab" });
+  const items = within(menu).getAllByRole("menuitem").map((item) => item.textContent ?? "");
+  for (const name of ["Changes", "Browser", "Activity", "Side chat", "Tools"]) expect(items.some((item) => item.startsWith(name))).toBe(true);
+  // Details is a popover from the header, never a tab of the panel.
+  expect(items.some((item) => item.startsWith("Details"))).toBe(false);
+});
+
+it("shell-reading: folds the sidebar away, keeps its toggle in the title bar beside back and forward, and floats the side panel as a drawer headed by Back to thread", async () => {
+  const user = userEvent.setup();
+  useUi.setState({ workspaceLayout: "reading" });
+  render(<App />);
+  const toggle = await screen.findByRole("button", { name: "Show sidebar" }, wait);
+  expect(sidebar()).toBeNull();
+  const bar = toggle.closest("header")!;
+  expect(within(bar).getByRole("button", { name: "Back" })).toBeVisible();
+  expect(within(bar).getByRole("button", { name: "Forward" })).toBeVisible();
+  for (const name of ["Git", "Details", "Terminal", "Show side panel"]) expect(screen.getByRole("button", { name })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Show side panel" }));
+  const panel = await screen.findByRole("complementary", { name: "Thread context" });
+  // The panel keeps its docked mode here; the Reading layout's styles float it, and its header row is the drawer's.
+  expect(panel).toHaveAttribute("data-mode", "docked");
+  const back = within(panel).getByRole("button", { name: "Back to thread" });
+  const row = back.closest("header")!;
+  expect([...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Back to thread", "Maximise panel", "Close side panel"]);
+  await user.click(back);
+  await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));
+});
+
+it("shell-ledger: lists the threads by what they need under Needs you, Failed, Running and Done today, keeps the nav below them, and has no side panel", async () => {
+  useUi.setState({ workspaceLayout: "ledger" });
+  window.location.hash = "#/threads/t-approval";
+  render(<App />);
+  await screen.findByRole("button", { name: "Details" }, wait);
+  const side = sidebar()!;
+  const heads = [...side.querySelectorAll(".ledger-head")].map((head) => head.textContent?.replace(/\d+$/, ""));
+  expect(heads.slice(0, 4)).toEqual(["Needs you", "Failed", "Running", "Done today"]);
+  const pulls = within(side).getByRole("link", { name: "Pull requests" });
+  const last = side.querySelectorAll(".ledger-head")[heads.length - 1]!;
+  expect(last.compareDocumentPosition(pulls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(await screen.findByText(/waiting on you/, {}, wait)).toBeVisible();
+  expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull();
+});
