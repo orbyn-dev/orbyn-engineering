@@ -88,7 +88,7 @@ describe("the pull request page head", () => {
 });
 
 describe("the More actions menu", () => {
-  it("offers every page and open-pull-request action, and each one sends its call", async () => {
+  it("pr-detail-menu: offers every page and open-pull-request action, and each one sends its call", async () => {
     const setEditing = vi.fn();
     const setConfirm = vi.fn();
     const setChangingBase = vi.fn();
@@ -217,7 +217,7 @@ describe("renaming the pull request", () => {
 describe("the loading page", () => {
   const pageHead = (title: ReactNode) => <header>{title}</header>;
 
-  it("draws the page frame and its disabled tabs", () => {
+  it("pr-detail-loading: draws the page frame and its disabled tabs", () => {
     render(pullDetailLoading({ page: true, number: 12, pageHead }));
     expect(screen.getByRole("article", { name: "Pull request #12" })).toBeInTheDocument();
     const tabs = screen.getAllByRole("button", { hidden: true });

@@ -56,3 +56,55 @@ describe("the narrow list", () => {
     }
   });
 });
+
+/**
+ * The narrow frames by window width. The list reads its own width: the window minus 56 px of side padding, and minus the
+ * docked sidebar's 224 px from 900 px up. jsdom lays nothing out, so this reads the stylesheet's own steps, as above;
+ * the pixels themselves are not measured.
+ */
+describe("the narrow list frames", () => {
+  const steps = [...css.matchAll(/@container pulls \(max-width: (\d+)px\) \{([\s\S]*?)\n\}\n/g)].map((one) => ({ width: Number(one[1]), body: one[2]! }));
+  const listWidth = (viewport: number) => viewport - 56 - (viewport >= 900 ? 224 : 0);
+  /** The steps that apply at a window width, widest first: a container query applies at and below its width. */
+  const applied = (viewport: number) => steps.filter((step) => listWidth(viewport) <= step.width).sort((a, b) => b.width - a.width);
+  const tracks = (viewport: number) => /--pulls-cols: ([^;]+);/.exec(applied(viewport).at(-1)?.body ?? css)![1];
+  const hides = (viewport: number, cls: string) => applied(viewport).some((step) => step.body.includes(`.${cls}`));
+
+  it("pr-list-narrow-900: at 900 px the docked sidebar leaves the list 620 px, so Checks is an icon and Reviewers 96 px, with Your review 130 px", () => {
+    expect(listWidth(900)).toBe(620);
+    expect(tracks(900)).toBe("24px minmax(0, 1fr) 36px var(--c-rev-n) var(--c-yours-n)");
+    expect(css).toMatch(/--c-rev-n: 96px;\s*--c-yours-n: 130px;/);
+    expect(hides(900, "h-checks-icon")).toBe(true);
+    expect(hides(900, "h-reviewers")).toBe(false);
+  });
+
+  it("pr-list-narrow-800: at 800 px the sidebar is a drawer and the list 744 px, so Updated and Comments are gone and Checks keeps its 132 px word", () => {
+    expect(listWidth(800)).toBe(744);
+    expect(tracks(800)).toBe("24px minmax(0, 1fr) 132px var(--c-rev) var(--c-yours)");
+    expect(hides(800, "h-age")).toBe(true);
+    expect(hides(800, "h-comments")).toBe(true);
+    expect(hides(800, "h-checks-icon")).toBe(false);
+    expect(css).toMatch(/--c-rev: 118px;\s*--c-yours: 130px;/);
+  });
+
+  it("pr-list-narrow-700: at 700 px the list is 644 px, with the Checks icon at 36 px, Reviewers 96 px and Your review 130 px", () => {
+    expect(listWidth(700)).toBe(644);
+    expect(tracks(700)).toBe("24px minmax(0, 1fr) 36px var(--c-rev-n) var(--c-yours-n)");
+    expect(hides(700, "h-checks-icon")).toBe(true);
+    expect(hides(700, "h-reviewers")).toBe(false);
+  });
+
+  it("pr-list-narrow-640: at 640 px the list is 584 px and Reviewers is gone too, leaving the title, the Checks icon and Your review", () => {
+    expect(listWidth(640)).toBe(584);
+    expect(tracks(640)).toBe("24px minmax(0, 1fr) 36px var(--c-yours-n)");
+    expect(hides(640, "h-reviewers")).toBe(true);
+    expect(hides(640, "h-checks-icon")).toBe(true);
+  });
+
+  it("pr-list-narrow-580: under 600 px the web app uses the phone list: cards with a checks line, no column header", () => {
+    const phone = css.slice(css.indexOf("@media (max-width: 599px)"));
+    expect(phone).toMatch(/--pulls-cols: minmax\(0, 1fr\);/);
+    expect(phone).toContain(".pulls-head");
+    expect(phone).toContain(".pull-phone-line");
+  });
+});
