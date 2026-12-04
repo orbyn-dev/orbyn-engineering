@@ -16,7 +16,7 @@ use orbyn_contracts::{ShellEvent, VcsBranch};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::mpsc;
 
-use super::branch_files::GitFiles;
+use super::branch_files::{Dirty, GitFiles};
 use super::{Core, CoreError, Result, topic};
 use crate::host::shell::ShellWatch;
 use crate::source_control::scm::checkout_position;
@@ -33,9 +33,10 @@ pub struct BranchFollow {
     queue: VecDeque<VcsBranch>,
     /// One per pair, in step with `pairs`; `None` where the watcher could not start. Dropped with the follow.
     files: Vec<Option<GitFiles>>,
-    /// Indexes of pairs whose Git files changed. The sender stays here so the channel never closes.
-    touched: mpsc::Receiver<usize>,
-    _touched: mpsc::Sender<usize>,
+    /// Indexes of pairs whose Git files changed; the receiver wakes the reader and `dirty` says which. `dirty` also keeps the
+    /// channel open.
+    wakes: mpsc::Receiver<()>,
+    dirty: Arc<Dirty>,
 }
 
 impl Core {
@@ -76,19 +77,21 @@ impl Core {
             .collect();
         let mut last = HashMap::new();
         let mut queue = VecDeque::new();
-        let (sender, touched) = mpsc::channel(64);
+        let (dirty, wakes) = Dirty::new(64);
         let mut files = Vec::new();
         for (index, (project, worktree)) in pairs.iter().enumerate() {
             let mut now = self.vcs_branch(project, worktree).await?;
             // The Git files are watched after the first read, which also validates the pair; a second read closes the gap.
             let watcher = match self.explorer_target(project, worktree).await {
-                Ok(target) => GitFiles::new(&target.path, index, sender.clone()).await,
+                Ok(target) => GitFiles::new(&target.path, index, dirty.clone()).await,
                 Err(_) => None,
             };
             let watcher = match watcher {
                 Some(mut watcher) => {
                     watcher.retarget(now.branch.as_deref());
                     if let Ok(again) = self.vcs_branch(project, worktree).await {
+                        // The switch may have landed between the first read and the watch: follow the branch read last.
+                        watcher.retarget(again.branch.as_deref());
                         now = again;
                     }
                     Some(watcher)
@@ -106,8 +109,8 @@ impl Core {
             last,
             queue,
             files,
-            touched,
-            _touched: sender,
+            wakes,
+            dirty,
         })
     }
 }
@@ -123,14 +126,11 @@ impl BranchFollow {
             let mut touched = BTreeSet::new();
             tokio::select! {
                 first = self.watch.events.recv() => self.cue(&mut cued, first).ok()?,
-                Some(index) = self.touched.recv() => {
-                    touched.insert(index);
-                }
+                Some(()) = self.wakes.recv() => {}
             }
             tokio::time::sleep(SETTLE).await;
-            while let Ok(index) = self.touched.try_recv() {
-                touched.insert(index);
-            }
+            while self.wakes.try_recv().is_ok() {}
+            touched.extend(self.dirty.take());
             loop {
                 match self.watch.events.try_recv() {
                     Ok(event) => self.cue(&mut cued, Ok(event)).ok()?,

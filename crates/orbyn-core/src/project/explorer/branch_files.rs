@@ -13,9 +13,42 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{self, Receiver, Sender};
 
 use crate::source_control::git::git;
+
+/// The followed worktrees whose Git files changed, by index. The set holds every one however many wake-ups the channel can hold;
+/// the channel only tells the reader to look.
+pub(super) struct Dirty {
+    pending: Mutex<BTreeSet<usize>>,
+    wake: Sender<()>,
+}
+
+impl Dirty {
+    /// The shared set and the receiver that wakes the reader (`capacity` wake-ups at most).
+    pub(super) fn new(capacity: usize) -> (Arc<Self>, Receiver<()>) {
+        let (wake, wakes) = mpsc::channel(capacity);
+        let dirty = Arc::new(Self {
+            pending: Mutex::new(BTreeSet::new()),
+            wake,
+        });
+        (dirty, wakes)
+    }
+
+    fn mark(&self, index: usize) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(index);
+        // A full channel already holds a wake-up, and the reader takes the whole set after it.
+        let _ = self.wake.try_send(());
+    }
+
+    /// Every index marked since the last call.
+    pub(super) fn take(&self) -> BTreeSet<usize> {
+        std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
 
 /// The paths whose change is worth a read.
 #[derive(Default)]
@@ -50,7 +83,7 @@ pub(super) struct GitFiles {
 impl GitFiles {
     /// Watches the git dir and the common dir of the checkout at `cwd`. `None` when Git or the watcher is unavailable; the caller
     /// then relies on the explorer's cue alone.
-    pub(super) async fn new(cwd: &Path, index: usize, touched: Sender<usize>) -> Option<Self> {
+    pub(super) async fn new(cwd: &Path, index: usize, touched: Arc<Dirty>) -> Option<Self> {
         let (gitdir, common) = resolve(cwd).await?;
         let targets = Arc::new(Mutex::new(Targets::default()));
         let seen = targets.clone();
@@ -66,8 +99,7 @@ impl GitFiles {
                     }
                 };
                 if wanted {
-                    // A full channel already holds a pending read.
-                    let _ = touched.try_send(index);
+                    touched.mark(index);
                 }
             },
             Config::default(),
@@ -88,7 +120,13 @@ impl GitFiles {
     /// Points the watch at the files that matter for `branch` (none when HEAD is detached). Returns whether the watched folders
     /// changed, which means a change made before the new watch began may have been missed and the caller should read once more.
     pub(super) fn retarget(&mut self, branch: Option<&str>) -> bool {
-        let mut files = BTreeSet::from([self.gitdir.join("HEAD"), self.common.join("packed-refs")]);
+        // `config` and the worktree's own config hold the upstream (`branch.<name>.remote` and `merge`).
+        let mut files = BTreeSet::from([
+            self.gitdir.join("HEAD"),
+            self.gitdir.join("config.worktree"),
+            self.common.join("packed-refs"),
+            self.common.join("config"),
+        ]);
         let mut dirs = BTreeSet::from([self.gitdir.clone(), self.common.clone()]);
         if let Some(branch) = branch {
             let reference = branch

@@ -1,8 +1,10 @@
 //! The `vcs-branch:` follower: the first read, a change after a cue, no frame for a cue that changes nothing, and the refusals.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::branch_files::{Dirty, GitFiles};
 use super::*;
 
 async fn next_within(
@@ -260,4 +262,48 @@ async fn a_switch_to_a_branch_at_the_same_commit_is_seen_though_no_file_changes(
         .await
         .expect("a frame for the switch back");
     assert_eq!(back.branch.as_deref(), Some("main"));
+}
+
+#[tokio::test]
+async fn dropping_the_upstream_outside_orbyn_is_seen_without_a_cue() {
+    // `--unset-upstream` rewrites only `.git/config`: HEAD and every ref stay put.
+    let dir = TempDir::new();
+    let (_core, _project, root, _id, mut follow) = followed_with_upstream(&dir).await;
+    run_git(&root, &["branch", "--unset-upstream"]);
+    let frame = next_within(&mut follow, Duration::from_secs(10))
+        .await
+        .expect("a frame for the dropped upstream");
+    assert_eq!(frame.branch.as_deref(), Some("main"));
+    assert_eq!(frame.upstream, None);
+}
+
+#[tokio::test]
+async fn a_full_wake_channel_keeps_every_followed_worktree_pending() {
+    // Worktree 0 floods a one-slot channel nobody reads; worktree 1's change must still be pending.
+    let dir = TempDir::new();
+    let core = Arc::new(core(&dir).await);
+    let (_a, root_a) = project(&core, &dir, "a").await;
+    let (_b, root_b) = project(&core, &dir, "b").await;
+    let (dirty, _wake) = Dirty::new(1);
+    let _one = GitFiles::new(&root_a, 0, dirty.clone())
+        .await
+        .expect("watch a");
+    let _two = GitFiles::new(&root_b, 1, dirty.clone())
+        .await
+        .expect("watch b");
+    for _ in 0..5 {
+        run_git(&root_a, &["switch", "-q", "-c", "a-one"]);
+        run_git(&root_a, &["switch", "-q", "main"]);
+        run_git(&root_a, &["branch", "-q", "-D", "a-one"]);
+    }
+    run_git(&root_b, &["switch", "-q", "-c", "b-one"]);
+    let mut seen = BTreeSet::new();
+    for _ in 0..100 {
+        seen.extend(dirty.take());
+        if seen.contains(&1) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(seen.contains(&0) && seen.contains(&1), "pending: {seen:?}");
 }
