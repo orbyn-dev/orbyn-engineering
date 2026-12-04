@@ -687,6 +687,14 @@ async fn git_rule_reason(
     }
 }
 
+/// One git config value of this checkout, empty when it is not set.
+async fn config_value(cwd: &Path, key: &str) -> String {
+    git(cwd, &["config", "--get", key])
+        .await
+        .map(|raw| text(&raw))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -939,12 +947,4 @@ mod tests {
         core.auto_cleanup().await;
         assert!(!file.exists(), "the next pass runs once the gate is free");
     }
-}
-
-/// One git config value of this checkout, empty when it is not set.
-async fn config_value(cwd: &Path, key: &str) -> String {
-    git(cwd, &["config", "--get", key])
-        .await
-        .map(|raw| text(&raw))
-        .unwrap_or_default()
 }
