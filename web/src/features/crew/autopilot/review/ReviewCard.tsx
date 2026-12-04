@@ -11,14 +11,18 @@ export type OpenDialog = "comment" | "revert";
 export function ReviewCard({
   entry,
   onOpen,
+  onAnswer,
   onLooksGood,
 }: {
   entry: QueueEntry;
   /** Absent where there is no page for one merge yet: the title is text and Comment and Revert are not drawn. */
   onOpen?(entry: QueueEntry, dialog?: OpenDialog): void;
+  /** Draws Comment and Revert (Comment alone on a reverted card) without making the title a link: the live queue has no page for one merge. */
+  onAnswer?(entry: QueueEntry, dialog: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
 }) {
   const classes = ["crew-apq", entry.top ? "crew-apq-top" : "", entry.state === "overdue" ? "crew-apq-od" : "", entry.state === "reverted" ? "crew-apq-rv" : ""];
+  const ask = onAnswer ?? onOpen;
   const batch = entry.batchSize ? entry.batchSize : 0;
   return (
     <article className={classes.filter(Boolean).join(" ")} aria-label={`${entry.tier} risk: ${entry.title}`}>
@@ -48,8 +52,8 @@ export function ReviewCard({
           <>
             <Act label="Open the revert" primary />
             <Act label="Create a check" />
-            {onOpen ? (
-              <Button small onClick={() => onOpen(entry, "comment")}>
+            {ask ? (
+              <Button small onClick={() => ask(entry, "comment")}>
                 Comment
               </Button>
             ) : null}
@@ -66,12 +70,12 @@ export function ReviewCard({
         ) : (
           <>
             <Act label="Looks good" primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} />
-            {onOpen ? (
+            {ask ? (
               <>
-                <Button small onClick={() => onOpen(entry, "comment")}>
+                <Button small onClick={() => ask(entry, "comment")}>
                   Comment
                 </Button>
-                <Button small onClick={() => onOpen(entry, "revert")}>
+                <Button small onClick={() => ask(entry, "revert")}>
                   Revert
                 </Button>
               </>

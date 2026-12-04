@@ -14,6 +14,7 @@ import { queueOf } from "./liveQueue";
 import { MergeQueueView } from "./MergeQueueView";
 import { EmptyState } from "./Parts";
 import { ReviewQueue } from "./ReviewQueue";
+import { useReviewActions } from "./useReviewActions";
 import { WatchSection } from "./WatchSection";
 
 /**
@@ -67,17 +68,24 @@ function ReviewViews({ view, repo }: { view: CrewReviewView | undefined; repo: s
 }
 
 /**
- * The after-merge Review queue on the service's own read (the Crew tab "Review"). Read-only for now: a merge has no page of its own in
- * the app yet, so a title is text and Looks good, Comment and Revert keep the "not connected" mark the preview screens use.
+ * The after-merge Review queue on the service's own read (the Crew tab "Review"). A merge has no page of its own in the app yet, so a
+ * title is text; Looks good, Comment and Revert answer on the service's routes (`review-comment`, `review-revert`,
+ * `review-revert-dependents`), read the queue again once answered and name a refusal.
  */
 function ReviewQueueView() {
   const read = useAsync("review-queue-live", (signal) => needsApi.reviewPage(signal), { keep: true });
   const data = useMemo(() => (read.status === "ready" ? queueOf(read.data.items) : null), [read]);
   const repo = useRepo();
+  const actions = useReviewActions(() => read.reload());
   if (read.status === "loading") return <Loading label="Reading the Review queue" rows={4} />;
   if (read.status === "error") return <ErrorState title="Can’t read the Review queue" failure={read.error} onRetry={() => void read.reload()} />;
   const elsewhere = read.data.waiting_elsewhere?.reduce((sum, row) => sum + (Number.isFinite(row.count) && row.count > 0 ? Math.floor(row.count) : 0), 0) ?? 0;
-  const watch = <WatchSection />;
+  const watch = (
+    <>
+      <WatchSection />
+      {actions.note}
+    </>
+  );
   const line =
     elsewhere > 0 ? (
       <p className="crew-health" data-testid="waiting-elsewhere">
@@ -100,7 +108,8 @@ function ReviewQueueView() {
       {watch}
       {line}
       {notice}
-      <ReviewQueue data={data} />
+      <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} />
+      {actions.dialogs}
     </>
   );
 }
