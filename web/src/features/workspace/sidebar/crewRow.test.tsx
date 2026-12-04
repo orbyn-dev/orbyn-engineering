@@ -28,11 +28,13 @@ const focusWindow = async () => {
 const crewCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew"));
 
 describe("the Crew row of the left bar", () => {
-  it("sits after Pull requests while the service says Crew Preview is on", () => {
+  it("explorer-crew: sits after Pull requests while the service says Crew Preview is on, with no list of crews or views under it", () => {
     useConnection.setState({ crewPreview: true });
     render(<SidebarNav route={{ name: "home" }} ledger={false} />);
     const names = labels();
     expect(names.indexOf("CrewPreview")).toBe(names.indexOf("Pull requests") + 1);
+    // The crews and the Flow, Crew map and Taskboard entries under the row are Planned in the design.
+    for (const planned of ["Flow", "Crew map", "Taskboard"]) expect(names).not.toContain(planned);
   });
 
   it("is not there while Crew Preview is off, and the shell asks no Crew route", () => {
