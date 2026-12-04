@@ -39,4 +39,25 @@ model?: string | null,
 /**
  * The check run that made the crew certain this merge broke main; absent when the break was not certain.
  */
-certain_run?: AutopilotCertainRun | null, };
+certain_run?: AutopilotCertainRun | null, 
+/**
+ * Where the merge stands: `pending` (waiting for the person) or `reverted`. A reverted merge stays in the read, below
+ * what waits. A merge the person answered with `looks_good` or `commented` leaves the read, so those two are not sent.
+ */
+review_state: string, 
+/**
+ * Who reverted the merge, for a reverted merge only: `crew` (the watch on main, by itself) or `person`.
+ */
+reverted_by?: string | null, 
+/**
+ * Why it was reverted, as stored with the revert. Absent when the store holds no reason (it holds none today).
+ */
+reverted_reason?: string | null, 
+/**
+ * The commit that reverted the merge on its branch, for a reverted merge.
+ */
+revert_commit?: string | null, 
+/**
+ * The corrective task that made the revert, when one did (a revert of a forge merge goes through a corrective task).
+ */
+revert_task_id?: string | null, };

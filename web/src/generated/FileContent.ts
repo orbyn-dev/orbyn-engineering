@@ -8,4 +8,18 @@ content: string,
 /**
  * Digest of the file's bytes; send it back to write safely.
  */
-revision: string, size: bigint, binary: boolean, truncated: boolean, };
+revision: string, size: bigint, binary: boolean, 
+/**
+ * The file is over `max_bytes` and was not read: no content, no revision. Ask again
+ * with `full=true` to open it anyway, up to the service's hard limit.
+ */
+truncated: boolean, 
+/**
+ * The most a read without `full` returns, in bytes, so a client can say it stopped
+ * there. A `full` read that is over the service's hard limit is `413 file_too_large`.
+ */
+max_bytes: bigint, 
+/**
+ * The file cannot be written: its permissions forbid it. Saving it would fail.
+ */
+read_only: boolean, };

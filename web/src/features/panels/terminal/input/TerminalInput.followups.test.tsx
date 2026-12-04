@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 describe("Undo after the engine started", () => {
-  it("says it stops the run, really cancels it and tells the person it did", async () => {
+  it("english-undo: says it stops the run, really cancels it and tells the person it did", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Enter}");
     expect(await screen.findByText(/Undo stops the run that started/)).toBeTruthy();
@@ -166,10 +166,13 @@ describe("the service proposes a command (typed field)", () => {
     answer("Try this.\n<proposed_command>rm -rf x</proposed_command>");
     expect(document.querySelector(".term-proposal")).toBeNull();
   });
-  it("shows the command as plain text with Run, Edit and Cancel, and writes nothing by itself", async () => {
+  it("english-proposed: shows the command as plain text with Run, Edit and Cancel, and writes nothing by itself", async () => {
     await asked();
     propose("git diff --name-only main...HEAD");
     expect(await screen.findByText("git diff --name-only main...HEAD")).toBeTruthy();
+    expect(screen.getByText("Claude proposes a command")).toBeTruthy();
+    expect(screen.getByText("Not run")).toBeTruthy();
+    expect(screen.getByText("Lists the files changed. It does not change files.")).toBeTruthy();
     expect(screen.getByText(/It does not run until you press Run/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
@@ -226,7 +229,7 @@ describe("the service proposes a command (typed field)", () => {
 });
 
 describe("path completion while the listing is read", () => {
-  it("shows a quiet loading row only after a moment, and leaves the line alone", async () => {
+  it("input-completions-loading: shows a quiet loading row only after a moment, and leaves the line alone", async () => {
     const slow = holdFetch("GET", /^\/api\/projects\/p-app\/worktrees\/[^/]+\/tree/);
     const { field, user } = setup();
     await user.type(field, "cat src/");
@@ -236,6 +239,24 @@ describe("path completion while the listing is read", () => {
     await user.keyboard("{Enter}");
     expect(write).toHaveBeenCalledWith("cat src/\r");
     slow.release();
+  });
+  it("input-completions-none: Tab on an unmatched word waits for the folder listing, then says so", async () => {
+    const slow = holdFetch("GET", /^\/api\/projects\/p-app\/worktrees\/[^/]+\/tree/);
+    const { field, user } = setup();
+    await user.type(field, "cat zzq");
+    await user.keyboard("{Tab}");
+    expect(screen.queryByText(/No suggestions/)).toBeNull();
+    slow.release();
+    expect(await screen.findByText("No suggestions for “zzq”.")).toBeTruthy();
+    expect(field.value).toBe("cat zzq");
+  });
+  it("input-completions-none: Tab on an unmatched word still answers when no worktree lists the thread", async () => {
+    // The worktrees are read, and none of them holds this thread, so no listing can ever arrive.
+    useExplorer.setState({ worktrees: { "p-app": { data: { project_id: "p-app", git: true, worktrees: [{ id: "w9", path: "/elsewhere", threads: [{ id: "other" }] }] }, loading: false, error: null } } } as never);
+    const { field, user } = setup();
+    await user.type(field, "cat zzq");
+    await user.keyboard("{Tab}");
+    expect(await screen.findByText("No suggestions for “zzq”.")).toBeTruthy();
   });
   it("says when the folder could not be read", async () => {
     // The worktree root is listed first, then the folder the line names: both reads are refused.
@@ -309,7 +330,7 @@ describe("Sign in and Try again", () => {
 });
 
 describe("history across the project", () => {
-  it("Shift+Ctrl+R widens to this project's terminals, with how long ago each ran", async () => {
+  it("input-history: Shift+Ctrl+R widens to this project's terminals, with how long ago each ran", async () => {
     recordCommand(KEY, "git status", Date.now() - 4 * 60_000);
     recordCommand(`${SIBLING}:main`, "npm test", Date.now() - 2 * 3_600_000);
     recordCommand(`${ELSEWHERE}:main`, "secret project cmd", Date.now());

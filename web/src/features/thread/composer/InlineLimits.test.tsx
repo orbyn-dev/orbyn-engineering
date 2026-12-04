@@ -7,7 +7,7 @@ import { dataChanged } from "../../../api/shell";
 import { startDataRefresh } from "../../../lib/dataRefresh";
 afterEach(() => vi.restoreAllMocks());
 
-it("drops the previous account's inline windows when an event read fails", async () => {
+it("J19: usage-checked-panel-failed: drops the previous account's inline windows when an event read fails", async () => {
   const stop = startDataRefresh();
   try {
     const read = vi.spyOn(api, "threadLimits").mockResolvedValueOnce({
@@ -78,4 +78,20 @@ it("keeps the last lines after a failed refresh and offers Try again", async () 
   await userEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]!);
   expect(await screen.findByText("5h: 44% used")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("J19: usage-checked-panel-failed, usage-checked-panel-minutes: a failed refresh after 12 minutes says it is showing the answer from 12 min ago", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    const read = vi.spyOn(api, "threadLimits").mockResolvedValueOnce(codexWindows(37) as never).mockRejectedValue(new Error("down"));
+    render(<InlineLimits threadId="minutes-a" onClose={() => {}} />);
+    expect(await screen.findByText("Checked just now")).toBeVisible();
+    act(() => { vi.advanceTimersByTime(12 * 60_000); });
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Refresh limits" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn\u2019t check limits. Showing the answer from 12 min ago.");
+    expect(screen.getByText("5h: 37% used")).toBeVisible();
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
 });

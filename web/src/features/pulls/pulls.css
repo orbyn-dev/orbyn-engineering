@@ -1275,3 +1275,23 @@
 .pull-linked-skel span + span {
   width: 40%;
 }
+
+/* A branch with no pull request yet (pr-detail-none) */
+.pull-none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 28px 24px;
+  font-size: var(--text-small);
+}
+.pull-none-summary {
+  color: var(--color-muted);
+}
+.pull-none .field {
+  width: min(420px, 100%);
+}
+.pull-none-actions {
+  display: flex;
+  gap: 6px;
+}

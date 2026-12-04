@@ -16,8 +16,8 @@ import { startProject, type Service } from "./service";
  * read back from the service.
  *
  * What is not driven through the UI, honestly:
- * - The Review capacity editor is Planned. `LiveSettings` draws its Set a limit and Change the limit buttons disabled
- *   beside a Planned pill and sends no write, so this spec reads the live capacity and coverage screens but cannot save
+ * - The Review capacity editor is not driven here. `LiveSettings` opens its Set a limit and Change the limit editor, whose
+ *   Save writes `POST /api/crew/capacity/settings`, so this spec reads the live capacity and coverage screens but saves no
  *   capacity settings. The person write above is the Autopilot mode instead.
  * - Flow, Board, Map and Needs you have no rows on a fresh service. A task needs a real crew run and an engine (this
  *   suite never starts a live engine), and a held command needs one too, so all four surfaces are asserted as the real

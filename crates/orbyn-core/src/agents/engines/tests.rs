@@ -1287,3 +1287,58 @@ fn a_turned_off_engine_is_refused_by_the_name_the_status_list_shows() {
         "own-work is turned off."
     );
 }
+
+fn manager_with_pi_flag(dir: &TempDir, pi_flag: Option<&str>) -> EngineManager {
+    let host = crate::agents::driver::host::HostConfig::from_env(
+        Some("/nonexistent/orbyn-engine-host".into()),
+        Some("0"),
+    )
+    .unwrap()
+    .with_pi(pi_flag);
+    EngineManager::new(
+        Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        EngineConfig {
+            engine_host: Some(host),
+            ..EngineConfig::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn pi_is_absent_unless_its_flag_is_on_and_then_offers_only_no_approvals() {
+    use orbyn_contracts::PermissionMode;
+    // No host at all, and a host with the flag unset, off or not exactly `1`: no Pi engine exists.
+    let dir = TempDir::new();
+    assert!(matches!(
+        manager(&dir).driver("pi"),
+        Err(CoreError::NotFound(_))
+    ));
+    for flag in [None, Some("0"), Some("true")] {
+        let dir = TempDir::new();
+        let engines = manager_with_pi_flag(&dir, flag);
+        assert!(engines.known_engine_for("pi").is_none(), "{flag:?}");
+        assert!(
+            matches!(engines.driver("pi"), Err(CoreError::NotFound(_))),
+            "{flag:?}"
+        );
+    }
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        return;
+    }
+    let dir = TempDir::new();
+    let engines = manager_with_pi_flag(&dir, Some("1"));
+    assert!(engines.known_engine_for("pi").is_some());
+    let driver = engines.driver("pi").expect("the flag makes Pi an engine");
+    let descriptor = driver.descriptor();
+    assert_eq!(descriptor.id, "pi");
+    assert_eq!(descriptor.name, "Pi");
+    assert_eq!(
+        descriptor.capabilities.permission_modes,
+        [PermissionMode::NoApprovals],
+        "Pi never asks, so Supervised is not offered"
+    );
+    // Wrapped by the host: another family's flag never wraps it, and Pi's own does.
+    assert!(!engines.driver("claude").is_err());
+}

@@ -71,6 +71,64 @@ async fn valid_branch(cwd: &Path, name: &str) -> Result<()> {
         .map_err(|_| CoreError::Invalid("That is not a valid branch name.".into()))
 }
 
+/// Where a checkout stands against its upstream: the branch or detached HEAD, the tracking ref and the distance. Shared by the
+/// VCS `refreshStatus` read and the `vcs-branch` stream, so both say the same thing.
+pub(crate) struct Position {
+    pub branch: Option<String>,
+    pub detached: bool,
+    /// Empty on a branch with no commit yet.
+    pub head: String,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+pub(crate) async fn checkout_position(cwd: &Path) -> Result<Position> {
+    let branch = text(&git(cwd, &["branch", "--show-current"]).await?);
+    let detached = branch.is_empty();
+    // A repository with no commit yet (just initialized) has a branch name and no HEAD commit: its `head` is empty. A detached HEAD
+    // that cannot be read is still an error.
+    let head = match git(cwd, &["rev-parse", "--short", "HEAD"]).await {
+        Ok(bytes) => text(&bytes),
+        Err(_) if !detached => String::new(),
+        Err(error) => return Err(error),
+    };
+    let upstream = git(
+        cwd,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+    )
+    .await
+    .ok()
+    .map(|bytes| text(&bytes))
+    .filter(|name| !name.is_empty());
+    let (mut ahead, mut behind) = (0, 0);
+    if upstream.is_some()
+        && let Ok(output) = git(
+            cwd,
+            &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
+        )
+        .await
+    {
+        let text = String::from_utf8_lossy(&output);
+        let mut counts = text.split_whitespace().map(str::parse::<u32>);
+        ahead = counts.next().and_then(Result::ok).unwrap_or(0);
+        behind = counts.next().and_then(Result::ok).unwrap_or(0);
+    }
+    Ok(Position {
+        branch: (!detached).then_some(branch),
+        detached,
+        head,
+        upstream,
+        ahead,
+        behind,
+    })
+}
+
 impl Core {
     fn scm_thread(&self, id: &str) -> Result<Thread> {
         let thread = self.scoped_thread(id)?;
@@ -303,43 +361,15 @@ impl Core {
         let project = self.store.project(&thread.project_id)?;
         self.explorer.forget(&project.id);
         let cwd = Path::new(&thread.cwd);
-        let branch = text(&git(cwd, &["branch", "--show-current"]).await?);
-        let detached = branch.is_empty();
-        let head = text(&git(cwd, &["rev-parse", "--short", "HEAD"]).await?);
-        let upstream = git(
-            cwd,
-            &[
-                "rev-parse",
-                "--abbrev-ref",
-                "--symbolic-full-name",
-                "@{upstream}",
-            ],
-        )
-        .await
-        .ok()
-        .map(|bytes| text(&bytes))
-        .filter(|name| !name.is_empty());
-        let (mut ahead, mut behind) = (0, 0);
-        if upstream.is_some()
-            && let Ok(output) = git(
-                cwd,
-                &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
-            )
-            .await
-        {
-            let text = String::from_utf8_lossy(&output);
-            let mut counts = text.split_whitespace().map(str::parse::<u32>);
-            ahead = counts.next().and_then(Result::ok).unwrap_or(0);
-            behind = counts.next().and_then(Result::ok).unwrap_or(0);
-        }
+        let position = checkout_position(cwd).await?;
         let dirty = crate::project::explorer::dirty_summary(cwd).await?;
         Ok(VcsStatus {
-            branch: (!detached).then_some(branch),
-            detached,
-            head,
-            upstream,
-            ahead,
-            behind,
+            branch: position.branch,
+            detached: position.detached,
+            head: position.head,
+            upstream: position.upstream,
+            ahead: position.ahead,
+            behind: position.behind,
             changed: dirty.changed,
             untracked: dirty.untracked,
             conflicted: dirty.conflicted,

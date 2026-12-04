@@ -100,6 +100,8 @@ pub struct Workspace {
     /// True while the library is moving. Admission takes this lock too, so a run
     /// and an update can never slip past each other's check.
     moving: Mutex<bool>,
+    /// Worktree folders a cleanup pass is about to remove. Admission refuses a run in one.
+    removing: Mutex<Vec<PathBuf>>,
     /// Set from an app install until exit, or until the install fails.
     installing: AtomicBool,
     /// The last computed status per set of projects; dropped when the library or its
@@ -370,6 +372,7 @@ impl Workspace {
             idle_poll: provision::idle_poll(),
             state: RwLock::new(state),
             moving: Mutex::new(false),
+            removing: Mutex::new(Vec::new()),
             installing: AtomicBool::new(false),
             status_reads: crate::util::swr::Swr::new(STATUS_FRESH, STATUS_MAX_AGE, 8),
             library_changes: tokio::sync::watch::channel(0).0,
@@ -582,6 +585,37 @@ impl Workspace {
             return Err(CoreError::RunsActive);
         }
         admit()
+    }
+
+    /// Fences a worktree folder against new runs until the guard drops. It waits for an admission
+    /// already under way, so a run admitted before the fence is visible to the caller's next read.
+    pub fn fence_removal(&self, root: &Path) -> RemovalFence<'_> {
+        let _moving = self.moving_lock();
+        self.removing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(root.to_owned());
+        RemovalFence {
+            workspace: self,
+            root: root.to_owned(),
+        }
+    }
+
+    /// Refuses a run whose folder is inside a worktree being removed. Called under admission.
+    pub fn check_not_removing(&self, cwd: &Path) -> Result<()> {
+        let cwd = crate::util::canonicalize(cwd).unwrap_or_else(|_| cwd.to_owned());
+        let fenced = self
+            .removing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|root| cwd.starts_with(root));
+        if fenced {
+            return Err(CoreError::Invalid(
+                "This worktree is being removed by cleanup. Try again in a moment.".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Holds admission for an app install. Taken under the admission lock, so a
@@ -950,6 +984,25 @@ async fn target_status(root: &Path, project: &orbyn_contracts::Project) -> Targe
         .collect()
         .await;
     status
+}
+
+/// Keeps a worktree folder closed to new runs. See [`Workspace::fence_removal`].
+pub struct RemovalFence<'a> {
+    workspace: &'a Workspace,
+    root: PathBuf,
+}
+
+impl Drop for RemovalFence<'_> {
+    fn drop(&mut self) {
+        let mut removing = self
+            .workspace
+            .removing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(at) = removing.iter().position(|root| *root == self.root) {
+            removing.swap_remove(at);
+        }
+    }
 }
 
 #[cfg(test)]

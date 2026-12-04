@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
-import { WithFilePanel } from "../../features/panels";
+import { GitActionDialog, WithFilePanel } from "../../features/panels";
 import { useUi } from "../../product/state/ui";
 import { Empty, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
@@ -86,7 +86,7 @@ function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: b
     case "home":
       return <Home needsProject={needsProject} />;
     case "pulls":
-      return <PullsPage />;
+      return <PullsPage gitDialog={GitActionDialog} />;
     case "issues":
       return <IssuesPage />;
     case "usage":

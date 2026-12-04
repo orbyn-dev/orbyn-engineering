@@ -63,7 +63,7 @@ it("draws shortcuts as key caps and names the command a shortcut clashes with", 
   expect(screen.queryByText("Command palette")).toBeNull();
 });
 
-it("opens the licence lists from About and narrows them by package name", async () => {
+it("s-x-licences: opens the licence lists from About and narrows them by package name", async () => {
   const user = userEvent.setup();
   render(<AboutSection />);
   await user.click(await screen.findByRole("button", { name: "View" }));
@@ -90,7 +90,7 @@ it("leads the About card with the 40 px mark tile, not a lettered placeholder", 
   expect(container.querySelector(".set-card img")).toBeNull();
 });
 
-it("lists the five About rows the design draws, and the orbyn.dev link, with no platform line", async () => {
+it("s-about: lists the five About rows the design draws, and the orbyn.dev link, with no platform line", async () => {
   useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
   render(<AboutSection />);
   expect(await screen.findByText(/^Orbyn Engineering/)).toBeVisible();
@@ -225,4 +225,42 @@ it("says why triage couldn't start and opens no draft", async () => {
   await user.click(await screen.findByRole("button", { name: "Start triage" }));
   await vi.waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn't start triage: The playbook is missing."));
   expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
+});
+
+it("s-x-about: About draws the card with the version, Platform, Check for updates automatically, Agent CLIs with Check, Triage a problem, Open-source licences and orbyn.dev, in that order", async () => {
+  mock.patchInfo({ platform: "macos" });
+  useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0" })], error: null, loading: false } });
+  const { container } = render(<AboutSection />);
+  expect(await screen.findByText("Platform")).toBeVisible();
+  const lines = [...container.querySelectorAll(".setting-line")];
+  const titles = lines.map((line) => line.querySelector(".setting-line-title, [class*='title']")?.textContent ?? line.textContent ?? "");
+  const at = (text: string) => lines.findIndex((line) => line.textContent?.startsWith(text));
+  expect(at("Platform")).toBeGreaterThanOrEqual(0);
+  const order = ["Platform", "Check for updates automatically", "Agent CLIs", "Triage a problem", "Open-source licences", "orbyn.dev"].map(at);
+  expect(order.every((index) => index >= 0), titles.join(" | ")).toBe(true);
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+  expect(lines[at("Platform")]).toHaveTextContent("macOS");
+  expect(screen.getByText(/^Orbyn Engineering /)).toBeVisible();
+  expect(screen.getByRole("switch", { name: /Check for updates automatically/ })).toBeInTheDocument();
+  expect(screen.getByText("Claude Code 2.1.318 · Codex 0.166.0")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Check" })).toBeVisible();
+  expect(screen.getByText("Starts a thread with a support playbook for this version. Nothing is sent until you send it.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Start triage" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "View" })).toBeVisible();
+  expect(screen.getByText("Website, documentation and release notes")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "https://orbyn.dev");
+  // The frame draws a Third-party notices row, tagged Not for the beta; the build has none.
+  expect(screen.queryByText("Third-party notices")).toBeNull();
+});
+
+it("s-x-about-triage-error: when triage can't start, a toast says why with the service's reason, and no draft opens", async () => {
+  mock.fail("/api/triage/playbook", 1, 500, "internal", "The playbook is missing.");
+  useUi.getState().setDraft(DRAFT_KEY, "");
+  useUi.setState({ toasts: [] });
+  const user = userEvent.setup();
+  render(<AboutSection />);
+  await user.click(await screen.findByRole("button", { name: "Start triage" }));
+  await vi.waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't start triage: The playbook is missing."]));
+  expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
+  expect(wireWrites()).toEqual([]);
 });

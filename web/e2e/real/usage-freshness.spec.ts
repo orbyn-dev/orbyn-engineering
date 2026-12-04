@@ -49,7 +49,7 @@ test("a real local refresh keeps and dims figures, then applies its response", a
   writeHistory(202);
   const held = await holdRefresh(page);
   try {
-    await page.getByRole("button", { name: "Refresh usage" }).click();
+    await page.getByRole("button", { name: "Scan again" }).click();
     await held.ready;
     await expect(page.getByRole("region", { name: "Usage" }).getByRole("status")).toHaveText("Refreshing usage…");
     await expect(row).toContainText("101");
@@ -63,7 +63,7 @@ test("a real local refresh keeps and dims figures, then applies its response", a
   }
   await expect(row).toContainText("202");
   await expect(page.locator(".usage-stat strong").first()).toHaveCSS("opacity", "1");
-  await expect(page.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Scan again" })).toBeEnabled();
   await expect(row).toContainText("Unpriced");
   await page.screenshot({ path: test.info().outputPath("refresh-settled.png") });
 });
@@ -76,7 +76,7 @@ test("an old refresh response cannot replace a newly selected period", async ({ 
   writeHistory(202);
   const held = await holdRefresh(page);
   try {
-    await page.getByRole("button", { name: "Refresh usage" }).click();
+    await page.getByRole("button", { name: "Scan again" }).click();
     await held.ready;
     writeHistory(303);
     await page.getByRole("radio", { name: "7 days" }).click();
@@ -88,7 +88,7 @@ test("an old refresh response cannot replace a newly selected period", async ({ 
   await page.unroute("**/api/usage/refresh?**");
   await expect(row).toContainText("303");
   await expect(page.getByRole("radio", { name: "7 days" })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Scan again" })).toBeEnabled();
 });
 
 test("a failed transport retains figures and offers a working retry at narrow width", async ({ page }) => {
@@ -98,7 +98,7 @@ test("a failed transport retains figures and offers a working retry at narrow wi
   const row = page.getByRole("row", { name: /freshness-model/ });
   await expect(row).toContainText("404");
   await page.route("**/api/usage/refresh?**", (route) => route.abort("failed"));
-  await page.getByRole("button", { name: "Refresh usage" }).click();
+  await page.getByRole("button", { name: "Scan again" }).click();
   await expect(page.getByRole("alert")).toContainText("Couldn't refresh usage");
   await expect(row).toContainText("404");
   await expect(page.locator(".usage-stat strong").first()).toHaveCSS("opacity", "1");

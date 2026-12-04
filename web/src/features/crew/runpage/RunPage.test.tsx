@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MOTION } from "../../../lib/motion";
@@ -36,6 +36,15 @@ const renderPage = async (element: Parameters<typeof render>[0]) => {
   return view;
 };
 
+/** Save as file and Copy PR comment both open the panel (frame `runpage-publish-menu`); the action is then taken inside it. */
+const panel = async (user: ReturnType<typeof userEvent.setup>, opener: string) => {
+  await user.click(screen.getByRole("button", { name: opener }));
+  return screen.getByRole("dialog", { name: "Save or copy this run" });
+};
+const publish = async (user: ReturnType<typeof userEvent.setup>, action: string) => {
+  await user.click(within(await panel(user, action)).getByRole("button", { name: action }));
+};
+
 describe("the Run page", () => {
   it("draws the task's own records and says what is Planned", async () => {
     await renderPage(<RunPage detail={taskDetail()} pull={142} />);
@@ -56,7 +65,7 @@ describe("the Run page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await renderPage(<RunPage detail={taskDetail()} pull={142} />);
-    await user.click(screen.getByRole("button", { name: "Save as file" }));
+    await publish(user, "Save as file");
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(clicks).toHaveLength(1);
     expect(clicks[0]!.download).toBe("use-next-in-the-auth-redirect-run.html");
@@ -80,7 +89,7 @@ describe("the Run page", () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
     await renderPage(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={142} />);
-    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await publish(user, "Copy PR comment");
     expect(write).toHaveBeenCalledTimes(1);
     const text = write.mock.calls[0]![0];
     expect(text).toContain("#142");
@@ -94,7 +103,7 @@ describe("the Run page", () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(() => Promise.reject(new Error("denied"))) }, configurable: true });
     await renderPage(<RunPage detail={taskDetail()} pull={null} />);
-    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await publish(user, "Copy PR comment");
     expect(await screen.findByText(/Couldn.t copy/)).toBeInTheDocument();
     expect(screen.queryByText(/Copied to the clipboard/)).toBeNull();
   });
@@ -216,10 +225,10 @@ describe("the Run page", () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
     await renderPage(<RunPage detail={taskDetail()} pull={142} />);
-    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await publish(user, "Copy PR comment");
     expect(write.mock.calls[0]![0]).not.toContain(SAVED_ON_DEVICE);
-    await user.click(screen.getByRole("button", { name: "Save as file" }));
-    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await publish(user, "Save as file");
+    await publish(user, "Copy PR comment");
     expect(write).toHaveBeenCalledTimes(2);
     expect(write.mock.calls[1]![0]).toContain(SAVED_ON_DEVICE);
     expect(write.mock.calls[1]![0]).not.toMatch(/[A-Za-z]:\\|\/Users\/|\/home\//);

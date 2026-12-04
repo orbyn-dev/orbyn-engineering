@@ -66,6 +66,33 @@ it("puts only the service's OpenCode compatibility warning above its facts", () 
   expect(screen.getAllByText(message)).toHaveLength(1);
 });
 
+it("provider-opencode: draws the older OpenCode with its limited-support banner above version, login, location, models and the Crew tier mapping", async () => {
+  installMockFetch();
+  useConnection.setState({ crewPreview: true });
+  const message = "OpenCode 1.13 runs with limited support: some of what Orbyn offers is left out.";
+  const opencode = { ...engine, id: "opencode", name: "OpenCode", tier: "acp", path: "/usr/local/bin/opencode", version: "1.13.2", support: "below_minimum",
+    compatibility: { status: "unsupported", message } } as EngineStatus;
+  render(<ProviderDetail engine={opencode} store={store} onBack={() => undefined} onEdit={() => undefined} />);
+  expect(screen.getByText("OpenCode", { selector: "h2" })).toBeVisible();
+  const banner = screen.getByText(message);
+  expect(banner.compareDocumentPosition(screen.getByText("Version")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByText("1.13.2")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Check for update" })).toBeVisible();
+  expect(screen.getAllByText("Login")[0]).toBeVisible();
+  expect(screen.getAllByText("Signed in")[0]).toBeVisible();
+  expect(screen.getByText("Location")).toBeVisible();
+  expect(screen.getByText("/usr/local/bin/opencode")).toBeVisible();
+  expect(screen.getByText("Models", { selector: "p" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add custom model" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Refresh OpenCode models" })).toBeVisible();
+  expect(screen.getByText("Crew tier mapping")).toBeVisible();
+  expect(screen.getByText("Crew maps its tiers to OpenCode models in Settings › Crew.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open Settings › Crew" })).toBeEnabled();
+  // A built-in OpenCode has no Remove, and the page carries no Limited support label of its own.
+  expect(screen.queryByRole("button", { name: "Remove OpenCode" })).toBeNull();
+  expect(screen.queryByText("Limited support")).toBeNull();
+});
+
 it("does not infer OpenCode support from its version alone", () => {
   installMockFetch();
   const opencode = { ...engine, id: "opencode", name: "OpenCode", tier: "acp", version: "1.13.2", support: "unknown" } as EngineStatus;

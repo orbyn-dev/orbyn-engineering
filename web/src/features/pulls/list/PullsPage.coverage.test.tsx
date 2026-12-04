@@ -56,7 +56,7 @@ afterEach(() => {
 });
 
 describe("the list's states", () => {
-  it("says there is nothing yet when the service lists no pull requests", async () => {
+  it("pr-list-none: says there is nothing yet when the service lists no pull requests", async () => {
     render(<PullsPage />);
     expect(await screen.findByText("No pull requests yet.")).toBeInTheDocument();
   });
@@ -71,12 +71,16 @@ describe("the list's states", () => {
     expect(await screen.findByText("Pull 1")).toBeInTheDocument();
   });
 
-  it("says the forge cannot be reached, and Copy details puts each project's message on the clipboard", async () => {
+  it("pr-list-error: says the forge cannot be reached, and Copy details puts each project's message on the clipboard", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [], failed: [{ project_id: "p", message: "no route to host" }] } as never);
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     render(<PullsPage />);
     expect(await screen.findByText("Can’t reach GitHub")).toBeInTheDocument();
+    expect(screen.getByText("GitHub did not answer. Your pull requests are not changed. Orbyn tries again when you press Retry.")).toBeInTheDocument();
+    // The counts have nothing to say while the list cannot be read: an en dash, never 0.
+    expect(screen.getByRole("button", { name: "Open · \u2013" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Drafts · \u2013" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Copy details/ }));
     await settle();
     expect(writeText).toHaveBeenCalledWith("Alpha: no route to host");
@@ -96,10 +100,12 @@ describe("the list's states", () => {
     expect(toasts()).toContain("Couldn't copy");
   });
 
-  it("offers sign-in when the forge is installed but nobody is signed in, and Sign in opens the source control settings", async () => {
+  it("pr-list-signedout: offers sign-in when the forge is installed but nobody is signed in, and Sign in opens the source control settings", async () => {
     vi.mocked(pullsApi.forges).mockResolvedValue([{ ...signedIn, signed_in: false, viewer: undefined }]);
     render(<PullsPage />);
     expect(await screen.findByRole("heading", { name: "Sign in to GitHub" })).toBeInTheDocument();
+    expect(screen.getByText("Orbyn needs your GitHub account to list pull requests, checks and reviews. Nothing is posted without you.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sign in to GitHub" }));
     expect(window.location.hash).toContain("source-control");
@@ -122,7 +128,7 @@ describe("the list's states", () => {
     expect(back).toHaveBeenCalled();
   });
 
-  it("says it is offline with the age of what is shown, and Retry reads again", async () => {
+  it("pr-list-offline: says it is offline with the age of what is shown, and Retry reads again", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
     render(<PullsPage />);
     await screen.findByText("Pull 1");
@@ -147,7 +153,7 @@ describe("the list's states", () => {
 });
 
 describe("searching and filtering", () => {
-  it("says nothing matches a search, and Clear filters brings every row back", async () => {
+  it("pr-list-filtered: says nothing matches a search, and Clear filters brings every row back", async () => {
     vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
     render(<PullsPage />);
     await screen.findByText("Pull 1");
