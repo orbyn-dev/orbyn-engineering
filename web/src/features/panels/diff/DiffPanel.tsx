@@ -6,7 +6,7 @@ import { useAsync } from "../../../lib/useAsync";
 import { useWaited } from "../../../lib/motion";
 import { pullsApi } from "../api";
 import { useWorkspace } from "../../../product/state/workspace";
-import { useOnBranchChange } from "../../workspace";
+import { listedCurrent, useOnBranchChange } from "../../workspace";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
@@ -112,8 +112,6 @@ export function DiffPanel({ threadId }: { threadId: string }) {
     repoId === undefined ? pullsApi.linked(threadId, signal) : pullsApi.linked(threadId, signal, repoId));
   // The same read the header's Git menu uses: a checkout that can't answer Git questions hides what needs Git.
   const branches = useAsync(`git-branches:${threadId}`, (signal) => api.branches(threadId, signal));
-  // A branch switched outside the app: which one is current is read again.
-  useOnBranchChange(thread, branches.refreshQuietly);
   // The chosen repository's own branches, for the base and commit pickers; the primary's read above is the one used when none is chosen.
   const chosenBranches = useAsync(`git-branches:${threadId}${repoSuffix}`, (signal) => repoId === undefined ? Promise.resolve(null) : api.branches(threadId, signal, repoId));
   const pairBranches = repoId === undefined ? (branches.status === "ready" ? branches.data : null) : chosenBranches.status === "ready" ? chosenBranches.data : null;
@@ -207,6 +205,8 @@ export function DiffPanel({ threadId }: { threadId: string }) {
     const scope = `branch&base=${encodeURIComponent(aheadBase)}`;
     return repoId === undefined ? api.diff(threadId, signal, scope) : api.diff(threadId, signal, scope, repoId);
   });
+  // A branch switched outside the app: the branch list, the changes shown and the branch-ahead check are read again together.
+  useOnBranchChange(thread, () => Promise.all([branches.refreshQuietly(), diff.refreshQuietly(), branchAhead.refreshQuietly()]), listedCurrent(branches));
   const ignoreSpace = useUi((state) => state.diffIgnoreWhitespace);
   const hideTests = useUi((state) => state.diffHideTests);
   const collapsed = useUi((state) => state.diffFilesCollapsed);

@@ -13,7 +13,7 @@ import { Presence } from "../../ui/Presence";
 import { GitActionDialog, PublishDialog } from "../panels";
 import { plain as plainBranch, RepoChooser, repoLabel, useRepoChoice } from "../repos";
 import { PLANS, type Plan } from "../../product/git/plans";
-import { useOnBranchChange } from "../workspace";
+import { listedCurrent, useOnBranchChange } from "../workspace";
 
 /** The `repo_id` argument, left out altogether for an ordinary thread and for the primary repository. */
 const only = (repoId: string | undefined): [] | [string] => (repoId === undefined ? [] : [repoId]);
@@ -27,7 +27,7 @@ export function GitActions({ thread }: { thread: Thread }) {
   const choice = useRepoChoice(thread.id);
   const branches = useAsync(`git-branches:${thread.id}${choice.repoId === undefined ? "" : `:${choice.repoId}`}`, (signal) => api.branches(thread.id, signal, ...only(choice.repoId)));
   // A branch switched outside the app: which one is current is read again.
-  useOnBranchChange(thread, branches.refreshQuietly);
+  useOnBranchChange(thread, branches.refreshQuietly, listedCurrent(branches));
   // A repository that can't answer Git questions hides the menu for an ordinary thread; a multi-repository thread keeps the chooser so another repository can be picked.
   if ((branches.status === "error" && !choice.multi) || thread.active_run) return null;
   const hasRemote = branches.data?.some((branch) => branch.remote) ?? false;
@@ -88,7 +88,7 @@ function BranchDialog({ thread, onClose }: { thread: Thread; onClose(): void }) 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const branches = useAsync(`branch-list:${thread.id}${repoId === undefined ? "" : `:${repoId}`}`, (signal) => api.branches(thread.id, signal, ...only(repoId)));
-  useOnBranchChange(thread, branches.refreshQuietly);
+  useOnBranchChange(thread, branches.refreshQuietly, listedCurrent(branches));
   const rows = useMemo(() => rowsFor(branches.data ?? [], query), [branches.data, query]);
   const name = query.trim();
   const exists = (branches.data ?? []).some((branch) => branch.name === name);

@@ -49,18 +49,28 @@ export function useThreadBranch(thread: ThreadRef | undefined): string | null {
   });
 }
 
+/** The branch a branch list read says is current: undefined until read, null when none is (a detached HEAD). */
+export const listedCurrent = (read: { status: string; data: readonly { name: string; current: boolean }[] | null }): string | null | undefined =>
+  read.status === "ready" && read.data ? (read.data.find((branch) => branch.current)?.name ?? null) : undefined;
+
 /**
- * Runs `refresh` when the thread's checkout moves to another branch after it was first seen, so a list of branches read earlier
- * (which one is current) is read again. The first branch seen is not a change.
+ * Runs `refresh` when what was read earlier no longer matches the thread's checkout: the checkout moved to another branch after
+ * it was first seen, or the branch list (`listed`, its current branch) was read before an outside checkout and the first branch
+ * seen differs from it. Each branch is acted on once, so a list that never names it cannot loop.
  */
-export function useOnBranchChange(thread: ThreadRef | undefined, refresh: () => unknown): void {
+export function useOnBranchChange(thread: ThreadRef | undefined, refresh: () => unknown, listed?: string | null): void {
   const branch = useThreadBranch(thread);
   const seen = useRef<string | null>(null);
+  const handled = useRef<string | null>(null);
   const latest = useRef(refresh);
   latest.current = refresh;
   useEffect(() => {
     if (branch === null) return;
-    if (seen.current !== null && seen.current !== branch) void latest.current();
+    const moved = seen.current !== null && seen.current !== branch;
+    const stale = listed !== undefined && listed !== branch && handled.current !== branch;
     seen.current = branch;
-  }, [branch]);
+    if (!moved && !stale) return;
+    handled.current = branch;
+    void latest.current();
+  }, [branch, listed]);
 }
