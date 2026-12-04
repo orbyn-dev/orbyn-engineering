@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
@@ -113,6 +113,37 @@ describe("the Run page after a save", () => {
     expect(screen.queryByRole("button", { name: "Show in folder" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy the path" })).toBeNull();
     expect(screen.queryByText("Saved")).toBeNull();
+  });
+});
+
+const saveAgain = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByRole("button", { name: "Save as file" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save as file" }));
+};
+
+describe("the Run page after a second save", () => {
+  it("runpage-published: a late Show in folder answer for the first file does not write a note for the second", async () => {
+    desktop();
+    const user = await saveOnce();
+    let settle: (value: unknown) => void = () => {};
+    answers.reveal_saved_run_page = () => new Promise((_, reject) => { settle = reject; });
+    await user.click(await screen.findByRole("button", { name: "Show in folder" }));
+    answers.save_run_page = () => Promise.resolve("/Users/someone/Desktop/second.html");
+    await saveAgain(user);
+    expect(await screen.findByText(/second\.html/)).toBeInTheDocument();
+    await act(async () => { settle("missing"); });
+    expect(screen.queryByText(/The file is gone from that place/)).toBeNull();
+  });
+
+  it("runpage-published: Copy the path starts uncopied again when a different file is saved", async () => {
+    desktop();
+    const user = await saveOnce();
+    await user.click(await screen.findByRole("button", { name: "Copy the path" }));
+    expect(await screen.findByText("Path copied.")).toBeInTheDocument();
+    answers.save_run_page = () => Promise.resolve("/Users/someone/Desktop/second.html");
+    await saveAgain(user);
+    expect(await screen.findByText(/second\.html/)).toBeInTheDocument();
+    expect(screen.queryByText("Path copied.")).toBeNull();
   });
 });
 
