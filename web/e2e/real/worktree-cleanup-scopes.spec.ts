@@ -31,6 +31,7 @@ test("a project inherits the older global age, then Off and Custom save their ow
     // Custom from Off starts with every rule Off; turning Settled On starts from the 7 days the field offers.
     await mode.selectOption("custom");
     await expect.poll(async () => (await stored(service, projectId)()).value).toMatchObject({ mode: "custom" });
+    for (const rule of ["Settled", "Merged", "Unchanged"]) await expect(page.getByRole("combobox", { name: rule, exact: true })).toHaveValue("off");
     await page.getByRole("combobox", { name: "Settled", exact: true }).selectOption("on");
     await expect.poll(async () => (await stored(service, projectId)()).value).toMatchObject({ mode: "custom", rules: { settled_after_days: 7 } });
   } finally { await service.stop(); }
@@ -48,6 +49,7 @@ test("worktree cleanup uses project Off, Custom and Inherit without changing env
     await expect.poll(async () => (await stored(service, projectId)()).value).toMatchObject({ mode: "off" });
     expect((await stored(service)()).value).toEqual(environment);
     await mode.selectOption("custom");
+    for (const rule of ["Settled", "Merged", "Unchanged"]) await expect(page.getByRole("combobox", { name: rule, exact: true })).toHaveValue("off");
     const settled = page.getByRole("combobox", { name: "Settled", exact: true });
     await settled.selectOption("on");
     await expect.poll(async () => (await stored(service, projectId)()).value).toMatchObject({ mode: "custom", rules: { settled_after_days: 7 } });
