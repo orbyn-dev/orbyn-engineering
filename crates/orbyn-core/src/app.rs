@@ -122,6 +122,9 @@ pub struct CoreConfig {
     /// index-flag baselines a start records from it are built, and turning it on for everyone waits
     /// for the rest of #436 — the worker's process group, and stopping it when its turn ends.
     pub crew_writer_worktrees: bool,
+    /// How often the lifecycle asks whether automatic cleanup is due. Ships one hour; only a
+    /// debug build's `ORBYN_AUTO_CLEANUP_CHECK_MS` shortens it, so a real-service test need not wait.
+    pub auto_cleanup_check: Duration,
 }
 
 impl CoreConfig {
@@ -155,6 +158,7 @@ impl CoreConfig {
             crew_background_watch_interval: None,
             crew_confine_workers: true,
             crew_writer_worktrees: false,
+            auto_cleanup_check: Duration::from_secs(60 * 60),
         }
     }
 }

@@ -1005,3 +1005,85 @@ async fn the_preview_tells_a_dirty_worktree_from_one_a_live_thread_uses() {
     }
     service.stop().await;
 }
+
+/// The hourly check, shortened to 100 ms by the debug-only `ORBYN_AUTO_CLEANUP_CHECK_MS`.
+fn short_check() -> Options {
+    Options {
+        env: vec![("ORBYN_AUTO_CLEANUP_CHECK_MS".into(), "100".into())],
+        ..Options::default()
+    }
+}
+
+#[tokio::test]
+async fn the_scheduled_run_removes_a_settled_worktree_past_its_age_and_records_its_report() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, short_check(), "codex").await;
+    let thread = service.json(&format!("/api/threads/{base}")).await;
+    let project = thread["project_id"].as_str().unwrap();
+    assert_eq!(
+        put(
+            &service,
+            None,
+            json!({"storage_cleanup":{"worktree_settled_after_days":0,"auto_every_days":1}})
+        )
+        .await,
+        200
+    );
+    let (_, path) = tree(&service, project, "scheduled").await;
+    // No manual run: only the schedule may remove it.
+    let mut waited = 0;
+    while path.exists() {
+        assert!(waited < 100, "the scheduled run never removed {path:?}");
+        waited += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let report = service.json("/api/storage/cleanup").await;
+    assert!(
+        report["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["kind"] == "worktree" && entry["removed"] == true }),
+        "the scheduled run keeps a report like a manual one: {report}"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn threads_created_while_a_cleanup_pass_runs_are_admitted_and_keep_their_worktrees() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let thread = service.json(&format!("/api/threads/{base}")).await;
+    let project = thread["project_id"].as_str().unwrap();
+    assert_eq!(
+        put(
+            &service,
+            None,
+            json!({"storage_cleanup":{"worktree_settled_after_days":0}})
+        )
+        .await,
+        200
+    );
+    let (_, old) = tree(&service, project, "settled-old").await;
+    let names = ["gate-a", "gate-b", "gate-c", "gate-d"];
+    let creations = futures_util::future::join_all(names.iter().map(|name| {
+        service.send(
+            "/api/threads",
+            json!({"project_id":project,"engine":"codex","worktree":name}),
+        )
+    }));
+    let (made, report) = tokio::join!(creations, async { clean(&service).await });
+    assert!(
+        !old.exists(),
+        "the pass removed the settled worktree: {report}"
+    );
+    for (code, thread) in &made {
+        assert_eq!(*code, 201, "creation is admitted, never refused: {thread}");
+        let path = PathBuf::from(thread["cwd"].as_str().unwrap());
+        assert!(
+            path.exists(),
+            "a pass never removes a new thread's worktree"
+        );
+    }
+    service.stop().await;
+}
