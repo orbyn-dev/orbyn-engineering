@@ -236,3 +236,84 @@ async fn a_thread_without_setup_reports_none_and_unknown_threads_are_not_found()
     assert_eq!(response.status(), 404);
     service.stop().await;
 }
+
+/// R13 WorktreeSetup: the stream's `setup:<thread>` topic sends the setup as it stands now, then a frame for each change, so a
+/// window need not poll. The service finishing the process is the only thing the test does between the frames.
+#[tokio::test]
+async fn the_setup_topic_sends_the_state_now_and_each_change() {
+    let dir = TempDir::new();
+    let (service, thread, cwd) = fixture(&dir, true).await;
+    let mut response = service.get("/api/stream").send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let mut buffer = String::new();
+    let mut frame = async || -> (String, Value) {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            loop {
+                if let Some(end) = buffer.find("\n\n") {
+                    let block: String = buffer.drain(..end + 2).collect();
+                    let mut event = String::new();
+                    let mut data = String::new();
+                    for line in block.lines() {
+                        if let Some(rest) = line.strip_prefix("event:") {
+                            event = rest.trim().to_owned();
+                        } else if let Some(rest) = line.strip_prefix("data:") {
+                            data.push_str(rest.trim());
+                        }
+                    }
+                    if !data.is_empty() {
+                        return (event, serde_json::from_str(&data).unwrap());
+                    }
+                    continue;
+                }
+                let chunk = response.chunk().await.unwrap().expect("the stream ended");
+                buffer.push_str(&String::from_utf8_lossy(&chunk).replace("\r\n", "\n"));
+            }
+        })
+        .await
+        .expect("a frame within 20 seconds")
+    };
+    let (event, hello) = frame().await;
+    assert_eq!(event, "hello");
+    let path = format!(
+        "/api/stream/{}/subscribe",
+        hello["stream_id"].as_str().unwrap()
+    );
+
+    // The topic's own refusals: an empty id and a thread nobody has.
+    let (status, body) = service.send(&path, json!({ "topic": "setup:" })).await;
+    assert_eq!(
+        (status, &body["message"]),
+        (400, &json!("That topic is not valid.")),
+        "{body}"
+    );
+    let (status, _) = service
+        .send(&path, json!({ "topic": "setup:no-such-thread" }))
+        .await;
+    assert_eq!(status, 404);
+
+    let topic = format!("setup:{thread}");
+    let (status, body) = service.send(&path, json!({ "topic": topic })).await;
+    assert_eq!(status, 204, "{body}");
+    // The first frame is the state now (the setup is preparing or already running); it is the same read the route answers.
+    let (_, first) = frame().await;
+    assert_eq!(first["topic"], json!(topic));
+    assert_eq!(first["seq"], Value::Null);
+    assert_eq!(first["event"]["name"], "Setup");
+    // The process starts, then exits when released: the topic says so without any read from this test.
+    let mut running = first["event"].clone();
+    while running["phase"] != "running" {
+        running = frame().await.1["event"].clone();
+    }
+    assert_eq!(running["cancellable"], true);
+    std::fs::write(cwd.join("release"), "3").unwrap();
+    let finished = loop {
+        let (_, data) = frame().await;
+        if data["event"]["phase"] == "finished" {
+            break data["event"].clone();
+        }
+    };
+    assert_eq!(finished["exit_code"], 3);
+    assert_eq!(finished["cancellable"], false);
+    assert_eq!(setup(&service, &thread).await, finished);
+    service.stop().await;
+}
