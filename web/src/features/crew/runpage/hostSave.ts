@@ -16,8 +16,12 @@ export const hasDesktopSave = (): boolean => typeof bridge()?.invoke === "functi
 export async function savePage(name: string, contents: string): Promise<SaveOutcome> {
   const invoke = bridge()?.invoke;
   if (!invoke) {
-    saveTextFile(name, contents);
-    return "saved";
+    try {
+      saveTextFile(name, contents);
+      return "saved";
+    } catch {
+      return "failed";
+    }
   }
   try {
     const path = await invoke(SAVE_COMMAND, { name, contents });

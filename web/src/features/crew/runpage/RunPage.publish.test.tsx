@@ -141,6 +141,16 @@ describe("the Run page's save or copy panel", () => {
     await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn’t save the file."));
   });
 
+  it("runpage-publish-menu: a browser download that throws says the file could not be saved and does not mark it saved", async () => {
+    URL.createObjectURL = vi.fn(() => { throw new Error("blocked"); });
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Save as file" }));
+    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn’t save the file."));
+    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Copy PR comment" }));
+    expect(written[0]).not.toContain(SAVED_ON_DEVICE);
+  });
+
   it("runpage-publish-preview: Preview lists each section with a size, what is left out, the hidden values and the Markdown of the comment", async () => {
     const { dialog, user } = await open();
     await user.click(within(dialog).getByRole("checkbox", { name: "Prompt" }));
