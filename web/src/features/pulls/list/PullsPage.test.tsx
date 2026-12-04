@@ -30,13 +30,13 @@ afterEach(() => {
 
 const skeletonRows = () => document.querySelectorAll(".pull-skel > li");
 
-it("says Loading in the header, with the table header already there", () => {
+it("pr-list-loading: says Loading in the header, with the table header already there", () => {
   render(<PullsPage />);
   expect(screen.getByRole("status")).toHaveTextContent("Loading");
   expect(screen.getByText("Title and state")).toBeInTheDocument();
 });
 
-it("shows nothing under the header before 400 ms and 6 skeleton rows after", () => {
+it("pr-list-loading: shows nothing under the header before 400 ms and 6 skeleton rows after", () => {
   render(<PullsPage />);
   act(() => void vi.advanceTimersByTime(MOTION.wait - 1));
   expect(skeletonRows()).toHaveLength(0);

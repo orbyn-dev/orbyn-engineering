@@ -451,3 +451,26 @@ describe("pull request store", () => {
     await waitFor(() => expect(useThreadPulls.getState().byThread["t1"]).toBeUndefined());
   });
 });
+
+describe("the thread's link to its pull request", () => {
+  it("pr-detail-thread: a thread with one linked pull request carries a #142 chip with a blue dot while checks run, and its row opens the pull request page", async () => {
+    serve([
+      pull(142, { title: "Return to the page people came from", head: "fix/login", checks_state: "pending", checks: { total: 4, passing: 2, failing: 0, running: 2, failing_names: [] } }),
+    ]);
+    const user = await open();
+    const chip = screen.getByRole("button", { name: "Pull requests" });
+    expect(chip).toHaveTextContent("#142");
+    expect(chip.querySelector(".pr-dot")).toHaveAttribute("data-tone", "blue");
+    const dialog = await screen.findByRole("dialog", { name: "Pull requests" });
+    // One pull request has no count heading; its row names the number and the title.
+    expect(within(dialog).queryByText(/linked pull requests/)).toBeNull();
+    const row = within(dialog).getByRole("button", { name: "#142 Return to the page people came from" });
+    expect(row).toHaveTextContent("fix/login");
+    expect(row.querySelector(".pr-checks")).toHaveAttribute("data-tone", "running");
+    // The frame's transcript card text and its Open pull request button, and Review requested from @sam, are not drawn here.
+    expect(within(dialog).queryByRole("button", { name: "Open pull request" })).toBeNull();
+    expect(within(dialog).queryByText(/Review requested from/)).toBeNull();
+    await user.click(row);
+    expect(window.location.hash).toBe("#/pulls/p1/142");
+  });
+});

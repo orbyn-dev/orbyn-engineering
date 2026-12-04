@@ -68,7 +68,7 @@ describe("numbering a patch", () => {
 });
 
 describe("the changed files", () => {
-  it("shows each file's diff and counts, the viewed marks and the files with no diff", async () => {
+  it("pr-detail-files: shows each file's diff and counts, the viewed marks and the files with no diff", async () => {
     render(<Shared load={async () => files()} />);
     expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Viewed 1 of 2");
@@ -111,7 +111,7 @@ describe("the changed files", () => {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 
-  it("filters the files, says what the pull request changes when none match, and clears the filter", async () => {
+  it("pr-detail-filtered: filters the files, says what the pull request changes when none match, and clears the filter", async () => {
     const user = userEvent.setup();
     render(<Shared load={async () => files()} />);
     await screen.findByText("auth/login.ts");
