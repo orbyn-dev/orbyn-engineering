@@ -499,3 +499,7 @@
   display: flex;
   gap: 6px;
 }
+.activity-failed-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
