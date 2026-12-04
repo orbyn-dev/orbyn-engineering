@@ -49,8 +49,11 @@ test("at 640 px the denied row is one column, the switch sits left on one line a
   expect(box!.x - rowBox!.x).toBeLessThan(rowBox!.width / 3);
   expect(box!.height).toBeLessThan(48);
   expect(await toggle.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
-  const status = await row.getByRole("status").boundingBox();
+  const statusRow = row.getByRole("status");
+  const status = await statusRow.boundingBox();
   expect(status!.x + status!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width + 1);
+  // Its own text must not scroll inside it either.
+  expect(await statusRow.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await frameEvidence(page, "kc10-notify-settings-denied-narrow");
 });
