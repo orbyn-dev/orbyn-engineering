@@ -133,7 +133,11 @@ type IssueList = { issues: IssueSummary[]; counts: { open: number; closed: numbe
   (`kind: "reopened"`, never with a reason). GitHub reads them beside the detail in one bounded GraphQL page
   (`timelineItems(last: 50, itemTypes: [CLOSED_EVENT, REOPENED_EVENT])`, through the person's own `gh`), best effort:
   a timeline the account cannot read, or a `gh` that does not answer, leaves `activity` empty — no event known, never
-  "nothing happened" — and the issue is still shown. At most 50 events are kept. The other four trackers report no
+  "nothing happened" — and the issue is still shown. At most 50 events are kept. Forgejo's issue `timeline` (comments
+  and all, oldest first, 50 a page) is read for its `close` and `reopen` entries, with no reason for a
+  close. With `X-Total-Count` the page size is what the first page held (an admin can cap a page below 50), and the
+  pages are read from the end for the newest 50; without it the pages are read forward up to four, and a longer
+  timeline then leaves `activity` empty. The other three trackers report no
   timeline, so the field is left out of their answer (an absent `activity` means no event known, never an empty `[]`).
   It rides on `IssueDetail`: no route and no stored field. These events are tracker text like the rest and never reach an
   engine ("Issue text is untrusted"). The issue page draws every event as one activity row, oldest first: a small dot,
@@ -969,11 +973,12 @@ create form; nothing feeds it to an engine.
 - **GitLab**: project issue templates. One `GET /projects/{path}/templates/issues` lists the entries (`key`, `name`),
   then one `GET .../templates/issues/{key}` per template for its markdown body. The list asks for 100 per page in
   one page, which covers the 50 kept. At most 50 templates and 16 KiB of body are kept; a project template carries no
-  labels or description of its own, so those come back empty. Group-level templates are not read (a later row,
-  [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548)), so a project that inherits them answers only
-  its own. The read is one list call plus one body per template (at most 51 GETs), a templated create re-runs it, and
-  one failed body read fails the whole read; [#1548](https://github.com/orbyn-dev/orbyn-engineering/issues/1548) also
-  tracks that read cost.
+  labels or description of its own, so those come back empty. GitLab has no group-level templates endpoint
+  (`GET /groups/{id}/templates/issues` answers 404 where the project endpoint answers 200); what GitLab calls
+  group issue templates is a Premium setting that names a project inside the group, and the templates are read from
+  that project, so a project that inherits them answers only its own here. A templated create reads only the chosen
+  template's body ([#1889](https://github.com/orbyn-dev/orbyn-engineering/pull/1889)), and a template whose body
+  cannot be read is left out while the others still answer, so one bad body does not fail the list.
 - **Linear**: the team's own templates, read from the team query (`templates { id name description content type
   hasFormFields templateData }`). Only body-shaped `issue` templates travel: a form-shaped one renders on Linear's
   site and this shape carries no form, so it is skipped; a template's `labelIds` become the label names the create
@@ -1000,7 +1005,8 @@ GitHub has no issue-template endpoint, so `templates` for GitHub is the contents
 none (GitHub's 404 for a path it does not have is "no templates", never an error); any other refusal is the usual
 `tracker_not_connected`, `rate_limited`, `forbidden` or `tracker_unavailable`, and one template's own body read
 that answers 404 is `not_found`; the read answers nothing. At most 50 templates, each body cut to 16 KiB; one read
-is one listing plus one body per markdown template, and a templated create re-runs it.
+is one listing plus one body per markdown template, while a create that names a template reads that one file and
+nothing else: one `gh` call, never the listing and never the other bodies.
 
 - **A markdown template is split at its front matter.** The block is the file's first lines, opened and closed by a
   line that is exactly `---`; a file whose block never closes is all body. Only three keys are read, one
@@ -1015,7 +1021,9 @@ is one listing plus one body per markdown template, and a templated create re-ru
   none (`[]`), which is honest but is not what GitHub's site offers. `config.yml`, a folder and anything else in the
   listing are skipped too.
 - **The id is the file's name** (`bug_report.md`): it is what `POST /api/issues/item/create` names as `template`, and
-  the same file answers the same id on every read.
+  the same file answers the same id on every read. One rule decides it for both forges (`issues/template.rs`): a
+  single path segment ending `.md`. Any other id — a form, `config.yml`, a name with a `/` in it — is no template
+  before a request is sent, and a name the folder does not hold is no template either.
 - **A body GitHub did not send as base64** (a file over 1 MB, `encoding: "none"`, or content that does not decode)
   is skipped, so the list keeps the templates it can read; a `gh` failure is not skipped and answers the read.
 - Not verified: no real repository's templates were read, and no real `orbynd` service run exercises the route.
@@ -1128,7 +1136,7 @@ Found in the post-merge review of the create, comment, react, template and bindi
 
 ## What T3 has that this does not (Planned)
 
-The event timeline's state changes (the closed event and a reopen) are read for GitHub and carried in
+The event timeline's state changes (the closed event and a reopen) are read for GitHub and Forgejo and carried in
 `IssueDetail.activity`; the page draws every carried change as one activity row, oldest first, closes and reopens
 alike. The rest of the timeline, the "involved/mentioned" filters and more than the first 50 comments are not; each is a
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
