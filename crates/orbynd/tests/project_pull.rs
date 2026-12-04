@@ -1,0 +1,88 @@
+//! `POST /api/projects/{id}/pull` through the real service (R5 `vcs.pull`): it says what it did. A checkout already at its
+//! upstream answers `up_to_date`; one behind answers `pulled` and the files arrive; the answer names the branch and the ref it
+//! tracks. A dirty checkout is still refused before anything runs.
+
+mod support;
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+use support::{Options, Service, TempDir, canonical, run_git};
+
+fn identity(path: &Path) {
+    run_git(path, &["config", "user.email", "t@example.com"]);
+    run_git(path, &["config", "user.name", "T"]);
+    run_git(path, &["config", "commit.gpgsign", "false"]);
+}
+
+/// A bare origin, a clone with `main` tracking it, and a second clone that can push to the origin.
+fn remote_and_clones(dir: &TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
+    let origin = dir.path().join("origin.git");
+    run_git(
+        dir.path(),
+        &["init", "-q", "--bare", "-b", "main", "origin.git"],
+    );
+    let work = dir.path().join("work");
+    run_git(
+        dir.path(),
+        &["clone", "-q", origin.to_str().unwrap(), "work"],
+    );
+    identity(&work);
+    run_git(&work, &["checkout", "-q", "-B", "main"]);
+    std::fs::write(work.join("a.txt"), "one\n").unwrap();
+    run_git(&work, &["add", "."]);
+    run_git(&work, &["commit", "-q", "-m", "first"]);
+    run_git(&work, &["push", "-q", "-u", "origin", "main"]);
+    let other = dir.path().join("other");
+    run_git(
+        dir.path(),
+        &["clone", "-q", origin.to_str().unwrap(), "other"],
+    );
+    identity(&other);
+    (work, other)
+}
+
+async fn pull(service: &Service, project: &str) -> (u16, Value) {
+    service
+        .send(&format!("/api/projects/{project}/pull"), json!({}))
+        .await
+}
+
+#[tokio::test]
+async fn a_project_pull_says_whether_it_pulled_or_was_up_to_date() {
+    let dir = TempDir::new();
+    let (work, other) = remote_and_clones(&dir);
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let project = service.project(&canonical(&work), true).await;
+
+    let (status, body) = pull(&service, &project).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({ "status": "up_to_date", "branch": "main", "upstream": "origin/main" })
+    );
+
+    // Someone else pushes; the checkout is now behind and the pull brings it in.
+    std::fs::write(other.join("b.txt"), "two\n").unwrap();
+    run_git(&other, &["add", "."]);
+    run_git(&other, &["commit", "-q", "-m", "second"]);
+    run_git(&other, &["push", "-q", "origin", "main"]);
+    let (status, body) = pull(&service, &project).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({ "status": "pulled", "branch": "main", "upstream": "origin/main" })
+    );
+    assert!(work.join("b.txt").exists(), "the pull brought the file in");
+
+    // A second pull has nothing to bring.
+    let (_, again) = pull(&service, &project).await;
+    assert_eq!(again["status"], "up_to_date", "{again}");
+
+    // Local changes are refused before git runs, as before.
+    std::fs::write(work.join("a.txt"), "edited\n").unwrap();
+    let (status, refused) = pull(&service, &project).await;
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(refused["message"], "This checkout has local changes.");
+    service.stop().await;
+}

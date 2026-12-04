@@ -223,7 +223,11 @@ impl Core {
     }
 
     /// Fast-forwards a clean default branch. Anything else is left alone.
-    pub async fn pull_project(&self, project_id: &str, actor: &str) -> Result<()> {
+    pub async fn pull_project(
+        &self,
+        project_id: &str,
+        actor: &str,
+    ) -> Result<orbyn_contracts::ProjectPull> {
         let project = self.store.project(project_id)?;
         if !project.trusted {
             return Err(CoreError::FolderUntrusted);
@@ -234,6 +238,25 @@ impl Core {
                 "This checkout has local changes.".into(),
             ));
         }
+        let branch = text(&git(cwd, &["branch", "--show-current"]).await?);
+        if branch.is_empty() {
+            return Err(CoreError::Invalid(
+                "This checkout is not on a branch.".into(),
+            ));
+        }
+        let upstream = git(
+            cwd,
+            &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+        )
+        .await
+        .map(|raw| text(&raw))
+        .unwrap_or_default();
+        if upstream.is_empty() {
+            return Err(CoreError::Invalid(
+                "This branch has no upstream to pull from.".into(),
+            ));
+        }
+        let before = text(&git(cwd, &["rev-parse", "HEAD"]).await?);
         self.store.append_audit(&AuditRecord {
             actor: actor.to_owned(),
             action: "git.pull".into(),
@@ -249,8 +272,17 @@ impl Core {
             &["pull", "--ff-only", "-q"],
             Duration::from_secs(120),
         )
-        .await
-        .map(|_| ())
+        .await?;
+        let after = text(&git(cwd, &["rev-parse", "HEAD"]).await?);
+        Ok(orbyn_contracts::ProjectPull {
+            status: if before == after {
+                orbyn_contracts::ProjectPullStatus::UpToDate
+            } else {
+                orbyn_contracts::ProjectPullStatus::Pulled
+            },
+            branch,
+            upstream,
+        })
     }
 
     /// One pass of automatic pull, for projects that asked. Only a checkout sitting

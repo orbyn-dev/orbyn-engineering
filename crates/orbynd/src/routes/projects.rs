@@ -365,9 +365,8 @@ async fn publish_project(
 async fn pull_project(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> ApiResult<StatusCode> {
-    state.core.pull_project(&id, LOCAL_USER).await?;
-    Ok(StatusCode::NO_CONTENT)
+) -> ApiResult<Json<orbyn_contracts::ProjectPull>> {
+    Ok(Json(state.core.pull_project(&id, LOCAL_USER).await?))
 }
 
 async fn rename_project(
