@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { startHistoryImport, useHistoryImport } from "./historyImport";
 import type { HistorySession } from "../../generated/HistorySession";
 import { Button } from "../../ui/controls";
@@ -13,8 +13,20 @@ import { Button } from "../../ui/controls";
  * background simply closes the welcome and lets the loop finish on its own; there is no
  * server-side progress to subscribe to.
  */
-export function HistoryImportStep({ sessions, onBack, onFinish }: { sessions: readonly HistorySession[]; onBack(): void; onFinish(): void }) {
+export function HistoryImportStep({
+  sessions,
+  onBack,
+  onFinish,
+  onScanAgain,
+}: {
+  sessions: readonly HistorySession[];
+  onBack(): void;
+  onFinish(): void;
+  /** Reads the scan again; the parent hands back whatever it finds as the next `sessions`. */
+  onScanAgain(): Promise<void>;
+}) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const [scanning, setScanning] = useState(false);
   const task = useHistoryImport();
   // The ready state and the progress state carry different headings; focus moves to whichever is shown.
   const started = task !== null;
@@ -23,9 +35,43 @@ export function HistoryImportStep({ sessions, onBack, onFinish }: { sessions: re
   // when pressing Import swaps the ready heading for the progress one.
   useEffect(() => heading.current?.focus(), [started]);
 
+  // The scan found nothing and no import is running: say so plainly. Nothing here is an error, and Finish ends the welcome.
+  if (task === null && sessions.length === 0) {
+    return (
+      <>
+        <h2 id="welcome-title" ref={heading} tabIndex={-1}>
+          Bring in your agent history
+        </h2>
+        <p className="welcome-quiet">
+          Orbyn didn’t find past sessions from Claude Code or Codex on this computer. You can look again later in Settings › Providers.
+        </p>
+        <div className="welcome-wizard-actions">
+          <Button small disabled={scanning} onClick={onBack}>
+            Back
+          </Button>
+          <span className="welcome-actions-end">
+            <Button
+              small
+              busy={scanning}
+              onClick={() => {
+                setScanning(true);
+                void onScanAgain().finally(() => setScanning(false));
+              }}
+            >
+              Scan again
+            </Button>
+            <Button small tone="primary" onClick={onFinish}>
+              Finish
+            </Button>
+          </span>
+        </div>
+      </>
+    );
+  }
+
   // Before the person presses Import, no task exists: show what will be brought in and start nothing.
-  // An empty sessions prop would start nothing anyway, but a remount with no sessions must observe the
-  // running task, not show a ready state, so the empty-prop case is left to the progress view below.
+  // A remount with no sessions while a task runs must observe that task, not show a ready state, so it
+  // falls through to the progress view below.
   if (task === null && sessions.length > 0) {
     const engines = engineNames(sessions);
     return (

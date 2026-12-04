@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { importHistorySession } from "./api";
 import type { HistorySession } from "../../generated/HistorySession";
+import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 
 /**
@@ -56,6 +57,8 @@ export function startHistoryImport(sessions: readonly HistorySession[]): void {
     }
     if (useStore.getState().task?.key !== key) return;
     update({ complete: true });
+    // Only an import with nothing left behind finishes the step; a failure leaves it open to reopen.
+    if (bad === 0) useUi.getState().setPrefs({ welcomeHistoryDone: true });
     await useWorkspace.getState().refreshAll();
   })();
 }
