@@ -506,7 +506,7 @@ describe("terminal split and vertical split", () => {
     await waitFor(() => expect(deletes()).toEqual(["/api/threads/th/terminals/t3"]));
   });
 
-  describe("a tab's own X ends every pane of the tab (frames x-term-tab-close, x-term-end-confirm)", () => {
+  describe("x-term-tab-close, x-term-end-confirm: a tab's own X ends every pane of the tab", () => {
     it("asks once for the whole tab when any shell runs, names the count and the running one, and ends them all with one click each", async () => {
       serveSplits([shell(), shell({ id: "t3", title: "two", direction: "horizontal", alive: false, exit_code: 0 })]);
       const user = await mountSplits();
