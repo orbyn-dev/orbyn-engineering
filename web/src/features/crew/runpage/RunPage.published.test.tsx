@@ -165,24 +165,33 @@ describe("the Run page when saving fails", () => {
     answers.save_run_page = () => Promise.reject({ code: "write_failed", reason: "Permission denied (os error 13)" });
     await saveOnce();
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Couldn’t save the file. Nothing was written. The system said: Permission denied (os error 13). Choose another place, or copy the PR comment instead.");
+    expect(alert).toHaveTextContent("Couldn’t save the file. Nothing was written. Permission denied (os error 13). Choose another place, or copy the PR comment instead.");
     expect(within(alert).getByRole("button", { name: "Copy the error" })).toBeInTheDocument();
     expect(within(alert).getByRole("button", { name: "Choose another place" })).toBeInTheDocument();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
   it.each([
-    ["forbidden", /Only the main Orbyn window can save files/],
-    ["unavailable", /The file dialog didn’t open/],
-    ["too_large", /too large to save/],
-  ])("runpage-publish-error: %s is said in its own words, with nothing written", async (code, words) => {
+    ["forbidden", "Only the app window can save a run page.", "Copy the PR comment instead.", false],
+    ["too_large", "The run page is larger than 8 MiB.", "Copy the PR comment instead.", false],
+    ["unavailable", "The save dialog could not open.", "Choose another place, or copy the PR comment instead.", true],
+    ["write_failed", "The folder you chose isn’t writable (permission denied)", "Choose another place, or copy the PR comment instead.", true],
+  ])("runpage-publish-error: %s shows the shell's own reason verbatim with no wording of its own", async (code, reason, way, another) => {
     desktop();
-    answers.save_run_page = () => Promise.reject({ code, reason: "Some fixed sentence from the shell." });
+    answers.save_run_page = () => Promise.reject({ code, reason });
     await saveOnce();
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Nothing was written.");
-    expect(alert).toHaveTextContent(words);
-    expect(alert).not.toHaveTextContent("Some fixed sentence");
+    const full = `Couldn’t save the file. Nothing was written. ${reason.replace(/\.?$/, ".")} ${way}`;
+    expect(alert.querySelector("p")?.textContent).toBe(full);
+    expect(within(alert).queryByRole("button", { name: "Choose another place" }) !== null).toBe(another);
+    expect(within(alert).queryByRole("button", { name: "Choose what to save" }) !== null).toBe(code === "too_large");
+  });
+
+  it.each(["forbidden", "unavailable", "too_large", "write_failed"])("runpage-publish-error: %s without a reason falls back to one shared sentence", async (code) => {
+    desktop();
+    answers.save_run_page = () => Promise.reject({ code });
+    await saveOnce();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Nothing was written\. The system couldn’t write there\. (Choose another place, or copy|Copy) the PR comment instead\./);
   });
 
   it("runpage-publish-error: a rejection with no known shape still says nothing was written", async () => {
@@ -198,7 +207,7 @@ describe("the Run page when saving fails", () => {
     const user = await saveOnce();
     const alert = await screen.findByRole("alert");
     await user.click(within(alert).getByRole("button", { name: "Copy the error" }));
-    expect(written[0]).toContain("The system said: Permission denied.");
+    expect(written[0]).toContain("Couldn’t save the file. Nothing was written. Permission denied. Choose another place");
     expect(calls).toHaveLength(1);
     answers.save_run_page = () => Promise.resolve(PATH);
     await user.click(within(alert).getByRole("button", { name: "Choose another place" }));

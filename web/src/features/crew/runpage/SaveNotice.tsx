@@ -6,16 +6,15 @@ import type { SaveFailure } from "./hostSave";
 export function failureText(failure: SaveFailure | null): string {
   const lead = "Couldn’t save the file. Nothing was written.";
   const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
-  const reason = failure?.reason ? sentence(`The system said: ${failure.reason}`) : "";
+  const reason = failure?.reason ? sentence(failure.reason) : "";
+  const system = reason || "The system couldn’t write there.";
   switch (failure?.code) {
     case "write_failed":
-      return `${lead} ${reason || "The system couldn’t write there."} Choose another place, or copy the PR comment instead.`;
-    case "too_large":
-      return `${lead} This page is too large to save (more than 8 MB). Turn off some sections, or copy the PR comment instead.`;
-    case "forbidden":
-      return `${lead} Only the main Orbyn window can save files. Copy the PR comment instead.`;
     case "unavailable":
-      return `${lead} The file dialog didn’t open. Try again, or copy the PR comment instead.`;
+      return `${lead} ${system} Choose another place, or copy the PR comment instead.`;
+    case "too_large":
+    case "forbidden":
+      return `${lead} ${system} Copy the PR comment instead.`;
     default:
       return `${lead} Try again, or copy the PR comment instead.`;
   }
