@@ -150,4 +150,28 @@ describe("terminal input", () => {
     await user.keyboard("{Enter}");
     expect(field.value).toBe("echo <img src=x onerror=alert(1)>");
   });
+  it("input-completions-none: Tab on a word nothing matches says so in one row, and Enter still runs the line as typed", async () => {
+    const { field, user } = setup();
+    await user.type(field, "zzq");
+    expect(screen.queryByText(/No suggestions/)).toBeNull();
+    await user.keyboard("{Tab}");
+    expect(screen.getByText("No suggestions for “zzq”.")).toBeTruthy();
+    expect(screen.getByText("↵ still runs the line as typed.")).toBeTruthy();
+    expect(field.value).toBe("zzq");
+    await user.keyboard("{Enter}");
+    expect(write).toHaveBeenCalledExactlyOnceWith("zzq\r");
+    expect(screen.queryByText(/No suggestions/)).toBeNull();
+  });
+  it("input-completions-none: the row goes with Escape and with the next key", async () => {
+    const { field, user } = setup();
+    await user.type(field, "qqx");
+    await user.keyboard("{Tab}");
+    expect(screen.getByText(/No suggestions for/)).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText(/No suggestions/)).toBeNull();
+    await user.keyboard("x{Tab}");
+    expect(screen.getByText("No suggestions for “qqxx”.")).toBeTruthy();
+    await user.keyboard("y");
+    expect(screen.queryByText(/No suggestions/)).toBeNull();
+  });
 });

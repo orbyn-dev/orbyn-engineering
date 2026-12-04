@@ -94,6 +94,8 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   }, [projectThreads, threadId]);
   // Only paths inside the worktree are listed, so only those can be waited for.
   const waitingOnPath = completion === null && searching === null && held === null && !dismissed && route.target !== "engine" && word.includes("/") && !word.startsWith("/") && !word.startsWith("~") && listing !== "idle";
+  // Tab on a word nothing matches says so in one quiet row, once a folder listing is no longer being waited for.
+  const noMatch = explicit && word !== "" && completion === null && searching === null && held === null && !dismissed && route.target !== "engine" && !waitingOnPath;
 
   // A new thread or terminal starts clean; the timer ends the Undo offer.
   useEffect(() => {
@@ -260,7 +262,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
       const down = event.key === "ArrowDown";
       setPicked(picked < 0 ? (down ? 0 : count - 1) : (picked + (down ? 1 : -1) + count) % count);
     } else if (event.key === "Escape") {
-      if (completion) setDismissed(true);
+      if (completion || noMatch) setDismissed(true);
       else if (route.target === "engine" && mode === "suggest") setKeepInShell(true);
       else if (held !== null && reviewing) setReviewing(false);
     } else if (event.key === "Backspace" && line === "" && held !== null) {
@@ -367,6 +369,11 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
         <div className="term-input-pop term-input-wait" role="status">
           <p>{listing === "failed" ? "Couldn't read this folder" : "Reading files…"}</p>
           <span>Enter runs the line as typed</span>
+        </div>
+      ) : noMatch ? (
+        <div className="term-input-pop term-input-wait" role="status">
+          <p>No suggestions for “{word}”.</p>
+          <span>↵ still runs the line as typed.</span>
         </div>
       ) : null}
       {offered && offered.key !== dismissedProposal ? (
