@@ -102,6 +102,8 @@ export function LiveRevertDialog({ entry, onClose, onSent }: { entry: QueueEntry
     } catch (failure) {
       setRefusal(toFailure(failure).message);
       setSending(false);
+      // A later merge may have come to depend on this one since the check: read it again, keeping the reason, so the scope offered is the right one.
+      void check.reloadNow();
     }
   };
   const held = `${plural(depending, "later merge depends", "later merges depend")} on this one, so Crew refuses to revert it alone`;

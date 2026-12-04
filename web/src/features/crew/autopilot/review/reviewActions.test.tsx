@@ -127,7 +127,9 @@ describe("M31: the Review queue answers", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(sent("/api/crew/autopilot/review/task-keys/revert")).toEqual([{ merge_commit: KEYS }]);
     expect(await screen.findByText(/crew\/keys-rotate was reverted in c0ffee1/)).toBeVisible();
-    await waitFor(() => expect(screen.queryByText("crew/keys-rotate")).toBeNull());
+    // The merge stays in the queue, below the pending ones, now as a reverted card.
+    await waitFor(() => expect(within(screen.getByText("crew/keys-rotate").closest("article") ?? document.body).queryByRole("button", { name: "Revert" })).toBeNull());
+    expect(screen.getByText("crew/keys-rotate")).toBeVisible();
   });
 
   it("M31: review-revert: a revert the service refuses stays in the dialog with its sentence", async () => {
