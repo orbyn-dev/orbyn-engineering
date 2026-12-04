@@ -221,3 +221,25 @@ it("keeps the dialog mounted and busy through a preview reload while the deletio
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(cleanups()).toHaveLength(1);
 });
+
+it("keeps a failed cleanup's alert visible when the preview reloaded empty while it ran", async () => {
+  mock.setCleanupPreview(preview(four));
+  mock.fail("/api/storage/cleanup", 1, 500, "internal", "Disk is read only.", "POST");
+  const real = globalThis.fetch;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (input.startsWith("/api/storage/cleanup") && !input.includes("preview") && init?.method === "POST") await gate;
+    return real(input, init);
+  }));
+  render(<DeleteWorktreesRow />);
+  await userEvent.click(await screen.findByRole("button", { name: "Delete…" }));
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete 4 worktrees" }));
+  await waitFor(() => expect(cleanups()).toHaveLength(1));
+  // A rules save leaves nothing eligible while the deletion is still pending, then the deletion fails.
+  mock.setCleanupPreview(preview([]));
+  act(() => useUi.getState().bumpPreferencesRevision());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  release();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Disk is read only.");
+});

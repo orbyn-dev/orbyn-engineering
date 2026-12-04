@@ -110,7 +110,7 @@ export function DeleteWorktreesRow() {
   useEffect(() => { if (line === null && running === null) setOpened(false); }, [line, running]);
   // The first read failed and nothing was kept: say so, with a way to read again, where the row would be.
   if (!data && failed !== null) return <SettingGroup><p className="field-error" role="alert">{failed} <Button small onClick={reload}>Retry</Button></p></SettingGroup>;
-  if ((!data || line === null) && running === null) return null;
+  if ((!data || line === null) && running === null && !error) return null;
   const open = () => { setError(null); setOpened(true); void reload(); };
   const confirming = running === null && opened && preview.status === "ready" && !preview.refreshing;
   // As Delete old files now? does: the dialog closes, a failure shows in the group, and the preview is read again.
