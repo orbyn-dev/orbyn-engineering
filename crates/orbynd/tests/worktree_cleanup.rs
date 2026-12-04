@@ -930,3 +930,78 @@ async fn worktree_entries_name_their_project_and_log_entries_do_not() {
     }
     service.stop().await;
 }
+
+#[tokio::test]
+async fn the_preview_tells_a_dirty_worktree_from_one_a_live_thread_uses() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let project = project_of(&service, &base).await;
+    custom(&service, &project, json!({"merged_after_days":0})).await;
+    let worktrees = |preview: &Value| {
+        preview["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "worktree")
+            .cloned()
+    };
+    assert!(worktrees(&service.json("/api/storage/cleanup/preview").await).is_none());
+
+    let (_, dirty, branch, root) = own_tree(&service, &project, "held-dirty").await;
+    std::fs::write(dirty.join("work.txt"), "work").unwrap();
+    git_ident(&dirty, &["add", "."]);
+    git_ident(&dirty, &["commit", "-qm", "Work"]);
+    git_ident(&root, &["merge", "-q", "--ff-only", &branch]);
+    let (_, busy, branch, _) = own_tree(&service, &project, "held-busy").await;
+    std::fs::write(busy.join("busy.txt"), "work").unwrap();
+    git_ident(&busy, &["add", "."]);
+    git_ident(&busy, &["commit", "-qm", "Work"]);
+    git_ident(&root, &["merge", "-q", "--ff-only", &branch]);
+
+    // Both eligible: nothing held.
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    let group = worktrees(&preview).unwrap();
+    assert_eq!(
+        (&group["held"], &group["held_in_use"]),
+        (&json!(0), &json!(0))
+    );
+    assert!(
+        preview["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e.get("held_by").is_none())
+    );
+
+    std::fs::write(dirty.join("unsaved.txt"), "keep").unwrap();
+    let child = busy.join("selected");
+    std::fs::create_dir_all(&child).unwrap();
+    let (code, added) = service
+        .send("/api/projects/add", json!({"path":child}))
+        .await;
+    assert_eq!(code, 201, "{added}");
+    let other = added["id"].as_str().unwrap();
+    assert_eq!(
+        service
+            .send(&format!("/api/projects/{other}/trust"), json!({}))
+            .await
+            .0,
+        200
+    );
+    service.thread(other, "codex").await;
+
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    let group = worktrees(&preview).unwrap();
+    assert_eq!(group["held"], 2, "{preview}");
+    assert_eq!(group["held_in_use"], 1, "{preview}");
+    for entry in preview["entries"].as_array().unwrap() {
+        let path = entry["path"].as_str().unwrap();
+        let want = if path.ends_with("held-busy") {
+            "thread"
+        } else {
+            "changes"
+        };
+        assert_eq!(entry["held_by"], want, "{entry}");
+    }
+    service.stop().await;
+}

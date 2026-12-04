@@ -1665,7 +1665,7 @@ lower the schema marker or reopen this database with an older cleanup writer.
 Storage cleanup removes logs, browser artifacts and worktrees settled past their
 retention. A worktree goes only through `git worktree remove` with no force, so Git
 keeps uncommitted work. Candidates observed as owned by another live thread are
-kept. Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
+kept. A preview group counts both as `held`; `held_in_use` counts those kept for a live thread, and each such entry says why in `held_by` (`changes` or `thread`). Cleanup also runs by itself only when asked: `storage_cleanup.auto_every_days`
 is a whole number of days from 1 through 90, or null/absent for Off. The hourly
 lifecycle tick then runs a real pass when no report is stored or its `ran_at` is at
 least that many days old, and records the report like a manual run. A pass already
@@ -2564,10 +2564,16 @@ opens Settings › Crew: the mapping is built there (the `GET` and save routes u
 only while Crew Preview is on, so the row is left out when the service says Crew is
 off rather than linking to a page this device lacks.
 
-The ACP driver offers protocol version 1, the only one it speaks. An agent that answers 2
-in version 1's shape (`agentInfo`, `agentCapabilities`), as some shipped agents do, runs as
-version 1; a reply in version 2's own shape (`info`) is refused with a message saying so,
-not misread.
+The ACP driver offers plain protocol version 1 unless `ORBYN_ACP_V2=1` is set; the rest of this paragraph
+describes the flag-on behavior. Planned, not yet covered in version 2: `session/prompt` returns when
+the prompt is accepted and completion is a later idle `state_update`; `session/load` is removed and
+needs its replacement; `capabilities.auth.terminal` is an object that Orbyn does not yet read. With
+the flag on, the driver offers protocol version 2 and carries both versions' fields in one
+`initialize` (`info` and `capabilities` beside `clientInfo` and `clientCapabilities`), as the
+engine host does. An agent that answers 1, or 2 in version 1's shape (`agentInfo`,
+`agentCapabilities`), as Kiro does, runs as before. A reply in version 2's own shape (`info`,
+`capabilities.session`) is rewritten to version 1's shape on arrival (`accept_version`), so
+capabilities, sign-in methods and MCP transports are read one way. Any other version is refused.
 
 The handshake tells an agent Orbyn can show a terminal sign-in (`auth.terminal`). The first
 `terminal` method an agent names becomes its sign-in command: the launch command followed by
@@ -2941,9 +2947,9 @@ characters, without words that look like a path, an address (`host:port`), an `@
 value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
-There are no default core/plugin command permissions. Of the six app-owned commands,
-the product document may call only `crew_presence`, `person_key` and `pick_folder` (the native folder dialog for folder path fields;
-it accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing); the main window
+There are no default core/plugin command permissions. Of the app-owned commands,
+the product document may call only `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields;
+it accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: it writes the page's text, at most 8 MiB, where the person chose and returns that path or null) and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16); the main window
 capability and each command's runtime origin check enforce that split. The explicit
 macOS title-bar capability grants only dragging and toggle-maximize. The startup document is embedded,
 has no frames or external resources, and displays errors as text. Product actions ask

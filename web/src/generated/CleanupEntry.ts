@@ -18,4 +18,10 @@ bytes?: bigint,
 /**
  * The project that owns the worktree. Absent for artifact and log entries.
  */
-project?: CleanupProject, };
+project?: CleanupProject, 
+/**
+ * Why an entry that is not eligible stays: `changes` (uncommitted work, or it changed
+ * while being checked) or `thread` (another live thread uses the folder). Absent for
+ * an eligible entry and for artifact and log entries.
+ */
+held_by?: string, };

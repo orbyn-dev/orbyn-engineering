@@ -7,7 +7,7 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     }
     // The main window capability grants these commands. Each also checks the current
-    // document: startup gets retry/log/quit; product gets presence/person_key/pick_folder/snapshot
+    // document: startup gets retry/log/quit; product gets presence/person_key/pick_folder/save_run_page/reveal_saved_run_page/snapshot
     // and the window Menu and Maximize commands.
     let manifest = tauri_build::AppManifest::new().commands(&[
         "restart_core",
@@ -16,6 +16,8 @@ fn main() {
         "crew_presence",
         "person_key",
         "pick_folder",
+        "save_run_page",
+        "reveal_saved_run_page",
         "snapshot_state",
         "snapshot_configure",
         "snapshot_capture",

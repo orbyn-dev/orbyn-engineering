@@ -221,6 +221,12 @@ pub struct CleanupEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project: Option<CleanupProject>,
+    /// Why an entry that is not eligible stays: `changes` (uncommitted work, or it changed
+    /// while being checked) or `thread` (another live thread uses the folder). Absent for
+    /// an eligible entry and for artifact and log entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub held_by: Option<String>,
 }
 }
 
@@ -233,6 +239,10 @@ pub struct CleanupGroup {
     pub bytes: u64,
     /// Named by the rules but kept: uncommitted work, or in use.
     pub held: u64,
+    /// How many of `held` are kept because another live thread uses the folder; the rest
+    /// have uncommitted work. `held` stays the total for older clients.
+    #[serde(default)]
+    pub held_in_use: u64,
 }
 }
 

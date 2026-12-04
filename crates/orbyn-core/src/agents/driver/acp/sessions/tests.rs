@@ -612,22 +612,93 @@ async fn another_engines_autopilot_advert_is_left_untouched() {
 }
 
 #[test]
-fn version_one_runs_a_v1_shaped_two_falls_back_and_a_v2_reply_is_refused() {
-    assert!(check_version(&json!({"protocolVersion": 1, "agentCapabilities": {}})).is_ok());
-    // Version 2 in version 1's shape, as some shipped agents answer.
+fn versions_one_and_two_run_and_a_newer_one_is_refused() {
+    let v1 = json!({"protocolVersion": 1, "agentCapabilities": {}});
+    assert_eq!(accept_version(v1.clone(), true).unwrap(), v1);
+    // Version 2 in version 1's shape, as Kiro and some other shipped agents answer.
     let labelled =
         json!({"protocolVersion": 2, "agentInfo": {"name": "a"}, "agentCapabilities": {}});
-    assert!(check_version(&labelled).is_ok());
-    let v2 = json!({"protocolVersion": 2, "info": {"name": "a"}, "capabilities": {}});
-    let error = check_version(&v2).unwrap_err().to_string();
-    assert!(error.contains("only ACP version 2"), "{error}");
+    assert_eq!(accept_version(labelled.clone(), true).unwrap(), labelled);
     for reply in [
         json!({"protocolVersion": 3}),
         json!({}),
         json!({"protocolVersion": "1"}),
     ] {
-        let error = check_version(&reply).unwrap_err().to_string();
-        assert!(error.contains("does not speak ACP version 1"), "{error}");
+        let error = accept_version(reply, true).unwrap_err().to_string();
+        assert!(
+            error.contains("does not speak ACP version 1 or 2"),
+            "{error}"
+        );
     }
-    assert_eq!(initialize_params()["protocolVersion"], 1);
+}
+
+#[test]
+fn a_reply_in_version_twos_own_shape_reads_as_one_form() {
+    let reply = json!({
+        "protocolVersion": 2,
+        "info": {"name": "agent", "version": "9"},
+        "capabilities": {"session": {
+            "prompt": {"image": {}},
+            "mcp": {"http": {}},
+            "delete": {},
+        }},
+        "authMethods": [
+            {"type": "terminal", "methodId": "login", "name": "Sign in", "args": ["auth"]},
+            {"type": "agent", "name": "no id"},
+        ],
+    });
+    let init = accept_version(reply, true).unwrap();
+    assert_eq!(init["agentInfo"]["name"], "agent");
+    let caps = capabilities(&init);
+    assert!(caps.can_load && caps.can_list && caps.can_resume && caps.can_delete);
+    assert_eq!(init["agentCapabilities"]["mcpCapabilities"]["http"], true);
+    assert_eq!(init["agentCapabilities"]["mcpCapabilities"]["stdio"], false);
+    assert_eq!(
+        init["agentCapabilities"]["promptCapabilities"]["image"],
+        true
+    );
+    assert_eq!(
+        init["agentCapabilities"]["promptCapabilities"]["audio"],
+        false
+    );
+    assert_eq!(init["authMethods"].as_array().unwrap().len(), 1);
+    assert_eq!(init["authMethods"][0]["id"], "login");
+    let sign_in = super::super::sign_in::terminal_sign_in(&["agent".into()], &init);
+    assert_eq!(sign_in.as_deref(), Some("agent auth"));
+    // No session group means no session management.
+    let bare = accept_version(json!({"protocolVersion": 2, "info": {"name": "a"}}), true).unwrap();
+    assert!(!capabilities(&bare).can_load);
+}
+
+#[test]
+fn initialize_offers_version_two_with_both_shapes() {
+    let params = initialize_params();
+    assert_eq!(params["protocolVersion"], 2);
+    assert_eq!(params["info"], params["clientInfo"]);
+    assert_eq!(params["capabilities"]["auth"]["terminal"], json!({}));
+    assert_eq!(params["clientCapabilities"]["terminal"], false);
+    assert_eq!(params["clientCapabilities"]["fs"]["readTextFile"], false);
+}
+
+#[test]
+fn the_retry_handshake_is_plain_version_one() {
+    let params = initialize_params_v1();
+    assert_eq!(params["protocolVersion"], 1);
+    assert!(params.get("info").is_none() && params.get("capabilities").is_none());
+    assert_eq!(params["clientInfo"]["name"], "orbyn");
+}
+
+#[test]
+fn with_version_two_off_orbyn_offers_one_and_refuses_a_version_two_shaped_reply() {
+    assert_eq!(offer(false), initialize_params_v1());
+    assert_eq!(offer(true), initialize_params());
+    let v2 = json!({"protocolVersion": 2, "info": {"name": "a"}, "capabilities": {}});
+    let error = accept_version(v2, false).unwrap_err().to_string();
+    assert!(error.contains("speaks only ACP version 2"), "{error}");
+    let labelled = json!({"protocolVersion": 2, "agentInfo": {"name": "a"}});
+    assert_eq!(accept_version(labelled.clone(), false).unwrap(), labelled);
+    let error = accept_version(json!({"protocolVersion": 3}), false)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("does not speak ACP version 1."), "{error}");
 }
