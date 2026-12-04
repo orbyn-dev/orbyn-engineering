@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
 import type { PullCheck, PullRequestDetail } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -216,6 +217,24 @@ describe("the page's states", () => {
     fireEvent.click(within(banner()!).getByRole("button", { name: "Reopen" }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "reopen");
+  });
+
+  it("pr-detail-error: when the first read fails the page keeps its title bar and says Couldn't load details. with Try again, and nothing else", async () => {
+    vi.mocked(pullsApi.detail).mockRejectedValue(new ApiFailure("bad_gateway", "GitHub did not answer.", 502));
+    render(<PullDetail layout="page" projectId="p" number={142} />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(screen.getByRole("heading", { name: "Pull request #142" })).toBeInTheDocument();
+    expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-engineering");
+    expect(screen.getByText("Couldn’t load details.")).toBeInTheDocument();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    // The frame says Can't reach GitHub, names the pull request, and offers Copy details; the app draws none of these.
+    expect(screen.queryByText("Can’t reach GitHub")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Copy details/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    const reads = vi.mocked(pullsApi.detail).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(vi.mocked(pullsApi.detail).mock.calls.length).toBeGreaterThan(reads);
   });
 
   it("pr-detail-conversation: the Conversation tab lists every entry of the activity, offers a comment box and Approve and Request changes, and keeps the side column", async () => {

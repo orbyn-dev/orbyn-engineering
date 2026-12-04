@@ -68,37 +68,60 @@ describe("the narrow list frames", () => {
   /** The steps that apply at a window width, widest first: a container query applies at and below its width. */
   const applied = (viewport: number) => steps.filter((step) => listWidth(viewport) <= step.width).sort((a, b) => b.width - a.width);
   const tracks = (viewport: number) => /--pulls-cols: ([^;]+);/.exec(applied(viewport).at(-1)?.body ?? css)![1];
-  const hides = (viewport: number, cls: string) => applied(viewport).some((step) => step.body.includes(`.${cls}`));
+  /**
+   * The `display` the applied steps give a class: only a rule whose own selector list names exactly that class counts,
+   * and the narrowest step wins. `undefined` when no applied step sets one.
+   */
+  const display = (viewport: number, cls: string): string | undefined => {
+    let value: string | undefined;
+    for (const step of applied(viewport)) {
+      for (const rule of step.body.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const named = rule[1]!.split(",").some((selector) => selector.trim() === `.${cls}`);
+        const shown = /(?:^|;|\s)display:\s*([a-z-]+)/.exec(rule[2]!);
+        if (named && shown) value = shown[1];
+      }
+    }
+    return value;
+  };
 
   it("pr-list-narrow-900: at 900 px the docked sidebar leaves the list 620 px, so Checks is an icon and Reviewers 96 px, with Your review 130 px", () => {
     expect(listWidth(900)).toBe(620);
     expect(tracks(900)).toBe("24px minmax(0, 1fr) 36px var(--c-rev-n) var(--c-yours-n)");
     expect(css).toMatch(/--c-rev-n: 96px;\s*--c-yours-n: 130px;/);
-    expect(hides(900, "h-checks-icon")).toBe(true);
-    expect(hides(900, "h-reviewers")).toBe(false);
+    expect(display(900, "h-checks-icon")).toBe("inline");
+    expect(display(900, "h-checks-word")).toBe("none");
+    expect(display(900, "h-reviewers")).not.toBe("none");
+    expect(display(900, "pull-reviewers-cell")).not.toBe("none");
   });
 
   it("pr-list-narrow-800: at 800 px the sidebar is a drawer and the list 744 px, so Updated and Comments are gone and Checks keeps its 132 px word", () => {
     expect(listWidth(800)).toBe(744);
     expect(tracks(800)).toBe("24px minmax(0, 1fr) 132px var(--c-rev) var(--c-yours)");
-    expect(hides(800, "h-age")).toBe(true);
-    expect(hides(800, "h-comments")).toBe(true);
-    expect(hides(800, "h-checks-icon")).toBe(false);
+    expect(display(800, "h-age")).toBe("none");
+    expect(display(800, "h-comments")).toBe("none");
+    expect(display(800, "pull-comments-cell")).toBe("none");
+    expect(display(800, "h-checks-icon")).toBeUndefined();
+    expect(display(800, "h-checks-word")).toBeUndefined();
+    expect(display(800, "h-reviewers")).not.toBe("none");
     expect(css).toMatch(/--c-rev: 118px;\s*--c-yours: 130px;/);
   });
 
   it("pr-list-narrow-700: at 700 px the list is 644 px, with the Checks icon at 36 px, Reviewers 96 px and Your review 130 px", () => {
     expect(listWidth(700)).toBe(644);
     expect(tracks(700)).toBe("24px minmax(0, 1fr) 36px var(--c-rev-n) var(--c-yours-n)");
-    expect(hides(700, "h-checks-icon")).toBe(true);
-    expect(hides(700, "h-reviewers")).toBe(false);
+    expect(display(700, "h-checks-icon")).toBe("inline");
+    expect(display(700, "h-checks-word")).toBe("none");
+    expect(display(700, "h-reviewers")).not.toBe("none");
+    expect(display(700, "pull-reviewers-cell")).not.toBe("none");
   });
 
   it("pr-list-narrow-640: at 640 px the list is 584 px and Reviewers is gone too, leaving the title, the Checks icon and Your review", () => {
     expect(listWidth(640)).toBe(584);
     expect(tracks(640)).toBe("24px minmax(0, 1fr) 36px var(--c-yours-n)");
-    expect(hides(640, "h-reviewers")).toBe(true);
-    expect(hides(640, "h-checks-icon")).toBe(true);
+    expect(display(640, "h-reviewers")).toBe("none");
+    expect(display(640, "pull-reviewers-cell")).toBe("none");
+    expect(display(640, "h-checks-icon")).toBe("inline");
+    expect(display(640, "h-yours")).not.toBe("none");
   });
 
   it("pr-list-narrow-580: under 600 px the web app uses the phone list: cards with a checks line, no column header", () => {
