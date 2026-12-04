@@ -609,9 +609,16 @@ impl Service {
         }
     }
 
+    /// Ends the service and everything it started. A killed service runs no cleanup, and its
+    /// preview browser is in a process group of its own, so the descendants are read first
+    /// and ended after: otherwise a browser outlives the test and keeps the box slot busy.
     pub fn kill(&mut self) {
+        let below = descendants(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
+        for pid in below {
+            end(pid);
+        }
     }
 
     /// Kills this process and starts a fresh service on the same data folder with the same
@@ -693,6 +700,76 @@ impl SseReader {
 impl Drop for Service {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+/// Every process below `pid`, found from the parent links `ps` reports.
+#[cfg(unix)]
+pub fn descendants(pid: u32) -> Vec<u32> {
+    let out = Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    let pairs: Vec<(u32, u32)> = out
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut found = vec![pid];
+    let mut next = 0;
+    while next < found.len() {
+        let parent = found[next];
+        next += 1;
+        found.extend(
+            pairs
+                .iter()
+                .filter(|pair| pair.1 == parent)
+                .map(|pair| pair.0),
+        );
+    }
+    found.remove(0);
+    found
+}
+
+#[cfg(not(unix))]
+pub fn descendants(_pid: u32) -> Vec<u32> {
+    Vec::new()
+}
+
+/// Ends one process, if it is still there.
+pub fn end(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+    }
+}
+
+/// Whether the process is still running (a zombie waiting for its parent does not count).
+pub fn running(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()
+            .map(|out| {
+                let stat = String::from_utf8_lossy(&out.stdout);
+                !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
     }
 }
 

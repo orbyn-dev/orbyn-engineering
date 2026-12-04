@@ -260,6 +260,38 @@ async fn an_agent_is_told_when_a_page_does_not_load() {
 }
 
 #[tokio::test]
+async fn a_killed_service_leaves_no_browser_behind() {
+    let Some(env) = support::browser_env(&[]) else {
+        return;
+    };
+    let dir = TempDir::new();
+    let (mut service, thread) = setup(
+        &dir,
+        Options {
+            env,
+            ..Options::default()
+        },
+        "codex",
+    )
+    .await;
+    let port = serve_page();
+    let (code, tab) = service
+        .send(
+            &format!("/api/threads/{thread}/previews"),
+            json!({ "url": format!("http://127.0.0.1:{port}/"), "width": 600, "height": 400 }),
+        )
+        .await;
+    assert_eq!(code, 201, "{tab}");
+    let below = support::descendants(service.child.id());
+    assert!(!below.is_empty(), "the preview started no browser");
+    // A kill gives the service no chance to close its browser; the test's own kill must.
+    service.kill();
+    for pid in below {
+        assert!(!support::running(pid), "process {pid} outlived the service");
+    }
+}
+
+#[tokio::test]
 async fn a_slow_page_is_loading_until_it_answers_or_is_stopped() {
     let Some(env) = support::browser_env(&[]) else {
         return;
