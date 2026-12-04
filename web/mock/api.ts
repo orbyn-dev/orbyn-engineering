@@ -1145,6 +1145,12 @@ export function createMockApi(options: MockOptions = {}) {
               if (edit.op === "set" && row.key === "storage_cleanup" && typeof edit.value === "object" && edit.value !== null && !Array.isArray(edit.value)) {
                 const kept = values[row.key];
                 values[row.key] = { ...(kept !== null && typeof kept === "object" && !Array.isArray(kept) ? kept : {}), ...edit.value };
+              } else if (edit.op === "set" && row.key === "worktree_cleanup" && typeof edit.value === "object" && edit.value !== null && !Array.isArray(edit.value)) {
+                // The service merges the patch into the value in force, and merges its rules one by one.
+                const kept = values[row.key] ?? row.environment.value;
+                const base = kept !== null && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+                const rules = (value: unknown) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
+                values[row.key] = { ...base, ...edit.value, ...(edit.value.rules === undefined ? {} : { rules: { ...rules(base.rules), ...rules(edit.value.rules) } }) };
               } else if (edit.op === "set") values[row.key] = edit.value;
               else delete values[row.key];
             }
