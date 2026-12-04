@@ -1,0 +1,415 @@
+//! The Pi family on the engine host: the flag that selects it, the one mode it offers, and one real run through
+//! the stand-in host proving `open`, `send`, Pi's own events, the `session` frame and `runDone` become the timeline
+//! with no permission or question frame (Pi has no approval gate). Nothing here runs a real `pi`.
+
+use std::sync::Arc;
+
+use orbyn_contracts::{AgUiEvent, CustomEngine, EngineTier, PermissionMode};
+
+use super::{fast, spec, standin_family, start};
+use crate::agents::driver::acp::AcpDriver;
+use crate::agents::driver::host::delta::DeltaMapper;
+use crate::agents::driver::host::{HostConfig, HostDriver, HostHub};
+use crate::agents::driver::{EngineDriver, EngineEvent, EngineOutcome};
+
+fn inner() -> Arc<dyn EngineDriver> {
+    let known = crate::agents::engines::known::known_engine("pi").expect("pi is a known engine");
+    Arc::new(AcpDriver::known(known.as_custom(), known))
+}
+
+fn text(events: &[EngineEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Agui(AgUiEvent::TextMessageContent { delta, .. }) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_pi_flag_wraps_the_family_and_offers_no_approvals_only() {
+    assert!(
+        DeltaMapper::for_family("pi").is_some(),
+        "the core maps Pi deltas"
+    );
+    let rust = inner();
+    // Even the Rust driver for a program that cannot ask offers the one mode.
+    assert_eq!(
+        rust.descriptor().capabilities.permission_modes,
+        [PermissionMode::NoApprovals]
+    );
+    let off = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
+    assert!(!off.pi);
+    let hub = HostHub::new(&off);
+    assert!(!hub.knows("pi") && !hub.runs_on_host("pi"));
+    assert!(Arc::ptr_eq(
+        &hub.wrap("pi", rust.clone(), "pi".into()),
+        &rust
+    ));
+    // The flag wants exactly `1`, and no other family's flag turns Pi on.
+    for other in [Some("true"), Some("0"), Some(""), None] {
+        assert!(
+            !HostConfig::from_env(Some("/x/h".into()), Some("1"))
+                .unwrap()
+                .with_pi(other)
+                .pi
+        );
+    }
+    let on = off.with_pi(Some("1"));
+    assert!(on.pi && !on.cursor && !on.acp);
+    let hub = HostHub::new(&on);
+    assert!(hub.knows("pi") && !hub.knows("cursor"));
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        return;
+    }
+    let hosted = hub.wrap("pi", rust.clone(), "pi".into());
+    assert!(!Arc::ptr_eq(&hosted, &rust), "the flag wraps Pi");
+    assert_eq!(
+        hosted.descriptor().capabilities.permission_modes,
+        [PermissionMode::NoApprovals]
+    );
+}
+
+#[tokio::test]
+async fn a_pi_run_maps_open_send_events_and_run_done_through_the_host_without_asking() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    // The core's own flag decides the host's: the stand-in sees the family argument, the real host the env var.
+    let driver = HostDriver::new(
+        Arc::new(AcpDriver::new(CustomEngine {
+            id: "pi".into(),
+            name: "Pi".into(),
+            tier: EngineTier::Acp,
+            target: "pi".into(),
+            args: Vec::new(),
+        })),
+        rig.pool.clone(),
+        "/people/bin/pi".into(),
+    );
+    let mut run = spec("hello pi");
+    run.mode = PermissionMode::NoApprovals;
+    run.model = Some("openrouter/deepseek/deepseek-v4-flash".into());
+    run.effort = Some("high".into());
+    let (events, outcome) = start(&driver, run)
+        .await
+        .expect("the host accepted the Pi run")
+        .outcome()
+        .await;
+    assert_eq!(outcome, EngineOutcome::Completed);
+    assert_eq!(text(&events), "pi says hello");
+    let reasoning: String = events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Agui(AgUiEvent::ReasoningMessageContent { delta, .. }) => {
+                Some(delta.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasoning, "Looking");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Agui(AgUiEvent::ToolCallStart { tool_call_name, .. }) if tool_call_name == "bash"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Agui(AgUiEvent::ToolCallResult { content, .. }) if content == "a.txt"
+    )));
+    // The session file path is the engine session, and the turn id is Pi's first user entry.
+    assert!(events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Session(id) if id.ends_with("run-1.jsonl")
+    )));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Turn(id) if id == "pi-entry-1"))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Usage(usage) if usage.total_tokens == Some(10)
+    )));
+
+    let log = rig.log();
+    let open = log
+        .iter()
+        .find(|request| request["type"] == "open")
+        .expect("an open");
+    assert_eq!(open["operation"], "create");
+    let kinds: Vec<&str> = log
+        .iter()
+        .filter_map(|request| request["type"].as_str())
+        .collect();
+    assert!(kinds.contains(&"send"));
+    assert!(!kinds.contains(&"permission") && !kinds.contains(&"question"));
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_options_name_the_persons_own_pi_program_and_its_model_and_thinking_level() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "/people/bin/pi".into());
+    let mut run = spec("options");
+    run.model = Some("openrouter/deepseek/deepseek-v4-flash".into());
+    run.effort = Some("high".into());
+    start(&driver, run).await.unwrap().outcome().await;
+    let raw: Vec<serde_json::Value> = rig
+        .raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let open = raw
+        .iter()
+        .find(|request| request["type"] == "open")
+        .unwrap();
+    assert_eq!(open["options"]["piPath"], "/people/bin/pi");
+    assert_eq!(
+        open["options"]["model"],
+        "openrouter/deepseek/deepseek-v4-flash"
+    );
+    assert_eq!(open["options"]["effort"], "high");
+    assert!(
+        open["options"].get("mcpServers").is_none(),
+        "MCP injection is not built"
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_session_file_that_moved_is_the_one_the_next_resume_names() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into());
+    let (events, outcome) = start(&driver, spec("[pi-moved]"))
+        .await
+        .unwrap()
+        .outcome()
+        .await;
+    assert_eq!(outcome, EngineOutcome::Completed);
+    let sessions: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Session(id) => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        sessions.last().is_some_and(|last| last.ends_with(".moved")),
+        "the session frame's file is the last one named: {sessions:?}"
+    );
+    rig.pool.shutdown().await;
+}
+
+/// The core's own rules over a Pi driver whose host is the stand-in: Supervised is refused with the reason, and
+/// No approvals starts a run through the host that finishes.
+#[tokio::test]
+async fn supervised_is_refused_with_the_reason_and_no_approvals_runs_through_the_host() {
+    use orbyn_contracts::{CreateThread, RunState, UpdateThread};
+
+    use crate::Core;
+    use crate::app::CoreConfig;
+    use crate::error::CoreError;
+    use crate::testing::TempDir;
+
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    core.engines.register(Arc::new(HostDriver::new(
+        inner(),
+        rig.pool.clone(),
+        "pi".into(),
+    )));
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = core.new_project("project", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project.id.clone()),
+            engine: "pi".into(),
+            model: None,
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: std::collections::BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let save = |mode: PermissionMode| {
+        let patch = UpdateThread {
+            permission_mode: Some(mode),
+            ..Default::default()
+        };
+        core.store.update_thread(&thread, &patch, "t").unwrap();
+    };
+    // The notice comes first, as for every engine that never asks.
+    save(PermissionMode::Supervised);
+    let first = core.runs.admit(&thread, "go", "t").unwrap_err();
+    assert!(
+        matches!(&first, CoreError::EngineRefused { code, .. } if *code == "engine_notice_required"),
+        "{first:?}"
+    );
+    core.engines
+        .acknowledge_notice(&project.id, "pi", "person")
+        .unwrap();
+    for mode in [PermissionMode::Supervised, PermissionMode::AutoEdits] {
+        save(mode);
+        match core.runs.admit(&thread, "go", "t").unwrap_err() {
+            CoreError::EngineRefused {
+                code,
+                message,
+                fields,
+            } => {
+                assert_eq!(code, "engine_mode_refused");
+                assert!(
+                    message.starts_with("Pi never asks before it acts"),
+                    "{message}"
+                );
+                assert_eq!(fields["allowed"], serde_json::json!(["no_approvals"]));
+            }
+            other => panic!("expected the typed refusal, got {other:?}"),
+        }
+    }
+    assert!(core.store.thread(&thread).unwrap().active_run.is_none());
+    save(PermissionMode::NoApprovals);
+    let run = core.runs.admit(&thread, "[pi] go", "t").unwrap();
+    let mut state = core.store.run(&run.id).unwrap().state;
+    for _ in 0..4000 {
+        state = core.store.run(&run.id).unwrap().state;
+        if state.is_terminal() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(state, RunState::Completed);
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_steer_reaches_the_pi_host_and_a_refusal_is_reported_against_its_message() {
+    use crate::agents::driver::SteerMessage;
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into());
+    let started = start(&driver, spec("[pi-hang]")).await.unwrap();
+    let input = started.handle.input.clone().unwrap();
+    for (id, prompt) in [("m-ok", "fine"), ("m-bad", "please reject")] {
+        input
+            .send(SteerMessage {
+                message_id: id.into(),
+                prompt: prompt.into(),
+            })
+            .unwrap();
+    }
+    let mut events = started.events;
+    let failed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            match events.recv().await {
+                Some(EngineEvent::SteerFailed(steer)) => return steer,
+                Some(_) => {}
+                None => panic!("the event stream closed before SteerFailed"),
+            }
+        }
+    })
+    .await
+    .expect("no SteerFailed");
+    assert_eq!(failed.message_id, "m-bad");
+    assert!(
+        rig.log()
+            .iter()
+            .any(|r| r["type"] == "steer" && r["text"] == "fine")
+    );
+    started.handle.cancel.cancel();
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn pi_is_sent_the_workspace_context_with_the_prompt_and_a_resume_keeps_its_session_file() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into());
+    let mut run = spec("ask");
+    run.resume = Some("/pi/sessions/earlier.jsonl".into());
+    let (events, outcome) = start(&driver, run).await.unwrap().outcome().await;
+    assert_eq!(outcome, EngineOutcome::Completed);
+    let raw: Vec<serde_json::Value> = rig
+        .raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let send = raw.iter().find(|r| r["type"] == "send").expect("a send");
+    assert_eq!(
+        send["message"], "context\n\nask",
+        "Pi has no context channel"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            EngineEvent::Session(id) if id == "/pi/sessions/earlier.jsonl"
+        )),
+        "the resumed session file is the one reported"
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn pi_advertises_no_mcp_skill_tools_because_its_options_carry_no_server() {
+    use orbyn_contracts::SkillDelivery;
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into());
+    let capabilities = driver.descriptor().capabilities;
+    assert!(!capabilities.mcp, "no MCP endpoint is minted for Pi");
+    assert!(
+        !capabilities
+            .skill_delivery
+            .contains(&SkillDelivery::McpSkillServer)
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pi_instances_configured_launch_arguments_reach_the_host_at_open() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into())
+        .with_args(vec!["--account".into(), "work".into()]);
+    start(&driver, spec("args")).await.unwrap().outcome().await;
+    let raw: Vec<serde_json::Value> = rig
+        .raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let open = raw
+        .iter()
+        .find(|request| request["type"] == "open")
+        .unwrap();
+    assert_eq!(
+        open["options"]["args"],
+        serde_json::json!(["--account", "work"])
+    );
+    rig.pool.shutdown().await;
+}

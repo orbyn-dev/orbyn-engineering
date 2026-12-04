@@ -773,3 +773,329 @@ async fn a_tag_named_like_the_branch_does_not_hide_the_merge() {
     assert!(!path.exists(), "{report}");
     service.stop().await;
 }
+
+// The `kinds` filter and the owning project on worktree entries.
+
+/// Every kind is due: a settled worktree, an old log and an old browser artifact.
+async fn all_kinds_due(
+    dir: &TempDir,
+    service: &Service,
+    base: &str,
+    name: &str,
+) -> (String, PathBuf, PathBuf, PathBuf) {
+    let project = project_of(service, base).await;
+    assert_eq!(
+        put(
+            service,
+            None,
+            json!({"storage_cleanup":{
+                "worktree_settled_after_days":0,
+                "logs_after_days":0,
+                "browser_artifacts_after_days":0
+            }})
+        )
+        .await,
+        200
+    );
+    let (_, path) = tree(service, &project, name).await;
+    let logs = dir.path().join("data/logs");
+    let artifacts = dir.path().join("data/browser-artifacts");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let (log, artifact) = (logs.join("old.log"), artifacts.join("old.png"));
+    std::fs::write(&log, "x").unwrap();
+    std::fs::write(&artifact, "x").unwrap();
+    (project, path, log, artifact)
+}
+
+/// The distinct kinds in a report, sorted: the service's own log files count as `log` too.
+fn kinds_of(report: &Value) -> Vec<&str> {
+    let mut kinds: Vec<&str> = report["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["kind"].as_str().unwrap())
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    kinds
+}
+
+#[tokio::test]
+async fn a_filtered_run_returns_its_report_but_keeps_the_stored_full_report() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (project, _, log, artifact) = all_kinds_due(&dir, &service, &base, "stored-full").await;
+    let full = clean(&service).await;
+    assert_eq!(kinds_of(&full), ["artifact", "log", "worktree"]);
+    let stored = service.json("/api/storage/cleanup").await;
+    assert_eq!(stored, full);
+    // A second worktree is due and the old files are back, so the filtered run has work to do.
+    let (_, path) = tree(&service, &project, "only-trees").await;
+    std::fs::write(&log, "x").unwrap();
+    std::fs::write(&artifact, "x").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let (code, report) = service
+        .send("/api/storage/cleanup", json!({"kinds":["worktree"]}))
+        .await;
+    assert_eq!(code, 200, "{report}");
+    assert_eq!(kinds_of(&report), ["worktree"]);
+    assert!(!path.exists());
+    assert!(log.exists() && artifact.exists());
+    assert_ne!(report["ran_at"], stored["ran_at"]);
+    let after = service.json("/api/storage/cleanup").await;
+    assert_eq!(after, stored, "a filtered run is returned, never stored");
+    assert_eq!(after.to_string(), stored.to_string());
+    // A full run still replaces the report.
+    let again = clean(&service).await;
+    assert_eq!(service.json("/api/storage/cleanup").await, again);
+    assert_ne!(again["ran_at"], stored["ran_at"]);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_preview_and_the_query_form_take_the_same_filter() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (_, path, log, _) = all_kinds_due(&dir, &service, &base, "preview-kinds").await;
+    let preview = service.json("/api/storage/cleanup/preview?kinds=log").await;
+    assert_eq!(kinds_of(&preview), ["log"]);
+    assert_eq!(preview["groups"].as_array().unwrap().len(), 1);
+    let (code, report) = service
+        .send("/api/storage/cleanup?kinds=log,artifact", json!({}))
+        .await;
+    assert_eq!(code, 200, "{report}");
+    assert!(!log.exists() && path.exists());
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn no_kinds_still_removes_every_kind() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (_, path, log, artifact) = all_kinds_due(&dir, &service, &base, "all-kinds").await;
+    let report = clean(&service).await;
+    assert_eq!(kinds_of(&report), ["artifact", "log", "worktree"]);
+    assert!(!path.exists() && !log.exists() && !artifact.exists());
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn an_unknown_or_empty_kind_is_a_400_that_names_the_allowed_ones() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (_, path, log, _) = all_kinds_due(&dir, &service, &base, "bad-kinds").await;
+    for body in [json!({"kinds":["worktree","thread"]}), json!({"kinds":[]})] {
+        let (code, error) = service.send("/api/storage/cleanup", body).await;
+        assert_eq!(code, 400, "{error}");
+        assert_eq!(error["code"], "invalid_input");
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("worktree, artifact, log"),
+            "names the allowed kinds: {message}"
+        );
+    }
+    let bad = service
+        .get("/api/storage/cleanup/preview?kinds=thread")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status().as_u16(), 400);
+    assert!(
+        path.exists() && log.exists(),
+        "a refused request removes nothing"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn worktree_entries_name_their_project_and_log_entries_do_not() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let (project, _, _, _) = all_kinds_due(&dir, &service, &base, "named-owner").await;
+    let name = service.json("/api/projects").await[0]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let expected = json!({"id":project,"name":name});
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    for entries in [&preview["entries"], &clean(&service).await["entries"]] {
+        let entries = entries.as_array().unwrap();
+        let tree = entries.iter().find(|e| e["kind"] == "worktree").unwrap();
+        assert_eq!(tree["project"], expected);
+        for other in entries.iter().filter(|e| e["kind"] != "worktree") {
+            assert!(other.get("project").is_none(), "{other}");
+        }
+        assert!(entries.iter().any(|e| e["kind"] == "log"));
+    }
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_preview_tells_a_dirty_worktree_from_one_a_live_thread_uses() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let project = project_of(&service, &base).await;
+    custom(&service, &project, json!({"merged_after_days":0})).await;
+    let worktrees = |preview: &Value| {
+        preview["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "worktree")
+            .cloned()
+    };
+    assert!(worktrees(&service.json("/api/storage/cleanup/preview").await).is_none());
+
+    let (_, dirty, branch, root) = own_tree(&service, &project, "held-dirty").await;
+    std::fs::write(dirty.join("work.txt"), "work").unwrap();
+    git_ident(&dirty, &["add", "."]);
+    git_ident(&dirty, &["commit", "-qm", "Work"]);
+    git_ident(&root, &["merge", "-q", "--ff-only", &branch]);
+    let (_, busy, branch, _) = own_tree(&service, &project, "held-busy").await;
+    std::fs::write(busy.join("busy.txt"), "work").unwrap();
+    git_ident(&busy, &["add", "."]);
+    git_ident(&busy, &["commit", "-qm", "Work"]);
+    git_ident(&root, &["merge", "-q", "--ff-only", &branch]);
+
+    // Both eligible: nothing held.
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    let group = worktrees(&preview).unwrap();
+    assert_eq!(
+        (&group["held"], &group["held_in_use"]),
+        (&json!(0), &json!(0))
+    );
+    assert!(
+        preview["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e.get("held_by").is_none())
+    );
+
+    std::fs::write(dirty.join("unsaved.txt"), "keep").unwrap();
+    let child = busy.join("selected");
+    std::fs::create_dir_all(&child).unwrap();
+    let (code, added) = service
+        .send("/api/projects/add", json!({"path":child}))
+        .await;
+    assert_eq!(code, 201, "{added}");
+    let other = added["id"].as_str().unwrap();
+    assert_eq!(
+        service
+            .send(&format!("/api/projects/{other}/trust"), json!({}))
+            .await
+            .0,
+        200
+    );
+    service.thread(other, "codex").await;
+
+    let preview = service.json("/api/storage/cleanup/preview").await;
+    let group = worktrees(&preview).unwrap();
+    assert_eq!(group["held"], 2, "{preview}");
+    assert_eq!(group["held_in_use"], 1, "{preview}");
+    for entry in preview["entries"].as_array().unwrap() {
+        let path = entry["path"].as_str().unwrap();
+        let want = if path.ends_with("held-busy") {
+            "thread"
+        } else {
+            "changes"
+        };
+        assert_eq!(entry["held_by"], want, "{entry}");
+    }
+    service.stop().await;
+}
+
+/// The hourly check, shortened to 100 ms by the debug-only `ORBYN_AUTO_CLEANUP_CHECK_MS`.
+#[cfg(debug_assertions)]
+fn short_check() -> Options {
+    Options {
+        env: vec![("ORBYN_AUTO_CLEANUP_CHECK_MS".into(), "100".into())],
+        ..Options::default()
+    }
+}
+
+// A release build ignores the variable, so there is no short check to run.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn the_scheduled_run_removes_a_settled_worktree_past_its_age_and_records_its_report() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, short_check(), "codex").await;
+    let thread = service.json(&format!("/api/threads/{base}")).await;
+    let project = thread["project_id"].as_str().unwrap();
+    // The worktree exists before the schedule is switched on: a check that fired earlier would run an empty pass, store a report
+    // for today and leave the next one a day away.
+    let (_, path) = tree(&service, project, "scheduled").await;
+    assert_eq!(
+        put(
+            &service,
+            None,
+            json!({"storage_cleanup":{"worktree_settled_after_days":0,"auto_every_days":1}})
+        )
+        .await,
+        200
+    );
+    // No manual run: only the schedule may remove it.
+    let mut waited = 0;
+    while path.exists() {
+        assert!(waited < 100, "the scheduled run never removed {path:?}");
+        waited += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    // Git can remove the directory before the pass stores its report, so wait for the report too.
+    let mut report = service.json("/api/storage/cleanup").await;
+    let mut waited = 0;
+    while !report["entries"].as_array().is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|entry| entry["kind"] == "worktree" && entry["removed"] == true)
+    }) {
+        assert!(
+            waited < 100,
+            "the scheduled run keeps a report like a manual one: {report}"
+        );
+        waited += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        report = service.json("/api/storage/cleanup").await;
+    }
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn threads_created_while_a_cleanup_pass_runs_are_admitted_and_keep_their_worktrees() {
+    let dir = TempDir::new();
+    let (service, base) = setup(&dir, Options::default(), "codex").await;
+    let thread = service.json(&format!("/api/threads/{base}")).await;
+    let project = thread["project_id"].as_str().unwrap();
+    assert_eq!(
+        put(
+            &service,
+            None,
+            json!({"storage_cleanup":{"worktree_settled_after_days":0}})
+        )
+        .await,
+        200
+    );
+    let (_, old) = tree(&service, project, "settled-old").await;
+    let names = ["gate-a", "gate-b", "gate-c", "gate-d"];
+    let creations = futures_util::future::join_all(names.iter().map(|name| {
+        service.send(
+            "/api/threads",
+            json!({"project_id":project,"engine":"codex","worktree":name}),
+        )
+    }));
+    let (made, report) = tokio::join!(creations, async { clean(&service).await });
+    assert!(
+        !old.exists(),
+        "the pass removed the settled worktree: {report}"
+    );
+    for (code, thread) in &made {
+        assert_eq!(*code, 201, "creation is admitted, never refused: {thread}");
+        let path = PathBuf::from(thread["cwd"].as_str().unwrap());
+        assert!(
+            path.exists(),
+            "a pass never removes a new thread's worktree"
+        );
+    }
+    service.stop().await;
+}

@@ -14,6 +14,15 @@ pub(crate) const MAX_TEMPLATE_NAME_CHARS: usize = 256;
 pub(crate) const MAX_TEMPLATE_LABELS: usize = 50;
 pub(crate) const MAX_TEMPLATE_LABEL_CHARS: usize = 200;
 
+/// True when a name is one markdown template file in a template folder: a single path segment ending `.md`, which is
+/// what the folder's listing offers and what a create names. A `.yml`/`.yaml` issue form needs a YAML reader Orbyn
+/// does not carry and is a form, not a body, so it is no template; `config.yml` is not a template at all; and a name
+/// with a `/` in it is a path into another folder rather than a file this folder holds. Both forges hold one file per
+/// template in one folder, so one rule decides every read of one id (docs/issues.md, "As built (#1548)").
+pub(crate) fn template_file(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && name.to_ascii_lowercase().ends_with(".md")
+}
+
 /// The parts of a markdown issue template's front matter this reader carries: its name, its one-line description
 /// and its label names. Nothing else in the block is read.
 #[derive(Default)]

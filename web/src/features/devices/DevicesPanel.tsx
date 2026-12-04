@@ -22,9 +22,8 @@ const floatPlace = { x: 24, y: 80, width: 360 };
 /**
  * The Devices tab (docs/devices.md, Beta, hidden until the service answers). It holds the list the service gave,
  * the setup hub when no platform is available, per-device tabs (the person's labels live in the UI preferences),
- * the one device's stage and toolbar, and the Planned tool-version page. Device ids come only from the list; the
- * web never types one. Every action is one Person-class write, one at a time. The live screen, typing and the tools
- * drawer are Planned (phase 2/4) and drawn as pills.
+ * the one device's stage and toolbar, and the tool-version page (its latest-tested check is Planned). Device ids come
+ * only from the list; the web never types one. Every action is one Person-class write, one at a time.
  */
 export function DevicesPanel({ threadId = "", initialTabMenu = false }: { threadId?: string; initialTabMenu?: boolean }) {
   const seen = useApiVersion();

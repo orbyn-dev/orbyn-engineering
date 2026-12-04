@@ -31,7 +31,7 @@ it("reads typed mentions as paths, not email addresses", () => {
   expect(sentPaths("@src/lib/a.ts again @src/lib/a.ts")).toEqual(["src/lib/a.ts"]);
 });
 
-it("shows what the message carried and reveals a typed path", async () => {
+it("x-chat-attach: shows what the message carried and reveals a typed path", async () => {
   const user = userEvent.setup();
   view("see @src/lib/a.ts");
   expect(screen.getByRole("button", { name: "Open notes.txt" })).toBeInTheDocument();
@@ -56,7 +56,7 @@ const shots = [
   { id: "a4", name: "login-error.log", mime: "text/plain", size: 9 },
 ];
 
-it("draws a sent image as a thumbnail in its message's gallery and releases the object URL", async () => {
+it("x-chat-attach: draws a sent image as a thumbnail in its message's gallery and releases the object URL", async () => {
   const user = userEvent.setup();
   const revoke = vi.fn();
   let n = 0;

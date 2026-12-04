@@ -55,6 +55,9 @@ impl From<CoreError> for ApiFailure {
             CoreError::PatternRefused { detail, .. } => Some(detail.clone()),
             CoreError::Refused { detail, .. } if !detail.is_null() => Some(detail.clone()),
             CoreError::FileConflict { revision } => Some(json!({ "revision": revision })),
+            CoreError::FileTooLarge { size, limit } => {
+                Some(json!({ "size": size, "limit_bytes": limit }))
+            }
             CoreError::Account {
                 retry_after_secs: Some(secs),
                 ..

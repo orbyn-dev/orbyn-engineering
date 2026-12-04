@@ -11,6 +11,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 fn png(shade: u8) -> Vec<u8> {
     let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade, shade, shade, 255]));
@@ -262,5 +264,82 @@ async fn a_persons_page_rerun_keeps_its_files_out_of_verification_proof() {
             .join("objects")
             .join(format!("{}.png", digest(&SECOND)))
             .exists()
+    );
+}
+
+/// A serve command that outlives the readiness probe. The fake host supplies the image, so the
+/// page itself only has to answer; Windows has no `sleep`.
+fn sleeper() -> &'static str {
+    if cfg!(windows) {
+        "powershell -NoProfile -Command \"Start-Sleep -Seconds 10\""
+    } else {
+        "sleep 10"
+    }
+}
+
+/// Answers the readiness probe once, then stops listening.
+async fn serve_once() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut chunk = [0_u8; 512];
+            let _ = stream.read(&mut chunk).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .await;
+        }
+    });
+    url
+}
+
+/// Each kept image says what it is: the page capture is a screenshot and the pixel difference is a
+/// diff, not another screenshot (#2381).
+#[tokio::test]
+async fn the_pixel_difference_is_recorded_as_a_diff_and_the_capture_as_a_screenshot() {
+    let tree = TempDir::new();
+    std::fs::write(tree.path().join("base.png"), FIRST.as_slice()).unwrap();
+    let check: CrewCheck = serde_json::from_value(json!({
+        "id": "chk-vis", "kind": "visual_compare", "proves": "private",
+        "params": { "frame": "home", "baseline": "base.png", "serve": sleeper(), "url": serve_once().await }
+    }))
+    .unwrap();
+    let site = Site {
+        worktree: tree.path(),
+        deadline: Instant::now() + Duration::from_secs(60),
+        base: None,
+    };
+    let page = PageHost {
+        host: Arc::new(Captures(Mutex::new(vec![SECOND.to_vec()]))),
+        evidence: tree.path().join("evidence"),
+    };
+    let ran = run_check_with(&check, &site, Some(&page)).await;
+    assert_eq!(ran.outcome, CheckOutcome::Fail, "{ran:?}");
+    assert_eq!(ran.artifacts.len(), 2, "{ran:?}");
+    assert_eq!(ran.artifacts[0].kind, ArtifactKind::Screenshot);
+    assert_eq!(
+        ran.artifacts[0].name.as_ref().map(|name| name.as_str()),
+        Some("Page capture")
+    );
+    assert_eq!(
+        ran.artifacts[0].hash.as_str(),
+        format!("sha256:{}", digest(&SECOND))
+    );
+    assert_eq!(ran.artifacts[1].kind, ArtifactKind::Diff);
+    assert_eq!(
+        ran.artifacts[1].name.as_ref().map(|name| name.as_str()),
+        Some("Pixel difference")
+    );
+    let difference = ran.artifacts[1]
+        .hash
+        .as_str()
+        .strip_prefix("sha256:")
+        .unwrap();
+    assert!(
+        tree.path()
+            .join("evidence/objects")
+            .join(format!("{difference}.png"))
+            .is_file(),
+        "the difference image is kept"
     );
 }

@@ -35,17 +35,14 @@ const isWork = (item: ThreadItem): item is WorkItem => item.kind === "reasoning"
 export function groupWork(items: readonly ThreadItem[]): (Shown | WorkGroup)[] {
   const entries: (Shown | WorkGroup)[] = [];
   let run: WorkItem[] = [];
-  let calls = 0;
   const close = () => {
     const first = run[0];
     if (first) entries.push({ kind: "work", key: `work:${first.key}`, items: run });
     run = [];
-    calls = 0;
   };
   for (const item of items) {
     if (isWork(item)) {
       run.push(item);
-      if ((item.kind === "tool" && ++calls === 5) || run.length === LIVE_ROW_LIMIT) close();
     } else {
       close();
       entries.push(item);
@@ -60,10 +57,13 @@ function liveWork(items: readonly ThreadItem[], runId: string): TimelineEntry[] 
   const groups = groupWork(items);
   let count = 0;
   const olderKeys = new Set<string>();
+  let newest = true;
   for (const group of [...groups].reverse()) {
     if (group.kind !== "work") continue;
     count += group.items.length;
-    if (count > LIVE_ROW_LIMIT) olderKeys.add(group.key);
+    // The newest group always stays in view, even when it alone passes the bound.
+    if (count > LIVE_ROW_LIMIT && !newest) olderKeys.add(group.key);
+    newest = false;
   }
   const entries: TimelineEntry[] = [];
   let older: WorkGroup[] = [];

@@ -156,7 +156,7 @@ test("update writes the present fields in one PUT: labels as one comma-joined va
 
   const made = since(from);
   // The stored issue is read first (the body, labels and assignees are whole sets), then the one write, then the read back.
-  expect(made.map(line)).toEqual(["GET /issues/1", "PUT /issues/1", "GET /issues/1", "GET /issues/1/notes"]);
+  expect(made.map(line)).toEqual(["GET /issues/1", "PUT /issues/1", "GET /issues/1", "GET /issues/1/notes", "GET /issues/1/resource_state_events"]);
   expect(made[1]?.body).toEqual({ title: "Retry the queue on restart", description: "Edited body.", labels: "docs,enhancement", assignee_ids: [12] });
   expect(made.every((request) => request.authorized)).toBe(true);
 
@@ -171,13 +171,13 @@ test("an empty assignee list clears them, and a title alone reads nothing first 
   let from = gitlab.requests.length;
   const cleared = await update({ assignees: [] });
   expect(cleared.assignees).toEqual([]);
-  expect(since(from).map(line)).toEqual(["GET /issues/1", "PUT /issues/1", "GET /issues/1", "GET /issues/1/notes"]);
+  expect(since(from).map(line)).toEqual(["GET /issues/1", "PUT /issues/1", "GET /issues/1", "GET /issues/1/notes", "GET /issues/1/resource_state_events"]);
   expect(since(from)[1]?.body).toEqual({ assignee_ids: [] });
   expect(gitlab.issue(1)?.assignees).toEqual([]);
 
   from = gitlab.requests.length;
   await update({ title: "Retry the queue" });
-  expect(since(from).map(line)).toEqual(["PUT /issues/1", "GET /issues/1", "GET /issues/1/notes"]);
+  expect(since(from).map(line)).toEqual(["PUT /issues/1", "GET /issues/1", "GET /issues/1/notes", "GET /issues/1/resource_state_events"]);
   expect(since(from)[0]?.body).toEqual({ title: "Retry the queue" });
   expect(gitlab.issue(1)?.labels).toEqual(["docs", "enhancement"]);
 });

@@ -61,7 +61,8 @@ fn normalized(key: &str, value: Value) -> Value {
     {
         return json!(submodule_mode(text));
     }
-    // Device access is not built (H27), so a grant stored before this guard stays off.
+    // A shipped build keeps the switch off (H27, `refuse_agent_device_access`), so a stored
+    // true resolves off unless the debug E2E override allows the switch.
     if key == "enable_agent_device_access"
         && value.as_bool() == Some(true)
         && !agent_device_access_override()
@@ -205,15 +206,18 @@ fn writable(key: &str) -> Result<&'static Definition> {
     definition(key)
 }
 
-/// Agent device access (H27) is not built: a stored grant would promise a permission
-/// nothing enforces, so a write that would turn it on is refused instead of kept.
+/// Agent device access (H27) is built and enforced: the shim's token routes, the person's answer, revoke and pause
+/// routes and the state read all exist, and every request re-reads this switch and the H21 install at use time. What
+/// a shipped build still withholds is switching it on, so a write that would turn it on is refused instead of kept.
+/// Still open: the third-party `agent-device` CLI has only run as a stand-in, never against a real device, and
+/// Windows shells have no shim, so they stay ungated.
 fn refuse_agent_device_access(key: &str, value: &Value) -> Result<()> {
     if key == "enable_agent_device_access"
         && value.as_bool() == Some(true)
         && !agent_device_access_override()
     {
         return Err(CoreError::Invalid(
-            "Agent device access is not built yet, so it can't be turned on.".into(),
+            "Agent device access is built, but this build keeps it off. It has not run on a real device yet.".into(),
         ));
     }
     Ok(())
@@ -1070,7 +1074,7 @@ mod scoped_consumer_tests {
     }
 
     #[test]
-    fn agent_device_access_cannot_be_turned_on_until_device_support_exists() {
+    fn agent_device_access_cannot_be_turned_on_in_a_shipped_build() {
         let dir = TempDir::new();
         let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
         config.engines.lookup_latest = false;
@@ -1088,7 +1092,7 @@ mod scoped_consumer_tests {
             .unwrap_err();
         assert!(matches!(
             &error,
-            CoreError::Invalid(message) if message.contains("not built")
+            CoreError::Invalid(message) if message.contains("keeps it off")
         ));
         assert_eq!(
             core.preference("enable_agent_device_access", None).unwrap(),
@@ -1115,7 +1119,7 @@ mod scoped_consumer_tests {
             .unwrap_err();
         assert!(matches!(
             &error,
-            CoreError::Invalid(message) if message.contains("not built")
+            CoreError::Invalid(message) if message.contains("keeps it off")
         ));
         let view = core
             .preferences(Some(&project.id))

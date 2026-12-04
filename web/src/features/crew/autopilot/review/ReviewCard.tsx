@@ -1,8 +1,21 @@
-import { Button } from "../../../../ui/controls";
+import { isCrewTaskId, routeHref } from "../../../../product/state/route";
+import { Button, LinkButton } from "../../../../ui/controls";
 import { Act, RiskChip, Tag } from "./Parts";
 import type { QueueEntry } from "./model";
 
+const HELD = "Another answer is being saved";
+
 export type OpenDialog = "comment" | "revert";
+
+/** The link to the revert's own task when the read names one (a forge merge is reverted through a corrective task); a revert made on the branch has no page, so none is drawn. */
+function OpenRevert({ taskId }: { taskId: string | undefined }) {
+  if (taskId === undefined || !isCrewTaskId(taskId)) return null;
+  return (
+    <LinkButton small tone="primary" href={routeHref({ name: "crew", tab: "flow", task: taskId })}>
+      Open the revert
+    </LinkButton>
+  );
+}
 
 /**
  * One merge in the Review queue. The title opens the item; Comment and Revert open the same item with
@@ -11,14 +24,21 @@ export type OpenDialog = "comment" | "revert";
 export function ReviewCard({
   entry,
   onOpen,
+  onAnswer,
   onLooksGood,
+  answering,
 }: {
   entry: QueueEntry;
   /** Absent where there is no page for one merge yet: the title is text and Comment and Revert are not drawn. */
   onOpen?(entry: QueueEntry, dialog?: OpenDialog): void;
+  /** Draws Comment and Revert (Comment alone on a reverted card) without making the title a link: the live queue has no page for one merge. */
+  onAnswer?(entry: QueueEntry, dialog: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
+  /** An answer is on its way: Looks good waits on every card until it settles. */
+  answering?: boolean;
 }) {
   const classes = ["crew-apq", entry.top ? "crew-apq-top" : "", entry.state === "overdue" ? "crew-apq-od" : "", entry.state === "reverted" ? "crew-apq-rv" : ""];
+  const ask = onAnswer ?? onOpen;
   const batch = entry.batchSize ? entry.batchSize : 0;
   return (
     <article className={classes.filter(Boolean).join(" ")} aria-label={`${entry.tier} risk: ${entry.title}`}>
@@ -46,17 +66,18 @@ export function ReviewCard({
       <div className="crew-apq-ac">
         {entry.state === "reverted" ? (
           <>
-            <Act label="Open the revert" primary />
-            <Act label="Create a check" />
-            {onOpen ? (
-              <Button small onClick={() => onOpen(entry, "comment")}>
+            {entry.revert ? <OpenRevert taskId={entry.revert.taskId} /> : <Act label="Open the revert" primary />}
+            <Act label="Propose a check" planned />
+            {/* The service refuses a comment on a reverted merge, so a live card (which carries its revert) draws none. */}
+            {ask && !entry.revert ? (
+              <Button small onClick={() => ask(entry, "comment")}>
                 Comment
               </Button>
             ) : null}
           </>
         ) : batch ? (
           <>
-            <Act label={`Looks good for all ${batch}`} primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} />
+            <Act label={`Looks good for all ${batch}`} primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} held={answering ? HELD : undefined} />
             {onOpen ? (
               <Button small onClick={() => onOpen(entry)}>
                 {`Open the ${batch}`}
@@ -65,13 +86,13 @@ export function ReviewCard({
           </>
         ) : (
           <>
-            <Act label="Looks good" primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} />
-            {onOpen ? (
+            <Act label="Looks good" primary onAct={onLooksGood ? () => onLooksGood(entry) : undefined} held={answering ? HELD : undefined} />
+            {ask ? (
               <>
-                <Button small onClick={() => onOpen(entry, "comment")}>
+                <Button small onClick={() => ask(entry, "comment")}>
                   Comment
                 </Button>
-                <Button small onClick={() => onOpen(entry, "revert")}>
+                <Button small onClick={() => ask(entry, "revert")}>
                   Revert
                 </Button>
               </>

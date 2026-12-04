@@ -170,6 +170,7 @@ test("react on the issue: add is one POST, a repeat writes nothing, remove is on
     "POST /issues/1/award_emoji",
     "GET /issues/1",
     "GET /issues/1/notes",
+    "GET /issues/1/resource_state_events",
     "GET /issues/1/award_emoji",
   ]);
   expect(writes(from).map((request) => request.query)).toEqual([{ name: "thumbsup" }]);

@@ -51,6 +51,8 @@ impl RunManager {
             &[library],
             &[start, checkout, project],
         )?;
+        // Tracked files outside the brief's write files cannot be written by the worker's own process, whatever tool it uses.
+        let confinement = self.close_files_outside_lease(&task.id, checkout, confinement)?;
         let projects = crate::agents::usage::history_root(crate::agents::usage::Engine::Claude);
         let family = driver.family();
         let rules = close_transcripts(confinement, &family, projects, resume, start)?;
@@ -60,6 +62,39 @@ impl RunManager {
             return rules.with_codex_worker_home(&task.id).map(Some);
         }
         Ok(Some(rules))
+    }
+}
+
+impl RunManager {
+    /// The brief's write files are the most a lease can ever hold (H10), so every tracked file of the checkout outside them is
+    /// made read-only for the worker's process (#441). A checkout that is not a Git work tree has nothing tracked to close.
+    /// A task without a brief cannot be told what it may write, so it is refused, never started unrestricted.
+    fn close_files_outside_lease(
+        &self,
+        task_id: &str,
+        checkout: &Path,
+        confinement: Confinement,
+    ) -> Result<Confinement> {
+        use crate::host::confine::read_only::{outside_writable, tracked_files};
+        let Some(brief) = self.store.crew_brief(task_id)? else {
+            return Err(CoreError::EngineUnavailable(
+                "A crew worker could not be restricted to its files: its brief is not there."
+                    .into(),
+            ));
+        };
+        let writable: Vec<(String, bool)> = brief
+            .files
+            .iter()
+            .filter(|grant| grant.mode == orbyn_contracts::LeaseMode::Write)
+            .map(|grant| {
+                let (path, tree) = grant.path.parts();
+                (path.to_owned(), tree)
+            })
+            .collect();
+        let Some(tracked) = tracked_files(checkout)? else {
+            return Ok(confinement);
+        };
+        confinement.with_read_only(checkout, &outside_writable(&tracked, &writable))
     }
 }
 
