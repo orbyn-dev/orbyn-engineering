@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use super::read_only::{UserGit, close_checkout, outside_writable, tracked_files};
+use super::tests::assert_refused;
 use super::*;
 
 struct Checkout {
@@ -795,17 +796,37 @@ fn a_global_config_file_the_core_environment_names_is_closed_too() {
 }
 
 #[test]
-fn an_empty_or_relative_user_setting_names_no_rule_and_a_missing_home_still_starts() {
+fn an_empty_user_setting_names_no_rule_and_a_missing_home_still_starts() {
     let c = checkout();
     let user = UserGit {
         homes: Vec::new(),
         xdg_config_home: Some(PathBuf::from("")),
-        config_files: vec![PathBuf::from(""), PathBuf::from("relative/config")],
+        config_files: vec![PathBuf::from("")],
     };
     let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
     let plain = close_checkout(rules.clone(), &c.path, &[], &UserGit::default()).unwrap();
     let odd = close_checkout(rules, &c.path, &[], &user).unwrap();
     assert_eq!(plain.read_only, odd.read_only);
+}
+
+#[test]
+fn a_relative_git_config_file_name_refuses_the_worker() {
+    // Git resolves it against wherever it runs, so no rule could name it.
+    let c = checkout();
+    let user = UserGit {
+        homes: Vec::new(),
+        xdg_config_home: None,
+        config_files: vec![PathBuf::from("relative/config")],
+    };
+    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
+    let plain = c.data.join("workspace/repo/plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    for at in [&c.path, &plain] {
+        assert_refused(
+            close_checkout(rules.clone(), at, &[], &user),
+            "relative Git config file name",
+        );
+    }
 }
 
 /// A repository `name` committed in `c.base`, added to the checkout as a submodule at `sub`.
@@ -869,6 +890,8 @@ fn a_shell_cannot_plant_a_submodule_hook_or_change_a_submodule_config() {
         format!("ln -sf /tmp/elsewhere {}", config.display()),
         format!("rm {}", config.display()),
         format!("echo '[core]' > {}/config.worktree", modules.display()),
+        // `commondir` makes Git take the hooks and config from another folder.
+        format!("echo /tmp/elsewhere > {}/commondir", modules.display()),
         "git -C sub config alias.x '!id'".to_owned(),
         "git -C sub config core.hooksPath /tmp".to_owned(),
         "git -C sub config core.fsmonitor id".to_owned(),
@@ -894,6 +917,7 @@ fn a_shell_cannot_plant_a_submodule_hook_or_change_a_submodule_config() {
     assert!(planted.is_empty(), "{planted:?}");
     assert_eq!(read(&config), before);
     assert!(!modules.join("config.worktree").exists());
+    assert!(!modules.join("commondir").exists());
     assert!(!modules.join("config.lock").exists());
     assert!(read(&c.path.join("sub/.git")).contains("gitdir: "));
     assert!(!read(&c.path.join("sub/.git")).contains("elsewhere"));
@@ -923,7 +947,7 @@ fn a_submodule_hook_is_closed_for_a_linked_worktree_and_in_nested_modules() {
     }
     let rules = rules_at(&c, &wt, &[("crates/a/src", true)]);
     for dir in ["sub", "sub/modules/inner", "nested/name"] {
-        for name in ["hooks", "config", "config.worktree"] {
+        for name in ["hooks", "config", "config.worktree", "commondir"] {
             assert!(
                 rules.read_only.contains(&modules.join(dir).join(name)),
                 "{dir}/{name} is not closed: {:?}",
@@ -990,4 +1014,82 @@ fn a_folder_that_is_not_a_work_tree_still_closes_the_persons_git_settings() {
             "{file} stays writable"
         );
     }
+}
+
+#[test]
+fn a_linked_config_folder_is_closed_by_its_own_name_as_well_as_its_target() {
+    let c = checkout();
+    fill_user(&c);
+    let home = c.base.join("home");
+    let dotfiles = c.base.join("dotfiles");
+    std::fs::rename(home.join(".config"), &dotfiles).unwrap();
+    std::os::unix::fs::symlink(&dotfiles, home.join(".config")).unwrap();
+    let rules = rules(&c, &[("crates/a/src", true)]);
+    for script in [
+        format!("rm {}/.config", home.display()),
+        format!("mv {0}/.config {0}/.config.old", home.display()),
+        format!("ln -sfn /tmp/elsewhere {}/.config", home.display()),
+    ] {
+        let out = run_as_user(&c, &rules, &c.path, &script);
+        assert!(!out.status.success(), "{script} succeeded: {out:?}");
+    }
+    assert!(
+        home.join(".config")
+            .symlink_metadata()
+            .unwrap()
+            .is_symlink()
+    );
+}
+
+#[test]
+fn a_nested_submodules_git_pointer_is_closed_too() {
+    let c = checkout();
+    let inner = c.base.join("innersrc");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("x.txt"), "one\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "t@example.com"],
+        &["config", "user.name", "T"],
+        &["add", "."],
+        &["commit", "-q", "-m", "first"],
+    ] {
+        crate::testing::run_git(&inner, args);
+    }
+    let outer = with_submodule(&c, "libsrc", "sub");
+    // `sub` gets its own submodule `inner`, committed in `sub` and recorded in the superproject.
+    let sub = c.path.join("sub");
+    crate::testing::run_git(&sub, &["config", "user.email", "t@example.com"]);
+    crate::testing::run_git(&sub, &["config", "user.name", "T"]);
+    crate::testing::run_git(
+        &sub,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            inner.to_str().unwrap(),
+            "inner",
+        ],
+    );
+    crate::testing::run_git(&sub, &["commit", "-q", "-m", "inner"]);
+    crate::testing::run_git(&c.path, &["add", "sub"]);
+    crate::testing::run_git(&c.path, &["commit", "-q", "-m", "bump"]);
+    drop(outer);
+    let rules = rules(&c, &[("crates/a/src", true), ("sub", true)]);
+    let pointer = std::fs::canonicalize(c.path.join("sub/inner"))
+        .unwrap()
+        .join(".git");
+    assert!(
+        rules.read_only.contains(&pointer),
+        "{pointer:?} is not closed: {:?}",
+        rules.read_only
+    );
+    let out = run(
+        &rules,
+        &c.path,
+        "echo 'gitdir: /tmp/elsewhere' > sub/inner/.git",
+    );
+    assert!(!out.status.success(), "{out:?}");
 }

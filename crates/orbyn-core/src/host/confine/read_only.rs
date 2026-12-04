@@ -135,6 +135,7 @@ pub fn close_checkout(
     writable: &[Writable],
     user_git: &UserGit,
 ) -> Result<Confinement> {
+    user_git.refuse_relative_files()?;
     let Some(tracked) = tracked_files(checkout)? else {
         // Not a work tree: the person's own Git settings still apply to every repository Orbyn runs Git in.
         return confinement.with_git_control(&user_git.paths());
@@ -181,6 +182,23 @@ impl UserGit {
         }
     }
 
+    /// Git takes `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` as a file name, and a relative one resolves against whichever folder
+    /// Git runs in, which no rule can name; a worker could create that file in a checkout. Refused, not ignored. An empty one is
+    /// the way to say "no file" and stays no rule.
+    fn refuse_relative_files(&self) -> Result<()> {
+        match self
+            .config_files
+            .iter()
+            .find(|file| !file.as_os_str().is_empty() && !file.is_absolute())
+        {
+            Some(file) => Err(read_only_refusal(format!(
+                "{} is a relative Git config file name",
+                file.display()
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The global config, attributes, ignore and credential files, and the folders that hold them, with each link's target: Git's
     /// `~/.gitconfig`, the `git` folder of `XDG_CONFIG_HOME` (else `~/.config`) and `~/.git-credentials`. A name that is empty or
     /// relative names nothing Git would read, so it makes no rule. A path that does not exist yet is named as it would be made.
@@ -202,6 +220,17 @@ impl UserGit {
         );
         let mut found = Vec::new();
         for path in named {
+            // A folder between the home and the file may itself be a link (`~/.config -> ~/dotfiles/config`): replaced, it would
+            // send Git to other settings, so its own name is closed along with its target.
+            for folder in path.ancestors().skip(1) {
+                let below_home = self
+                    .homes
+                    .iter()
+                    .any(|home| folder.starts_with(home) && folder != home.as_path());
+                if below_home && folder.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                    closed_names(folder, &mut found);
+                }
+            }
             closed_names(&path, &mut found);
             // A link inside a settings folder (`config -> ~/dotfiles/gitconfig`) leads out of it.
             if let Ok(entries) = std::fs::read_dir(&path) {
@@ -259,6 +288,41 @@ fn anchored(path: &Path) -> PathBuf {
         return anchored(parent).join(name);
     }
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The checkout of every submodule under `dir`, and of the submodules of those, as far as they are initialized: each one's `.git`
+/// names the folder Git reads its hooks and config from.
+fn submodule_checkouts(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> {
+    let refuse = |why: &str| read_only_refusal(why.to_owned());
+    if depth > 8 {
+        return Err(refuse("its submodules nest deeper than a profile follows"));
+    }
+    let listed = git_in(dir, &["ls-files", "-s", "-z"])
+        .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
+    if !listed.status.success() {
+        // A submodule that is not initialized has no index to list: its checkout holds nothing to close further down.
+        return if depth == 0 {
+            Err(refuse("Git could not list the checkout's submodules"))
+        } else {
+            Ok(())
+        };
+    }
+    for entry in listed.stdout.split(|byte| *byte == 0) {
+        let Some(rest) = entry.strip_prefix(b"160000 ") else {
+            continue;
+        };
+        let Some(tab) = rest.iter().position(|byte| *byte == b'\t') else {
+            continue;
+        };
+        let name = std::str::from_utf8(&rest[tab + 1..])
+            .map_err(|_| refuse("a submodule has a name that is not text"))?;
+        let sub = dir.join(name);
+        found.push(sub.clone());
+        if sub.join(".git").exists() {
+            submodule_checkouts(&sub, depth + 1, found)?;
+        }
+    }
+    Ok(())
 }
 
 /// The places that make Git run a program or load settings for `checkout`, as absolute paths no worker process may write, rename
@@ -331,30 +395,21 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
             add(dir.join("hooks"));
             add(dir.join("config"));
             add(dir.join("config.worktree"));
+            // Git reads a module folder's hooks and config from the folder `commondir` names, so closed even when absent.
+            add(dir.join("commondir"));
         }
     }
     // Each submodule's checkout holds a `.git` file naming its module folder; rewritten, it points Git at another folder. An
     // embedded `.git` folder has its own hooks and config instead.
-    let listed = git(&["ls-files", "-s", "-z"])
-        .map_err(|error| refuse(&format!("Git did not start ({error})")))?;
-    if !listed.status.success() {
-        return Err(refuse("Git could not list the checkout's submodules"));
-    }
     let own = real(
         checkout
             .to_str()
             .ok_or_else(|| refuse("the checkout has a name that is not text"))?,
     )?;
-    for entry in listed.stdout.split(|byte| *byte == 0) {
-        let Some(rest) = entry.strip_prefix(b"160000 ") else {
-            continue;
-        };
-        let Some(tab) = rest.iter().position(|byte| *byte == b'\t') else {
-            continue;
-        };
-        let name = std::str::from_utf8(&rest[tab + 1..])
-            .map_err(|_| refuse("a submodule has a name that is not text"))?;
-        let dot_git = own.join(name).join(".git");
+    let mut submodules = Vec::new();
+    submodule_checkouts(&own, 0, &mut submodules)?;
+    for sub in submodules {
+        let dot_git = sub.join(".git");
         if dot_git.is_dir() && dot_git.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             for part in ["hooks", "config", "config.worktree"] {
                 add(dot_git.join(part));
