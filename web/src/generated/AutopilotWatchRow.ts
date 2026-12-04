@@ -12,4 +12,8 @@ watch: string,
 /**
  * `waiting`, `looks_good`, `commented` or `reverted`.
  */
-review_state: string, needs_person?: string | null, reverted_commit?: string | null, merged_unix: number, };
+review_state: string, needs_person?: string | null, reverted_commit?: string | null, 
+/**
+ * Why a person reverted it, when they said; none otherwise and until the merge reads `reverted`.
+ */
+reverted_reason?: string | null, merged_unix: number, };

@@ -832,6 +832,13 @@ The merge's repository and branch come from the stored merge, and the request na
 refused). Answers are taken one at a time and the merge is read inside that lock, so two reverts act once, and a merge that was
 reverted stays reverted. Every free-text field and stored JSON value is redacted and has the task's key withheld on the way out.
 
+A revert may carry a `reason` (`POST .../revert` body `{merge_commit, reason?}`): 1 to 2000 characters once trimmed, else 400; the other
+two answers refuse one. It is redacted and has the task's key withheld before it is stored, in the same transaction that marks the merge
+reverted (`crew_merges.reverted_reason`, migration 100). The answer returns it as `reason`, and `GET /autopilot/watch` rows return it as
+`reverted_reason` once the merge reads `reverted`; a revert made by the watch has none. For a forge merge the reason is kept when the
+corrective PR is queued and read only after it merges. `GET .../revert-check` returns `revert_estimate: {usd?, tokens?, minutes?} | null`.
+It is `null` today: the core stores no duration or engine use for a revert, and the original task's cost is never reused.
+
 The marker `crew::changes` lists the Crew routes that change state, as `account::changes` does for the account, and N1 refuses an agent's
 request to any of them (or to any path under `/api/crew` that is not a listed read) in every mode. The route-table test checks the list
 against the router. N1 reads a command word by word with the quotes off, and undoes `//`, `/./` and `/x/../` first; it does not see a path built from a variable, string pieces or a script the agent wrote, which is the sandbox's work (#441). The person's answers to a held command are in the next paragraph.

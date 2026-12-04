@@ -33,6 +33,7 @@ pub fn merge_record(task: &str, repo: &str, branch: &str, text: &str) -> MergeRe
         comment: None,
         watch: "unknown".to_owned(),
         reverted_commit: None,
+        reverted_reason: None,
         needs_person: None,
     }
 }

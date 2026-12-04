@@ -117,6 +117,7 @@ impl Rig {
             comment: None,
             watch: "unknown".into(),
             reverted_commit: None,
+            reverted_reason: None,
             needs_person: None,
         };
         self.w.core.store.add_crew_merge(&record).unwrap();
@@ -784,7 +785,7 @@ async fn a_persons_revert_after_an_unsure_break_is_not_certain() {
     // The person reverts through the same `revert_merge` the watch uses, once the branch is free.
     let commit =
         h.w.core
-            .crew_answer_review(&culprit, ReviewAnswer::Revert, &h.target, NOW + 200)
+            .crew_answer_review(&culprit, ReviewAnswer::Revert(None), &h.target, NOW + 200)
             .await
             .unwrap();
     assert!(commit.is_some());
@@ -847,7 +848,7 @@ async fn a_revert_with_nothing_recorded_is_null_certain() {
     let task = history_task(&h, "Task 2.");
     let commit =
         h.w.core
-            .crew_answer_review(&task, ReviewAnswer::Revert, &h.target, NOW + 100)
+            .crew_answer_review(&task, ReviewAnswer::Revert(None), &h.target, NOW + 100)
             .await
             .unwrap();
     assert!(commit.is_some());

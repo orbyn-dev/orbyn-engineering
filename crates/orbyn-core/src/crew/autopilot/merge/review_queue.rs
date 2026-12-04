@@ -88,8 +88,8 @@ pub enum ReviewAnswer {
     LooksGood,
     /// The person's comment, admitted as a normal scoped fix after it is stored.
     Comment(String),
-    /// Open and verify a revert.
-    Revert,
+    /// Open and verify a revert, with the person's reason when they gave one (already scrubbed).
+    Revert(Option<String>),
 }
 
 fn item(record: &MergeRecord, now: i64) -> ReviewItem {
@@ -260,15 +260,19 @@ impl Core {
                 }
                 Ok(None)
             }
-            ReviewAnswer::Revert if self.store.crew_forge_merge(task_id)?.is_some() => {
+            ReviewAnswer::Revert(reason) if self.store.crew_forge_merge(task_id)?.is_some() => {
+                self.store
+                    .set_merge_revert_reason(task_id, reason.as_deref())?;
                 drop(_one_at_a_time);
                 self.prepare_forge_correction(task_id, target, now).await?;
                 Ok(None)
             }
-            ReviewAnswer::Revert => match revert_merge(self, &record, target, now).await? {
-                Ok(commit) => Ok(Some(commit)),
-                Err(why) => Err(CoreError::Invalid(why)),
-            },
+            ReviewAnswer::Revert(reason) => {
+                match revert_merge(self, &record, target, reason.as_deref(), now).await? {
+                    Ok(commit) => Ok(Some(commit)),
+                    Err(why) => Err(CoreError::Invalid(why)),
+                }
+            }
         }
     }
 }

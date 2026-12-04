@@ -123,6 +123,7 @@ fn record_of(w: &World, task: &str, areas: &[&str], at: i64, n: usize) -> MergeR
         comment: None,
         watch: "unknown".into(),
         reverted_commit: None,
+        reverted_reason: None,
         needs_person: None,
     }
 }
@@ -790,7 +791,7 @@ async fn a_revert_the_person_asks_for_reaches_the_breaker() {
         h.w.core
             .crew_answer_review(
                 &waiting_merge(&h),
-                ReviewAnswer::Revert,
+                ReviewAnswer::Revert(None),
                 &h.target,
                 NOW + 100,
             )

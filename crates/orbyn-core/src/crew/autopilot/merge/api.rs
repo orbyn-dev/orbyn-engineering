@@ -37,6 +37,8 @@ pub const PAGE_DEFAULT: u32 = 50;
 pub const OFFSET_MAX: u32 = 100_000;
 /// The longest comment on a merge, in characters.
 pub const COMMENT_MAX: usize = 2000;
+/// The longest reason on a revert, in characters.
+pub const REVERT_REASON_MAX: usize = 2000;
 /// The widest window of the digest, in hours.
 pub const DIGEST_HOURS_MAX: u32 = 720;
 const MODES_MAX: u32 = 500;
@@ -775,6 +777,8 @@ impl Core {
             already_reverted: record.review_state == "reverted",
             later_merges,
             truncated,
+            // The core stores no cost of a revert (no duration, no engine use), and a revert is not the task's own cost: unknown.
+            revert_estimate: None,
         })
     }
 
@@ -800,9 +804,25 @@ impl Core {
                 "This merge changed since it was shown. Reload the Review queue.".into(),
             ));
         }
+        if body.reason.is_some() && !matches!(answering, Answering::Revert) {
+            return Err(CoreError::Invalid("Only a revert takes a reason.".into()));
+        }
+        let mut reason = None;
         let answer = match answering {
             Answering::LooksGood => ReviewAnswer::LooksGood,
-            Answering::Revert => ReviewAnswer::Revert,
+            Answering::Revert => {
+                if let Some(text) = body.reason.as_deref() {
+                    let text = text.trim();
+                    if text.is_empty() || text.chars().count() > REVERT_REASON_MAX {
+                        return Err(CoreError::Invalid(format!(
+                            "A reason is 1 to {REVERT_REASON_MAX} characters."
+                        )));
+                    }
+                    let needles = Scrubs::for_storing(self).of(task_id).needles.clone();
+                    reason = Some(withhold(&redact(text), &needles));
+                }
+                ReviewAnswer::Revert(reason.clone())
+            }
             Answering::Comment => {
                 let text = body.text.as_deref().map(str::trim).unwrap_or_default();
                 if text.is_empty() || text.chars().count() > COMMENT_MAX {
@@ -841,6 +861,7 @@ impl Core {
                 .ok_or_else(|| CoreError::NotFound("merge".into()))?
                 .review_state,
             revert_commit: commit,
+            reason,
             candidate: correction.as_ref().map(|c| c.candidate.clone()),
             base: correction.map(|c| c.base),
         })
@@ -1256,6 +1277,11 @@ fn watch_row(record: &MergeRecord, scrub: &Scrub) -> wire::AutopilotWatchRow {
         review_state: record.review_state.clone(),
         needs_person: record.needs_person.as_deref().map(|n| scrub.text(n)),
         reverted_commit: record.reverted_commit.clone(),
+        reverted_reason: if record.review_state == "reverted" {
+            record.reverted_reason.as_deref().map(|r| scrub.text(r))
+        } else {
+            None
+        },
         merged_unix: record.merged_unix,
     }
 }

@@ -113,6 +113,7 @@ async fn history_with(rules: &str, edits: [&[(&'static str, &'static str)]; 4]) 
             comment: None,
             watch: "unknown".into(),
             reverted_commit: None,
+            reverted_reason: None,
             needs_person: None,
         };
         w.core.store.add_crew_merge(&record).unwrap();

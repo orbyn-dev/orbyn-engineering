@@ -83,6 +83,8 @@ pub struct MergeRecord {
     pub comment: Option<String>,
     pub watch: String,
     pub reverted_commit: Option<String>,
+    /// Why a person reverted it, scrubbed; none for a revert made without one.
+    pub reverted_reason: Option<String>,
     pub needs_person: Option<String>,
 }
 
@@ -151,6 +153,7 @@ pub(super) fn merge_row(row: &Row<'_>) -> rusqlite::Result<MergeRecord> {
         comment: row.get("comment")?,
         watch: row.get("watch")?,
         reverted_commit: row.get("reverted_commit")?,
+        reverted_reason: row.get("reverted_reason")?,
         needs_person: row.get("needs_person")?,
     })
 }
@@ -596,6 +599,17 @@ impl Store {
     /// holds no merge for records nothing at all. Either way the write is accepted, as it is for the escape store: a
     /// repeated revert is idempotent and a repair never clears history.
     pub fn set_merge_reverted(&self, task_id: &str, commit: &str) -> Result<()> {
+        self.set_merge_reverted_because(task_id, commit, None)
+    }
+
+    /// `set_merge_reverted` with the reason a person gave, written in the same transaction as the state. The reason is
+    /// already scrubbed by the caller.
+    pub fn set_merge_reverted_because(
+        &self,
+        task_id: &str,
+        commit: &str,
+        reason: Option<&str>,
+    ) -> Result<()> {
         self.commit(|tx, _| {
             let project: Option<String> = tx.query_row(
                 "SELECT t.project_id FROM crew_merges m JOIN crew_runs r ON r.task_id=m.task_id
@@ -610,9 +624,22 @@ impl Store {
                 super::crew_escape_retention::room_for_revert(tx, &project, unix_now())?;
             }
             tx.execute(
-                "UPDATE crew_merges SET review_state = 'reverted', reverted_commit = ?2, needs_person = NULL, reviewed_unix = ?3
-                 WHERE task_id = ?1 AND review_state != 'reverted'",
-                params![task_id, commit, unix_now()],
+                "UPDATE crew_merges SET review_state = 'reverted', reverted_commit = ?2, needs_person = NULL, reviewed_unix = ?3,
+                 reverted_reason = ?4 WHERE task_id = ?1 AND review_state != 'reverted'",
+                params![task_id, commit, unix_now(), reason],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// A forge revert is only queued when the person asks, and the merge reads `reverted` later, when the corrective PR
+    /// merges. The reason they gave is kept now, on the row, and the reads show it only once the state says `reverted`. A
+    /// new request replaces it, so a request without one clears it.
+    pub fn set_merge_revert_reason(&self, task_id: &str, reason: Option<&str>) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "UPDATE crew_merges SET reverted_reason = ?2 WHERE task_id = ?1 AND review_state != 'reverted'",
+                params![task_id, reason],
             )?;
             Ok(())
         })
