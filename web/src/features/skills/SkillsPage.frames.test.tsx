@@ -31,6 +31,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+// A card is a button named by its skill, then its description.
+const CARD = /^(orbyn-workflow|architect|tdd|social-content)/;
+const cardName = (card: HTMLElement) => CARD.exec(card.textContent ?? "")?.[1];
+
 it("t-skills: the library lists every skill as a card with its description, Built in and its category, under a count and the category filters", async () => {
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /orbyn-workflow/ });
@@ -40,14 +44,14 @@ it("t-skills: the library lists every skill as a card with its description, Buil
   expect(pills).toEqual(["All", "Workflow and planning", "Engineering practice", "Social content and visuals"]);
   expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("textbox", { name: "Search skills" })).toBeVisible();
-  const cards = [...document.querySelectorAll(".skills-card")];
-  expect(cards.map((card) => card.querySelector("strong")?.textContent)).toEqual(["orbyn-workflow", "architect", "tdd", "social-content"]);
+  const cards = screen.getAllByRole("button", { name: CARD });
+  expect(cards.map(cardName)).toEqual(["orbyn-workflow", "architect", "tdd", "social-content"]);
   expect(cards[0]).toHaveTextContent("Route engineering work through investigation, design, implementation and verification.");
-  expect(cards[0]!.querySelector(".skills-status")).toHaveTextContent("Built in");
-  expect(cards[0]!.querySelector(".skills-category")).toHaveTextContent("Workflow and planning");
+  expect(within(cards[0]!).getByText("Built in")).toBeVisible();
+  expect(within(cards[0]!).getByText("Workflow and planning")).toBeVisible();
   // A category filter narrows the grid.
   await userEvent.click(screen.getByRole("button", { name: "Engineering practice" }));
-  expect([...document.querySelectorAll(".skills-card strong")].map((one) => one.textContent)).toEqual(["architect", "tdd"]);
+  expect(screen.getAllByRole("button", { name: CARD }).map(cardName)).toEqual(["architect", "tdd"]);
   // The frame's Check for updates button and its "from this project" count are not drawn.
   expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
 });
