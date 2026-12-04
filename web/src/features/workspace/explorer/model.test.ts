@@ -251,6 +251,19 @@ describe("filterRows", () => {
     expect(filterRows(rows, "readme").map((row) => row.key)).toEqual(["p", "w", "r"]);
   });
 
+  it("explorer-filter: the search view opens every folder already read and draws no loading row for one not read", () => {
+    const levels = {
+      [levelKey("p", "w", "")]: level([entry("src", { kind: "directory" }), entry("docs", { kind: "directory" }), entry("a.ts")]),
+      [levelKey("p", "w", "src")]: level([entry("deep.ts")]),
+    };
+    const folded = keys(buildRows(base({ levels })));
+    expect(folded.some((row) => row.endsWith(":deep.ts"))).toBe(false);
+    const search = keys(buildRows(base({ levels, searchAll: true })));
+    expect(search.some((row) => row.endsWith(":deep.ts"))).toBe(true);
+    // A folder not read draws nothing; the filter then drops every non-file row, so a loading row never shows.
+    expect(search.some((row) => row === "loading:3:Loading files" || row === "loading:4:Loading files")).toBe(false);
+  });
+
   it("explorer-filter: an empty filter keeps every row and no match keeps none", () => {
     expect(filterRows(rows, "  ")).toBe(rows);
     expect(filterRows(rows, "redirx")).toEqual([]);

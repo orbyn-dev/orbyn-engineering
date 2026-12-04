@@ -109,15 +109,16 @@ export function Explorer({ route }: { route: Route }) {
 
   const repoLevels = useExplorer((state) => state.repoLevels);
   const [filter, setFilter] = useState("");
-  const allRows = useMemo(
-    () =>
-      buildRows({ projects, threads: byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs }),
+  const filtering = filter.trim() !== "";
+  const input = useMemo(
+    () => ({ projects, threads: byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs }),
     [projects, byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs],
   );
+  const allRows = useMemo(() => buildRows(input), [input]);
 
-  // The filter keeps the files already read that match, under the rows that lead to them; reads go on for every row.
-  const rows = useMemo(() => filterRows(allRows, filter), [allRows, filter]);
-  const filtering = filter.trim() !== "";
+  // The filter looks through every file already read, whatever its fold or page, and keeps the matches under the rows that lead
+  // to them. Folds and pages are left as they are, so clearing the filter restores the tree; reads go on for the ordinary rows.
+  const rows = useMemo(() => (filtering ? filterRows(buildRows({ ...input, searchAll: true }), filter) : allRows), [filtering, filter, input, allRows]);
 
   useExplorerWatch(allRows);
   // A checkout or commit made outside the app moves the branch a row draws.
