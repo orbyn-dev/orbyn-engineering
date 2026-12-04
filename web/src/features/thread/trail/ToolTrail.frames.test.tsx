@@ -587,6 +587,50 @@ describe("the tool-call frames", () => {
     expect(within(block).getByRole("button", { name: "Raw result" })).toBeInTheDocument();
   });
 
+  it("tc-fetch: a fetch leads with the host: the row reads Fetched and the host, the block has the host, one URL line, the returned text, then the time, Open in Browser, Copy link and Raw result", async () => {
+    const writeText = clipboard();
+    const url = "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html";
+    const result = "Redirects and forwards are common. If the destination comes from user input, check it against an allowlist, or refuse anything that points off-site…";
+    render(<Trail items={[call("WebFetch", { url }, 1100, { result })]} />);
+    const row = visible()[0]!;
+    expect(row).toHaveAccessibleName("Fetched cheatsheetseries.owasp.org 1.1s");
+    expect(row.querySelector(".tla")).toHaveTextContent("Fetched");
+    expect(row.querySelector(".tlb")).toHaveTextContent("cheatsheetseries.owasp.org");
+    expect(row.querySelector(".du")).toHaveTextContent(/^1\.1s$/);
+    await userEvent.click(row);
+    const block = blockOf(row);
+    expect(block.querySelector(".cm .cx")).toHaveTextContent("cheatsheetseries.owasp.org");
+    expect(block.querySelector(".cm svg")).not.toBeNull();
+    expect([...block.querySelector(".kvs")!.children].map((cell) => cell.textContent)).toEqual(["URL", url]);
+    expect(block.querySelector(".co.sans")).toHaveTextContent(result);
+    expect(block.querySelector(".cf .tfm")).toHaveTextContent(/^1\.1s$/);
+    expect(within(block).getByRole("button", { name: "Open in Browser" })).toBeInTheDocument();
+    await userEvent.click(within(block).getByRole("button", { name: "Copy link" }));
+    expect(writeText).toHaveBeenCalledWith(url);
+    expect(within(block).getByRole("button", { name: "Raw result" })).toBeInTheDocument();
+  });
+
+  it("tc-phone-list: groups read as full-width rows (Ran 3 commands, Read 4 files, Edited 2 files, Searched), and an opened group lists its commands in place", async () => {
+    render(<Trail items={[...commands(), ...reads(), ...edits(50), agents()]} />);
+    expect(names()).toEqual([
+      "Ran 3 commands 4.2s",
+      "Read 4 files 0.4s",
+      "Edited 2 files · +4 −3 0.1s",
+      "Searched for “AGENTS.md” · 18 results 0.3s",
+    ]);
+    await userEvent.click(visible()[0]!);
+    expect(names()).toEqual([
+      "Ran 3 commands 4.2s",
+      `${GIT} 0.1s`,
+      `${RG} 0.2s`,
+      `${NPM} 3.9s`,
+      "Read 4 files 0.4s",
+      "Edited 2 files · +4 −3 0.1s",
+      "Searched for “AGENTS.md” · 18 results 0.3s",
+    ]);
+    expect(visible()[0]).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("tc-subagent: a subagent is one row with its name and duration, its block shows the task and the result, and a running one has a spinner", async () => {
     freeze(6_000);
     render(

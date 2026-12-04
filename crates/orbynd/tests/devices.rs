@@ -546,7 +546,7 @@ async fn a_second_action_while_one_runs_is_device_busy_and_starts_no_tool() {
     let mut service = service(&dir);
     // The shared fake holds the first action open, so the second meets the service's
     // one-writer-per-device guard instead of racing it.
-    std::fs::write(dir.path().join("action_delay_ms"), "2000").unwrap();
+    std::fs::write(dir.path().join("action_hold"), "1").unwrap();
     let first = async {
         service
             .send(action_path(), json!({ "type": "button", "value": "home" }))
@@ -557,6 +557,12 @@ async fn a_second_action_while_one_runs_is_device_busy_and_starts_no_tool() {
         service
             .send(action_path(), json!({ "type": "button", "value": "back" }))
             .await
+    };
+    // The gate opens once the refused second action has answered, so the first one ends on state, not a timer.
+    let second = async {
+        let answer = second.await;
+        let _ = std::fs::remove_file(dir.path().join("action_hold"));
+        answer
     };
     let ((first_status, first_body), (second_status, second_body)) = tokio::join!(first, second);
     assert_eq!(first_status, 200, "{first_body}");

@@ -364,6 +364,60 @@ describe("App against the mock API", () => {
       render(<App />);
       expect(await screen.findByText("Updates aren't set up for this build.")).toBeInTheDocument();
     });
+
+    it("update-current: lists the app, the CLI and the Skills library up to date, each with its kind, and only the update rows get What’s new", async () => {
+      idle();
+      mock.patchUpdates({ library: { ...mock.updates.library, behind: 0, incoming: [] } });
+      const user = userEvent.setup();
+      render(<App />);
+      const pill = await screen.findByRole("button", { name: /Updates available/ });
+      expect(pill).toHaveTextContent("App 1 · Engines 1");
+      await user.click(pill);
+      const dialog = await screen.findByRole("dialog", { name: "Update everything" });
+      expect(within(dialog).getByRole("heading", { name: "Update everything" })).toBeVisible();
+      expect(within(dialog).getByText("Updates install one at a time; a running agent keeps going and picks up its CLI next turn.")).toBeVisible();
+      const [app, cli, library] = within(dialog).getAllByRole("listitem");
+      expect(app).toHaveTextContent("Orbyn Engineering0.1.0 → 0.2.0What’s newRestarts the app");
+      expect(cli).toHaveTextContent("Claude Code2.1.14 → 2.1.20CLI");
+      expect(library).toHaveTextContent("Skills library8ede3c40 · Up to dateLibrary");
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
+      expect(within(cli!).queryByRole("button", { name: "What’s new" })).toBeNull();
+      expect(within(library!).queryByRole("button", { name: "What’s new" })).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Not now" })).toBeVisible();
+      expect(within(dialog).getByRole("button", { name: "Update everything" })).toBeEnabled();
+    });
+
+    it("update-notes: opening What’s new on the app row shows its release notes inline and leaves the other rows collapsed", async () => {
+      idle();
+      const user = userEvent.setup();
+      render(<App />);
+      const dialog = await openDialog(user);
+      const [app, cli, library] = within(dialog).getAllByRole("listitem");
+      await user.click(within(app!).getByRole("button", { name: "What’s new" }));
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "true");
+      expect(within(app!).getByText("Faster thread loading")).toBeVisible();
+      expect(within(app!).getByText("Fixes terminal resize on Windows")).toBeVisible();
+      expect(within(library!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
+      expect(within(library!).queryByText("2 new changes")).toBeNull();
+      expect(within(cli!).queryByRole("button", { name: "What’s new" })).toBeNull();
+    });
+
+    it("update-notes-library: opening What’s new on the Skills library row lists the count, then each change with its short id", async () => {
+      idle();
+      const user = userEvent.setup();
+      render(<App />);
+      const dialog = await openDialog(user);
+      const [app, , library] = within(dialog).getAllByRole("listitem");
+      await user.click(within(library!).getByRole("button", { name: "What’s new" }));
+      expect(library).toHaveTextContent("Skills library8ede3c40 → a1b2c3d0What’s newLibrary");
+      expect(within(library!).getByText("2 new changes")).toBeVisible();
+      const changes = within(library!).getAllByRole("listitem");
+      expect(changes.map((change) => change.textContent)).toEqual([
+        "a1b2c3d Add statechart review guidance",
+        "d4e5f6a Tighten worktree cleanup rules",
+      ]);
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
+    });
   });
 
   it("walks a new person from empty state to a thread", async () => {

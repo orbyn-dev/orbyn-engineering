@@ -152,3 +152,26 @@ it("thread-run-no-reply, thread-run-no-reply-narrow: the run card says Run faile
 it("thread-run-session-lost, thread-run-session-lost-narrow: the run card says Run failed with the lost-conversation sentence and Resend, the line above the composer repeats it with Dismiss error, and neither has Retry or an error-code pill", () => {
   expectRunFailed(LOST);
 });
+
+it("x-side-error: a failed side question says Couldn’t answer with the service's words and a Retry that asks it again", async () => {
+  const user = userEvent.setup();
+  const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+  useWorkspace.setState({
+    threads: {
+      t: {
+        id: "t", project_id: "p", title: "Side chat", engine: "claude", model: null, cwd: "/fixture", worktree: null,
+        skill_profile: null, scratch: false, active_run: null, last_run_state: "failed", created_at: "", updated_at: "",
+        lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
+          position: 0, parent_thread_id: "main", relation: "side", permission_mode: "supervised" },
+      },
+    },
+  });
+  view(failedLog("The provider timed out."));
+  const notice = screen.getByRole("alert");
+  expect(within(notice).getByText("Couldn’t answer")).toBeInTheDocument();
+  expect(within(notice).getByText("The provider timed out.")).toBeInTheDocument();
+  expect(within(notice).queryByText("Run failed")).toBeNull();
+  await user.click(within(notice).getByRole("button", { name: "Retry" }));
+  expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+  useWorkspace.setState({ threads: {} });
+});
