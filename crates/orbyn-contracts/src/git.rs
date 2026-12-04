@@ -63,6 +63,26 @@ pub struct BranchInfo {
 }
 }
 
+wire_enum! {
+pub enum ProjectPullStatus {
+    /// The branch moved: the pull brought commits in.
+    Pulled,
+    /// The branch was already at its upstream; nothing changed.
+    UpToDate,
+}
+}
+
+wire! {
+/// What `POST /api/projects/{id}/pull` did, so a caller can say it: the project's checkout fast-forwarded or was already current.
+pub struct ProjectPull {
+    pub status: ProjectPullStatus,
+    /// The branch that was pulled.
+    pub branch: String,
+    /// The ref it tracks, such as `origin/main`.
+    pub upstream: String,
+}
+}
+
 wire! {
 /// The checked-out state the VCS `refreshStatus` handler reads now, not from a kept
 /// answer: the branch or detached HEAD, its tracking ref and distance, and the

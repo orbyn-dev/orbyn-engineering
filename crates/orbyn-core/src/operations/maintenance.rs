@@ -223,7 +223,11 @@ impl Core {
     }
 
     /// Fast-forwards a clean default branch. Anything else is left alone.
-    pub async fn pull_project(&self, project_id: &str, actor: &str) -> Result<()> {
+    pub async fn pull_project(
+        &self,
+        project_id: &str,
+        actor: &str,
+    ) -> Result<orbyn_contracts::ProjectPull> {
         let project = self.store.project(project_id)?;
         if !project.trusted {
             return Err(CoreError::FolderUntrusted);
@@ -234,6 +238,26 @@ impl Core {
                 "This checkout has local changes.".into(),
             ));
         }
+        let branch = text(&git(cwd, &["branch", "--show-current"]).await?);
+        if branch.is_empty() {
+            return Err(CoreError::Invalid(
+                "This checkout is not on a branch.".into(),
+            ));
+        }
+        // The configured upstream, read from the branch's own settings: its remote-tracking ref may be missing, and the
+        // pull's fetch is what brings it back.
+        let upstream = configured_upstream(cwd, &branch).await;
+        if upstream.is_empty() {
+            return Err(CoreError::Invalid(
+                "This branch has no upstream to pull from.".into(),
+            ));
+        }
+        // A branch with no commit yet has no HEAD to read: the pull creates it.
+        let before = git(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])
+            .await
+            .ok()
+            .map(|raw| text(&raw))
+            .filter(|head| !head.is_empty());
         self.store.append_audit(&AuditRecord {
             actor: actor.to_owned(),
             action: "git.pull".into(),
@@ -249,8 +273,17 @@ impl Core {
             &["pull", "--ff-only", "-q"],
             Duration::from_secs(120),
         )
-        .await
-        .map(|_| ())
+        .await?;
+        let after = text(&git(cwd, &["rev-parse", "HEAD"]).await?);
+        Ok(orbyn_contracts::ProjectPull {
+            status: if before.as_deref() == Some(after.as_str()) {
+                orbyn_contracts::ProjectPullStatus::UpToDate
+            } else {
+                orbyn_contracts::ProjectPullStatus::Pulled
+            },
+            branch,
+            upstream,
+        })
     }
 
     /// One pass of automatic pull, for projects that asked. Only a checkout sitting
@@ -647,8 +680,98 @@ async fn git_rule_reason(
     }
 }
 
+/// One git config value of this checkout, empty when it is not set.
+async fn config_value(cwd: &Path, key: &str) -> String {
+    git(cwd, &["config", "--get", key])
+        .await
+        .map(|raw| text(&raw))
+        .unwrap_or_default()
+}
+
+/// The name the branch's upstream goes by, empty when the branch has none. Git's own answer wins while the remote-tracking
+/// ref exists; otherwise it comes from the branch's settings: a branch with no remote has none, and
+/// the remote's fetch mapping says where its branches land (`refs/heads/*` into `refs/remotes/company/*` makes `company/main`).
+async fn configured_upstream(cwd: &Path, branch: &str) -> String {
+    if let Ok(raw) = git(
+        cwd,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .await
+    {
+        let name = text(&raw);
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    let merge = config_value(cwd, &format!("branch.{branch}.merge")).await;
+    if merge.is_empty() {
+        return String::new();
+    }
+    let remote = config_value(cwd, &format!("branch.{branch}.remote")).await;
+    if remote == "." {
+        return merge
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&merge)
+            .to_owned();
+    }
+    if remote.is_empty() {
+        // `git pull` itself refuses a branch with a merge setting and no remote, so there is nothing to name.
+        return String::new();
+    }
+    let fetch = git(
+        cwd,
+        &["config", "--get-all", &format!("remote.{remote}.fetch")],
+    )
+    .await
+    .map(|raw| text(&raw))
+    .unwrap_or_default();
+    let tracked = fetch.lines().find_map(|spec| map_refspec(spec, &merge));
+    match tracked {
+        Some(target) => target
+            .strip_prefix("refs/remotes/")
+            .unwrap_or(&target)
+            .to_owned(),
+        None => format!(
+            "{remote}/{}",
+            merge.strip_prefix("refs/heads/").unwrap_or(&merge)
+        ),
+    }
+}
+
+/// Where a fetch refspec such as `+refs/heads/*:refs/remotes/company/*` puts one remote ref; `None` when it does not match.
+fn map_refspec(spec: &str, reference: &str) -> Option<String> {
+    let (source, destination) = spec.trim_start_matches('+').split_once(':')?;
+    match (source.split_once('*'), destination.split_once('*')) {
+        (Some((head, tail)), Some((to_head, to_tail))) => {
+            let middle = reference.strip_prefix(head)?.strip_suffix(tail)?;
+            Some(format!("{to_head}{middle}{to_tail}"))
+        }
+        (None, None) if source == reference && !destination.is_empty() => {
+            Some(destination.to_owned())
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_fetch_refspec_maps_a_remote_branch_to_its_tracking_ref() {
+        use super::map_refspec;
+        assert_eq!(
+            map_refspec("+refs/heads/*:refs/remotes/company/*", "refs/heads/main").as_deref(),
+            Some("refs/remotes/company/main")
+        );
+        assert_eq!(
+            map_refspec("refs/heads/main:refs/remotes/o/trunk", "refs/heads/main").as_deref(),
+            Some("refs/remotes/o/trunk")
+        );
+        assert_eq!(
+            map_refspec("+refs/tags/*:refs/tags/*", "refs/heads/main"),
+            None
+        );
+    }
+
     use super::*;
     use crate::CoreConfig;
     use crate::testing::TempDir;
