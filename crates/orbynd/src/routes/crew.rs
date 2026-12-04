@@ -898,7 +898,7 @@ async fn revert_check(
     State(state): State<AppState>,
     Path(task_id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.autopilot_revert_check(&task_id)?))
+    Ok(Json(state.core.autopilot_revert_check(&task_id).await?))
 }
 
 async fn answer(

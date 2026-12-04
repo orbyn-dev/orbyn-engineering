@@ -281,6 +281,17 @@ pub struct AutopilotLaterMerge {
     pub task_id: String,
     pub merge_commit: String,
     pub risk: AutopilotRisk,
+    /// The core's verdict: this merge changed a file the reverted merge also changed, or the core could not read either
+    /// merge's files (it then assumes the worst). A revert alone is refused while any later merge depends.
+    pub depends: bool,
+}
+}
+
+wire_enum! {
+/// What a revert takes with it: `alone` (the default) or `with_later`, which also reverts every later merge that depends on it.
+pub enum AutopilotRevertScope {
+    Alone,
+    WithLater,
 }
 }
 
@@ -327,6 +338,10 @@ pub struct AutopilotAnswerBody {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reason: Option<String>,
+    /// For the revert answer only: `alone` (when absent) or `with_later`. Any other answer refuses it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub scope: Option<AutopilotRevertScope>,
 }
 }
 
@@ -343,6 +358,10 @@ pub struct AutopilotAnswered {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reason: Option<String>,
+    /// The revert commits made, in the order made (oldest first). One for a revert alone, several for `with_later`; empty for
+    /// every other answer and for a forge merge, whose corrective PR is only queued.
+    #[serde(default)]
+    pub revert_commits: Vec<String>,
     /// For a revert of a forge merge: the exact commit the corrective PR will push.
     #[serde(default)]
     #[ts(optional = nullable)]

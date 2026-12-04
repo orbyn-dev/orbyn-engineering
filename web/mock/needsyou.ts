@@ -424,7 +424,8 @@ export function createNeedsYouMock() {
       if (route === "comment" && (text.length === 0 || text.length > 2000)) return { status: 400, body: { code: "invalid_input", message: "A comment is 1 to 2000 characters." } };
       answered.add(task);
       const state = route === "looks-good" ? "looks_good" : route === "comment" ? "commented" : "reverted";
-      const done: AutopilotAnswered = { task_id: task, review_state: state, ...(route === "revert" ? { revert_commit: "c0ffee1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b" } : {}) };
+      const commit = "c0ffee1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b";
+      const done: AutopilotAnswered = { task_id: task, review_state: state, revert_commits: route === "revert" ? [commit] : [], ...(route === "revert" ? { revert_commit: commit } : {}) };
       return { status: 200, body: done };
     }
 
