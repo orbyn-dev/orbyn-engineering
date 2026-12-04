@@ -50,6 +50,7 @@ mod close_lead;
 mod code_mode;
 mod code_mode_cancel;
 mod code_mode_replay;
+mod comment_preview;
 mod confined;
 mod core;
 mod could_not_start;

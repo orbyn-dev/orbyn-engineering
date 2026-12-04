@@ -818,9 +818,15 @@ apart from the worker's own run folder, checkout and library, so the Orbyn SQLit
 shut. What [#441](https://github.com/orbyn-dev/orbyn-engineering/issues/441) still holds is the rest: Windows and Linux have no such
 restriction, so a worker is refused there instead.
 Reads: `GET /api/crew/preview`, `/autopilot` (modes, `confirmed`), `/autopilot/guards`, `/autopilot/risk/{task}`, `/autopilot/review` (with KC3's
-`waiting_elsewhere`: the one needs-you field's items this queue does not answer, by kind, never a second rule),
+`waiting_elsewhere`: the one needs-you field's items this queue does not answer, by kind, never a second rule; every item carries
+`review_state`, `pending` while it waits or `reverted`, and a reverted merge stays in the read below what waits, with `reverted_by`
+(`crew` when the watch on main reverted it by itself, else `person`), `revert_commit`, `revert_task_id` (the corrective task of a forge
+revert) and `reverted_reason`, which stays empty until the store keeps a revert reason; a merge answered with Looks good or Comment leaves the read),
 `/autopilot/review/{task}/revert-check` (later merges), `/autopilot/merge-queue` (with what goes next), `/autopilot/watch`,
 `/autopilot/digest?hours=`, `/autopilot/digest/schedule` (from issue #806: the stored send time), `/approvals` (the ledger, newest first), `/stops` (trip wires), `/trust` (revert rates by area, by engine and, from slice 4g, by reviewer; `?project=` limits it to one repository) and, from slice 4j, `/autopilot/areas`, `/autopilot/areas/history` and `/autopilot/thresholds`.
+`POST /autopilot/review/{task}/comment-preview` (body `{merge_commit, text}`, answer `{brief}`) is a read in a POST: it checks the merge, the whole
+commit and the comment's bounds as the comment does, builds the fix task's brief with the same function the comment uses (`comment_fix_draft`) and
+stores, starts and logs nothing. It is class Local, local only, and marked as a change so an agent cannot ask it.
 Lists take `limit` (1 to 200) and `offset`. Changes, each through the core function that holds the rule and local only:
 `PUT /autopilot/mode`, `POST /autopilot/confirm`, `POST /autopilot/review/{task}/{looks-good,comment,revert}`, and, from issue #806, `POST /autopilot/digest/schedule/set`.
 
@@ -831,6 +837,28 @@ the one reverted, when the branch is checked out anywhere (a dirty checkout incl
 The merge's repository and branch come from the stored merge, and the request names the whole merge commit it was shown (a prefix is
 refused). Answers are taken one at a time and the merge is read inside that lock, so two reverts act once, and a merge that was
 reverted stays reverted. Every free-text field and stored JSON value is redacted and has the task's key withheld on the way out.
+
+A revert may carry a `reason` (`POST .../revert` body `{merge_commit, reason?}`): 1 to 2000 characters once trimmed, else 400; the other
+two answers refuse one. It is redacted and has the task's key withheld before it is stored, in the same transaction that marks the merge
+reverted (`crew_merges.reverted_reason`, migration 100). The answer returns it as `reason`, and `GET /autopilot/watch` rows return it as
+`reverted_reason` once the merge reads `reverted`; a revert made by the watch has none. For a forge merge the reason is kept only after the corrective PR is queued for that request (a request that fails leaves the stored reason as it was; a later request that reuses the queued correction replaces it, or clears it when it has none) and read only after it merges. `GET .../revert-check` returns `revert_estimate: {usd?, tokens?, minutes?} | null`.
+It is `null` today: the core stores no duration or engine use for a revert, and the original task's cost is never reused.
+
+**Revert with later merges.** `GET .../revert-check` marks each later merge `depends: true|false`. A later merge depends on the one
+reverted when the files it changed intersect the files that merge changed: each merge's files are
+`git diff-tree -r --name-only --no-renames -z <before_commit> <merge_commit>` in the repository the merge record names. This
+file-level overlap is a deliberately conservative proxy, not a proof of a real dependency. When either merge's files cannot be read,
+the later merge depends (fail closed; there is no note field to say so). The revert body takes `scope`: `alone` (the default) or
+`with_later`. `alone` is refused with a 400 ("N later merges depend on this one ...") while any later merge depends, with no
+downgrade to a warning; the refusal and the check use the same function, so they agree. `with_later` reverts the merge together with
+every later non-reverted merge that depends on it, transitively (a merge that overlaps a dependent's files goes too), newest first,
+one revert commit per merge, each through the single-merge revert (its own checks, compare-and-swap and record) under the one merge
+lock; the same `reason` is stored on each. The answer's `revert_commits` lists the commits in the order made (one for `alone`),
+and `revert_commit` is the last, the revert of the merge asked about. If a revert in the run fails, the run stops and the answer is a
+400 naming the commits already made and the merge that stopped it; those reverts stand (the branch moved and those merges read
+`reverted`), none is undone, and the rest are not attempted. A forge merge takes `alone` only (its corrective PR is queued, not made),
+and `with_later` on one is refused. The guard is on this answer; the core's own `crew_answer_review` and the watch's automatic
+revert are unchanged. The check lists at most 50 later merges; the refusal counts all of them.
 
 The marker `crew::changes` lists the Crew routes that change state, as `account::changes` does for the account, and N1 refuses an agent's
 request to any of them (or to any path under `/api/crew` that is not a listed read) in every mode. The route-table test checks the list

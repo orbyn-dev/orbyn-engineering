@@ -391,6 +391,7 @@ fn merged_elsewhere(r: &Rig, name: &str, merged: i64) -> String {
             comment: None,
             watch: "unknown".into(),
             reverted_commit: None,
+            reverted_reason: None,
             needs_person: None,
         })
         .unwrap();
