@@ -34,11 +34,11 @@ import { startProject, type PullFixture, type Service } from "./service";
  * follows the merged UI and the mock test. The unnamed primary row is the ordinary one-repository case,
  * asserted in the last test.
  *
- * Same-number fixtures: the stand-in cannot hold two different #31s, one per repository, because its
- * pulls are one global list keyed by number. It does allow the same #31 to be linked in both
- * repositories (the service stores links per repository and `gh pr view 31` ignores cwd), so this spec
- * exercises the same-number case with the one fixture. Titles and URLs are therefore identical across
- * the two rows; only the repository names distinguish them, which is exactly what clause (3) needs.
+ * Same-number fixtures: the stand-in keeps one pull fixture per number unless a fixture names `repoDir`, the folder
+ * of the one checkout it belongs to; `gh pr view` then answers from the fixture of the folder it runs in. The first
+ * four tests link the ONE #31 in both repositories. The last test links #41 in both, with a different title in each
+ * (the second repository's fixture carries `repoDir: "second-repo"`), so the two rows differ by title and not only
+ * by repository name. Those fixtures are `unlisted`: `gh pr list` omits them, so no branch can auto-link them.
  */
 
 test.setTimeout(120_000);
@@ -56,8 +56,8 @@ const SPLIT_PRIMARY_TITLE = "Primary's forty-one";
 const SPLIT_SECOND_TITLE = "Second's forty-one";
 
 const fixtures: PullFixture[] = [
-  { number: SPLIT_PULL, title: SPLIT_PRIMARY_TITLE, headRefName: "split-primary", baseRefName: "main", author: { login: "ada" } },
-  { number: SPLIT_PULL, title: SPLIT_SECOND_TITLE, headRefName: "split-second", baseRefName: "main", author: { login: "grace" }, repoDir: "second-repo" },
+  { number: SPLIT_PULL, title: SPLIT_PRIMARY_TITLE, headRefName: "split-primary", baseRefName: "main", author: { login: "ada" }, unlisted: true },
+  { number: SPLIT_PULL, title: SPLIT_SECOND_TITLE, headRefName: "split-second", baseRefName: "main", author: { login: "grace" }, repoDir: "second-repo", unlisted: true },
   {
     number: SHARED_PULL,
     title: SHARED_TITLE,

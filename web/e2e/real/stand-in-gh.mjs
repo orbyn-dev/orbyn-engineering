@@ -417,7 +417,8 @@ switch (route) {
     // non-zero exit. The service reports that in the list's per-project `failed` rows instead of failing the whole
     // read. Off by default; set and cleared through the service's `ghEdit(0, …)` helper, like `delayMs`.
     if (state.pullListError) fail(state.pullListError);
-    out(state.pulls.filter((entry) => (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
+    // A fixture marked `unlisted` is reachable by number (`pr view`) but not in the list, so it cannot be auto-linked by branch.
+    out(state.pulls.filter((entry) => !entry.unlisted && (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
     break;
   case "pr view":
     out(view(pull(args[2])));
