@@ -517,7 +517,7 @@ impl Forgejo {
         match total {
             // A total no larger than the page read says nothing: some releases set `X-Total-Count` to the length of the
             // page returned, so it counts only when it exceeds that page and the pages can be counted from it.
-            Some(total) if total > first.len() as u64 => {
+            Some(total) if !first.is_empty() && total > first.len() as u64 => {
                 let size = first.len() as u64;
                 let pages = u32::try_from(total.div_ceil(size))
                     .unwrap_or(u32::MAX)

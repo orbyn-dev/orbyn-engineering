@@ -265,3 +265,10 @@ async fn a_page_budget_that_stops_short_of_the_start_is_unknown_not_a_partial_ta
     let detail = reader(&server).get("grp/proj", "5").await.unwrap();
     assert!(detail.activity.is_empty());
 }
+
+#[tokio::test]
+async fn an_empty_first_page_with_a_total_is_no_activity_not_a_panic() {
+    let server = answering(|_| Reply::json(&json!([])).header("x-total-count", "1")).await;
+    let detail = reader(&server).get("grp/proj", "5").await.unwrap();
+    assert!(detail.activity.is_empty());
+}
