@@ -108,7 +108,7 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
     <div className="iss-views">
       {store.views.length === 0 ? <p className="iss-quiet iss-view-none">No saved views yet.</p> : (
         <ul className="iss-view-list">
-          {store.views.map((view) => {
+          {store.views.map((view, index) => {
             const mine = mode.kind !== "list" && mode.name === view.name ? mode : null;
             if (mine?.kind === "rename") {
               return (
@@ -132,8 +132,8 @@ export function ViewsPanel({ query, sortOffered, store, applied, onApplied, onAp
             const open = menuFor === view.name;
             return (
               <li key={view.name} className="iss-view-row">
-                <button type="button" className="iss-pick" aria-pressed={view.name === applied} aria-label={view.name} aria-describedby={`${prefix}-${view.name}`} onClick={() => { onApplied(view.name); onApply(queryOf(view, query.tracker, sortOffered)); dismiss(); }}>
-                  <span className="iss-pick-name"><b>{view.name}</b><span id={`${prefix}-${view.name}`}>{summary(view)}</span></span>
+                <button type="button" className="iss-pick" aria-pressed={view.name === applied} aria-label={view.name} aria-describedby={`${prefix}-row-${index}`} onClick={() => { onApplied(view.name); onApply(queryOf(view, query.tracker, sortOffered)); dismiss(); }}>
+                  <span className="iss-pick-name"><b>{view.name}</b><span id={`${prefix}-row-${index}`}>{summary(view)}</span></span>
                   {view.name === applied ? <Check size={14} aria-hidden /> : null}
                 </button>
                 <IconButton label={`More actions for ${view.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setMenuFor(open ? null : view.name)}><MoreHorizontal size={14} aria-hidden /></IconButton>
