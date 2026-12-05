@@ -85,6 +85,19 @@ pub struct FlowRunPull {
 }
 
 wire! {
+/// One step of the worker's own plan, as its engine last reported it (`docs/crew-run-page.md`). Redacted, at most 200
+/// characters.
+pub struct FlowRunStep {
+    /// The step as the worker wrote it.
+    pub step: String,
+    /// The engine whose worker reported the plan.
+    pub engine: String,
+    /// `pending`, `running` or `completed`.
+    pub status: String,
+}
+}
+
+wire! {
 /// One work task's run as its own page shows it. A read: no write, no process, no file. It is listed in
 /// `orbyn_core::crew::changes::READS`, so Autopilot's rule does not treat it as a change.
 pub struct FlowRunPage {
@@ -108,6 +121,10 @@ pub struct FlowRunPage {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub pull: Option<FlowRunPull>,
+    /// The worker's last plan, at most 30 steps. Absent when its engine reported none: the page never invents one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub plan: Option<Vec<FlowRunStep>>,
     /// A list or a check's text was cut at its cap.
     pub truncated: bool,
 }
