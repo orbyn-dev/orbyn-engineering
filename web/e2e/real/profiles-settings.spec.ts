@@ -20,6 +20,7 @@ const saved = async () => (await service.api<Profile[]>("GET", "/api/profiles"))
 
 test("duplicate a built-in, rename the copy and delete it from the profiles list", async ({ page }) => {
   test.setTimeout(90_000);
+  const region = page.getByRole("region", { name: "Execution profiles" });
   const writes: string[] = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
@@ -30,8 +31,8 @@ test("duplicate a built-in, rename the copy and delete it from the profiles list
   await expect(page.getByText("No profiles yet")).toBeVisible({ timeout: 30_000 });
   expect(await saved()).toEqual([]);
   await page.getByRole("button", { name: "Start from Careful" }).click();
-  await page.getByRole("textbox", { name: "Name" }).fill("Mine");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Mine");
+  await region.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved Mine." })).toBeVisible();
   await expect.poll(async () => (await saved()).map((one) => one.name)).toEqual(["Mine"]);
 
@@ -45,8 +46,8 @@ test("duplicate a built-in, rename the copy and delete it from the profiles list
   // Rename through Edit.
   await list.getByRole("button", { name: "Actions for Mine" }).click();
   await page.getByRole("menuitem", { name: "Edit" }).click();
-  await page.getByRole("textbox", { name: "Name" }).fill("Mine renamed");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Mine renamed");
+  await region.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(async () => (await saved()).map((one) => one.name)).toEqual(["Mine renamed"]);
 
   // Delete asks first; Cancel changes nothing, Delete removes it.
