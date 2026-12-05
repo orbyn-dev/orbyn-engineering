@@ -39,6 +39,23 @@ it("posts the push body to the push route", async () => {
   expect(JSON.parse(String(init?.body))).toEqual({ app: "com.acme.orders", payload: '{"aps":{}}' });
 });
 
+it("reads the elements with the encoded device id, a GET and no body", async () => {
+  const fetching = answer(200, { elements: [], truncated: false });
+  vi.stubGlobal("fetch", fetching);
+  const list = await deviceToolsApi().elements("android:Pixel Fold/1");
+  expect(list).toEqual({ elements: [], truncated: false });
+  const [url, init] = fetching.mock.calls[0]!;
+  expect(new URL(String(url), "http://x").pathname).toBe("/api/devices/android%3APixel%20Fold%2F1/elements");
+  expect(init?.method).toBe("GET");
+  expect(init?.body).toBeUndefined();
+});
+
+it("keeps the service's own sentence when the elements read fails", async () => {
+  vi.stubGlobal("fetch", answer(504, { code: "tool_timeout", message: "The device did not answer in time." }));
+  const failure = await deviceToolsApi().elements("android:Pixel_8").catch((error: unknown) => error);
+  expect(failure).toMatchObject({ status: 504, message: "The device did not answer in time." });
+});
+
 it("lets a 404 through, because it is the older-service signal the drawer falls back on", async () => {
   vi.stubGlobal("fetch", answer(404, { code: "not_found", message: "No such route." }));
   const failure = await deviceToolsApi().read("ios:7C2D-0001").catch((error: unknown) => error);
@@ -54,7 +71,8 @@ it("does not mistake another failure for the missing route", async () => {
   expect(toolsRouteMissing(failure)).toBe(false);
 });
 
-it("sends the person key on the two writes and never on the read", () => {
+it("sends the person key on the two writes and never on a read", () => {
+  expect(sendsPersonKey("GET", "/api/devices/android%3APixel_8/elements")).toBe(false);
   expect(sendsPersonKey("GET", "/api/devices/ios%3A7C2D-0001/tools")).toBe(false);
   expect(sendsPersonKey("PUT", "/api/devices/ios%3A7C2D-0001/tools")).toBe(true);
   expect(sendsPersonKey("POST", "/api/devices/ios%3A7C2D-0001/push")).toBe(true);

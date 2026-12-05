@@ -12,6 +12,8 @@ import { openPanelTab, startProject, type Service } from "./service";
  * then presses one control at a time — appearance, text size, a preset location and a permission — and asserts each
  * exact PUT body, its 200 answer, the x-orbyn-person header, and the matching adb argv and state file the fixture kept.
  *
+ * The Accessibility tab (show elements) reads `GET /elements` only when Read again is pressed, from the fixture's default dump.
+ *
  * Not covered: iOS (the fixture never lists a simulator here), push (`POST /api/devices/{id}/push` is iOS-only), a
  * real adb or emulator (the fixture is a stand-in that records argv and writes the state files; no device is touched),
  * free-coordinate locations, the Deny/revoke permission direction, and controls the service did not list.
@@ -23,6 +25,7 @@ const SERIAL = "emulator-5554";
 const APP = "com.example.app";
 const TOOLS_PATH = `/api/devices/${PIXEL_ID}/tools`;
 const ACTIONS_PATH = `/api/devices/${PIXEL_ID}/actions`;
+const ELEMENTS_PATH = `/api/devices/${PIXEL_ID}/elements`;
 const ANDROID_CONTROLS = ["appearance", "increase_contrast", "reduce_motion", "text_size", "location", "permissions"];
 const PLACES = ["Cupertino", "San Francisco", "London", "Tokyo", "Sydney"];
 const ANDROID_PERMISSIONS = [
@@ -377,4 +380,41 @@ test("a permission press grants an installed app the service's permission consta
   await expectAdb("-s", SERIAL, "shell", "pm", "list", "packages", "-3");
   await expectAdb("-s", SERIAL, "shell", "pm", "grant", APP, "android.permission.CAMERA");
   expect(adbCount("-s", SERIAL, "shell", "pm", "grant", APP, "android.permission.CAMERA")).toBe(1);
+});
+
+// H26 show elements: nothing reads until Read again is pressed; one press is one Local GET, drawn from the stand-in adb's dump.
+test("the Accessibility tab reads the element list only when Read again is pressed", async ({ page }) => {
+  const panel = await openPixel(page);
+  const drawer = await openDrawer(page, panel);
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "GET" && pathOf(request.url()) === ELEMENTS_PATH) asked.push(request.url());
+  });
+  await drawer.getByRole("tab", { name: "Accessibility", exact: true }).click();
+  await expect(drawer.getByText("Elements on screen", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("Not read yet", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("switch", { name: "Show elements" })).toHaveCount(0);
+  expect(asked).toHaveLength(0);
+  expect(adbCount("-s", SERIAL, "exec-out", "uiautomator", "dump", "/dev/tty")).toBe(0);
+
+  const answered = page.waitForResponse((response) =>
+    response.request().method() === "GET" && pathOf(response.url()) === ELEMENTS_PATH);
+  await drawer.getByRole("button", { name: "Read again", exact: true }).click();
+  const response = await answered;
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({
+    elements: [
+      { label: "Sign in", role: "Button", bounds: { left: 100, top: 200, right: 500, bottom: 320 } },
+      { label: "Open menu", role: "ImageButton", bounds: { left: 10, top: 20, right: 110, bottom: 120 } },
+    ],
+    truncated: false,
+  });
+  await expect(drawer.getByText("2 elements on the screen now", { exact: true })).toBeVisible();
+  const rows = drawer.getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toHaveText("Sign inButton · 400 × 120 · at 100, 200");
+  await expect(rows.nth(1)).toHaveText("Open menuImageButton · 100 × 100 · at 10, 20");
+  expect(asked).toHaveLength(1);
+  await expectAdb("-s", SERIAL, "exec-out", "uiautomator", "dump", "/dev/tty");
+  expect(adbCount("-s", SERIAL, "exec-out", "uiautomator", "dump", "/dev/tty")).toBe(1);
 });

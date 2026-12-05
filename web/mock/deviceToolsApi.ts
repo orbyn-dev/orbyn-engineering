@@ -5,6 +5,7 @@
  * the service's own sentences, and records every write so a test can prove one press made one change.
  */
 import { ApiFailure } from "../src/api/client.ts";
+import type { DeviceElements } from "../src/generated/DeviceElements.ts";
 import type { DeviceToolChange } from "../src/generated/DeviceToolChange.ts";
 import type { DeviceToolsState } from "../src/generated/DeviceToolsState.ts";
 import type { PushOutcome } from "../src/generated/PushOutcome.ts";
@@ -54,6 +55,7 @@ const STATUS: Record<string, [number, string]> = {
   action_unsupported: [422, "This device cannot do that."],
   tool_failed: [502, "The device tool could not do that. Try again."],
   tool_timeout: [504, "The device did not answer in time."],
+  tool_missing: [409, "Android tools were not found. Install Android platform-tools and the emulator."],
   tool_output_too_large: [413, "The device sent more than Orbyn can read."],
 };
 
@@ -89,6 +91,23 @@ const apply = (state: DeviceToolsState, change: DeviceToolChange): DeviceToolsSt
   return next;
 };
 
+/** The login screen of the frames: six labelled elements, one of them a password field the service has hidden. */
+export function deviceElementsFixture(): DeviceElements {
+  const one = (label: string, role: string, left: number, top: number, width: number, height: number) =>
+    ({ label, role, bounds: { left, top, right: left + width, bottom: top + height } });
+  return {
+    elements: [
+      one("Sign in", "Button", 48, 520, 192, 32),
+      one("Email", "EditText", 48, 300, 192, 40),
+      one("[hidden: password field]", "EditText", 48, 352, 192, 40),
+      one("Forgot password?", "TextView", 48, 404, 120, 20),
+      one("Back", "ImageButton", 8, 56, 40, 40),
+      one("Create account", "Button", 48, 568, 192, 32),
+    ],
+    truncated: false,
+  };
+}
+
 export interface DeviceToolsApiMock extends DeviceToolsApi {
   /** How many reads answered or failed. */
   readonly reads: number;
@@ -96,6 +115,14 @@ export interface DeviceToolsApiMock extends DeviceToolsApi {
   readonly writes: DeviceToolChange[];
   /** Every push request the drawer sent, in order (a refused push included). */
   readonly pushes: PushRequest[];
+  /** Every id the drawer asked `elements` for, in order (a failed read included). */
+  readonly elementReads: string[];
+  /** What the next reads answer; the default is the login screen. */
+  setElements(elements: DeviceElements): void;
+  /** Make the next elements read fail with this code. */
+  failNextElements(code: string | null): void;
+  /** Holds the next elements read until the returned function runs. */
+  holdNextElements(): () => void;
   /** The current state, copied. */
   readState(): DeviceToolsState;
   setState(state: DeviceToolsState): void;
@@ -127,6 +154,11 @@ export function createDeviceToolsApiMock(init: {
   let gate: Promise<void> | null = null;
   let release: (() => void) | null = null;
   let reads = 0;
+  let elements: DeviceElements = deviceElementsFixture();
+  let elementsFail: string | null = null;
+  let elementsGate: Promise<void> | null = null;
+  let elementsRelease: (() => void) | null = null;
+  const elementReads: string[] = [];
   const writes: DeviceToolChange[] = [];
   const pushes: PushRequest[] = [];
   const wait = () => new Promise<void>((resolve) => setTimeout(resolve, init.delayMs ?? 0));
@@ -135,6 +167,18 @@ export function createDeviceToolsApiMock(init: {
     get reads() { return reads; },
     writes,
     pushes,
+    elementReads,
+    setElements(next) { elements = structuredClone(next); },
+    failNextElements(code) { elementsFail = code; },
+    holdNextElements() {
+      elementsGate = new Promise<void>((resolve) => { elementsRelease = resolve; });
+      return () => {
+        const go = elementsRelease;
+        elementsGate = null;
+        elementsRelease = null;
+        go?.();
+      };
+    },
     readState: () => clone(state),
     setState(next) { state = clone(next); },
     failNextRead(code) { readFail = code; },
@@ -168,6 +212,16 @@ export function createDeviceToolsApiMock(init: {
       if (code !== null) refuse(code);
       state = apply(state, change);
       return clone(state);
+    },
+    async elements(id) {
+      elementReads.push(id);
+      await wait();
+      const held = elementsGate;
+      if (held) await held;
+      const code = take(elementsFail);
+      elementsFail = null;
+      if (code !== null) refuse(code);
+      return structuredClone(elements);
     },
     async push(_id, body) {
       pushes.push(structuredClone(body));

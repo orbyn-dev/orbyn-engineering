@@ -152,6 +152,12 @@
 .dt-planned { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; }
 .dt-planned p { margin: 0; color: var(--color-muted); font-size: var(--text-meta); line-height: 1.5; }
 
+/* Show elements (frames device-tools-accessibility-elements and its states). */
+.dt-element-list { margin: 0; padding: 0; list-style: none; }
+.dt-elements-dim { opacity: 0.5; }
+.dt-spin { margin-right: 8px; vertical-align: middle; }
+.dt-body > .dt-error { margin-top: 6px; }
+
 /* The platform table (device-tools-platforms): what the tabs promise, not a claim that each works. */
 .dt-platforms { display: flex; flex-direction: column; gap: 8px; }
 .dt-platforms-head h3 { margin: 0; font-size: var(--text-body); font-weight: 600; }
