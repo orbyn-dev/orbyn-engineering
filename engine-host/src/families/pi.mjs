@@ -26,7 +26,8 @@ const COMPACT_TIMEOUT_MS = 10 * 60_000;
 const CANCEL_GRACE_MS = 5_000;
 const KILL_GRACE_MS = 1_000;
 const MAX_RECORD_CHARS = 7 * 1024 * 1024; // a frame over 8 MiB is a protocol error (docs/engine-host-protocol.md)
-const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const THINKING_LEVELS = new Set(THINKING_ORDER);
 
 const envValue = (env, name) => {
   const key = Object.keys(env).find((candidate) => candidate.toUpperCase() === name.toUpperCase());
@@ -167,6 +168,25 @@ export function resolveModelSlug(slug, reported) {
   return { provider: slug.slice(0, separator), modelId: slug.slice(separator + 1) };
 }
 
+/**
+ * One `models` entry per model Pi reported (T3 rpc.ts keeps the same `provider/id` slug). Efforts are the thinking levels the model
+ * supports: none for a model that does not reason, else every level its `thinkingLevelMap` does not map to null (a missing map
+ * leaves all of them). `live` is the `provider/id` Pi has selected now, which is the default.
+ */
+export function modelCatalog(reported, live) {
+  const out = [];
+  for (const model of Array.isArray(reported) ? reported : []) {
+    const provider = str(model, "provider");
+    const id = str(model, "id");
+    if (provider === undefined || id === undefined) continue;
+    const slug = `${provider}/${id}`;
+    const map = isObject(model.thinkingLevelMap) ? model.thinkingLevelMap : {};
+    const efforts = model.reasoning === true ? THINKING_ORDER.filter((level) => map[level] !== null).map((level) => ({ id: level, label: level })) : [];
+    out.push({ id: slug, name: str(model, "name") ?? slug, isDefault: slug === live, efforts });
+  }
+  return out;
+}
+
 /** LF-delimited records, trailing CR stripped; readline would also split U+2028 and corrupt them (T3 rpc.ts). */
 export function recordFramer() {
   let buffer = "";
@@ -283,7 +303,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
   return {
     name: "pi",
     sdk: { name: "pi --mode rpc", version: SDK_VERSION },
-    capabilities: ["steer", "rollback"],
+    capabilities: ["steer", "rollback", "models"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
 
@@ -779,6 +799,15 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               session.leaf = str(entries, "leafId");
               session.turns = branchTurns(entries).slice(0, index + 1);
               return { ok: true, engineSessionId: file };
+            }
+            case "models": {
+              // Pi lists its catalog only through a running process, so the request names an open session.
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              const [listed, state] = await Promise.all([call(session, { type: "get_available_models" }), call(session, { type: "get_state" })]);
+              session.models = listed?.models;
+              const live = isObject(state?.model) ? `${str(state.model, "provider")}/${str(state.model, "id")}` : undefined;
+              return { models: modelCatalog(session.models, live) };
             }
             case "closeSession": {
               const session = sessions.get(request.sessionId);
