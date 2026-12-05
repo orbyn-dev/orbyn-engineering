@@ -232,6 +232,7 @@ impl UserGit {
                 .cloned(),
         );
         let mut found = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for path in named {
             // A folder between the home and the file may itself be a link (`~/.config -> ~/dotfiles/config`): replaced, it would
             // send Git to other settings, so its own name is closed along with its target.
@@ -278,7 +279,8 @@ impl UserGit {
             let credentials = self
                 .homes
                 .iter()
-                .any(|home| path == home.join(".git-credentials"));
+                .any(|home| path == home.join(".git-credentials"))
+                && !self.config_files.contains(&path);
             if !credentials {
                 let config = if path.is_dir() {
                     path.join("config")
@@ -290,6 +292,7 @@ impl UserGit {
                     self.homes.first().map(PathBuf::as_path),
                     0,
                     &mut found,
+                    &mut seen,
                 )?;
             }
         }
@@ -306,8 +309,13 @@ fn include_targets(
     home: Option<&Path>,
     depth: usize,
     found: &mut Vec<PathBuf>,
+    seen: &mut std::collections::HashSet<(PathBuf, usize)>,
 ) -> Result<()> {
     let refuse = |why: String| read_only_refusal(why);
+    // A file reached again at the same depth names the same includes: reading it twice repeats Git runs, not coverage.
+    if !seen.insert((config.to_path_buf(), depth)) {
+        return Ok(());
+    }
     if !config.is_file() {
         return Ok(());
     }
@@ -372,7 +380,7 @@ fn include_targets(
             dir.join(value)
         };
         closed_names(&target, found)?;
-        include_targets(&target, home, depth + 1, found)?;
+        include_targets(&target, home, depth + 1, found, seen)?;
     }
     Ok(())
 }
@@ -603,7 +611,13 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
         common.join("config.worktree"),
         git_dir.join("config.worktree"),
     ] {
-        include_targets(&config, home.as_deref(), 0, &mut found)?;
+        include_targets(
+            &config,
+            home.as_deref(),
+            0,
+            &mut found,
+            &mut std::collections::HashSet::new(),
+        )?;
     }
     if let Some(error) = failed {
         return Err(error);

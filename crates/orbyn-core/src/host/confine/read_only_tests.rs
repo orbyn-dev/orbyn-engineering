@@ -1326,3 +1326,56 @@ fn a_config_override_named_like_the_credentials_file_still_has_its_includes_clos
         closed.read_only
     );
 }
+
+#[test]
+fn a_config_override_that_is_the_homes_credentials_file_has_its_includes_closed() {
+    let c = checkout();
+    let home = c.base.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let included = c.base.join("shared.inc");
+    std::fs::write(&included, "[user]\n").unwrap();
+    let config = home.join(".git-credentials");
+    std::fs::write(
+        &config,
+        format!("[include]\n\tpath = {}\n", included.display()),
+    )
+    .unwrap();
+    let user = UserGit {
+        config_files: vec![config],
+        ..fake_user(&c)
+    };
+    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
+    let closed = close_checkout(rules, &c.path, &[], &user).unwrap();
+    let included = std::fs::canonicalize(included).unwrap();
+    assert!(
+        closed.read_only.contains(&included),
+        "{:?}",
+        closed.read_only
+    );
+}
+
+#[test]
+fn an_include_listed_many_times_is_read_once_per_depth() {
+    let c = checkout();
+    let dir = c.base.join("chain");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Twelve files, each naming the next one four times: unvisited-set recursion would start millions of Git runs.
+    for n in 0..12 {
+        let next = dir.join(format!("f{}.inc", n + 1));
+        let line = format!("\tpath = {}\n", next.display());
+        let body = if n < 11 {
+            format!("[include]\n{}", line.repeat(4))
+        } else {
+            "[user]\n".to_owned()
+        };
+        std::fs::write(dir.join(format!("f{n}.inc")), body).unwrap();
+    }
+    let user = UserGit {
+        config_files: vec![dir.join("f0.inc")],
+        ..fake_user(&c)
+    };
+    let started = std::time::Instant::now();
+    // Eleven nested includes pass Git's depth limit of ten: refused, and quickly.
+    let _ = user.paths();
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
