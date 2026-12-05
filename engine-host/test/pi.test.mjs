@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
@@ -114,7 +116,7 @@ test("hello names the family and the requests it implements; there is no permiss
   assert.equal(hello.family, "pi");
   assert.equal(hello.sdk.name, "pi --mode rpc");
   assert.equal(hello.sdk.version, SDK_VERSION);
-  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
+  assert.deepEqual(hello.capabilities, ["steer", "fork", "rollback", "models", "usage", "readHistory"]);
 });
 
 test("simple: one prompt streams Pi's own events and ends once as completed with its token usage and turn id", async () => {
@@ -718,7 +720,7 @@ test("rebuilt turns follow the active branch only: a user message on an abandone
   assert.deepEqual(pi.writes.filter((f) => f.type === "fork").map(({ id, ...f }) => f), [{ type: "fork", entryId: "u2" }]);
 });
 
-test("resume fails with session_lost when Pi opens another file; fork, attachments and unknown requests are unsupported", async () => {
+test("resume fails with session_lost when Pi opens another file; fork and unknown requests are unsupported", async () => {
   const pi = piFor(() => {}, { state: idleState({ sessionFile: "/s/other.jsonl" }) });
   const h = boot({ spawn: () => pi });
   await h.until((f) => f.type === "hello");
@@ -733,8 +735,6 @@ test("resume fails with session_lost when Pi opens another file; fork, attachmen
   assert.equal(noId.error.cause.kind, "invalid_request");
 
   const ok = await synth(() => {});
-  const attach = await ok.h.request({ type: "send", sessionId: "s", message: { text: "x", attachments: [{ path: "/a.png" }] } });
-  assert.equal(attach.error.cause.kind, "unsupported");
   const bad = await ok.h.request({ type: "send", sessionId: "s", message: { nope: 1 } });
   assert.equal(bad.error.cause.kind, "invalid_request");
   const unknown = await ok.h.request({ type: "stopTask", sessionId: "s", taskId: "t" });
@@ -978,7 +978,345 @@ test("the host starts the pi family only with ORBYN_ENGINE_HOST_PI=1", () => {
   assert.equal(on.status, 0);
   const hello = JSON.parse(on.stdout.split("\n")[0]);
   assert.equal(hello.family, "pi");
-  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
+  assert.deepEqual(hello.capabilities, ["steer", "fork", "rollback", "models", "usage", "readHistory"]);
+});
+
+// ---- readHistory: get_messages (no recording holds it; the reply shape is T3's readThreadSnapshot, the messages are recorded) ----
+
+/** The user and assistant messages Pi announced in a recording, as Pi's `get_messages` returns them (`{messages}`). */
+const recordedMessages = (name) =>
+  readFileSync(fixture(name), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((e) => e.type === "emit_inbound" && e.frame?.type === "message_end" && ["user", "assistant"].includes(e.frame.message?.role))
+    .map((e) => e.frame.message);
+
+test("readHistory: Pi's get_messages reply comes back as its messages, unchanged and in order", async () => {
+  const messages = recordedMessages("multi_turn");
+  assert.ok(messages.length >= 4);
+  const { pi, h } = await synth((frame, p) => {
+    if (frame.type === "get_messages") p.ok(frame, { messages });
+  });
+  const res = await h.request({ type: "readHistory", sessionId: "s" });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result, messages);
+  assert.deepEqual(pi.writes.filter((f) => f.type === "get_messages").map(({ id, ...f }) => f), [{ type: "get_messages" }]);
+});
+
+test("readHistory: no message list is an engine error, a huge one HistoryTooLarge, an unknown session invalid_request", async () => {
+  const { h } = await synth((frame, p) => {
+    if (frame.type === "get_messages") p.ok(frame, {});
+  });
+  const empty = await h.request({ type: "readHistory", sessionId: "s" });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.error.cause.kind, "engine");
+  const unknown = await h.request({ type: "readHistory", sessionId: "nope" });
+  assert.equal(unknown.error.cause.kind, "invalid_request");
+
+  const big = await synth((frame, p) => {
+    if (frame.type === "get_messages") p.ok(frame, { messages: [{ role: "user", content: [{ type: "text", text: "x".repeat(6.5 * 1024 * 1024) }] }] });
+  });
+  const tooLarge = await big.h.request({ type: "readHistory", sessionId: "s" });
+  assert.equal(tooLarge.ok, false);
+  assert.equal(tooLarge.error.cause.name, "HistoryTooLarge");
+});
+
+// ---- usage: get_session_stats (recorded in multi_turn, thread_rollback and pi_compaction) ---------------------------------------
+
+/** The `get_session_stats` replies of a recording, as Pi sent them. */
+const recordedStats = (name) =>
+  readFileSync(fixture(name), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((e) => e.type === "emit_inbound" && e.frame?.type === "response" && e.frame.command === "get_session_stats")
+    .map((e) => e.frame.data);
+
+test("usage: the last finished run's total with Pi's own session counters, tokens, cost and context window, from the recorded get_session_stats", async () => {
+  const ctx = await ready("multi_turn");
+  await open(ctx);
+  const first = await run(ctx, ctx.replay.promptTexts()[0]);
+  const res = await ctx.h.request({ type: "usage", sessionId: "s" });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result.usage, first.done.result.usage, "the last run's total");
+  assert.equal(res.result.limits, null, "Pi reports no rate-limit windows");
+  const recorded = recordedStats("multi_turn").map(({ tokens, cost, contextUsage }) => ({ tokens, cost, contextUsage }));
+  assert.ok(recorded.some((r) => JSON.stringify(r) === JSON.stringify(res.result.stats)), JSON.stringify(res.result.stats));
+  assert.equal(res.result.stats.contextUsage.contextWindow, 1048576);
+  assert.equal(typeof res.result.stats.tokens.total, "number");
+  assert.equal(ctx.replay.commands("get_session_stats").length, 1);
+});
+
+test("usage: before any run usage is null; stats Pi cannot give are null; a lost Pi or an unknown session is refused", async () => {
+  const stats = recordedStats("thread_rollback")[0];
+  const { h } = await synth((frame, p) => {
+    if (frame.type === "get_session_stats") p.ok(frame, stats);
+  });
+  const fresh = await h.request({ type: "usage", sessionId: "s" });
+  assert.equal(fresh.result.usage, null);
+  assert.deepEqual(fresh.result.stats, { tokens: stats.tokens, cost: stats.cost, contextUsage: stats.contextUsage });
+
+  const old = await synth((frame, p) => {
+    if (frame.type === "get_session_stats") p.fail(frame, "Unknown command: get_session_stats");
+  });
+  const none = await old.h.request({ type: "usage", sessionId: "s" });
+  assert.equal(none.ok, true, JSON.stringify(none));
+  assert.deepEqual(none.result, { usage: null, limits: null, stats: null });
+
+  const odd = await synth((frame, p) => {
+    if (frame.type === "get_session_stats") p.ok(frame, { tokens: "many", cost: null, contextUsage: [1] });
+  });
+  assert.deepEqual((await odd.h.request({ type: "usage", sessionId: "s" })).result.stats, null);
+
+  const unknown = await h.request({ type: "usage", sessionId: "nope" });
+  assert.equal(unknown.error.cause.kind, "invalid_request");
+  const nothing = await h.request({ type: "usage" });
+  assert.equal(nothing.error.cause.kind, "invalid_request");
+
+  const dead = await synth(() => {});
+  dead.pi.die();
+  await settleMs();
+  const lost = await dead.h.request({ type: "usage", sessionId: "s" });
+  assert.equal(lost.ok, false);
+  assert.equal(lost.error.cause.kind, "session_lost");
+});
+
+// ---- attachments: the prompt's `images` (T3 adapter.ts resolvePromptPayload; adapter.test.ts checks the `images` frame) ------------
+
+const attachDir = mkdtempSync(join(tmpdir(), "pi-attach-"));
+const attachFile = (name, bytes) => {
+  const path = join(attachDir, name);
+  writeFileSync(path, bytes);
+  return path;
+};
+/** A Pi that starts and ends a run for each prompt. */
+const promptingPi = () =>
+  synth((frame, p) => {
+    if (frame.type === "prompt") {
+      startRun(frame, p);
+      endRun(p);
+    }
+  });
+const sendWith = async ({ pi, h }, message) => {
+  const id = h.nextId();
+  h.send({ id, type: "send", sessionId: "s", message });
+  const accepted = await h.until((f) => f.type === "response" && f.id === id);
+  if (accepted.ok) await h.until((f) => f.type === "runDone" && f.sendId === id);
+  return { accepted, prompts: pi.writes.filter((f) => f.type === "prompt").map(({ id: _id, ...f }) => f) };
+};
+
+test("attachments: an image goes to Pi as a base64 `images` entry and its path is listed in the prompt text, as T3 sends it", async () => {
+  const path = attachFile("shot.png", Buffer.from([1, 2, 3]));
+  const ctx = await promptingPi();
+  const { accepted, prompts } = await sendWith(ctx, { text: "what is this?", attachments: [{ path, mimeType: "image/png" }] });
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  assert.deepEqual(prompts, [
+    {
+      type: "prompt",
+      message: `what is this?\n\n[Attached image "shot.png" is saved at: ${path}]`,
+      streamingBehavior: "steer",
+      images: [{ type: "image", data: "AQID", mimeType: "image/png" }],
+    },
+  ]);
+});
+
+test("attachments: the type comes from the extension without a mime type; a name is used when given; a file or an unsupported image is listed by path only", async () => {
+  const jpg = attachFile("a.JPG", Buffer.from([4]));
+  const note = attachFile("notes.txt", "hello");
+  const svg = attachFile("pic.svg", "<svg/>");
+  const ctx = await promptingPi();
+  const first = await sendWith(ctx, { text: "", attachments: [jpg, { path: note, name: "my notes" }, { path: svg, mimeType: "image/svg+xml" }] });
+  assert.equal(first.accepted.ok, true, JSON.stringify(first.accepted));
+  assert.deepEqual(first.prompts, [
+    {
+      type: "prompt",
+      message: [`[Attached image "a.JPG" is saved at: ${jpg}]`, `[Attached file "my notes" is saved at: ${note}]`, `[Attached file "pic.svg" is saved at: ${svg}]`].join("\n\n"),
+      streamingBehavior: "steer",
+      images: [{ type: "image", data: "BA==", mimeType: "image/jpeg" }],
+    },
+  ]);
+  const plain = await sendWith(ctx, { text: "no files", attachments: [] });
+  assert.deepEqual(plain.prompts.at(-1), { type: "prompt", message: "no files", streamingBehavior: "steer" });
+});
+
+test("attachments: an unreadable path, a bad entry, a huge image, too many files and /compact with files are refused before any prompt, and the session still works", async () => {
+  const big = attachFile("big.png", Buffer.alloc(10 * 1024 * 1024 + 1));
+  const ok = attachFile("ok.png", Buffer.from([9]));
+  const ctx = await promptingPi();
+  const refused = async (attachments, text = "x") => {
+    const { accepted, prompts } = await sendWith(ctx, { text, attachments });
+    assert.equal(accepted.ok, false, JSON.stringify(attachments));
+    assert.equal(accepted.error.cause.kind, "invalid_request");
+    assert.equal(prompts.length, 0, "nothing reached Pi");
+  };
+  await refused([{ path: join(attachDir, "missing.png") }]);
+  await refused([{ mimeType: "image/png" }]);
+  await refused([42]);
+  await refused("not a list");
+  await refused([big]);
+  await refused(Array.from({ length: 101 }, () => ok));
+  await refused([ok], "/compact");
+  const after = await sendWith(ctx, { text: "still fine", attachments: [ok] });
+  assert.equal(after.accepted.ok, true, JSON.stringify(after.accepted));
+  assert.equal(after.prompts.length, 1);
+});
+
+// ---- fork: a throwaway `pi --fork <file>` (T3 adapter.ts forkSessionIntoCwd; the fork and get_state replies are recorded) ----
+
+/** The recorded `fork` reply and the `get_state` reply after it (the forked session), as Pi sent them. */
+function recordedFork(name) {
+  const replies = readFileSync(fixture(name), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((e) => e.type === "emit_inbound" && e.frame?.type === "response")
+    .map((e) => e.frame);
+  const at = replies.findIndex((r) => r.command === "fork");
+  return { fork: replies[at].data, state: replies.slice(at).find((r) => r.command === "get_state").data };
+}
+
+/** The open session on the recording, and every later process (the fork's) answered by `second`. */
+async function withForkProcess(name, second) {
+  const replay = replayPi(fixture(name));
+  const started = [];
+  const spawn = (options) => {
+    started.push(options);
+    if (started.length === 1) return replay.spawn(options);
+    return second(options);
+  };
+  const ctx = await ready({ ...replay, spawn });
+  ctx.name = name;
+  return { ctx, replay, started };
+}
+
+const forkingPi = ({ fork = { cancelled: false }, state }) => {
+  const calls = [];
+  const pi = scriptedPi((frame, p) => {
+    calls.push(frame);
+    if (frame.type === "fork") p.ok(frame, fork);
+    if (frame.type === "get_state") p.ok(frame, state);
+  });
+  pi.calls = calls;
+  return pi;
+};
+
+test("fork: at the first turn a throwaway Pi on --fork forks before the second turn's message and the new session file comes back", async () => {
+  const recorded = recordedFork("thread_rollback");
+  const forker = forkingPi(recorded);
+  const { ctx, replay, started } = await withForkProcess("thread_rollback", () => forker);
+  const source = await open(ctx);
+  const [p1, p2] = replay.promptTexts();
+  const a = await run(ctx, p1);
+  const b = await run(ctx, p2);
+  const res = await ctx.h.request({ type: "fork", sessionId: "s", atTurn: a.turnId });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result, { engineSessionId: "/pi-sessions/session-2.jsonl" });
+  assert.notEqual(res.result.engineSessionId, source);
+  assert.deepEqual(forker.calls.map(({ id, ...f }) => f), [{ type: "fork", entryId: b.turnId }, { type: "get_state" }]);
+  const args = started[1].args;
+  assert.deepEqual(args.slice(0, 2), ["--mode", "rpc"]);
+  assert.deepEqual(args.slice(-5), ["--offline", "--no-extensions", "--no-tools", "--fork", source]);
+  assert.ok(!args.includes("--session") && !args.includes("--no-session"));
+  assert.equal(started[1].cwd, "/work");
+  assert.equal(forker.closed, true, "the throwaway Pi is stopped");
+  assert.equal(replay.commands("fork").length, 0, "the open session is not forked");
+  // the open session is still open, still on its own file
+  assert.equal((await ctx.h.request({ type: "usage", sessionId: "s" })).ok, true);
+});
+
+/** A synthetic open session on two user turns (`u1`, `u2`); the fork's Pi is `second`. */
+async function forkSession(second, openOptions = {}, open = {}) {
+  const started = [];
+  const first = piFor(() => {}, { entries: { entries: [user("u1", null), user("u2", "u1")], leafId: "u2" } });
+  const h = boot({ spawn: (options) => (started.push(options), started.length === 1 ? first : second(options)) });
+  await h.until((f) => f.type === "hello");
+  h.send({ id: 1, type: "init", protocol: 1 });
+  await h.until((f) => f.id === 1);
+  const res = await h.request({ type: "open", operation: "create", sessionId: "s", cwd: "/work", options: openOptions, ...open });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  return { h, started, first };
+}
+const COPY = { sessionFile: "/s/copy.jsonl" };
+
+test("fork: without a turn, or at the latest turn, the whole session is copied and nothing is forked inside it", async () => {
+  for (const request of [{}, { atTurn: "u2" }]) {
+    const forker = forkingPi({ state: idleState(COPY) });
+    const { h } = await forkSession(() => forker);
+    const res = await h.request({ type: "fork", sessionId: "s", ...request });
+    assert.deepEqual(res.result, { engineSessionId: "/s/copy.jsonl" }, JSON.stringify(res));
+    assert.deepEqual(forker.calls.map(({ id, ...f }) => f), [{ type: "get_state" }]);
+    assert.equal(forker.closed, true);
+  }
+});
+
+test("fork: the core's launch arguments carry over without tool or extension selection, the prefix and environment apply, and the host's own flags stay out", async () => {
+  const forker = forkingPi({ state: idleState(COPY) });
+  const { h, started } = await forkSession(
+    () => forker,
+    { piPath: "/opt/pi", args: ["--provider", "openrouter", "--model", "m", "--tools", "read,bash", "-e", "/x/ext.ts", "--no-skills", "--offline"] },
+    { confinement: { argvPrefix: ["sandbox", "--"], env: { HOME: "/h" }, cwd: "/jail" } },
+  );
+  const res = await h.request({ type: "fork", sessionId: "s" });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const fork = started[1];
+  assert.equal(fork.command, "sandbox");
+  assert.deepEqual(fork.args, ["--", "/opt/pi", "--mode", "rpc", "--provider", "openrouter", "--model", "m", "--no-skills", "--offline", "--no-extensions", "--no-tools", "--fork", "/s/1.jsonl"]);
+  assert.equal(fork.cwd, "/jail");
+  assert.deepEqual(fork.env, { HOME: "/h" });
+});
+
+test("fork: an unknown turn, an open run, a cancelling extension, an unchanged file, a lost Pi and a missing pi are refused, and the throwaway Pi is always stopped", async () => {
+  const unknown = await forkSession(() => forkingPi({ state: idleState(COPY) }));
+  assert.equal((await unknown.h.request({ type: "fork", sessionId: "s", atTurn: "zzz" })).error.cause.kind, "invalid_request");
+  assert.equal(unknown.started.length, 1, "no throwaway Pi for an unknown turn");
+  assert.equal((await unknown.h.request({ type: "fork", sessionId: "nope" })).error.cause.kind, "invalid_request");
+
+  const busy = await synth((frame, p) => {
+    if (frame.type === "prompt") startRun(frame, p);
+  });
+  const id = busy.h.nextId();
+  busy.h.send({ id, type: "send", sessionId: "s", message: "go" });
+  await busy.h.until((f) => f.type === "response" && f.id === id);
+  assert.equal((await busy.h.request({ type: "fork", sessionId: "s" })).error.cause.kind, "invalid_request");
+
+  const cancelled = forkingPi({ fork: { cancelled: true }, state: idleState(COPY) });
+  const c = await forkSession(() => cancelled);
+  const refusedFork = await c.h.request({ type: "fork", sessionId: "s", atTurn: "u1" });
+  assert.equal(refusedFork.ok, false);
+  assert.equal(refusedFork.error.cause.kind, "engine");
+  assert.match(refusedFork.error.cause.message, /cancelled/);
+  assert.equal(cancelled.closed, true);
+
+  const same = forkingPi({ state: idleState({ sessionFile: "/s/1.jsonl" }) });
+  const s = await forkSession(() => same);
+  const unchanged = await s.h.request({ type: "fork", sessionId: "s" });
+  assert.equal(unchanged.ok, false);
+  assert.equal(unchanged.error.cause.kind, "engine");
+  assert.equal(same.closed, true);
+
+  const dying = scriptedPi((frame, p) => {
+    if (frame.type === "get_state") p.die();
+  });
+  const d = await forkSession(() => dying);
+  const lost = await d.h.request({ type: "fork", sessionId: "s" });
+  assert.equal(lost.ok, false);
+  assert.equal(lost.error.cause.name, "PiServerLost");
+  assert.equal(dying.closed, true);
+
+  const missing = await forkSession(() => {
+    throw Object.assign(new Error("spawn pi ENOENT"), { code: "ENOENT" });
+  });
+  assert.equal((await missing.h.request({ type: "fork", sessionId: "s" })).error.cause.name, "PiNotFound");
+});
+
+test("fork: the session at hand is still usable afterwards; open with operation fork is still unsupported", async () => {
+  const { h } = await forkSession(() => forkingPi({ state: idleState(COPY) }));
+  await h.request({ type: "fork", sessionId: "s" });
+  const again = await h.request({ type: "fork", sessionId: "s", atTurn: "u1" });
+  assert.equal(again.ok, true, JSON.stringify(again));
+  const opened = await h.request({ type: "open", operation: "fork", sessionId: "t", cwd: "/work", options: {} });
+  assert.equal(opened.error.cause.kind, "unsupported");
 });
 
 // `models` with a `sessionId`: the catalog of an open session, from its own Pi's `get_available_models` (the recorded Pi 1.0.0 reply above).
