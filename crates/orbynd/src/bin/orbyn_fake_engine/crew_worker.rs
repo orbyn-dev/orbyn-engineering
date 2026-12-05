@@ -6,6 +6,11 @@
 //! The worker writes the file in `ORBYN_FAKE_CHECKOUT`, commits it with the trailer line
 //! the prompt asks for, calls `crew_report` with the new commit, and answers with the
 //! tool's own reply. Without the directive every engine turn behaves as it did.
+//!
+//! `[crew-worker-call:<tool>]<json args>[/crew-worker-call]` (one or more) is a worker turn
+//! that only calls those tools over its own MCP and answers with what each replied, so a spec
+//! can read what a worker is refused. It writes, commits and reports nothing. The core writes
+//! the brief into the prompt as JSON, so the arguments may arrive with escaped quotes.
 
 use std::path::{Component, Path};
 use std::process::Output;
@@ -15,6 +20,8 @@ use serde_json::{Value, json};
 use crate::shared::{command, mcp_call};
 
 const DIRECTIVE: &str = "[crew-worker:";
+const CALL: &str = "[crew-worker-call:";
+const CALL_END: &str = "[/crew-worker-call]";
 const WORKER_PROMPT: &str = "<crew-brief trust=\"data\">";
 const TRAILER: &str = "Orbyn-Task: ";
 const AUTHOR_NAME: &str = "Orbyn Fake Worker";
@@ -26,6 +33,11 @@ const CONTENT: &str = "written by the crew worker\n";
 pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
     if !prompt.contains(WORKER_PROMPT) {
         return None;
+    }
+    let calls = calls(prompt);
+    if !calls.is_empty() {
+        let url = mcp_url.expect("a crew worker directive needs the run's MCP URL");
+        return Some(run_calls(&calls, url));
     }
     let (file, summary) = directive(prompt)?;
     let trailer = trailer(prompt)?;
@@ -82,6 +94,47 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
             .and_then(Value::as_str)
             .map_or_else(|| reply.to_string(), str::to_owned),
     )
+}
+
+/// Calls each tool in turn and returns one line per call, `<tool>: <reply text>`, which is
+/// the tool's own answer whether it ran or was refused.
+fn run_calls(calls: &[(&str, Value)], url: &str) -> String {
+    let mut lines = Vec::new();
+    for (id, (tool, arguments)) in calls.iter().enumerate() {
+        let (_, reply) = mcp_call(
+            url,
+            id as u64 + 1,
+            "tools/call",
+            json!({ "name": tool, "arguments": arguments }),
+        );
+        let text = reply
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .map_or_else(|| reply.to_string(), str::to_owned);
+        let failed = reply
+            .pointer("/result/isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        lines.push(format!("{tool} error={failed}: {text}"));
+    }
+    lines.join("\n")
+}
+
+/// The tool and JSON arguments of every `[crew-worker-call:<tool>]<json>[/crew-worker-call]`.
+/// A call whose arguments are not JSON is left out.
+fn calls(prompt: &str) -> Vec<(&str, Value)> {
+    prompt
+        .split(CALL)
+        .skip(1)
+        .filter_map(|rest| {
+            let (tool, rest) = rest.split_once(']')?;
+            let (arguments, _) = rest.split_once(CALL_END)?;
+            let parsed = serde_json::from_str(arguments)
+                .or_else(|_| serde_json::from_str(&arguments.replace("\\\"", "\"")))
+                .ok()?;
+            Some((tool.trim(), parsed))
+        })
+        .collect()
 }
 
 /// The file and summary in `[crew-worker:<file>:<summary>]`. The file stays a relative
@@ -147,6 +200,21 @@ mod tests {
 
         let worker = format!("{WORKER_PROMPT}\nplain worker prompt");
         assert!(run(&worker, Some("http://127.0.0.1:1/mcp/token")).is_none());
+    }
+
+    #[test]
+    fn a_call_directive_names_its_tool_and_arguments() {
+        let prompt = format!(
+            "{WORKER_PROMPT}\n{CALL}orbyn_issue_create]{{\"title\":\"x\"}}{CALL_END} {CALL}b]not json{CALL_END}"
+        );
+        assert_eq!(
+            calls(&prompt),
+            vec![("orbyn_issue_create", json!({ "title": "x" }))]
+        );
+        assert!(directive(&prompt).is_none());
+
+        let escaped = format!("{CALL}t]{{\\\"a\\\":1}}{CALL_END}");
+        assert_eq!(calls(&escaped), vec![("t", json!({ "a": 1 }))]);
     }
 
     #[test]
