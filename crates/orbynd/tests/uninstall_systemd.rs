@@ -74,7 +74,9 @@ fn is_down(data: &Path) -> bool {
 #[test]
 fn uninstall_removes_the_registered_service_and_keeps_the_data_under_systemd() {
     if std::env::var("ORBYN_REAL_SYSTEMD").as_deref() != Ok("1") {
-        eprintln!("skipped: set ORBYN_REAL_SYSTEMD=1 on a Linux machine with a systemd user manager");
+        eprintln!(
+            "skipped: set ORBYN_REAL_SYSTEMD=1 on a Linux machine with a systemd user manager"
+        );
         return;
     }
     let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));

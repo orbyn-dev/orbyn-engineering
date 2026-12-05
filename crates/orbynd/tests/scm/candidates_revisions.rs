@@ -65,10 +65,16 @@ async fn revisions_list_the_commits_oldest_first_and_a_commit_lists_its_files() 
     assert_eq!(rows.len(), 2, "{revisions}");
     assert_eq!(rows[0]["sha"], "aaa111");
     assert_eq!(rows[0]["message"], "First change");
-    assert_eq!(rows[0]["author"], "sam", "the login wins over the commit name");
+    assert_eq!(
+        rows[0]["author"], "sam",
+        "the login wins over the commit name"
+    );
     assert_eq!(rows[0]["committed_at"], "2026-01-02T03:04:05Z");
     assert_eq!(rows[1]["sha"], "bbb222");
-    assert_eq!(rows[1]["author"], "Kim", "no login falls back to the commit name");
+    assert_eq!(
+        rows[1]["author"], "Kim",
+        "no login falls back to the commit name"
+    );
 
     let files = f
         .service
@@ -82,7 +88,10 @@ async fn revisions_list_the_commits_oldest_first_and_a_commit_lists_its_files() 
     assert_eq!(files[0]["patch"], "@@ -1 +1,2 @@");
     assert_eq!(files[1]["path"], "c.rs");
     assert_eq!(files[1]["status"], "added");
-    assert_eq!(files[1]["viewed"], false, "viewed marks belong to the pull request");
+    assert_eq!(
+        files[1]["viewed"], false,
+        "viewed marks belong to the pull request"
+    );
     assert!(
         f.log().contains("repos/{owner}/{repo}/commits/aaa111"),
         "{}",

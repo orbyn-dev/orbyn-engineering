@@ -212,7 +212,10 @@ async fn a_deleted_task_is_gone_from_the_list_its_webhook_and_its_run_route() {
     let project = project_of(&service, &thread).await;
     let (keep, _) = webhook_task(&service, &project, json!({ "name": "Keep" })).await;
     let (gone, path) = webhook_task(&service, &project, json!({ "name": "Gone" })).await;
-    assert_eq!(service.json("/api/tasks").await.as_array().unwrap().len(), 2);
+    assert_eq!(
+        service.json("/api/tasks").await.as_array().unwrap().len(),
+        2
+    );
     assert_eq!(hook(&service, &path, &[], "{}").await.0, 202);
 
     assert_eq!(delete_task(&service, &gone).await, 204);
@@ -226,7 +229,11 @@ async fn a_deleted_task_is_gone_from_the_list_its_webhook_and_its_run_route() {
     assert_eq!(ids, [keep.as_str()], "only the other task remains");
     assert_eq!(delete_task(&service, &gone).await, 404, "a second delete");
     assert_eq!(delete_task(&service, "nothing").await, 404);
-    assert_eq!(hook(&service, &path, &[], "{}").await.0, 404, "its address is dead");
+    assert_eq!(
+        hook(&service, &path, &[], "{}").await.0,
+        404,
+        "its address is dead"
+    );
     let (code, _) = service
         .send(&format!("/api/tasks/{gone}/run"), json!({}))
         .await;
