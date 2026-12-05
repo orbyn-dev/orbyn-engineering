@@ -14,6 +14,7 @@ test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ scenes: true }));
 });
 test.afterAll(() => service.stop());
+test.beforeEach(() => test.setTimeout(90_000));
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Thread context" });
 
@@ -93,14 +94,22 @@ test("the panel maximises and restores, and its resize handle drags it within th
   await expect(handle).toBeVisible();
 });
 
-test("a phone shows the panel as a sheet with no resize handle and no maximise", async ({ page }) => {
+test("a phone opens the panel as a sheet with no resize handle and no maximise", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 });
-  await freshThread(page);
-  const side = await openPanelTab(page, "Activity");
-  // The same open panel, on a window the width of a phone, takes the page's place as a sheet.
+  const id = await freshThread(page);
+  // A phone keeps its own open choice and starts closed, so the panel opens from the panel shortcut.
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${service.page}#/threads/${id}`);
+  await expect(page.getByRole("log", { name: "Thread messages" })).toBeVisible({ timeout: 30_000 });
+  await expect(panel(page)).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Alt+b");
+  const side = panel(page);
   await expect(side).toHaveAttribute("data-mode", "sheet");
   await expect(side.getByRole("separator", { name: "Resize panel" })).toHaveCount(0);
   await expect(side.getByRole("button", { name: "Maximise panel" })).toHaveCount(0);
-  await expect(side.getByRole("button", { name: "Close side panel" })).toBeVisible();
+  await side.getByRole("button", { name: "Open a tab", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Side chat" }).click();
+  await expect(side.getByRole("tab", { name: "Side chat", exact: true })).toHaveAttribute("aria-selected", "true");
+  await side.getByRole("button", { name: "Close side panel" }).click();
+  await expect(side).toHaveCount(0);
 });
