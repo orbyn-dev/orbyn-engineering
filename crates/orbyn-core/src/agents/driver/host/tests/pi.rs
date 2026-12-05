@@ -465,8 +465,9 @@ async fn the_pi_models_request_names_the_persons_program_and_arguments_in_a_priv
     };
     pi_driver(&rig).models().await.unwrap();
     let request = rig
-        .log()
-        .into_iter()
+        .raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|line| line["type"] == "models")
         .expect("models went to the host");
     assert_eq!(request["piPath"], "/people/bin/pi");
