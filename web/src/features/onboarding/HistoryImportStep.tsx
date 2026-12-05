@@ -1,13 +1,65 @@
 import { useEffect, useRef, useState } from "react";
 import { startHistoryImport, useHistoryImport } from "./historyImport";
 import type { HistorySession } from "../../generated/HistorySession";
+import { historyKey, SessionPickTable } from "../../product/ui/SessionPickTable";
 import { Button } from "../../ui/controls";
+
+/** How many of the newest sessions start out chosen. */
+const CHOSEN_BY_DEFAULT = 3;
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * The ready state's choice: the sessions as a table, newest first, with the three most recent chosen. Import
+ * takes only the chosen ones. Select all and Scan again are not here; they live in Settings › Providers.
+ */
+function HistoryChoice({ sessions, onBack, onFinish }: { sessions: readonly HistorySession[]; onBack(): void; onFinish(): void }) {
+  const rows = [...sessions].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(rows.slice(0, CHOSEN_BY_DEFAULT).map(historyKey)));
+  const chosen = rows.filter((session) => picked.has(historyKey(session)));
+  const projects = new Set(rows.map((session) => session.cwd)).size;
+  return (
+    <>
+      <div className="welcome-history-scroll">
+        <SessionPickTable
+          label="Sessions to import"
+          sessions={rows}
+          picked={picked}
+          columns="22px minmax(0, 1fr) 150px 70px"
+          boldTitle
+          onToggle={(session, checked) => {
+            const next = new Set(picked);
+            if (checked) next.add(historyKey(session));
+            else next.delete(historyKey(session));
+            setPicked(next);
+          }}
+        />
+      </div>
+      <p className="welcome-quiet" aria-live="polite">
+        Found {plural(rows.length, "session", "sessions")} in {plural(projects, "project", "projects")}. {chosen.length} chosen. You can import more later in Settings › Providers.
+      </p>
+      <div className="welcome-wizard-actions">
+        <Button small onClick={onBack}>
+          Back
+        </Button>
+        <span className="welcome-actions-end">
+          <Button small onClick={onFinish}>
+            Skip
+          </Button>
+          <Button small tone="primary" disabled={chosen.length === 0} onClick={() => startHistoryImport(chosen)}>
+            Import {plural(chosen.length, "session", "sessions")}
+          </Button>
+        </span>
+      </div>
+    </>
+  );
+}
 
 /**
  * The welcome flow's last step: bring the agent sessions the scan found in as threads,
  * one at a time, showing how far it has reached. Nothing is written until the person presses
- * Import: the step opens on a ready state that names what will be brought in, and only the
- * Import click starts the task. The task lives outside this component in the history-import
+ * Import: the step opens on a ready state that lists the sessions with the newest three chosen, and only the
+ * Import click starts the task, with just the chosen ones. The task lives outside this component in the history-import
  * store, so going Back and returning observes the one running import rather than starting a
  * second. The import runs client-side off the same per-session API that Settings uses, so Run in
  * background simply closes the welcome and lets the loop finish on its own; there is no
@@ -86,19 +138,8 @@ export function HistoryImportStep({
         <p className="welcome-quiet">
           Orbyn found sessions your coding agents kept on this computer from before Orbyn. Choose the ones to import as threads. Nothing in the agents’ own history is changed.
         </p>
-        <div className="welcome-wizard-actions">
-          <Button small onClick={onBack}>
-            Back
-          </Button>
-          <span className="welcome-actions-end">
-            <Button small onClick={onFinish}>
-              Skip
-            </Button>
-            <Button small tone="primary" onClick={() => startHistoryImport(sessions)}>
-              Import {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
-            </Button>
-          </span>
-        </div>
+        {/* Keyed by the scan, so a different set of sessions starts from its own default choice. */}
+        <HistoryChoice key={sessions.map(historyKey).join("\n")} sessions={sessions} onBack={onBack} onFinish={onFinish} />
       </>
     );
   }
