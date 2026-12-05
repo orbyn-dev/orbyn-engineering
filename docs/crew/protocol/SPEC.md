@@ -469,10 +469,10 @@ These are named so nobody assumes them. They arrive in later versions of this pr
     `$XDG_CONFIG_HOME/git/**` when set, `~/.git-credentials`, and the files `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` name when
     the core has them set. A link at any of them is closed at its target, even a target that does not exist yet, and a name that
     does not exist is closed at its highest missing folder, so the worker can neither create it nor link `~/.config` elsewhere.
-    A worker's environment does not set `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_CONFIG_NOSYSTEM`; a worker can set them
+    A worker's environment sets `GIT_CONFIG_NOSYSTEM=1` on every platform, so the worker's Git does not read the system config; it does not set `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM`; a worker can set them
     for a Git process it starts itself, which reaches only its own processes and not the core's later unconfined Git, whose
     environment is the core's own. Files a config pulls in with `include.path` or `includeIf.*.path` (the global ones and the checkout's own, followed to
-    10 levels, `~/` and relative names resolved as Git does) are closed with it. Not closed: the system config (`/etc/gitconfig`), which the worker's user cannot write.
+    10 levels, `~/` and relative names resolved as Git does) are closed with it. The system config is closed too: the file the core's `GIT_CONFIG_SYSTEM` names, else the path the core's Git was built with (`git var GIT_CONFIG_SYSTEM`, `/etc/gitconfig` when Git cannot say; on macOS with Homebrew its prefix's `etc/gitconfig`). It stays readable. Git itself still writes it for an explicit `git config --system` since `GIT_CONFIG_NOSYSTEM` only stops reads, so the profile is what refuses that write.
   - Submodules: each Git folder under `modules/` of the common Git folder (and of a linked worktree's own folder), however
     nested or named, has `hooks`, `config` and `config.worktree` closed, and so has the `.git` file of every submodule checkout
     the index lists (or its `hooks` and `config` when the checkout holds its own `.git` folder). The folders are listed when the

@@ -1,4 +1,4 @@
-//! Task-owned immutable PNGs. Only successful writes produce public metadata; bytes and paths stay private.
+//! Task-owned immutable PNGs and check logs. Only successful writes produce public metadata; bytes and paths stay private.
 use orbyn_contracts::{ArtifactKind, CrewHash, CrewShortText, EvidenceArtifact};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -32,10 +32,35 @@ pub(super) fn keep(dir: &Path, png: &[u8], role: Role) -> Result<EvidenceArtifac
     {
         return Err("The image is not a PNG within the size limit.".into());
     }
+    let digest = write_object(dir, png, "png")?;
+    Ok(EvidenceArtifact {
+        kind: role.kind(),
+        hash: CrewHash::new(format!("sha256:{digest}"))?,
+        name: Some(CrewShortText::new(match role {
+            Role::Capture => "Page capture",
+            Role::Difference => "Pixel difference",
+        })?),
+    })
+}
+
+/// Keeps a check's own output, already redacted and capped by the caller, as a `log` artifact.
+pub(super) fn keep_log(dir: &Path, text: &str) -> Result<EvidenceArtifact, String> {
+    if text.is_empty() {
+        return Err("The check printed no output to keep.".into());
+    }
+    let digest = write_object(dir, text.as_bytes(), "log")?;
+    Ok(EvidenceArtifact {
+        kind: ArtifactKind::Log,
+        hash: CrewHash::new(format!("sha256:{digest}"))?,
+        name: Some(CrewShortText::new("Check output")?),
+    })
+}
+
+fn write_object(dir: &Path, png: &[u8], extension: &str) -> Result<String, String> {
     let digest = crate::util::hex(&Sha256::digest(png));
     let objects = dir.join("objects");
     std::fs::create_dir_all(&objects).map_err(|e| e.to_string())?;
-    let destination = objects.join(format!("{digest}.png"));
+    let destination = objects.join(format!("{digest}.{extension}"));
     if !std::fs::symlink_metadata(&objects)
         .map_err(|e| e.to_string())?
         .is_dir()
@@ -65,17 +90,10 @@ pub(super) fn keep(dir: &Path, png: &[u8], role: Role) -> Result<EvidenceArtifac
                 || meta.len() != png.len() as u64
                 || std::fs::read(&destination).map_err(|e| e.to_string())? != png
             {
-                return Err("The retained image does not match its hash.".into());
+                return Err("The retained file does not match its hash.".into());
             }
         }
         Err(e) => return Err(e.to_string()),
     }
-    Ok(EvidenceArtifact {
-        kind: role.kind(),
-        hash: CrewHash::new(format!("sha256:{digest}"))?,
-        name: Some(CrewShortText::new(match role {
-            Role::Capture => "Page capture",
-            Role::Difference => "Pixel difference",
-        })?),
-    })
+    Ok(digest)
 }

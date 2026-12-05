@@ -173,6 +173,11 @@ impl Core {
         request: &WorkOnPull,
         actor: &str,
     ) -> Result<Thread> {
+        if self.asks_second_repo(project_id) {
+            return Err(CoreError::Invalid(
+                "Working on a pull request is not available for a second repository yet.".into(),
+            ));
+        }
         let checkout = self
             .checkout_pull(project_id, number, &CheckoutPull { worktree: true }, actor)
             .await?;

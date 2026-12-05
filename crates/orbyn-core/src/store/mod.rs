@@ -191,7 +191,7 @@ pub use crew_flow::{DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDO
 pub use crew_guard::ENTRIES_MAX as GUARD_ENTRIES_MAX;
 pub use crew_lessons::{CrewLesson, EVIDENCE_MAX, LessonEvidence, NewCrewLesson, UNDO_SECS};
 pub use crew_manual_checks::{ManualCheck, ManualCheckState, NOTE_MAX as MANUAL_CHECK_NOTE_MAX};
-pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution};
+pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution, usable_pull_url};
 pub use crew_merges::{MergeEntry, MergeRecord, MergeStateMove, OPEN_MERGE_STATES};
 pub use crew_needs_you::{NeedsYouDismissal, NeedsYouTask};
 pub use crew_paused_starts::{PAUSED_STARTS_PER_PROJECT, PausedStartRow};
@@ -736,16 +736,26 @@ impl Store {
     /// first. A link names its repository, and the project's own repository is the
     /// project, so another repository's number never matches.
     pub fn threads_linked_to_pull(&self, project_id: &str, number: u64) -> Result<Vec<Thread>> {
+        self.threads_linked_to_repo_pull(project_id, project_id, number)
+    }
+
+    /// The same for one repository of the project: `repo_id` is the project's own id for its primary repository.
+    pub fn threads_linked_to_repo_pull(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+        number: u64,
+    ) -> Result<Vec<Thread>> {
         let conn = self.reader();
         let mut statement = conn.prepare(
             "SELECT threads.* FROM threads
              JOIN thread_pull_requests ON thread_pull_requests.thread_id = threads.id
-             WHERE threads.project_id = ?1 AND thread_pull_requests.repo_id = ?1
-               AND thread_pull_requests.number = ?2
+             WHERE threads.project_id = ?1 AND thread_pull_requests.repo_id = ?2
+               AND thread_pull_requests.number = ?3
              ORDER BY threads.updated_at DESC, threads.created_at DESC",
         )?;
         let threads = statement
-            .query_map(params![project_id, number as i64], thread_row)?
+            .query_map(params![project_id, repo_id, number as i64], thread_row)?
             .collect::<Result<Vec<_>, _>>()?;
         threads
             .into_iter()
