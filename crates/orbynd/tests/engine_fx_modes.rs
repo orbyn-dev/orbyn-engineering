@@ -211,9 +211,8 @@ async fn fx_without_a_sign_in_raises_the_sign_in_event_and_reads_signed_out() {
     let shown = serde_json::to_string(&events).unwrap();
     assert!(shown.contains("engine.sign_in_required"), "{shown}");
     assert!(
-        shown.contains(
-            "This engine is not signed in. Sign in through its own CLI, then try again."
-        ),
+        shown
+            .contains("This engine is not signed in. Sign in through its own CLI, then try again."),
         "{shown}"
     );
 
