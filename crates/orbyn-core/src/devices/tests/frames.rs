@@ -225,7 +225,10 @@ async fn a_frame_is_refused_while_a_write_is_registered_even_with_the_slot_free(
 async fn a_frame_is_skipped_while_a_tools_write_waits_behind_an_action() {
     let fake = Fake::new();
     fake.hold_actions();
-    let devices = Arc::new(fake.devices());
+    let mut devices = fake.devices();
+    // The test wait is short; the write must outlast the held action.
+    devices.write_wait = Duration::from_secs(5);
+    let devices = Arc::new(devices);
     let action = {
         let devices = devices.clone();
         tokio::spawn(async move {
