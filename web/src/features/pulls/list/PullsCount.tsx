@@ -11,17 +11,21 @@ import { waitingOnYou } from "../model/waitingCount";
  * closes or gets reviewed leaves it as the list changes. Bare, in the muted ink, and nothing at zero or while it is not known.
  */
 export function PullsCount() {
-  // The page's own key for its default list, so the two share what was read.
-  const list = useAsync("pulls:open:", (signal, how) => pullsApi.list("open", "", signal, how.background ? undefined : { priority: "foreground" }, how.force), {
-    keep: true,
-    refreshOn: topics("pulls"),
-  });
-  // The page's own Refresh asked the forge afresh: the service has just recounted, so this read only takes its answer.
-  const { reload } = list;
-  useEffect(() => onForcedPullsList(() => void reload()), [reload]);
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
   const entries = useMemo(() => list.data?.pulls ?? [], [list.data]);
   const details = usePullDetails(entries);
+  // The page's own Refresh asked the forge afresh: the service has just recounted the list, so this read takes its answer,
+  // and the details come afresh with it (the reviewers and approvals may have moved without the row's time changing).
+  const { reload } = list;
+  const { markFresh } = details;
+  useEffect(
+    () =>
+      onForcedPullsList(() => {
+        markFresh();
+        void reload();
+      }),
+    [reload, markFresh],
+  );
   const viewers = useMemo(() => (forges.data ?? []).flatMap((forge) => (forge.signed_in && forge.viewer ? [forge.viewer] : [])), [forges.data]);
   // A pause for the rate limit withholds the reviewers, so the count waits for it to end.
   const count = details.paused.length > 0 ? null : waitingOnYou(entries, details.byKey, viewers);
