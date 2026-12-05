@@ -45,6 +45,7 @@ import { composerSettled, useComposerDock } from "./heroTransition";
 import { runningTools } from "../../product/timeline/timeline";
 import { SideChatPanel } from "./SideChatPanel";
 import { openSideChat } from "./sideChat";
+import { QuestionCard } from "./QuestionCard";
 import { SubagentBar } from "./SubagentBar";
 import { ContextFullBanner, ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
 import { ConnectionStatus, ServiceDownBanner } from "./ConnectionStatus";
@@ -495,7 +496,11 @@ export function ThreadView({ id }: { id: string }) {
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
                   {thread.lifecycle?.relation === "subagent" ? (
-                    <SubagentBar thread={thread} />
+                    <QuestionCard
+                      threadId={thread.id}
+                      waiting={thread.active_run?.state === "awaiting_approval"}
+                      worker={{ bar: <SubagentBar thread={thread} /> }}
+                    />
                   ) : thread.lifecycle?.archived_at ? (
                     <ArchivedBanner thread={thread} />
                   ) : (

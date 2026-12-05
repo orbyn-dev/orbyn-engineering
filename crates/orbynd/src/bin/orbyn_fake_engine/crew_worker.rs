@@ -35,6 +35,10 @@ const CALL: &str = "[crew-worker-call:";
 const CALL_END: &str = "[/crew-worker-call]";
 pub(crate) const APPROVALS: &str = "[crew-approvals:";
 pub(crate) const ASK: &str = "[crew-ask:";
+/// In a `[crew-ask:...]` text: replaced, when the worker asks, by `FAKE_TOKEN`.
+const TOKEN_MARK: &str = "{ghp-token}";
+/// Shaped like a GitHub personal access token; not one.
+const FAKE_TOKEN: &str = "ghp_a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5";
 const APPROVAL_SEPARATOR: &str = ";;";
 const WORKER_PROMPT: &str = "<crew-brief trust=\"data\">";
 const TRAILER: &str = "Orbyn-Task: ";
@@ -217,6 +221,7 @@ pub(crate) fn asks(prompt: &str) -> Vec<String> {
 fn send_asks(url: &str, questions: &[String]) -> String {
     let mut lines = Vec::new();
     for (index, question) in questions.iter().enumerate() {
+        let question = &question.replace(TOKEN_MARK, FAKE_TOKEN);
         let (_, reply) = mcp_call(
             url,
             200 + index as u64,
@@ -370,6 +375,15 @@ mod tests {
         assert!(asks(&format!("{ASK}unterminated")).is_empty());
         // It is not a file directive, so the turn that carries only a question writes and reports nothing.
         assert_eq!(directive(&prompt), None);
+    }
+
+    #[test]
+    fn the_token_mark_is_kept_in_the_prompt_for_the_worker_to_expand() {
+        let prompt = format!("{WORKER_PROMPT}\n{ASK}Use {TOKEN_MARK} here?]");
+        assert_eq!(asks(&prompt), [format!("Use {TOKEN_MARK} here?")]);
+        let expanded = asks(&prompt)[0].replace(TOKEN_MARK, FAKE_TOKEN);
+        assert!(expanded.contains("ghp_"), "{expanded}");
+        assert!(!expanded.contains(TOKEN_MARK));
     }
 
     #[test]
