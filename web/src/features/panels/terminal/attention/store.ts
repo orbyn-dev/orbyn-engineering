@@ -2,7 +2,8 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { ATTENTION_EVENT, type AttentionEntry, ATTENTION_KINDS, CLEAR_REASONS, type ClearReason, LIMITS, type AttentionDelivery, type TerminalAttentionEvent } from "./contract";
 import { setWaitingThreads } from "../../../../product/state/waitingThreads";
-import { cleanExcerpt, oneLine } from "./text";
+import { setTerminalWaits, type TerminalWait } from "../../../../product/state/terminalWaits";
+import { cleanExcerpt, engineName, oneLine } from "./text";
 
 export type { AttentionEntry };
 
@@ -10,6 +11,27 @@ export interface AttentionState {
   entries: ReadonlyMap<string, AttentionEntry>;
   /** The newest clear's seq per id, so a waiting that arrives late cannot bring a cleared item back. */
   cleared: ReadonlyMap<string, number>;
+}
+
+/** The ids hidden on this device, kept so a reload or a re-read of the open items does not bring a dismissed wait back. */
+const DISMISSED_KEY = "orbyn.terminalAttention.dismissed";
+
+function readDismissed(): string[] {
+  try {
+    const list: unknown = JSON.parse(window.localStorage.getItem(DISMISSED_KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((one): one is string => typeof one === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberDismissed(id: string | null): void {
+  try {
+    if (id === null) window.localStorage.removeItem(DISMISSED_KEY);
+    else window.localStorage.setItem(DISMISSED_KEY, JSON.stringify([...readDismissed().filter((one) => one !== id), id].slice(-LIMITS.entries * 4)));
+  } catch {
+    // Storage is off: the wait stays hidden until the window is closed.
+  }
 }
 
 export const emptyAttention = (): AttentionState => ({ entries: new Map(), cleared: new Map() });
@@ -69,7 +91,7 @@ export function applyAttention(state: AttentionState, delivery: AttentionDeliver
   const entry: AttentionEntry = {
     id: parsed.id, threadId: delivery.thread_id, terminalId: parsed.terminal_id, terminalTitle: parsed.terminal_title, engine: parsed.engine,
     kind: parsed.kind, since: parsed.since, toldAt: before?.toldAt ?? at, excerpt: parsed.excerpt, seq: delivery.seq,
-    dismissed: before?.dismissed ?? false, cleared: null,
+    dismissed: before?.dismissed ?? readDismissed().includes(parsed.id), cleared: null,
   };
   const entries = new Map(state.entries);
   entries.set(parsed.id, entry);
@@ -97,6 +119,7 @@ export const useAttention = create<AttentionStore>((set, get) => ({
   dismiss(id) {
     const entry = get().entries.get(id);
     if (!entry || entry.dismissed) return;
+    rememberDismissed(id);
     set({ entries: new Map(get().entries).set(id, { ...entry, dismissed: true }) });
   },
   settle(threadId, liveIds, reason) {
@@ -106,7 +129,10 @@ export const useAttention = create<AttentionStore>((set, get) => ({
     for (const entry of gone) entries.set(entry.id, { ...entry, cleared: { reason, at: Date.now() } });
     set({ entries });
   },
-  reset: () => set(emptyAttention()),
+  reset: () => {
+    rememberDismissed(null);
+    set(emptyAttention());
+  },
 }));
 
 const isWaiting = (entry: AttentionEntry): boolean => entry.cleared === null && !entry.dismissed;
@@ -124,10 +150,28 @@ export function useWaitingTerminals(threadId: string): ReadonlySet<string> {
   return useMemo(() => waitingTerminalIds(entries, threadId), [entries, threadId]);
 }
 
+/** The Crew inbox's rows: one per terminal (the newest episode), oldest silence first. A secret carries only its prompt's label. */
+export function terminalWaitsOf(entries: ReadonlyMap<string, AttentionEntry>): TerminalWait[] {
+  const newest = new Map<string, AttentionEntry>();
+  for (const entry of entries.values()) {
+    if (!isWaiting(entry)) continue;
+    const key = `${entry.threadId}\u0000${entry.terminalId}`;
+    const known = newest.get(key);
+    if (!known || entry.seq > known.seq) newest.set(key, entry);
+  }
+  return [...newest.values()]
+    .sort((a, b) => a.since - b.since || a.id.localeCompare(b.id))
+    .map((entry) => ({
+      id: entry.id, threadId: entry.threadId, terminalId: entry.terminalId, terminalTitle: entry.terminalTitle, engine: engineName(entry.engine),
+      kind: entry.kind, since: entry.since, line: (entry.kind === "secret" ? entry.excerpt[0] : entry.excerpt.at(-1)) ?? "",
+    }));
+}
+
 // The sidebar reads which threads wait through a neutral store, so it need not import this feature.
 useAttention.subscribe((state, before) => {
   if (state.entries === before.entries) return;
   const ids = new Set<string>();
   for (const entry of state.entries.values()) if (isWaiting(entry)) ids.add(entry.threadId);
   setWaitingThreads(ids);
+  setTerminalWaits(terminalWaitsOf(state.entries));
 });
