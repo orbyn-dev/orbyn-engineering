@@ -75,6 +75,7 @@ it("welcome-agents-none: a failed read is not none found", () => {
   render(<WelcomeWizard onClose={() => undefined} />);
   expect(screen.getByText("Looking for agents…")).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Install one, then come back" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
 });
 
 it("welcome-agents-none: an installed agent keeps today's rows and the ACP registry row", () => {

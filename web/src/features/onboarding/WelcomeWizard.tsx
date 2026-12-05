@@ -285,8 +285,10 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   };
   const last = step === STEPS.length - 1;
   const first = step === 0;
-  const none = noAgentFound(useWorkspace((state) => state.engines));
-  const missing = !none && listedEngines(engines).some((entry) => engineReadiness(entry).label !== "Ready");
+  const enginesRead = useWorkspace((state) => state.engines);
+  const none = noAgentFound(enginesRead);
+  // A read that failed leaves Check again on the step too, whatever list it kept.
+  const missing = !none && (enginesRead.error !== null || listedEngines(engines).some((entry) => engineReadiness(entry).label !== "Ready"));
   const done = async () => {
     setSaving(true);
     try {
