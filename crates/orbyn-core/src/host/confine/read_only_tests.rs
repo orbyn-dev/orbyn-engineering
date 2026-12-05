@@ -1376,6 +1376,7 @@ fn an_include_listed_many_times_is_read_once_per_depth() {
     };
     let started = std::time::Instant::now();
     // Eleven nested includes pass Git's depth limit of ten: refused, and quickly.
-    let _ = user.paths();
+    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
+    assert!(close_checkout(rules, &c.path, &[], &user).is_err());
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }
