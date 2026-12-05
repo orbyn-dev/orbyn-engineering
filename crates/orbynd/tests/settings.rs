@@ -338,8 +338,16 @@ async fn reclaiming_database_space_is_refused_while_a_run_is_active_and_keeps_th
     let settings = service.json("/api/settings").await;
     assert!(settings.is_object(), "{settings}");
     let run = service.admit(&thread, "[hang]").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 1);
+    // Wait until the service counts the run, up to ten seconds, rather than a fixed pause.
+    let mut counted = false;
+    for _ in 0..1000 {
+        if service.json("/api/diagnostics").await["active_runs"] == 1 {
+            counted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(counted, "the run never counted as active");
     let (code, refused) = service.send("/api/diagnostics/repair", json!({})).await;
     assert_eq!(code, 409, "{refused}");
     assert_eq!(refused["code"], "runs_active", "{refused}");
