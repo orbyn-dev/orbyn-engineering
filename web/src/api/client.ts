@@ -69,6 +69,7 @@ import type {
   UpdateStatus,
   UpdateThread,
   UsageReport,
+  UsageScanProgress,
   WorkspaceSetup,
   WorkspaceStatus,
 } from "./types";
@@ -392,6 +393,8 @@ export const api = {
   usage: (days: number, signal?: AbortSignal) =>
     request<UsageReport>("GET", `/api/usage?days=${days}`, undefined, signal),
   refreshUsage: (days: number) => request<UsageReport>("POST", `/api/usage/refresh?days=${days}`),
+  /** Files done against files total per engine while a usage scan runs (a refresh during a scan joins it). */
+  usageScan: (signal?: AbortSignal) => request<UsageScanProgress>("GET", "/api/usage/scan", undefined, signal),
   engineLimits: (engine: string, force: boolean, signal?: AbortSignal) =>
     request<EngineLimits>("GET", `/api/engines/${q(engine)}/limits${force ? "?force=true" : ""}`, undefined, signal),
   limits: (force: boolean, signal?: AbortSignal) =>
