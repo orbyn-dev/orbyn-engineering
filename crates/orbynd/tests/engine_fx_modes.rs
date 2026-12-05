@@ -42,15 +42,6 @@ async fn fx_service_with(dir: &TempDir, extra: &[(&str, &str)]) -> (Service, Str
     (service, project, thread_on_fx)
 }
 
-async fn run(service: &Service, thread: &str) -> (u16, Value) {
-    service
-        .send(
-            &format!("/api/threads/{thread}/runs"),
-            json!({ "prompt": "hello" }),
-        )
-        .await
-}
-
 #[tokio::test]
 async fn fx_lists_its_three_modes_and_states_the_run_mode_at_launch() {
     let dir = TempDir::new();
