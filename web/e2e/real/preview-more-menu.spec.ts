@@ -11,7 +11,7 @@ let threadId = "";
 let origin = "";
 let tabId = "";
 /** What the page's own server saw: every request with the Cookie header it carried. */
-let pages: { cookie: string | undefined }[] = [];
+const pages: { cookie: string | undefined }[] = [];
 let assets = 0;
 
 test.beforeAll(async () => {
@@ -48,21 +48,43 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (service) {
-    const base = `/api/threads/${threadId}/previews`;
-    for (const tab of await service.api<{ id: string }[]>("GET", base)) {
-      await service.api("DELETE", `${base}/${tab.id}`);
-      await expect.poll(() => existsSync(join(service.dataDir, "preview-profiles", tab.id))).toBe(false);
+  // Each step runs even when an earlier one failed; the first failure is the one reported.
+  let failure: unknown;
+  const attempt = async (step: () => Promise<unknown>) => {
+    try {
+      await step();
+    } catch (error) {
+      failure ??= error;
     }
-    await service.stop();
+  };
+  if (service) {
+    await attempt(async () => {
+      if (!threadId) return;
+      const base = `/api/threads/${threadId}/previews`;
+      for (const tab of await service.api<{ id: string }[]>("GET", base)) {
+        await service.api("DELETE", `${base}/${tab.id}`);
+        await expect.poll(() => existsSync(join(service.dataDir, "preview-profiles", tab.id))).toBe(false);
+      }
+    });
+    await attempt(() => service.stop());
   }
-  if (site) await new Promise<void>((resolve, reject) => site.close((error) => error ? reject(error) : resolve()));
+  if (site) await attempt(() => new Promise<void>((resolve, reject) => site.close((error) => error ? reject(error) : resolve())));
+  if (failure) throw failure;
 });
 
 const tabState = async () => (await service.api<{ id: string; zoom: number; appearance: string }[]>("GET", `/api/threads/${threadId}/previews`)).find((entry) => entry.id === tabId);
 
 // One tab and one page server are shared, so the tests run in order; each leaves the tab loaded and usable.
 test.describe.configure({ mode: "serial" });
+
+/** The requests the browser sends to this tab's clear route, so Cancel can be shown to send none. */
+const watchClears = (page: Page) => {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/previews/${tabId}/clear`) sent.push(request.postData() ?? "");
+  });
+  return sent;
+};
 
 const openPreview = async (page: Page) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -78,6 +100,7 @@ const openPreview = async (page: Page) => {
 };
 
 test("the more menu's hard reload, zoom, appearance and device toolbar act on the real tab, and both clear dialogs can be cancelled", async ({ page }) => {
+  const clears = watchClears(page);
   const { more } = await openPreview(page);
   await expect.poll(() => assets).toBe(1);
   await expect.poll(() => pages.length).toBe(1);
@@ -132,6 +155,7 @@ test("the more menu's hard reload, zoom, appearance and device toolbar act on th
   await cookies.getByRole("button", { name: "Cancel" }).click();
   await expect(cookies).toHaveCount(0);
   await expect(page.getByText("Cookies cleared")).toHaveCount(0);
+  expect(clears).toEqual([]);
 
   // Clear cache: Cancel keeps the cache.
   const scripts = assets;
@@ -141,6 +165,7 @@ test("the more menu's hard reload, zoom, appearance and device toolbar act on th
   await cache.getByRole("button", { name: "Cancel" }).click();
   await expect(cache).toHaveCount(0);
   await expect(page.getByText("Cache cleared")).toHaveCount(0);
+  expect(clears).toEqual([]);
   // Nothing was cleared, so the page is neither reloaded nor refetched. A bounded poll, not a fixed wait.
   await expect.poll(() => [pages.length, assets], { timeout: 1000 }).toEqual([before, scripts]);
   expect(tabId).not.toBe("");
@@ -151,12 +176,14 @@ const BUG_2672 = "#2672: Clear cookies / Clear cache says the page reloads but t
 
 test("a confirmed Clear cookies reloads the page, which then arrives with no cookie", async ({ page }) => {
   test.fail(true, BUG_2672);
+  const clears = watchClears(page);
   const { panel, more } = await openPreview(page);
   const before = pages.length;
   try {
     await (await more()).getByRole("menuitem", { name: "Clear cookies", exact: true }).click();
     await page.getByRole("dialog", { name: "Clear cookies for this preview?" }).getByRole("button", { name: "Clear cookies" }).click();
     await expect(page.getByText("Cookies cleared · the page reloaded")).toBeVisible();
+    expect(clears).toHaveLength(1);
     await expect.poll(() => pages.length, { timeout: 3000 }).toBeGreaterThan(before);
     expect(pages.at(-1)!.cookie).toBeUndefined();
   } finally {
@@ -168,6 +195,7 @@ test("a confirmed Clear cookies reloads the page, which then arrives with no coo
 
 test("a confirmed Clear cache reloads the page, which fetches the script again", async ({ page }) => {
   test.fail(true, BUG_2672);
+  const clears = watchClears(page);
   const { panel, more } = await openPreview(page);
   const scripts = assets;
   const loads = pages.length;
@@ -175,6 +203,7 @@ test("a confirmed Clear cache reloads the page, which fetches the script again",
     await (await more()).getByRole("menuitem", { name: "Clear cache", exact: true }).click();
     await page.getByRole("dialog", { name: "Clear cache for this preview?" }).getByRole("button", { name: "Clear cache" }).click();
     await expect(page.getByText("Cache cleared · the page reloaded")).toBeVisible();
+    expect(clears).toHaveLength(1);
     await expect.poll(() => assets, { timeout: 3000 }).toBeGreaterThan(scripts);
   } finally {
     await panel.getByRole("button", { name: "Reload", exact: true }).click();
