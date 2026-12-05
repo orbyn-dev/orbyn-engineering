@@ -171,11 +171,8 @@ test("the more menu's hard reload, zoom, appearance and device toolbar act on th
   expect(tabId).not.toBe("");
 });
 
-/** #2672: the dialog and the toast say the page reloads after a confirmed clear, but the service only empties the jar or cache. These assert what the dialog promises; they are expected to fail until the service reloads the page. */
-const BUG_2672 = "#2672: Clear cookies / Clear cache says the page reloads but the service does not reload it; https://github.com/orbyn-dev/orbyn-engineering/issues/2672";
-
+/** The dialog and the toast say the page reloads after a confirmed clear; these assert it does. */
 test("a confirmed Clear cookies reloads the page, which then arrives with no cookie", async ({ page }) => {
-  test.fail(true, BUG_2672);
   const clears = watchClears(page);
   const { panel, more } = await openPreview(page);
   const before = pages.length;
@@ -194,7 +191,6 @@ test("a confirmed Clear cookies reloads the page, which then arrives with no coo
 });
 
 test("a confirmed Clear cache reloads the page, which fetches the script again", async ({ page }) => {
-  test.fail(true, BUG_2672);
   const clears = watchClears(page);
   const { panel, more } = await openPreview(page);
   const scripts = assets;
