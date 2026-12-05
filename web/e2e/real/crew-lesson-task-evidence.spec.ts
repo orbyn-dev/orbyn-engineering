@@ -16,9 +16,9 @@ import { libraryReady, startService, type Service } from "./service";
  * evidence names both tasks. Nothing is seeded: the lesson comes from the two runs.
  *
  * Covered: the lessons list draws that one lesson, the card draws a "Task <id>" link for each of the two tasks with the
- * router's thread href, and each link, clicked, moves the hash to its own route.
+ * crew task page href, and each link, clicked, moves the hash to its own route.
  *
- * Known bug (test.fail, #2659): the link opens "Thread not found".
+ * Fixed in #2659: the link opens the crew task page.
  *
  * Not covered: escape and revert lessons (they need a crew task merged through Review and a person's logged escape or
  * revert; the only seam, `seed-merges`, stores rows no task made).
@@ -162,31 +162,28 @@ test("the lesson two real crew tasks wrote draws a link to each task, and each l
     const link = taskLink(page, id);
     await expect(link).toBeVisible();
     await expect(link).toHaveClass("cx-t10r");
-    await expect(link).toHaveAttribute("href", `#/threads/${encodeURIComponent(id)}`);
+    await expect(link).toHaveAttribute("href", `#/crew/flow/task/${encodeURIComponent(id)}`);
   }
 
   // Each link moves the hash to its own route (what the page shows there is the next test).
   for (const id of [first, second]) {
     await taskLink(page, id).click();
-    await expect.poll(() => new URL(page.url()).hash).toBe(`#/threads/${encodeURIComponent(id)}`);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#/crew/flow/task/${encodeURIComponent(id)}`);
     await page.goBack();
     await expect(page.getByRole("heading", { name: /^Crew › Lesson/ })).toBeVisible({ timeout: PAGE_READY });
   }
 });
 
 /**
- * KNOWN BUG, so `test.fail`: the link's route is `#/threads/<task id>`, but a task id (`sha256:...`) is not a thread id,
- * so the page answers "Thread not found" instead of the task (its worker's thread is "Crew worker-<first 8 of the id>").
- * This test states what a person should see; it passes as an expected failure now and fails the run when the link is
- * fixed, which is the cue to drop `test.fail`. Issue: orbyn-dev/orbyn-engineering#2659.
+ * The link's route is the crew task page, not a thread (a task id, `sha256:...`, is not a thread id: that was #2659, which
+ * answered "Thread not found"). Each link shows the task's Flow page and never the not-found page.
  */
 test("each task link opens its task, not Thread not found", async ({ page }) => {
-  test.fail();
   test.setTimeout(120_000);
   await page.setViewportSize(WINDOW);
   for (const id of [first, second]) {
-    await page.goto(`${service.page}#/threads/${encodeURIComponent(id)}`);
-    // A task page, like a thread, has its message box; the not-found page has none.
-    await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible({ timeout: 5_000 });
+    await page.goto(`${service.page}#/crew/flow/task/${encodeURIComponent(id)}`);
+    await expect(page.getByRole("region", { name: "Flow" })).toBeVisible({ timeout: PAGE_READY });
+    await expect(page.getByText("Thread not found")).toHaveCount(0);
   }
 });
