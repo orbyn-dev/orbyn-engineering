@@ -1354,29 +1354,45 @@ fn a_config_override_that_is_the_homes_credentials_file_has_its_includes_closed(
     );
 }
 
-#[test]
-fn an_include_listed_many_times_is_read_once_per_depth() {
-    let c = checkout();
-    let dir = c.base.join("chain");
+/// `files` files, each naming the next one four times; the last names nothing. Returns the first.
+fn repeated_chain(c: &Checkout, files: usize) -> PathBuf {
+    let dir = c.base.join(format!("chain{files}"));
     std::fs::create_dir_all(&dir).unwrap();
-    // Twelve files, each naming the next one four times: unvisited-set recursion would start millions of Git runs.
-    for n in 0..12 {
+    for n in 0..files {
         let next = dir.join(format!("f{}.inc", n + 1));
         let line = format!("\tpath = {}\n", next.display());
-        let body = if n < 11 {
+        let body = if n + 1 < files {
             format!("[include]\n{}", line.repeat(4))
         } else {
             "[user]\n".to_owned()
         };
         std::fs::write(dir.join(format!("f{n}.inc")), body).unwrap();
     }
+    dir.join("f0.inc")
+}
+
+#[test]
+fn an_include_listed_many_times_is_read_once_per_depth() {
+    let c = checkout();
+    // Eleven files (ten nested includes, Git's limit), each naming the next four times: without the visited set this
+    // starts millions of Git runs and misses the time bound.
     let user = UserGit {
-        config_files: vec![dir.join("f0.inc")],
+        config_files: vec![repeated_chain(&c, 11)],
         ..fake_user(&c)
     };
+    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
     let started = std::time::Instant::now();
-    // Eleven nested includes pass Git's depth limit of ten: refused, and quickly.
+    close_checkout(rules, &c.path, &[], &user).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
+#[test]
+fn an_include_chain_deeper_than_git_follows_is_refused() {
+    let c = checkout();
+    let user = UserGit {
+        config_files: vec![repeated_chain(&c, 13)],
+        ..fake_user(&c)
+    };
     let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
     assert!(close_checkout(rules, &c.path, &[], &user).is_err());
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }
