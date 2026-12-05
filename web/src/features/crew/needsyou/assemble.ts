@@ -13,7 +13,7 @@ import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import { whenLong } from "../autopilot/approvals/when";
 import { diskLowOf, diskSentence, NO_WORKER_RAN } from "../tool";
-import { KIND_FILTER, NEEDS_KINDS, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
+import { KIND_FILTER, NEEDS_KINDS, NO_CHIP, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
 
 const time = (text: string | null | undefined) => {
   const at = text ? Date.parse(text) : Number.NaN;
@@ -101,6 +101,10 @@ export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
           ? [{ key: "dismiss" as const, label: "Dismiss" }]
           : [{ key: "retry" as const, label: "Retry on another engine", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
         ref: card.id,
+        // The field's own item for this task has the task's id; its Dismiss asks the service.
+        serviceKind: "could_not_start" as const,
+        serviceId: card.id,
+        dismissible: true,
       };
     });
 }
@@ -167,6 +171,33 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
         ...(item.project_id ? { project: item.project_id } : {}),
       };
     });
+}
+
+/** The service's own sentence for a manual check, when its item carries none. */
+export const MANUAL_CHECK = "A check only a person can make is waiting.";
+
+/**
+ * A task whose worker is held on a check only a person can make (`manual_check`, needs-one-source-inbox-manual-check): one task row
+ * with the task's name, its id and the item's own scrubbed reason. Open the check goes to the task page, where the person passes
+ * or fails the check; it writes nothing. Not dismissible: the wait ends when the check is decided. No chip, no waiting time, risk or path.
+ */
+export function manualCheckItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "manual_check")
+    .map((item) => ({
+      id: `manual-check:${item.id}`,
+      kind: "manual_check" as const,
+      title: item.name?.trim() || `Task ${item.id}`,
+      risk: null,
+      undo: null,
+      from: `Task ${item.id}`,
+      cost: item.reason?.trim() || MANUAL_CHECK,
+      since: null,
+      ...shared(item),
+      actions: [{ key: "open-check" as const, label: "Open the check", primary: true }],
+      ref: item.id,
+      ...(item.project_id ? { project: item.project_id } : {}),
+    }));
 }
 
 /** The risk word the Inbox's own rows carry when a read names one, as the frames draw it ("Medium risk"). */
@@ -497,7 +528,7 @@ export function rank(items: NeedsItem[]): NeedsItem[] {
 
 /** The filter chips: one for each kind that has an item, in the designs' order. */
 export function viewOf(items: NeedsItem[]): NeedsView {
-  const filters = NEEDS_KINDS.flatMap((kind) => {
+  const filters = NEEDS_KINDS.filter((kind) => !NO_CHIP.has(kind)).flatMap((kind) => {
     const count = items.filter((item) => item.kind === kind).length;
     return count ? [{ kind, label: KIND_FILTER[kind], count }] : [];
   });
