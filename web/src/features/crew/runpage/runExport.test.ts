@@ -49,7 +49,7 @@ describe("the model with a run read", () => {
     expect(model.checkList?.[1]).toMatchObject({ outcome: "pass", exitCode: 0, duration: "4 s", proves: "The changed files follow the style rules.", commit: "a41c9e2" });
     expect(model.notVerified).toEqual(["The mobile app’s redirect: no check covers it."]);
     expect(model.commit).toBe("a41c9e2");
-    expect(model.pull).toEqual({ number: 142, branch: "crew/task-redirect", commit: "a41c9e2", head: null, url: null });
+    expect(model.pull).toEqual({ number: 142, branch: "crew/task-redirect", commit: "a41c9e2", head: null, url: null, proof: null });
     expect(model.planned).not.toContain("Prompt and plan");
     expect(model.planned).not.toContain("Check commands, exit codes and durations");
     expect(model.planned).not.toContain("What was not verified");
@@ -321,5 +321,31 @@ describe("the PR comment", () => {
     const big = runPageMarkdown(runPageModel(taskDetail({ findings: many }), NOW), null);
     expect(big.length).toBeLessThanOrEqual(RUN_COMMENT_CAP);
     expect(big).toMatch(/more/);
+  });
+});
+
+describe("the model's stored proof", () => {
+  const head = `e7d03bb${"1".repeat(33)}`;
+  const check = { label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 3000, proves: "Style.", commit: "e7d03bb" };
+  const withProof = (proof: unknown) =>
+    runPageModel(taskDetail(), "2026-11-08T00:00:00Z", runPage({ pull: { number: 142, branch: "b", commit: "c", head: "a41c9e2", proof: proof as never } }));
+
+  it("runpage-stale: carries a stored proof for the head, with its checks cleaned again and the broken ones first", () => {
+    const model = withProof({
+      head: head.toUpperCase(),
+      outcome: "failed",
+      at: "2026-11-07T15:10:00Z",
+      checks: [check, { ...check, label: "pnpm test /Users/anh/secret", outcome: "fail", exit_code: 1 }],
+    });
+    expect(model.pull?.proof?.head).toBe(head);
+    expect(model.pull?.proof?.passed).toBe(false);
+    expect(model.pull?.proof?.checks.map((one) => one.outcome)).toEqual(["fail", "pass"]);
+    expect(model.pull?.proof?.checks[0]?.command).toBe("pnpm test [path hidden]");
+  });
+
+  it("runpage-stale: ignores a proof whose head is not a hash or whose verdict is not passed or failed", () => {
+    expect(withProof({ head: "not a hash", outcome: "passed", at: "", checks: [] }).pull?.proof).toBeNull();
+    expect(withProof({ head, outcome: "maybe", at: "", checks: [] }).pull?.proof).toBeNull();
+    expect(withProof(null).pull?.proof).toBeNull();
   });
 });

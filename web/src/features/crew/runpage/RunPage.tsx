@@ -21,7 +21,8 @@ import {
   type Include,
 } from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
-import { staleOf } from "./stale";
+import { ProofBanners, useProof } from "./ProofBanners";
+import { provedOf, shortHead, staleOf } from "./stale";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
 
@@ -66,13 +67,17 @@ export function RunPage({
     () => runPageModel(detail, new Date().toISOString(), run),
     [detail, run],
   );
-  const stale = useMemo(
-    () => staleOf(model.pull, currentHead),
+  // The checks a person ran on the head the pull request is at now, when there are any: the page compares the stored proof's head
+  // with the pull request's own, which the run read cannot know. A proof for that head replaces the stale banner.
+  const proved = useMemo(
+    () => provedOf(model.pull, currentHead),
     [model.pull, currentHead],
   );
-  // The frame's "Run the checks again" button is not drawn: the only re-run route (`POST /api/crew/tasks/{id}/rerun-checks`)
-  // runs the task's own checks in its own checkout and stores no evidence, so it could not clear this banner. It comes back
-  // with a route that runs them on the pull request's current head.
+  const stale = useMemo(
+    () => (proved ? null : staleOf(model.pull, currentHead)),
+    [model.pull, currentHead, proved],
+  );
+  const proof = useProof(detail.row, () => void runRead.reload());
   const [copy, setCopy] = useState<Copy>(null);
   /** A file was saved on this device, so the PR comment says so and carries no path (frame `runpage-publish-menu`). */
   const [saved, setSaved] = useState(false);
@@ -157,6 +162,8 @@ export function RunPage({
       pushToast("Couldn’t copy. The clipboard is unavailable.");
     }
   };
+  /** The checks the page lists: the proof's when one covers the pull request's head now, else the run's own. */
+  const checkList = proved ? proved.checks : model.checkList;
   // The page is built from two reads, so its shape covers both (frame `runpage-loading`): the task read above, and this
   // task's run read. Drawn here too, or a quick task read beside a slow run read would draw the page over records it has
   // not read yet ("No check result yet.", the Planned marks). A 404 still ends the wait and draws the page.
@@ -252,15 +259,7 @@ export function RunPage({
             : "Couldn’t copy. The clipboard is unavailable."}
         </p>
       ) : null}
-      {stale ? (
-        <div className="rp-banner rp-stale-banner" role="status">
-          <p>
-            This pull request has new commits since this run. The proof covers{" "}
-            {stale.proof}; the pull request is now at {stale.now}. The checks
-            below are from the earlier commit.
-          </p>
-        </div>
-      ) : null}
+      <ProofBanners stale={stale} proved={proved} proof={proof} />
       {model.tone === "fail" ? (
         <p className="rp-banner" role="alert">
           {model.stateWord}: this run did not pass. Check the checks and the
@@ -304,17 +303,25 @@ export function RunPage({
 
       <div className="rp-sec">
         <h3>Checks</h3>
-        <p className={model.checksFailed ? "rp-fail" : undefined}>
-          {stale && model.checks
-            ? `${model.checksFailed ? "Did not pass" : "Passed"} on ${stale.proof}`
-            : (model.checks ?? "No check result yet.")}
+        <p
+          className={
+            (proved ? !proved.passed : model.checksFailed)
+              ? "rp-fail"
+              : undefined
+          }
+        >
+          {proved
+            ? `${proved.passed ? "Passed" : "Did not pass"} on ${shortHead(proved.head)}`
+            : stale && model.checks
+              ? `${model.checksFailed ? "Did not pass" : "Passed"} on ${stale.proof}`
+              : (model.checks ?? "No check result yet.")}
         </p>
-        {model.checkList ? (
-          model.checkList.length === 0 ? (
+        {checkList ? (
+          checkList.length === 0 ? (
             <p className="rp-muted">No checks were recorded for this run.</p>
           ) : (
             <ul>
-              {model.checkList.map((one, at) => (
+              {checkList.map((one, at) => (
                 <li key={at}>
                   <b>{one.outcome}</b> <code>{one.command}</code>
                   {stale ? (
