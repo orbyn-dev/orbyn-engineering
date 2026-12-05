@@ -10,6 +10,9 @@
 //! `changes::STATE_CHANGING`, and no Crew tool calls this.
 //!
 //! Order, each step failing closed:
+//! 0. the task's project must be known and trusted ([`CoreError::FolderUntrusted`], as every trust-gated route answers), because a
+//!    new head can carry commits someone else pushed and running the checks runs that code. This is first: nothing is claimed or
+//!    written, no forge is asked, nothing is fetched and no scratch folder is made for an untrusted or unknown project.
 //! 1. the task must exist, be a work task, be `passed`, have a key and a forge intent the forge numbered. One run at a time on the
 //!    device (the claim a re-run and a live verification use) and a gap of [`MIN_GAP_SECS`] between two proofs of one task.
 //! 2. one transaction takes the claim and writes the intent row `crew.task.prove_head`, before the forge is asked or a command runs.
@@ -75,6 +78,7 @@ impl Core {
         if self.store.crew_task(task_id)?.is_none() || !self.store.crew_task_is_work(task_id)? {
             return Err(CoreError::NotFound(format!("crew task {task_id}")));
         }
+        self.require_trusted_project_of(task_id)?;
         let (task, run, intent) = self.store.begin_crew_head_proof(task_id, actor, gap)?;
         let core = self.clone();
         let (id, who) = (task.id.clone(), actor.to_owned());
@@ -120,6 +124,22 @@ impl Core {
         });
         work.await
             .map_err(|_| CoreError::Internal("The proof did not finish.".into()))?
+    }
+
+    /// The trust gate: the task's project (through its run's lead thread) must be known and trusted, else
+    /// [`CoreError::FolderUntrusted`], the error every trust-gated route answers. A new head can carry commits someone else pushed
+    /// and the proof runs the key's commands on it, so this fails closed (a task with no run, a thread that is gone or a project
+    /// that is removed counts as not trusted) and runs before the claim, the intent row, the forge, a fetch or a scratch folder.
+    fn require_trusted_project_of(&self, task_id: &str) -> Result<()> {
+        let project = match self.project_of_task(task_id)? {
+            Some(id) => self.store.project(&id),
+            None => return Err(CoreError::FolderUntrusted),
+        };
+        match project {
+            Ok(project) if project.trusted => Ok(()),
+            Ok(_) | Err(CoreError::NotFound(_)) => Err(CoreError::FolderUntrusted),
+            Err(error) => Err(error),
+        }
     }
 
     /// The part that asks the forge and runs commands, with the claim held and the intent row written.

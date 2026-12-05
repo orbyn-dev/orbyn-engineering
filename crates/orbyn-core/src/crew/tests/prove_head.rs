@@ -171,6 +171,25 @@ fn scratch_left(s: &Setup) -> usize {
         .unwrap_or(0)
 }
 
+/// Puts a fixture task under the world's own lead thread, so its project is the world's trusted one.
+fn under_the_worlds_lead(s: &Setup, task: &str) {
+    let lead =
+        s.w.core
+            .store
+            .crew_run(&s.task)
+            .unwrap()
+            .unwrap()
+            .lead_thread_id;
+    s.w.core
+        .store
+        .reader()
+        .execute(
+            "UPDATE crew_runs SET lead_thread_id = ?1 WHERE task_id = ?2",
+            [&lead, task],
+        )
+        .unwrap();
+}
+
 #[tokio::test]
 async fn runpage_stale_the_checks_run_on_the_pull_requests_new_head_and_the_proof_is_keyed_to_it() {
     let (s, state, fixture) = published().await;
@@ -424,6 +443,7 @@ async fn runpage_stale_a_task_with_no_pull_request_or_not_passed_is_refused_befo
     std::fs::create_dir_all(&dir).unwrap();
     run_git(&dir, &["init", "-q"]);
     let bare = crate::crew::rerun::fixtures::task_in(core, &dir, &["exit 0"], "passed").await;
+    under_the_worlds_lead(&s, &bare);
     let error = core.crew_prove_head(&bare, "user").await.unwrap_err();
     assert_eq!(
         (error.code(), error.status()),
@@ -432,6 +452,7 @@ async fn runpage_stale_a_task_with_no_pull_request_or_not_passed_is_refused_befo
     );
     // An intent on a task that is still running.
     let running = crate::crew::rerun::fixtures::task_in(core, &dir, &["exit 0"], "running").await;
+    under_the_worlds_lead(&s, &running);
     let mut intent = core.store.crew_forge_merge(&s.task).unwrap().unwrap();
     intent.task_id = running.clone();
     intent.pull = Some(8);
@@ -541,5 +562,76 @@ async fn runpage_stale_an_agents_request_to_the_route_is_refused_by_n1() {
     ));
     assert!(
         crate::crew::changes::STATE_CHANGING.contains(&("POST", "/api/crew/tasks/{id}/prove-head"))
+    );
+}
+
+/// Nothing the proof writes or makes exists after a refusal at the trust gate, and the forge was never asked.
+fn assert_nothing_started(s: &Setup, error: &CoreError) {
+    assert_eq!(
+        (error.code(), error.status()),
+        ("folder_untrusted", 403),
+        "{error}"
+    );
+    assert!(proofs_audit(s).is_empty(), "an intent row was written");
+    assert!(
+        s.w.core
+            .store
+            .crew_run(&s.task)
+            .unwrap()
+            .unwrap()
+            .verifying_since
+            .is_none(),
+        "the claim was set"
+    );
+    assert!(!s.w.core.config.data_dir.join("crew-proof").exists());
+    assert!(s.w.core.store.crew_head_proof(&s.task).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn runpage_stale_an_untrusted_project_is_refused_before_anything_is_claimed_written_or_run() {
+    let (s, state, fixture) = published().await;
+    adds_a_file(&s, &state).await;
+    let asked = state.lock().unwrap().pull_reads;
+    s.w.core
+        .store
+        .reader()
+        .execute_batch("UPDATE projects SET trusted = 0")
+        .unwrap();
+
+    let error = with_crew_fixture(fixture, s.w.core.crew_prove_head(&s.task, "user"))
+        .await
+        .unwrap_err();
+
+    assert_nothing_started(&s, &error);
+    assert_eq!(
+        state.lock().unwrap().pull_reads,
+        asked,
+        "the forge was asked"
+    );
+}
+
+#[tokio::test]
+async fn runpage_stale_an_unknown_project_is_refused_the_same_way() {
+    let (s, state, fixture) = published().await;
+    adds_a_file(&s, &state).await;
+    let asked = state.lock().unwrap().pull_reads;
+    // The lead's thread is gone from the project's point of view: no project can be found for the task.
+    s.w.core
+        .store
+        .reader()
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF; UPDATE crew_runs SET lead_thread_id = 'no-such-thread'",
+        )
+        .unwrap();
+
+    let error = with_crew_fixture(fixture, s.w.core.crew_prove_head(&s.task, "user"))
+        .await
+        .unwrap_err();
+
+    assert_nothing_started(&s, &error);
+    assert_eq!(
+        state.lock().unwrap().pull_reads,
+        asked,
+        "the forge was asked"
     );
 }
