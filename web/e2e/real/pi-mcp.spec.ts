@@ -60,6 +60,9 @@ test("a real Pi calls an Orbyn MCP tool through Orbyn's own extension", async ()
     env: { ORBYN_ENGINE_HOST_PI: "1", PI_CODING_AGENT_DIR: agent },
   });
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "pi", title: "Pi tools", model: `ollama/${MODEL}` });
+  await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: "no_approvals" });
+  // Pi never asks: the one-time notice is accepted for this throwaway project, as the person would in the composer.
+  await service.api("POST", `/api/projects/${projectId}/engines/pi/notice/acknowledge`, {});
   await service.api("POST", `/api/threads/${thread.id}/runs`, { prompt: "Call the orbyn_queue_list tool now and tell me what it returned." });
   const frames = await service.events(thread.id, (frame) => ["RUN_FINISHED", "RUN_ERROR"].includes(frame.event.type), 150_000);
 
