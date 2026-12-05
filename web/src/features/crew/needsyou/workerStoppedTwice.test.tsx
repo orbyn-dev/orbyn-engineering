@@ -45,7 +45,7 @@ describe("a task whose worker stopped twice after its one resume (kc8-resumed-in
   it("is a Stops row with its task, the service's sentence, the hint and Dismiss alone", async () => {
     const { row } = await open("crew-worker-stopped-twice");
     expect(row).toHaveTextContent(TITLE);
-    expect(row).toHaveTextContent("Task 7a3e91c");
+    expect(row).toHaveTextContent("Migrate the session store");
     expect(row).toHaveTextContent(LINE);
     expect(row).toHaveTextContent(HINT);
     expect(within(row).getByRole("button", { name: `Dismiss: ${TITLE}` })).toBeEnabled();

@@ -114,7 +114,8 @@ export function createTerminalsMock() {
         return { status: 204 };
       }
       if (seg[5] === "blocks" && method === "DELETE") {
-        if (!list(threadId).some((entry) => entry.id === terminalId)) return notFound();
+        // The thread's own shell keeps blocks but is never in the list, as in the service.
+        if (terminalId !== "main" && !list(threadId).some((entry) => entry.id === terminalId)) return notFound();
         const recorded = blocks.get(`${threadId}/${terminalId}`);
         if (!recorded) return { status: 200, body: { cleared: 0, kept_running: 0 } satisfies BlockClear };
         const running = recorded.blocks.filter((entry) => entry.ended_at === null);

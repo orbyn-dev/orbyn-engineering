@@ -91,7 +91,8 @@ describe("the Needs you inbox on live data", () => {
   it("lists a task a trip wire stopped, and its Open goes to the Approvals tab", async () => {
     const { user } = await open("crew-tripwire");
     const item = (await screen.findByText("Stopped · too many denials")).closest("li") as HTMLElement;
-    expect(item).toHaveTextContent("Task task-client");
+    expect(item).toHaveTextContent("Tighten the redirect allow-list");
+    expect(item).not.toHaveTextContent("task-client");
     await user.click(within(item).getByRole("button", { name: /^Open/ }));
     expect(window.location.hash).toBe("#/crew/approvals");
   });

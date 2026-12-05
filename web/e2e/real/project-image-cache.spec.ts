@@ -25,7 +25,9 @@ async function stored(page: Page): Promise<Cached[]> {
 }
 
 test("real project images restore from IndexedDB, reuse matching bytes and clear authoritative misses", async ({ page }) => {
-  const { service, projectId } = await startProject();
+  // builtUi: false: the image store is read through modules imported from /src, which only the dev server serves
+  test.setTimeout(90_000); // the first page load on a cold dev server transforms every module
+  const { service, projectId } = await startProject({ builtUi: false });
   const image = () => page.locator(".badge-image:not(.project-image-pending) img").first();
   try {
     writeFileSync(join(service.repo, "favicon.svg"), svg("blue"));
@@ -67,7 +69,8 @@ test("a changed real image replaces its persisted revision after decoding", asyn
 });
 
 test("the real browser image store enforces byte/count bounds and fences clear, delete and project purge", async ({ page }) => {
-  const { service, projectId } = await startProject();
+  // builtUi: false: the image store is read through modules imported from /src, which only the dev server serves
+  const { service, projectId } = await startProject({ builtUi: false });
   try {
     await page.goto(`${service.page}#/new/${projectId}`);
     const result = await page.evaluate(async () => {
