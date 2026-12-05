@@ -146,6 +146,7 @@ async fn a_checked_traces_url_exports_request_spans_and_the_summary_matches() {
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut history = Value::Null;
     let mut info_spans = 0;
+    let mut trace = Value::Null;
     while Instant::now() < deadline {
         history = live.json("/api/diagnostics/telemetry").await;
         info_spans = seen
@@ -169,7 +170,18 @@ async fn a_checked_traces_url_exports_request_spans_and_the_summary_matches() {
             .filter(|attempt| attempt["accepted"] == true)
             .filter_map(|attempt| attempt["signal"].as_str())
             .collect();
-        if info_spans >= 3 && signals.contains(&"traces") && signals.contains(&"metrics") {
+        trace = live.json("/api/diagnostics/trace?since_minutes=60").await;
+        let summary_count = trace["spans"]
+            .as_array()
+            .and_then(|spans| spans.iter().find(|span| span["name"] == "GET /api/info"))
+            .and_then(|span| span["count"].as_u64())
+            .unwrap_or(0);
+        // The collector may lag the local recording, so wait until the two agree.
+        if info_spans >= 3
+            && summary_count == info_spans as u64
+            && signals.contains(&"traces")
+            && signals.contains(&"metrics")
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -196,14 +208,17 @@ async fn a_checked_traces_url_exports_request_spans_and_the_summary_matches() {
     );
 
     // The local trace summary counts the same requests the collector received.
-    let trace = live.json("/api/diagnostics/trace?since_minutes=60").await;
     let span = trace["spans"]
         .as_array()
         .unwrap()
         .iter()
         .find(|span| span["name"] == "GET /api/info")
         .unwrap_or_else(|| panic!("no GET /api/info in the summary: {trace}"));
-    assert!(span["count"].as_u64().unwrap() >= 3, "{trace}");
+    assert_eq!(
+        span["count"].as_u64().unwrap(),
+        info_spans as u64,
+        "the summary and the collector count the same requests: {trace}"
+    );
     assert_eq!(span["failed"], 0);
     assert!(span["p50_ms"].as_f64().unwrap() <= span["max_ms"].as_f64().unwrap());
     live.stop().await;

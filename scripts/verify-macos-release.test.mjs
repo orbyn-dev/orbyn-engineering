@@ -19,7 +19,7 @@ const credentials = {
   APPLE_TEAM_ID: "TEAM123456",
 };
 
-function run(args, env, { stapleFailures = 0 } = {}) {
+function run(args, env, { stapleFailures = 0, spctlExit = 0, validateExit = 0 } = {}) {
   const bin = mkdtempSync(join(tmpdir(), "orbyn-notary-"));
   const log = join(bin, "calls.log");
   const count = join(bin, "staple.count");
@@ -33,9 +33,10 @@ function run(args, env, { stapleFailures = 0 } = {}) {
   n=$(( $(cat "${count}" 2>/dev/null || echo 0) + 1 )); echo "$n" > "${count}"
   [ "$n" -gt ${stapleFailures} ] || exit 65
 fi
+[ "$1 $2" != "stapler validate" ] || exit ${validateExit}
 exit 0`,
   );
-  fake("spctl", "exit 0");
+  fake("spctl", `exit ${spctlExit}`);
   fake("sleep", "exit 0");
   const result = spawnSync("bash", [script, ...args], {
     encoding: "utf8",
@@ -90,4 +91,70 @@ test("a ticket that never arrives fails after five tries", { skip }, () => {
   assert.match(result.stderr, /No ticket for Orbyn\.app/);
   assert.equal(result.calls.filter((call) => call.startsWith("xcrun stapler staple")).length, 5);
   assert.ok(!result.calls.some((call) => call.startsWith("spctl")));
+});
+
+test("the backoff is 30, 60, 90 and 120 seconds with no wait after the last try", { skip }, () => {
+  const result = run(["Orbyn.app"], credentials, { stapleFailures: 99 });
+  assert.equal(result.status, 1);
+  assert.deepEqual(
+    result.calls.filter((call) => call.startsWith("sleep")),
+    ["sleep 30", "sleep 60", "sleep 90", "sleep 120"],
+  );
+  assert.equal(result.calls.at(-1), "xcrun stapler staple Orbyn.app");
+});
+
+test("a ticket that never arrives stops before the next target", { skip }, () => {
+  const result = run(["Orbyn.app", "Orbyn.dmg"], credentials, { stapleFailures: 99 });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /No ticket for Orbyn\.app/);
+  assert.ok(!result.calls.some((call) => call.includes("Orbyn.dmg")));
+});
+
+test("a Gatekeeper rejection of the app fails the check", { skip }, () => {
+  const result = run(["Orbyn.app", "Orbyn.dmg"], credentials, { spctlExit: 3 });
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(result.calls.at(-1), "spctl --assess --type execute --verbose Orbyn.app");
+  assert.ok(!result.calls.some((call) => call.includes("Orbyn.dmg")));
+});
+
+test("a Gatekeeper rejection of the disk image fails the check", { skip }, () => {
+  const result = run(["Orbyn.dmg"], credentials, { spctlExit: 3 });
+  assert.notEqual(result.status, 0);
+  assert.equal(
+    result.calls.at(-1),
+    "spctl --assess --type open --context context:primary-signature --verbose Orbyn.dmg",
+  );
+});
+
+test("a ticket that stapling cannot validate fails before Gatekeeper is asked", { skip }, () => {
+  const result = run(["Orbyn.app"], credentials, { validateExit: 1 });
+  assert.notEqual(result.status, 0);
+  assert.ok(!result.calls.some((call) => call.startsWith("spctl")));
+});
+
+test("an empty credential counts as missing", { skip }, () => {
+  const result = run(["Orbyn.app"], { ...credentials, APPLE_PASSWORD: "" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /needs APPLE_PASSWORD/);
+  assert.deepEqual(result.calls, []);
+});
+
+test("no outcome prints a credential value", { skip }, () => {
+  const secrets = [credentials.APPLE_ID, credentials.APPLE_PASSWORD, credentials.APPLE_TEAM_ID];
+  const missing = { ...credentials };
+  delete missing.APPLE_TEAM_ID;
+  const runs = [
+    run(["Orbyn.app", "Orbyn.dmg"], credentials, { stapleFailures: 2 }),
+    run(["Orbyn.app"], credentials, { stapleFailures: 99 }),
+    run(["Orbyn.app"], credentials, { spctlExit: 3 }),
+    run(["Orbyn.app"], missing),
+  ];
+  for (const result of runs) {
+    for (const secret of secrets) {
+      assert.ok(!result.stdout.includes(secret), "stdout leaks a credential");
+      assert.ok(!result.stderr.includes(secret), "stderr leaks a credential");
+      const sent = result.calls.some((call) => call.includes(secret));
+      assert.ok(!sent, "a call receives a credential");
+    }
+  }
 });

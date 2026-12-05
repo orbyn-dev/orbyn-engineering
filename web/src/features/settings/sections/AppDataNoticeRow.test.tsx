@@ -20,8 +20,8 @@ describe("the About page's App data notice row", () => {
     await user.click(read);
 
     expect(screen.getByRole("button", { name: "Hide the app data notice" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/DRAFT AWAITING OWNER REVIEW/)).toBeVisible();
-    expect(screen.getByText(/Version 2026-12-03/)).toBeVisible();
+    expect(screen.getByText(/APPROVED AS AN APP DATA-HANDLING NOTICE/)).toBeVisible();
+    expect(screen.getByText(/Version 2026-12-05/)).toBeVisible();
   });
 
   it("reads offline: the document is in the app, so no request fetches it", async () => {

@@ -56,12 +56,18 @@ pub struct KeepAwake(Mutex<Option<Hold>>);
 
 impl KeepAwake {
     pub fn set(&self, on: bool) {
-        let mut hold = self.0.lock().expect("keep awake");
-        match (on, hold.is_some()) {
-            (true, false) => *hold = Hold::start(),
-            (false, true) => *hold = None,
-            _ => {}
-        }
+        hold_for(&mut self.0.lock().expect("keep awake"), on, Hold::start);
+    }
+}
+
+/// Takes the assertion when a run begins and drops it when the runs end. A failed start leaves
+/// nothing held, so the next `on` tries again. `start` is the platform backend; the tests pass a
+/// counting one, so the lifecycle is checked on every OS.
+fn hold_for<H>(hold: &mut Option<H>, on: bool, start: impl FnOnce() -> Option<H>) {
+    match (on, hold.is_some()) {
+        (true, false) => *hold = start(),
+        (false, true) => *hold = None,
+        _ => {}
     }
 }
 
@@ -176,6 +182,53 @@ mod tests {
         .unwrap();
         assert_eq!(old.quit_confirmation.accelerator(), Some("Cmd+Q"));
         assert_eq!(old.unread, 0);
+    }
+
+    #[test]
+    fn the_sleep_assertion_is_taken_for_a_run_and_released_when_it_ends() {
+        use std::cell::Cell;
+        /// Counts live assertions: `start` adds one, a drop removes it.
+        struct Assertion<'a>(&'a Cell<u32>);
+        impl Drop for Assertion<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
+        }
+        let live = Cell::new(0);
+        let starts = Cell::new(0);
+        let start = || {
+            starts.set(starts.get() + 1);
+            live.set(live.get() + 1);
+            Some(Assertion(&live))
+        };
+        let mut hold = None;
+
+        hold_for(&mut hold, true, start);
+        assert_eq!((live.get(), starts.get()), (1, 1));
+        // Every tick repeats the state: a second `on` takes no second assertion.
+        hold_for(&mut hold, true, start);
+        assert_eq!((live.get(), starts.get()), (1, 1));
+        hold_for(&mut hold, false, start);
+        assert_eq!(live.get(), 0);
+        // An `off` with nothing held is a no-op, and the next run takes a fresh one.
+        hold_for(&mut hold, false, start);
+        assert_eq!((live.get(), starts.get()), (0, 1));
+        hold_for(&mut hold, true, start);
+        assert_eq!((live.get(), starts.get()), (1, 2));
+        // The app exiting while a run is live drops the holder and so the assertion.
+        drop(hold);
+        assert_eq!(live.get(), 0);
+    }
+
+    #[test]
+    fn a_failed_assertion_holds_nothing_and_the_next_run_asks_again() {
+        let mut hold: Option<u8> = None;
+        hold_for(&mut hold, true, || None);
+        assert!(hold.is_none());
+        hold_for(&mut hold, false, || Some(1));
+        assert!(hold.is_none());
+        hold_for(&mut hold, true, || Some(2));
+        assert_eq!(hold, Some(2));
     }
 
     #[test]

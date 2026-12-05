@@ -5,6 +5,7 @@
 // the format it goes into.
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
+import type { FlowRunProof } from "../../../generated/FlowRunProof";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import { cellOf, decidedBy, plain } from "../flow/live/model";
 import { checkWord, findingStatusWord } from "../map/model";
@@ -19,7 +20,9 @@ export const NOT_RECORDED = "Not recorded.";
 export const SAVED_ON_DEVICE = "Run page saved on this device";
 
 /** The most characters of one cleaned text, by where it is shown. */
-const CAP = { title: 120, line: 300, short: 60, check: 300, prompt: 2000, commit: 80 } as const;
+const CAP = { title: 120, line: 300, short: 60, check: 300, prompt: 2000, commit: 80, plan: 200 } as const;
+/** The most plan steps the page keeps, the service's own cap. */
+const PLAN_CAP = 30;
 /** The most findings, gates and files the page lists. */
 const LIST_CAP = 50;
 /** The longest PR comment. The forge's own limit is far above it. */
@@ -111,10 +114,33 @@ export interface RunPageCheck {
   evidence: string[];
 }
 
+/** The checks a person ran on a head of the pull request (frame `runpage-stale`), as the run read stored them under that head. */
+export interface RunPageProof {
+  /** The full head the checks ran on, which the page compares with the pull request's own. */
+  head: string;
+  /** The verifier's verdict on that head. */
+  passed: boolean;
+  /** The checks of that run, in the page's order. */
+  checks: RunPageCheck[];
+}
+
+/** One step of the worker's own plan, cleaned again. `status` is one of the three words the service sends; anything else waits. */
+export interface RunPageStep {
+  text: string;
+  engine: string;
+  status: "pending" | "running" | "completed";
+}
+
 export interface RunPagePull {
   number: number | null;
   branch: string | null;
   commit: string | null;
+  /** The head the run published to the forge, from the run read. */
+  head: string | null;
+  /** The forge's own address for the pull request, from the run read. */
+  url: string | null;
+  /** The newest proof stored for a head of this pull request; null when none ran or the read has none. */
+  proof: RunPageProof | null;
 }
 
 export interface RunPageModel {
@@ -145,6 +171,8 @@ export interface RunPageModel {
   notVerified: string[] | null;
   commit: string | null;
   pull: RunPagePull | null;
+  /** The worker's last plan from the run read (frame `runpage-plan-long`); empty when its engine reported none, null when there is no run read. */
+  plan: RunPageStep[] | null;
   /** The run read cut a list at its cap. */
   runTruncated: boolean;
   /** The sections this page cannot fill, named so the page never implies them. */
@@ -180,6 +208,18 @@ function promptNote(hidden: boolean, truncated: boolean): string {
   return "Your words.";
 }
 
+/** The plan the read carries, cleaned again and held to its cap. A step with no words is not a step. */
+function planOf(run: FlowRunPage): RunPageStep[] {
+  const steps: RunPageStep[] = [];
+  for (const one of (run.plan ?? []).slice(0, PLAN_CAP)) {
+    const text = cleanText(one.step ?? "", CAP.plan);
+    if (text === "") continue;
+    const status = one.status === "completed" || one.status === "running" ? one.status : "pending";
+    steps.push({ text, engine: cleanText(one.engine ?? "", CAP.short), status });
+  }
+  return steps;
+}
+
 /** One check, cleaned again. The task's `finished` is the signal: until it is final its key words are withheld, even if an
  * older service still sends them. A final task's empty text is said as not recorded, never left blank. */
 function checkOf(check: FlowRunCheck, finished: boolean): RunPageCheck {
@@ -205,6 +245,24 @@ const broke = (one: RunPageCheck): boolean => one.outcome === "fail" || one.outc
  * failed run never makes a reader scroll past a passing check to find the one that stopped it (frame `runpage-failed`). */
 const brokeFirst = (checks: RunPageCheck[]): RunPageCheck[] => [...checks.filter(broke), ...checks.filter((one) => !broke(one))];
 
+/** The forge's address as the page may show it: plain text of one http or https address, else none. */
+const webAddress = (url: string | null | undefined): string | null => {
+  const cleaned = textOrNull(url, CAP.line);
+  return cleaned !== null && /^https?:\/\/\S+$/.test(cleaned) ? cleaned : null;
+};
+
+/** The stored proof, cleaned again. One whose head is not a hash or whose verdict is not `passed` or `failed` is ignored, never guessed at. */
+function proofOf(proof: FlowRunProof | null | undefined, finished: boolean): RunPageProof | null {
+  if (!proof || typeof proof.head !== "string" || !/^[0-9a-f]{7,64}$/i.test(proof.head)) return null;
+  if (proof.outcome !== "passed" && proof.outcome !== "failed") return null;
+  const checks = Array.isArray(proof.checks) ? proof.checks : [];
+  return {
+    head: proof.head.toLowerCase(),
+    passed: proof.outcome === "passed",
+    checks: brokeFirst(checks.slice(0, LIST_CAP).map((check) => checkOf(check, finished))),
+  };
+}
+
 /** What the page and the comment say, from one Flow task read and, when the service answers it, the run read. */
 export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage): RunPageModel {
   const { row } = detail;
@@ -218,6 +276,9 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
         number: typeof run.pull.number === "number" && Number.isSafeInteger(run.pull.number) && run.pull.number > 0 ? run.pull.number : null,
         branch: textOrNull(run.pull.branch, CAP.line),
         commit: textOrNull(run.pull.commit, CAP.commit),
+        head: textOrNull(run.pull.head, CAP.commit),
+        url: webAddress(run.pull.url),
+        proof: proofOf(run.pull.proof, run.finished),
       }
     : null;
   return {
@@ -255,9 +316,10 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
     notVerified: run ? run.not_verified.slice(0, LIST_CAP).map((line) => cleanText(line, CAP.line)).filter((line) => line !== "") : null,
     commit: textOrNull(run?.commit, CAP.commit),
     pull,
+    plan: run ? planOf(run) : null,
     runTruncated: run ? run.truncated === true || run.checks.length > LIST_CAP || run.not_verified.length > LIST_CAP : false,
     planned: run
-      ? ["Plan", "Pull request URL and head (stale proof)", "Signed proof and verify"]
+      ? [...(pull?.head || pull?.url ? [] : ["Pull request URL and head (stale proof)"]), "Signed proof and verify"]
       : ["Prompt and plan", "Check commands, exit codes and durations", "What was not verified", "Signed proof and verify"],
   };
 }
@@ -301,7 +363,7 @@ export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL)
     ? `<h2>Checks</h2><p>${summary}</p>${model.checkList.length === 0 ? `<p class="mute">No checks were recorded for this run.</p>` : `<ul>${model.checkList.map(checkItem).join("")}</ul>`}${model.runTruncated ? `<p class="mute">A list of this run was cut at its cap.</p>` : ""}`
     : `<h2>Checks</h2><p>${summary} <span class="mute">Counts only; the commands are Planned.</span></p>`;
   const runMeta = model.hasRun
-    ? `<h2>Commit and pull request</h2><dl><dt>Commit</dt><dd>${model.commit ? e(model.commit) : "No commit recorded."}</dd><dt>Pull request</dt><dd>${pullText(model.pull, e)}</dd></dl><p class="mute">Planned: the pull request URL and head, so the page cannot say the proof is stale.</p>`
+    ? `<h2>Commit and pull request</h2><dl><dt>Commit</dt><dd>${model.commit ? e(model.commit) : "No commit recorded."}</dd><dt>Pull request</dt><dd>${pullText(model.pull, e)}</dd>${model.pull?.url ? `<dt>Address</dt><dd>${e(model.pull.url)}</dd>` : ""}${model.pull?.head ? `<dt>Published head</dt><dd>${e(model.pull.head)}</dd>` : ""}</dl>${model.pull?.head || model.pull?.url ? "" : `<p class="mute">Planned: the pull request URL and head, so the page cannot say the proof is stale.</p>`}`
     : "";
   const notVerified = model.notVerified
     ? `<h2>Not verified</h2>${model.notVerified.length === 0 ? `<p class="mute">Nothing was recorded as not verified.</p>` : `<ul>${model.notVerified.map((line) => li(e(line))).join("")}</ul>`}<p class="mute">Still Planned, so not on this page: ${model.planned.map(e).join("; ")}. Only confirmed findings block; model reviews are advisory.</p>`

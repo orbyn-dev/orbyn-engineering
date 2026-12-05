@@ -239,6 +239,53 @@ fn a_folder_whose_name_only_starts_like_the_data_folder_is_not_inside_it() {
     );
 }
 
+/// Runs real `git config --get` for the planted key, with `system` as the system config file the environment names.
+fn reads_system_value(rules: Option<&Confinement>, system: &Path) -> bool {
+    let mut command = Command::new("git");
+    command
+        .args(["config", "--get", "worker.mark"])
+        .env("GIT_CONFIG_SYSTEM", system)
+        .env_remove("GIT_CONFIG_NOSYSTEM");
+    if let Some(rules) = rules {
+        rules.scrub_env(&mut command);
+    }
+    let output = command.output().expect("git ran");
+    output.status.success() && output.stdout.trim_ascii() == b"planted"
+}
+
+/// A worker's Git does not read the system config: what sits there (an alias, a hook path, `core.fsmonitor`, a credential helper)
+/// cannot reach the worker's own Git commands. The same Git with no rules does read it, so the check is a real one.
+#[test]
+fn a_worker_git_does_not_read_the_system_config() {
+    let dir = crate::testing::TempDir::new();
+    let (_, rules) = setup(&dir);
+    let system = dir.path().join("system-gitconfig");
+    std::fs::write(&system, "[worker]\n\tmark = planted\n").unwrap();
+    assert!(
+        reads_system_value(None, &system),
+        "control: Git with no rules reads the system config"
+    );
+    assert!(
+        !reads_system_value(Some(&rules), &system),
+        "a worker's Git read the system config"
+    );
+}
+
+/// The variable is the rules' own, so a parent that exports `GIT_CONFIG_NOSYSTEM=0` or sets it on the command does not turn the
+/// system config back on.
+#[test]
+fn the_rules_set_no_system_git_config_over_any_other_value() {
+    let dir = crate::testing::TempDir::new();
+    let (_, rules) = setup(&dir);
+    let mut command = Command::new("engine");
+    command.env("GIT_CONFIG_NOSYSTEM", "0");
+    rules.scrub_env(&mut command);
+    assert_eq!(
+        env_value(&command, "GIT_CONFIG_NOSYSTEM"),
+        Some(Some(OsStr::new("1")))
+    );
+}
+
 /// A real program that prints its environment.
 fn env_printer() -> Command {
     if cfg!(windows) {
@@ -376,4 +423,32 @@ fn a_real_worker_shell_cannot_find_the_cli_or_the_data_folder_and_keeps_the_rest
 /// Whether `text` holds `wanted`, without regard to case: Windows spells a path either way.
 fn contains(text: &str, wanted: &str) -> bool {
     text.to_lowercase().contains(&wanted.to_lowercase())
+}
+
+/// The system config Git was built with is one of the files the person's own later Git reads, so the read-only list names it when the
+/// core's environment names none, and the core's own `GIT_CONFIG_SYSTEM` instead when it does. The folder is a fake one: a real
+/// `/etc` write cannot be tested, and the list is what the profile is made from on every platform.
+#[test]
+fn the_system_git_config_is_on_the_read_only_list() {
+    use super::read_only::UserGit;
+    let dir = crate::testing::TempDir::new();
+    let etc = dir.path().join("fake-etc");
+    std::fs::create_dir_all(&etc).unwrap();
+    let built_in = etc.join("gitconfig");
+    let named = etc.join("named-gitconfig");
+    let home = dir.path().join("home");
+
+    let mut user = UserGit::build(&|_| None, built_in.clone());
+    user.homes = vec![home.clone()];
+    let paths = user.paths().unwrap();
+    assert!(paths.contains(&built_in), "{paths:?}");
+
+    let mut user = UserGit::build(
+        &|name| (name == "GIT_CONFIG_SYSTEM").then(|| named.clone()),
+        built_in.clone(),
+    );
+    user.homes = vec![home];
+    let paths = user.paths().unwrap();
+    assert!(paths.contains(&named), "{paths:?}");
+    assert!(!paths.contains(&built_in), "{paths:?}");
 }

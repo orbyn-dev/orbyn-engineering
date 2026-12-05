@@ -85,7 +85,25 @@ pub struct ForgeMerge {
     /// outlive the call (a merge queue, auto-merge), so such an intent can never be retried, and a reject stays reconcilable.
     #[serde(default)]
     pub merge_sent: bool,
+    /// The forge's own address for the pull request, as `create` answered it. Recorded once at publish, with the number, so
+    /// the Run page can link it; empty for an intent reconciled from the forge's list (which gives a number only) and for
+    /// one saved before this field existed.
+    #[serde(default)]
+    pub pull_url: Option<String>,
     pub revision: i64,
+}
+
+/// The longest pull request address the store keeps, in characters.
+const PULL_URL_MAX: usize = 300;
+
+/// The forge's pull request address as the store keeps it: one `http(s)` address of at most 300 characters with no space or
+/// control character. Anything else is not recorded, so the Run page never links text the forge did not mean as an address.
+pub fn usable_pull_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    (web && url.chars().count() <= PULL_URL_MAX
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control()))
+    .then(|| url.to_owned())
 }
 
 impl ForgeMerge {
@@ -270,6 +288,10 @@ impl Store {
             }
             if !old.same_identity(&next)
                 || old.pull.is_some_and(|p| Some(p) != next.pull)
+                || old
+                    .pull_url
+                    .as_ref()
+                    .is_some_and(|u| Some(u) != next.pull_url.as_ref())
                 || old
                     .merge_commit
                     .is_some_and(|m| Some(m) != next.merge_commit)
