@@ -10,7 +10,7 @@ Everything about the coding engines Orbyn runs: which exist, how to talk to each
 | `acp_mcp_bridge` | Stdio access to a run's MCP endpoint for ACP agents |
 | `native_sessions` | An engine's own saved conversations: list, import, delete |
 | `claude_history` | One Claude conversation read from Claude's history folder |
-| `history_import` | Claude and Codex conversations imported as threads |
+| `history_import` | Claude, Codex and Pi conversations imported as threads |
 | `earlier` | An imported thread's earlier messages read from its recorded session file |
 | `console` | The engine's own console resumed in an Orbyn terminal |
 | `attention` | A quiet engine console waiting for the person: the heuristic, excerpt cleaning, and the `CUSTOM orbyn.terminal_attention` event |

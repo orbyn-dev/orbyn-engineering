@@ -11,7 +11,7 @@ import { Button } from "../../../ui/controls";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
 
-const ENGINE_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
+const ENGINE_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", pi: "Pi" };
 
 /**
  * Claude and Codex conversations from their own history folders. Scanning waits for
