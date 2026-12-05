@@ -25,6 +25,7 @@ const PROBE_RETRY_MS = 100;
 const COMPACT_TIMEOUT_MS = 10 * 60_000;
 const CANCEL_GRACE_MS = 5_000;
 const KILL_GRACE_MS = 1_000;
+const HISTORY_BUDGET_BYTES = 6 * 1024 * 1024; // the same limit as the other families' history, under the 8 MiB frame cap
 const MAX_RECORD_CHARS = 7 * 1024 * 1024; // a frame over 8 MiB is a protocol error (docs/engine-host-protocol.md)
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
@@ -335,7 +336,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
   return {
     name: "pi",
     sdk: { name: "pi --mode rpc", version: SDK_VERSION },
-    capabilities: ["steer", "rollback", "models"],
+    capabilities: ["steer", "rollback", "models", "readHistory"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
 
@@ -860,6 +861,15 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               } finally {
                 await closeProcess(session);
               }
+            }
+            case "readHistory": {
+              // `get_messages` holds only the active branch (T3 adapter.ts readThreadSnapshot); the messages go back as Pi shaped them.
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              const data = await call(session, { type: "get_messages" });
+              if (!Array.isArray(data?.messages)) throw hostError("PiHistory", "Pi returned no message list.", "engine");
+              if (JSON.stringify(data.messages).length > HISTORY_BUDGET_BYTES) throw hostError("HistoryTooLarge", "This conversation is too large to read in one piece.", "host");
+              return data.messages;
             }
             case "closeSession": {
               const session = sessions.get(request.sessionId);

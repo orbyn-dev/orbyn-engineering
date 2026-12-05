@@ -114,7 +114,7 @@ test("hello names the family and the requests it implements; there is no permiss
   assert.equal(hello.family, "pi");
   assert.equal(hello.sdk.name, "pi --mode rpc");
   assert.equal(hello.sdk.version, SDK_VERSION);
-  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
+  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models", "readHistory"]);
 });
 
 test("simple: one prompt streams Pi's own events and ends once as completed with its token usage and turn id", async () => {
@@ -977,5 +977,46 @@ test("the host starts the pi family only with ORBYN_ENGINE_HOST_PI=1", () => {
   assert.equal(on.status, 0);
   const hello = JSON.parse(on.stdout.split("\n")[0]);
   assert.equal(hello.family, "pi");
-  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
+  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models", "readHistory"]);
+});
+
+// ---- readHistory: get_messages (no recording holds it; the reply shape is T3's readThreadSnapshot, the messages are recorded) ----
+
+/** The user and assistant messages Pi announced in a recording, as Pi's `get_messages` returns them (`{messages}`). */
+const recordedMessages = (name) =>
+  readFileSync(fixture(name), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((e) => e.type === "emit_inbound" && e.frame?.type === "message_end" && ["user", "assistant"].includes(e.frame.message?.role))
+    .map((e) => e.frame.message);
+
+test("readHistory: Pi's get_messages reply comes back as its messages, unchanged and in order", async () => {
+  const messages = recordedMessages("multi_turn");
+  assert.ok(messages.length >= 4);
+  const { pi, h } = await synth((frame, p) => {
+    if (frame.type === "get_messages") p.ok(frame, { messages });
+  });
+  const res = await h.request({ type: "readHistory", sessionId: "s" });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result, messages);
+  assert.deepEqual(pi.writes.filter((f) => f.type === "get_messages").map(({ id, ...f }) => f), [{ type: "get_messages" }]);
+});
+
+test("readHistory: no message list is an engine error, a huge one HistoryTooLarge, an unknown session invalid_request", async () => {
+  const { h } = await synth((frame, p) => {
+    if (frame.type === "get_messages") p.ok(frame, {});
+  });
+  const empty = await h.request({ type: "readHistory", sessionId: "s" });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.error.cause.kind, "engine");
+  const unknown = await h.request({ type: "readHistory", sessionId: "nope" });
+  assert.equal(unknown.error.cause.kind, "invalid_request");
+
+  const big = await synth((frame, p) => {
+    if (frame.type === "get_messages") p.ok(frame, { messages: [{ role: "user", content: [{ type: "text", text: "x".repeat(6.5 * 1024 * 1024) }] }] });
+  });
+  const tooLarge = await big.h.request({ type: "readHistory", sessionId: "s" });
+  assert.equal(tooLarge.ok, false);
+  assert.equal(tooLarge.error.cause.name, "HistoryTooLarge");
 });
