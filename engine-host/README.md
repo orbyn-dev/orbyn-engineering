@@ -184,6 +184,8 @@ exactly once from `session.execution.*`, error kinds. Sessions are created askin
 - **`stopTask`**: a shell through `shell.remove`, a subagent through `session.interrupt` on its session (`stopped` is the server's `interrupted`).
 - **`background`**: `session.background` on the run's session; its effect is not documented (see below).
 
+`spawnServer` (the real process launcher) is tested against a stand-in program in `test/opencodeServer.test.mjs`: banner parsing (split, IPv6, colored), env and folder, early exit, missing program, stop.
+
 Real runs (macOS arm64, `opencode` 2.2.5, free model `opencode/beam-free`, empty temp folder, cost 0): a one-word reply completed with usage;
 a file write raised one `permission` frame (tool `edit`), allowed once, the file was written and the run completed. `models`
 through the bundled binary against a real `opencode serve` returned 245 models in the shape above, with a default and efforts, and
