@@ -8,7 +8,7 @@ import { startProject, type Service } from "./service";
  * the notice closes again.
  *
  * Not covered: that the notice matches every key the app writes (the unit test over the text owns the wording), and the legal status
- * of the draft (it says it is awaiting owner review, which is asserted here only as present).
+ * of the notice (it records the owner's approval, which is asserted here only as present).
  */
 
 let service: Service;
@@ -19,7 +19,7 @@ test.afterAll(async () => { await service?.stop(); });
 async function readNotice(page: import("@playwright/test").Page) {
   const notice = page.locator("pre").filter({ hasText: "APP DATA-HANDLING NOTICE" });
   await expect(notice).toBeVisible();
-  await expect(notice).toContainText("DRAFT AWAITING OWNER REVIEW");
+  await expect(notice).toContainText("APPROVED AS AN APP DATA-HANDLING NOTICE");
   await expect(notice).toContainText("Browser and WebView storage");
   await expect(notice).toContainText("localStorage");
   await expect(notice).toContainText("Terminal input");

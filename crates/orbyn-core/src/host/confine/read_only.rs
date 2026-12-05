@@ -42,8 +42,20 @@ struct Node {
 /// Runs `git` in `checkout` against that checkout's own repository: the variables that point Git at another one are removed, and
 /// the language is fixed, since the "not a git repository" answer is matched as text and Git must not translate it.
 fn git_in(checkout: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    git_in_home(checkout, args, None)
+}
+
+/// `git_in`, with `HOME` set to the person's home when one is given, so a `~/` Git expands is theirs.
+fn git_in_home(
+    checkout: &Path,
+    args: &[&str],
+    home: Option<&Path>,
+) -> std::io::Result<std::process::Output> {
     let mut command = Command::new("git");
     command.args(args).current_dir(checkout);
+    if let Some(home) = home {
+        command.env("HOME", home);
+    }
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -220,6 +232,7 @@ impl UserGit {
                 .cloned(),
         );
         let mut found = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for path in named {
             // A folder between the home and the file may itself be a link (`~/.config -> ~/dotfiles/config`): replaced, it would
             // send Git to other settings, so its own name is closed along with its target.
@@ -260,9 +273,116 @@ impl UserGit {
                     }
                 }
             }
+            // Files the config pulls in with `include.path` or `includeIf.*.path` are read as part of it. The home's
+            // `.git-credentials` holds credential URLs, not config syntax: it is closed above and never parsed. A file
+            // `GIT_CONFIG_GLOBAL` names is config whatever its name.
+            let credentials = self
+                .homes
+                .iter()
+                .any(|home| path == home.join(".git-credentials"))
+                && !self.config_files.contains(&path);
+            if !credentials {
+                let config = if path.is_dir() {
+                    path.join("config")
+                } else {
+                    path.clone()
+                };
+                include_targets(
+                    &config,
+                    self.homes.first().map(PathBuf::as_path),
+                    0,
+                    &mut found,
+                    &mut seen,
+                )?;
+            }
         }
         Ok(found)
     }
+}
+
+/// The files a Git config names with `include.path` and `includeIf.<condition>.path`, and those files' own includes, closed like
+/// the config itself: a worker that writes one changes the settings Git reads. A path is read as Git reads it: Git expands
+/// `~/` and `~name/` (and refuses the worker when it cannot), and a relative one is relative to the file that names it. A config that does not exist names nothing; one Git
+/// cannot read, or includes nested deeper than Git follows (10), refuses the worker rather than leaving a target open.
+fn include_targets(
+    config: &Path,
+    home: Option<&Path>,
+    depth: usize,
+    found: &mut Vec<PathBuf>,
+    seen: &mut std::collections::HashSet<(PathBuf, usize)>,
+) -> Result<()> {
+    let refuse = |why: String| read_only_refusal(why);
+    // A file reached again at the same depth names the same includes: reading it twice repeats Git runs, not coverage.
+    if !seen.insert((config.to_path_buf(), depth)) {
+        return Ok(());
+    }
+    if !config.is_file() {
+        return Ok(());
+    }
+    if depth > 10 {
+        return Err(refuse(format!(
+            "{} includes files nested deeper than Git follows",
+            config.display()
+        )));
+    }
+    let dir = config.parent().unwrap_or_else(|| Path::new("/"));
+    let Some(name) = config.to_str() else {
+        return Err(refuse(format!(
+            "{} has a name that is not text",
+            config.display()
+        )));
+    };
+    let listed = git_in_home(
+        dir,
+        &[
+            "config",
+            "--file",
+            name,
+            "-z",
+            "--no-includes",
+            "--type=path",
+            "--get-regexp",
+            "^include(if\\..*)?\\.path$",
+        ],
+        home,
+    )
+    .map_err(|error| refuse(format!("Git did not start ({error})")))?;
+    match listed.status.code() {
+        Some(0) => {}
+        // No include line in this file.
+        Some(1) => return Ok(()),
+        _ => {
+            return Err(refuse(format!(
+                "Git could not read {} to find the files it includes ({})",
+                config.display(),
+                String::from_utf8_lossy(&listed.stderr).trim()
+            )));
+        }
+    }
+    for entry in listed.stdout.split(|byte| *byte == 0) {
+        let Some(newline) = entry.iter().position(|byte| *byte == b'\n') else {
+            continue;
+        };
+        let value = std::str::from_utf8(&entry[newline + 1..]).map_err(|_| {
+            refuse(format!(
+                "{} includes a name that is not text",
+                config.display()
+            ))
+        })?;
+        if value.is_empty() {
+            continue;
+        }
+        // Git has expanded `~/` and `~name/` (`--type=path`), as it does when it reads the file; what is left is absolute or
+        // relative to the file that names it.
+        let target = if Path::new(value).is_absolute() {
+            PathBuf::from(value)
+        } else {
+            dir.join(value)
+        };
+        closed_names(&target, found)?;
+        include_targets(&target, home, depth + 1, found, seen)?;
+    }
+    Ok(())
 }
 
 /// `path` as the sandbox sees it (its folders resolved, its own name kept, so a file that does not exist yet is still named) and, for
@@ -271,6 +391,21 @@ fn closed_names(path: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     let mut current = path.to_path_buf();
     // More than the 32 links the system itself follows, so a chain that resolves anywhere is followed to its end.
     for _ in 0..40 {
+        // A folder in this name's chain that is itself a link (`pivot` in `inc -> pivot/settings.inc`) is closed by its own
+        // name: replaced, it would lead the whole chain somewhere else. The first two levels (`/var`, `/tmp`, `/Users`) are
+        // the system's own links and are left alone.
+        for folder in current.ancestors().skip(1) {
+            if folder.components().count() > 3
+                && folder
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.is_symlink())
+            {
+                let linked = anchored(folder);
+                if !found.contains(&linked) {
+                    found.push(linked);
+                }
+            }
+        }
         let named = anchored(&current);
         // A name that is not there yet is closed at its highest missing folder: a link made there (`ln -s /elsewhere ~/.config`) would
         // lead every name below it somewhere else.
@@ -468,6 +603,21 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
         if !hooks.starts_with(&checkout) {
             add(hooks);
         }
+    }
+    // Files the checkout's own configs include are read as part of them.
+    let home = crate::util::home_dir();
+    for config in [
+        common.join("config"),
+        common.join("config.worktree"),
+        git_dir.join("config.worktree"),
+    ] {
+        include_targets(
+            &config,
+            home.as_deref(),
+            0,
+            &mut found,
+            &mut std::collections::HashSet::new(),
+        )?;
     }
     if let Some(error) = failed {
         return Err(error);

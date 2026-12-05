@@ -22,6 +22,8 @@ mod codex_homes;
 mod dashboard;
 #[cfg(debug_assertions)]
 pub mod dev_seed;
+#[cfg(debug_assertions)]
+pub mod dev_seed_merges;
 mod draft;
 pub mod escapes;
 mod evidence_files;
