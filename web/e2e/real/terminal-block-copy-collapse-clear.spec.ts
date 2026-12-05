@@ -14,7 +14,6 @@ import { startProject, type Service } from "./service";
  * service's real parser, store and output reads do the rest. In the bash test a real bash prints them itself from PS0 and
  * PROMPT_COMMAND, typed into the terminal, so the marks come from a running shell and not from a seeded write.
  *
- * Clear all blocks is test.fixme: confirming it sent no DELETE in the real browser run.
  * Not covered: a shell integration the product installs (it installs none), a running block's hidden mark, Windows.
  */
 test.skip(process.platform === "win32", "The marks are printed with a POSIX printf.");
@@ -187,9 +186,7 @@ test("a real bash prints its own marks and the service keeps a block for each co
   await expect(failedCard.locator(".cb-meta")).toContainText("exit 1");
 });
 
-// Fails on the box (run on e1a76bc00 + orbynd 33d8eee02831): confirming sends no DELETE within 20 s and both blocks stay drawn.
-// Kept as fixme until the cause is found (see the PR text).
-test.fixme("Clear all blocks asks first, then one DELETE with the person key drops the blocks and the toast says how many", async ({ page }) => {
+test("Clear all blocks asks first, then one DELETE with the person key drops the blocks and the toast says how many", async ({ page }) => {
   test.setTimeout(120_000);
   await openThread(page, "G17 clear");
   await runMarked(page, "echo G17_CLEAR_ONE", "G17_CLEAR_ONE");
