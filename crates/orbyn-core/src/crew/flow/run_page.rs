@@ -166,38 +166,7 @@ impl Core {
         let show_text = finished && is_final(&round_state);
         let mut checks = Vec::new();
         for evidence in cited.into_iter().skip(skip) {
-            let (label, label_cut) = if show_text {
-                scrub.check_text(evidence.command.as_str(), CHECK_TEXT_MAX)
-            } else {
-                (String::new(), false)
-            };
-            let (proves, proves_cut) = if show_text {
-                scrub.check_text(evidence.proves.as_str(), CHECK_TEXT_MAX)
-            } else {
-                (String::new(), false)
-            };
-            truncated |= label_cut || proves_cut;
-            let outcome = wire_name(&evidence.outcome);
-            let kind = page_kind(&label, evidence.exit_code);
-            let limit = kind
-                .filter(|_| outcome == "skipped")
-                .and_then(|kind| skip_limit(&label, kind));
-            checks.push(wire::FlowRunCheck {
-                label,
-                outcome,
-                exit_code: evidence.exit_code,
-                duration_ms: evidence.duration_ms,
-                proves,
-                commit: evidence.commit.as_str().to_owned(),
-                kind: kind.map(str::to_owned),
-                limit,
-                // Stored text, scrubbed when written; shown only when the label and proves are.
-                page: if show_text {
-                    evidence.page.clone()
-                } else {
-                    None
-                },
-            });
+            checks.push(check_row(evidence, &scrub, show_text, &mut truncated));
         }
         let mut not_verified = Vec::new();
         if show_text && let Some(result) = result {
@@ -219,10 +188,17 @@ impl Core {
             .map(|branch| branch.as_str().to_owned());
 
         // Only the forge intent says Orbyn opened a pull request for this task: no match by branch name or title.
-        let pull = self.store.crew_forge_merge(&facts.task.id)?.map(|forge| {
+        let mut pull = self.store.crew_forge_merge(&facts.task.id)?.map(|forge| {
             let url = shown_url(&forge, &scrub);
             pull_of(&forge, url, branch.as_deref(), commit.as_deref())
         });
+        // The newest proof a person stored for a head of this pull request. A stored row only: this read asks the forge nothing,
+        // so it cannot say which head the pull request is at now. The page compares the proof's head with the pull request's own.
+        if let Some(pull) = pull.as_mut().filter(|pull| pull.number.is_some())
+            && let Some(proof) = self.store.crew_head_proof(&facts.task.id)?
+        {
+            pull.proof = Some(proof_of(&proof, &scrub, finished, &mut truncated));
+        }
 
         let (plan, plan_cut) = self.run_page_plan(&facts.task.id, &scrub)?;
         truncated |= plan_cut;
@@ -311,6 +287,77 @@ impl Core {
     }
 }
 
+/// One check as the page shows it: the stored Evidence with its command and proves line scrubbed, and only once `show_text` says
+/// the task is final.
+fn check_row(
+    evidence: &wire::Evidence,
+    scrub: &Scrub,
+    show_text: bool,
+    truncated: &mut bool,
+) -> wire::FlowRunCheck {
+    let (label, label_cut) = if show_text {
+        scrub.check_text(evidence.command.as_str(), CHECK_TEXT_MAX)
+    } else {
+        (String::new(), false)
+    };
+    let (proves, proves_cut) = if show_text {
+        scrub.check_text(evidence.proves.as_str(), CHECK_TEXT_MAX)
+    } else {
+        (String::new(), false)
+    };
+    *truncated |= label_cut || proves_cut;
+    let outcome = wire_name(&evidence.outcome);
+    let kind = page_kind(&label, evidence.exit_code);
+    let limit = kind
+        .filter(|_| outcome == "skipped")
+        .and_then(|kind| skip_limit(&label, kind));
+    wire::FlowRunCheck {
+        label,
+        outcome,
+        exit_code: evidence.exit_code,
+        duration_ms: evidence.duration_ms,
+        proves,
+        commit: evidence.commit.as_str().to_owned(),
+        kind: kind.map(str::to_owned),
+        limit,
+        // Stored text, scrubbed when written; shown only when the label and proves are.
+        page: if show_text {
+            evidence.page.clone()
+        } else {
+            None
+        },
+    }
+}
+
+/// A stored proof as the page reads it: the head it covers, its verdict, when it was stored and its checks, which follow the run's
+/// own text rule (nothing of a command or what it proves until the task is final) and cap.
+fn proof_of(
+    proof: &crate::store::HeadProof,
+    scrub: &Scrub,
+    show_text: bool,
+    truncated: &mut bool,
+) -> wire::FlowRunProof {
+    let skip = proof.evidence.len().saturating_sub(CHECKS_MAX);
+    *truncated |= skip > 0;
+    wire::FlowRunProof {
+        head: proof.head.clone(),
+        outcome: proof.outcome.as_str().to_owned(),
+        at: time::OffsetDateTime::from_unix_timestamp(proof.proved_unix)
+            .ok()
+            .and_then(|at| {
+                at.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
+            .unwrap_or_default(),
+        checks: proof
+            .evidence
+            .iter()
+            .skip(skip)
+            .map(|evidence| check_row(evidence, scrub, show_text, truncated))
+            .collect(),
+    }
+}
+
 /// The forge's address as the page may show it: a plain web address that the ordinary scrub leaves as it was, else none.
 fn shown_url(forge: &ForgeMerge, scrub: &Scrub) -> Option<String> {
     forge
@@ -392,6 +439,7 @@ fn pull_of(
         commit: commit.map(str::to_owned),
         url,
         head: forge.pull.map(|_| forge.candidate.clone()),
+        proof: None,
     }
 }
 

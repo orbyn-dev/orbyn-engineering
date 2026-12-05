@@ -2159,6 +2159,18 @@ the Taskboard's `FlowCard` for the new task.
 - **The gap is reserved, not just checked.** The check and the timestamp are one step, so two overlapping starts cannot both
   pass; a start that is refused or fails before a task exists gives the gap back.
 
+## As built (prove head)
+
+The person's "Run the checks again" on the Run page (Preview, `runpage-stale`): proof on the pull request's current head.
+
+- **What exists:** core `Core::crew_prove_head(task, actor)` and `POST /api/crew/tasks/{id}/prove-head` (no body; a Person route, always denied to an agent by N1; 404 with Crew Preview off).
+- **Order:** the task must have a numbered pull request in its forge intent and be `passed` (else `422`/`409 task_busy`, nothing written). One claim (`crew_runs.verifying_since`, shared with live verification and the re-run) and a 10 second gap per task (`409 task_busy` inside it); audit `crew.task.prove_head` first. Then the forge read `crew_pull` (the number, source and target must match the intent; the pull must be `open`, else `409`), `git fetch` of that head from the intent's remote, an isolated detached checkout under `crew-proof` in the data folder, the key's checks (each command screened as in the re-run; the key's repository commands come from the base commit, protected paths are compared with the task-start record) and `judge` with the cap of 30 minutes. A panic still frees the claim and writes `crew.task.prove_head_failed`.
+- **Table:** `crew_head_proofs` (migration 101): one row per (task, head) with `passed` or `failed`, the evidence as JSON and the time; the newest 10 per task are kept. It is not the task's Evidence or Gates, so Review and the merge proof never count it, the task's state and checkout do not change, and the merge pipeline still pins the published commit. A run that decided nothing (every check refused or skipped) stores nothing.
+- **Read:** `GET /api/crew/flow/tasks/{id}/run` returns the newest proof as `pull.proof` and asks no forge; the web compares its head with the pull request's current head.
+- **Audit:** `crew.task.prove_head`, `_done` and `_failed` (not in the task ledger kinds).
+- **Limits:** the checkout has tracked files only (a check needing `node_modules` or build output fails, never passes falsely); manual checks are not re-asked; page evidence artifacts go to a `proofs` folder; the saved page and PR comment do not show the proof.
+- **Not built:** a proof that authorises a merge on the new head; a cancel for a running proof; the proof in the task ledger.
+
 ## As built (re-run checks)
 
 The person's "Re-run checks" for a Crew task (Preview). Backend only: the card that calls it is Engineering 1's.
