@@ -3,7 +3,7 @@
 // the launcher, the channels and the service are real. Nothing but a throwaway HOME is written.
 // Usage: node scripts/install-real-run.mjs <dir with built orbyn and orbynd>
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { arch, platform, tmpdir } from "node:os";
@@ -15,9 +15,27 @@ const scripts = dirname(fileURLToPath(import.meta.url));
 const binaries = resolve(process.argv[2] ?? "");
 const onMac = platform() === "darwin";
 const target = onMac && arch() === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
+// Only a real Mac proves the architecture: on Linux the Linux binaries carry a Darwin label by design.
+const wanted = target.startsWith("aarch64") ? "arm64" : "x86_64";
+if (onMac) {
+  for (const program of ["orbyn", "orbynd"]) {
+    const file = join(binaries, program);
+    let have;
+    try {
+      have = execFileSync("lipo", ["-archs", file], { encoding: "utf8" }).trim().split(/\s+/);
+    } catch (error) {
+      console.error(`${file}: not a Mac executable (${error.message.split("\n")[0]})`);
+      process.exit(2);
+    }
+    if (!have.includes(wanted)) {
+      console.error(`${file} is ${have.join(" ")}, but this Mac packs ${target}; build it for ${wanted}.`);
+      process.exit(2);
+    }
+  }
+}
 const root = mkdtempSync(join(tmpdir(), "orbyn-real-install-"));
 const requests = [];
-let service;
+let data;
 
 try {
   const build = join(root, "build");
@@ -88,13 +106,12 @@ try {
 
   // The service, started through the installed launcher from the stable install.
   const { home, env } = await install({});
-  const data = join(home, "data");
+  data = join(home, "data");
   const orbyn = (...args) => run(join(home, "bin", "orbyn"), ["--data-dir", data, ...args], env);
   const started = await orbyn("start", "--no-open");
   console.log(`start: exit ${started.status}`);
   assert.equal(started.status, 0, started.stdout + started.stderr);
   const state = JSON.parse(readFileSync(join(data, "service.json"), "utf8"));
-  service = state.pid;
   const status = await orbyn("status");
   console.log(`status: ${status.stdout.trim().split("\n")[0]}`);
   assert.match(status.stdout, /Running at/);
@@ -105,6 +122,23 @@ try {
   console.log("REAL RUN OK");
   server.close();
 } finally {
-  if (service) try { process.kill(service); } catch {}
+  // The detached service outlives a failed start, so find it by the pid it wrote in the throwaway data folder.
+  let service;
+  try {
+    service = JSON.parse(readFileSync(join(data, "service.json"), "utf8")).pid;
+  } catch {
+    // No service.json: the service never started.
+  }
+  if (Number.isInteger(service) && service > 1) {
+    try {
+      process.kill(service);
+      for (let waited = 0; waited < 50; waited++) {
+        process.kill(service, 0);
+        await new Promise((done) => setTimeout(done, 100));
+      }
+    } catch {
+      // Gone: kill or the liveness probe threw.
+    }
+  }
   rmSync(root, { recursive: true, force: true });
 }
