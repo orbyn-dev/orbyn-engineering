@@ -1265,3 +1265,83 @@ async fn a_held_task_gives_up_its_leases() {
     let results = w.core.store.crew_results(&task).unwrap();
     assert_eq!(results.len(), 1, "{results:?}");
 }
+
+/// Files the repository's top level adds, then the writable entries a background run is told about.
+async fn entries_with(w: &World, names: &[&str]) -> Vec<String> {
+    for name in names {
+        let path = w.repo.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "x\n").unwrap();
+    }
+    commit_all(&w.repo, "add names");
+    crate::crew::background_start::write_entries(&w.repo)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_background_run_keeps_bracketed_file_and_folder_names_as_plain_entries() {
+    let w = world(true, good()).await;
+    let entries = entries_with(
+        &w,
+        &["[id].tsx", "[...slug].ts", "[locale]/page.tsx", "plain.txt"],
+    )
+    .await;
+    for kept in ["[id].tsx", "[...slug].ts", "[locale]/**", "plain.txt"] {
+        assert!(entries.iter().any(|e| e == kept), "{kept} in {entries:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_looks_like_a_worker_marker_is_not_a_background_entry() {
+    let w = world(true, good()).await;
+    let entries = entries_with(
+        &w,
+        &["[crew-worker:x:y]", "[crew-worker-call:t]", "[id].tsx"],
+    )
+    .await;
+    assert!(entries.iter().any(|e| e == "[id].tsx"), "{entries:?}");
+    assert!(
+        entries.iter().all(|e| !e.contains("crew-worker")),
+        "no marker-like name reaches the brief: {entries:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_worker_prompt_carries_a_bracketed_name_as_a_json_string_not_as_markup() {
+    let w = world(true, good()).await;
+    let mut scope = super::harness::key();
+    scope["checks"][0]["params"]["only"] = json!(["[id].tsx", "[...slug].ts"]);
+    let brief = brief(json!({
+        "files": [
+            { "path": "[id].tsx", "mode": "write" },
+            { "path": "[...slug].ts", "mode": "write" }
+        ]
+    }));
+    let (answer, error) = w.start(brief, scope).await;
+    assert!(!error, "{answer}");
+    let task = answer["task"].as_str().unwrap().to_owned();
+    let worker = w.worker(&task);
+    w.until("the worker's first prompt", |w| {
+        !w.sent_to(&worker).is_empty()
+    })
+    .await;
+    let prompt = w.sent_to(&worker).join("\n");
+    for name in ["[id].tsx", "[...slug].ts"] {
+        assert!(
+            prompt.contains(&format!("\"path\":\"{name}\"")),
+            "{name} in the brief: {prompt}"
+        );
+    }
+    assert!(!prompt.contains("[crew-worker"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_brief_naming_a_marker_like_file_is_refused() {
+    let w = world(true, good()).await;
+    let brief = brief(json!({
+        "files": [{ "path": "[crew-worker:x:y]", "mode": "write" }]
+    }));
+    let (_answer, error) = w.start(brief, super::harness::key()).await;
+    assert!(error, "a name with a colon is not a path");
+}
