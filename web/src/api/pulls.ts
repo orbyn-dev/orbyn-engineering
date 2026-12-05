@@ -210,6 +210,8 @@ export const pullsIn = (repoId?: string): typeof pullsApi => {
     setReviewers: (project, number, add, remove) => a.setReviewers(project, number, add, remove, repoId),
     setLabels: (project, number, add, remove) => a.setLabels(project, number, add, remove, repoId),
     approveWorkflow: (project, run) => a.approveWorkflow(project, run, repoId),
+    // The batched read names the repository on each entry, as the single reads name it in the query.
+    details: (body, signal) => a.details({ ...body, pulls: body.pulls.map((pull) => ({ ...pull, repo_id: repoId })) }, signal),
     stack: (project, number, signal) => a.stack(project, number, signal, repoId),
     stackAction: (project, number, action, method) => a.stackAction(project, number, action, method, repoId),
   };
