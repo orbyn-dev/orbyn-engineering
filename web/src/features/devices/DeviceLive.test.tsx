@@ -107,7 +107,7 @@ it("pauses a driving agent when the person touches the screen", async () => {
   expect(screen.getByRole("button", { name: "Hand back" })).toBeVisible();
 });
 
-it("draws Show elements as Planned, with no control, while the live screen runs", async () => {
+it("draws Show elements as a disabled Planned row on iOS, with its reason, while the live screen runs", async () => {
   renderDevice();
   setDevicesPlannedApi(createDevicesPlannedMock({ live: { screen: IOS_LOGIN } }));
   await screen.findByRole("img", { name: "Live screen of iPhone 16" });
@@ -116,7 +116,7 @@ it("draws Show elements as Planned, with no control, while the live screen runs"
   const drawer = await screen.findByRole("region", { name: "Device tools" });
   await user.click(within(drawer).getByRole("tab", { name: "Accessibility" }));
   expect(await within(drawer).findByText("Show elements")).toBeVisible();
-  expect(within(drawer).getByText("Outlines need a live screen.")).toBeVisible();
+  expect(within(drawer).getByText("iOS has no command that reads the element tree.")).toBeVisible();
   expect(within(drawer).getByText("Planned")).toBeVisible();
-  expect(within(drawer).queryByRole("switch")).toBeNull();
+  expect(within(drawer).getByRole("switch", { name: "Show elements" })).toBeDisabled();
 });

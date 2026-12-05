@@ -41,6 +41,27 @@ it("draws the unavailable note for an older service with no tools route", async 
   expect(within(drawer).queryByRole("switch")).toBeNull();
 });
 
+it("draws the Android elements frames, each answering the seeded read only when Read again is pressed", async () => {
+  const user = userEvent.setup();
+  const frames: [string, string][] = [
+    ["device-tools-accessibility-elements", "6 elements on the screen now"],
+    ["device-tools-accessibility-empty", "Nothing on the screen has a label."],
+    ["device-tools-accessibility-truncated", "Showing the first 500 elements."],
+    ["device-tools-accessibility-error-refused", "The device tool could not do that. Try again."],
+    ["device-tools-accessibility-error-adb", "Android tools were not found. Install Android platform-tools and the emulator."],
+    ["device-tools-accessibility-error-not-ready", "Start the device first."],
+    ["device-tools-accessibility-loading", "Reading the screen…"],
+  ];
+  for (const [frame, text] of frames) {
+    const view = render(<DevicesToolsPreview frame={frame} />);
+    const drawer = await screen.findByRole("region", { name: "Device tools" });
+    expect(await within(drawer).findByText("Not read yet")).toBeVisible();
+    await user.click(within(drawer).getByRole("button", { name: "Read again" }));
+    expect(await within(drawer).findByText(text)).toBeVisible();
+    view.unmount();
+  }
+});
+
 it("draws the platform table as its own panel", async () => {
   render(<DevicesToolsPreview frame="device-tools-platforms" />);
   expect(await screen.findByRole("heading", { name: "Device tools by platform" })).toBeVisible();
