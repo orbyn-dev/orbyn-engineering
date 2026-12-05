@@ -144,6 +144,21 @@ export function checkLaunchArgs(args) {
   return out;
 }
 
+/** Launch arguments without tool selection and explicit extensions: a forking Pi must not run tools or extensions (T3 mcpInjection.ts). */
+function withoutToolAndExtensionArgs(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (["--tools", "-t", "--exclude-tools", "-xt", "--extension", "-e"].includes(arg)) {
+      i += 1;
+      continue;
+    }
+    if (["--no-tools", "-nt", "--no-builtin-tools", "-nbt"].includes(arg)) continue;
+    out.push(arg);
+  }
+  return out;
+}
+
 /** `/compact` and `/compact <instructions>` run Pi's own compaction (T3 commands.ts); anything else is a prompt. */
 export function parseCompactCommand(text) {
   const trimmed = text.trim();
@@ -350,7 +365,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
   return {
     name: "pi",
     sdk: { name: "pi --mode rpc", version: SDK_VERSION },
-    capabilities: ["steer", "rollback", "models", "usage", "readHistory"],
+    capabilities: ["steer", "fork", "rollback", "models", "usage", "readHistory"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
 
@@ -627,7 +642,8 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         if (prefix !== undefined && !(Array.isArray(prefix) && prefix.length > 0 && prefix.every((p) => typeof p === "string" && p.length > 0))) {
           throw hostError("InvalidConfinement", "confinement.argvPrefix must be a list of non-empty strings.", "invalid_request");
         }
-        const extra = checkLaunchArgs(options.args);
+        const forking = session.forkFrom !== undefined;
+        const extra = forking ? withoutToolAndExtensionArgs(checkLaunchArgs(options.args)) : checkLaunchArgs(options.args);
         const fromCore = confinement?.env !== undefined;
         const env = {};
         for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
@@ -641,7 +657,9 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
           "rpc",
           ...(session.ephemeral === true ? ["--no-session"] : session.resumeFile === undefined ? [] : ["--session", session.resumeFile]),
           ...extra,
-          ...(session.ephemeral === true && !extra.includes("--offline") ? ["--offline"] : []),
+          ...((session.ephemeral === true || forking) && !extra.includes("--offline") ? ["--offline"] : []),
+          // A fork reads and writes a session file only: no extension, no tool (T3 forkSessionIntoCwd, `--fork` uses Pi's own session copy).
+          ...(forking ? ["--no-extensions", "--no-tools", "--fork", session.forkFrom] : []),
         ];
         try {
           return spawn({ command, args, cwd: confinement?.cwd ?? cwd, env });
@@ -730,6 +748,20 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         return { text: message, images };
       };
 
+      /** A short-lived Pi process (the model list, a fork) with its own pending table, started now and read by `pump`. */
+      const throwaway = (request, flags) => {
+        const session = {
+          id: undefined, cwd: request.cwd, options: {}, proc: undefined, pending: new Map(), nextId: 0, run: null, compacting: false,
+          closing: false, broken: false, ...flags,
+        };
+        session.proc = startProcess(request, session);
+        void pump(session);
+        void Promise.resolve(session.proc.exited).then((exit) =>
+          exit?.error ? lose(session, exit.error, spawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
+        );
+        return session;
+      };
+
       const closeProcess = async (session) => {
         session.closing = true;
         failPending(session, hostError("PiServerLost", "Pi was closed.", "session_lost"));
@@ -756,11 +788,11 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
             case "open": {
               const { sessionId, cwd, options = {}, operation } = request;
               if (sessions.has(sessionId)) throw hostError("SessionOpen", "this session is already open", "invalid_request");
-              if (operation === "fork") throw hostError("UnsupportedFork", "Pi cannot fork a session yet.", "unsupported");
+              if (operation === "fork") throw hostError("UnsupportedFork", "Pi forks through the fork request on an open session, not through open.", "unsupported");
               if (operation === "resume" && typeof request.engineSessionId !== "string") throw hostError("InvalidOpen", "resume needs engineSessionId.", "invalid_request");
               const session = {
                 id: sessionId, cwd, options, proc: undefined, pending: new Map(), nextId: 0, engineSessionId: undefined, leaf: undefined, turns: [],
-                run: null, compacting: false, closing: false, broken: false, models: undefined,
+                run: null, compacting: false, closing: false, broken: false, models: undefined, confinement: request.confinement,
                 resumeFile: operation === "resume" ? request.engineSessionId : undefined,
               };
               session.proc = startProcess(request, session);
@@ -897,15 +929,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
             }
             case "models": {
               // Host-wide, like Muse: a throwaway `pi --mode rpc --no-session --offline` lists what Pi reports and is stopped.
-              const session = {
-                id: undefined, cwd: request.cwd, options: {}, proc: undefined, pending: new Map(), nextId: 0, run: null, compacting: false,
-                closing: false, broken: false, ephemeral: true,
-              };
-              session.proc = startProcess({ cwd: request.cwd, options: { piPath: request.piPath, args: request.args }, confinement: request.confinement }, session);
-              void pump(session);
-              void Promise.resolve(session.proc.exited).then((exit) =>
-                exit?.error ? lose(session, exit.error, spawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
-              );
+              const session = throwaway({ cwd: request.cwd, options: { piPath: request.piPath, args: request.args }, confinement: request.confinement }, { ephemeral: true });
               try {
                 const state = await call(session, { type: "get_state" }, startTimeoutMs);
                 const inventory = await call(session, { type: "get_available_models" });
@@ -914,6 +938,34 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                 throw owned.has(cause) ? cause : spawnError(cause);
               } finally {
                 await closeProcess(session);
+              }
+            }
+            case "fork": {
+              // A copy of the session in a new file (T3 adapter.ts forkThread and forkSessionIntoCwd): a throwaway `pi --fork <file>` is cut
+              // before the turn after `atTurn` (or not cut at all), and its session file is the result. The open session is left alone.
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              if (session.run) throw hostError("RunInProgress", "Cannot fork while a run is active.", "invalid_request");
+              let before;
+              if (request.atTurn !== undefined) {
+                const index = session.turns.indexOf(request.atTurn);
+                if (index < 0) throw hostError("UnknownTurn", "Pi does not know that turn.", "invalid_request");
+                before = session.turns[index + 1]; // nothing after the latest turn: the whole session is copied
+              }
+              const source = session.engineSessionId;
+              const copy = throwaway({ cwd: session.cwd, options: session.options, confinement: session.confinement }, { forkFrom: source });
+              try {
+                if (before !== undefined) {
+                  const forked = await call(copy, { type: "fork", entryId: before }, 60_000);
+                  if (forked?.cancelled === true) throw hostError("PiForkCancelled", "A Pi extension cancelled the session fork.", "engine");
+                }
+                const file = str(await call(copy, { type: "get_state" }), "sessionFile");
+                if (file === undefined || file === source) throw hostError("PiSession", "Pi fork did not create a distinct session file.", "engine");
+                return { engineSessionId: file };
+              } catch (cause) {
+                throw owned.has(cause) ? cause : spawnError(cause);
+              } finally {
+                await closeProcess(copy);
               }
             }
             case "usage": {

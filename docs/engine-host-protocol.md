@@ -362,7 +362,7 @@ beta, with a subagent transcript panel.
 
 Family `pi` (`src/families/pi.mjs`) speaks Pi's own newline-delimited JSON RPC (`pi --mode rpc`; not ACP) to one `pi` process per open
 session, the person's own binary (`options.piPath`, default `pi`; never bundled). It is registered only when `ORBYN_ENGINE_HOST_PI=1`; the core
-reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer`, `rollback`, `models`, `usage` and `readHistory`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
+reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer`, `fork`, `rollback`, `models`, `usage` and `readHistory`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
 provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725430b515b44e1551544af`).
 
 - **No approval gate.** Pi has none of its own (T3 injects an extension for it; this host does not). The family never sends a `permission`
@@ -373,7 +373,7 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   `xhigh`, `max`), `args?` (extra launch arguments as a list; `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`, `--approve`,
   `--api-key` and positional prompts are `invalid_request`). `confinement.argvPrefix`, `.env` and `.cwd` apply to the process as for Muse. `open`
   `operation` `create` starts Pi, `resume` starts it on `engineSessionId` (a session file path) and fails `session_lost` if Pi opens another file,
-  `fork` is `unsupported`. `engineSessionId` is the session file path. `model` and `effort` are applied at `open` and per `send` only when Pi's state
+  `open` `fork` is `unsupported` (use the `fork` request). `engineSessionId` is the session file path. `model` and `effort` are applied at `open` and per `send` only when Pi's state
   differs.
 - **Frames.** `delta.update` is Pi's own event untouched, except that `agent_end` carries only its `type` (its `messages` repeat the conversation
   and could pass the frame limit). A run ends with exactly one `runDone` after Pi's `agent_settled` and an idle probe; `result.usage` is the sum over
@@ -398,6 +398,12 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   it can take: none without `reasoning`; a `null` in its `thinkingLevelMap` removes a level; `xhigh` and `max` appear only when the map names them.
   Only the active model gets a `defaultEffort` (Pi's current level, moved to the nearest offered one). An inventory without a list or a model
   without provider and id is an engine error. The core does not read this result yet (`HostDriver::models` still answers none for Pi).
+- **`fork`** `{sessionId, atTurn?}` copies the open session into a new session file and answers `{engineSessionId}`; the open session is untouched and no new session is
+  opened (the core opens the copy with `open` `resume`). It starts a throwaway `pi --mode rpc [launch args without --tools, --exclude-tools and --extension] --offline --no-extensions --no-tools --fork <session file>`
+  (T3 `forkSessionIntoCwd`; the process has the session's working folder, prefix and environment), sends `fork {entryId}` for the first user message after `atTurn`
+  (`atTurn` omitted, or the latest turn: no `fork`, the whole session is copied), reads `get_state` and stops the process. An unknown `atTurn` or an open run is
+  `invalid_request`; a Pi extension that cancels the fork, or a copy that is the source file, is an engine error. The `fork` and `get_state` reply shapes are
+  recorded (`thread_rollback`); no recording holds a `--fork` process, so its arguments come from T3's source and were never run against Pi.
 - **`usage`** `{sessionId}` (required; Pi has no account-wide read) answers `{usage, limits, stats}`: `usage` is the session's last finished run total (or `null`),
   `limits` is always `null` (Pi reports no rate-limit windows), `stats` is `{tokens?, cost?, contextUsage?}` copied from `get_session_stats`
   (`tokens` `{input, output, cacheRead, cacheWrite, total}`, `cost` a number, `contextUsage` `{tokens, contextWindow, percent}`; each only when it has that type) or
