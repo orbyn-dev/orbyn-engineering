@@ -362,7 +362,7 @@ beta, with a subagent transcript panel.
 
 Family `pi` (`src/families/pi.mjs`) speaks Pi's own newline-delimited JSON RPC (`pi --mode rpc`; not ACP) to one `pi` process per open
 session, the person's own binary (`options.piPath`, default `pi`; never bundled). It is registered only when `ORBYN_ENGINE_HOST_PI=1`; the core
-reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer` and `rollback`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
+reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer`, `rollback` and `models`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
 provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725430b515b44e1551544af`).
 
 - **No approval gate.** Pi has none of its own (T3 injects an extension for it; this host does not). The family never sends a `permission`
@@ -388,6 +388,12 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   is a new session file, returned as an optional `engineSessionId` in the result `{ok, engineSessionId?}` (ignorable by a core that does not read it;
   the core must store it, or the next `open` `resume` names the old file). `{ok: false}` when a Pi extension cancels the fork; an unknown turn is
   `invalid_request`. After a reopen the turn list is rebuilt from Pi's entries with each user message as a turn.
+- **`models`** (host-wide, no session) starts a throwaway `pi --mode rpc --no-session --offline` (`--offline` is not added twice) with the request's
+  `cwd`, `piPath`, `args` (same checks as `open`), and `confinement`, asks `get_state` then `get_available_models`, stops the process and returns
+  `{models: [{id: "provider/model", name, provider, efforts: [{id, label, isDefault?}], defaultEffort?}]}`. A model's efforts are Pi's thinking levels
+  it can take: none without `reasoning`; a `null` in its `thinkingLevelMap` removes a level; `xhigh` and `max` appear only when the map names them.
+  Only the active model gets a `defaultEffort` (Pi's current level, moved to the nearest offered one). An inventory without a list or a model
+  without provider and id is an engine error. The core does not read this result yet (`HostDriver::models` still answers none for Pi).
 - **Loss.** A Pi process that exits, closes its output, never answers the idle probe, or starts agent work outside a run ends the open run
   `failed` with `threadDisposition: "broken"` and the session must be opened again.
 

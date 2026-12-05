@@ -167,6 +167,58 @@ export function resolveModelSlug(slug, reported) {
   return { provider: slug.slice(0, separator), modelId: slug.slice(separator + 1) };
 }
 
+const THINKING_LABELS = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
+const THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** The levels a model offers (T3 modelCapabilities.ts): none without reasoning; a null in its map removes one; xhigh and max need the map's opt-in. */
+function thinkingLevelsOf(model) {
+  if (model.reasoning !== true) return [];
+  const map = isObject(model.thinkingLevelMap) ? model.thinkingLevelMap : undefined;
+  return THINKING_ORDER.filter((level) => {
+    const mapped = map?.[level];
+    if (mapped === null) return false;
+    return level === "xhigh" || level === "max" ? mapped !== undefined : true;
+  });
+}
+
+/** The reported level if offered, else the nearest higher one, then the nearest lower, else the first (T3 clampPiThinkingLevel). */
+function clampLevel(wanted, levels) {
+  const at = THINKING_ORDER.indexOf(wanted);
+  if (at < 0) return undefined;
+  for (const order of [THINKING_ORDER.slice(at), THINKING_ORDER.slice(0, at).reverse()]) {
+    const found = order.find((level) => levels.includes(level));
+    if (found !== undefined) return found;
+  }
+  return levels[0];
+}
+
+/** `{models}` from Pi's `get_available_models` and `get_state` (T3 status.ts parseDiscoveredModels): an unusable inventory is an error. */
+export function piModels(inventory, state) {
+  if (!Array.isArray(inventory?.models)) throw piError("get_available_models", "Invalid model inventory", "engine");
+  const active = isObject(state?.model) ? state.model : undefined;
+  const seen = new Set();
+  const models = [];
+  for (const model of inventory.models) {
+    const provider = str(model, "provider");
+    const id = str(model, "id");
+    if (provider === undefined || id === undefined || provider.trim() === "" || id.trim() === "") throw piError("get_available_models", "Invalid model identity", "engine");
+    const slug = `${provider}/${id}`;
+    if (seen.has(slug)) continue;
+    seen.add(slug);
+    const levels = thinkingLevelsOf(model);
+    const isActive = str(active, "provider") === provider && str(active, "id") === id;
+    const defaultEffort = isActive && levels.length > 0 ? clampLevel(str(state, "thinkingLevel"), levels) : undefined;
+    models.push({
+      id: slug,
+      name: str(model, "name") ?? slug,
+      provider,
+      efforts: levels.map((level) => ({ id: level, label: THINKING_LABELS[level], ...(level === defaultEffort ? { isDefault: true } : {}) })),
+      ...(defaultEffort === undefined ? {} : { defaultEffort }),
+    });
+  }
+  return { models };
+}
+
 /** LF-delimited records, trailing CR stripped; readline would also split U+2028 and corrupt them (T3 rpc.ts). */
 export function recordFramer() {
   let buffer = "";
@@ -283,7 +335,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
   return {
     name: "pi",
     sdk: { name: "pi --mode rpc", version: SDK_VERSION },
-    capabilities: ["steer", "rollback"],
+    capabilities: ["steer", "rollback", "models"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
 
@@ -567,7 +619,15 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         const binary = options.piPath ?? "pi";
         const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
         const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];
-        const args = [...head, "--mode", "rpc", ...(session.resumeFile === undefined ? [] : ["--session", session.resumeFile]), ...extra];
+        // A throwaway process (the model list) keeps no session file and stays off the network of its own (T3 mcpInjection.ts).
+        const args = [
+          ...head,
+          "--mode",
+          "rpc",
+          ...(session.ephemeral === true ? ["--no-session"] : session.resumeFile === undefined ? [] : ["--session", session.resumeFile]),
+          ...extra,
+          ...(session.ephemeral === true && !extra.includes("--offline") ? ["--offline"] : []),
+        ];
         try {
           return spawn({ command, args, cwd: confinement?.cwd ?? cwd, env });
         } catch (cause) {
@@ -779,6 +839,27 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               session.leaf = str(entries, "leafId");
               session.turns = branchTurns(entries).slice(0, index + 1);
               return { ok: true, engineSessionId: file };
+            }
+            case "models": {
+              // Host-wide, like Muse: a throwaway `pi --mode rpc --no-session --offline` lists what Pi reports and is stopped.
+              const session = {
+                id: undefined, cwd: request.cwd, options: {}, proc: undefined, pending: new Map(), nextId: 0, run: null, compacting: false,
+                closing: false, broken: false, ephemeral: true,
+              };
+              session.proc = startProcess({ cwd: request.cwd, options: { piPath: request.piPath, args: request.args }, confinement: request.confinement }, session);
+              void pump(session);
+              void Promise.resolve(session.proc.exited).then((exit) =>
+                exit?.error ? lose(session, exit.error, spawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
+              );
+              try {
+                const state = await call(session, { type: "get_state" }, startTimeoutMs);
+                const inventory = await call(session, { type: "get_available_models" });
+                return piModels(inventory, state);
+              } catch (cause) {
+                throw owned.has(cause) ? cause : spawnError(cause);
+              } finally {
+                await closeProcess(session);
+              }
             }
             case "closeSession": {
               const session = sessions.get(request.sessionId);

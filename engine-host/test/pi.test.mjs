@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
@@ -113,7 +114,7 @@ test("hello names the family and the requests it implements; there is no permiss
   assert.equal(hello.family, "pi");
   assert.equal(hello.sdk.name, "pi --mode rpc");
   assert.equal(hello.sdk.version, SDK_VERSION);
-  assert.deepEqual(hello.capabilities, ["steer", "rollback"]);
+  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
 });
 
 test("simple: one prompt streams Pi's own events and ends once as completed with its token usage and turn id", async () => {
@@ -797,6 +798,115 @@ test("launch arguments the host owns are refused: mode, session, extension-free 
   assert.deepEqual(checkLaunchArgs(["--provider", "p", "--model", "m", "--offline", "--ext-flag", "v", "--bare=1"]), ["--provider", "p", "--model", "m", "--offline", "--ext-flag", "v", "--bare=1"]);
 });
 
+// ---- models --------------------------------------------------------------------------------------------------------------
+
+/** The `get_available_models` reply Pi 1.0.0 recorded (T3 Code's `simple` transcript): data for a throwaway Pi. */
+const recordedInventory = () => {
+  const entry = readFileSync(fixture("simple"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .find((e) => e.type === "emit_inbound" && e.frame.command === "get_available_models");
+  return entry.frame.data;
+};
+
+async function listModels(inventory, request = {}, state = idleState()) {
+  const seen = [];
+  const pi = scriptedPi((frame, p) => {
+    if (frame.type === "get_state") return p.ok(frame, state);
+    if (frame.type === "get_available_models") return typeof inventory === "function" ? inventory(frame, p) : p.ok(frame, inventory);
+  });
+  const h = boot({ spawn: (options) => (seen.push(options), pi) });
+  await h.until((f) => f.type === "hello");
+  h.send({ id: 1, type: "init", protocol: 1 });
+  await h.until((f) => f.id === 1);
+  const res = await h.request({ type: "models", ...request });
+  return { res, pi, seen, h };
+}
+
+test("models: a throwaway Pi lists what it reports, with the thinking levels the model's map allows, then is stopped", async () => {
+  const { res, pi, seen } = await listModels(recordedInventory());
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result, {
+    models: [
+      {
+        id: "openrouter/deepseek/deepseek-v4-flash",
+        name: "DeepSeek: DeepSeek V4 Flash 0423",
+        provider: "openrouter",
+        efforts: [
+          { id: "off", label: "Off" },
+          { id: "high", label: "High", isDefault: true },
+          { id: "xhigh", label: "Extra High" },
+        ],
+        defaultEffort: "high",
+      },
+    ],
+  });
+  assert.deepEqual(pi.writes.map((f) => f.type), ["get_state", "get_available_models"]);
+  assert.deepEqual(seen[0].args, ["--mode", "rpc", "--no-session", "--offline"], "no session file, no network of its own");
+  assert.equal(pi.closed, true, "the process does not outlive the request");
+});
+
+test("models: the core's launch arguments, working folder, prefix and environment apply; the host's own flags stay refused", async () => {
+  const { res, seen } = await listModels(
+    { models: [] },
+    {
+      cwd: "/work",
+      piPath: "/opt/pi",
+      options: undefined,
+      args: ["--no-extensions", "--offline"],
+      confinement: { argvPrefix: ["sandbox-exec", "-p", "profile"], env: { PATH: "/bin" }, cwd: "/jail" },
+    },
+  );
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result, { models: [] });
+  assert.equal(seen[0].command, "sandbox-exec");
+  assert.deepEqual(seen[0].args, ["-p", "profile", "/opt/pi", "--mode", "rpc", "--no-session", "--no-extensions", "--offline"], "--offline is not added twice");
+  assert.deepEqual(seen[0].env, { PATH: "/bin" });
+  assert.equal(seen[0].cwd, "/jail");
+  const refused = await listModels({ models: [] }, { args: ["--session", "x"] });
+  assert.equal(refused.res.ok, false);
+  assert.equal(refused.res.error.cause.kind, "invalid_request");
+  assert.equal(refused.seen.length, 0, "nothing is started for a refused argument");
+});
+
+test("models: no reasoning, no levels; xhigh and max need the model's own opt-in; a level the map nulls is gone; the active model's level is the default", async () => {
+  const { res } = await listModels(
+    {
+      models: [
+        { provider: "a", id: "plain", name: "Plain", reasoning: false },
+        { provider: "a", id: "plain", name: "Duplicate", reasoning: false },
+        { provider: "b", id: "thinker", reasoning: true },
+        { provider: "b", id: "wide", name: "Wide", reasoning: true, thinkingLevelMap: { minimal: null, max: "max", xhigh: null } },
+      ],
+    },
+    {},
+    idleState({ model: { provider: "b", id: "wide" }, thinkingLevel: "medium" }),
+  );
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const [plain, thinker, wide] = res.result.models;
+  assert.equal(res.result.models.length, 3, "a repeated provider and id is listed once");
+  assert.deepEqual(plain, { id: "a/plain", name: "Plain", provider: "a", efforts: [] });
+  assert.equal(thinker.name, "b/thinker", "a model without a name is shown by its id");
+  assert.deepEqual(thinker.efforts.map((e) => e.id), ["off", "minimal", "low", "medium", "high"]);
+  assert.equal(thinker.defaultEffort, undefined, "only the active model has a known level");
+  assert.deepEqual(wide.efforts.map((e) => e.id), ["off", "low", "medium", "high", "max"]);
+  assert.equal(wide.defaultEffort, "medium");
+});
+
+test("models: an inventory without a list, or a model without an identity, is a failed request and the process is still stopped", async () => {
+  for (const inventory of [{}, { models: [{ provider: "a" }] }, { models: [{ provider: " ", id: "x" }] }]) {
+    const { res, pi } = await listModels(inventory);
+    assert.equal(res.ok, false, JSON.stringify(inventory));
+    assert.equal(res.error.cause.name, "PiRpcError");
+    assert.equal(pi.closed, true);
+  }
+  const refused = await listModels((frame, p) => p.fail(frame, "Not logged in"));
+  assert.equal(refused.res.ok, false);
+  assert.equal(refused.res.error.cause.kind, "auth");
+  assert.equal(refused.pi.closed, true);
+});
+
 test("a malformed confinement prefix is invalid_request", async () => {
   const h = boot({ spawn: () => assert.fail("not started") });
   await h.until((f) => f.type === "hello");
@@ -867,5 +977,5 @@ test("the host starts the pi family only with ORBYN_ENGINE_HOST_PI=1", () => {
   assert.equal(on.status, 0);
   const hello = JSON.parse(on.stdout.split("\n")[0]);
   assert.equal(hello.family, "pi");
-  assert.deepEqual(hello.capabilities, ["steer", "rollback"]);
+  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
 });
