@@ -6,6 +6,13 @@
 //! The worker writes the file in `ORBYN_FAKE_CHECKOUT`, commits it with the trailer line
 //! the prompt asks for, calls `crew_report` with the new commit, and answers with the
 //! tool's own reply. Without the directive every engine turn behaves as it did.
+//!
+//! A real worker remembers its brief, so the core's retry and change-of-approach prompts
+//! (`retry_prompt`, `change_prompt` in the core's `crew/settle.rs`) carry no brief and no
+//! directive. The fake remembers it the same way: the first turn saves its file, summary and
+//! trailer in the checkout's Git folder, and each of those two prompts runs one more turn from
+//! that record, writing a new round's change, committing it and reporting it again. The record
+//! is one per checkout, so the fake supports one worker at a time on a checkout.
 
 use std::path::{Component, Path};
 use std::process::Output;
@@ -20,17 +27,58 @@ const TRAILER: &str = "Orbyn-Task: ";
 const AUTHOR_NAME: &str = "Orbyn Fake Worker";
 const AUTHOR_EMAIL: &str = "fake-worker@example.invalid";
 const CONTENT: &str = "written by the crew worker\n";
+/// Where the worker's record of its first turn lives, inside the checkout's Git folder.
+const RECORD: &str = "orbyn-fake-crew-worker.json";
+/// The words of the core's two follow-up prompts after a failed check, which name no brief.
+const RETRY_PROMPTS: [&str; 3] = [
+    "Verification failed. Fix this and call crew_report again.",
+    "Verification failed. The details are withheld; fix your work and call crew_report again.",
+    "Take a different approach, then call crew_report again.",
+];
+
+/// One worker turn: what the first prompt's directive and trailer said, and which round this is.
+struct Turn {
+    file: String,
+    summary: String,
+    trailer: String,
+    round: u32,
+}
+
+/// Whether `prompt` is a turn this worker takes: a first prompt with a directive, or the core's
+/// retry or change-of-approach prompt to a worker that already took one.
+pub(crate) fn applies(prompt: &str) -> bool {
+    prompt.contains(DIRECTIVE) || RETRY_PROMPTS.iter().any(|words| prompt.contains(words))
+}
 
 /// Runs the directive in `prompt`, if this is a worker prompt that carries one, and
 /// returns the text `crew_report` answered with. `None` leaves the engine's answer alone.
 pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
-    if !prompt.contains(WORKER_PROMPT) {
+    let turn = if prompt.contains(WORKER_PROMPT) {
+        let (file, summary) = directive(prompt)?;
+        let trailer = trailer(prompt)?;
+        let checkout = checkout();
+        let turn = Turn {
+            file: file.to_owned(),
+            summary: summary.to_owned(),
+            trailer: trailer.to_owned(),
+            round: 1,
+        };
+        save(&checkout, &turn);
+        turn
+    } else if RETRY_PROMPTS.iter().any(|words| prompt.contains(words)) {
+        // The core's retry words: the worker's own record says what it was asked to do. A lead
+        // prompt that only carries the directive text has neither this wording nor a worker.
+        let checkout = checkout();
+        let mut turn = load(&checkout)?;
+        turn.round += 1;
+        save(&checkout, &turn);
+        turn
+    } else {
         return None;
-    }
-    let (file, summary) = directive(prompt)?;
-    let trailer = trailer(prompt)?;
-    let checkout = std::env::var("ORBYN_FAKE_CHECKOUT")
-        .expect("a crew worker directive needs ORBYN_FAKE_CHECKOUT");
+    };
+    let (file, summary) = (turn.file.as_str(), turn.summary.as_str());
+    let trailer = turn.trailer.as_str();
+    let checkout = checkout();
     let path = Path::new(&checkout).join(file);
     if let Some(parent) = path
         .parent()
@@ -38,8 +86,16 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
     {
         std::fs::create_dir_all(parent).expect("create the crew worker file's folder");
     }
-    std::fs::write(&path, CONTENT).expect("write the crew worker's file");
+    // Each task and round writes its own line, so a commit is never empty and two tasks that
+    // write the same file never commit the same bytes.
+    let content = format!("{CONTENT}{trailer}, round {}\n", turn.round);
+    std::fs::write(&path, content).expect("write the crew worker's file");
     git(&checkout, &["add", "--", file]);
+    let summary = if turn.round > 1 {
+        format!("{summary}, round {}", turn.round)
+    } else {
+        summary.to_owned()
+    };
     let message = format!("crew worker: {summary}\n\n{trailer}");
     let name = format!("user.name={AUTHOR_NAME}");
     let email = format!("user.email={AUTHOR_EMAIL}");
@@ -73,7 +129,7 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
         "tools/call",
         json!({
             "name": "crew_report",
-            "arguments": { "summary": summary, "commit": commit },
+            "arguments": { "summary": summary.as_str(), "commit": commit },
         }),
     );
     Some(
@@ -82,6 +138,38 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
             .and_then(Value::as_str)
             .map_or_else(|| reply.to_string(), str::to_owned),
     )
+}
+
+fn checkout() -> String {
+    std::env::var("ORBYN_FAKE_CHECKOUT").expect("a crew worker directive needs ORBYN_FAKE_CHECKOUT")
+}
+
+/// The record file of a checkout's worker: `<git dir>/orbyn-fake-crew-worker.json`.
+fn record_path(checkout: &str) -> std::path::PathBuf {
+    let dir = String::from_utf8_lossy(&git(checkout, &["rev-parse", "--absolute-git-dir"]).stdout)
+        .trim()
+        .to_owned();
+    Path::new(&dir).join(RECORD)
+}
+
+fn save(checkout: &str, turn: &Turn) {
+    let record = json!({
+        "file": turn.file, "summary": turn.summary, "trailer": turn.trailer, "round": turn.round,
+    });
+    std::fs::write(record_path(checkout), record.to_string())
+        .expect("write the crew worker's record");
+}
+
+/// The worker's record of its last turn, or `None` when it never took a first turn here.
+fn load(checkout: &str) -> Option<Turn> {
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(record_path(checkout)).ok()?).ok()?;
+    Some(Turn {
+        file: record["file"].as_str()?.to_owned(),
+        summary: record["summary"].as_str()?.to_owned(),
+        trailer: record["trailer"].as_str()?.to_owned(),
+        round: u32::try_from(record["round"].as_u64()?).ok()?,
+    })
 }
 
 /// The file and summary in `[crew-worker:<file>:<summary>]`. The file stays a relative

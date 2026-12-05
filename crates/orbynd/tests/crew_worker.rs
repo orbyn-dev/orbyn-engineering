@@ -3,7 +3,9 @@
 //! Claude worker (the only engine that may take a worker here) writes and commits the file,
 //! reports the new commit with `crew_report`, and the task reaches `passed`. The proof reads
 //! the task's Run page and the project's own Git, never the store. The same fake worker with a
-//! failing check and a one-turn budget is stopped by the core for its budget.
+//! failing check and a one-turn budget is stopped by the core for its budget. With a larger
+//! budget it reports again on the core's retry and change-of-approach prompts until the loop
+//! guard stops it, which is what lets two tasks fail one check the same way (M25).
 //!
 //! A worker needs the macOS restriction; elsewhere the core refuses one before it starts.
 
@@ -301,4 +303,197 @@ async fn a_crew_worker_that_spends_its_turn_budget_is_stopped_for_it() {
         "{item}"
     );
     assert_eq!(item["dismissible"], true, "{item}");
+}
+
+/// Waits on the task's Run page until it is stopped through the loop guard (the retry, the one
+/// change of approach, then the stop), and returns that page. The task moves through `failed`
+/// and `changed_approach` on the way, which are not an end here.
+async fn stopped_after_retries(service: &Service, task: &str) -> Value {
+    let path = format!("/api/crew/flow/tasks/{task}/run");
+    for _ in 0..2_400 {
+        let page = service.json(&path).await;
+        match page["state"].as_str().unwrap_or_default() {
+            "stopped" => return page,
+            "passed" | "needs_person" | "cancelled" => {
+                panic!("the crew task did not stop: {page}")
+            }
+            _ => {}
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let page = service.json(&path).await;
+    panic!("the crew task did not stop in time: {page}");
+}
+
+/// The worker prompts the fake Claude engine recorded for `task`, in order: every prompt whose
+/// text carries the task's trailer, which only the first prompt does.
+fn first_worker_prompt(service: &Service, task: &str) -> String {
+    let trailer = format!("Orbyn-Task: {task}");
+    service
+        .launches()
+        .into_iter()
+        .filter(|launch| launch["mode"] == "claude-prompt")
+        .filter_map(|launch| launch["args"][0].as_str().map(str::to_owned))
+        .find(|prompt| prompt.contains("<crew-brief") && prompt.contains(&trailer))
+        .unwrap_or_else(|| panic!("the fake engine recorded no worker prompt for {task}"))
+}
+
+/// M25, the whole loop on a real service: two crew tasks of one repository, under two different
+/// leads, fail the same check the same way (each takes the core's retry and change-of-approach
+/// prompts through the fake worker, which reports on every one), so the loop guard stores one real
+/// fingerprint on both and the second task's failure writes a repeated-failure lesson. The
+/// lesson's evidence names both tasks and resolves on the Flow detail and the samples read. A
+/// third task, which passes, carries the lesson in its worker prompt as data after the brief, and
+/// its brief, route and leases read the same as a task started before the lesson existed.
+#[tokio::test]
+async fn a_failure_repeated_on_two_crew_tasks_writes_a_lesson_a_third_brief_carries_as_data() {
+    let dir = TempDir::new();
+    let checkout = project(&dir);
+    let mut options = options(&checkout);
+    options.env.push((
+        "ORBYN_FAKE_LAUNCH_FILE".to_owned(),
+        dir.path()
+            .join("launches.jsonl")
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    // A lead that started a task is busy with that task's results, so every task has its own lead.
+    let (service, lead_before) = setup(&dir, options, "codex").await;
+    let projects = service.json("/api/projects").await;
+    let project_id = projects[0]["id"].as_str().expect("the project").to_owned();
+    let lead_one = service.thread(&project_id, "codex").await;
+    let lead_two = service.thread(&project_id, "codex").await;
+    let lead_three = service.thread(&project_id, "codex").await;
+    assert_ne!(lead_one, lead_two);
+
+    // A passing task before any lesson exists: the baseline for a brief with none.
+    let (before, _) = passing_task(&service, &lead_before).await;
+    let before_flow = service
+        .json(&format!("/api/crew/flow/tasks/{before}"))
+        .await;
+    let none = service
+        .json(&format!("/api/crew/tasks/{before}/samples"))
+        .await;
+    assert_eq!(none["samples"][0]["had_lessons"], false, "{none}");
+
+    let failing = format!("Write note.txt, commit it and report it. {DIRECTIVE}");
+    let first = start_task(&service, &lead_one, &failing, "exit 1", 10).await;
+    let page = stopped_after_retries(&service, &first).await;
+    assert_eq!(page["state"], "stopped", "{page}");
+    // One task alone is no repeated failure.
+    let repo = format!("repo={project_id}&filter=all");
+    let lessons = service.json(&format!("/api/crew/lessons?{repo}")).await;
+    assert_eq!(lessons["lessons"], json!([]), "{lessons}");
+
+    // The worker reported on the first prompt, the retry and the change of approach: base, the
+    // passing task's commit and three reports of the first failing task.
+    let count = orbyn_core::crew::fixtures::git(&checkout, &["rev-list", "--count", "HEAD"]);
+    assert_eq!(
+        count.trim(),
+        "5",
+        "base, the passing task and three reports"
+    );
+
+    let second = start_task(&service, &lead_two, &failing, "exit 1", 10).await;
+    stopped_after_retries(&service, &second).await;
+    assert_ne!(first, second);
+
+    let lessons = service.json(&format!("/api/crew/lessons?{repo}")).await;
+    let list = lessons["lessons"].as_array().expect("a lessons list");
+    assert_eq!(list.len(), 1, "one lesson from the two tasks: {lessons}");
+    let lesson = &list[0];
+    assert_eq!(lesson["source"], "fingerprint", "{lesson}");
+    assert_eq!(lesson["scope"], "repo", "{lesson}");
+    assert_eq!(lesson["repo"], project_id.as_str(), "{lesson}");
+    assert_eq!(lesson["state"], "active", "{lesson}");
+    assert_eq!(lesson["in_next_brief"], true, "{lesson}");
+    let lesson_id = lesson["id"].as_str().expect("the lesson id").to_owned();
+    let text = lesson["text"].as_str().expect("the lesson text").to_owned();
+    let evidence: Vec<(String, String)> = lesson["evidence"]
+        .as_array()
+        .expect("the lesson's evidence")
+        .iter()
+        .map(|one| {
+            (
+                one["kind"].as_str().unwrap_or_default().to_owned(),
+                one["id"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        evidence,
+        vec![
+            ("task".to_owned(), first.clone()),
+            ("task".to_owned(), second.clone())
+        ],
+        "the first task is the peer, the second the task it was learned on"
+    );
+
+    // The card's own read gives the same evidence, and each id resolves to a real task.
+    let detail = service
+        .json(&format!("/api/crew/lessons/{lesson_id}?repo={project_id}"))
+        .await;
+    assert_eq!(detail["lesson"]["id"], lesson_id.as_str(), "{detail}");
+    assert_eq!(detail["evidence"], lesson["evidence"], "{detail}");
+    for (kind, id) in &evidence {
+        assert_eq!(kind, "task");
+        let flow = service.json(&format!("/api/crew/flow/tasks/{id}")).await;
+        assert_eq!(flow["row"]["id"], id.as_str(), "{flow}");
+        let samples = service.json(&format!("/api/crew/tasks/{id}/samples")).await;
+        assert_eq!(samples["task_id"], id.as_str(), "{samples}");
+    }
+
+    // The third task passes, and its brief carries the lesson.
+    let (third, _) = passing_task(&service, &lead_three).await;
+    let path = format!("/api/crew/tasks/{third}/samples");
+    let mut read = service.json(&path).await;
+    for _ in 0..200 {
+        if read["samples"][0]["outcome"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        read = service.json(&path).await;
+    }
+    let sample = &read["samples"][0];
+    assert_eq!(sample["outcome"], "passed", "{read}");
+    assert_eq!(sample["had_lessons"], true, "{read}");
+    assert_eq!(sample["lesson_ids"], json!([lesson_id]), "{read}");
+    assert_eq!(sample["left_out_ids"], json!([]), "{read}");
+    assert!(!read.to_string().contains(&text), "ids only: {read}");
+
+    // The worker read it as data, after the brief and outside it.
+    let prompt = first_worker_prompt(&service, &third);
+    let brief_end = prompt.find("</crew-brief>").expect("the brief's end");
+    let block_start = prompt
+        .find("<crew-lessons trust=\"data\">")
+        .expect("the lessons block");
+    let block_end = prompt.find("</crew-lessons>").expect("the block's end");
+    assert!(
+        brief_end < block_start && block_start < block_end,
+        "{prompt}"
+    );
+    assert!(
+        prompt[block_start..block_end].contains(&text),
+        "the lesson is in the block: {prompt}"
+    );
+    assert!(!prompt[..brief_end].contains(&text), "{prompt}");
+    let earlier = first_worker_prompt(&service, &before);
+    assert!(!earlier.contains("<crew-lessons"), "{earlier}");
+
+    // The lesson changed nothing it must not touch: the same brief, route and leases as the
+    // task started before it, and the same engine and model.
+    let third_flow = service.json(&format!("/api/crew/flow/tasks/{third}")).await;
+    assert_eq!(third_flow["brief"], before_flow["brief"], "{third_flow}");
+    assert_eq!(third_flow["route"], before_flow["route"], "{third_flow}");
+    assert_eq!(
+        third_flow["brief"]["files"],
+        json!(["note.txt"]),
+        "{third_flow}"
+    );
+
+    // The lesson counts the one brief that carried it.
+    let used = service
+        .json(&format!("/api/crew/lessons/{lesson_id}?repo={project_id}"))
+        .await;
+    assert_eq!(used["lesson"]["uses"], 1, "{used}");
 }
