@@ -3,13 +3,7 @@ import type { ApiFailure } from "../../../api/client";
 import { NETWORK_ERROR } from "../../../api/client";
 import { routeHref } from "../../../product/state/route";
 import { Ic } from "../shared/parts";
-import {
-  MAX_TEXT,
-  PERMISSIONS_NOTE,
-  SECRET_REFUSED,
-  evidenceWord,
-  leftOutWords,
-} from "./model";
+import { MAX_TEXT, PERMISSIONS_NOTE, SECRET_REFUSED, evidenceWord, leftOutWords } from "./model";
 import type { LessonEvidence } from "./types";
 import "./lessons.css";
 
@@ -19,27 +13,11 @@ export function BackToLessons({ repo }: { repo: string }) {
     <div style={{ display: "flex" }}>
       <a
         className="cx-t10r"
-        href={routeHref({
-          name: "settings",
-          section: "crew",
-          crewPage: "lessons",
-          repo,
-        })}
-        style={{
-          marginLeft: "0",
-          whiteSpace: "nowrap",
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "2px",
-          color: "inherit",
-        }}
+        href={routeHref({ name: "settings", section: "crew", crewPage: "lessons", repo })}
+        style={{ marginLeft: "0", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "2px", color: "inherit" }}
       >
         <Ic n="left" sm />
-        <span
-          style={{ textDecoration: "underline", textUnderlineOffset: "2px" }}
-        >
-          Back to Lessons
-        </span>
+        <span style={{ textDecoration: "underline", textUnderlineOffset: "2px" }}>Back to Lessons</span>
       </a>
     </div>
   );
@@ -48,14 +26,7 @@ export function BackToLessons({ repo }: { repo: string }) {
 /** The page's title: "Crew › Lesson" or "Crew › Add a lesson", with the Preview chip. */
 export function LessonHead({ title }: { title: string }) {
   return (
-    <h3
-      style={{
-        margin: "0",
-        fontSize: "16px",
-        fontWeight: 500,
-        color: "var(--color-text)",
-      }}
-    >
+    <h3 style={{ margin: "0", fontSize: "16px", fontWeight: 500, color: "var(--color-text)" }}>
       Crew › {title}
       <span className="cx-cwpv">Preview</span>
     </h3>
@@ -65,17 +36,7 @@ export function LessonHead({ title }: { title: string }) {
 /** The muted line every card and form ends with. */
 export function PermissionsNote() {
   return (
-    <p
-      style={{
-        margin: "2px 0 0",
-        display: "flex",
-        gap: "6px",
-        alignItems: "flex-start",
-        color: "var(--color-muted)",
-        fontSize: "12px",
-        lineHeight: 1.45,
-      }}
-    >
+    <p style={{ margin: "2px 0 0", display: "flex", gap: "6px", alignItems: "flex-start", color: "var(--color-muted)", fontSize: "12px", lineHeight: 1.45 }}>
       <Ic n="info" sm />
       <span>{PERMISSIONS_NOTE}</span>
     </p>
@@ -84,18 +45,7 @@ export function PermissionsNote() {
 
 /** The intro a form carries above its field. */
 export function Intro({ children }: { children: ReactNode }) {
-  return (
-    <p
-      style={{
-        margin: "0",
-        color: "var(--color-muted)",
-        fontSize: "13px",
-        lineHeight: 1.5,
-      }}
-    >
-      {children}
-    </p>
-  );
+  return <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>{children}</p>;
 }
 
 /** The one form field a lesson's text is written in: the label, the box, and the 300-character count under it. */
@@ -116,13 +66,7 @@ export function LessonField({
     <div className="cx-t12fl">
       <span className="cx-t12lb">Lesson</span>
       <textarea
-        className={[
-          "cx-t12ip",
-          invalid ? "cx-err" : "",
-          readOnly ? "cx-ro" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
+        className={["cx-t12ip", invalid ? "cx-err" : "", readOnly ? "cx-ro" : ""].filter(Boolean).join(" ")}
         aria-label="Lesson text"
         aria-multiline="true"
         aria-readonly={readOnly || undefined}
@@ -159,21 +103,10 @@ export function FormFoot({
     <div className="cx-editfoot">
       <span className="cx-hint">{hint}</span>
       <span className="cx-acts">
-        <button
-          type="button"
-          className="cx-ghost"
-          disabled={busy}
-          onClick={onCancel}
-        >
+        <button type="button" className="cx-ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
-        <button
-          type="button"
-          className="cx-btn"
-          disabled={busy || saveDisabled}
-          aria-busy={busy || undefined}
-          onClick={onSave}
-        >
+        <button type="button" className="cx-btn" disabled={busy || saveDisabled} aria-busy={busy || undefined} onClick={onSave}>
           {saveLabel}
         </button>
       </span>
@@ -182,26 +115,10 @@ export function FormFoot({
 }
 
 /** A write that failed: the service's own words, or the one sentence a service that is not there earns. */
-export function WriteFailure({
-  title,
-  detail,
-  onRetry,
-}: {
-  title: string;
-  detail: string;
-  onRetry?: () => void;
-}) {
+export function WriteFailure({ title, detail, onRetry }: { title: string; detail: string; onRetry?: () => void }) {
   return (
-    <div
-      className="cx-cwbn cx-red"
-      role="alert"
-      style={{ margin: "0", alignItems: "flex-start" }}
-    >
-      <Ic
-        n="alert"
-        sm
-        style={{ marginTop: "1px", color: "var(--color-danger)" }}
-      />
+    <div className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
+      <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
       <span className="cx-why">
         <b>{title}</b>
         <span>{detail}</span>
@@ -228,16 +145,8 @@ export function saveFailureDetail(failure: ApiFailure): string {
 export function SecretRefused() {
   const [lead, ...rest] = SECRET_REFUSED.split(": ");
   return (
-    <div
-      className="cx-cwbn cx-red"
-      role="alert"
-      style={{ margin: "0", alignItems: "flex-start" }}
-    >
-      <Ic
-        n="alert"
-        sm
-        style={{ marginTop: "1px", color: "var(--color-danger)" }}
-      />
+    <div className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
+      <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
       <span>
         <b>{lead}:</b> {rest.join(": ")}
       </span>
@@ -249,24 +158,14 @@ export function SecretRefused() {
  * The green line after a save: the card it left, with what briefs from now on carry. A lesson the read says is not in the
  * next brief says so instead, rather than claiming briefs it will not reach.
  */
-export function Saved({
-  kind,
-  inNextBrief,
-}: {
-  kind: "added" | "edited";
-  inNextBrief: boolean;
-}) {
+export function Saved({ kind, inNextBrief }: { kind: "added" | "edited"; inNextBrief: boolean }) {
   return (
     <div className="cx-cwbn cx-green" role="status" style={{ margin: "0" }}>
       <Ic n="ok" sm />
       <span>
         <b>Saved.</b>{" "}
-        {kind === "added"
-          ? "The lesson is on this device. "
-          : "The lesson is changed on this device. "}
-        {inNextBrief
-          ? "Briefs that start from now on get this text."
-          : "It is not in the next brief; the card says why."}
+        {kind === "added" ? "The lesson is on this device. " : "The lesson is changed on this device. "}
+        {inNextBrief ? "Briefs that start from now on get this text." : "It is not in the next brief; the card says why."}
       </span>
     </div>
   );
@@ -278,8 +177,7 @@ export function OffBanner() {
     <div className="cx-cwbn" role="status" style={{ margin: "0" }}>
       <Ic n="info" sm />
       <span>
-        <b>This lesson is off.</b> It stays here and does not go into a brief
-        until you turn it on.
+        <b>This lesson is off.</b> It stays here and does not go into a brief until you turn it on.
       </span>
     </div>
   );
@@ -291,8 +189,7 @@ export function LeftOutBanner({ count }: { count: number }) {
     <div className="cx-cwbn" role="status" style={{ margin: "0" }}>
       <Ic n="info" sm />
       <span>
-        <b>Left out of {leftOutWords(count)}</b> That task started without it.
-        The lesson stays here and goes into other briefs.
+        <b>Left out of {leftOutWords(count)}</b> That task started without it. The lesson stays here and goes into other briefs.
       </span>
     </div>
   );
@@ -301,22 +198,11 @@ export function LeftOutBanner({ count }: { count: number }) {
 /** The promotion the contract refuses while the text names a path: the service would answer 400, and the card says why. */
 export function PromoteRefused({ onEdit }: { onEdit(): void }) {
   return (
-    <div
-      className="cx-cwbn cx-red"
-      role="alert"
-      style={{ margin: "0", alignItems: "flex-start" }}
-    >
-      <Ic
-        n="alert"
-        sm
-        style={{ marginTop: "1px", color: "var(--color-danger)" }}
-      />
+    <div className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>
+      <Ic n="alert" sm style={{ marginTop: "1px", color: "var(--color-danger)" }} />
       <span className="cx-why">
         <b>Can’t promote this lesson</b>
-        <span>
-          It names a path, so it can’t apply to all repositories. Edit the text
-          first.
-        </span>
+        <span>It names a path, so it can’t apply to all repositories. Edit the text first.</span>
       </span>
       <span className="cx-acts">
         <button type="button" className="cx-ghost" onClick={onEdit}>
@@ -344,17 +230,10 @@ export function FactsBox({
       {title ? (
         <h6 aria-level={4}>
           {title}
-          {chip ? (
-            <span style={{ verticalAlign: "middle", marginLeft: "6px" }}>
-              {chip}
-            </span>
-          ) : null}
+          {chip ? <span style={{ verticalAlign: "middle", marginLeft: "6px" }}>{chip}</span> : null}
         </h6>
       ) : null}
-      <div
-        className="cx-fkv"
-        style={{ gridTemplateColumns: `${column}px minmax(0, 1fr)` }}
-      >
+      <div className="cx-fkv" style={{ gridTemplateColumns: `${column}px minmax(0, 1fr)` }}>
         {rows.map(([label, value]) => (
           <FragmentRow key={label} label={label} value={value} />
         ))}
@@ -380,11 +259,7 @@ function FragmentRow({ label, value }: { label: string; value: ReactNode }) {
 export function EvidenceId({ one }: { one: LessonEvidence }) {
   if (one.kind === "task")
     return (
-      <a
-        className="cx-t10r"
-        href={routeHref({ name: "crew", tab: "flow", task: one.id })}
-        style={{ color: "var(--color-text)" }}
-      >
+      <a className="cx-t10r" href={routeHref({ name: "crew", tab: "flow", task: one.id })} style={{ color: "var(--color-text)" }}>
         {evidenceWord(one)}
       </a>
     );
@@ -392,11 +267,7 @@ export function EvidenceId({ one }: { one: LessonEvidence }) {
     return (
       <a
         className="cx-t10r"
-        href={routeHref({
-          name: "settings",
-          section: "crew",
-          crewPage: "escapes",
-        })}
+        href={routeHref({ name: "settings", section: "crew", crewPage: "escapes" })}
         style={{ color: "var(--color-text)" }}
       >
         {evidenceWord(one)}
@@ -407,11 +278,7 @@ export function EvidenceId({ one }: { one: LessonEvidence }) {
 
 /** The evidence ids as their own elements, joined by ", ": a task opens its crew task page, an escape the Escapes page, and a
  *  revert is plain text. */
-export function EvidenceIds({
-  evidence,
-}: {
-  evidence: readonly LessonEvidence[];
-}) {
+export function EvidenceIds({ evidence }: { evidence: readonly LessonEvidence[] }) {
   return (
     <>
       {evidence.map((one, index) => (
@@ -427,19 +294,8 @@ export function EvidenceIds({
 }
 
 /** The one red banner of an unreadable list: nothing was changed here, and the person may try again or copy the error. */
-export function ReadError({
-  failure,
-  onRetry,
-  title = "Can’t read the lessons",
-}: {
-  failure: ApiFailure;
-  onRetry: () => void;
-  title?: string;
-}) {
-  const detail =
-    failure.code === NETWORK_ERROR
-      ? failure.message
-      : `${failure.code}: ${failure.message}`;
+export function ReadError({ failure, onRetry, title = "Can’t read the lessons" }: { failure: ApiFailure; onRetry: () => void; title?: string }) {
+  const detail = failure.code === NETWORK_ERROR ? failure.message : `${failure.code}: ${failure.message}`;
   const copy = () => {
     try {
       void navigator.clipboard?.writeText(detail).catch(() => undefined);
