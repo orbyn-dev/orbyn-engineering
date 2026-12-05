@@ -15,6 +15,17 @@ let service: Service;
 const rows = (page: Page) => page.locator(".iss-rows > li");
 const stored = (page: Page) => page.evaluate(() => window.localStorage.getItem("orbyn.issues.views"));
 
+
+/** Opens the Views menu. A menu that was just dismissed finishes closing a moment later, so a click can land on it still open. */
+async function openViews(page: Page, name: string | RegExp) {
+  const menu = page.getByRole("dialog", { name: "Views" });
+  await expect(async () => {
+    if (!(await menu.isVisible())) await page.getByRole("button", { name, exact: true }).click();
+    await expect(menu).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 15_000 });
+  return menu;
+}
+
 test.beforeAll(async () => {
   ({ service } = await startProject({ forge: true, issues: true, fakeEngines: true }));
   await service.api("POST", "/api/issues/trackers/github/connect", { scope: "o/r" });
@@ -32,8 +43,7 @@ test("a saved view stores the filters in this browser, applies after a reload, u
   await expect(rows(page)).toHaveCount(2);
 
   // Empty: nothing stored, nothing to save with the default filters.
-  await page.getByRole("button", { name: "Views", exact: true }).click();
-  let menu = page.getByRole("dialog", { name: "Views" });
+  let menu = await openViews(page, "Views");
   await expect(menu.getByText("No saved views yet.")).toBeVisible();
   await expect(menu.getByRole("button", { name: "Save current filters…" })).toBeDisabled();
   await expect(menu.getByText("Nothing to save: no filters set and the default sort.")).toBeVisible();
@@ -45,8 +55,7 @@ test("a saved view stores the filters in this browser, applies after a reload, u
   await box.fill("label:bug");
   await box.press("Enter");
   await expect(rows(page)).toHaveCount(1);
-  await page.getByRole("button", { name: "Views", exact: true }).click();
-  menu = page.getByRole("dialog", { name: "Views" });
+  menu = await openViews(page, "Views");
   await menu.getByRole("button", { name: "Save current filters…" }).click();
   const form = page.getByLabel("Save current filters");
   await expect(form.getByText("Open · label bug · sort Updated")).toBeVisible();
@@ -61,8 +70,7 @@ test("a saved view stores the filters in this browser, applies after a reload, u
   await page.goto(`${service.page}#/issues`);
   await page.reload();
   await expect(rows(page)).toHaveCount(2, { timeout: 30_000 });
-  await page.getByRole("button", { name: "Views", exact: true }).click();
-  menu = page.getByRole("dialog", { name: "Views" });
+  menu = await openViews(page, "Views");
   await menu.getByRole("button", { name: "Open bugs", exact: true }).click();
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("Retry the queue");
@@ -72,8 +80,7 @@ test("a saved view stores the filters in this browser, applies after a reload, u
   await page.getByRole("button", { name: "Remove label:bug" }).click();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Views: Open bugs, edited" })).toBeVisible();
-  await page.getByRole("button", { name: "Views: Open bugs, edited" }).click();
-  menu = page.getByRole("dialog", { name: "Views" });
+  menu = await openViews(page, "Views: Open bugs, edited");
   await expect(menu.getByRole("button", { name: "Save as new view…" })).toBeVisible();
   await menu.getByRole("button", { name: "Update this view" }).click();
   await expect(menu).toBeHidden();
@@ -81,8 +88,7 @@ test("a saved view stores the filters in this browser, applies after a reload, u
   expect(JSON.parse((await stored(page)) ?? "null")).toEqual([{ name: "Open bugs", state: "open", labels: [], assignee: "any", text: "", sort: "updated" }]);
 
   // Rename, then delete after the question.
-  await page.getByRole("button", { name: "Views: Open bugs" }).click();
-  menu = page.getByRole("dialog", { name: "Views" });
+  menu = await openViews(page, "Views: Open bugs");
   await menu.getByRole("button", { name: "More actions for Open bugs" }).click();
   await menu.getByRole("menuitem", { name: "Rename" }).click();
   await menu.getByLabel("Name").fill("Everything open");
