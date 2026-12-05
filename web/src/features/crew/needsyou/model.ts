@@ -4,7 +4,7 @@ import type { Risk } from "../autopilot/approvals/model";
 import type { NeedsYouKind } from "../../../generated/NeedsYouKind";
 
 /** The kinds the designs name, in the order their filters are drawn. The kinds with a route behind them are in LIVE_KINDS. */
-export const NEEDS_KINDS = ["autonomy", "approval", "denied", "questions", "merge", "review", "main", "conflict", "stopped", "could_not_start", "could_not_stop", "background"] as const;
+export const NEEDS_KINDS = ["autonomy", "approval", "denied", "questions", "merge", "review", "main", "conflict", "stopped", "could_not_start", "could_not_stop", "background", "manual_check"] as const;
 export type NeedsKind = (typeof NEEDS_KINDS)[number];
 
 /** The kinds `assemble.ts` builds from a route today. The rest are drawn by the frames only. */
@@ -24,6 +24,8 @@ export const KIND_FILTER: Record<NeedsKind, string> = {
   could_not_start: "Could not start",
   could_not_stop: "Could not stop",
   background: "Background",
+  // Never drawn: a manual check has no chip of its own (`NO_CHIP`).
+  manual_check: "Manual check",
 };
 
 /** The word before a narrow card's risk: "Approval · High · hard to undo". */
@@ -40,11 +42,15 @@ export const KIND_ONE: Record<NeedsKind, string> = {
   could_not_start: "Could not start",
   could_not_stop: "Could not stop",
   background: "Background",
+  manual_check: "Manual check",
 };
+
+/** Kinds that count under Needs you only and have no filter chip of their own. */
+export const NO_CHIP: ReadonlySet<NeedsKind> = new Set(["manual_check"]);
 
 /** An answer an item offers. `key` names what the screen's owner does; none is a merge, a revert or an approval of its own. */
 export interface NeedsAction {
-  key: "approve" | "deny" | "dismiss" | "sign-in" | "open" | "decide" | "open-both" | "answer" | "rerun" | "review" | "override" | "later" | "open-review" | "open-merge" | "open-thread" | "retry" | "stop-again";
+  key: "approve" | "deny" | "dismiss" | "sign-in" | "open" | "decide" | "open-both" | "answer" | "rerun" | "review" | "override" | "later" | "open-review" | "open-merge" | "open-check" | "open-thread" | "retry" | "stop-again";
   label: string;
   primary?: boolean;
 }

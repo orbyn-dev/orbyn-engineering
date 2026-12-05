@@ -6,7 +6,7 @@ import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
@@ -138,6 +138,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       // A landed merge whose review waits: the field names the wait, the Review queue read names the merge.
       ...(shared.data ? mergeWaitItems(shared.data.review, review.data ?? []) : []),
       ...(shared.data ? questionItems(shared.data.questions) : []),
+      ...(shared.data ? manualCheckItems(shared.data.manual) : []),
       ...(review.data ? mainItems(review.data, shared.data?.review) : []),
       ...(background.data ? backgroundItems(background.data) : []),
       ...(shared.data ? watchItems(shared.data.watch) : []),

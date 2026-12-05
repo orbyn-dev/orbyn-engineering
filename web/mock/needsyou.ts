@@ -263,6 +263,17 @@ const tripwireRows = (injected: boolean): NeedsYouItem[] => [
 ];
 
 /** The one item of `crew-merge-gate-waiting` (needs-one-source-inbox): a merge the queue holds for the person's release. */
+/** `crew-manual-check`: a task held on a check only a person can make; `crew-manual-check-no-reason` is the same item with no reason of its own. */
+const manualCheckRows = (withReason: boolean): NeedsYouItem[] => [
+  notifyItem({
+    id: "task-9c41",
+    kind: "manual_check",
+    since: "2026-11-07T14:40:00Z",
+    name: "Check the redirect on a real phone",
+    reason: withReason ? "Open the redirect on a phone and read the banner." : null,
+  }),
+];
+
 const mergeGateRows = (): NeedsYouItem[] => [
   {
     id: "rotate-key",
@@ -421,7 +432,7 @@ const couldNotStartRows = (): NeedsYouItem[] => [
 
 /** The scenarios in which nothing waits in any of this mock's reads. */
 const emptyScenario = (scenario: string): boolean =>
-  scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
+  scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario.startsWith("crew-manual-check") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
 
 /** The Needs you mock of one API instance: the tellings it has already answered live no longer than the instance. */
 export function createNeedsYouMock() {
@@ -438,6 +449,7 @@ export function createNeedsYouMock() {
     if (scenario.startsWith("crew-notify-")) return notifyRows(scenario);
     if (scenario === "crew-inbox-question") return inboxQuestionRows();
     if (scenario.startsWith("crew-could-not-start")) return couldNotStartRows();
+    if (scenario === "crew-manual-check" || scenario === "crew-manual-check-no-reason") return manualCheckRows(scenario === "crew-manual-check");
     if (scenario === "crew-tripwire" || scenario === "crew-injected") return tripwireRows(scenario === "crew-injected");
     return scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : (scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken") ? mergeWaitRows() : [];
   }
