@@ -421,9 +421,15 @@ switch (route) {
     // A fixture marked `unlisted` is reachable by number (`pr view`) but not in the list, so it cannot be auto-linked by branch.
     out(state.pulls.filter((entry) => !entry.unlisted && (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
     break;
-  case "pr view":
+  case "pr view": {
+    // One repository's read can fail the way real gh does (its message on stderr, a non-zero exit) while the others answer:
+    // `viewErrors` is a list of `{ repoDir, message }`, `repoDir` matched against the caller's folder like a fixture's. Off by
+    // default; set and cleared through the service's `ghEdit(0, { viewErrors })` helper.
+    const broken = (state.viewErrors ?? []).find((entry) => ownedBy(entry));
+    if (broken) fail(broken.message);
     out(view(pull(args[2])));
     break;
+  }
   case "pr checks":
     out(pull(args[2]).checks ?? []);
     break;
