@@ -288,8 +288,7 @@ fetch and the cut stay by update date.
 
 `azure_devops` reads work items in `crates/orbyn-core/src/issues/azure.rs`, behind the same `ORBYN_ISSUES` flag.
 List and detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state`
-writes and the `candidates` read are built (R15 PR6), and the list's `sort` is accepted and re-orders the page, though
-the fetch and the cut stay by update date.
+writes and the `candidates` read are built (R15 PR6), and the list's `sort` orders the fetch too (the WIQL orders by `System.ChangedDate` or `System.CreatedDate`, newest first).
 
 - **Requests.** A listing is one `POST {host}/{org}/{project}/_apis/wit/wiql?api-version=7.1&$top=<n>` whose JSON
   body is a WIQL `SELECT` (below), then, when it names ids, one
@@ -372,7 +371,7 @@ the fetch and the cut stay by update date.
   with a done category reads closed in the detail the menu marks closed. The detail's closed state name is one of
   the names it offers.
 - **Query.** The WIQL body is `{"query": "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project
-  AND [System.WorkItemType] <> 'Test Case' ... ORDER BY [System.ChangedDate] DESC"}`. The state filter appends
+  AND [System.WorkItemType] <> 'Test Case' ... ORDER BY [System.ChangedDate|CreatedDate] DESC"}`. The state filter appends
   `[System.State] <> '<closed>'` for each closed name (state open), `= '<closed>'` joined with `OR` (state closed),
   or nothing (state all). Text appends `[System.Title] CONTAINS '<text>'` (`System.Title` is a String field, so
   word search does not apply); each label appends `[System.Tags] CONTAINS '<label>'`; the assignee appends
@@ -403,8 +402,7 @@ the fetch and the cut stay by update date.
   Comments are plain text or markdown, not HTML, so they are only cut. Text is never read for instructions and the
   draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
-  (`close_reason` stays `null`), counts, comment paging beyond the first 50, the T3 list `sort` in the fetch (a
-  `created` sort re-orders the page, and the WIQL still orders by `ChangedDate`), and parsing
+  (`close_reason` stays `null`), counts, comment paging beyond the first 50, and parsing
   a pasted Azure DevOps work item link in `find` (it goes to the tracker as search text). Thread link,
   start-thread, draft and find already work through list and detail. A bare number is looked up as the work item
   id in every connected scope.
