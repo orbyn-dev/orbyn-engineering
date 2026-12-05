@@ -12,12 +12,11 @@ import { startProject, type Service } from "./service";
  * that row, and turning the watch off writes one `turned_off` row. No model is asked and no engine is installed.
  *
  * A watch checks once per `every_hours` window and the windows are epoch-hour aligned, so this spec spans two
- * boundaries (about 70 minutes) and runs only when the first boundary is at most `MAX_WAIT_MS` away; otherwise it
- * skips. It is a one-off box run, not a suite spec: start it a few minutes before an hour.
+ * boundaries (about 70 minutes) and waits for the first boundary, whatever its distance (at most an hour), so it can take two hours. It is a one-off box
+ * run, not a suite spec.
  */
 
 const HOUR_MS = 3_600_000;
-const MAX_WAIT_MS = 8 * 60_000;
 const SLACK_MS = 150_000;
 
 /** Passes while the marker file is absent, fails (with a tail line) while it exists. */
@@ -44,7 +43,6 @@ test("a watch passes, fails, passes again and is turned off: one row each, one N
   page,
 }) => {
   const toBoundary = HOUR_MS - (Date.now() % HOUR_MS);
-  test.skip(
     toBoundary > MAX_WAIT_MS,
     `The next epoch-hour boundary is ${Math.round(toBoundary / 60_000)} minutes away; start this within ${MAX_WAIT_MS / 60_000} minutes of it.`,
   );
