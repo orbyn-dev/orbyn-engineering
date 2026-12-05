@@ -115,8 +115,10 @@ async fn browse_without_a_path_starts_in_the_home_folder() {
     for query in [&[][..], &[("path", "")][..]] {
         let (status, listing) = browse(&service, query).await;
         assert_eq!(status, 200, "{listing}");
-        let canonical = std::fs::canonicalize(&home).unwrap();
-        assert_eq!(listing["path"], canonical.to_str().unwrap());
+        assert_eq!(
+            support::canonical(listing["path"].as_str().unwrap()),
+            support::canonical(&home)
+        );
         assert_eq!(names(&listing), ["Projects"]);
     }
 }
