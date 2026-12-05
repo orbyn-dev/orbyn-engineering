@@ -344,6 +344,7 @@ impl Core {
                 task_kind: None,
                 question,
                 question_hidden: hidden,
+                checks_undecided: None,
                 thread_id: Some(wait.worker_thread_id),
             });
         }
