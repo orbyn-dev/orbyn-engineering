@@ -100,12 +100,18 @@ async fn a_full_single_page_with_no_next_link_is_a_whole_feed() {
 
 #[tokio::test]
 async fn a_feed_with_a_next_page_after_ten_pages_is_cannot() {
+    let calls = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+    let seen = calls.clone();
     let fixture: GhAnswer = Arc::new(
         move |_forge: Forge, _cwd: &Path, args: &[&str], _input: Option<&str>| -> Result<String> {
             if let Some(refused) = refuse_page(args) {
                 return refused;
             }
-            Ok(response(Some("MORE"), &alerts(1, 100)))
+            let mut seen = seen.lock().unwrap();
+            seen.push(cursor_of(args));
+            // A distinct cursor per page, so a reader that stops early or loops on one cursor shows in the calls.
+            let next = format!("PAGE{}", seen.len() + 1);
+            Ok(response(Some(&next), &alerts(1, 100)))
         },
     );
     let feed = with_crew_input_fixture(fixture, async {
@@ -116,6 +122,42 @@ async fn a_feed_with_a_next_page_after_ten_pages_is_cannot() {
     assert!(
         matches!(feed, DependencyFeed::Cannot),
         "an incomplete feed cannot be a baseline"
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), DEPENDENCY_PAGES as usize, "exactly the page cap is read");
+    let expected: Vec<Option<String>> = std::iter::once(None)
+        .chain((2..=DEPENDENCY_PAGES).map(|page| Some(format!("PAGE{page}"))))
+        .collect();
+    assert_eq!(*calls, expected, "each page asks for the cursor the last one gave");
+    let eleventh = format!("PAGE{}", DEPENDENCY_PAGES + 1);
+    assert!(
+        !calls.contains(&Some(eleventh)),
+        "the page after the cap is never read"
+    );
+}
+
+#[tokio::test]
+async fn a_next_link_with_no_readable_url_is_cannot_not_a_partial_feed() {
+    let fixture: GhAnswer = Arc::new(
+        move |_forge: Forge, _cwd: &Path, args: &[&str], _input: Option<&str>| -> Result<String> {
+            if let Some(refused) = refuse_page(args) {
+                return refused;
+            }
+            // The opening `<` is missing, so the next relation exists but its URL cannot be extracted.
+            Ok(format!(
+                "HTTP/2.0 200 OK\r\nLink: https://api.github.com/repositories/1/dependabot/alerts?after=X>; rel=\"next\"\r\n\r\n{}",
+                alerts(1, 100)
+            ))
+        },
+    );
+    let feed = with_crew_input_fixture(fixture, async {
+        github().dependency_updates("acme/app").await
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(feed, DependencyFeed::Cannot),
+        "a partial feed cannot be a baseline"
     );
 }
 

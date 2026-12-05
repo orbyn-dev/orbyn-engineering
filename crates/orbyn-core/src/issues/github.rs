@@ -263,13 +263,16 @@ fn next_cursor(headers: &str) -> NextPage {
     }) else {
         return NextPage::None;
     };
-    let Some(url) = link
-        .split(',')
-        .find(|part| part.contains("rel=\"next\""))
-        .and_then(|part| part.split('<').nth(1))
+    // No next relation at all: the feed ends here. A next relation whose link cannot be parsed is unreadable, never the end.
+    let Some(next) = link.split(',').find(|part| part.contains("rel=\"next\"")) else {
+        return NextPage::None;
+    };
+    let Some(url) = next
+        .split('<')
+        .nth(1)
         .and_then(|part| part.split('>').next())
     else {
-        return NextPage::None;
+        return NextPage::Unreadable;
     };
     url.split_once('?')
         .and_then(|(_, query)| {
