@@ -108,7 +108,7 @@ function ArtifactsBody({ read }: { read: FlowTaskArtifacts }) {
   );
 }
 
-/** The change the checks read: the base commit it is pinned to and its counts. Its author, branch and lease are not served. */
+/** The change the checks read: the base commit it is pinned to and its counts. Its author and branch are served, as names; its lease is not, and no patch is. */
 function DiffCard({ read }: { read: FlowTaskArtifacts }) {
   const diff = read.diff;
   return (
@@ -126,9 +126,9 @@ function DiffCard({ read }: { read: FlowTaskArtifacts }) {
       )}
       <dl>
         <dt>Author</dt>
-        <dd><Planned why="The artifacts read carries no author" /></dd>
+        <dd>{read.author ? read.author : <Planned why="The artifacts read names no author for this task" />}</dd>
         <dt>Branch</dt>
-        <dd><Planned why="The artifacts read carries no branch" /></dd>
+        <dd>{read.branch ? <code className="fv-path">{read.branch}</code> : <Planned why="This task's run has not published a branch yet" />}</dd>
         <dt>Lease</dt>
         <dd><Planned why="The artifacts read carries no file lease" /></dd>
       </dl>
