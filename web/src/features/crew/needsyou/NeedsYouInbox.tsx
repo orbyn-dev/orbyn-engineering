@@ -10,6 +10,7 @@ import { HELD } from "../autopilot/approvals/copy";
 import { UNAVAILABLE_REASON } from "../autopilot/review/Parts";
 import { runWrite, useWrites } from "../writes/store";
 import { ConfirmWrite, WriteStatus, type Ask } from "../writes/TaskWrite";
+import { useTerminalWaits } from "../../../product/state/terminalWaits";
 import { useConnection } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
@@ -61,6 +62,11 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
       if (item.kind === "questions") {
         // The question was asked in the task's lead thread; the row only opens it.
         if (action.key === "open-thread" && item.thread) navigate({ name: "thread", id: item.thread });
+      }
+      else if (item.kind === "terminal_attention") {
+        // Open terminal goes to the thread and brings the terminal forward and writes nothing; answering stays in the thread.
+        if (action.key === "dismiss") state.dismiss(item.id);
+        else if (item.thread) useTerminalWaits.getState().open({ threadId: item.thread, terminalId: item.ref });
       }
       else if (item.kind === "could_not_start" && action.key === "dismiss") state.dismiss(item.id);
       else if (item.kind === "could_not_start") setAsking({ id: item.ref, name: item.from, kind: "retry" });
