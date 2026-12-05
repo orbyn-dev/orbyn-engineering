@@ -1298,3 +1298,31 @@ fn every_link_crossed_by_an_include_is_closed() {
     );
     assert!(!out.status.success(), "{out:?}");
 }
+
+#[test]
+fn a_config_override_named_like_the_credentials_file_still_has_its_includes_closed() {
+    let c = checkout();
+    fill_user(&c);
+    let elsewhere = c.base.join("override");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let included = elsewhere.join("more.inc");
+    std::fs::write(&included, "[user]\n").unwrap();
+    let config = elsewhere.join(".git-credentials");
+    std::fs::write(
+        &config,
+        format!("[include]\n\tpath = {}\n", included.display()),
+    )
+    .unwrap();
+    let user = UserGit {
+        config_files: vec![config],
+        ..fake_user(&c)
+    };
+    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
+    let closed = close_checkout(rules, &c.path, &[], &user).unwrap();
+    let included = std::fs::canonicalize(included).unwrap();
+    assert!(
+        closed.read_only.contains(&included),
+        "{:?}",
+        closed.read_only
+    );
+}

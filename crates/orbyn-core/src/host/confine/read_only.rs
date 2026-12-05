@@ -272,12 +272,14 @@ impl UserGit {
                     }
                 }
             }
-            // Files the config pulls in with `include.path` or `includeIf.*.path` are read as part of it. `~/.git-credentials`
-            // holds credential URLs, not config syntax: it is closed above and never parsed.
-            if path
-                .file_name()
-                .is_some_and(|name| name != ".git-credentials")
-            {
+            // Files the config pulls in with `include.path` or `includeIf.*.path` are read as part of it. The home's
+            // `.git-credentials` holds credential URLs, not config syntax: it is closed above and never parsed. A file
+            // `GIT_CONFIG_GLOBAL` names is config whatever its name.
+            let credentials = self
+                .homes
+                .iter()
+                .any(|home| path == home.join(".git-credentials"));
+            if !credentials {
                 let config = if path.is_dir() {
                     path.join("config")
                 } else {
