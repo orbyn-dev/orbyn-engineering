@@ -209,3 +209,118 @@ async fn a_named_repository_is_read_rather_than_the_project_folder() {
     assert_eq!(body["branch"], "feat/second");
     assert_eq!(body["remote_ref"], Value::Null, "{body}");
 }
+
+/// Commits two lines on `feat/login`, past `main`, and goes back to `main`: a branch with its own work and no thread.
+fn commit_on_branch(repo: &std::path::Path) {
+    run_git(repo, &["checkout", "-q", "feat/login"]);
+    std::fs::write(repo.join("b.txt"), "x\ny\n").unwrap();
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-q", "-m", "Add the login form"]);
+    run_git(repo, &["checkout", "-q", "main"]);
+}
+
+/// Issue 2751: the counts and the drafted title come from the branch's own commits, with no thread anywhere.
+#[tokio::test]
+async fn a_branch_with_work_reports_its_changes_and_a_drafted_title() {
+    let dir = TempDir::new();
+    let service = start(&dir).await;
+    let repo = checkout(&dir);
+    commit_on_branch(&repo);
+    let project = service.project(&repo, true).await;
+
+    let (status, body) = detail(&service, &project, "feat/login").await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["title"], "Add the login form", "{body}");
+    assert_eq!(body["changes"]["base"], "main", "{body}");
+    assert_eq!(body["changes"]["files"], 1, "{body}");
+    assert_eq!(body["changes"]["additions"], 2, "{body}");
+    assert_eq!(body["changes"]["deletions"], 0, "{body}");
+}
+
+/// A branch with nothing past its base counts nothing, and a branch with no base has no counts at all.
+#[tokio::test]
+async fn a_branch_with_no_work_has_no_changes_and_is_titled_by_its_name() {
+    let dir = TempDir::new();
+    let service = start(&dir).await;
+    let project = service.project(&checkout(&dir), true).await;
+
+    let (_, body) = detail(&service, &project, "feat/login").await;
+    assert_eq!(body["title"], "Feat login", "{body}");
+    assert_eq!(body["changes"]["files"], 0, "{body}");
+
+    // `main` is its own base: nothing to compare it with.
+    let (_, body) = detail(&service, &project, "main").await;
+    assert_eq!(body["changes"], Value::Null, "{body}");
+}
+
+/// Push needs no thread: the branch is named, `origin` takes it and the next read says it is pushed.
+#[tokio::test]
+async fn a_branch_is_pushed_without_a_thread() {
+    let dir = TempDir::new();
+    let service = start(&dir).await;
+    let repo = checkout(&dir);
+    commit_on_branch(&repo);
+    let origin = dir.path().join("origin.git");
+    run_git(
+        dir.path(),
+        &["init", "-q", "--bare", origin.to_str().unwrap()],
+    );
+    run_git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let project = service.project(&repo, true).await;
+
+    let (status, body) = service
+        .send(
+            &format!("/api/projects/{project}/branches/action"),
+            serde_json::json!({ "branch": "feat/login", "push": true }),
+        )
+        .await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["phases"][0]["name"], "push", "{body}");
+    assert_eq!(body["phases"][0]["ok"], true, "{body}");
+    // The remote itself holds the branch (the page's own read would ask a forge, which a bare folder remote has none of).
+    let heads = std::process::Command::new("git")
+        .args(["ls-remote", "--heads", origin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&heads.stdout).contains("refs/heads/feat/login"),
+        "{heads:?}"
+    );
+}
+
+/// A refused push is an answer with the failed phase, not a server error; an unknown branch is 404; a bad name is 400.
+#[tokio::test]
+async fn a_branch_action_refuses_what_it_cannot_do() {
+    let dir = TempDir::new();
+    let service = start(&dir).await;
+    let project = service.project(&checkout(&dir), true).await;
+    let path = format!("/api/projects/{project}/branches/action");
+
+    // No `origin` remote at all.
+    let (status, body) = service
+        .send(
+            &path,
+            serde_json::json!({ "branch": "feat/login", "push": true }),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["phases"][0]["ok"], false, "{body}");
+
+    let (status, body) = service
+        .send(
+            &path,
+            serde_json::json!({ "branch": "feat/nothing", "push": true }),
+        )
+        .await;
+    assert_eq!(status, 404, "{body}");
+
+    let (status, body) = service
+        .send(&path, serde_json::json!({ "branch": "-x", "push": true }))
+        .await;
+    assert_eq!(status, 400, "{body}");
+}
