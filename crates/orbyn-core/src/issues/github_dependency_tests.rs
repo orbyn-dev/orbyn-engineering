@@ -124,11 +124,18 @@ async fn a_feed_with_a_next_page_after_ten_pages_is_cannot() {
         "an incomplete feed cannot be a baseline"
     );
     let calls = calls.lock().unwrap();
-    assert_eq!(calls.len(), DEPENDENCY_PAGES as usize, "exactly the page cap is read");
+    assert_eq!(
+        calls.len(),
+        DEPENDENCY_PAGES as usize,
+        "exactly the page cap is read"
+    );
     let expected: Vec<Option<String>> = std::iter::once(None)
         .chain((2..=DEPENDENCY_PAGES).map(|page| Some(format!("PAGE{page}"))))
         .collect();
-    assert_eq!(*calls, expected, "each page asks for the cursor the last one gave");
+    assert_eq!(
+        *calls, expected,
+        "each page asks for the cursor the last one gave"
+    );
     let eleventh = format!("PAGE{}", DEPENDENCY_PAGES + 1);
     assert!(
         !calls.contains(&Some(eleventh)),
