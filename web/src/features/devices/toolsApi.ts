@@ -1,7 +1,8 @@
 /**
  * The real client for the Device tools routes of docs/devices.md (H26): `GET /api/devices/{id}/tools` (Local read,
  * `DeviceToolsState`), `PUT /api/devices/{id}/tools` (one `DeviceToolChange`, Person-class) and `POST
- * /api/devices/{id}/push` (one `PushRequest`, Person-class, iOS only). It copies `api.ts`: `request` adds the person key
+ * /api/devices/{id}/push` (one `PushRequest`, Person-class, iOS only), plus the Local read `GET
+ * /api/devices/{id}/elements` (show elements, Android only). It copies `api.ts`: `request` adds the person key
  * for the two writes through `personKey.ts`, the id in a path is encoded and only ever one the device list gave, and
  * the generated contract types are the only shape the drawer draws.
  *
@@ -10,11 +11,15 @@
  */
 import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
+import type { DeviceElements } from "../../generated/DeviceElements";
 import type { DeviceToolChange } from "../../generated/DeviceToolChange";
 import type { DeviceToolsState } from "../../generated/DeviceToolsState";
 import type { PushOutcome } from "../../generated/PushOutcome";
 import type { PushRequest } from "../../generated/PushRequest";
 
+export type { DeviceElement } from "../../generated/DeviceElement";
+export type { DeviceElements } from "../../generated/DeviceElements";
+export type { ElementBounds } from "../../generated/ElementBounds";
 export type { DeviceToolChange } from "../../generated/DeviceToolChange";
 export type { DeviceToolsState } from "../../generated/DeviceToolsState";
 export type { PushOutcome } from "../../generated/PushOutcome";
@@ -33,12 +38,18 @@ export interface DeviceToolsApi {
   change(id: string, change: DeviceToolChange): Promise<DeviceToolsState>;
   /** `POST /api/devices/{id}/push`: the iOS-only test notification. Person-class. */
   push(id: string, body: PushRequest): Promise<PushOutcome>;
+  /**
+   * `GET /api/devices/{id}/elements`: a Local read of the labelled elements on the Android screen now. Never called
+   * for iOS, whose service answer is `action_unsupported`; a failure is the service's own sentence in an `ApiFailure`.
+   */
+  elements(id: string, signal?: AbortSignal): Promise<DeviceElements>;
 }
 
 const http: DeviceToolsApi = {
   read: (id, signal) => request<DeviceToolsState>("GET", `/api/devices/${q(id)}/tools`, undefined, signal),
   change: (id, change) => request<DeviceToolsState>("PUT", `/api/devices/${q(id)}/tools`, change),
   push: (id, body) => request<PushOutcome>("POST", `/api/devices/${q(id)}/push`, body),
+  elements: (id, signal) => request<DeviceElements>("GET", `/api/devices/${q(id)}/elements`, undefined, signal),
 };
 
 let current: DeviceToolsApi = http;
