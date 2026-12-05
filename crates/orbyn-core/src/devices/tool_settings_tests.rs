@@ -338,7 +338,7 @@ async fn hung_permission_reads_share_one_action_timeout() {
         pm_apps(&[APP, "com.orbyn.preview", "com.b.c"]),
     );
     fake.set("dumpsys_package_timeout", 1);
-    let devices = fake.devices_with(fake.all_tools(), Fake::fast_timeouts());
+    let devices = fake.devices_with(fake.all_tools(), Fake::hung_action_timeouts());
     let state = devices.tools_state(ANDROID).await.unwrap();
     assert!(state.permissions.iter().all(|row| row.decision.is_none()));
     // The first read used the whole budget; the other apps were not read.
@@ -1526,7 +1526,7 @@ async fn a_push_timeout_is_tool_timeout_and_still_removes_the_file() {
     let fake = Fake::new();
     fake.set("ios_apps", listapps(&[APP]));
     fake.set("action_timeout", 1);
-    let devices = fake.devices_with(fake.all_tools(), Fake::fast_timeouts());
+    let devices = fake.devices_with(fake.all_tools(), Fake::hung_action_timeouts());
     let error = devices
         .push(
             IOS,
