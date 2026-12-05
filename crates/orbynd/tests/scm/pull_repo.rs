@@ -212,13 +212,22 @@ async fn a_second_repositorys_pull_request_has_a_review_guide_of_its_own() {
     f.service
         .patch(&id, json!({ "permission_mode": "full_access" }))
         .await;
-    f.service
+    f.service.finished(&id).await;
+    let run = f
+        .service
         .admit(
             &id,
             r#"[mcp-call:orbyn_pull_guide_write]{"number":12,"head_sha":"abc","stops":[{"title":"Second's stop","summary":"Why."}]}[/mcp-call]"#,
         )
         .await;
-    assert_eq!(f.service.finished(&id).await, "completed");
+    let events = f
+        .service
+        .events_until(&id, None, |event| {
+            event["event"]["type"] == "RUN_FINISHED" && event["event"]["runId"] == run
+        })
+        .await;
+    let text = support::text_of(&events);
+    assert!(text.contains("tool error=false"), "{text}");
     let (_, written) = get(&f, &other).await;
     assert_eq!(
         written["guide"]["stops"][0]["title"], "Second's stop",
