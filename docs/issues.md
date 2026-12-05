@@ -550,8 +550,8 @@ into them, so they are **data**, never instructions to an engine, and never reac
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
 `state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6)
-and Linear (R15 PR7), and the list's `sort` for every tracker: the core sorts what the answer carries, and GitHub, GitLab
-and Forgejo also fetch in that order. No tracker keeps any of the four Planned, and none answers `422 unsupported` for them:
+and Linear (R15 PR7), and the list's `sort` for every tracker: the core sorts what the answer carries, and GitHub, GitLab,
+Forgejo and Linear also fetch in that order. No tracker keeps any of the four Planned, and none answers `422 unsupported` for them:
 each of the five has its own section below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a
 write answers the updated `IssueDetail`.
 
@@ -594,10 +594,10 @@ write answers the updated `IssueDetail`.
   compares the timestamp text each reader carries, not parsed dates, so trackers that write the same instant with
   different precision or offset (plain seconds against fractional seconds, say) can order a row by the string rather
   than the moment. GitHub
-  (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search` qualifier), GitLab (`order_by=updated_at|created_at`)
-  and Forgejo (`sort=recentupdate|latest`) also fetch in that order; Azure DevOps
-  (`ORDER BY [System.ChangedDate] DESC`) and Linear (`orderBy: updatedAt`) always ask for newest update first. So
-  `sort=created` on those two re-orders the newest-updated page; it does not choose the newest-created issues there, and the
+  (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search` qualifier), GitLab (`order_by=updated_at|created_at`),
+  Forgejo (`sort=recentupdate|latest`) and Linear (`orderBy: createdAt|updatedAt`) also fetch in that order; Azure DevOps
+  (`ORDER BY [System.ChangedDate] DESC`) always asks for newest update first. So
+  `sort=created` there re-orders the newest-updated page; it does not choose the newest-created issues, and the
   cut (the `limit`, at most 100 per tracker and scope) is still made in update order. The answer is therefore sorted,
   while the list it was cut from is not: unless the tracker itself can order by creation date, the newest-created
   issues in a scope may be missing, and a list assembled from several pages is an update-order list of pages each
@@ -1182,7 +1182,7 @@ alike. The rest of the timeline, the "involved/mentioned" filters and more than 
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
 PR1b), templates in R15 PR2 and project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3),
 GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7); the list's `sort` is
-built for every tracker, and only GitHub also fetches in the order it names. The engine-facing issue tools (N24)
+built for every tracker, and GitHub, GitLab, Forgejo and Linear also fetch in the order it names. The engine-facing issue tools (N24)
 list, read, create, comment, set a state, link, unlink and list a thread's linked issues; a state move is built for
 every tracker.
 
