@@ -165,3 +165,38 @@ async fn an_unstaged_insertion_above_a_staged_hunk_does_not_hide_it() {
     let files = diff(dir.path(), None).await.unwrap();
     assert_eq!(staging(&files, "a.txt"), [Unstaged, Staged]);
 }
+
+/// Each diff-prefix setting Git offers, applied to a repo whose only edit in b.txt is fully staged.
+async fn staged_hunk_under(settings: &[(&str, &str)]) -> Vec<HunkStaging> {
+    let dir = TempDir::new();
+    repo(dir.path()).await;
+    for (key, value) in settings {
+        git(dir.path(), &["config", key, value]).await.unwrap();
+    }
+    std::fs::write(dir.path().join("b.txt"), "b2\n").unwrap();
+    git(dir.path(), &["add", "b.txt"]).await.unwrap();
+    let files = diff(dir.path(), None).await.unwrap();
+    staging(&files, "b.txt")
+}
+
+#[tokio::test]
+async fn a_custom_src_and_dst_prefix_leave_a_staged_hunk_staged() {
+    let settings = [("diff.srcPrefix", "old/"), ("diff.dstPrefix", "new/")];
+    assert_eq!(staged_hunk_under(&settings).await, [Staged]);
+}
+
+#[tokio::test]
+async fn diff_noprefix_leaves_a_staged_hunk_staged() {
+    assert_eq!(
+        staged_hunk_under(&[("diff.noprefix", "true")]).await,
+        [Staged]
+    );
+}
+
+#[tokio::test]
+async fn diff_mnemonic_prefix_leaves_a_staged_hunk_staged() {
+    assert_eq!(
+        staged_hunk_under(&[("diff.mnemonicPrefix", "true")]).await,
+        [Staged]
+    );
+}

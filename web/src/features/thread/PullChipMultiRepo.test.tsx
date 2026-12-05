@@ -109,6 +109,22 @@ describe("pull request chip across a thread's repositories", () => {
     await waitFor(() => expect(unlink).toHaveBeenCalledWith("t", 31, "r2"));
   });
 
+  it("opens the second repository's pull request with its repository named in the address", async () => {
+    setReposApi(createReposMock({ threads: { t: two() } }));
+    serve({ primary: [pull(7, { title: "Primary seven" })], r2: [pull(7, { title: "Second seven" })] });
+    const user = await open();
+    await user.click(await screen.findByRole("button", { name: "orbyn-planner #7 Second seven" }));
+    expect(window.location.hash).toBe("#/pulls/p1/7?repo=r2");
+  });
+
+  it("opens the primary's pull request with no repository in the address", async () => {
+    setReposApi(createReposMock({ threads: { t: two() } }));
+    serve({ primary: [pull(7, { title: "Primary seven" })], r2: [pull(7, { title: "Second seven" })] });
+    const user = await open();
+    await user.click(await screen.findByRole("button", { name: "orbyn-engineering #7 Primary seven" }));
+    expect(window.location.hash).toBe("#/pulls/p1/7");
+  });
+
   it("keeps the other repository's rows and names the failed one, and Retry reads only it", async () => {
     setReposApi(createReposMock({ threads: { t: two() } }));
     let failing = true;
