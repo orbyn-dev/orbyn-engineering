@@ -1,6 +1,7 @@
 //! A pull request number belongs to one repository: `?repo_id=` on a project's pull request reads names which
 //! repository of the project they are about, and absent is the project's own (issue 2684).
 
+use super::forges::{prompt_of, put_json};
 use super::*;
 
 /// A second repository of the project: a folder named `second-repo` (the stand-in `gh` answers its pull request
