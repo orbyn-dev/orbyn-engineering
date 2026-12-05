@@ -97,7 +97,10 @@ async fn button_sends_home_on_ios() {
         )
         .await
         .unwrap();
-    assert!(fake.called("xcrun", "home"));
+    // Xcode 27.2's `simctl ui` has no `home` (it exits 117): Home is a launch of SpringBoard, which brings the home screen up.
+    assert!(fake.called("xcrun", "launch"));
+    assert!(fake.called("xcrun", "com.apple.springboard"));
+    assert!(!fake.called("xcrun", "home"));
 }
 
 #[tokio::test]

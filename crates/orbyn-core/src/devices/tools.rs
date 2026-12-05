@@ -216,7 +216,8 @@ fn typing_commands(text: &str, serial: &str) -> Vec<Vec<String>> {
 
 // UNVERIFIED: `xcrun simctl list devices --json`.
 // UNVERIFIED: `xcrun simctl io <udid> screenshot --type=png <file>`.
-// UNVERIFIED: `xcrun simctl ui <udid> home`.
+// Verified on Xcode 27.2 (iOS 27.2 simulator): `xcrun simctl launch <udid> com.apple.springboard` exits 0 and shows the home
+// screen over an open app. `simctl ui` has no `home` there (only appearance, increase_contrast, content_size; it exits 117).
 // UNVERIFIED: `xcrun simctl shutdown <udid>`.
 // UNVERIFIED: `xcrun simctl boot <udid>`, and its exit 149 when the simulator is
 // already booted. Start and restart (`start.rs`) have only run against the fake
@@ -242,7 +243,7 @@ fn ios_commands(
         DeviceActionInput::Button {
             value: DeviceButton::Home,
         } => Some(Commands {
-            argv: vec![simctl(&["ui", udid, "home"])],
+            argv: vec![simctl(&["launch", udid, "com.apple.springboard"])],
         }),
         // iOS has no back or recents button in this contract.
         DeviceActionInput::Button { .. } => None,

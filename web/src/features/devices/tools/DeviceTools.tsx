@@ -158,7 +158,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
   const panes = state ? (
     tab === "appearance" ? <AppearancePane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
     : tab === "text" ? <TextPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
-    : tab === "accessibility" ? <AccessibilityPane />
+    : tab === "accessibility" ? <AccessibilityPane deviceId={device.id} platform={device.platform} />
     : tab === "location" ? <LocationPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
     : tab === "permissions" ? <PermissionsPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
     : <PushPaneFor platform={device.platform} state={state} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} onSendPush={sendPush} />
