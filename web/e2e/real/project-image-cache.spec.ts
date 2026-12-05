@@ -26,6 +26,7 @@ async function stored(page: Page): Promise<Cached[]> {
 
 test("real project images restore from IndexedDB, reuse matching bytes and clear authoritative misses", async ({ page }) => {
   // builtUi: false: the image store is read through modules imported from /src, which only the dev server serves
+  test.setTimeout(90_000); // the first page load on a cold dev server transforms every module
   const { service, projectId } = await startProject({ builtUi: false });
   const image = () => page.locator(".badge-image:not(.project-image-pending) img").first();
   try {
