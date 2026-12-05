@@ -12,9 +12,9 @@
 //! - `ToolsText` has no null step. A failed text-size read answers step 3,
 //!   Default, because the contract cannot express Unknown there; every other
 //!   unreadable scalar field is `None`.
-//! - iOS has twelve content-size categories but its default is the fourth, so the
-//!   shared Default-at-step-3 scale cannot be one to one. Step 12 writes the same
-//!   category as step 11 and reads back as step 11; `extra-small` reads as step 1.
+//! - iOS has twelve content-size categories and its default (`large`) is the
+//!   fourth, while the shared scale names step 3 Default. Each step still writes
+//!   and reads back its own category, one to one.
 //!
 //! `permissions` and `push.apps` have no null either: a failed installed-app read
 //! leaves those two lists empty rather than failing or guessing.

@@ -150,8 +150,8 @@ async fn ios_state_reads_every_field_and_hides_reduce_motion() {
     assert_eq!(state.appearance.mode, Some(AppearanceMode::Dark));
     assert_eq!(state.appearance.increase_contrast, Some(true));
     assert_eq!(state.appearance.reduce_motion, None);
-    assert_eq!(state.text.step, 5);
-    assert_eq!(state.text.name, "Larger");
+    assert_eq!(state.text.step, 6);
+    assert_eq!(state.text.name, "Extra large");
     assert_eq!(state.text.bold, None);
     assert_eq!(state.location.place, None);
     assert_eq!(state.location.latitude, None);
@@ -482,42 +482,52 @@ async fn the_android_font_scale_table_reads_back_to_its_own_steps_and_names() {
     }
 }
 
+const IOS_CATEGORIES: [&str; 12] = [
+    "extra-small",
+    "small",
+    "medium",
+    "large",
+    "extra-large",
+    "extra-extra-large",
+    "extra-extra-extra-large",
+    "accessibility-medium",
+    "accessibility-large",
+    "accessibility-extra-large",
+    "accessibility-extra-extra-large",
+    "accessibility-extra-extra-extra-large",
+];
+
 #[tokio::test]
-async fn ios_content_size_maps_to_the_lowest_step_and_extra_small_is_one() {
+async fn ios_content_size_reads_back_to_its_own_step() {
     let fake = Fake::new();
     let devices = fake.devices();
-    for (category, step) in [
-        ("small", 1),
-        ("medium", 2),
-        ("large", 3),
-        ("extra-large", 4),
-        ("extra-extra-large", 5),
-        ("extra-extra-extra-large", 6),
-        ("accessibility-medium", 7),
-        ("accessibility-large", 8),
-        ("accessibility-extra-large", 9),
-        ("accessibility-extra-extra-large", 10),
-        ("accessibility-extra-extra-extra-large", 11),
-        ("extra-small", 1),
-        ("gigantic", 3),
-    ] {
+    for (index, category) in IOS_CATEGORIES.into_iter().enumerate() {
         fake.set("ui_content_size", category);
         let state = devices.tools_state(IOS).await.unwrap();
-        assert_eq!(state.text.step, step, "{category}");
+        assert_eq!(state.text.step, index as u8 + 1, "{category}");
     }
+    fake.set("ui_content_size", "gigantic");
+    assert_eq!(devices.tools_state(IOS).await.unwrap().text.step, 3);
 }
 
 #[tokio::test]
-async fn ios_step_twelve_writes_step_eleven_category_and_reads_back_eleven() {
+async fn every_ios_text_step_writes_and_reads_back_its_own_category() {
     let fake = Fake::new();
     set_apps(&fake);
-    let state = fake
-        .devices()
-        .change_tool(IOS, DeviceToolChange::TextSize { step: 12 })
-        .await
-        .unwrap();
-    assert_eq!(state.text.step, 11);
-    assert_eq!(state.text.name, "Accessibility 4");
+    let devices = fake.devices();
+    for (index, category) in IOS_CATEGORIES.into_iter().enumerate() {
+        let step = index as u8 + 1;
+        let state = devices
+            .change_tool(IOS, DeviceToolChange::TextSize { step })
+            .await
+            .unwrap();
+        assert_eq!(state.text.step, step, "{category}");
+        assert_eq!(
+            std::fs::read_to_string(fake.dir.path().join("ui_content_size")).unwrap(),
+            category,
+            "step {step}"
+        );
+    }
     expect_ran(
         &fake,
         &[
@@ -573,7 +583,7 @@ async fn every_ios_change_writes_its_argv_and_reads_back() {
             "ui",
             "UDID-1",
             "content_size",
-            "accessibility-medium",
+            "extra-extra-extra-large",
         ],
     );
 

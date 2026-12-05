@@ -475,8 +475,8 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   Person-class, share the one-writer-per-device rule with the actions (`device_busy`) and are never reachable through the agent path.
   Every value is looked up or validated (`invalid_action`), no client text reaches argv, and no tool text reaches a message. An app id must be
   an installed user app the device itself lists; permission ids, places and text steps come from fixed tables. Text size is one 12-step scale
-  with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 11 to its categories `small` through
-  `accessibility-extra-extra-extra-large`, so step 12 repeats step 11 and `extra-small` reads as step 1. A simulated location cannot be read
+  with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 12 one to one to its categories `extra-small` through
+  `accessibility-extra-extra-extra-large`. A simulated location cannot be read
   back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Android permission
   rows read their runtime decision from `adb shell dumpsys package <pkg>` (one read per listed app, at most 20): a `granted=true` line under
   `runtime permissions:` is `grant`, `granted=false` is `revoke`, and a permission not listed there, an unparseable dump or a failed read stays

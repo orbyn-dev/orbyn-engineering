@@ -195,9 +195,10 @@ pub(super) const ANDROID_FONT_SCALE_NUMBERS: [f64; 12] = [
     0.85, 0.92, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.85, 2.0,
 ];
 
-/// iOS's content-size categories, one per step. Step 12 repeats step 11's
-/// category: iOS has no larger category, so the last step is lossy.
+/// iOS's twelve content-size categories, one per step, in the order the
+/// simulator reports them (`extra-small` first, `large` its default).
 pub(super) const IOS_CONTENT_SIZES: [&str; 12] = [
+    "extra-small",
     "small",
     "medium",
     "large",
@@ -208,7 +209,6 @@ pub(super) const IOS_CONTENT_SIZES: [&str; 12] = [
     "accessibility-large",
     "accessibility-extra-large",
     "accessibility-extra-extra-large",
-    "accessibility-extra-extra-extra-large",
     "accessibility-extra-extra-extra-large",
 ];
 
@@ -250,14 +250,9 @@ pub(super) fn android_text_step(value: &str) -> Option<u8> {
     Some(nearest as u8 + 1)
 }
 
-/// The step an iOS content size reads back to: the category's lowest step.
-/// `extra-small` reads as step 1; step 12 repeats step 11's category, so it
-/// reads back as 11.
+/// The step an iOS content size reads back to: its own position in the table.
 pub(super) fn ios_text_step(category: &str) -> Option<u8> {
     let category = category.trim();
-    if category == "extra-small" {
-        return Some(1);
-    }
     IOS_CONTENT_SIZES
         .iter()
         .position(|known| *known == category)
