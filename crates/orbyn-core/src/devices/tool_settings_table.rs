@@ -164,7 +164,8 @@ static ANDROID_CONTROLS: [ToolControl; 6] = [
     ToolControl::Permissions,
 ];
 
-/// The one 12-step scale. Step 3 is Default, so the index is `step - 1`.
+/// The one 12-step scale (Android's names). Step 3 is Default, so the index is
+/// `step - 1`; iOS renames steps 3 and 4 in `text_name`.
 ///
 /// The brief listed thirteen names (`3X large` plus `Accessibility 1` to
 /// `Accessibility 5`). `3X large` was removed so exactly twelve remain and
@@ -220,9 +221,25 @@ pub(super) fn controls(platform: DevicePlatform) -> &'static [ToolControl] {
     }
 }
 
-/// The fixed name of one step, or `None` outside 1 to 12.
-pub(super) fn text_name(step: u8) -> Option<&'static str> {
-    TEXT_NAMES.get(usize::from(step).checked_sub(1)?).copied()
+/// The step each platform ships at: Android's `font_scale` 1.0 is step 3, iOS's
+/// `large` is step 4.
+pub(super) fn text_default_step(platform: DevicePlatform) -> u8 {
+    match platform {
+        DevicePlatform::Android => 3,
+        DevicePlatform::Ios => 4,
+    }
+}
+
+/// The fixed name of one step on this platform, or `None` outside 1 to 12. The
+/// platform's own default step carries "Default": Android's step 3, and on iOS
+/// step 4 reads "Large (Default)" with step 3 "Medium".
+pub(super) fn text_name(platform: DevicePlatform, step: u8) -> Option<&'static str> {
+    let name = TEXT_NAMES.get(usize::from(step).checked_sub(1)?).copied()?;
+    Some(match (platform, step) {
+        (DevicePlatform::Ios, 3) => "Medium",
+        (DevicePlatform::Ios, 4) => "Large (Default)",
+        _ => name,
+    })
 }
 
 /// The platform's value for one step, or `None` outside 1 to 12.
@@ -251,11 +268,13 @@ pub(super) fn android_text_step(value: &str) -> Option<u8> {
 }
 
 /// The step an iOS content size reads back to: its own position in the table.
+/// Case does not matter: `simctl ui content_size` prints the two smallest as
+/// `extra-Small` and `Small` but takes them as `extra-small` and `small`.
 pub(super) fn ios_text_step(category: &str) -> Option<u8> {
     let category = category.trim();
     IOS_CONTENT_SIZES
         .iter()
-        .position(|known| *known == category)
+        .position(|known| known.eq_ignore_ascii_case(category))
         .map(|index| index as u8 + 1)
 }
 

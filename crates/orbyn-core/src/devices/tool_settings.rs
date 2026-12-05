@@ -9,12 +9,12 @@
 //! `tools.rs` carries.
 //!
 //! Two contract limits are recorded here rather than hidden:
-//! - `ToolsText` has no null step. A failed text-size read answers step 3,
-//!   Default, because the contract cannot express Unknown there; every other
-//!   unreadable scalar field is `None`.
+//! - `ToolsText` has no null step. A failed text-size read answers the
+//!   platform's default step (Android 3, iOS 4), because the contract cannot
+//!   express Unknown there; every other unreadable scalar field is `None`.
 //! - iOS has twelve content-size categories and its default (`large`) is the
-//!   fourth, while the shared scale names step 3 Default. Each step still writes
-//!   and reads back its own category, one to one.
+//!   fourth, so iOS names step 3 "Medium" and step 4 "Large (Default)". Each
+//!   step still writes and reads back its own category, one to one.
 //!
 //! `permissions` and `push.apps` have no null either: a failed installed-app read
 //! leaves those two lists empty rather than failing or guessing.
@@ -306,12 +306,12 @@ impl Devices {
         };
         let text_command = table::text_read(platform, tool_id);
         let text = self.read_value(tool, &text_command, exit).await;
-        // ToolsText has no null step; Default (3) is the one representable answer
-        // when the platform's value is not readable.
+        // ToolsText has no null step; the platform's default step is the one
+        // representable answer when its value is not readable.
         let step = text
             .as_deref()
             .and_then(|text| text_step(platform, text))
-            .unwrap_or(3);
+            .unwrap_or_else(|| table::text_default_step(platform));
         let apps = self
             .read_user_apps(platform, tool, tool_id, exit)
             .await
@@ -334,7 +334,9 @@ impl Devices {
             },
             text: ToolsText {
                 step,
-                name: table::text_name(step).unwrap_or("Default").to_owned(),
+                name: table::text_name(platform, step)
+                    .unwrap_or("Default")
+                    .to_owned(),
                 bold: None,
             },
             location: self.location_state(platform, &reference.id),
@@ -653,7 +655,7 @@ fn prepare(platform: DevicePlatform, change: DeviceToolChange) -> Result<Prepare
             DevicePlatform::Ios => Err(action_unsupported()),
         },
         DeviceToolChange::TextSize { step } => {
-            if table::text_name(step).is_none() {
+            if table::text_name(platform, step).is_none() {
                 return Err(invalid_action());
             }
             Ok(PreparedChange::TextSize { step })

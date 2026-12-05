@@ -5,7 +5,7 @@ import { createDeviceToolsApiMock, stateFixture } from "../../../../mock/devices
 import type { DeviceToolsState } from "../toolsApi";
 import { setDeviceToolsApi } from "../toolsApi";
 import { DeviceToolsDrawer, type ToolTab } from "./DeviceTools";
-import { TEXT_STEP_NAMES } from "./textSteps";
+import { textStepName } from "./textSteps";
 
 afterEach(() => { setDeviceToolsApi(null); });
 
@@ -68,7 +68,7 @@ it("sends Reduce motion on Android", async () => {
 });
 
 it("steps text with −, Default and + and sends the step each time", async () => {
-  const { tools } = renderDrawer("text");
+  const { tools } = renderDrawer("text", "android");
   expect(await screen.findByText("Large · step 4 of 12")).toBeVisible();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Larger" }));
@@ -84,10 +84,24 @@ it("steps text with −, Default and + and sends the step each time", async () =
   ]);
 });
 
+it("steps iOS text with Default at step 4, Large (Default)", async () => {
+  const { tools } = renderDrawer("text", "ios");
+  expect(await screen.findByText("Large (Default) · step 4 of 12")).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Smaller" }));
+  await waitFor(() => expect(screen.getByText("Medium · step 3 of 12")).toBeVisible());
+  await user.click(screen.getByRole("button", { name: "Default" }));
+  await waitFor(() => expect(screen.getByText("Large (Default) · step 4 of 12")).toBeVisible());
+  expect(tools.writes).toEqual([
+    { type: "text_size", step: 3 },
+    { type: "text_size", step: 4 },
+  ]);
+});
+
 it("draws every step name 1 to 12 and the iOS step-12 note", async () => {
   for (let step = 1; step <= 12; step += 1) {
     const { view } = renderDrawer("text", "ios", { text: { step, name: "ignored", bold: null } });
-    expect(await screen.findByText(`${TEXT_STEP_NAMES[step - 1]} · step ${step} of 12`)).toBeVisible();
+    expect(await screen.findByText(`${textStepName(step, "ios")} · step ${step} of 12`)).toBeVisible();
     if (step === 12) expect(screen.getByText("Same size as step 11 on iOS.")).toBeVisible();
     view.unmount();
     setDeviceToolsApi(null);

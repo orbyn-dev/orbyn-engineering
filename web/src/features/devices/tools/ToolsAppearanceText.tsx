@@ -1,5 +1,5 @@
 import { hasControl, modeLabel, NotVerified, onOff, Switch, ValueText, type PaneProps } from "./ToolsShared";
-import { textStepLabel, textStepName, TEXT_STEP_COUNT, TEXT_STEP_DEFAULT } from "./textSteps";
+import { textStepDefault, textStepLabel, textStepName, TEXT_STEP_COUNT } from "./textSteps";
 
 export function AppearancePane({ state, busy, canWrite, onChange }: PaneProps) {
   const appearance = state.appearance;
@@ -69,7 +69,8 @@ export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProp
   const text = state.text;
   const step = textStepName(text.step) === null ? null : text.step;
   // An unreadable step still leaves the buttons usable: the person is choosing an absolute step, not incrementing a read value.
-  const current = step ?? TEXT_STEP_DEFAULT;
+  const defaultStep = textStepDefault(platform);
+  const current = step ?? defaultStep;
   const showText = hasControl(state, "text_size");
   const showBold = hasControl(state, "bold");
   return (
@@ -79,7 +80,7 @@ export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProp
         <div className="dt-row">
           <div className="dt-row-label">
             <b>Text size</b>
-            <ValueText value={step === null ? null : textStepLabel(step)} />
+            <ValueText value={step === null ? null : textStepLabel(step, platform)} />
             {platform === "ios" && step === TEXT_STEP_COUNT ? (
               <small className="dt-value">Same size as step 11 on iOS.</small>
             ) : null}
@@ -97,9 +98,9 @@ export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProp
               <button
                 type="button"
                 aria-label="Default"
-                aria-pressed={step === TEXT_STEP_DEFAULT}
+                aria-pressed={step === defaultStep}
                 disabled={busy}
-                onClick={() => onChange({ type: "text_size", step: TEXT_STEP_DEFAULT })}
+                onClick={() => onChange({ type: "text_size", step: defaultStep })}
               >
                 Default
               </button>
