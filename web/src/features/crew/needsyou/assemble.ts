@@ -23,12 +23,22 @@ const time = (text: string | null | undefined) => {
 /** The service's own kind, id and dismissible flag a shared-read row keeps, so its Dismiss can address the route. */
 const shared = (item: NeedsYouItem) => ({ serviceKind: item.kind, serviceId: item.id, dismissible: item.dismissible });
 
+/** What a row says when the service sent no name for its task or merge. A raw id is never a title: ids stay in `ref` and `serviceId`. */
+export const A_TASK = "A task";
+export const A_MERGE = "A merge";
+
+/** An item's own title, trimmed; null when the service sent none or only an id. */
+const nameOf = (item: { name?: string | null; id: string }): string | null => {
+  const name = item.name?.trim();
+  return name && name !== item.id && !/^sha256:/.test(name) ? name : null;
+};
+
 /** Existing approval-one-vendor frame, pinned to design Git a582a9ba4fb9.
  * Ordinary notices have Sign in and Dismiss; guarded-command authority is separate. */
 export function secondEngineItems(notices: AutopilotSecondEngineNotice[]): NeedsItem[] {
   return notices.map((notice) => ({
     id: `second-engine:${notice.id}`, kind: "denied", title: `Sign in to a second engine to allow: ${notice.target}`,
-    risk: null, undo: null, from: `Task ${notice.task_id}`, since: time(notice.at),
+    risk: null, undo: null, from: A_TASK, since: time(notice.at),
     cost: "The worker is told to take another approach, and the rest of the crew carries on.",
     actions: [{ key: "sign-in", label: "Sign in to a second engine", primary: true }, { key: "dismiss", label: "Dismiss" }],
     ref: String(notice.id),
@@ -47,7 +57,7 @@ export function heldItems(rows: ApprovalRow[], now: number): NeedsItem[] {
         title: row.title,
         risk: null,
         undo: null,
-        from: `Task ${row.taskId ?? ""}`.trim(),
+        from: A_TASK,
         cost: null,
         since: row.at ? (time(row.at) ?? now) : null,
         actions: [
@@ -89,10 +99,10 @@ export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
         id: `task:${card.id}`,
         kind: "could_not_start" as const,
         // The task's name: the narrow card's title (its kind label says "Could not start"). The wide row keeps the drawn frame's "Could not start" in bold (NeedsRow).
-        title: card.name?.trim() || card.id,
+        title: nameOf(card) ?? A_TASK,
         risk: null,
         undo: null,
-        from: `Task ${card.name?.trim() || card.id}${card.engine ? ` · ${card.engine}` : ""}`,
+        from: `${nameOf(card) ?? A_TASK}${card.engine ? ` · ${card.engine}` : ""}`,
         cost: lowDisk ? diskSentence(lowDisk.free_bytes, lowDisk.floor_gb) : (card.reason?.trim() || NEVER_RAN),
         hint: lowDisk ? NO_WORKER_RAN : undefined,
         since: time(card.updated_at),
@@ -121,7 +131,7 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
   return read.items
     .filter((item) => item.kind === "could_not_stop")
     .map((item) => {
-      const name = item.name?.trim() || `Task ${item.id}`;
+      const name = nameOf(item) ?? A_TASK;
       const engine = [item.engine, item.model].filter(Boolean).join(" · ");
       return {
         id: `stuck:${item.id}`,
@@ -129,7 +139,7 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
         title: name,
         risk: null,
         undo: null,
-        from: engine || `Task ${item.id}`,
+        from: engine || A_TASK,
         cost: item.reason?.trim() || WORKER_MAY_RUN,
         since: time(item.since),
         ...(item.engine ? { engine: item.engine } : {}),
@@ -158,10 +168,10 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
       return {
         id: `merge-gate:${item.id}`,
         kind: "merge" as const,
-        title: item.name?.trim() || `Task ${item.id}`,
+        title: nameOf(item) ?? A_MERGE,
         risk: null,
         undo: null,
-        from: engine || `Task ${item.id}`,
+        from: engine || A_TASK,
         cost: item.reason?.trim() || MERGE_GATE,
         since: time(item.since),
         ...(item.engine ? { engine: item.engine } : {}),
@@ -187,10 +197,10 @@ export function manualCheckItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     .map((item) => ({
       id: `manual-check:${item.id}`,
       kind: "manual_check" as const,
-      title: item.name?.trim() || `Task ${item.id}`,
+      title: nameOf(item) ?? A_TASK,
       risk: null,
       undo: null,
-      from: `Task ${item.id}`,
+      from: A_TASK,
       cost: item.reason?.trim() || MANUAL_CHECK,
       since: null,
       ...shared(item),
@@ -231,10 +241,10 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
       return {
         id: `merge-wait:${item.id}`,
         kind: "merge" as const,
-        title: merge?.candidate?.trim() || `Task ${item.id}`,
+        title: nameOf(item) ?? merge?.candidate?.trim() ?? A_MERGE,
         risk,
         undo: null,
-        from: named || `Task ${item.id}`,
+        from: named || A_TASK,
         cost: broken ? `${MERGE_WAITING}. ${MAIN_BROKE}. ${MAIN_KEPT}` : MERGE_WAITING,
         since: time(item.since),
         ...(merge?.engine ? { engine: merge.engine } : {}),
@@ -266,7 +276,7 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
       title: "Stopped: its worker stopped twice",
       risk: null,
       undo: null,
-      from: `Task ${item.id}`,
+      from: nameOf(item) ?? A_TASK,
       cost: item.reason?.trim() || WORKER_STOPPED_TWICE,
       since: time(item.since),
       hint: STOP_HINT,
@@ -295,7 +305,7 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
       title: "Asked you a question",
       risk: null,
       undo: null,
-      from: `Task ${item.id}`,
+      from: nameOf(item) ?? A_TASK,
       cost: item.reason?.trim() || QUESTION_WAITING,
       since: time(item.since),
       ...shared(item),
@@ -319,7 +329,7 @@ export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; i
         title: stop.reason === "injected_instructions" ? "Stopped · possible injected instructions" : "Stopped · too many denials",
         risk: null,
         undo: null,
-        from: `Task ${row.task_id}`,
+        from: A_TASK,
         // The reason in words, as Crew Designs v37 words it.
         cost:
           stop.reason === "injected_instructions"
@@ -357,7 +367,7 @@ export function tripwireItems(read: { items: NeedsYouItem[] }, recent: Autopilot
         title: row?.title ?? (/budget/i.test(reason) ? "Stopped · budget" : "Stopped"),
         risk: null,
         undo: null,
-        from: `Task ${item.id}`,
+        from: nameOf(item) ?? A_TASK,
         cost: row?.cost ?? reason,
         since: time(item.since),
         hint: STOP_HINT,
@@ -449,7 +459,7 @@ const STREAK = /^(\d+) checks? in a row/;
  */
 export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, string> }): NeedsItem[] {
   return read.items.map((item) => {
-    const name = read.names[item.crew_id ?? item.id] ?? item.id;
+    const name = read.names[item.crew_id ?? item.id] ?? "A watch";
     const reason = item.reason?.trim() || (item.kind === "watch_failing" ? "The watch’s command is failing." : "Checks in a row could not run.");
     const streak = item.kind === "watch_could_not_run" ? STREAK.exec(reason)?.[1] : undefined;
     const failing = item.kind === "watch_failing";

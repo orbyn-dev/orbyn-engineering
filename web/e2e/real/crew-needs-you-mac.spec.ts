@@ -14,6 +14,7 @@ import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQu
 import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import type { FlowMap } from "../../src/generated/FlowMap";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
@@ -280,6 +281,7 @@ test("a worker stopped for its budget is one item the board, the review line, th
     true,
     BUDGET_WORDS,
   ]);
+  expectTitled(item, BUDGET_OUTCOME);
 
   // The Taskboard's Needs you column draws the card with the same sentence, not on the Stopped rail.
   await page.goto(`${service.page}#/crew/board`);
@@ -332,6 +334,10 @@ test("a worker stopped for its budget is one row in the Inbox and one in the sid
     .getByRole("listitem");
   await expect(rows).toHaveCount(1, { timeout: 10_000 });
   await expect(rows.first()).toContainText(BUDGET_WORDS);
+  await expect(rows.first()).toContainText(
+    BUDGET_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(rows, (await needsYou()).items[0]!);
   await expect(crewCount(page)).toHaveAttribute(
     "aria-label",
     "1 thing waits for you",
@@ -494,6 +500,7 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
     false,
     GATE_WORDS,
   ]);
+  expectTitled(item, SLOW_OUTCOME);
 
   // The Inbox draws one row, and the sidebar's Crew count says the same number.
   await page.goto(`${service.page}#/crew/inbox`);
@@ -502,6 +509,10 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
     .getByRole("listitem");
   await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
   await expect(rows.first()).toContainText(GATE_WORDS);
+  await expect(rows.first()).toContainText(
+    SLOW_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(rows, item);
   await expect(crewCount(page)).toHaveAttribute(
     "aria-label",
     "1 thing waits for you",
