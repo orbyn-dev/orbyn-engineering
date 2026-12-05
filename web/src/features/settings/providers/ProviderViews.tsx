@@ -23,7 +23,7 @@ export function BackBar({ title, onBack, children }: { title: string; onBack(): 
   );
 }
 
-/** Claude and Codex sessions kept outside Orbyn, picked and imported as threads. */
+/** Sessions the coding agents kept outside Orbyn, picked and imported as threads. */
 export function HistoryImportView({ onBack }: { onBack(): void }) {
   const pushToast = useUi((state) => state.pushToast);
   const [scan, setScan] = useState<HistoryScan | null>(null);
@@ -72,7 +72,7 @@ export function HistoryImportView({ onBack }: { onBack(): void }) {
     <>
       <BackBar title="Agent history import" onBack={onBack} />
       {scan === null ? (busy === "scan" ? <Loading label="Looking for sessions" rows={4} /> : null) : scan.sessions.length === 0 ? (
-        <Empty title="No sessions found"><p>Claude Code and Codex haven't kept any sessions on this computer.</p><Button small onClick={() => void find()}>Scan again</Button></Empty>
+        <Empty title="No sessions found"><p>Orbyn didn’t find past sessions from your coding agents on this computer.</p><Button small onClick={() => void find()}>Scan again</Button></Empty>
       ) : (
         <>
           <div className="set-licence-bar">

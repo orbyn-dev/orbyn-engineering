@@ -15,13 +15,13 @@ function newest(path: string): number {
 }
 
 /**
- * With ORBYN_E2E_BUILT_UI=1, builds the production UI once per `playwright test` run (so once per CI shard) for the real
+ * Builds the production UI once per `playwright test` run (so once per CI shard) for the real
  * specs in `e2e/real`: the service they start serves it instead of a cold Vite dev server that transforms thousands of modules
- * on the first page load. Without the variable the dev server stays the default and nothing is built. A build already newer than every input is reused, so a second run on the same checkout skips this.
+ * on the first page load. ORBYN_E2E_BUILT_UI=0 keeps the dev server as the escape hatch and builds nothing. A build already newer than every input is reused, so a second run on the same checkout skips this.
  * This is `vite build` plus the notices file, not `npm run build`: the type check and the asserts are the web job's.
  */
 export default function globalSetup(): void {
-  if (process.env.ORBYN_E2E_BUILT_UI !== "1") return;
+  if (process.env.ORBYN_E2E_BUILT_UI === "0") return;
   if (existsSync(BUILT) && statSync(BUILT).mtimeMs >= Math.max(...INPUTS.map((input) => newest(join(WEB, input))))) return;
   const started = Date.now();
   for (const args of [[join(WEB, "node_modules/vite/bin/vite.js"), "build"], [join(WEB, "scripts/third-party-notices.mjs")]]) {
