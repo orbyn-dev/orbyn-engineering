@@ -346,16 +346,10 @@ for (const one of CASES) {
       );
     });
 
-    /**
-     * KNOWN BUG, so `test.fail` (#2704): the Inbox draws a trip wire stop from the stops ledger and hides it with a local,
-     * on-device dismissal; the shared `tripwire_stop` item is dismissed through `/api/crew/needs-you/dismiss`. Neither
-     * clears the other, so after the person dismisses the stop the Inbox row and the sidebar's Crew count stay. This states
-     * what a person should see; it fails the run when the fix lands, which is the cue to drop `test.fail`.
-     */
+    /** #2704: the Inbox row and the sidebar's count are the field's, so the service's dismissal clears them with the rest. */
     test("after the dismissal the Inbox has no row and the sidebar's Crew count is gone", async ({
       page,
     }) => {
-      test.fail();
       test.setTimeout(120_000);
       await page.setViewportSize(WINDOW);
       await page.goto(`${service.page}#/crew/inbox`);

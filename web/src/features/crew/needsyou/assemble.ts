@@ -175,6 +175,10 @@ const RISK_WORDS: Record<string, string> = { high: "High risk", medium: "Medium 
 /** The design's line for a merge that landed and waits for the person's review, the board's one needs-you line for the same wait. */
 export const MERGE_WAITING = "The merge waits for you";
 
+/** The words of a break the crew was not certain enough to revert (the Main row's title and line), also said by the merge's own row. */
+const MAIN_BROKE = "Main broke and the cause isn’t certain";
+const MAIN_KEPT = "Nothing has been reverted. Main stays as it is until you choose.";
+
 /**
  * A merge that landed and waits for the person's review (`merge_waiting`, needs-one-source-inbox's row 3): a Merges row whose one
  * action opens the Review queue, where that waiting review is answered. The field names the wait and its task id; the merge itself
@@ -190,6 +194,8 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
       // The queue's own risk is the row's risk, so a high-risk merge ranks ahead of a low-risk row instead of beside the
       // rows that state none. Only a word this inbox draws counts; an unknown one stays null, as a missing queue entry does.
       const risk: NeedsItem["risk"] = merge?.risk && RISK_WORDS[merge.risk] ? merge.risk : null;
+      // The watch found main broken and the crew was not certain of the cause: the one row says so, in the words the Main row had.
+      const broken = merge?.needs_person != null && merge.needs_person !== "";
       const named = [merge?.engine, merge?.model, risk ? RISK_WORDS[risk] : null].filter(Boolean).join(" · ");
       return {
         id: `merge-wait:${item.id}`,
@@ -198,7 +204,7 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
         risk,
         undo: null,
         from: named || `Task ${item.id}`,
-        cost: MERGE_WAITING,
+        cost: broken ? `${MERGE_WAITING}. ${MAIN_BROKE}. ${MAIN_KEPT}` : MERGE_WAITING,
         since: time(item.since),
         ...(merge?.engine ? { engine: merge.engine } : {}),
         ...shared(item),
@@ -269,7 +275,7 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     }));
 }
 
-/** Tasks Crew stopped on a trip wire, from `GET /api/crew/stops`. The service lists the latest wires; none says it was answered. */
+/** The words of a trip wire stop from the stops ledger (`GET /api/crew/stops`). It lists the latest wires and says nothing of an answer, so it makes no row of its own: `tripwireItems` does. */
 export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; inARun: number }): NeedsItem[] {
   return recent
     .filter((row) => row.kind === "tripwire")
@@ -296,18 +302,59 @@ export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; i
     });
 }
 
-/** Only a break the crew was not certain enough to revert needs the person here. Other merges wait in the Review tab, not in Needs you. */
-export function mainItems(queue: AutopilotReviewItem[]): NeedsItem[] {
+/** The service's own sentence for a trip wire stop, when its item carries none. */
+export const TRIPWIRE_STOP = "A trip wire stopped the task.";
+
+/**
+ * A task a trip wire (or its budget) stopped: one row for each `tripwire_stop` item of the needs-you field, which is the only thing
+ * that says a stop waits (a dismissed stop leaves the field, so it leaves the Inbox and the sidebar's count with it). The stops
+ * ledger only words a row: when it lists a trip wire for the same task, the row keeps its title and its count of denials
+ * (`stopItems`); a stop it does not list (a budget stop writes no ledger row, or the ledger could not be read) keeps the field's own
+ * sentence. Dismiss asks the service (`serviceKind`, `serviceId`), never a local hide.
+ */
+export function tripwireItems(read: { items: NeedsYouItem[] }, recent: AutopilotLogRow[] | undefined, limits: { inARow: number; inARun: number }): NeedsItem[] {
+  const worded = recent ? stopItems(recent, limits) : [];
+  return read.items
+    .filter((item) => item.kind === "tripwire_stop")
+    .map((item) => {
+      // The latest ledger row of this task.
+      const row = worded.filter((one) => one.ref === item.id).reduce<NeedsItem | null>((latest, one) => (latest && (latest.since ?? 0) > (one.since ?? 0) ? latest : one), null);
+      const reason = item.reason?.trim() || TRIPWIRE_STOP;
+      return {
+        id: `stop:${item.id}:${item.since}`,
+        kind: "stopped" as const,
+        title: row?.title ?? (/budget/i.test(reason) ? "Stopped · budget" : "Stopped"),
+        risk: null,
+        undo: null,
+        from: `Task ${item.id}`,
+        cost: row?.cost ?? reason,
+        since: time(item.since),
+        hint: STOP_HINT,
+        ...shared(item),
+        actions: [{ key: "open" as const, label: "Open", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
+        ref: item.id,
+        ...(item.project_id ? { project: item.project_id } : {}),
+      };
+    });
+}
+
+/**
+ * Only a break the crew was not certain enough to revert needs the person here. Other merges wait in the Review tab, not in Needs you.
+ * A merge the needs-you field already names (`merge_waiting`) is that one row (`mergeWaitItems`, which says the break in words), so
+ * the Review queue's read of the same merge draws no second one. Without the field's read (an older service) the Main row stands.
+ */
+export function mainItems(queue: AutopilotReviewItem[], field?: { items: NeedsYouItem[] }): NeedsItem[] {
+  const named = new Set((field?.items ?? []).filter((item) => item.kind === "merge_waiting").map((item) => item.id));
   return queue
-    .filter((item) => item.needs_person != null && item.needs_person !== "")
+    .filter((item) => item.needs_person != null && item.needs_person !== "" && !named.has(item.task_id))
     .map((item) => ({
       id: `main:${item.task_id}`,
       kind: "main" as const,
-      title: "Main broke and the cause isn’t certain",
+      title: MAIN_BROKE,
       risk: item.risk as Risk,
       undo: null,
       from: `Watch on main · ${item.merge_commit.slice(0, 7)}`,
-      cost: "Nothing has been reverted. Main stays as it is until you choose.",
+      cost: MAIN_KEPT,
       overdue: item.overdue,
       since: item.merged_unix ? item.merged_unix * 1000 : null,
       actions: [{ key: "open" as const, label: "Open", primary: true }],
