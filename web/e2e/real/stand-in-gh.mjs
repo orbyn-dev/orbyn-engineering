@@ -253,6 +253,21 @@ function apiCall() {
   const named = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(path)?.[1] ?? "";
   const [namedRoute] = named.split("?");
   if (namedRoute === "assignees") return out(state.people.map((login) => ({ login })));
+  // The repository's issue events feed (`repos/o/r/issues/events`, one page, newest first, as GitHub answers it) and its open
+  // Dependabot alerts, both read from the fixture (`issueEvents`, `dependabotAlerts`) so a spec can grow them between passes of a
+  // background listener. `issueEventsError` and `dependabotError` fail the call as real gh does (no access, alerts disabled).
+  // Real GitHub rejects the alerts' `page` parameter with HTTP 400 (cursor pagination); this stand-in still pages by it, as the
+  // service asks, until orbyn-dev/orbyn-engineering#2657 is fixed.
+  if (namedRoute === "issues/events" && method === "GET") {
+    if (state.issueEventsError) fail(state.issueEventsError);
+    return out(state.issueEvents ?? []);
+  }
+  if (namedRoute === "dependabot/alerts" && method === "GET") {
+    if (state.dependabotError) fail(state.dependabotError);
+    const size = Number(field("per_page") ?? 30);
+    const page = Number(field("page") ?? 1);
+    return out((state.dependabotAlerts ?? []).slice((page - 1) * size, page * size));
+  }
   // A create: one REST POST of the person's text as a JSON body. The new issue is stored as `gh issue view` reads it back and
   // answered with the REST shape the service parses.
   if (namedRoute === "issues" && method === "POST") {
@@ -421,9 +436,15 @@ switch (route) {
     // A fixture marked `unlisted` is reachable by number (`pr view`) but not in the list, so it cannot be auto-linked by branch.
     out(state.pulls.filter((entry) => !entry.unlisted && (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
     break;
-  case "pr view":
+  case "pr view": {
+    // One repository's read can fail the way real gh does (its message on stderr, a non-zero exit) while the others answer:
+    // `viewErrors` is a list of `{ repoDir, message }`, `repoDir` matched against the caller's folder like a fixture's. Off by
+    // default; set and cleared through the service's `ghEdit(0, { viewErrors })` helper.
+    const broken = (state.viewErrors ?? []).find((entry) => ownedBy(entry));
+    if (broken) fail(broken.message);
     out(view(pull(args[2])));
     break;
+  }
   case "pr checks":
     out(pull(args[2]).checks ?? []);
     break;

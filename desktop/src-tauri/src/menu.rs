@@ -200,132 +200,203 @@ fn item<R: Runtime>(
     MenuItem::with_id(app, id, label, true, keys)
 }
 
-#[cfg(target_os = "macos")]
-fn app_submenu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
-    let about = AboutMetadata {
-        name: Some(app.package_info().name.clone()),
-        version: Some(app.package_info().version.to_string()),
-        // The mark, the name, the version and one copyright line; Licences and orbyn.dev live in Settings > About.
-        icon: Some(tauri::include_image!("icons/icon.png")),
-        copyright: Some(ABOUT_COPYRIGHT.into()),
-        ..AboutMetadata::default()
-    };
-    // Its own item rather than the predefined one, so `Cmd+Q` can move to the page.
-    let quit = item(app, "quit", "Quit Orbyn Engineering", Some("Cmd+Q"))?;
-    if let Some(slot) = app.try_state::<QuitItem>() {
-        *slot.0.lock().expect("quit item") = Some(quit.clone());
-    }
-    SubmenuBuilder::new(app, "Orbyn Engineering")
-        .about(Some(about))
-        .item(&item(app, "check-updates", "Check for Updates...", None)?)
-        .separator()
-        .item(&item(app, "settings", "Settings...", Some("CmdOrCtrl+,"))?)
-        .separator()
-        .services()
-        .separator()
-        .hide()
-        .hide_others()
-        .show_all()
-        .separator()
-        .item(&quit)
-        .build()
+/// One line of a menu, as data: the tests compare what each platform declares, and `realize`
+/// turns it into the native item. The accelerators are the ones the page does not take.
+#[derive(Debug, PartialEq, Eq)]
+enum Entry {
+    Item {
+        id: &'static str,
+        label: &'static str,
+        keys: Option<&'static str>,
+    },
+    Separator,
+    Sub(&'static str, Vec<Entry>),
+    /// The system's own items, named by what they are.
+    System(&'static str),
 }
 
-fn file_submenu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
-    let mut menu =
-        SubmenuBuilder::new(app, "File").item(&item(app, "new-thread", "New Thread", None)?);
-    if cfg!(not(target_os = "macos")) {
-        menu = menu
-            .item(&item(app, "settings", "Settings...", Some("CmdOrCtrl+,"))?)
-            .item(&item(app, "check-updates", "Check for Updates...", None)?);
-    }
-    menu.separator()
-        .item(&item(app, "close-window", "Close Window", None)?)
-        .build()
+const fn item_at(id: &'static str, label: &'static str, keys: Option<&'static str>) -> Entry {
+    Entry::Item { id, label, keys }
 }
 
-fn edit_submenu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
-    let menu = SubmenuBuilder::new(app, "Edit")
-        .undo()
-        .redo()
-        .separator()
-        .cut()
-        .copy()
-        .paste()
-        .item(&item(
-            app,
-            "paste-text",
-            "Paste as Text",
-            Some("CmdOrCtrl+Shift+V"),
-        )?)
-        .separator()
-        .select_all();
-    #[cfg(target_os = "macos")]
-    let menu = {
-        let speech = SubmenuBuilder::new(app, "Speech")
-            .item(&item(app, "speech-start", "Start Speaking", None)?)
-            .item(&item(app, "speech-stop", "Stop Speaking", None)?)
-            .build()?;
-        menu.separator().item(&speech)
+/// The platform whose menu is declared; `Os::CURRENT` is the one this build runs on.
+// `Mac` is only built on macOS; the tests declare both bars on every OS.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Os {
+    Mac,
+    Other,
+}
+
+impl Os {
+    const CURRENT: Os = if cfg!(target_os = "macos") {
+        Os::Mac
+    } else {
+        Os::Other
     };
+}
+
+fn app_entries() -> Vec<Entry> {
+    vec![
+        Entry::System("about"),
+        item_at("check-updates", "Check for Updates...", None),
+        Entry::Separator,
+        item_at("settings", "Settings...", Some("CmdOrCtrl+,")),
+        Entry::Separator,
+        Entry::System("services"),
+        Entry::Separator,
+        Entry::System("hide"),
+        Entry::System("hide_others"),
+        Entry::System("show_all"),
+        Entry::Separator,
+        // Its own item rather than the predefined one, so `Cmd+Q` can move to the page.
+        item_at("quit", "Quit Orbyn Engineering", Some("Cmd+Q")),
+    ]
+}
+
+fn file_entries(os: Os) -> Vec<Entry> {
+    let mut entries = vec![item_at("new-thread", "New Thread", None)];
+    if os == Os::Other {
+        entries.push(item_at("settings", "Settings...", Some("CmdOrCtrl+,")));
+        entries.push(item_at("check-updates", "Check for Updates...", None));
+    }
+    entries.push(Entry::Separator);
+    entries.push(item_at("close-window", "Close Window", None));
+    entries
+}
+
+fn edit_entries(os: Os) -> Vec<Entry> {
+    let mut entries = vec![
+        Entry::System("undo"),
+        Entry::System("redo"),
+        Entry::Separator,
+        Entry::System("cut"),
+        Entry::System("copy"),
+        Entry::System("paste"),
+        item_at("paste-text", "Paste as Text", Some("CmdOrCtrl+Shift+V")),
+        Entry::Separator,
+        Entry::System("select_all"),
+    ];
+    if os == Os::Mac {
+        entries.push(Entry::Separator);
+        entries.push(Entry::Sub(
+            "Speech",
+            vec![
+                item_at("speech-start", "Start Speaking", None),
+                item_at("speech-stop", "Stop Speaking", None),
+            ],
+        ));
+    }
+    entries
+}
+
+fn view_entries(os: Os, devtools: bool) -> Vec<Entry> {
+    let mut entries = vec![
+        item_at("toggle-sidebar", "Toggle Sidebar", None),
+        item_at("palette", "Command Palette", None),
+        Entry::Separator,
+        item_at("reload", "Reload", Some("CmdOrCtrl+R")),
+        item_at("force-reload", "Force Reload", Some("CmdOrCtrl+Shift+R")),
+    ];
+    if devtools {
+        let keys = if os == Os::Mac {
+            "Alt+Cmd+I"
+        } else {
+            "Ctrl+Shift+I"
+        };
+        entries.push(item_at("devtools", "Toggle Developer Tools", Some(keys)));
+    }
+    entries.extend([
+        Entry::Separator,
+        item_at("zoom-reset", "Actual Size", Some("CmdOrCtrl+0")),
+        item_at("zoom-in", "Zoom In", Some("CmdOrCtrl+=")),
+        item_at("zoom-out", "Zoom Out", Some("CmdOrCtrl+-")),
+        Entry::Separator,
+        Entry::System("fullscreen"),
+    ]);
+    entries
+}
+
+fn window_entries() -> Vec<Entry> {
+    vec![Entry::System("minimize"), Entry::System("maximize")]
+}
+
+/// The whole bar: `(title, entries)` per top-level menu, in order.
+fn bar(os: Os, devtools: bool) -> Vec<(&'static str, Vec<Entry>)> {
+    let mut bar = Vec::new();
+    if os == Os::Mac {
+        bar.push(("Orbyn Engineering", app_entries()));
+    }
+    bar.push(("File", file_entries(os)));
+    bar.push(("Edit", edit_entries(os)));
+    bar.push(("View", view_entries(os, devtools)));
+    bar.push(("Window", window_entries()));
+    bar
+}
+
+const DEVTOOLS: bool = cfg!(any(debug_assertions, feature = "devtools"));
+
+/// Builds one submenu from its entries. Mac-only system items are no-ops elsewhere, where
+/// `bar` never declares them.
+fn realize(app: &AppHandle, title: &str, entries: &[Entry]) -> tauri::Result<Submenu<tauri::Wry>> {
+    let mut menu = SubmenuBuilder::new(app, title);
+    for entry in entries {
+        menu = match entry {
+            Entry::Separator => menu.separator(),
+            Entry::Item { id, label, keys } => {
+                let made = item(app, id, label, *keys)?;
+                if *id == "quit"
+                    && let Some(slot) = app.try_state::<QuitItem>()
+                {
+                    *slot.0.lock().expect("quit item") = Some(made.clone());
+                }
+                menu.item(&made)
+            }
+            Entry::Sub(name, inner) => menu.item(&realize(app, name, inner)?),
+            Entry::System(name) => match *name {
+                "undo" => menu.undo(),
+                "redo" => menu.redo(),
+                "cut" => menu.cut(),
+                "copy" => menu.copy(),
+                "paste" => menu.paste(),
+                "select_all" => menu.select_all(),
+                "fullscreen" => menu.item(&PredefinedMenuItem::fullscreen(app, None)?),
+                "minimize" => menu.minimize(),
+                "maximize" => menu.maximize(),
+                #[cfg(target_os = "macos")]
+                "about" => menu.about(Some(AboutMetadata {
+                    name: Some(app.package_info().name.clone()),
+                    version: Some(app.package_info().version.to_string()),
+                    // The mark, the name, the version and one copyright line; Licences and orbyn.dev live in Settings > About.
+                    icon: Some(tauri::include_image!("icons/icon.png")),
+                    copyright: Some(ABOUT_COPYRIGHT.into()),
+                    ..AboutMetadata::default()
+                })),
+                #[cfg(target_os = "macos")]
+                "services" => menu.services(),
+                #[cfg(target_os = "macos")]
+                "hide" => menu.hide(),
+                #[cfg(target_os = "macos")]
+                "hide_others" => menu.hide_others(),
+                #[cfg(target_os = "macos")]
+                "show_all" => menu.show_all(),
+                _ => menu,
+            },
+        };
+    }
     menu.build()
 }
 
-fn view_submenu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    let devtools = if cfg!(target_os = "macos") {
-        "Alt+Cmd+I"
-    } else {
-        "Ctrl+Shift+I"
-    };
-    let menu = SubmenuBuilder::new(app, "View")
-        .item(&item(app, "toggle-sidebar", "Toggle Sidebar", None)?)
-        .item(&item(app, "palette", "Command Palette", None)?)
-        .separator()
-        .item(&item(app, "reload", "Reload", Some("CmdOrCtrl+R"))?)
-        .item(&item(
-            app,
-            "force-reload",
-            "Force Reload",
-            Some("CmdOrCtrl+Shift+R"),
-        )?);
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    let menu = menu.item(&item(
-        app,
-        "devtools",
-        "Toggle Developer Tools",
-        Some(devtools),
-    )?);
-    menu.separator()
-        .item(&item(
-            app,
-            "zoom-reset",
-            "Actual Size",
-            Some("CmdOrCtrl+0"),
-        )?)
-        .item(&item(app, "zoom-in", "Zoom In", Some("CmdOrCtrl+="))?)
-        .item(&item(app, "zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?)
-        .separator()
-        .item(&PredefinedMenuItem::fullscreen(app, None)?)
-        .build()
-}
-
-fn window_submenu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
-    SubmenuBuilder::new(app, "Window")
-        .minimize()
-        .maximize()
-        .build()
-}
-
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let builder = MenuBuilder::new(app);
-    #[cfg(target_os = "macos")]
-    let builder = builder.item(&app_submenu(app)?);
-    let file = file_submenu(app)?;
-    let edit = edit_submenu(app)?;
-    let view = view_submenu(app)?;
-    let window = window_submenu(app)?;
-    builder.items(&[&file, &edit, &view, &window]).build()
+    let mut submenus = Vec::new();
+    for (title, entries) in bar(Os::CURRENT, DEVTOOLS) {
+        submenus.push(realize(app, title, &entries)?);
+    }
+    let refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = submenus
+        .iter()
+        .map(|submenu| submenu as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
+        .collect();
+    MenuBuilder::new(app).items(&refs).build()
 }
 
 #[cfg(test)]
@@ -338,5 +409,149 @@ mod tests {
         assert_eq!(next_zoom(1.1, -ZOOM_STEP), 1.0);
         assert_eq!(next_zoom(3.0, ZOOM_STEP), ZOOM_MAX);
         assert_eq!(next_zoom(0.5, -ZOOM_STEP), ZOOM_MIN);
+    }
+
+    /// One line per entry, `Menu > id | label | accelerator` (`-` for none), `Menu > -` for a
+    /// separator and `Menu > [system] name` for the system's own items.
+    fn lines(os: Os, devtools: bool) -> Vec<String> {
+        fn walk(path: &str, entries: &[Entry], out: &mut Vec<String>) {
+            for entry in entries {
+                match entry {
+                    Entry::Separator => out.push(format!("{path} > -")),
+                    Entry::Item { id, label, keys } => {
+                        out.push(format!("{path} > {id} | {label} | {}", keys.unwrap_or("-")))
+                    }
+                    Entry::System(name) => out.push(format!("{path} > [system] {name}")),
+                    Entry::Sub(name, inner) => walk(&format!("{path} > {name}"), inner, out),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (title, entries) in bar(os, devtools) {
+            walk(title, &entries, &mut out);
+        }
+        out
+    }
+
+    /// The Windows and Linux bar: the one a Windows run compares the real menu against.
+    const OTHER: &[&str] = &[
+        "File > new-thread | New Thread | -",
+        "File > settings | Settings... | CmdOrCtrl+,",
+        "File > check-updates | Check for Updates... | -",
+        "File > -",
+        "File > close-window | Close Window | -",
+        "Edit > [system] undo",
+        "Edit > [system] redo",
+        "Edit > -",
+        "Edit > [system] cut",
+        "Edit > [system] copy",
+        "Edit > [system] paste",
+        "Edit > paste-text | Paste as Text | CmdOrCtrl+Shift+V",
+        "Edit > -",
+        "Edit > [system] select_all",
+        "View > toggle-sidebar | Toggle Sidebar | -",
+        "View > palette | Command Palette | -",
+        "View > -",
+        "View > reload | Reload | CmdOrCtrl+R",
+        "View > force-reload | Force Reload | CmdOrCtrl+Shift+R",
+        "View > devtools | Toggle Developer Tools | Ctrl+Shift+I",
+        "View > -",
+        "View > zoom-reset | Actual Size | CmdOrCtrl+0",
+        "View > zoom-in | Zoom In | CmdOrCtrl+=",
+        "View > zoom-out | Zoom Out | CmdOrCtrl+-",
+        "View > -",
+        "View > [system] fullscreen",
+        "Window > [system] minimize",
+        "Window > [system] maximize",
+    ];
+
+    /// The macOS bar: the app menu first, settings and updates moved into it, and Speech under Edit.
+    const MAC: &[&str] = &[
+        "Orbyn Engineering > [system] about",
+        "Orbyn Engineering > check-updates | Check for Updates... | -",
+        "Orbyn Engineering > -",
+        "Orbyn Engineering > settings | Settings... | CmdOrCtrl+,",
+        "Orbyn Engineering > -",
+        "Orbyn Engineering > [system] services",
+        "Orbyn Engineering > -",
+        "Orbyn Engineering > [system] hide",
+        "Orbyn Engineering > [system] hide_others",
+        "Orbyn Engineering > [system] show_all",
+        "Orbyn Engineering > -",
+        "Orbyn Engineering > quit | Quit Orbyn Engineering | Cmd+Q",
+        "File > new-thread | New Thread | -",
+        "File > -",
+        "File > close-window | Close Window | -",
+        "Edit > [system] undo",
+        "Edit > [system] redo",
+        "Edit > -",
+        "Edit > [system] cut",
+        "Edit > [system] copy",
+        "Edit > [system] paste",
+        "Edit > paste-text | Paste as Text | CmdOrCtrl+Shift+V",
+        "Edit > -",
+        "Edit > [system] select_all",
+        "Edit > -",
+        "Edit > Speech > speech-start | Start Speaking | -",
+        "Edit > Speech > speech-stop | Stop Speaking | -",
+        "View > toggle-sidebar | Toggle Sidebar | -",
+        "View > palette | Command Palette | -",
+        "View > -",
+        "View > reload | Reload | CmdOrCtrl+R",
+        "View > force-reload | Force Reload | CmdOrCtrl+Shift+R",
+        "View > devtools | Toggle Developer Tools | Alt+Cmd+I",
+        "View > -",
+        "View > zoom-reset | Actual Size | CmdOrCtrl+0",
+        "View > zoom-in | Zoom In | CmdOrCtrl+=",
+        "View > zoom-out | Zoom Out | CmdOrCtrl+-",
+        "View > -",
+        "View > [system] fullscreen",
+        "Window > [system] minimize",
+        "Window > [system] maximize",
+    ];
+
+    #[test]
+    fn the_windows_and_linux_menu_declares_exactly_these_items() {
+        assert_eq!(lines(Os::Other, true), OTHER);
+    }
+
+    #[test]
+    fn the_macos_menu_declares_exactly_these_items() {
+        assert_eq!(lines(Os::Mac, true), MAC);
+    }
+
+    #[test]
+    fn a_build_without_devtools_drops_only_that_item() {
+        for (os, full) in [(Os::Other, OTHER), (Os::Mac, MAC)] {
+            let expected: Vec<&str> = full
+                .iter()
+                .copied()
+                .filter(|line| !line.contains("> devtools |"))
+                .collect();
+            assert_eq!(lines(os, false), expected);
+        }
+    }
+
+    #[test]
+    fn item_ids_are_unique_per_menu_so_a_click_runs_one_thing() {
+        for os in [Os::Mac, Os::Other] {
+            let mut seen = std::collections::HashSet::new();
+            fn ids(entries: &[Entry], out: &mut Vec<&'static str>) {
+                for entry in entries {
+                    match entry {
+                        Entry::Item { id, .. } => out.push(id),
+                        Entry::Sub(_, inner) => ids(inner, out),
+                        _ => {}
+                    }
+                }
+            }
+            let mut all = Vec::new();
+            for (_, entries) in bar(os, true) {
+                ids(&entries, &mut all);
+            }
+            for id in all {
+                assert!(seen.insert(id), "{os:?} declares {id} twice");
+            }
+        }
     }
 }

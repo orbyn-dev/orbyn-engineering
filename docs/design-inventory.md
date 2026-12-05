@@ -428,6 +428,8 @@ Side-panel tab switch, range of 3 runs (budget: under 100 ms):
 | Pull requests | 115-125 ms | 537-2044 ms |
 | Side chat | 102-117 ms | 443-2577 ms |
 
+Activity re-measured after `perf(web): mount the Activity tab's newest rows first` (2,000 items, 3 runs, box load 12-26): 142 ms, from 368-574 ms before the change on the same box; Changes, Browser and Side chat unchanged at 79-111 ms.
+
 The startup layout shift is the largest miss: CLS 0.51 against a budget of 0.1, from
 the draft layout and `BODY`. At 10,000 items scrolling drops to under 5 fps, which is
 the case the virtualised thread list in Phase 2 has to fix. Startup figures were not

@@ -81,6 +81,29 @@ pub struct FlowRunPull {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub commit: Option<String>,
+    /// The forge's own address for the pull request, as the publish recorded it. Absent for a pull request recorded
+    /// before the address was kept, or one found on the forge's list after an interrupted publish.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub url: Option<String>,
+    /// The head commit the run published to the forge, in full: the commit the proof covers. The pull request's current
+    /// head is not here (the read starts no process); the page compares it with the pull request page's own read.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub head: Option<String>,
+}
+}
+
+wire! {
+/// One step of the worker's own plan, as its engine last reported it (`docs/crew-run-page.md`). Redacted, at most 200
+/// characters.
+pub struct FlowRunStep {
+    /// The step as the worker wrote it.
+    pub step: String,
+    /// The engine whose worker reported the plan.
+    pub engine: String,
+    /// `pending`, `running` or `completed`.
+    pub status: String,
 }
 }
 
@@ -108,6 +131,10 @@ pub struct FlowRunPage {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub pull: Option<FlowRunPull>,
+    /// The worker's last plan, at most 30 steps. Absent when its engine reported none: the page never invents one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub plan: Option<Vec<FlowRunStep>>,
     /// A list or a check's text was cut at its cap.
     pub truncated: bool,
 }

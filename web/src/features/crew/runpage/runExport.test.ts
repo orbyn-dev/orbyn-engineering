@@ -49,11 +49,11 @@ describe("the model with a run read", () => {
     expect(model.checkList?.[1]).toMatchObject({ outcome: "pass", exitCode: 0, duration: "4 s", proves: "The changed files follow the style rules.", commit: "a41c9e2" });
     expect(model.notVerified).toEqual(["The mobile app’s redirect: no check covers it."]);
     expect(model.commit).toBe("a41c9e2");
-    expect(model.pull).toEqual({ number: 142, branch: "crew/task-redirect", commit: "a41c9e2" });
+    expect(model.pull).toEqual({ number: 142, branch: "crew/task-redirect", commit: "a41c9e2", head: null, url: null });
     expect(model.planned).not.toContain("Prompt and plan");
     expect(model.planned).not.toContain("Check commands, exit codes and durations");
     expect(model.planned).not.toContain("What was not verified");
-    expect(model.planned.join(" ")).toMatch(/Plan/);
+    expect(model.planned).not.toContain("Plan");
     expect(model.planned.join(" ")).toMatch(/URL/);
     expect(model.planned.join(" ")).toMatch(/Signed proof/);
   });
