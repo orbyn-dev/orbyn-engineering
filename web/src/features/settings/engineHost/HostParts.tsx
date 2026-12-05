@@ -1,7 +1,7 @@
 import { ChevronDown, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../../../ui/controls";
-import { type HostCause, type HostErrorKind, type HostState, type Chip, chipFor, errorKindLine, exitLine, plain } from "../../enginehost";
+import { type HostRow, engineHostApi, type HostCause, type HostErrorKind, type HostState, type Chip, chipFor, errorKindLine, exitLine, plain } from "../../enginehost";
 import "./engineHost.css";
 
 const LOOP = "[Circular error cause]";
@@ -94,3 +94,36 @@ export function useToggle(): [boolean, () => void] {
 
 /** The words for a failed write: the error's own message, never anything the person typed or the service stored. */
 export const reasonOf = (failure: unknown): string => (failure instanceof Error && failure.message ? plain(failure.message, 300) : "Something went wrong.");
+
+/** Try again's state: restarts only this host, no question, one request per click. A failure says why and leaves the host as it was. */
+export function useTryAgain(id: string, onDone: () => void): { busy: boolean; error: string | null; click(): void } {
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const click = async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError(null);
+    try { await engineHostApi().retry(id); onDone(); }
+    catch (failure) { setError(reasonOf(failure)); }
+    finally { pending.current = false; setBusy(false); }
+  };
+  return { busy, error, click: () => void click() };
+}
+
+/** The ghost Try again button; while the request is out it shows the spinner. */
+export function TryAgainButton({ busy, onClick }: { busy: boolean; onClick(): void }) {
+  return <Button small busy={busy} onClick={onClick}>Try again</Button>;
+}
+
+/** Try again beside a row, with the failure under it. It stays on the row if the request fails. */
+export function TryAgain({ row, onDone }: { row: HostRow; onDone(): void }) {
+  const { busy, error, click } = useTryAgain(row.id, onDone);
+  return (
+    <>
+      <TryAgainButton busy={busy} onClick={click} />
+      {error ? <p className="field-error eh-row-error" role="alert">{error}</p> : null}
+    </>
+  );
+}
