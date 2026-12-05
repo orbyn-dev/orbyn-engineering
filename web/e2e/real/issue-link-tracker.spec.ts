@@ -61,15 +61,15 @@ for (const kind of KINDS) {
     test.beforeAll(async () => {
       if (kind.tracker === "forgejo") {
         const standIn = await startForgejoStandIn({ scope: SCOPE });
-        ({ service, projectId } = await startProject({ forge: true, issues: true, fakeEngines: true, env: { ORBYN_E2E_TRACKER_ORIGIN_FORGEJO: standIn.origin, ORBYN_E2E_MEMORY_CREDENTIALS: "1" } }));
         stop = async () => standIn.stop();
+        ({ service, projectId } = await startProject({ forge: true, issues: true, fakeEngines: true, env: { ORBYN_E2E_TRACKER_ORIGIN_FORGEJO: standIn.origin, ORBYN_E2E_MEMORY_CREDENTIALS: "1" } }));
         execFileSync("git", ["-C", service.repo, "remote", "set-url", "origin", `${kind.host}/${SCOPE}.git`]);
         const row = await service.api<Record<string, unknown>>("POST", "/api/issues/trackers/forgejo/connect", { host: kind.host, token: standIn.token });
         expect(row).toMatchObject({ tracker: "forgejo", connected: true });
       } else {
         const standIn = await startGitLabStandIn({ scope: SCOPE });
-        ({ service, projectId } = await startProject({ forge: true, issues: true, fakeEngines: true, env: { ORBYN_E2E_TRACKER_ORIGIN_GITLAB: standIn.origin, ORBYN_E2E_MEMORY_CREDENTIALS: "1" } }));
         stop = async () => standIn.stop();
+        ({ service, projectId } = await startProject({ forge: true, issues: true, fakeEngines: true, env: { ORBYN_E2E_TRACKER_ORIGIN_GITLAB: standIn.origin, ORBYN_E2E_MEMORY_CREDENTIALS: "1" } }));
         execFileSync("git", ["-C", service.repo, "remote", "set-url", "origin", `${kind.host}/${SCOPE}.git`]);
         const row = await service.api<Record<string, unknown>>("POST", "/api/issues/trackers/gitlab/connect", { host: kind.host, token: standIn.token, scope: SCOPE });
         expect(row).toMatchObject({ tracker: "gitlab", connected: true });
