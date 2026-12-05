@@ -198,8 +198,7 @@ export function PanelHost({
   const phone = useLayoutWidth() === "phone";
   const libraryOffered = useLibraryOffered();
   const crewPreview = useCrewPreview();
-  const devicesShown = devices.state === "ready" && devices.enabled;
-  const waiting = useAgentWaiting(devicesShown);
+  const devicesShown = devices.state === "ready" && devices.enabled, waiting = useAgentWaiting(devicesShown);
   const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview)));
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);
@@ -468,8 +467,7 @@ export function PanelHost({
                 }}
               >
                 <Icon size={14} aria-hidden />
-                {isDirty(sessionFor(id)) ? <i className="ctx-dot" aria-hidden /> : null}
-                {id === "devices" && waiting > 0 ? <span className="ctx-count" aria-hidden>{waiting}</span> : null}
+                {isDirty(sessionFor(id)) ? <i className="ctx-dot" aria-hidden /> : null}{id === "devices" && waiting > 0 ? <span className="ctx-count" aria-hidden>{waiting}</span> : null}
               </button>
             );
           })}
