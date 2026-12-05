@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
@@ -446,4 +446,87 @@ it("shows the service's words for repo_untrusted (409) and not the changed-file 
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Trust this repository before using it. Nothing was changed.");
   expect(alert).not.toHaveTextContent("has changed since this diff was read");
+});
+
+// hunk-revert-staged, hunk-revert-partial
+const SECOND = "@@ -30,2 +31,2 @@ inside(path)\n export function inside(path) {\n-  return path.startsWith(\"/\")\n+  return path.startsWith(\"/\") && !path.startsWith(\"//\")\n }\n";
+const TWO: FileDiff = { ...REDIRECT, patch: HEADER + HUNK + SECOND };
+const STAGED_TIP = "Staged: unstage it in your Git tool first";
+const PARTLY_TIP = "Partly staged: unstage it in your Git tool first";
+const withStaging = (hunk_staging?: FileDiff["hunk_staging"], file: FileDiff = REDIRECT): FileDiff => ({ ...file, hunk_staging });
+const hunkHeaders = () => Array.from(screen.getByRole("group", { name: "Patch" }).querySelectorAll<HTMLElement>(".pd-hh"));
+
+it("hunk-revert-staged: a staged hunk turns Revert hunk and Edit a line off with the reason, and Copy hunk stays on", async () => {
+  setup({ files: [withStaging(["staged"])] });
+  await open();
+  const revert = screen.getByRole("button", { name: "Revert hunk (staged: unstage it first)" });
+  const edit = screen.getByRole("button", { name: "Edit a line (staged: unstage it first)" });
+  for (const control of [revert, edit]) {
+    expect(control).toBeDisabled();
+    expect(control).toHaveAttribute("title", STAGED_TIP);
+    expect(control).toHaveAccessibleDescription(STAGED_TIP);
+  }
+  expect(screen.getByRole("button", { name: "Copy hunk" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Edit this line" })).toBeNull();
+});
+
+it("hunk-revert-partial: a partly staged hunk is off as well, with its own tip", async () => {
+  setup({ files: [withStaging(["partial"])] });
+  await open();
+  const revert = screen.getByRole("button", { name: "Revert hunk (partly staged: unstage it first)" });
+  const edit = screen.getByRole("button", { name: "Edit a line (partly staged: unstage it first)" });
+  expect(revert).toBeDisabled();
+  expect(edit).toBeDisabled();
+  expect(revert).toHaveAttribute("title", PARTLY_TIP);
+  expect(edit).toHaveAccessibleDescription(PARTLY_TIP);
+  expect(screen.getByRole("button", { name: "Copy hunk" })).toBeEnabled();
+});
+
+it("hunk-revert-staged: a hunk with nothing staged keeps both on", async () => {
+  setup({ files: [withStaging(["none"])] });
+  await open();
+  expect(screen.getByRole("button", { name: "Revert hunk" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Edit a line" })).toBeEnabled();
+  expect(screen.getAllByRole("button", { name: "Edit this line" }).length).toBeGreaterThan(0);
+});
+
+it("hunk-revert-staged: a diff without hunk_staging, or one that stops short of the hunk, keeps both on", async () => {
+  setup({ files: [withStaging(undefined, TWO)] });
+  const first = await open().then(() => hunkHeaders());
+  expect(first).toHaveLength(2);
+  for (const header of first) expect(within(header).getByRole("button", { name: "Revert hunk" })).toBeEnabled();
+  cleanup();
+  vi.restoreAllMocks();
+  setup({ files: [withStaging([], TWO)] });
+  await open();
+  for (const header of hunkHeaders()) expect(within(header).getByRole("button", { name: "Edit a line" })).toBeEnabled();
+  cleanup();
+  vi.restoreAllMocks();
+  setup({ files: [withStaging(["staged"], TWO)] });
+  await open();
+  const [one, two] = hunkHeaders() as [HTMLElement, HTMLElement];
+  expect(within(one).getByRole("button", { name: /^Revert hunk \(staged/ })).toBeDisabled();
+  expect(within(two).getByRole("button", { name: "Revert hunk" })).toBeEnabled();
+});
+
+it("hunk-revert-staged: two hunks of one file each take their own state", async () => {
+  setup({ files: [withStaging(["none", "partial"], TWO)] });
+  await open();
+  const [one, two] = hunkHeaders() as [HTMLElement, HTMLElement];
+  expect(within(one).getByRole("button", { name: "Revert hunk" })).toBeEnabled();
+  expect(within(one).getByRole("button", { name: "Edit a line" })).toBeEnabled();
+  expect(within(two).getByRole("button", { name: "Revert hunk (partly staged: unstage it first)" })).toBeDisabled();
+  expect(within(two).getByRole("button", { name: "Edit a line (partly staged: unstage it first)" })).toBeDisabled();
+});
+
+it("hunk-revert-staged: the revert is never sent from a staged hunk", async () => {
+  const user = userEvent.setup();
+  const { save, read } = setup({ files: [withStaging(["staged"])] });
+  await open();
+  await user.click(screen.getByRole("button", { name: /^Revert hunk \(staged/ }));
+  await user.dblClick(screen.getByText("const next = req.query.next"));
+  expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
+  expect(screen.queryByText("Save line")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
 });
