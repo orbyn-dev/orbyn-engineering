@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 use support::*;
 
 async fn fx_service(dir: &TempDir) -> (Service, String, String) {
+    fx_service_with(dir, &[]).await
+}
+
+async fn fx_service_with(dir: &TempDir, extra: &[(&str, &str)]) -> (Service, String, String) {
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let name = format!("fx{}", std::env::consts::EXE_SUFFIX);
@@ -16,14 +20,16 @@ async fn fx_service(dir: &TempDir) -> (Service, String, String) {
     )
     .unwrap();
     let launch = dir.path().join("launches");
+    let mut env = vec![
+        ("PATH".into(), path.to_string_lossy().into_owned()),
+        (
+            "ORBYN_FAKE_LAUNCH_FILE".into(),
+            launch.to_string_lossy().into_owned(),
+        ),
+    ];
+    env.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
     let options = Options {
-        env: vec![
-            ("PATH".into(), path.to_string_lossy().into_owned()),
-            (
-                "ORBYN_FAKE_LAUNCH_FILE".into(),
-                launch.to_string_lossy().into_owned(),
-            ),
-        ],
+        env,
         ..Options::default()
     };
     let (service, thread) = setup(dir, options, "codex").await;
@@ -119,5 +125,100 @@ async fn fx_lists_only_no_approvals_and_needs_its_notice_before_its_mode() {
         .rfind(|entry| entry["mode"] == "acp")
         .expect("an ACP launch");
     assert_eq!(acp["args"], json!(["acp"]));
+    service.stop().await;
+}
+
+/// fx's effort rides the ACP session's own config option, as any ACP engine's does. The fake agent stands
+/// in for it: the real `fx` is not installed here, so the option id and levels fx reports are unobserved.
+#[tokio::test]
+async fn fx_effort_is_the_sessions_config_option_chosen_per_model_and_sent_before_the_prompt() {
+    let dir = TempDir::new();
+    let (service, project, thread) =
+        fx_service_with(&dir, &[("ORBYN_FAKE_ACP_SESSIONS", "1")]).await;
+
+    // The catalog reads each model's own options from a probe session; the large model reports effort.
+    let catalog = service.json("/api/engines/fx/models").await;
+    let models = catalog["models"].as_array().expect("models");
+    assert_eq!(models[0]["options"], json!([]), "{catalog}");
+    let effort = &models[1]["options"][0];
+    assert_eq!(effort["id"], "config:effort", "{catalog}");
+    assert_eq!(effort["values"][1]["id"], "max", "{catalog}");
+
+    let notice_path = format!("/api/projects/{project}/engines/fx/notice");
+    let (code, _) = service
+        .send(&format!("{notice_path}/acknowledge"), json!(null))
+        .await;
+    assert_eq!(code, 200);
+    let (code, saved) = service
+        .patch(
+            &thread,
+            json!({
+                "permission_mode": "no_approvals",
+                "model": "acp-large",
+                "options": { "config:effort": "max" },
+            }),
+        )
+        .await;
+    assert_eq!(code, 200, "{saved}");
+    service.admit(&thread, "hello").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+
+    let launches = service.launches();
+    let position = |mode: &str, needle: &str| {
+        launches.iter().rposition(|entry| {
+            entry["mode"] == mode && entry["args"][0].to_string().contains(needle)
+        })
+    };
+    let model = position("acp-model", "acp-large").expect("the chosen model reached fx");
+    let effort = position("acp-config", "max").expect("the chosen effort reached fx");
+    assert!(
+        effort > model,
+        "effort follows the model it belongs to: {launches:?}"
+    );
+    let prompt = position("acp-prompt", "session/prompt").expect("the prompt reached fx");
+    assert!(
+        effort < prompt,
+        "effort is sent before the prompt, not after it: {launches:?}"
+    );
+    assert!(
+        launches[effort]["args"][0]
+            .as_str()
+            .is_some_and(|line| line.contains("set_config_option") && line.contains("effort")),
+        "{launches:?}"
+    );
+    service.stop().await;
+}
+
+/// fx lists its provider and its model as two config options in the model category. The catalog lists the
+/// models of the `model` option and keeps the provider as a separate option, not as a model.
+#[tokio::test]
+async fn fx_models_are_its_model_option_and_the_provider_stays_a_setting() {
+    let dir = TempDir::new();
+    let (service, _project, _thread) =
+        fx_service_with(&dir, &[("ORBYN_FAKE_ACP_FX_OPTIONS", "1")]).await;
+
+    let catalog = service.json("/api/engines/fx/models").await;
+    let ids: Vec<&str> = catalog["models"]
+        .as_array()
+        .expect("models")
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["qwen-small", "qwen-large"], "{catalog}");
+
+    let options = catalog["options"].as_array().expect("options");
+    let provider = options
+        .iter()
+        .find(|option| option["id"] == "config:provider")
+        .unwrap_or_else(|| panic!("provider is a separate option: {catalog}"));
+    assert_eq!(provider["values"].as_array().unwrap().len(), 4, "{catalog}");
+    assert!(
+        options.iter().any(|option| option["id"] == "config:effort"),
+        "{catalog}"
+    );
+    assert!(
+        options.iter().all(|option| option["id"] != "config:model"),
+        "{catalog}"
+    );
     service.stop().await;
 }
