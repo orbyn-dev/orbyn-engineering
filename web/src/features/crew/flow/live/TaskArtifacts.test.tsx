@@ -41,8 +41,10 @@ describe("the artifacts view", () => {
     expect(view).toHaveTextContent("0b1e5f0");
     expect(view).toHaveTextContent("2 files · +18 −4");
     // What this read does not carry stays Planned instead of being filled in.
-    expect(screen.getByTitle("The artifacts read carries no author")).toBeInTheDocument();
-    expect(screen.getByTitle("The artifacts read carries no branch")).toBeInTheDocument();
+    expect(view).toHaveTextContent("Author");
+    expect(view).toHaveTextContent("worker-01");
+    expect(view).toHaveTextContent("crew/redirect-fix");
+    expect(screen.queryByTitle("This task's run has not published a branch yet")).toBeNull();
     expect(screen.getByTitle("The artifacts read carries no file lease")).toBeInTheDocument();
     expect(screen.getByTitle("The artifacts read carries the checks, the artifacts and the change, never the brief")).toBeInTheDocument();
     expect(screen.getByTitle("The artifacts read carries no findings")).toBeInTheDocument();
@@ -95,6 +97,16 @@ describe("the artifacts view", () => {
     expect(view).toHaveTextContent("This task has no checkout, so there is no change to read.");
     expect(view).not.toHaveTextContent("Check 1 of");
     expect(screen.getAllByText("Planned").length).toBeGreaterThan(3);
+  });
+
+  it("keeps the author and branch Planned for a task that published neither, and never draws a patch", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(taskArtifacts({ author: null, branch: null })))));
+    render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    const view = await screen.findByRole("region", { name: "Artifacts" });
+    expect(screen.getByTitle("The artifacts read names no author for this task")).toBeInTheDocument();
+    expect(screen.getByTitle("This task's run has not published a branch yet")).toBeInTheDocument();
+    expect(view).toHaveTextContent("2 files · +18 −4");
+    expect(view.querySelector("pre, .fv-patch")).toBeNull();
   });
 
   it("says a list was cut at the read's cap", async () => {

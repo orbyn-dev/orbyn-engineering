@@ -11,6 +11,7 @@ import { modeName, plural } from "../autopilot/approvals/areas";
 import { stopOf } from "../autopilot/approvals/ledger";
 import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
+import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
 import { diskLowOf, diskSentence, NO_WORKER_RAN } from "../tool";
 import { KIND_FILTER, NEEDS_KINDS, NO_CHIP, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
@@ -23,12 +24,28 @@ const time = (text: string | null | undefined) => {
 /** The service's own kind, id and dismissible flag a shared-read row keeps, so its Dismiss can address the route. */
 const shared = (item: NeedsYouItem) => ({ serviceKind: item.kind, serviceId: item.id, dismissible: item.dismissible });
 
+/** What a row says when the service sent no name for its task or merge. A raw id is never a title: ids stay in `ref` and `serviceId`. */
+export const A_TASK = "A task";
+export const A_MERGE = "A merge";
+
+/** A merge's candidate when it is words (a branch name), never when it is an id or a commit hash. */
+const readable = (text?: string | null): string | null => {
+  const t = text?.trim();
+  return t && !/^sha256:/.test(t) && !/^[0-9a-f]{40,64}$/i.test(t) ? t : null;
+};
+
+/** An item's own title, trimmed; null when the service sent none or only an id. */
+const nameOf = (item: { name?: string | null; id: string }): string | null => {
+  const name = item.name?.trim();
+  return name && name !== item.id && !/^sha256:/.test(name) ? name : null;
+};
+
 /** Existing approval-one-vendor frame, pinned to design Git a582a9ba4fb9.
  * Ordinary notices have Sign in and Dismiss; guarded-command authority is separate. */
 export function secondEngineItems(notices: AutopilotSecondEngineNotice[]): NeedsItem[] {
   return notices.map((notice) => ({
     id: `second-engine:${notice.id}`, kind: "denied", title: `Sign in to a second engine to allow: ${notice.target}`,
-    risk: null, undo: null, from: `Task ${notice.task_id}`, since: time(notice.at),
+    risk: null, undo: null, from: A_TASK, since: time(notice.at),
     cost: "The worker is told to take another approach, and the rest of the crew carries on.",
     actions: [{ key: "sign-in", label: "Sign in to a second engine", primary: true }, { key: "dismiss", label: "Dismiss" }],
     ref: String(notice.id),
@@ -47,7 +64,7 @@ export function heldItems(rows: ApprovalRow[], now: number): NeedsItem[] {
         title: row.title,
         risk: null,
         undo: null,
-        from: `Task ${row.taskId ?? ""}`.trim(),
+        from: A_TASK,
         cost: null,
         since: row.at ? (time(row.at) ?? now) : null,
         actions: [
@@ -89,10 +106,10 @@ export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
         id: `task:${card.id}`,
         kind: "could_not_start" as const,
         // The task's name: the narrow card's title (its kind label says "Could not start"). The wide row keeps the drawn frame's "Could not start" in bold (NeedsRow).
-        title: card.name?.trim() || card.id,
+        title: nameOf(card) ?? A_TASK,
         risk: null,
         undo: null,
-        from: `Task ${card.name?.trim() || card.id}${card.engine ? ` · ${card.engine}` : ""}`,
+        from: `${nameOf(card) ?? A_TASK}${card.engine ? ` · ${card.engine}` : ""}`,
         cost: lowDisk ? diskSentence(lowDisk.free_bytes, lowDisk.floor_gb) : (card.reason?.trim() || NEVER_RAN),
         hint: lowDisk ? NO_WORKER_RAN : undefined,
         since: time(card.updated_at),
@@ -121,7 +138,7 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
   return read.items
     .filter((item) => item.kind === "could_not_stop")
     .map((item) => {
-      const name = item.name?.trim() || `Task ${item.id}`;
+      const name = nameOf(item) ?? A_TASK;
       const engine = [item.engine, item.model].filter(Boolean).join(" · ");
       return {
         id: `stuck:${item.id}`,
@@ -129,7 +146,7 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
         title: name,
         risk: null,
         undo: null,
-        from: engine || `Task ${item.id}`,
+        from: engine || A_TASK,
         cost: item.reason?.trim() || WORKER_MAY_RUN,
         since: time(item.since),
         ...(item.engine ? { engine: item.engine } : {}),
@@ -158,10 +175,10 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
       return {
         id: `merge-gate:${item.id}`,
         kind: "merge" as const,
-        title: item.name?.trim() || `Task ${item.id}`,
+        title: nameOf(item) ?? A_MERGE,
         risk: null,
         undo: null,
-        from: engine || `Task ${item.id}`,
+        from: engine || A_TASK,
         cost: item.reason?.trim() || MERGE_GATE,
         since: time(item.since),
         ...(item.engine ? { engine: item.engine } : {}),
@@ -187,10 +204,10 @@ export function manualCheckItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     .map((item) => ({
       id: `manual-check:${item.id}`,
       kind: "manual_check" as const,
-      title: item.name?.trim() || `Task ${item.id}`,
+      title: nameOf(item) ?? A_TASK,
       risk: null,
       undo: null,
-      from: `Task ${item.id}`,
+      from: A_TASK,
       cost: item.reason?.trim() || MANUAL_CHECK,
       since: null,
       ...shared(item),
@@ -198,6 +215,45 @@ export function manualCheckItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
       ref: item.id,
       ...(item.project_id ? { project: item.project_id } : {}),
     }));
+}
+
+/** How long a terminal has been silent, in the frames' words: "38 s", "1 min", "2 h". */
+export function silenceWords(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+}
+
+/**
+ * An engine console that stopped and waits for the person (`attention-inbox`, `attention-inbox-secret`; docs/cli-agent-attention.md).
+ * One row per terminal. The title says what the engine wants, the line under it is "Thread · terminal", and the cost line is the
+ * terminal's own last line as plain text with how long it has been silent. A secret shows only the prompt's label and the sentence
+ * that says where to type it. Open terminal goes to the thread and brings the terminal forward and writes nothing; Dismiss hides the
+ * row on this device only. There is no Answer here: answering stays in the thread. No chip, no risk, no path.
+ */
+export function terminalAttentionItems(waits: readonly TerminalWait[], threadTitle: (threadId: string) => string, now: number): NeedsItem[] {
+  return waits.map((wait) => {
+    const what = wait.kind === "secret" ? "asked for a password" : wait.kind === "yes_no" ? "is waiting for yes or no" : "is waiting for an answer";
+    const tail = wait.kind === "secret" ? SECRET_WHY : `It stopped printing ${silenceWords(now - wait.since)} ago`;
+    return {
+      id: `terminal:${wait.id}`,
+      kind: "terminal_attention" as const,
+      title: `${wait.engine} ${what}`,
+      risk: null,
+      undo: null,
+      from: `${threadTitle(wait.threadId).trim() || "Thread"} · terminal “${wait.terminalTitle}”`,
+      cost: [wait.line, tail].filter((part) => part !== "").join(" · "),
+      since: wait.since,
+      actions: [
+        { key: "open-terminal" as const, label: "Open terminal", primary: true },
+        { key: "dismiss" as const, label: "Dismiss" },
+      ],
+      ref: wait.terminalId,
+      thread: wait.threadId,
+      engine: wait.engine,
+    };
+  });
 }
 
 /** The risk word the Inbox's own rows carry when a read names one, as the frames draw it ("Medium risk"). */
@@ -231,10 +287,10 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
       return {
         id: `merge-wait:${item.id}`,
         kind: "merge" as const,
-        title: merge?.candidate?.trim() || `Task ${item.id}`,
+        title: nameOf(item) ?? readable(merge?.candidate) ?? A_MERGE,
         risk,
         undo: null,
-        from: named || `Task ${item.id}`,
+        from: named || A_TASK,
         cost: broken ? `${MERGE_WAITING}. ${MAIN_BROKE}. ${MAIN_KEPT}` : MERGE_WAITING,
         since: time(item.since),
         ...(merge?.engine ? { engine: merge.engine } : {}),
@@ -266,7 +322,7 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
       title: "Stopped: its worker stopped twice",
       risk: null,
       undo: null,
-      from: `Task ${item.id}`,
+      from: nameOf(item) ?? A_TASK,
       cost: item.reason?.trim() || WORKER_STOPPED_TWICE,
       since: time(item.since),
       hint: STOP_HINT,
@@ -277,11 +333,18 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
     }));
 }
 
+/** The title of a wait the checks left to a person (`checks_undecided`): the service's sentence says no check could decide the task, and nobody asked anything. */
+export const UNDECIDED_TITLE = "Needs your decision";
+
+/** The title of a worker's question. */
+export const QUESTION_TITLE = "Asked you a question";
+
 /** The sentence of the design when the service's question item carries no line of its own. */
 export const QUESTION_WAITING = "The worker is waiting for your answer.";
 
 /**
- * A task whose worker asked the person a question (`task_needs_person`). The row shows the service's own redacted question line and
+ * A task whose worker asked the person a question (`task_needs_person`), or whose checks could not decide it (`checks_undecided`,
+ * titled "Needs your decision" because nothing was asked; it is the same row otherwise). The row shows the service's own redacted question line and
  * opens the lead thread it was asked in, when the task has one. Nothing in the app answers from the Inbox, so there is no Answer;
  * the service clears the item when the question is answered, so there is no Dismiss either. A task with no lead thread has nowhere
  * to open and keeps no actions.
@@ -292,10 +355,10 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     .map((item) => ({
       id: `question:${item.id}`,
       kind: "questions" as const,
-      title: "Asked you a question",
+      title: item.checks_undecided ? UNDECIDED_TITLE : QUESTION_TITLE,
       risk: null,
       undo: null,
-      from: `Task ${item.id}`,
+      from: nameOf(item) ?? A_TASK,
       cost: item.reason?.trim() || QUESTION_WAITING,
       since: time(item.since),
       ...shared(item),
@@ -319,7 +382,7 @@ export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; i
         title: stop.reason === "injected_instructions" ? "Stopped · possible injected instructions" : "Stopped · too many denials",
         risk: null,
         undo: null,
-        from: `Task ${row.task_id}`,
+        from: A_TASK,
         // The reason in words, as Crew Designs v37 words it.
         cost:
           stop.reason === "injected_instructions"
@@ -357,7 +420,7 @@ export function tripwireItems(read: { items: NeedsYouItem[] }, recent: Autopilot
         title: row?.title ?? (/budget/i.test(reason) ? "Stopped · budget" : "Stopped"),
         risk: null,
         undo: null,
-        from: `Task ${item.id}`,
+        from: nameOf(item) ?? A_TASK,
         cost: row?.cost ?? reason,
         since: time(item.since),
         hint: STOP_HINT,
@@ -449,7 +512,7 @@ const STREAK = /^(\d+) checks? in a row/;
  */
 export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, string> }): NeedsItem[] {
   return read.items.map((item) => {
-    const name = read.names[item.crew_id ?? item.id] ?? item.id;
+    const name = read.names[item.crew_id ?? item.id] ?? "A watch";
     const reason = item.reason?.trim() || (item.kind === "watch_failing" ? "The watch’s command is failing." : "Checks in a row could not run.");
     const streak = item.kind === "watch_could_not_run" ? STREAK.exec(reason)?.[1] : undefined;
     const failing = item.kind === "watch_failing";

@@ -10,7 +10,8 @@ import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { pullChanged } from "../model/pullTopics";
-import { pullsApi } from "../api";
+import { pullsIn } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
 
 type Kind = "added" | "modified" | "deleted" | "renamed";
 const KINDS: { kind: Kind; label: string }[] = [
@@ -48,7 +49,8 @@ function Failed({ text, detail, onRetry }: { text: string; detail?: string; onRe
 
 /** The files by kind and the lines, as a bar with the numbers under it: never colour alone. */
 export function ChangeBreakdownCard({ projectId, number }: { projectId: string; number: number }) {
-  const read = useAsync(`pull-breakdown:${projectId}:${number}`, (signal) => pullsApi.breakdown(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const read = useAsync(`pull-breakdown:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.breakdown(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
   const waited = useWaited(read.status === "loading");
   const data = read.data;
   return (
@@ -99,7 +101,8 @@ function stand(thread: Thread): { word: string; tone: "run" | "warn" | "fail" | 
 
 /** Every thread the service links to this pull request; a row opens the thread. Titles are the people's text. */
 export function LinkedThreadsCard({ projectId, number }: { projectId: string; number: number }) {
-  const read = useAsync(`pull-linked-threads:${projectId}:${number}`, (signal) => pullsApi.linkedThreads(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const read = useAsync(`pull-linked-threads:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.linkedThreads(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
   const engines = useWorkspace((state) => state.engines.data);
   const waited = useWaited(read.status === "loading");
   const data = read.data;

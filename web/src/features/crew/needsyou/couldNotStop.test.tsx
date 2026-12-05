@@ -88,12 +88,12 @@ describe("a task whose worker could not be stopped (kc2-close-lead-could-not-sto
     expect(stop).toHaveAttribute("title", "Not available from another computer");
   });
 
-  it("names an item with no name by its id, never by the board's card", async () => {
-    // The board still has a card named "Add tests for the redirect, including //evil.com"; the item has no name, so the id wins.
+  it("says 'A task' for an item with no name, never its id and never the board card", async () => {
+    // The board still has a card named "Add tests for the redirect, including //evil.com"; the item has no name, so the neutral phrase stands in.
     const { row } = await open("crew-could-not-stop-no-name");
-    expect(row).toHaveTextContent("Could not stop: Task b-verifying");
-    expect(within(row).getByRole("button", { name: "Stop again: Task b-verifying" })).toBeEnabled();
-    expect(within(row).getByRole("button", { name: "Open task: Task b-verifying" })).toBeEnabled();
+    expect(row).toHaveTextContent("Could not stop: A task");
+    expect(within(row).getByRole("button", { name: "Stop again: A task" })).toBeEnabled();
+    expect(within(row).getByRole("button", { name: "Open task: A task" })).toBeEnabled();
   });
 
   it("makes no board read of its own for a stopped task", async () => {

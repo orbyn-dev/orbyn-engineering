@@ -5,7 +5,7 @@
  */
 export type HistorySession = { 
 /**
- * `claude` or `codex`.
+ * `claude`, `codex` or `pi`.
  */
 engine: string, session_id: string, 
 /**
@@ -27,4 +27,8 @@ importable: boolean,
 /**
  * The thread already holding this session.
  */
-thread_id: string | null, };
+thread_id: string | null, 
+/**
+ * User and assistant messages in the file. Only Pi's files are read whole, so only Pi sets it.
+ */
+message_count?: number, };

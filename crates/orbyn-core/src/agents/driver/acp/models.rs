@@ -67,10 +67,17 @@ fn config_options(session: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-/// The config option that picks the model, for an agent that lists models there.
+/// The config option that picks the model, for an agent that lists models there. An agent can
+/// file more than one option under the model category (fx lists its provider there too), so the
+/// one with the id `model` wins, and the first otherwise.
 fn model_config(session: &Value) -> Option<&Value> {
-    config_options(session)
-        .find(|option| option.get("category").and_then(Value::as_str) == Some("model"))
+    let mut in_category = config_options(session)
+        .filter(|option| option.get("category").and_then(Value::as_str) == Some("model"))
+        .peekable();
+    let first = in_category.peek().copied();
+    in_category
+        .find(|option| option.get("id").and_then(Value::as_str) == Some("model"))
+        .or(first)
 }
 
 /// A config option's choices. They can be flat or sorted into named groups.
@@ -171,12 +178,14 @@ pub(super) fn parse_session_options(session: &Value) -> Vec<ModelOption> {
             values: modes,
         });
     }
+    let model_id =
+        model_config(session).and_then(|config| config.get("id").and_then(Value::as_str));
     for option in config_options(session) {
         let category = option.get("category").and_then(Value::as_str);
         let Some(id) = option.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if category == Some("model") || category == Some(MODE) {
+        if Some(id) == model_id || category == Some(MODE) {
             continue;
         }
         let current = option.get("currentValue").and_then(Value::as_str);

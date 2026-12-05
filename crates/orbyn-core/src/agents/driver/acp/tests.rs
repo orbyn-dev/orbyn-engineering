@@ -501,6 +501,32 @@ fn a_sign_in_needed_is_the_structured_code_not_the_words() {
 }
 
 #[test]
+fn fx_needing_a_sign_in_is_named_narrowly() {
+    let failure = |code: Option<i64>, message: &str| {
+        super::StartFailure::agent(
+            crate::agents::driver::rpc::RpcCallError {
+                code,
+                error: CoreError::EngineUnavailable(message.into()),
+            },
+            "the agent did not answer its handshake",
+        )
+    };
+    let fx = "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY.";
+    assert!(failure(Some(-32600), fx).auth_required);
+    // Another invalid request, the same words under another code, or none, is not a sign-in.
+    assert!(!failure(Some(-32600), "Invalid request").auth_required);
+    assert!(
+        !failure(
+            Some(-32600),
+            "Invalid request: fx needs access to Vercel AI Gateway"
+        )
+        .auth_required
+    );
+    assert!(!failure(Some(-32602), fx).auth_required);
+    assert!(!failure(None, fx).auth_required);
+}
+
+#[test]
 fn only_this_sessions_updates_reach_the_run() {
     assert!(about_session(&json!({"sessionId":"s","update":{}}), "s"));
     assert!(!about_session(
@@ -689,6 +715,7 @@ fn a_move_destination_only_in_raw_input_is_checked_too() {
     for raw in [
         json!({ "destination": "/Users/x/.ssh/config" }),
         json!({ "filePath": "/Users/x/.ssh/config" }),
+        json!({ "file_path": "/Users/x/.ssh/config" }),
         json!({ "path": "/Users/x/.ssh/config" }),
     ] {
         let params = json!({ "toolCall": { "title": "Move file", "kind": "move",
@@ -709,6 +736,17 @@ fn a_file_change_named_only_in_raw_input_is_gated_on_that_path() {
     let (kind, _, _) = classify(&params);
     assert_eq!(kind, ActionKind::FileChange);
     assert_eq!(gate_paths(&params, kind), ["src/a"]);
+}
+
+#[test]
+fn grok_build_names_a_written_file_only_as_file_path() {
+    // The request Grok Build 1.0.104 sent for its `write` tool, observed on 5 December 2026.
+    let params = json!({ "toolCall": { "toolCallId": "call_x", "kind": "edit", "title": "Write `hello.txt`",
+        "rawInput": { "variant": "Write", "file_path": "hello.txt", "content": "hi" } },
+        "options": [{ "optionId": "allow-once", "kind": "allow_once" }] });
+    let (kind, _, _) = classify(&params);
+    assert_eq!(kind, ActionKind::FileChange);
+    assert_eq!(gate_paths(&params, kind), ["hello.txt"]);
 }
 
 #[test]

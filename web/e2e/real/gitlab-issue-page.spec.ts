@@ -43,8 +43,10 @@ let service: Service;
 
 test.beforeAll(async () => {
   gitlab = await startGitLabStandIn({ scope: SCOPE, issues: ISSUES });
+  // builtUi: false: New issue is a write that needs the dev-preview person key, which a production build lacks without a desktop shell
   ({ service } = await startProject({
     issues: true,
+    builtUi: false,
     env: { ORBYN_E2E_TRACKER_ORIGIN_GITLAB: gitlab.origin, ORBYN_E2E_MEMORY_CREDENTIALS: "1" },
   }));
   // The project's own remote names the connection's host and the scope; the connection stores no scope of its own.

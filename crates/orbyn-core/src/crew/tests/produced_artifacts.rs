@@ -343,3 +343,41 @@ async fn the_pixel_difference_is_recorded_as_a_diff_and_the_capture_as_a_screens
         "the difference image is kept"
     );
 }
+
+#[tokio::test]
+async fn a_failed_command_keeps_its_redacted_output_as_a_log_artifact() {
+    let w = world(true, arc(|_, root| built_noting(root))).await;
+    let (reply, error) = w.start(
+        brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+        json!({ "checks": [{ "id": "chk-fail", "kind": "command",
+            "params": { "run": "echo check-output-marker; exit 3" }, "proves": "It exits 0." }], "protected_paths": [] })
+    ).await;
+    assert!(!error, "{reply}");
+    let id = reply["task"].as_str().unwrap();
+    w.until("the failing check is recorded", |w| {
+        w.core
+            .store
+            .crew_evidence(id)
+            .is_ok_and(|rows| rows.iter().any(|row| row.check.as_str() == "chk-fail"))
+    })
+    .await;
+    let view = w.core.crew_flow_task_artifacts(id).await.unwrap();
+    let row = view.checks.iter().find(|row| row.id == "chk-fail").unwrap();
+    assert_eq!(row.outcome, CheckOutcome::Fail);
+    let log = row
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == ArtifactKind::Log)
+        .expect("a failed check names its output");
+    assert_eq!(log.name.as_deref(), Some("Check output"));
+    let hash = log.hash.strip_prefix("sha256:").unwrap();
+    let kept = std::fs::read_to_string(
+        w.core
+            .crew_page_evidence_dir(id)
+            .join("objects")
+            .join(format!("{hash}.log")),
+    )
+    .unwrap();
+    assert!(kept.contains("check-output-marker"), "{kept}");
+    assert_eq!(digest(kept.as_bytes()), hash);
+}

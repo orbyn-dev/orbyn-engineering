@@ -39,7 +39,7 @@ test.beforeAll(async () => {
   const address = site.address();
   if (!address || typeof address === "string") throw new Error("Missing fixture address");
   origin = `http://127.0.0.1:${address.port}`;
-  ({ service, projectId } = await startProject({ fakeEngines: true, builtUi: process.env.ORBYN_E2E_BUILT_UI === "1" }));
+  ({ service, projectId } = await startProject({ fakeEngines: true }));
 });
 
 test.afterAll(async () => {
