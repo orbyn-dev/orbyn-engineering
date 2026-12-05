@@ -9,6 +9,7 @@ import { HINGE_MAX, HINGE_MIN, type ButtonName, type Device, type DeviceAction, 
 import { useDeviceAgent } from "./agent/useDeviceAgent";
 import { clampAngle, controlsFor, crashedNumbers, frozenSentence, hingeLabel, nextOrientation, orientationLabel, plain, postureLabel, screenshotSrc, stateLabel } from "./model";
 import { whenLiveIdle } from "./liveStream";
+import { fraction, useLiveScreen } from "./useLiveScreen";
 import { devicesLivePlannedApi, liveScreenIsReal, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
 import { DeviceToolsButton } from "./tools/DeviceTools";
 
@@ -23,7 +24,6 @@ const PLANNED = ["Live screen", "Record", "Type text"];
 const TAP_SLOP = 0.02;
 
 interface Failure { text: string; again(): void }
-interface Live { src: string; cursor?: DevicePoint }
 interface Ring { x: number; y: number; id: number }
 interface Touch { pointer: number; x: number; y: number; at: number }
 
@@ -32,8 +32,6 @@ const readout = (device: Device): string | null => {
   const { posture, hinge_angle } = device.fold;
   return typeof hinge_angle === "number" ? `${postureLabel(posture)} · ${hingeLabel(hinge_angle)}` : postureLabel(posture);
 };
-
-const fraction = (value: number): number => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0.5));
 
 /**
  * One device's bar, stage and toolbar. It reads its own `GET /api/devices/{id}` and draws only the actions the
@@ -58,10 +56,6 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const [shot, setShot] = useState<{ id: string; src: string } | null>(null);
   const [hingeOpen, setHingeOpen] = useState(false);
   const [draft, setDraft] = useState(90);
-  const [live, setLive] = useState<Live | null>(null);
-  const [streaming, setStreaming] = useState(false);
-  const [stopped, setStopped] = useState(false);
-  const [liveAttempt, setLiveAttempt] = useState(0);
   const [plannedAgent, setAgent] = useState<DeviceAgentState | null>(null);
   const held = useDeviceAgent(device.id);
   const agent = held.state ?? plannedAgent;
@@ -83,13 +77,14 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   useEffect(() => { setDraft(clampAngle(angle ?? 90)); }, [angle, device.id]);
   useEffect(() => { setFailure(null); setHingeOpen(false); gone.current = false; answered.current = false; }, [device.id]);
 
-  // The live screen is a production read now when the detail lists `frame`; without that action the production
-  // stream answers null and this effect only shows the frame's Planned note. A started stream can stop (a terminal
-  // service answer or five failures), which the stage reports with the stopped note and Try again.
+  // The live screen is the shared hook (`useLiveScreen`): a production read when the detail lists `frame`, a Planned
+  // note without it, and the stopped note with Try again after a terminal answer or five failures. The agent state and
+  // the typing field reset with the device, as before.
+  const { live, streaming, stopped, retry: restartLive } = useLiveScreen(device.id, device.state === "booted", {
+    paused: () => busyRef.current,
+    restartKey: `${initialTyping}|${initialText}`,
+  });
   useEffect(() => {
-    setLive(null);
-    setStreaming(false);
-    setStopped(false);
     setAgent(null);
     setTyping(initialTyping);
     setTyped(initialText);
@@ -97,26 +92,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     if (device.state !== "booted") return;
     let alive = true;
     const controller = new AbortController();
-    const api = devicesLivePlannedApi();
-    void api.stream(device.id, (frame) => {
-      if (!alive) return;
-      const src = screenshotSrc(frame.image);
-      const cursor = frame.cursor && Number.isFinite(frame.cursor.x) && Number.isFinite(frame.cursor.y)
-        ? { x: fraction(frame.cursor.x), y: fraction(frame.cursor.y) }
-        : null;
-      if (src) setLive({ src, ...(cursor ? { cursor } : {}) });
-    }, controller.signal, {
-      paused: () => busyRef.current,
-      onStopped: () => { if (alive) setStopped(true); },
-    }).then(
-      (started) => {
-        if (!alive) return;
-        if (started === true) setStreaming(true);
-        else if (started === false) setStopped(true);
-      },
-      () => { if (alive) setStopped(true); },
-    );
-    void api.agentState(device.id, undefined, controller.signal).then(
+    void devicesLivePlannedApi().agentState(device.id, undefined, controller.signal).then(
       (state) => { if (alive) setAgent(state); },
       () => { /* no agent state is the normal production answer */ },
     );
@@ -124,7 +100,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       alive = false;
       controller.abort();
     };
-  }, [device.id, device.state, seen, plannedSeen, initialTyping, initialText, liveAttempt]);
+  }, [device.id, device.state, seen, plannedSeen, initialTyping, initialText]);
 
   useEffect(() => () => { if (ringTimer.current) clearTimeout(ringTimer.current); }, []);
 
@@ -287,10 +263,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
   const rotate = () => void run({ type: "rotate", value: nextOrientation(currentOrientation) }, "rotate");
   const retryLive = () => {
     if (busy) return;
-    setLive(null);
-    setStreaming(false);
-    setStopped(false);
-    setLiveAttempt((attempt) => attempt + 1);
+    restartLive();
   };
   const tool = (label: string, icon: ReactNode, onClick: () => void, extra: { pressed?: boolean } = {}) => (
     <IconButton key={label} label={label} onClick={onClick} disabled={busy} pressed={extra.pressed}>{icon}</IconButton>
