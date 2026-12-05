@@ -51,3 +51,11 @@
 .rp-saved p, .rp-saveerr p { margin: 0; }
 .rp-saveerr { border-color: var(--color-dangerBorder); }
 .rp-saveerr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Crew Designs, frame `runpage-plan-long`: the first eight steps, then the rest in the same list. */
+.rp-plan { display: flex; flex-direction: column; gap: 6px; }
+.rp-plan-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.rp-plan-head h4 { margin: 0; }
+.rp-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rp-step { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: baseline; min-height: 30px; padding: 4px 0; border-top: 1px solid var(--color-divider); font-size: 13px; color: var(--color-text); }
+.rp-step-who, .rp-step-state { font-size: 12px; color: var(--color-muted); white-space: nowrap; }

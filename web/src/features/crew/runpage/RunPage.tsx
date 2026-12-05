@@ -7,6 +7,7 @@ import { Empty, ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage } from "../flow/live/useFlow";
 import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
+import { PlanSteps } from "./PlanSteps";
 import { PublishDialog } from "./PublishDialog";
 import { fileNameOf, runPageHtml, runPageMarkdown, runPageModel, type Include } from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
@@ -150,10 +151,13 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
             </>
           ) : <p className="rp-muted">No prompt was saved for this task.</p>
         ) : null}
-        <p className="rp-muted">
-          {model.hasRun ? "Plan" : "Prompt and plan"}{" "}
-          <Planned why={model.hasRun ? "Nothing stores a task's plan steps" : "The Flow read carries the brief's purpose only"} />
-        </p>
+        {model.plan ? (
+          <PlanSteps steps={model.plan} />
+        ) : (
+          <p className="rp-muted">
+            Prompt and plan <Planned why="The Flow read carries the brief's purpose only" />
+          </p>
+        )}
       </div>
 
       <div className="rp-sec">
