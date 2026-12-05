@@ -28,6 +28,12 @@ const shared = (item: NeedsYouItem) => ({ serviceKind: item.kind, serviceId: ite
 export const A_TASK = "A task";
 export const A_MERGE = "A merge";
 
+/** A merge's candidate when it is words (a branch name), never when it is an id or a commit hash. */
+const readable = (text?: string | null): string | null => {
+  const t = text?.trim();
+  return t && !/^sha256:/.test(t) && !/^[0-9a-f]{40,64}$/i.test(t) ? t : null;
+};
+
 /** An item's own title, trimmed; null when the service sent none or only an id. */
 const nameOf = (item: { name?: string | null; id: string }): string | null => {
   const name = item.name?.trim();
@@ -281,7 +287,7 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
       return {
         id: `merge-wait:${item.id}`,
         kind: "merge" as const,
-        title: nameOf(item) ?? merge?.candidate?.trim() ?? A_MERGE,
+        title: nameOf(item) ?? readable(merge?.candidate) ?? A_MERGE,
         risk,
         undo: null,
         from: named || A_TASK,
