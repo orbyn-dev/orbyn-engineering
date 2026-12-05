@@ -157,9 +157,15 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
     return hunk ? heldReason(staging, hunks.indexOf(hunk)) : null;
   };
   const editable = (row: Row | null): row is Row => writable(row) && heldAt(row.at) === null;
+  // A staging update keeps this Patch mounted: an editor or revert dialog opened before the hunk was staged closes.
+  const editingHeld = editing !== null && heldAt(editing.at) !== null;
+  const confirmHeld = confirm !== null && heldReason(staging, hunks.findIndex((hunk) => hunk.at === confirm.at)) !== null;
+  useEffect(() => { if (editingHeld) setEditing(null); }, [editingHeld]);
+  useEffect(() => { if (confirmHeld) setConfirm(null); }, [confirmHeld]);
   const edit = (row: Row) => { cancel(); setEditing({ at: row.at, text: row.line.text.slice(1).replace(/\r$/, "") }); };
   const save = async (row: Row) => {
     if (!actions || !editing || saving || row.newNo === null) return;
+    if (heldAt(row.at) !== null) { setEditing(null); return; }
     const was = row.line.text.slice(1).replace(/\r$/, "");
     if (editing.text === was) { setEditing(null); return; }
     setSaving(true);
@@ -497,7 +503,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
       >
         {body}
       </div>
-      {confirm && actions ? (
+      {confirm && actions && !confirmHeld ? (
         <ConfirmDialog
           title="Revert this hunk?"
           confirmLabel="Revert hunk"

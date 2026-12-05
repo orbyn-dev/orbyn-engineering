@@ -530,3 +530,31 @@ it("hunk-revert-staged: the revert is never sent from a staged hunk", async () =
   expect(save).not.toHaveBeenCalled();
   expect(read).not.toHaveBeenCalled();
 });
+
+it("hunk-revert-staged: a revert dialog opened before the hunk was staged closes when the staging update arrives and sends nothing", async () => {
+  const user = userEvent.setup();
+  const { diff, save, read } = setup();
+  await open();
+  await user.click(screen.getByRole("button", { name: "Revert hunk" }));
+  await screen.findByRole("dialog", { hidden: true });
+  diff.mockResolvedValue([withStaging(["staged"])]);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByRole("button", { name: /^Revert hunk \(staged/ });
+  expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("hunk-revert-staged: a line editor opened before the hunk was staged closes when the staging update arrives and saves nothing", async () => {
+  const user = userEvent.setup();
+  const { diff, save, read } = setup();
+  await open();
+  await user.click(screen.getAllByRole("button", { name: "Edit this line" })[2]!);
+  await screen.findByRole("textbox", { name: "Edit line 16" });
+  diff.mockResolvedValue([withStaging(["staged"])]);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByRole("button", { name: /^Revert hunk \(staged/ });
+  expect(screen.queryByRole("textbox", { name: "Edit line 16" })).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+});
