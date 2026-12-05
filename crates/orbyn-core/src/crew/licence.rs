@@ -37,7 +37,7 @@ const LISTED: usize = 50;
 
 /// What the scan decided, or that it has no list to decide with.
 pub(super) enum Scan {
-    Done(Ran),
+    Done(Box<Ran>),
     NotConfigured,
 }
 
@@ -70,7 +70,7 @@ pub(super) async fn scan(
             started,
         );
         result.reason = Some(why);
-        Scan::Done(result)
+        Scan::Done(Box::new(result))
     };
     let Some(commit) = site.base else {
         // There is no commit to read the project's list at, and the checkout's copy is the worker's.
@@ -100,7 +100,7 @@ pub(super) async fn scan(
             "No Rust or npm dependency was found to read, so no licence was verified.".to_owned();
         let mut result = ran(CheckOutcome::Skipped, description, why.clone(), started);
         result.reason = Some(why);
-        return Scan::Done(result);
+        return Scan::Done(Box::new(result));
     }
     let set: HashSet<String> = allowed.iter().map(|id| id.to_lowercase()).collect();
     let mut findings: Vec<(String, String)> = Vec::new();
@@ -122,12 +122,12 @@ pub(super) async fn scan(
         allowed.len()
     );
     if findings.is_empty() {
-        return Scan::Done(ran(
+        return Scan::Done(Box::new(ran(
             CheckOutcome::Pass,
             description,
             format!("{counts}every licence is allowed\n"),
             started,
-        ));
+        )));
     }
     let mut log = format!(
         "{counts}{} package(s) with a licence the project does not allow\n",
@@ -152,7 +152,7 @@ pub(super) async fn scan(
         if findings.len() > 5 { " and more" } else { "" }
     ));
     result.names = findings.into_iter().map(|(label, _)| label).collect();
-    Scan::Done(result)
+    Scan::Done(Box::new(result))
 }
 
 /// `licences.allowed` of `.orbyn/crew.json` at `commit`: `None` when the project has not set one, an
