@@ -24,7 +24,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 const LIST_FIELDS: &str = "number,title,url,author,state,stateReason,createdAt,updatedAt,closedAt,assignees,labels,comments";
-/// Open Dependabot alerts per `gh api` page, and the pages one read takes (1000 alerts).
+/// Open Dependabot alerts per `gh api` page, and the cursor pages one read takes (1000 alerts).
 const DEPENDENCY_PAGE_SIZE: usize = 100;
 const DEPENDENCY_PAGES: u32 = 10;
 const DETAIL_FIELDS: &str = "number,title,url,author,state,stateReason,createdAt,updatedAt,closedAt,assignees,labels,comments,body";
@@ -235,6 +235,75 @@ pub(crate) fn summary(scope: &str, value: &Value) -> Option<IssueSummary> {
 fn ecosystem_name(name: &str) -> String {
     let name = name.to_ascii_lowercase();
     if name == "rust" { "cargo".into() } else { name }
+}
+
+/// What a `gh api -i` answer's `Link` header says follows the page just read.
+#[derive(Debug, PartialEq, Eq)]
+enum NextPage {
+    None,
+    After(String),
+    /// A `rel="next"` link without a usable `after` cursor: the feed cannot be read to its end.
+    Unreadable,
+}
+
+/// Splits `gh api -i` output into its header block and its JSON body (the first blank line divides them).
+fn split_response(out: &str) -> Option<(&str, &str)> {
+    let at = out
+        .find("\r\n\r\n")
+        .map(|at| (at, 4))
+        .or_else(|| out.find("\n\n").map(|at| (at, 2)))?;
+    Some((&out[..at.0], &out[at.0 + at.1..]))
+}
+
+/// The `after` cursor of the `Link: <url>; rel="next"` header, if the alerts have another page.
+fn next_cursor(headers: &str) -> NextPage {
+    let Some(link) = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case("link").then_some(value)
+    }) else {
+        return NextPage::None;
+    };
+    let Some(url) = link
+        .split(',')
+        .find(|part| part.contains("rel=\"next\""))
+        .and_then(|part| part.split('<').nth(1))
+        .and_then(|part| part.split('>').next())
+    else {
+        return NextPage::None;
+    };
+    url.split_once('?')
+        .and_then(|(_, query)| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("after="))
+        })
+        .filter(|cursor| !cursor.is_empty())
+        .map_or(NextPage::Unreadable, |cursor| {
+            NextPage::After(percent_decode(cursor))
+        })
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%' && i + 2 < bytes.len())
+            .then(|| {
+                std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+            })
+            .flatten();
+        if let Some(byte) = hex {
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The open Dependabot alerts in `gh api`'s answer: one update per alert, keyed by the alert's number. Only the
@@ -897,14 +966,17 @@ impl IssueSource for GitHub {
 
     async fn dependency_updates(&self, scope: &str) -> Result<DependencyFeed> {
         scope_ok(scope)?;
-        // Every page of open alerts through the person's own gh. Any failure (no access, alerts disabled, signed
-        // out, gh missing) means the tracker cannot answer, never a refusal, so no event is spent. A feed that still
-        // has a full last page after DEPENDENCY_PAGES pages is incomplete, and an incomplete feed cannot be a baseline:
-        // it answers "cannot" too.
+        // Every page of open alerts through the person's own gh. The alerts endpoint pages by cursor and rejects
+        // `page`, so each answer is read with its headers (`-i`) and the `Link: rel="next"` cursor asks for the next
+        // page. Any failure (no access, alerts disabled, signed out, gh missing) means the tracker cannot answer,
+        // never a refusal, so no event is spent. A feed that still has a next page after DEPENDENCY_PAGES pages is
+        // incomplete, and an incomplete feed cannot be a baseline: it answers "cannot" too.
         let mut updates = Vec::new();
-        for page in 1..=DEPENDENCY_PAGES {
-            let args: Vec<String> = [
+        let mut after: Option<String> = None;
+        for _ in 0..DEPENDENCY_PAGES {
+            let mut args: Vec<String> = [
                 "api",
+                "-i",
                 "-X",
                 "GET",
                 &format!("repos/{scope}/dependabot/alerts"),
@@ -912,24 +984,31 @@ impl IssueSource for GitHub {
                 "state=open",
                 "-f",
                 &format!("per_page={DEPENDENCY_PAGE_SIZE}"),
-                "-f",
-                &format!("page={page}"),
             ]
             .map(str::to_owned)
             .into();
+            if let Some(cursor) = &after {
+                args.push("-f".to_owned());
+                args.push(format!("after={cursor}"));
+            }
             let refs: Vec<&str> = args.iter().map(String::as_str).collect();
             let Ok(out) = call(Forge::GitHub, &self.cwd, &refs).await else {
                 return Ok(DependencyFeed::Cannot);
             };
-            let Ok(value) = serde_json::from_str::<Value>(&out) else {
+            let Some((headers, body)) = split_response(&out) else {
                 return Ok(DependencyFeed::Cannot);
             };
-            let Some(alerts) = value.as_array() else {
+            let Ok(value) = serde_json::from_str::<Value>(body) else {
                 return Ok(DependencyFeed::Cannot);
             };
+            if !value.is_array() {
+                return Ok(DependencyFeed::Cannot);
+            }
             updates.extend(dependabot_updates(&value));
-            if alerts.len() < DEPENDENCY_PAGE_SIZE {
-                return Ok(DependencyFeed::Updates(updates));
+            match next_cursor(headers) {
+                NextPage::None => return Ok(DependencyFeed::Updates(updates)),
+                NextPage::After(cursor) => after = Some(cursor),
+                NextPage::Unreadable => return Ok(DependencyFeed::Cannot),
             }
         }
         Ok(DependencyFeed::Cannot)
@@ -1682,6 +1761,10 @@ mod linked_checks_tests;
 #[cfg(test)]
 #[path = "github_activity_tests.rs"]
 mod activity_tests;
+
+#[cfg(test)]
+#[path = "github_dependency_tests.rs"]
+mod dependency_tests;
 
 #[cfg(test)]
 #[path = "github_write_tests.rs"]
