@@ -11,7 +11,7 @@
 
 use super::frame::cut;
 use super::host::{tracker_origin_override, validate_host};
-use super::query::{AssigneeFilter, IssueQuery, StateFilter};
+use super::query::{AssigneeFilter, IssueQuery, IssueSort, StateFilter};
 use super::template::{
     MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template, template_file,
 };
@@ -1349,7 +1349,14 @@ impl IssueSource for Forgejo {
                 }
                 .to_owned(),
             ),
-            ("sort", "recentupdate".to_owned()),
+            (
+                "sort",
+                match query.sort {
+                    IssueSort::Updated => "recentupdate",
+                    IssueSort::Created => "latest",
+                }
+                .to_owned(),
+            ),
             ("limit", per_page.to_string()),
             ("page", page.to_string()),
         ];

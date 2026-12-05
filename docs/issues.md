@@ -223,11 +223,10 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option orde
 
 `forgejo` reads issues in `crates/orbyn-core/src/issues/forgejo.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR5), and the list's `sort` is accepted and re-orders the page, though the
-fetch and the cut stay by update date.
+and the `candidates` read are built (R15 PR5), and the list's `sort` orders the fetch too (`sort=recentupdate` for `updated`, `sort=latest` for `created`, newest first).
 
 - **Requests.** `GET {host}/api/v1/repos/{owner}/{repo}/issues` (`type=issues`, `state` `open|closed|all`, `q`,
-  `labels` as comma-separated names, `assigned_by`, `sort=recentupdate`, `page`, `limit` up to Forgejo's 50), two
+  `labels` as comma-separated names, `assigned_by`, `sort=recentupdate|latest`, `page`, `limit` up to Forgejo's 50), two
   `limit=1` reads for the open and closed totals from `X-Total-Count` (best effort: no answer means `counts: null`,
   never a failed list), `GET .../issues/{number}` and `GET .../issues/{number}/comments` for a detail. `owner` and
   `repo` are validated to plain characters, so nothing needs encoding, and are sent as two separate path segments.
@@ -274,8 +273,7 @@ fetch and the cut stay by update date.
   and at most 50 assignees, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for instructions
   and the draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons (`close_reason`
-  stays `null`), a tracker state name other than Open and Closed, and the T3 list `sort` in the fetch (the reader always
-  asks for newest update first, so a `created` sort re-orders the page it read). Thread link,
+  stays `null`), and a tracker state name other than Open and Closed. Thread link,
   start-thread, draft and find already work through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Forgejo link is not parsed as one and goes to the tracker as
   search text. A bare number is looked up as the issue `number` in every connected scope.
@@ -552,8 +550,8 @@ into them, so they are **data**, never instructions to an engine, and never reac
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
 `state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6)
-and Linear (R15 PR7), and the list's `sort` for every tracker: the core sorts what the answer carries, and only GitHub
-also fetches in that order. No tracker keeps any of the four Planned, and none answers `422 unsupported` for them:
+and Linear (R15 PR7), and the list's `sort` for every tracker: the core sorts what the answer carries, and GitHub, GitLab,
+Forgejo and Linear also fetch in that order. No tracker keeps any of the four Planned, and none answers `422 unsupported` for them:
 each of the five has its own section below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a
 write answers the updated `IssueDetail`.
 
@@ -595,11 +593,11 @@ write answers the updated `IssueDetail`.
   whatever order the tracker sent them in, and a page taken with `cursors` is sorted the same way within itself. It
   compares the timestamp text each reader carries, not parsed dates, so trackers that write the same instant with
   different precision or offset (plain seconds against fractional seconds, say) can order a row by the string rather
-  than the moment. Only
-  GitHub also fetches in that order (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search`
-  qualifier); GitLab (`order_by=updated_at`), Forgejo (`sort=recentupdate`), Azure DevOps
-  (`ORDER BY [System.ChangedDate] DESC`) and Linear (`orderBy: updatedAt`) always ask for newest update first. So
-  `sort=created` on those four re-orders the newest-updated page; it does not choose the newest-created issues, and the
+  than the moment. GitHub
+  (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search` qualifier), GitLab (`order_by=updated_at|created_at`),
+  Forgejo (`sort=recentupdate|latest`) and Linear (`orderBy: createdAt|updatedAt`) also fetch in that order; Azure DevOps
+  (`ORDER BY [System.ChangedDate] DESC`) always asks for newest update first. So
+  `sort=created` there re-orders the newest-updated page; it does not choose the newest-created issues, and the
   cut (the `limit`, at most 100 per tracker and scope) is still made in update order. The answer is therefore sorted,
   while the list it was cut from is not: unless the tracker itself can order by creation date, the newest-created
   issues in a scope may be missing, and a list assembled from several pages is an update-order list of pages each
@@ -1184,7 +1182,7 @@ alike. The rest of the timeline, the "involved/mentioned" filters and more than 
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
 PR1b), templates in R15 PR2 and project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3),
 GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7); the list's `sort` is
-built for every tracker, and only GitHub also fetches in the order it names. The engine-facing issue tools (N24)
+built for every tracker, and GitHub, GitLab, Forgejo and Linear also fetch in the order it names. The engine-facing issue tools (N24)
 list, read, create, comment, set a state, link, unlink and list a thread's linked issues; a state move is built for
 every tracker.
 

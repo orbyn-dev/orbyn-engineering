@@ -150,6 +150,28 @@ async fn a_list_maps_fields_states_and_totals() {
 }
 
 #[tokio::test]
+async fn the_sort_option_picks_the_order_forgejo_lists_in() {
+    let server = answering(vec![1]).await;
+    let forgejo = reader(&server);
+    for (sort, order) in [
+        (crate::issues::query::IssueSort::Created, "latest"),
+        (crate::issues::query::IssueSort::Updated, "recentupdate"),
+    ] {
+        forgejo
+            .list(
+                "grp/proj",
+                &IssueQuery {
+                    sort,
+                    ..IssueQuery::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(listing(&server).param("sort").as_deref(), Some(order));
+    }
+}
+
+#[tokio::test]
 async fn the_filters_become_forgejo_parameters() {
     let server = answering(vec![1]).await;
     let forgejo = reader(&server);
