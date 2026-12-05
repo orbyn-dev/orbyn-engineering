@@ -4,6 +4,7 @@
 pub mod branch_names;
 pub mod forge;
 pub mod git;
+mod hunk_staging;
 pub mod jj;
 pub mod pull_guides;
 pub mod repository;

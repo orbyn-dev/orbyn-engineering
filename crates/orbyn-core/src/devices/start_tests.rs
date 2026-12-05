@@ -91,7 +91,9 @@ async fn a_failed_boot_is_tool_failed() {
 async fn a_second_call_inside_the_cap_is_refused_and_allowed_after_it() {
     let fake = Fake::new();
     let mut devices = fake.devices();
-    devices.starts.set_cap(Duration::from_secs(10));
+    // The cap is far longer than any test, so a slow first start cannot let it lapse; the
+    // "after the cap" half below lifts the cap itself instead of waiting or ageing a stamp.
+    devices.starts.set_cap(Duration::from_secs(3600));
     devices.start("ios:UDID-2").await.unwrap();
 
     for result in [
@@ -106,7 +108,7 @@ async fn a_second_call_inside_the_cap_is_refused_and_allowed_after_it() {
     // The cap is per device.
     devices.start("ios:UDID-1").await.unwrap();
 
-    devices.starts.age("ios:UDID-2", Duration::from_secs(11));
+    devices.starts.set_cap(Duration::ZERO);
     devices.start("ios:UDID-2").await.unwrap();
     assert_eq!(power_calls(&fake).len(), 3);
 }

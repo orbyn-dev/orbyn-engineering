@@ -63,6 +63,8 @@ mod workspace;
 #[cfg(test)]
 mod account_approval_tests;
 #[cfg(test)]
+mod usage_cursor_tests;
+#[cfg(test)]
 mod account_canary_tests;
 #[cfg(test)]
 mod account_logging_tests;
@@ -104,6 +106,8 @@ mod crew_map_tests;
 mod crew_needs_you_tests;
 #[cfg(test)]
 mod crew_notify_tests;
+#[cfg(test)]
+mod crew_prove_head_tests;
 #[cfg(all(test, unix))]
 mod crew_rerun_tests;
 #[cfg(test)]

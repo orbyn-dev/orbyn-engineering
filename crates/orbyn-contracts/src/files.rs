@@ -146,6 +146,18 @@ pub struct OpenInEditor {
 }
 }
 
+wire_enum! {
+/// How much of one hunk of a file's working diff is in the index (`git diff --cached` against the same base).
+pub enum HunkStaging {
+    /// None of the hunk's changed lines is staged.
+    None,
+    /// Some of them are staged and some are not; the hunk mixes both.
+    Partial,
+    /// Every changed line of the hunk is staged.
+    Staged,
+}
+}
+
 wire! {
 pub struct FileDiff {
     pub path: String,
@@ -153,6 +165,12 @@ pub struct FileDiff {
     pub additions: u32,
     pub deletions: u32,
     pub patch: String,
+    /// One entry per hunk of `patch`, in order: how much of it is staged. Only the working-tree diff of a Git
+    /// checkout fills it; every other scope, a Jujutsu checkout and an untracked file leave it empty, which
+    /// means "not known", never "nothing staged".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<HunkStaging>>")]
+    pub hunk_staging: Vec<HunkStaging>,
     /// The repository of a multi-repository thread the file is in; absent for an ordinary thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

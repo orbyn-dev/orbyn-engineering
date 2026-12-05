@@ -253,6 +253,37 @@ function apiCall() {
   const named = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(path)?.[1] ?? "";
   const [namedRoute] = named.split("?");
   if (namedRoute === "assignees") return out(state.people.map((login) => ({ login })));
+  // The repository's issue events feed (`repos/o/r/issues/events`, one page, newest first, as GitHub answers it) and its open
+  // Dependabot alerts, both read from the fixture (`issueEvents`, `dependabotAlerts`) so a spec can grow them between passes of a
+  // background listener. `issueEventsError` and `dependabotError` fail the call as real gh does (no access, alerts disabled).
+  // The alerts answer as real GitHub does: cursor pages (`after`), each with a `Link: <...>; rel="next"` header when more follow
+  // (printed by `gh api -i`, which the service asks for), and the `page` parameter rejected with HTTP 400.
+  if (namedRoute === "issues/events" && method === "GET") {
+    if (state.issueEventsError) fail(state.issueEventsError);
+    return out(state.issueEvents ?? []);
+  }
+  if (namedRoute === "dependabot/alerts" && method === "GET") {
+    if (state.dependabotError) fail(state.dependabotError);
+    // Real GitHub refuses the page parameter on this feed; gh prints the headers and the message, and exits non-zero.
+    if (field("page") !== undefined) {
+      process.stdout.write('HTTP/2.0 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"message":"Pagination using the `page` parameter is not supported.","status":"400"}\n');
+      return fail("gh: Pagination using the `page` parameter is not supported. (HTTP 400)");
+    }
+    const size = Number(field("per_page") ?? 30);
+    // The cursor is opaque to the service; this stand-in numbers its pages (`CUR=<offset>`, percent-encoded in the link as GitHub does).
+    const cursor = field("after");
+    const start = cursor === undefined ? 0 : Number(/^CUR=(\d+)$/.exec(cursor)?.[1] ?? Number.NaN);
+    if (!Number.isFinite(start)) {
+      process.stdout.write('HTTP/2.0 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"message":"Invalid cursor","status":"400"}\n');
+      return fail("gh: Invalid cursor (HTTP 400)");
+    }
+    const all = state.dependabotAlerts ?? [];
+    const page = all.slice(start, start + size);
+    const end = start + page.length;
+    if (!args.includes("-i")) return out(page);
+    const link = end < all.length ? `Link: <https://api.github.com/repositories/1/dependabot/alerts?per_page=${size}&state=open&after=CUR%3D${end}>; rel="next"\r\n` : "";
+    return process.stdout.write(`HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n${link}\r\n${JSON.stringify(page)}\n`);
+  }
   // A create: one REST POST of the person's text as a JSON body. The new issue is stored as `gh issue view` reads it back and
   // answered with the REST shape the service parses.
   if (namedRoute === "issues" && method === "POST") {
@@ -421,9 +452,15 @@ switch (route) {
     // A fixture marked `unlisted` is reachable by number (`pr view`) but not in the list, so it cannot be auto-linked by branch.
     out(state.pulls.filter((entry) => !entry.unlisted && (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
     break;
-  case "pr view":
+  case "pr view": {
+    // One repository's read can fail the way real gh does (its message on stderr, a non-zero exit) while the others answer:
+    // `viewErrors` is a list of `{ repoDir, message }`, `repoDir` matched against the caller's folder like a fixture's. Off by
+    // default; set and cleared through the service's `ghEdit(0, { viewErrors })` helper.
+    const broken = (state.viewErrors ?? []).find((entry) => ownedBy(entry));
+    if (broken) fail(broken.message);
     out(view(pull(args[2])));
     break;
+  }
   case "pr checks":
     out(pull(args[2]).checks ?? []);
     break;

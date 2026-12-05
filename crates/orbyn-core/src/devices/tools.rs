@@ -1,13 +1,15 @@
 //! The fixed argv table. A client value only ever fills a validated enum or the
 //! checked 1-to-179 angle; it never becomes a program, subcommand or flag.
 //!
-//! Every command below is marked `UNVERIFIED`. T3's device files
+//! Every command below is marked `UNVERIFIED` unless a comment says a real run
+//! covered it. T3's device files
 //! (`packages/contracts/src/device.ts`, `apps/server/src/device/DeviceActions.ts`,
 //! `DeviceHubOperations.ts` at `9168ca73d`) give the shape of the actions; no T3
-//! code was copied. `adb emu fold`, `adb emu unfold`, the `hinge-angle0` sensor
-//! command and the `device_state` commands come from the Android emulator/AOSP
-//! documentation. None was run on a real AVD, emulator console or simulator while
-//! this service was built. The docs carry the same list.
+//! code was copied. The fold, unfold, `hinge-angle0` and `device_state` commands
+//! come from the Android emulator/AOSP documentation; a real emulator run on
+//! 5 Dec 2026 covered them (see the comment above `android_commands`). The rest
+//! was not run on a real AVD, emulator console or simulator while this service
+//! was built. The docs carry the same list.
 
 use std::path::Path;
 
@@ -82,11 +84,11 @@ fn adb(serial: &str, rest: &[&str]) -> Vec<String> {
 // UNVERIFIED: `adb -s <serial> emu avd name`.
 // UNVERIFIED: `adb -s <serial> shell getprop ro.build.version.release`.
 // UNVERIFIED: `adb -s <serial> shell dumpsys input` for `SurfaceOrientation`.
-// UNVERIFIED: `adb -s <serial> shell cmd device_state print-states` and
-// `print-state` (AOSP `DeviceStateManagerShellCommand` names these).
-// UNVERIFIED: `adb -s <serial> emu sensor get hinge-angle0`.
-// UNVERIFIED: `adb -s <serial> emu fold` and `adb -s <serial> emu unfold`.
-// UNVERIFIED: `adb -s <serial> emu sensor set hinge-angle0 <angle>`.
+// Verified 5 Dec 2026 on a real Pixel Fold AVD (android-35 google_apis arm64, emulator 37.3.10, adb 37.0.3):
+// `adb -s <serial> shell cmd device_state print-states` and `print-state`, `adb -s <serial> emu sensor get hinge-angle0`,
+// `adb -s <serial> emu fold`, `adb -s <serial> emu unfold` and `adb -s <serial> emu sensor set hinge-angle0 <angle>`
+// (angles 90, 130 and 180 through the service, the Closed, Half open and Open presets; the service's read-back matched
+// the emulator's own). On a plain Pixel AVD the service refuses all four fold actions 422 `not_foldable`.
 // UNVERIFIED: `adb -s <serial> exec-out screencap -p`.
 // UNVERIFIED: `adb -s <serial> shell settings put system ...`.
 // UNVERIFIED: `adb -s <serial> shell input keyevent ...`.
@@ -216,7 +218,8 @@ fn typing_commands(text: &str, serial: &str) -> Vec<Vec<String>> {
 
 // UNVERIFIED: `xcrun simctl list devices --json`.
 // UNVERIFIED: `xcrun simctl io <udid> screenshot --type=png <file>`.
-// UNVERIFIED: `xcrun simctl ui <udid> home`.
+// Verified on Xcode 27.2 (iOS 27.2 simulator): `xcrun simctl launch <udid> com.apple.springboard` exits 0 and shows the home
+// screen over an open app. `simctl ui` has no `home` there (only appearance, increase_contrast, content_size; it exits 117).
 // UNVERIFIED: `xcrun simctl shutdown <udid>`.
 // UNVERIFIED: `xcrun simctl boot <udid>`, and its exit 149 when the simulator is
 // already booted. Start and restart (`start.rs`) have only run against the fake
@@ -242,7 +245,7 @@ fn ios_commands(
         DeviceActionInput::Button {
             value: DeviceButton::Home,
         } => Some(Commands {
-            argv: vec![simctl(&["ui", udid, "home"])],
+            argv: vec![simctl(&["launch", udid, "com.apple.springboard"])],
         }),
         // iOS has no back or recents button in this contract.
         DeviceActionInput::Button { .. } => None,

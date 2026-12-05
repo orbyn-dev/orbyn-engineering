@@ -7,7 +7,7 @@ import type { BackgroundRun } from "../../../generated/BackgroundRun";
 import { heldRow } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
-import { autonomyItems, backgroundItems, couldNotStopItems, heldItems, mainItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, rank, stopItems, viewOf, watchItems, WORKER_MAY_RUN } from "./assemble";
+import { A_MERGE, A_TASK, autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, rank, stopItems, tripwireItems, viewOf, watchItems, WORKER_MAY_RUN, workerStoppedTwiceItems } from "./assemble";
 import type { NeedsItem } from "./model";
 
 const NOW = Date.parse("2026-11-12T15:04:00");
@@ -55,6 +55,7 @@ const questionItem = (over: Partial<NeedsYouItem> = {}): NeedsYouItem => ({
   dismissible: false,
   reason: "Which target wins when both next and returnTo are set?",
   question: "Which target wins when both next and returnTo are set?",
+  name: "Pick the redirect target",
   question_hidden: false,
   ...over,
 });
@@ -63,7 +64,7 @@ describe("each source becomes one inbox row", () => {
   it("a held command that still waits is an approval with Approve and Deny; a decided or expired one is not an item", () => {
     const items = heldItems(rowsOf(hold(), hold({ id: "h2", state: "denied" }), hold({ id: "h3", state: "expired" }), hold({ id: "h4", state: "dismissed" })), NOW);
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ id: "held:h1", kind: "approval", title: "rm -rf build/", from: "Task task-1", ref: "h1", risk: null, undo: null, cost: null });
+    expect(items[0]).toMatchObject({ id: "held:h1", kind: "approval", title: "rm -rf build/", from: A_TASK, ref: "h1", risk: null, undo: null, cost: null });
     expect(items[0]?.actions.map((one) => one.label)).toEqual(["Approve", "Deny"]);
     expect(items[0]?.since).toBe(NOW - 120_000);
   });
@@ -71,8 +72,8 @@ describe("each source becomes one inbox row", () => {
   it("a trip wire is a stopped task in the words the Approvals tab already uses; other ledger rows are not", () => {
     const items = stopItems([wire({ id: 7 }), wire({ id: 8, body: { wire: "injection" } }), wire({ id: 9, kind: "denied" })], limits);
     expect(items.map((one) => [one.id, one.title, one.from])).toEqual([
-      ["stop:7:task-client:2026-11-07T14:27:00", "Stopped · too many denials", "Task task-client"],
-      ["stop:8:task-client:2026-11-07T14:27:00", "Stopped · possible injected instructions", "Task task-client"],
+      ["stop:7:task-client:2026-11-07T14:27:00", "Stopped · too many denials", A_TASK],
+      ["stop:8:task-client:2026-11-07T14:27:00", "Stopped · possible injected instructions", A_TASK],
     ]);
     expect(items[0]?.actions).toEqual([{ key: "open", label: "Open", primary: true }, { key: "dismiss", label: "Dismiss" }]);
     expect(items[0]?.cost).toBe("3 denials in a row stopped the task. Nothing else is blocked; the other tasks keep going.");
@@ -84,6 +85,32 @@ describe("each source becomes one inbox row", () => {
     const items = mainItems([review(), review({ task_id: "t-plain", needs_person: null }), review({ task_id: "t-empty", needs_person: "" })]);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ id: "main:t-main", kind: "main", risk: "high", from: "Watch on main · 9be4410", cost: "Nothing has been reverted. Main stays as it is until you choose.", since: 1_000_000, overdue: false });
+  });
+
+  it("a break the field already names as a waiting merge is that merge's row, not a second Main row; the merge row says the break in words", () => {
+    const field = { items: [{ id: "t-main", kind: "merge_waiting", project_id: "p", crew_id: "c", since: "2026-11-07T14:40:00Z", dismissible: false, question_hidden: false } as NeedsYouItem] };
+    const queue = [review(), review({ task_id: "t-other" })];
+    expect(mainItems(queue, field).map((one) => one.id)).toEqual(["main:t-other"]);
+    const [wait] = mergeWaitItems(field, queue);
+    expect(wait?.cost).toBe(`${MERGE_WAITING}. Main broke and the cause isn’t certain. Nothing has been reverted. Main stays as it is until you choose.`);
+    expect(mergeWaitItems(field, [review({ needs_person: null })])[0]?.cost).toBe(MERGE_WAITING);
+  });
+
+  it("a trip wire stop is a row only when the needs-you field names it; the ledger only words it, and a budget stop has no ledger row", () => {
+    const stop = (over: Partial<NeedsYouItem>): NeedsYouItem => ({ id: "task-client", kind: "tripwire_stop", project_id: "p", crew_id: "c", since: "2026-11-07T14:27:00Z", dismissible: true, reason: "Too many of the worker’s actions were turned down, so it stopped.", name: "Tighten the redirect allow-list", question_hidden: false, ...over });
+    // The ledger lists a stop the field no longer does (it was dismissed): no row.
+    expect(tripwireItems({ items: [] }, [wire({ id: 7 })], limits)).toEqual([]);
+    const [worded] = tripwireItems({ items: [stop({})] }, [wire({ id: 7 })], limits);
+    expect(worded).toMatchObject({ id: "stop:task-client:2026-11-07T14:27:00Z", kind: "stopped", title: "Stopped · too many denials", from: "Tighten the redirect allow-list", ref: "task-client", serviceKind: "tripwire_stop", serviceId: "task-client", dismissible: true });
+    expect(worded?.cost).toBe("3 denials in a row stopped the task. Nothing else is blocked; the other tasks keep going.");
+    expect(worded?.actions.map((one) => one.key)).toEqual(["open", "dismiss"]);
+    // No ledger row (a budget stop writes none): the field's own sentence, and a title that says budget.
+    const [budget] = tripwireItems({ items: [stop({ id: "t-budget", reason: "The task used up its budget, so the worker stopped." })] }, [wire({ id: 7 })], limits);
+    expect([budget?.title, budget?.cost, budget?.ref]).toEqual(["Stopped · budget", "The task used up its budget, so the worker stopped.", "t-budget"]);
+    // The ledger not read yet or failed: the field alone still draws the row.
+    expect(tripwireItems({ items: [stop({ reason: null })] }, undefined, limits)[0]).toMatchObject({ title: "Stopped", cost: "A trip wire stopped the task." });
+    // Another kind of item is not a stop.
+    expect(tripwireItems({ items: [stop({ kind: "could_not_stop" })] }, [], limits)).toEqual([]);
   });
 
   it("a background run waiting on you is Paused: budget reached, or Needs approval with its reason; a run not waiting is not an item", () => {
@@ -136,14 +163,14 @@ describe("each source becomes one inbox row", () => {
     ]);
   });
 
-  it("names a stopped task with no name by its id and keeps the item's own line", () => {
+  it("says 'A task' for a stopped task with no name, never its id, and keeps the item's own line", () => {
     const [one] = couldNotStopItems({ items: [stuckItem({ name: "", engine: null, model: null, reason: null })] });
-    expect(one).toMatchObject({ title: "Task b-verifying", from: "Task b-verifying", cost: WORKER_MAY_RUN });
+    expect(one).toMatchObject({ title: A_TASK, from: A_TASK, cost: WORKER_MAY_RUN });
     expect(one).not.toHaveProperty("engine");
   });
 
   it("a question is a Questions row with the service's own line, its task and Open thread alone", () => {
-    const items = questionItems({ items: [questionItem({ thread_id: "t-lead" }), questionItem({ id: "task-q2", reason: "  ", thread_id: null }), questionItem({ id: "task-other", kind: "could_not_stop" })] });
+    const items = questionItems({ items: [questionItem({ thread_id: "t-lead" }), questionItem({ id: "task-q2", reason: "  ", name: null, thread_id: null }), questionItem({ id: "task-other", kind: "could_not_stop" })] });
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({
       id: "question:task-q",
@@ -151,7 +178,7 @@ describe("each source becomes one inbox row", () => {
       title: "Asked you a question",
       risk: null,
       undo: null,
-      from: "Task task-q",
+      from: "Pick the redirect target",
       cost: "Which target wins when both next and returnTo are set?",
       since: Date.parse("2026-11-07T14:02:00Z"),
       ref: "t-lead",
@@ -159,9 +186,19 @@ describe("each source becomes one inbox row", () => {
       project: "p-app",
     });
     expect(items[0]!.actions).toEqual([{ key: "open-thread", label: "Open thread", primary: true }]);
-    expect(items[1]).toMatchObject({ id: "question:task-q2", from: "Task task-q2", cost: QUESTION_WAITING, since: Date.parse("2026-11-07T14:02:00Z"), ref: "task-q2", project: "p-app" });
+    expect(items[1]).toMatchObject({ id: "question:task-q2", from: A_TASK, cost: QUESTION_WAITING, since: Date.parse("2026-11-07T14:02:00Z"), ref: "task-q2", project: "p-app" });
     expect(items[1]!.actions).toEqual([]);
     expect(items[1]).not.toHaveProperty("thread");
+  });
+
+  it("a wait the checks could not decide is titled for what it is and keeps the row's service line and Open thread", () => {
+    const sentence = "No check this version can run decided the task, so a person decides.";
+    const [one] = questionItems({ items: [questionItem({ thread_id: "t-lead", reason: sentence, question: sentence, checks_undecided: true })] });
+    expect(one).toMatchObject({ id: "question:task-q", kind: "questions", title: "Needs your decision", cost: sentence, ref: "t-lead" });
+    expect(one!.actions).toEqual([{ key: "open-thread", label: "Open thread", primary: true }]);
+    // Absent or false (an older service, or a real question) keeps the question's title.
+    expect(questionItems({ items: [questionItem({ checks_undecided: false })] })[0]?.title).toBe("Asked you a question");
+    expect(questionItems({ items: [questionItem({})] })[0]?.title).toBe("Asked you a question");
   });
 
   it("drops the question's project, thread and action when the item names neither", () => {
@@ -326,7 +363,7 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
   });
 
   it("is a Merges row named by the Review queue's own merge, with the design's line and Open in the Review queue alone", () => {
-    const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", candidate: "crew/next-redirect", risk: "medium" })]);
+    const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", candidate: "crew/next-redirect", risk: "medium", needs_person: null })]);
     expect(row).toHaveLength(1);
     expect(row[0]).toMatchObject({
       id: "merge-wait:task-merge",
@@ -357,13 +394,51 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
     expect(rank([make("unstated", {}), row]).map((one) => one.id)).toEqual([row.id, "unstated"]);
   });
 
-  it("keeps the task's id when the queue does not list the merge, so the row still opens the Review queue", () => {
+  it("says 'A merge' when the queue does not list the merge and the item has no name, so the row still opens the Review queue", () => {
     const row = mergeWaitItems({ items: [wait()] }, []);
-    expect(row[0]).toMatchObject({ title: "Task task-merge", from: "Task task-merge", cost: MERGE_WAITING, risk: null });
+    expect(row[0]).toMatchObject({ title: A_MERGE, from: A_TASK, cost: MERGE_WAITING, risk: null });
   });
 
   it("draws nothing for another kind, and never the field's own reason as the row's line", () => {
     expect(mergeWaitItems({ items: [wait({ kind: "merge_gate_waiting" })] }, [])).toEqual([]);
     expect(mergeWaitItems({ items: [wait()] }, [])[0]!.cost).toBe(MERGE_WAITING);
+  });
+});
+
+
+// needs-you-titles: no row ever shows a raw id, whatever the service sent (or did not send) as the item's name.
+describe("no row title or line is a raw id", () => {
+  const RAW = /sha256:|^Task /;
+  const id = "sha256:3cda9f10c2aa";
+  const item = (kind: NeedsYouItem["kind"], over: Partial<NeedsYouItem> = {}): NeedsYouItem => ({ id, kind, project_id: "p", crew_id: "c", since: "2026-11-07T14:40:00Z", dismissible: false, question_hidden: false, ...over });
+  const rowsOf = (over: Partial<NeedsYouItem>): NeedsItem[] => {
+    const kinds = ["could_not_stop", "merge_gate_waiting", "manual_check", "merge_waiting", "worker_stopped_twice", "task_needs_person", "tripwire_stop"] as const;
+    const read = { items: kinds.map((kind) => item(kind, over)) };
+    const limits = { inARow: 3, inARun: 20 };
+    return [
+      ...couldNotStopItems(read), ...mergeGateItems(read), ...manualCheckItems(read), ...mergeWaitItems(read, []), ...workerStoppedTwiceItems(read), ...questionItems(read),
+      ...tripwireItems(read, [], limits),
+      ...couldNotStartItems([{ id, name: over.name ?? "", kind: "implement", owner: "Lead", state: "needs_person", updated_at: "2026-11-07T14:00:00Z", could_not_start: true, can_cancel: true, can_rerun: false }]),
+    ];
+  };
+
+  it("when the service sent no name, a neutral phrase stands in and the id stays in the ref", () => {
+    for (const over of [{}, { name: null }, { name: "" }, { name: "   " }, { name: id }]) {
+      const rows = rowsOf(over);
+      expect(rows).toHaveLength(8);
+      for (const row of rows) {
+        expect(row.title, row.id).not.toMatch(RAW);
+        expect(row.from, row.id).not.toMatch(RAW);
+        expect(row.cost ?? "", row.id).not.toMatch(/sha256:/);
+      }
+    }
+    expect(rowsOf({}).filter((row) => row.kind === "merge").map((row) => row.title)).toEqual([A_MERGE, A_MERGE]);
+  });
+
+  it("when the service sent a name, that name is the title or the line, whole", () => {
+    const rows = rowsOf({ name: "Rotate the signing key" });
+    expect(rows.filter((row) => row.title === "Rotate the signing key").length).toBe(5);
+    expect(rows.filter((row) => row.from === "Rotate the signing key").length).toBe(4);
+    for (const row of rows) expect(`${row.title} ${row.from}`).not.toMatch(/sha256:/);
   });
 });

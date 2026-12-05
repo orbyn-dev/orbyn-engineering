@@ -233,3 +233,17 @@ test("reclaimDatabaseSpace: repair rewrites the database, frees what deleted thr
   const thread = await api<{ id: string; title: string }>("GET", `/api/threads/${keep.id}`);
   expect(thread.title).toBe("Repair keeps me");
 });
+
+test("reclaimDatabaseSpace (POST /api/diagnostics/repair) is refused while a run is active and runs after it ends", async () => {
+  const thread = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Repair held" });
+  const run = await api<{ id: string }>("POST", `/api/threads/${thread.id}/runs`, { prompt: "[hang]" });
+  await expect.poll(async () => (await api<{ active_run: { state: string } | null }>("GET", `/api/threads/${thread.id}`)).active_run?.state, { timeout: 30_000 }).toBe("running");
+  expect((await api<{ active_runs: number }>("GET", "/api/diagnostics")).active_runs).toBeGreaterThan(0);
+  const refused = await fetch(`${service.url}/api/diagnostics/repair`, { method: "POST", headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" }, body: "{}" });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ code: "runs_active" });
+
+  await api("POST", `/api/runs/${run.id}/cancel`, {});
+  await expect.poll(async () => (await api<{ active_runs: number }>("GET", "/api/diagnostics")).active_runs, { timeout: 30_000 }).toBe(0);
+  expect(await rawStatus("POST", "/api/diagnostics/repair")).toBe(204);
+});

@@ -44,11 +44,19 @@ pub struct DevSeedMerge {
     pub files: Option<u32>,
     #[serde(default)]
     pub lines: Option<u32>,
+    /// A model of the lead's engine the task's brief pins (`assigned_by` the lead), so a later fix task of the row can be
+    /// routed to an engine whose models are known (the fake engine lists `default`). The brief pins none when absent.
+    #[serde(default)]
+    pub pin_model: Option<String>,
     /// A real commit that reverted the merge: the row is stored as already reverted.
     #[serde(default)]
     pub reverted_commit: Option<String>,
     #[serde(default)]
     pub reverted_reason: Option<String>,
+    /// Why the merge waits for the person: the row then reads as a `merge_waiting` item of the needs-you field (and so of
+    /// the device notification claim). Absent, the merge only waits in the Review queue and raises nothing.
+    #[serde(default)]
+    pub needs_person: Option<String>,
 }
 
 /// What one seed wrote: the task id of each merge, in the order given.
@@ -176,8 +184,7 @@ impl Core {
         let count = i64::try_from(merges.len()).unwrap_or(0);
         let mut tasks = Vec::with_capacity(merges.len());
         for (n, merge) in merges.iter().enumerate() {
-            let brief = stamper
-                .brief(&json!({
+            let mut draft = json!({
                     "kind": "implement",
                     "outcome": format!("Dev seed merge {}.", merge.merge_commit),
                     "inputs": [],
@@ -185,7 +192,13 @@ impl Core {
                     "allowed_effects": ["read_repo", "write_leased", "run_checks"],
                     "stop_when": ["Done."],
                     "budget": { "turns": 20, "minutes": 30 }
-                }))
+            });
+            if let Some(model) = merge.pin_model.as_deref() {
+                draft["engine"] =
+                    json!({ "id": thread.engine, "model": model, "assigned_by": "lead" });
+            }
+            let brief = stamper
+                .brief(&draft)
                 .map_err(|error| invalid(error.message))?;
             let key = stamper
                 .answer_key(
@@ -241,7 +254,12 @@ impl Core {
                 watch: "unknown".to_owned(),
                 reverted_commit: None,
                 reverted_reason: None,
-                needs_person: None,
+                needs_person: merge
+                    .needs_person
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|why| !why.is_empty())
+                    .map(str::to_owned),
             };
             self.store.add_crew_merge(&record)?;
             if let Some(commit) = merge.reverted_commit.as_deref() {

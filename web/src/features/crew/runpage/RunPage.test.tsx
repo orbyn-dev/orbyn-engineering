@@ -131,8 +131,9 @@ describe("the Run page", () => {
     expect(screen.getByText("crew/task-redirect")).toBeInTheDocument();
     expect(screen.queryByTitle("The Flow read carries the brief's purpose only")).toBeNull();
     expect(screen.queryByTitle("The Flow read carries counts, never a check")).toBeNull();
-    // The read still lacks the plan, the pull request URL and head, the signed proof and the other device: those stay Planned.
-    expect(screen.getByTitle("Nothing stores a task's plan steps")).toBeInTheDocument();
+    // The read still lacks the pull request URL and head, the signed proof and the other device: those stay Planned. The plan is the worker's own, and none was reported.
+    expect(screen.queryByTitle("Nothing stores a task's plan steps")).toBeNull();
+    expect(screen.getByText("No plan was reported.")).toBeInTheDocument();
     expect(screen.getByTitle("The read has no pull request URL or head")).toBeInTheDocument();
     expect(screen.getByTitle("Signing the result is not in the beta")).toBeInTheDocument();
     expect(screen.getByTitle("The page is built from this device's records")).toBeInTheDocument();

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
-import { win32 } from "node:path";
+import { access, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { delimiter, join, win32 } from "node:path";
 
 // Muse Code on the host: the stdio client of @muse-code/sdk (MIT, bundled) over `muse serve` of the
 // person's own `muse` binary (never bundled). One `muse serve` per open session, started under the core's
@@ -53,6 +54,28 @@ export function museLaunch(binary, env = process.env, { platform = process.platf
   };
 }
 
+/**
+ * True when `binary` names no runnable file: a path that does not exist, or a bare name found on no PATH entry.
+ * The SDK writes `initialize` before the spawn error arrives, so a missing program can surface as `write EPIPE`
+ * instead of ENOENT; this tells the two apart. Not applied on Windows, where the launcher resolves the name.
+ */
+export async function programMissing(binary, env = process.env, platform = process.platform) {
+  if (platform === "win32") return false;
+  const dirs = /[\\/]/.test(binary) ? [""] : (envValue(env, "PATH") ?? "").split(delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    try {
+      await access(dir === "" ? binary : join(dir, binary), constants.X_OK);
+      return false;
+    } catch (error) {
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") return false; // exists but not runnable: not "missing"
+    }
+  }
+  return true;
+}
+
+const notFound = (binary, explicit) =>
+  hostError("MuseNotFound", explicit ? `Muse Code was not found at ${binary}.` : "Muse Code is not installed or not on PATH.", "engine");
+
 const START_TIMEOUT_MS = 20_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const WAKE_GRACE_MS = 5_000;
@@ -82,7 +105,7 @@ function museError(cause, fallback = "engine") {
   const text = String(cause?.message ?? cause);
   if (name === "MuseHostStartError") {
     if (cause.failure?.kind === "spawnFailed" && cause.failure.error?.code === "ENOENT") {
-      return hostError("MuseNotFound", "Muse Code is not installed or not on PATH.", "engine");
+      return notFound("muse", false);
     }
     const tail = cause.stderrTail?.findLast?.((line) => line.trim())?.trim();
     const kind = AUTH.test(`${text} ${tail ?? ""}`) ? "auth" : "engine";
@@ -417,6 +440,12 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
           return host;
         } catch (cause) {
           await Promise.resolve(handshake.close()).catch(() => {});
+          const explicit = options.musePath !== undefined;
+          const binary = options.musePath ?? "muse";
+          const spawnGone = cause?.failure?.kind === "spawnFailed" && cause.failure.error?.code === "ENOENT";
+          if (!owned.has(cause) && prefix === undefined && (spawnGone || cause?.code === "EPIPE") && (spawnGone || (await programMissing(binary, env)))) {
+            throw notFound(binary, explicit);
+          }
           throw museError(cause);
         }
       };

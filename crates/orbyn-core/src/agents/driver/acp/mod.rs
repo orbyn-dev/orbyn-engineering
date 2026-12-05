@@ -48,6 +48,10 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// ACP's JSON-RPC code for a call the agent serves only after a sign-in. The message it
 /// carries is the agent's own and is never taken as the reason.
 const AUTH_REQUIRED: i64 = -32000;
+/// JSON-RPC's invalid-request code. fx 0.0.18 answers its handshake with it, and this sentence, when it has no
+/// sign-in (https://fx.sh/docs/using-fx/acp); no other -32600 is a sign-in.
+const INVALID_REQUEST: i64 = -32600;
+const FX_NEEDS_SIGN_IN: &str = "fx needs access to Vercel AI Gateway.";
 /// How many models one probe tries, and how long it may take over them.
 const MAX_PROBED_MODELS: usize = 24;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -70,7 +74,7 @@ const MAX_REASON_CHARS: usize = 160;
 /// note is shown to the person and must not carry an engine's raw output.
 struct StartFailure {
     error: Box<CoreError>,
-    /// The agent answered with ACP's auth-required code.
+    /// The agent answered with ACP's auth-required code, or fx's sign-in sentence under -32600.
     auth_required: bool,
     reason: String,
 }
@@ -80,9 +84,12 @@ impl StartFailure {
     /// only thing read from the agent.
     fn agent(error: RpcCallError, reason: &'static str) -> Self {
         let RpcCallError { code, error } = error;
+        let auth_required = code == Some(AUTH_REQUIRED)
+            || (code == Some(INVALID_REQUEST)
+                && matches!(&error, CoreError::EngineUnavailable(text) if text.starts_with(FX_NEEDS_SIGN_IN)));
         Self {
             error: Box::new(error),
-            auth_required: code == Some(AUTH_REQUIRED),
+            auth_required,
             reason: reason.to_owned(),
         }
     }

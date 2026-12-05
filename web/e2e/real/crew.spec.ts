@@ -39,7 +39,8 @@ let projectId: string;
 let preview = false;
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ crewPreview: true }));
+  // builtUi: false: Review capacity and coverage open the #/preview/crew design previews, which only the dev server serves
+  ({ service, projectId } = await startProject({ crewPreview: true, builtUi: false }));
   const info = await service.api<{ crew_preview?: boolean }>("GET", "/api/info");
   preview = info.crew_preview === true;
   // A lost crewPreview flag must fail the run, not skip every Crew surface.
