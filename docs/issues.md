@@ -422,13 +422,12 @@ the fetch and the cut stay by update date.
 
 `linear` reads issues in `crates/orbyn-core/src/issues/linear.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR7), and the list's `sort` is accepted and re-orders the page, though the
-fetch and the cut stay by update date.
+and the `candidates` read are built (R15 PR7), and the list's `sort` orders the fetch too (`orderBy: updatedAt` or `createdAt`).
 
 - **Requests.** `POST https://api.linear.app/graphql` with a JSON body of `{ query, variables }`. The list query is
   `issues(filter: { team: { key: { eq: $team } }, state: { type: { in: $state } }, assignee: ..., labels: ..., or:
   [{ title: { containsIgnoreCase: $text } }, { description: { containsIgnoreCase: $text } }] }, first: $first, after:
-  $after, orderBy: updatedAt)` with `pageInfo { hasNextPage endCursor }`, and a label filter is one
+  $after, orderBy: updatedAt|createdAt)` with `pageInfo { hasNextPage endCursor }`, and a label filter is one
   `{ labels: { name: { eq: $labelN } } }` condition per label inside `and: [...]`. Only the filters that are set are
   in the filter object. The list reads `identifier title url createdAt updatedAt completedAt canceledAt state { name
   type } creator { name displayName } assignee { name displayName } labels(first: 100) { nodes { name } }`, and
@@ -512,8 +511,7 @@ fetch and the cut stay by update date.
   instructions and the draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
   (`close_reason` stays `null`), the list's open and closed totals (`counts` stays `null`), a comment count in a
-  listing (`comment_count` is `0` there), and the T3 list `sort` in the fetch (the reader always asks for newest update
-  first, so a `created` sort re-orders the page it read). Thread link, start-thread, draft and find already work
+  listing (`comment_count` is `0` there). Thread link, start-thread, draft and find already work
   through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Linear link or a bare `ENG-123` is search text, not a lookup by
   identifier. A bare number is looked up as the key in every connected scope, which Linear's identifier check refuses.
