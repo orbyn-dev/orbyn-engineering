@@ -179,6 +179,24 @@ async fn a_task_needs_person_item_names_the_thread_the_question_was_asked_in() {
 }
 
 #[tokio::test]
+async fn only_a_wait_the_checks_could_not_decide_is_typed_undecided() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let asked = needs_person_task(&w, "Which database?").await;
+    let item = item_of(&w, NeedsYouKind::TaskNeedsPerson, &asked);
+    assert_eq!(item.checks_undecided, None);
+
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let undecided = needs_person_task(
+        &w,
+        "No check this version can run decided the task, so a person decides.",
+    )
+    .await;
+    let item = item_of(&w, NeedsYouKind::TaskNeedsPerson, &undecided);
+    assert_eq!(item.checks_undecided, Some(true));
+    assert_eq!(item.thread_id.as_deref(), Some(w.lead.as_str()));
+}
+
+#[tokio::test]
 async fn a_manual_check_item_names_no_thread() {
     let w = crew(arc(|_, _| Turn::Hang)).await;
     let id = needs_person_task(&w, "A manual check waits.").await;
