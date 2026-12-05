@@ -32,11 +32,21 @@ const q = encodeURIComponent;
 const repoQuery = (repoId?: string) => (repoId ? `?repo_id=${q(repoId)}` : "");
 const base = (projectId: string, number: number) => `/api/projects/${q(projectId)}/pulls/${number}`;
 
+const forcedReads = new Set<() => void>();
+/** Told when a list read the person forced (a Refresh) has landed, so another screen showing the list can read it again. */
+export const onForcedPullsList = (listener: () => void) => {
+  forcedReads.add(listener);
+  return () => void forcedReads.delete(listener);
+};
+
 export const pullsApi = {
   /** `rescan` asks the forge programs again, for a Refresh the person pressed. */
   forges: (signal?: AbortSignal, rescan = false) => request<ForgeStatus[]>("GET", `/api/forges${rescan ? "?rescan=true" : ""}`, undefined, signal),
-  list: (state: string, query: string, signal?: AbortSignal, options?: RequestOptions, force = false) =>
-    request<PullList>("GET", `/api/pulls?state=${q(state)}&q=${q(query)}${force ? "&refresh=1" : ""}`, undefined, signal, options),
+  list: (state: string, query: string, signal?: AbortSignal, options?: RequestOptions, force = false) => {
+    const read = request<PullList>("GET", `/api/pulls?state=${q(state)}&q=${q(query)}${force ? "&refresh=1" : ""}`, undefined, signal, options);
+    if (force) void read.then(() => forcedReads.forEach((listener) => listener()), () => undefined);
+    return read;
+  },
   /**
    * What the base list leaves out (reviewers, the viewer's review, comment totals, when
    * opened), for rows already shown, so the list paints first. Pass `fresh` only for a
