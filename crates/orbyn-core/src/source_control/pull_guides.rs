@@ -44,17 +44,26 @@ impl Core {
         })
     }
 
+    /// The repository a guide belongs to: the one the call named, which must be one of the project's, else the
+    /// project's own.
+    fn guide_repo(&self, project_id: &str) -> Result<String> {
+        match crate::repos::asked_repo() {
+            Some(repo) if repo != project_id => {
+                self.store
+                    .repo(project_id, &repo)?
+                    .ok_or_else(|| CoreError::NotFound("repository".into()))?;
+                Ok(repo)
+            }
+            _ => Ok(project_id.to_owned()),
+        }
+    }
+
     pub fn pull_guide_state(&self, project_id: &str, number: u64) -> Result<PullGuideState> {
         self.store.project(project_id)?;
-        if self.asks_second_repo(project_id) {
-            return Ok(PullGuideState {
-                enabled: false,
-                guide: None,
-            });
-        }
+        let repo = self.guide_repo(project_id)?;
         Ok(PullGuideState {
             enabled: self.guides_enabled(project_id)?,
-            guide: self.store.pull_guide(project_id, number)?,
+            guide: self.store.pull_guide(project_id, &repo, number)?,
         })
     }
 
@@ -66,28 +75,26 @@ impl Core {
         number: u64,
         request: &GeneratePullGuide,
     ) -> Result<Thread> {
-        if self.asks_second_repo(project_id) {
-            return Err(CoreError::Invalid(
-                "Review guides are not available for a second repository yet.".into(),
-            ));
-        }
+        let repo = self.guide_repo(project_id)?;
         if !self.guides_enabled(project_id)? {
             return Err(CoreError::Invalid(
                 "Review guides are off for this project.".into(),
             ));
         }
-        let project = self.store.project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let detail = self.project_pull(project_id, number, true).await?;
         let program = forge::forge_of(Path::new(&project.path))
             .await?
             .program()
             .unwrap_or("gh");
         let instructions = text_preference(self.preference(INSTRUCTIONS, Some(project_id))?);
+        let elsewhere = (repo != project_id).then_some(project.path.as_str());
         let prompt = guide_prompt(
             number,
             &detail.pull.title,
             detail.head_sha.as_deref(),
             program,
+            elsewhere,
             instructions.as_deref(),
         );
         let thread = self
@@ -104,8 +111,7 @@ impl Core {
                 branch_name_seed: None,
             })
             .await?;
-        self.store
-            .link_pull(&thread.id, &thread.project_id, &detail.pull)?;
+        self.store.link_pull(&thread.id, &repo, &detail.pull)?;
         self.runs.enqueue(&thread.id, &prompt, &[])?;
         self.store.thread(&thread.id)
     }
@@ -118,14 +124,10 @@ impl Core {
         number: u64,
         request: &AskAboutStop,
     ) -> Result<AskedAboutStop> {
-        if self.asks_second_repo(project_id) {
-            return Err(CoreError::Invalid(
-                "Review guides are not available for a second repository yet.".into(),
-            ));
-        }
+        let repo = self.guide_repo(project_id)?;
         let guide = self
             .store
-            .pull_guide(project_id, number)?
+            .pull_guide(project_id, &repo, number)?
             .ok_or_else(|| CoreError::NotFound("review guide".into()))?;
         let index = request.stop as usize;
         let stop = guide
@@ -162,13 +164,17 @@ fn guide_prompt(
     title: &str,
     head_sha: Option<&str>,
     program: &str,
+    repo_folder: Option<&str>,
     instructions: Option<&str>,
 ) -> String {
     let head = head_sha.map_or_else(String::new, |sha| format!(" at commit {sha}"));
     let pass_head = head_sha.map_or_else(String::new, |sha| format!(", head_sha \"{sha}\""));
+    let place = repo_folder.map_or_else(String::new, |folder| {
+        format!(", run from the repository folder {folder} (this thread's own folder is another repository)")
+    });
     let mut prompt = format!(
         "Write a review guide for pull request #{number}, \"{title}\"{head}.\n\n\
-         Read the pull request and its diff with `{program}`. Change nothing: no edits, \
+         Read the pull request and its diff with `{program}`{place}. Change nothing: no edits, \
          commits, comments or reviews.\n\n\
          Then call `orbyn_pull_guide_write` once with number {number}{pass_head} and the \
          stops a reviewer should take, in reading order, at most 30. Each stop has a short \
@@ -222,16 +228,19 @@ mod tests {
 
     #[test]
     fn the_prompt_names_the_tool_the_head_and_the_instructions() {
-        let prompt = guide_prompt(7, "Add X", Some("abc123"), "glab", Some("Be brief."));
+        let prompt = guide_prompt(7, "Add X", Some("abc123"), "glab", None, Some("Be brief."));
         assert!(prompt.contains("#7, \"Add X\" at commit abc123"));
         assert!(prompt.contains("`glab`"));
         assert!(
             prompt.contains("`orbyn_pull_guide_write` once with number 7, head_sha \"abc123\"")
         );
         assert!(prompt.ends_with("This project's guide instructions:\nBe brief."));
-        let bare = guide_prompt(7, "Add X", None, "gh", None);
+        let bare = guide_prompt(7, "Add X", None, "gh", None, None);
         assert!(!bare.contains("head_sha"));
         assert!(!bare.contains("instructions:"));
+        assert!(!bare.contains("repository folder"));
+        let other = guide_prompt(7, "Add X", None, "gh", Some("/work/second"), None);
+        assert!(other.contains("run from the repository folder /work/second"));
     }
 
     #[test]
