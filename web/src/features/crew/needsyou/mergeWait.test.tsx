@@ -42,7 +42,7 @@ async function open() {
 describe("a merge that landed and waits for the person's review (merge_waiting)", () => {
   it("is a Merges row named by the queue's merge, with the design's line and Open in the Review queue alone", async () => {
     const { row } = await open();
-    expect(row).toHaveTextContent("crew/next-redirect");
+    expect(row).toHaveTextContent("Follow the next parameter after sign-in");
     expect(row).toHaveTextContent("claude · Sonnet 5.5 · Medium risk");
     expect(row).toHaveTextContent("The merge waits for you");
     expect(within(row).getAllByRole("button").map((one) => one.textContent)).toEqual(["Open in the Review queue"]);

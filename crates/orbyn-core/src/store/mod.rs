@@ -59,6 +59,7 @@ mod crew_flow;
 #[cfg(test)]
 mod crew_formats_tests;
 mod crew_guard;
+mod crew_head_proofs;
 #[cfg(test)]
 mod crew_lease_tests;
 mod crew_leases;
@@ -189,6 +190,7 @@ pub use crew_eval_samples::CrewEvalSample;
 pub(crate) use crew_flow::last_events_sql;
 pub use crew_flow::{DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDOW, MemberTimes};
 pub use crew_guard::ENTRIES_MAX as GUARD_ENTRIES_MAX;
+pub use crew_head_proofs::{HeadProof, ProofOutcome};
 pub use crew_lessons::{CrewLesson, EVIDENCE_MAX, LessonEvidence, NewCrewLesson, UNDO_SECS};
 pub use crew_manual_checks::{ManualCheck, ManualCheckState, NOTE_MAX as MANUAL_CHECK_NOTE_MAX};
 pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution, usable_pull_url};

@@ -42,7 +42,8 @@ test.beforeAll(async () => {
   writeFileSync(join(stateDir, "calls.ndjson"), "");
   writeTool("adb");
   writeTool("emulator");
-  const started = await startProject({ path: [bin], fakeEngines: true });
+  // builtUi: false: the tool rows and Check again need the dev-preview person key, which a production build lacks without a desktop shell
+  const started = await startProject({ path: [bin], fakeEngines: true, builtUi: false });
   service = started.service;
   const thread = await service.api<{ id: string }>("POST", "/api/threads", {
     project_id: started.projectId,
