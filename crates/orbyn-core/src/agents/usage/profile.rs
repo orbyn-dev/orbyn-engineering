@@ -42,6 +42,7 @@ pub(crate) struct HistoryEnv {
     pub(crate) sandbox: Option<PathBuf>,
     pub(crate) claude_config_dir: Option<PathBuf>,
     pub(crate) codex_home: Option<PathBuf>,
+    pub(crate) pi_agent_dir: Option<PathBuf>,
     pub(crate) xdg_data_home: Option<PathBuf>,
     pub(crate) home: Option<PathBuf>,
     pub(crate) account_home: Option<PathBuf>,
@@ -55,6 +56,7 @@ impl HistoryEnv {
             sandbox: var(SANDBOX_ENV),
             claude_config_dir: var("CLAUDE_CONFIG_DIR"),
             codex_home: var("CODEX_HOME"),
+            pi_agent_dir: var("PI_CODING_AGENT_DIR"),
             xdg_data_home: var("XDG_DATA_HOME"),
             home: crate::util::home_dir(),
             account_home: crate::util::account_home(),
@@ -77,6 +79,13 @@ impl HistoryEnv {
                 .base(self.xdg_data_home.as_deref(), ".local/share")
                 .map(|root| root.join("muse").join("sessions")),
         }
+    }
+
+    /// Pi's session folder: `<PI_CODING_AGENT_DIR>/sessions`, the agent folder defaulting to
+    /// `~/.pi/agent`, resolved for the profile like every other engine's.
+    fn pi_root(&self) -> Option<PathBuf> {
+        self.base(self.pi_agent_dir.as_deref(), ".pi/agent")
+            .map(|root| root.join("sessions"))
     }
 
     /// The folder an engine keeps under its own profile: the variable that names it,
@@ -117,6 +126,11 @@ impl HistoryEnv {
 
 pub(crate) fn history_root(engine: Engine) -> Option<PathBuf> {
     HistoryEnv::from_process().root(engine)
+}
+
+/// Where Pi keeps its sessions, resolved for the profile that owns this process.
+pub(crate) fn pi_history_root() -> Option<PathBuf> {
+    HistoryEnv::from_process().pi_root()
 }
 
 /// The home this launch reads history under, for naming a folder the way the person writes it.
@@ -165,6 +179,7 @@ mod tests {
             sandbox: Some(sandbox),
             claude_config_dir: Some(home.join(".claude")),
             codex_home: Some(home.join(".codex")),
+            pi_agent_dir: Some(home.join(".pi").join("agent")),
             xdg_data_home: Some(home.join(".local").join("share")),
             home: Some(home),
             account_home: Some(PathBuf::from("/people/ana")),
@@ -237,6 +252,28 @@ mod tests {
         for (name, engine) in engines() {
             assert_ne!(env.root(engine), personal.root(engine), "{name}");
         }
+    }
+
+    #[test]
+    fn pi_sessions_follow_the_same_profile_rules_as_the_other_engines() {
+        let env = inherited_smoke_env();
+        assert_eq!(
+            env.pi_root(),
+            Some(PathBuf::from("/people/ana/.pi/agent/sessions"))
+        );
+        let mut smoke = inherited_smoke_env();
+        smoke.profile = HistoryProfile::Smoke;
+        assert_eq!(
+            smoke.pi_root(),
+            Some(PathBuf::from("/smoke/root/home/.pi/agent/sessions"))
+        );
+        let mut own = inherited_smoke_env();
+        own.sandbox = None;
+        own.pi_agent_dir = Some(PathBuf::from("/people/ana/pi-elsewhere"));
+        assert_eq!(
+            own.pi_root(),
+            Some(PathBuf::from("/people/ana/pi-elsewhere/sessions"))
+        );
     }
 
     #[test]

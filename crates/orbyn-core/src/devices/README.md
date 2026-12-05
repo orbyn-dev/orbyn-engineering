@@ -22,7 +22,7 @@ timed-out list is `tool_failed` with fixed copy. Device ids are matched as a who
 against the list from the same call, and only the service's own stored tool id
 reaches argv: an Android id is the AVD name, while its tool id is the booted
 emulator serial (`emulator-5554`); an iOS tool id is the simulator UDID. One action
-per tool id; a second is `device_busy`.
+per tool id; a second is `device_busy`, except a tools write: it waits its turn (up to five seconds, in order), and a queued write makes the `frame` poll skip, so a person's press is never lost to it.
 
 `frame` is the live screen's poll. It reuses the screenshot capture and argv and
 answers the device row the call already listed, with no read-back, so one poll is

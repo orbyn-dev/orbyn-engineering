@@ -16,6 +16,25 @@ async fn head_of(root: &std::path::Path) -> String {
     String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
+/// Stores one more result of `task` that published `branch`, as a worker's report with a branch would leave it. Returns
+/// nothing: the reads under test find it by the task.
+pub(super) fn publish_branch(w: &super::harness::World, task: &str, branch: &str) {
+    use orbyn_contracts::{CrewBranch, CrewObject};
+    let mut result = w
+        .core
+        .store
+        .crew_results(task)
+        .unwrap()
+        .pop()
+        .expect("the finished task wrote a result");
+    result.branch = Some(CrewBranch::new(branch).unwrap());
+    result.id = CrewObject::Result(result.clone()).computed_id().unwrap();
+    w.core
+        .store
+        .add_crew_object(task, &CrewObject::Result(result))
+        .unwrap();
+}
+
 /// A key with one command check, and the command and `proves` text it must never give away.
 fn artifact_key() -> (Value, String, String) {
     let command = format!("echo artifact-read-{}", std::process::id());
@@ -308,4 +327,47 @@ async fn a_task_id_that_is_not_one_is_refused_and_an_unknown_task_is_not_found()
         Err(crate::error::CoreError::NotFound(_))
     ));
     assert!(w.core.crew_flow_task_artifacts(&subject).await.is_ok());
+}
+
+#[tokio::test]
+async fn the_diff_names_its_author_and_branch_and_still_carries_no_patch() {
+    let w = world(true, arc(|_, root| built(root))).await;
+    let subject = w.built_work().await;
+    commit_all(&w.repo, "the work");
+    let run = w.core.store.crew_run(&subject).unwrap().unwrap();
+
+    // Before the run published anything there is no branch to name; the author is the worker that ran it.
+    let before = w.core.crew_flow_task_artifacts(&subject).await.unwrap();
+    assert_eq!(before.author.as_deref(), Some(run.member.as_str()));
+    assert_eq!(before.branch, None, "nothing was published yet");
+
+    publish_branch(&w, &subject, "crew/the-work");
+    let view = w.core.crew_flow_task_artifacts(&subject).await.unwrap();
+    assert_eq!(view.author.as_deref(), Some(run.member.as_str()));
+    assert_eq!(view.branch.as_deref(), Some("crew/the-work"));
+
+    // Files and counts only: no patch, hunk or line text anywhere in the read.
+    let diff = view.diff.as_ref().expect("the change the checks read");
+    assert!(diff.files_total >= 1 && diff.added >= 1);
+    let json = serde_json::to_value(&view).unwrap();
+    let mut diff_keys: Vec<&String> = json["diff"].as_object().unwrap().keys().collect();
+    diff_keys.sort();
+    assert_eq!(
+        diff_keys,
+        [
+            "added",
+            "base",
+            "files",
+            "files_total",
+            "removed",
+            "truncated"
+        ]
+    );
+    let mut file_keys: Vec<&String> = json["diff"]["files"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    file_keys.sort();
+    assert_eq!(file_keys, ["added", "path", "removed", "status"]);
 }

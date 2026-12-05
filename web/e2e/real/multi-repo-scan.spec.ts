@@ -81,7 +81,8 @@ const repositories = (page: Page) => page.getByRole("region", { name: "Repositor
 const serviceRepos = async (): Promise<RepoRow[]> => (await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`)).repositories;
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
+  // builtUi: false: needs the dev-preview person key, which a production build lacks without a desktop shell (Trust and write actions stay hidden)
+  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, builtUi: false }));
   const root = dirname(service.dataDir);
   scanRoot = join(root, "scan-root");
   mkdirSync(scanRoot);

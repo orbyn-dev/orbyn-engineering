@@ -15,6 +15,7 @@ import { Presence } from "../../ui/Presence";
 import { PageBar } from "../../product/ui/PageBar";
 import { ErrorState, Loading } from "../../product/ui/states";
 import { useUsageReport } from "./useUsageReport";
+import { useUsageScan } from "./useUsageScan";
 import { USAGE_PERIODS, type UsageDays, type UsageMetric } from "./usageModel";
 import { UsageView } from "./UsageView";
 import { Segment } from "./UsageParts";
@@ -49,6 +50,7 @@ export function UsagePage() {
   const nameOf = (id: string) => engines?.find((engine) => engine.id === id)?.name ?? id;
 
   const usage = useUsageReport(days);
+  const scanProgress = useUsageScan(usage.pending && usage.data !== null);
   const [firstVisit] = useState(() => readJson<boolean>(SEEN_KEY) !== true);
   useEffect(() => {
     if (usage.data) writeJson(SEEN_KEY, true);
@@ -237,7 +239,7 @@ export function UsagePage() {
         ) : (
           <div className="usage-history" data-refreshing={dimmed || undefined} data-stale={stale || undefined}>
             {usage.pending && usage.data ? <p className="usage-refresh-status" role="status">Refreshing usage…</p> : null}
-            {usage.data ? <ScanLine report={usage.data} stale={stale} now={now} pending={usage.pending} nameOf={nameOf} onScan={() => void usage.refresh()} /> : null}
+            {usage.data ? <ScanLine report={usage.data} stale={stale} now={now} pending={usage.pending} progress={scanProgress} nameOf={nameOf} onScan={() => void usage.refresh()} /> : null}
             {usage.error ? (
               <ErrorState
                 title={usage.data ? "Couldn't refresh usage" : "Couldn't load usage"}

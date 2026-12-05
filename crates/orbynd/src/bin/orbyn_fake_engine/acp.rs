@@ -66,6 +66,12 @@ pub(crate) fn acp() {
         }
 
         match message["method"].as_str().unwrap_or_default() {
+            "initialize" if std::env::var_os("ORBYN_FAKE_ACP_FX_NO_SIGN_IN").is_some() => {
+                // fx 0.0.18 with no sign-in: -32600 on the handshake, with its own sentence.
+                acp_send(json!({ "id": id, "error": { "code": -32600,
+                    "message": "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY." } }));
+            }
+
             "initialize"
                 if std::env::var_os("ORBYN_FAKE_ACP_REJECT_V2").is_some()
                     && message["params"]["protocolVersion"] != 1 =>
@@ -266,6 +272,28 @@ pub(crate) fn acp() {
                 acp_send(json!({ "id": id, "result": {} }));
             }
 
+            // fx lists its provider and its model as two config options, both in the model category.
+            "session/new" if std::env::var_os("ORBYN_FAKE_ACP_FX_OPTIONS").is_some() => {
+                let choices = |names: &[&str]| -> Vec<Value> {
+                    names
+                        .iter()
+                        .map(|n| json!({ "value": n, "name": n }))
+                        .collect()
+                };
+                acp_send(json!({ "id": id, "result": {
+                    "sessionId": session,
+                    "configOptions": [
+                        { "id": "provider", "name": "Provider", "category": "model", "type": "select",
+                          "currentValue": "local", "options": choices(&["gateway", "codex", "grok", "local"]) },
+                        { "id": "model", "name": "Model", "category": "model", "type": "select",
+                          "currentValue": "qwen-small", "options": choices(&["qwen-small", "qwen-large"]) },
+                        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+                          "currentValue": "low", "options": choices(&["low", "max"]) },
+                    ],
+                    "modes": { "currentModeId": "ask", "availableModes": [{ "id": "ask", "name": "Ask" }] },
+                }}));
+            }
+
             "session/new" => acp_send(json!({ "id": id, "result": {
 
                 "sessionId": session,
@@ -343,6 +371,7 @@ pub(crate) fn acp() {
             }
 
             "session/prompt" if acp_async_turns() => {
+                record_launch("acp-prompt", &[message["method"].to_string()]);
                 // Version 2: the reply only says the prompt was accepted; the turn's
                 // output and its end arrive later as `session/update` notifications.
                 let prompt = message["params"]["prompt"][0]["text"]
@@ -387,6 +416,7 @@ pub(crate) fn acp() {
             }
 
             "session/prompt" => {
+                record_launch("acp-prompt", &[message["method"].to_string()]);
                 let prompt = message["params"]["prompt"][0]["text"]
                     .as_str()
                     .unwrap_or_default()
