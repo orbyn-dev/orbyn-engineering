@@ -26,7 +26,8 @@ const COMPACT_TIMEOUT_MS = 10 * 60_000;
 const CANCEL_GRACE_MS = 5_000;
 const KILL_GRACE_MS = 1_000;
 const MAX_RECORD_CHARS = 7 * 1024 * 1024; // a frame over 8 MiB is a protocol error (docs/engine-host-protocol.md)
-const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const THINKING_LEVELS = new Set(THINKING_ORDER);
 
 const envValue = (env, name) => {
   const key = Object.keys(env).find((candidate) => candidate.toUpperCase() === name.toUpperCase());
@@ -168,7 +169,6 @@ export function resolveModelSlug(slug, reported) {
 }
 
 const THINKING_LABELS = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
-const THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** The levels a model offers (T3 modelCapabilities.ts): none without reasoning; a null in its map removes one; xhigh and max need the map's opt-in. */
 function thinkingLevelsOf(model) {
@@ -192,7 +192,10 @@ function clampLevel(wanted, levels) {
   return levels[0];
 }
 
-/** `{models}` from Pi's `get_available_models` and `get_state` (T3 status.ts parseDiscoveredModels): an unusable inventory is an error. */
+/**
+ * `{models}` from Pi's `get_available_models` and `get_state` (T3 status.ts parseDiscoveredModels), the one catalog for both ways `models` is asked:
+ * an unusable inventory is an error. `isDefault` marks the model Pi has selected now; only that model carries a `defaultEffort`.
+ */
 export function piModels(inventory, state) {
   if (!Array.isArray(inventory?.models)) throw piError("get_available_models", "Invalid model inventory", "engine");
   const active = isObject(state?.model) ? state.model : undefined;
@@ -212,6 +215,7 @@ export function piModels(inventory, state) {
       id: slug,
       name: str(model, "name") ?? slug,
       provider,
+      isDefault: isActive,
       efforts: levels.map((level) => ({ id: level, label: THINKING_LABELS[level], ...(level === defaultEffort ? { isDefault: true } : {}) })),
       ...(defaultEffort === undefined ? {} : { defaultEffort }),
     });
@@ -841,7 +845,15 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               return { ok: true, engineSessionId: file };
             }
             case "models": {
-              // Host-wide, like Muse: a throwaway `pi --mode rpc --no-session --offline` lists what Pi reports and is stopped.
+              if (request.sessionId !== undefined) {
+                // An open session answers from its own Pi.
+                const session = sessionOf(request.sessionId);
+                if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+                const [listed, state] = await Promise.all([call(session, { type: "get_available_models" }), call(session, { type: "get_state" })]);
+                session.models = listed?.models;
+                return piModels(listed, state);
+              }
+              // Without a session, host-wide like Muse: a throwaway `pi --mode rpc --no-session --offline` lists what Pi reports and is stopped.
               const session = {
                 id: undefined, cwd: request.cwd, options: {}, proc: undefined, pending: new Map(), nextId: 0, run: null, compacting: false,
                 closing: false, broken: false, ephemeral: true,

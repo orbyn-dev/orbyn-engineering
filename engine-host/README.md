@@ -245,13 +245,13 @@ message list, which repeats the conversation), the run ending once after `agent_
 compacting, nothing queued), token usage summed from the assistant `message_end` events, the turn id (the run's first user message entry, sent
 in a `session` frame before `runDone`), multi-turn, steer (`prompt` with `streamingBehavior: "steer"`: `queued` when Pi queues it),
 cancel (`clear_queue`, then `abort`), `/compact [instructions]` as its own run (Pi's `compact` command; a refusal such as "Nothing to
-compact" is a failed run), `models` (a throwaway `pi --mode rpc --no-session --offline`: `get_state`, then `get_available_models`, thinking levels from each model's `thinkingLevelMap`), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
+compact" is a failed run), `models` (with a `sessionId` from that open Pi, else a throwaway `pi --mode rpc --no-session --offline`: `get_state`, then `get_available_models`, thinking levels from each model's `thinkingLevelMap`), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
 list after a resume, model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
 
 Not done, so Planned: any run against a real `pi` or model turn (nothing here has run against one; the meaning of `--approve` in Pi is unobserved,
 which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
 unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
-bridge); `usage` (`usage.ts`); the core reading the `models` result (the host answers it from a throwaway Pi, see the protocol; `textGeneration.ts` and the `get_commands` skills probe are not ported);
+bridge); `usage` (`usage.ts`); the core reading the `models` result (the host answers it, see the protocol; `textGeneration.ts`, `modelCapabilities.ts` beyond the thinking levels and the `get_commands` skills probe are not ported);
 text generation (`textGeneration.ts`); `readHistory` (`get_messages`); `fork` and `open` `operation: "fork"`; attachments and images; slash commands
 and skills discovery (`get_commands`); holding a prompt while Pi compacts on its own (Pi refuses prompts then; the send fails); subagent and async-run
 widgets; rollback targets inside a run (a steered message is a turn of its own after a resume); Windows launchers (`.cmd` under `cmd.exe`) are
