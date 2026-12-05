@@ -77,7 +77,7 @@ one `response` frame with the same `id`, except `send`, whose response comes whe
 | `fork` | `sessionId`, `atTurn?` | `{engineSessionId}` |
 | `readHistory` | `sessionId` | list of messages (family-shaped, mapped by the core) |
 | `readSubagent` | `sessionId`, `agentId`, `limit?` (1 to 5000) | list of one subagent's messages (family-shaped, mapped by the core) |
-| `usage` | `sessionId` (optional for the Cursor, Muse and Codex families, which also answer account-wide) | context and cost counters. Cursor, Muse and Codex: `{usage, limits}`, see below |
+| `usage` | `sessionId` (optional for the Cursor, Muse and Codex families, which also answer account-wide; required for Pi) | context and cost counters. Cursor, Muse and Codex: `{usage, limits}`, see below. Pi: `{usage, limits: null, stats}`, see the Pi family |
 | `models` | none (host-wide; Muse takes optional `cwd`, `musePath`, `confinement` for its throwaway process; Codex takes optional `cwd`, `codexPath`, `env`, `confinement`; ACP takes optional `agent`, `cwd`, `confinement`, or an open `sessionId` for that session's catalog) | model list with efforts and capabilities. Cursor, Muse and Codex: `{models, account?}`, see below. ACP: `{models}`, see the ACP family below |
 | `closeSession` | `sessionId` | `null` |
 | `probe` | `sessionId`, `kind` (`confinement`) | `{refused: [...], allowed: [...]}`: the host runs a scripted attempt to write outside the roots and read a forbidden path through the engine and reports which were refused; the Crew probe per family and the Codex confinement probe use it |
@@ -362,7 +362,7 @@ beta, with a subagent transcript panel.
 
 Family `pi` (`src/families/pi.mjs`) speaks Pi's own newline-delimited JSON RPC (`pi --mode rpc`; not ACP) to one `pi` process per open
 session, the person's own binary (`options.piPath`, default `pi`; never bundled). It is registered only when `ORBYN_ENGINE_HOST_PI=1`; the core
-reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer` and `rollback`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
+reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer`, `fork`, `rollback`, `models`, `usage` and `readHistory`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
 provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725430b515b44e1551544af`).
 
 - **No approval gate.** Pi has none of its own (T3 injects an extension for it; this host does not). The family never sends a `permission`
@@ -373,7 +373,7 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   `xhigh`, `max`), `args?` (extra launch arguments as a list; `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`, `--approve`,
   `--api-key` and positional prompts are `invalid_request`). `confinement.argvPrefix`, `.env` and `.cwd` apply to the process as for Muse. `open`
   `operation` `create` starts Pi, `resume` starts it on `engineSessionId` (a session file path) and fails `session_lost` if Pi opens another file,
-  `fork` is `unsupported`. `engineSessionId` is the session file path. `model` and `effort` are applied at `open` and per `send` only when Pi's state
+  `open` `fork` is `unsupported` (use the `fork` request). `engineSessionId` is the session file path. `model` and `effort` are applied at `open` and per `send` only when Pi's state
   differs.
 - **Frames.** `delta.update` is Pi's own event untouched, except that `agent_end` carries only its `type` (its `messages` repeat the conversation
   and could pass the frame limit). A run ends with exactly one `runDone` after Pi's `agent_settled` and an idle probe; `result.usage` is the sum over
@@ -381,13 +381,40 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   session (Pi has no native turn id), and `engineSessionId` if an extension moved the session file. A model error (`stopReason: "error"`) fails
   the run unless Pi's own auto-retry succeeds; rate-limit and overload text adds `retry`.
 - **`send`.** Plain text; `/compact [instructions]` runs Pi's `compact` command as its own run (no turn id), and a refusal is a failed run.
-  Attachments are `unsupported`. **`steer`** sends the text as a steered prompt: `queued` when Pi queues it behind the running turn, else
+  **Attachments** (`message.attachments`: paths, or `{path, mimeType?, name?}`) follow T3's `resolvePromptPayload`: each one adds `[Attached image|file "<name>" is saved at: <path>]`
+  to the text after a blank line, and a gif, jpeg, png or webp (by `mimeType`, else by extension) is read and sent as the prompt's
+  `images: [{type: "image", data: <base64>, mimeType}]`; other files go by path only. An unreadable path, an entry without a path, an image over 10 MiB, more than
+  100 attachments, a non-list, or attachments on `/compact` are `invalid_request` before anything reaches Pi. No recording holds a prompt with images; the frame is T3's
+  (`adapter.ts`, `adapter.test.ts`). **`steer`** (text only) sends the text as a steered prompt: `queued` when Pi queues it behind the running turn, else
   `accepted`; `rejected` when no run is open or Pi refuses. **`cancel`** clears Pi's queue, sends `abort`, and ends the run `cancelled`; during a
   compaction Pi is stopped instead and the result is `cancelled` with `threadDisposition: "broken"`.
 - **`rollback`** `{sessionId, toTurn}` keeps `toTurn` and drops every later turn by forking Pi before the next turn's first user message. Pi's fork
   is a new session file, returned as an optional `engineSessionId` in the result `{ok, engineSessionId?}` (ignorable by a core that does not read it;
   the core must store it, or the next `open` `resume` names the old file). `{ok: false}` when a Pi extension cancels the fork; an unknown turn is
   `invalid_request`. After a reopen the turn list is rebuilt from Pi's entries with each user message as a turn.
+- **`models`** answers two ways through one catalog. With `{sessionId}` (an open session) it asks that session's Pi `get_available_models` and
+  `get_state`. Without a session it is host-wide: it starts a throwaway `pi --mode rpc --no-session --offline` (`--offline` is not added twice) with
+  the request's `cwd`, `piPath`, `args` (same checks as `open`) and `confinement`, asks `get_state` then `get_available_models`, and stops the
+  process. Both return `{models: [{id: "provider/model", name, provider, isDefault, efforts: [{id, label, isDefault?}], defaultEffort?}]}`:
+  `id` is the slug `open.options.model` takes, `isDefault` marks the model Pi has selected now. A model's efforts are Pi's thinking levels it can
+  take (labels Off, Minimal, Low, Medium, High, Extra High, Max): none without `reasoning`; a `null` in its `thinkingLevelMap` removes a level;
+  `xhigh` and `max` appear only when the map names them. Only the active model gets a `defaultEffort` (Pi's current level, moved to the nearest
+  offered one) and the matching effort's `isDefault`. An inventory without a list or a model without provider and id is an engine error; an
+  unknown `sessionId` is `invalid_request`. The core does not read this result yet (`HostDriver::models` still answers none for Pi).
+- **`fork`** `{sessionId, atTurn?}` copies the open session into a new session file and answers `{engineSessionId}`; the open session is untouched and no new session is
+  opened (the core opens the copy with `open` `resume`). It starts a throwaway `pi --mode rpc [launch args without --tools, --exclude-tools and --extension] --offline --no-extensions --no-tools --fork <session file>`
+  (T3 `forkSessionIntoCwd`; the process has the session's working folder, prefix and environment), sends `fork {entryId}` for the first user message after `atTurn`
+  (`atTurn` omitted, or the latest turn: no `fork`, the whole session is copied), reads `get_state` and stops the process. An unknown `atTurn` or an open run is
+  `invalid_request`; a Pi extension that cancels the fork, or a copy that is the source file, is an engine error. The `fork` and `get_state` reply shapes are
+  recorded (`thread_rollback`); no recording holds a `--fork` process, so its arguments come from T3's source and were never run against Pi.
+- **`usage`** `{sessionId}` (required; Pi has no account-wide read) answers `{usage, limits, stats}`: `usage` is the session's last finished run total (or `null`),
+  `limits` is always `null` (Pi reports no rate-limit windows), `stats` is `{tokens?, cost?, contextUsage?}` copied from `get_session_stats`
+  (`tokens` `{input, output, cacheRead, cacheWrite, total}`, `cost` a number, `contextUsage` `{tokens, contextWindow, percent}`; each only when it has that type) or
+  `null` when Pi cannot answer (an older Pi, a timeout). A lost Pi is `session_lost`. Shape from the recorded Pi 1.0.0 replies; T3's own `usage.ts` reads
+  Pi's session files instead and is not ported.
+- **`readHistory`** `{sessionId}` sends `get_messages` and returns its `messages` unchanged (Pi's own message objects: `role`, `content` blocks, `timestamp`;
+  active branch only, so no abandoned branch leaks). A reply without a list is an engine error; more than 6 MiB of JSON is `HistoryTooLarge`
+  (kind `host`). The reply shape follows T3's `readThreadSnapshot`; no recording holds `get_messages`, so tests use the messages T3 recorded.
 - **Loss.** A Pi process that exits, closes its output, never answers the idle probe, or starts agent work outside a run ends the open run
   `failed` with `threadDisposition: "broken"` and the session must be opened again.
 
