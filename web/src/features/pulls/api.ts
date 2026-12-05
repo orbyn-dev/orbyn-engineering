@@ -2,5 +2,5 @@
 // hooks move here as they are extracted; until then it re-exports what the feature
 // already calls, so no file in the feature imports `api/` directly.
 export { ApiFailure } from "../../api/client";
-export { pullsApi, pullsIn } from "../../api/pulls";
+export { onForcedPullsList, pullsApi, pullsIn } from "../../api/pulls";
 export { api as threadApi } from "../../api/client";
