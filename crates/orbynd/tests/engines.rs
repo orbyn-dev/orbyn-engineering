@@ -490,6 +490,7 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         "cline",
         "kilo",
         "hermes",
+        "grok",
     ] {
         let name = format!("{program}{}", std::env::consts::EXE_SUFFIX);
         std::fs::copy(fake, bin.join(name)).unwrap();
@@ -527,6 +528,18 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         ("cline", json!(["--acp"]), every_mode.clone()),
         ("kilo", json!(["acp"]), every_mode.clone()),
         ("hermes", json!(["acp"]), every_mode.clone()),
+        // Grok Build: global flags go before `agent stdio`, and the stated mode outranks a saved `yolo`.
+        (
+            "grok",
+            json!([
+                "--no-auto-update",
+                "--permission-mode",
+                "default",
+                "agent",
+                "stdio"
+            ]),
+            every_mode.clone(),
+        ),
     ] {
         let engine = listed(&service, id)
             .await
@@ -538,7 +551,7 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
             "{id}"
         );
 
-        // The fake agent answers `acp`, `--acp` (Cline) and `--profile acp` (DeepSeek), so every
+        // The fake agent answers `acp`, `--acp` (Cline), `--profile acp` (DeepSeek) and Grok's `--no-auto-update ... agent stdio`, so every
         // listed engine runs. fx stops at its notice below; DeepSeek never asks either, so its notice is accepted first.
         let thread = service.thread(&project, id).await;
         if id == "deepseek" {

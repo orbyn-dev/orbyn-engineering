@@ -502,7 +502,7 @@ export function PullDetail({
                   <TimelineList events={activity as TimelineRead} />
                 </>
               ) : tab === "run" && runTask !== null ? (
-                <RunTab task={runTask} pull={number} />
+                <RunTab task={runTask} pull={number} currentHead={current.head_sha} />
               ) : tab === "run" ? (
                 <Loading label="Opening the run page" />
               ) : (

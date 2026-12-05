@@ -671,3 +671,162 @@ async fn a_long_check_command_cut_at_its_cap_says_the_page_was_truncated() {
         check.label.chars().count()
     );
 }
+
+/// The builder reports `plans` through its engine's plan tool, in order, then reports.
+fn built_planning(root: &Path, plans: Vec<Value>) -> Turn {
+    std::fs::write(root.join("src/lib.txt"), "fn parse_duration() {}\n").unwrap();
+    Turn::Plan(json!({ "summary": "Added it." }), plans)
+}
+
+#[tokio::test]
+async fn the_plan_is_the_workers_last_one_with_its_engine_scrubbed_and_capped() {
+    let secret = "AKIAIOSFODNN7EXAMPLE";
+    let first = json!({ "steps": [{ "title": "An early plan", "status": "pending" }] });
+    let mut steps: Vec<Value> = (1..=34)
+        .map(|n| json!({ "title": format!("Step {n}"), "status": "completed" }))
+        .collect();
+    steps[0] = json!({ "title": format!("Use the token {secret} once"), "status": "in_progress" });
+    steps[1] = json!({ "title": "word ".repeat(52), "status": "pending" });
+    steps[2] = json!({ "title": "  ", "status": "pending" });
+    let last = json!({ "steps": steps, "explanation": "ignored" });
+    let w = world(
+        true,
+        arc(move |_, root| built_planning(root, vec![first.clone(), last.clone()])),
+    )
+    .await;
+    let (answer, error) = w
+        .start(
+            brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let id = answer["task"].as_str().unwrap().to_owned();
+    w.until_state(&id, "passed").await;
+
+    let page = w.core.crew_flow_run(&id).unwrap();
+    let plan = page.plan.expect("the worker reported a plan");
+    // Only the last plan, the first 30 of its steps with an empty one dropped, every one with the engine that reported it.
+    assert_eq!(plan.len(), 30);
+    assert!(plan.iter().all(|step| step.engine == "alpha"));
+    assert!(plan.iter().all(|step| step.step != "An early plan"));
+    assert_eq!(plan[0].status, "running");
+    assert_eq!(plan[1].status, "pending");
+    assert_eq!(plan[2].step, "Step 4");
+    assert_eq!(plan[2].status, "completed");
+    assert!(plan[1].step.chars().count() <= 200 && plan[1].step.chars().count() > 150);
+    assert!(
+        !plan[0].step.contains(secret),
+        "a key in a step is hidden: {}",
+        plan[0].step
+    );
+    assert!(page.truncated);
+}
+
+#[tokio::test]
+async fn an_engine_that_reported_no_plan_leaves_the_plan_absent() {
+    let w = world(true, arc(|_, root| built_noting(root))).await;
+    let (answer, error) = w
+        .start(
+            brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let id = answer["task"].as_str().unwrap().to_owned();
+    w.until_state(&id, "passed").await;
+    assert!(w.core.crew_flow_run(&id).unwrap().plan.is_none());
+
+    // A plan with no steps is no plan either.
+    let empty = json!({ "steps": [] });
+    let w = world(
+        true,
+        arc(move |_, root| built_planning(root, vec![empty.clone()])),
+    )
+    .await;
+    let (answer, error) = w
+        .start(
+            brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let id = answer["task"].as_str().unwrap().to_owned();
+    w.until_state(&id, "passed").await;
+    assert!(w.core.crew_flow_run(&id).unwrap().plan.is_none());
+}
+
+/// The task's forge intent, published as pull request 7 with `url` (as the publish records them).
+fn publish_intent(w: &World, task: &str, url: Option<&str>) -> crate::store::ForgeMerge {
+    use crate::store::{ForgeMerge, ForgePhase};
+    let mut intent = ForgeMerge {
+        task_id: task.to_owned(),
+        repo: "/checkout".into(),
+        remote: "origin".into(),
+        branch: "main".into(),
+        source: "crew/task-1".into(),
+        candidate: "a".repeat(40),
+        base: "b".repeat(40),
+        combined: Some("c".repeat(40)),
+        pull: None,
+        phase: ForgePhase::Prepared,
+        merge_commit: None,
+        evidence: vec![format!("sha256:{}", "d".repeat(64))],
+        note: None,
+        merge_sent: false,
+        pull_url: None,
+        revision: 0,
+    };
+    w.core.store.add_crew_forge_merge(&intent).unwrap();
+    intent.phase = ForgePhase::Publishing;
+    w.core.store.save_crew_forge_merge(&mut intent).unwrap();
+    intent.phase = ForgePhase::AwaitingCi;
+    intent.pull = Some(7);
+    intent.pull_url = url.map(str::to_owned);
+    w.core.store.save_crew_forge_merge(&mut intent).unwrap();
+    intent
+}
+
+#[tokio::test]
+async fn a_published_pull_request_names_its_address_and_the_head_the_run_published() {
+    let w = world(true, arc(|_, root| built_noting(root))).await;
+    let (answer, error) = w
+        .start(
+            brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let id = answer["task"].as_str().unwrap().to_owned();
+    w.until_state(&id, "passed").await;
+    publish_intent(&w, &id, Some("https://example.invalid/repo/pull/7"));
+
+    let page = w.core.crew_flow_run(&id).unwrap();
+    let pull = page.pull.expect("the intent published a pull request");
+    assert_eq!(pull.number, Some(7));
+    assert_eq!(
+        pull.url.as_deref(),
+        Some("https://example.invalid/repo/pull/7")
+    );
+    assert_eq!(pull.head.as_deref(), Some("a".repeat(40).as_str()));
+}
+
+#[tokio::test]
+async fn a_pull_request_recorded_without_an_address_names_the_head_and_no_url() {
+    let w = world(true, arc(|_, root| built_noting(root))).await;
+    let (answer, error) = w
+        .start(
+            brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let id = answer["task"].as_str().unwrap().to_owned();
+    w.until_state(&id, "passed").await;
+    publish_intent(&w, &id, None);
+
+    let pull = w.core.crew_flow_run(&id).unwrap().pull.unwrap();
+    assert_eq!(pull.number, Some(7));
+    assert_eq!(pull.url, None);
+    assert!(pull.head.is_some());
+}

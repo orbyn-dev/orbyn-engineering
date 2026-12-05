@@ -2603,8 +2603,10 @@ real agent do this; the fake agent does (`ORBYN_FAKE_ACP_ASYNC_TURN`). Version 2
 `session/load`; to import a saved session from an agent that answered in version 2's own shape Orbyn
 calls `session/resume` with `replayFrom: {"type": "start"}` and reads the replayed `session/update`
 history as it reads a version 1 load. A run's own resume asks for no replay. Version 2's
-whole-message updates (`user_message`, `agent_message`, `agent_thought`) are not mapped; its chunk
-updates are.
+whole-message updates (`user_message`, `agent_message`, `agent_thought`; a `messageId` and a
+`content` array) map as a chunk of the same kind carrying the text not yet shown for that
+`messageId`; an omitted, null or empty `content` adds nothing, and a replacement that rewrites text
+already streamed is not applied (the shown message cannot be taken back).
 
 The handshake tells an agent Orbyn can show a terminal sign-in (`auth.terminal`). The first
 `terminal` method an agent names becomes its sign-in command: the launch command followed by
