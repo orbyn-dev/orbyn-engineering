@@ -15,6 +15,11 @@ use crate::testing::TempDir;
 /// one file: `crates/orbynd/tests/fixtures/devices-fake-tool.js`.
 const FAKE: &str = include_str!("../../../orbynd/tests/fixtures/devices-fake-tool.js");
 
+/// How long a wait on the fake tool's state may take before the test calls it hung. The waits are
+/// on state (a logged call, a written marker), so this only bounds a real hang; a loaded machine
+/// starting node slowly must not trip it.
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
 pub(crate) struct Fake {
     pub(super) dir: TempDir,
     script: PathBuf,
@@ -39,6 +44,15 @@ impl Fake {
 
     pub(crate) fn release_actions(&self) {
         let _ = std::fs::remove_file(self.dir.path().join("action_hold"));
+    }
+
+    /// Hold every screenshot at a gate until `release_screenshots`, as `hold_actions` does for actions.
+    pub(crate) fn hold_screenshots(&self) {
+        self.set("screenshot_hold", 1);
+    }
+
+    pub(crate) fn release_screenshots(&self) {
+        let _ = std::fs::remove_file(self.dir.path().join("screenshot_hold"));
     }
 
     pub(super) fn clear_calls(&self) {
@@ -67,7 +81,7 @@ impl Fake {
     /// Wait until the fake tool has logged a call whose argv holds `part`. The call is
     /// logged before the fake answers, so this marks the tool reading, not a guess.
     pub(crate) async fn wait_for_call(&self, tool: &str, part: &str) {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(HANG_GUARD, async {
             while !self.called(tool, part) {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -80,7 +94,7 @@ impl Fake {
     /// written before its delay, so this is not a guess about scheduling.
     pub(super) async fn wait_for_action(&self) {
         let marker = self.dir.path().join("action_started");
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(HANG_GUARD, async {
             while !marker.exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
