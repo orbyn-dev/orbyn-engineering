@@ -17,7 +17,7 @@ pub(crate) use self::edit::{
 pub(crate) use self::edit::{state_of, states_from};
 use super::frame::cut;
 use super::host::{tracker_origin_override, validate_host};
-use super::query::{AssigneeFilter, IssueQuery, StateFilter};
+use super::query::{AssigneeFilter, IssueQuery, IssueSort, StateFilter};
 use super::{IssueEdit, IssueSource, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
@@ -352,8 +352,12 @@ fn list_body(scope: &str, query: &IssueQuery, after: Option<&str>) -> Value {
         );
         variables["text"] = json!(query.text);
     }
+    let order = match query.sort {
+        IssueSort::Updated => "updatedAt",
+        IssueSort::Created => "createdAt",
+    };
     let query = format!(
-        "query OrbynIssues({}) {{ issues(filter: {{{}}}, first: $first, after: $after, orderBy: updatedAt) \
+        "query OrbynIssues({}) {{ issues(filter: {{{}}}, first: $first, after: $after, orderBy: {order}) \
          {{ nodes {{ {LIST_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }}",
         declared.join(", "),
         filter.join(", ")
