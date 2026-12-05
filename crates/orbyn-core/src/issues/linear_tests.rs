@@ -143,6 +143,31 @@ async fn detail_error(reply: impl Fn() -> Reply + Send + Sync + 'static) -> Core
         .unwrap_err()
 }
 
+#[test]
+fn the_sort_option_picks_the_field_linear_orders_by() {
+    for (sort, order) in [
+        (
+            crate::issues::query::IssueSort::Created,
+            "orderBy: createdAt",
+        ),
+        (
+            crate::issues::query::IssueSort::Updated,
+            "orderBy: updatedAt",
+        ),
+    ] {
+        let body = list_body(
+            "ENG",
+            &IssueQuery {
+                sort,
+                ..IssueQuery::default()
+            },
+            None,
+        );
+        let query = body["query"].as_str().unwrap();
+        assert!(query.contains(order), "{query}");
+    }
+}
+
 #[tokio::test]
 async fn a_list_maps_fields_states_labels_and_assignee() {
     let server = Server::start(|_| {
