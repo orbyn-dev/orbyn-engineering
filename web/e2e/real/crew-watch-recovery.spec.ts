@@ -43,9 +43,6 @@ test("a watch passes, fails, passes again and is turned off: one row each, one N
   page,
 }) => {
   const toBoundary = HOUR_MS - (Date.now() % HOUR_MS);
-    toBoundary > MAX_WAIT_MS,
-    `The next epoch-hour boundary is ${Math.round(toBoundary / 60_000)} minutes away; start this within ${MAX_WAIT_MS / 60_000} minutes of it.`,
-  );
   test.setTimeout(toBoundary + HOUR_MS + 8 * 60_000);
 
   const crew = await service.api<BackgroundCrew>(
