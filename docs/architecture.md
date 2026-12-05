@@ -1745,8 +1745,13 @@ is not JSON is skipped. The title is the first user message. A Pi fork leaves a 
 file with the same session id: the session is listed once, from its newest file, whichever
 is longer, and a thread holding either file is its thread. Pi resumes by its session file, so
 the thread's engine session is that file's path, which Pi's own `open` with that file
-resumes; the client still names the session by its id. The earlier-messages read does not
-read Pi files, so an imported Pi thread answers `404 not_imported` there.
+resumes; the client still names the session by its id. The earlier-messages read maps a Pi
+file too: the recorded path must be a file the scan under the Pi folder lists (a link or a
+path outside it is `422 history_unreadable`), and the messages are those of the branch the
+session continues on, followed from the last entry by `parentId`, with system, tool-result
+and reasoning entries left out and a tool call shown as one short line. A resumed Pi thread
+appends to that same file, so the read stops at entries stamped after the import and does
+not treat the file's growth as a change.
 
 `GET /api/threads/{id}/earlier?before=<cursor>` reads an imported thread's earlier
 messages from that same session file: the service resolves the recorded session id
@@ -4383,7 +4388,7 @@ every method, path and which routes need a credential.
 | `GET /api/engines`, `POST /api/engines/refresh` | `EngineStatus[]`; `account` is the signed-in account when the CLI's own status names one (Claude's email; Codex names none) |
 | `GET /api/health/dependencies` | `DependencyHealth`: one empty `GET` each to `api.github.com` and, for an installed Claude or Codex, its provider's host; any HTTP answer is reachable. Only when asked, listed in `/api/network`; offline mode makes no request and says `checked: false` |
 | `POST /api/engines/probe-binary` | `ProbeBinary` `{path}` to `BinaryProbe`: whether an absolute path is a runnable file and the version `--version` printed. No shell, fixed argument, 5 second limit; a relative path is refused with a `problem` |
-| `GET /api/engines/:id/native-sessions/count` | `NativeSessionCount`: conversation files in the engine's own history folder (`claude`, `codex`); counted, never opened; `422 unsupported` for other engines |
+| `GET /api/engines/:id/native-sessions/count` | `NativeSessionCount`: conversation files in the engine's own history folder (`claude`, `codex`, `pi`; a forked Pi session counts once per file); counted, never opened; `422 unsupported` for other engines |
 | `POST /api/engines/:id/update` | Run the owning installer (`409 engine_busy`) |
 | `GET /api/engines/update-events` | SSE `EngineUpdateProgress` while an engine update or an ACP install runs |
 | `GET /api/engines/:id/installs` | `EngineInstalls`: the kept outcomes of installs, updates and removals (newest first, twenty at most) and the vendor's install page while the engine is not installed |

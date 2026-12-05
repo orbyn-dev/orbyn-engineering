@@ -63,6 +63,11 @@ question?: string | null,
  */
 question_hidden: boolean, 
 /**
+ * True for a `task_needs_person` item that is not a question: the checks ran and none of them could decide the task, so
+ * a person decides. `reason` carries the core's sentence for it. Absent for every other item and from an older service.
+ */
+checks_undecided?: boolean | null, 
+/**
  * The lead thread that leads the item's task (crew_runs.lead_thread_id), set only for a `task_needs_person` item so a
  * window can open the thread the question was asked in; absent for every other kind and when the task has no lead thread.
  */
