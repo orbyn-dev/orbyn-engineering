@@ -324,9 +324,10 @@ test("one repository's failing read is named with its own Retry, and the other r
     const reads: string[] = [];
     const watchReads = (request: Request) => {
       const url = new URL(request.url());
-      if (request.method() === "GET" && (url.pathname === `/api/threads/${thread.id}/pulls` || url.pathname === `/api/threads/${thread.id}/watches`)) {
-        reads.push(`${url.pathname.split("/").pop()}:${url.searchParams.get("repo_id") ?? "primary"}`);
-      }
+      const route = url.pathname.split("/").slice(-2).join("/");
+      const isRead = request.method() === "GET" && (url.pathname === `/api/threads/${thread.id}/pulls` || url.pathname === `/api/threads/${thread.id}/watches`);
+      const isRefresh = request.method() === "POST" && url.pathname === `/api/threads/${thread.id}/pulls/refresh`;
+      if (isRead || isRefresh) reads.push(`${isRefresh ? route : url.pathname.split("/").pop()}:${url.searchParams.get("repo_id") ?? "primary"}`);
     };
     page.on("request", watchReads);
     try {
@@ -336,6 +337,8 @@ test("one repository's failing read is named with its own Retry, and the other r
       page.off("request", watchReads);
     }
     expect(reads.length).toBeGreaterThan(0);
+    // Retry is a stored-link read (fresh: false), so it sends no forge-backed refresh at all, and certainly none for the primary.
+    expect(reads.filter((read) => read.startsWith("pulls/refresh:"))).toEqual([]);
     expect(reads.filter((read) => read.endsWith(":primary"))).toEqual([]);
     expect(reads.every((read) => read.endsWith(`:${secondRepoId}`))).toBe(true);
     await expect(dialog.getByRole("button", { name: `${thread.second} #${SHARED_PULL} ${SHARED_TITLE}`, exact: true })).toBeVisible();
