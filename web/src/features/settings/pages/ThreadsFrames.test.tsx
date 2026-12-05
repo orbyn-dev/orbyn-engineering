@@ -23,7 +23,7 @@ it("s-threads: groups threads by project, names new threads, settles idle ones a
   expect(within(settle).getByRole("option", { name: "After 30 days" })).toBeInTheDocument();
   expect(screen.getByText("Move a thread out of the way after it has been idle")).toBeVisible();
   expect(screen.getByText("Import history")).toBeVisible();
-  expect(screen.getByText("Claude Code and Codex sessions on this computer")).toBeVisible();
+  expect(screen.getByText("Sessions your coding agents kept on this computer")).toBeVisible();
   expect(screen.getByRole("button", { name: "Import…" })).toBeVisible();
   // Sort the sidebar and Show thread costs in the sidebar are Planned in the design: the app has neither row.
   expect(screen.queryByText("Sort the sidebar")).toBeNull();

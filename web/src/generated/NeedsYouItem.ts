@@ -3,8 +3,8 @@ import type { NeedsYouKind } from "./NeedsYouKind";
 
 /**
  * One thing that waits for the person. `id` is the task's id, a background run's id, a watch crew's id or a held
- * command's id; `since` is when it began to wait. `name`, `engine`, `model` and `task_kind` are set only for a
- * `could_not_stop` item.
+ * command's id; `since` is when it began to wait. `name` is the item's human title (see its field); `engine`, `model` and
+ * `task_kind` are set only for a `could_not_stop` item.
  */
 export type NeedsYouItem = { 
 /**
@@ -34,7 +34,9 @@ dismissible: boolean,
  */
 reason?: string | null, 
 /**
- * The task's brief outcome, one redacted line of at most 160 characters, for a `could_not_stop` item only.
+ * The item's human title: the task's brief outcome, one scrubbed line of at most 160 characters, for every kind that has a
+ * task (a merge's too, since the merge record keeps no pull request title). Absent for a watch or a background run, and
+ * for a task with no brief; never an id. A window words an item without one itself and never draws `id` as a title.
  */
 name?: string | null, 
 /**
@@ -60,6 +62,11 @@ question?: string | null,
  * so no part of the text is shown.
  */
 question_hidden: boolean, 
+/**
+ * True for a `task_needs_person` item that is not a question: the checks ran and none of them could decide the task, so
+ * a person decides. `reason` carries the core's sentence for it. Absent for every other item and from an older service.
+ */
+checks_undecided?: boolean | null, 
 /**
  * The lead thread that leads the item's task (crew_runs.lead_thread_id), set only for a `task_needs_person` item so a
  * window can open the thread the question was asked in; absent for every other kind and when the task has no lead thread.

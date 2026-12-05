@@ -61,15 +61,6 @@ impl Starts {
     pub(super) fn set_cap(&mut self, cap: Duration) {
         self.cap = cap;
     }
-
-    /// Test clock: pretends the last accepted call for `id` was `by` ago.
-    #[cfg(test)]
-    pub(super) fn age(&self, id: &str, by: Duration) {
-        let mut last = self.last.lock().unwrap();
-        if let Some(before) = last.get_mut(id) {
-            *before = before.checked_sub(by).unwrap_or(*before);
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
