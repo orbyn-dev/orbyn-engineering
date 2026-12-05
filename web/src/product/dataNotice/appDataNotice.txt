@@ -1,10 +1,10 @@
 ORBYN ENGINEERING - APP DATA-HANDLING NOTICE
-Version 2026-12-03, draft 2
+Version 2026-12-05
 
-STATUS: DRAFT AWAITING OWNER REVIEW. This is not an approved policy and must not be
-read as one. It states what this version of the app does, and only what the source in
-this repository shows. Operator details, jurisdiction, legal basis and contact are not
-established here; see section 8.
+STATUS: APPROVED AS AN APP DATA-HANDLING NOTICE BY THE OWNER ON 2026-12-05. It states
+what this version of the app does, and only what the source in this repository shows.
+It is not a legal privacy policy: operator details, jurisdiction, legal basis and
+contact are not established here; see section 8.
 
 1. WHAT STAYS ON THIS COMPUTER
 

@@ -94,6 +94,10 @@ pub struct CoreConfig {
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
     pub dev_seed_proposals: bool,
+    /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-merges` is registered
+    /// (`ORBYN_DEV_SEED_MERGES` at service start). A release build has no field and no route.
+    #[cfg(debug_assertions)]
+    pub dev_seed_merges: bool,
     /// Debug builds only: a local listener that the optional agent-device install downloads from,
     /// so a route test can hold one install open. A release build has no field and no flag.
     #[cfg(debug_assertions)]
@@ -147,6 +151,8 @@ impl CoreConfig {
             crew_preview: false,
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
+            #[cfg(debug_assertions)]
+            dev_seed_merges: false,
             #[cfg(debug_assertions)]
             dev_agent_device_install_url: None,
             code_mode: false,
