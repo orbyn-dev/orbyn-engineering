@@ -1469,7 +1469,7 @@ mod tests {
             ));
             parent = Some(entry);
         }
-        let bytes = write(&file, &lines);
+        write(&file, &lines);
         let session = file.to_str().unwrap();
         let thread = imported(&core, &project_id, &cwd, "pi", session);
         // The thread resumes inside this file: what Pi appends afterwards is not "earlier".
