@@ -105,3 +105,19 @@ it("welcome-agents-none: Continue moves on to adding a project", async () => {
   await user.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByRole("heading", { name: "Add a project" })).toBeInTheDocument();
 });
+
+it("welcome-agents-none: a failed install-page read says so for that agent, and a refresh that failed after an empty read is not 'none found'", async () => {
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (/^\/api\/engines\/codex\/installs$/.test(String(url))) return new Response(JSON.stringify({ code: "internal", message: "no" }), { status: 500 });
+    return service(url, init);
+  }));
+  loaded([engine("claude", "Claude Code", false), engine("codex", "Codex", false)]);
+  const view = render(<WelcomeWizard onClose={() => undefined} />);
+  expect(await screen.findByText("Codex · couldn’t read its install page")).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "Claude Code · code.claude.com" })).toBeInTheDocument();
+  // The earlier empty read is kept but the refresh failed: the none-found state steps aside.
+  useWorkspace.setState({ engines: { data: [], error: { message: "down" } as never, loading: false } });
+  view.rerender(<WelcomeWizard onClose={() => undefined} />);
+  expect(screen.queryByRole("heading", { name: "Install one, then come back" })).toBeNull();
+});

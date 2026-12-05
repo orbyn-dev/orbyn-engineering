@@ -78,8 +78,8 @@ function CopyAction({ command, name }: { command: string; name: string }) {
 }
 
 /** The engine list has been read and not one agent is installed. A failed or pending read is not "none found". */
-const noAgentFound = ({ data, loading }: { data: EngineStatus[] | null; loading: boolean }) =>
-  data !== null && !loading && data.every((engine) => !engine.installed);
+const noAgentFound = ({ data, loading, error }: { data: EngineStatus[] | null; loading: boolean; error: unknown }) =>
+  data !== null && !loading && !error && data.every((engine) => !engine.installed);
 
 function AgentsStep() {
   const loadable = useWorkspace((state) => state.engines);
