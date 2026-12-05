@@ -95,6 +95,8 @@ nothing and does not feed the needs-you field. Under `/api/crew/skill-proposals`
 
 A debug build started with `ORBYN_DEV_SEED_PROPOSALS=1` also serves the dev-only seam `POST /api/crew/dev/seed-proposal`; release builds and debug runs without that flag have no such route.
 
+A debug build started with `ORBYN_DEV_SEED_MERGES=1` serves a second dev-only seam, `POST /api/crew/dev/seed-merges` (M31, not a lessons route; kept here beside the first). Body `{ repo, lead, merges }`: `repo` is a project id, `lead` a thread of that project, `merges` 1 to 6 entries oldest first, each `{ branch, before_commit, merge_commit, candidate?, risk?, reasons?, files?, lines?, reverted_commit?, reverted_reason? }`. Every sha is 40 lowercase hex and must be a commit of the project's checkout (`git cat-file -e`), so a typo is refused with 400; a merge commit already in the Review queue is refused. Each entry stores a briefed task under `lead` and its merge row, and a reverted state when `reverted_commit` is given; the seam invents no commit, so a Revert on a seeded row acts on real git. One audit row per use (`crew.dev.seed_merges`, counts only). Release builds and debug runs without the flag have no such route. A seeded row is not a merge made by a passed crew task.
+
 | Method and path | Class | Body | Answer |
 |---|---|---|---|
 | `GET /api/crew/skill-proposals?repo=<project id>` | Local | none | `200 { proposals: [SkillProposal] }` (every state, newest first) |

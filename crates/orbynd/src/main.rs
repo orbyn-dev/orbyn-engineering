@@ -219,6 +219,7 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     #[cfg(debug_assertions)]
     {
         config.dev_seed_proposals = env_flag("ORBYN_DEV_SEED_PROPOSALS");
+        config.dev_seed_merges = env_flag("ORBYN_DEV_SEED_MERGES");
         config
             .dev_agent_device_install_url
             .clone_from(&args.dev_agent_device_install_url);

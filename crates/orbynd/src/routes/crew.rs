@@ -480,14 +480,14 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/crew/autopilot/digest/claim", post(digest_claim))
         .route("/api/crew/lead/{thread_id}/close", post(lead_close))
         .route("/api/crew/tasks/{id}/merge", post(merge_request));
-    // Debug builds only, and only when the service started with `ORBYN_DEV_SEED_PROPOSALS` on: a release build has
-    // no module to merge, and an ordinary debug run registers nothing, so the route is absent from the table.
+    // Debug builds only, and only for the flag the service started with (`ORBYN_DEV_SEED_PROPOSALS`,
+    // `ORBYN_DEV_SEED_MERGES`): a release build has no module to merge, and an ordinary debug run registers nothing,
+    // so the routes are absent from the table.
     #[cfg(debug_assertions)]
-    let writes = if state.core.config.dev_seed_proposals {
-        writes.merge(super::crew_dev::routes())
-    } else {
-        writes
-    };
+    let writes = writes.merge(super::crew_dev::routes(
+        state.core.config.dev_seed_proposals,
+        state.core.config.dev_seed_merges,
+    ));
     let writes = writes.route_layer(from_fn_with_state(state.clone(), local_only));
     Router::new()
         .route("/api/crew/preview", get(preview))
