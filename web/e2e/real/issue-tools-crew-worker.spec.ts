@@ -13,12 +13,21 @@ import { settled, startProject, type Service } from "./service";
  * with each reply. The tracker is the stand-in `gh` of the other issue tool runs.
  */
 
-test.skip(process.platform !== "darwin", "A Crew worker needs the macOS restriction; elsewhere the core refuses one before it starts.");
+test.skip(
+  process.platform !== "darwin",
+  "A Crew worker needs the macOS restriction; elsewhere the core refuses one before it starts.",
+);
 test.setTimeout(90_000);
 
 const CALLS: { tool: string; args: Record<string, unknown> }[] = [
-  { tool: "orbyn_issue_create", args: { title: "From a crew worker", body: "must not be written" } },
-  { tool: "orbyn_issue_comment", args: { key: "12", body: "must not be written" } },
+  {
+    tool: "orbyn_issue_create",
+    args: { title: "From a crew worker", body: "must not be written" },
+  },
+  {
+    tool: "orbyn_issue_comment",
+    args: { key: "12", body: "must not be written" },
+  },
   { tool: "orbyn_issue_set_state", args: { key: "12", state: "Closed" } },
 ];
 
@@ -39,8 +48,14 @@ test.beforeAll(async () => {
   // The worker's restriction resolves the engine's config folder (`CLAUDE_CONFIG_DIR`), which a fresh profile lacks.
   mkdirSync(join(dirname(service.dataDir), "claude"), { recursive: true });
   // The issue reader names a tracker from the origin remote; point it at the URL the stand-in `gh` answers for.
-  execFileSync("git", ["remote", "set-url", "origin", "https://github.com/o/r.git"], { cwd: service.repo });
-  await service.api("POST", "/api/issues/trackers/github/connect", { scope: "o/r" });
+  execFileSync(
+    "git",
+    ["remote", "set-url", "origin", "https://github.com/o/r.git"],
+    { cwd: service.repo },
+  );
+  await service.api("POST", "/api/issues/trackers/github/connect", {
+    scope: "o/r",
+  });
 });
 test.afterAll(async () => {
   await service?.stop();
@@ -52,12 +67,25 @@ interface ForgeState {
   issues: { number: number; state: string; comments?: unknown[] }[];
   creates?: unknown[];
 }
-const forge = () => readForgeState(join(dirname(service.dataDir), "gh-state.json")) as unknown as ForgeState;
-const writes = () => service.ghCalls().filter((call) => call.includes("POST") || call.includes("PATCH"));
+const forge = () =>
+  readForgeState(
+    join(dirname(service.dataDir), "gh-state.json"),
+  ) as unknown as ForgeState;
+const writes = () =>
+  service
+    .ghCalls()
+    .filter((call) => call.includes("POST") || call.includes("PATCH"));
 
 test("a Crew worker's create, comment and set_state calls are refused and nothing reaches the tracker", async () => {
-  const before = { writes: writes().length, creates: forge().creates?.length ?? 0 };
-  const lead = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Crew lead" });
+  const before = {
+    writes: writes().length,
+    creates: forge().creates?.length ?? 0,
+  };
+  const lead = await service.api<{ id: string }>("POST", "/api/threads", {
+    project_id: projectId,
+    engine: "codex",
+    title: "Crew lead",
+  });
   const outcome = `Call the issue tools. ${CALLS.map((call) => `[crew-worker-call:${call.tool}]${JSON.stringify(call.args)}[/crew-worker-call]`).join(" ")}`;
   const start = {
     brief: {
@@ -70,30 +98,76 @@ test("a Crew worker's create, comment and set_state calls are refused and nothin
       budget: { turns: 1, minutes: 10 },
       engine: { id: "claude", model: "default", assigned_by: "lead" },
     },
-    answer_key: { checks: [{ id: "chk-ok", kind: "command", params: { run: "exit 0" }, proves: "The command exits 0." }], protected_paths: [] },
+    answer_key: {
+      checks: [
+        {
+          id: "chk-ok",
+          kind: "command",
+          params: { run: "exit 0" },
+          proves: "The command exits 0.",
+        },
+      ],
+      protected_paths: [],
+    },
   };
-  await service.api("POST", `/api/threads/${lead.id}/runs`, { prompt: `[mcp-call:crew_start]${JSON.stringify(start)}[/mcp-call]` });
+  await service.api("POST", `/api/threads/${lead.id}/runs`, {
+    prompt: `[mcp-call:crew_start]${JSON.stringify(start)}[/mcp-call]`,
+  });
   await settled(service, lead.id);
-  const started = (await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${lead.id}/messages`)).find((message) => message.text.startsWith("tool error=false "));
-  const worker = (JSON.parse(started!.text.slice("tool error=false ".length)) as { worker: { thread: string } }).worker.thread;
+  const started = (
+    await service.api<{ role: string; text: string }[]>(
+      "GET",
+      `/api/threads/${lead.id}/messages`,
+    )
+  ).find((message) => message.text.startsWith("tool error=false "));
+  const worker = (
+    JSON.parse(started!.text.slice("tool error=false ".length)) as {
+      worker: { thread: string };
+    }
+  ).worker.thread;
 
   // The worker's one turn answers with each call's reply, in order.
   let answer = "";
   await expect
-    .poll(async () => {
-      const messages = await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${worker}/messages`);
-      answer = messages.filter((message) => message.role === "assistant").map((message) => message.text).join("\n");
-      return answer;
-    }, { timeout: 60_000 })
+    .poll(
+      async () => {
+        const messages = await service.api<{ role: string; text: string }[]>(
+          "GET",
+          `/api/threads/${worker}/messages`,
+        );
+        answer = messages
+          .filter((message) => message.role === "assistant")
+          .map((message) => message.text)
+          .join("\n");
+        return answer;
+      },
+      { timeout: 60_000 },
+    )
     .toContain("orbyn_issue_set_state");
 
   // Each tool answered at once with the documented refusal: an error, not a held approval and not an issue.
-  expect(answer.split("\n")).toEqual(CALLS.map((call) => `${call.tool} error=true: A crew worker cannot use ${call.tool}.`));
-  expect((await service.api<{ id: string; state: string }[]>("GET", "/api/approvals?state=pending")).length).toBe(0);
+  expect(answer.split("\n")).toEqual(
+    CALLS.map(
+      (call) =>
+        `${call.tool} error=true: A crew worker cannot use ${call.tool}.`,
+    ),
+  );
+  expect(
+    (
+      await service.api<{ id: string; state: string }[]>(
+        "GET",
+        "/api/approvals?state=pending",
+      )
+    ).length,
+  ).toBe(0);
 
   // Nothing reached the tracker: no POST or PATCH from `gh`, no issue created, #12 still open with its comments.
   expect(writes()).toHaveLength(before.writes);
   expect(forge().creates?.length ?? 0).toBe(before.creates);
-  expect(forge().issues.find((issue) => issue.number === 12)).toMatchObject({ state: "OPEN" });
-  expect(forge().issues.find((issue) => issue.number === 12)?.comments ?? []).toHaveLength(0);
+  expect(forge().issues.find((issue) => issue.number === 12)).toMatchObject({
+    state: "OPEN",
+  });
+  expect(
+    forge().issues.find((issue) => issue.number === 12)?.comments ?? [],
+  ).toHaveLength(0);
 });
