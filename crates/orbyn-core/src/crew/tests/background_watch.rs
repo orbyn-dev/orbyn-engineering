@@ -386,6 +386,34 @@ fn three_checks_that_could_not_run_count_a_streak_and_a_check_that_runs_again_re
     );
 }
 
+/// A core whose config is `window_secs`, the debug-only override `ORBYN_CREW_WATCH_WINDOW_SECS` sets in the service.
+fn core_with_window(window_secs: Option<i64>) -> (crate::testing::TempDir, crate::app::Core) {
+    let dir = crate::testing::TempDir::new();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.crew_watch_window_secs = window_secs;
+    let core = crate::app::Core::open(config).unwrap();
+    (dir, core)
+}
+
+#[test]
+fn a_test_window_override_shortens_the_watch_window_and_its_claim_start() {
+    let (_dir, core) = core_with_window(Some(60));
+    let start = core.watch_window_start(NOW + 17, HOURS);
+    assert_eq!(start, NOW.div_euclid(60) * 60);
+    assert_eq!(core.watch_window_start(NOW + 59, HOURS), start);
+    assert_eq!(core.watch_window_start(NOW + 60, HOURS), start + 60);
+}
+
+#[test]
+fn without_the_override_a_watch_window_is_every_hours() {
+    let (_dir, core) = core_with_window(None);
+    assert_eq!(
+        core.watch_window_start(NOW + 17, HOURS),
+        NOW.div_euclid(BUCKET) * BUCKET
+    );
+    assert_eq!(core.watch_window_start(NOW, 1), NOW.div_euclid(3600) * 3600);
+}
+
 #[tokio::test]
 async fn a_watch_checks_once_per_bucket_and_keeps_the_watch_claim_key() {
     let w = world(true, hung()).await;
