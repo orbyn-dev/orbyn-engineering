@@ -1,6 +1,8 @@
 import { spawn as spawnProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { resolve, win32 } from "node:path";
+import { lstat, open as openFile, readFile, realpath, stat, unlink } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, resolve, win32 } from "node:path";
 
 // Pi on the host: a plain-JS client for `pi --mode rpc` of the person's own `pi` binary (never bundled), one process per open
 // session. Pi speaks its own newline-delimited JSON RPC (not ACP): commands go in as `{type, id?, ...}`, `response` records
@@ -10,21 +12,35 @@ import { resolve, win32 } from "node:path";
 // 9168ca73d02003557725430b515b44e1551544af); see test/fixtures/NOTICE.
 //
 // Pi has NO approval gate of its own. T3 adds one by injecting an extension of its own (`--extension`, a permission hook over
-// `ctx.ui.confirm`) and driving Pi's built-in tools through it. This host injects nothing, so a Pi session runs its tools
-// unattended inside whatever confinement the core puts around the process; there are no `permission` frames from this family and
-// the host never approves anything. Pi extension dialogs (select, confirm, input, editor) are answered `cancelled`. The core must
-// not offer a Supervised mode for this family. Nothing here has run against a real Pi yet; see the README.
+// `ctx.ui.confirm`) and driving Pi's built-in tools through it. This host writes no extension and approves nothing, so a Pi session
+// runs its tools unattended inside whatever confinement the core puts around the process; there are no `permission` frames from
+// this family. Pi extension dialogs (select, confirm, input, editor) are answered `cancelled`. The core must not offer a Supervised
+// mode for this family.
+//
+// Extensions: Pi runs an extension with the person's full rights, so the host loads at most ONE: the file the core names in
+// `options.extensionPath` with the sha-256 it expects in `options.extensionSha256` (Orbyn's own, written into its data folder). The
+// file is hashed immediately before every launch (open, models, fork) and before a rollback; a missing or changed file is
+// `PiExtensionTampered`, and any other `--extension`/`-e` (another path, a second one, a relative path, a symlink that resolves
+// elsewhere, or any at all when none is named) is `PiExtensionRefused`. Pi gets the resolved path. The bearer the extension uses
+// reaches Pi through the process environment the core allows, never argv, a file or a frame. Pi reads the file after the hash was
+// checked, so a swap inside that gap is not caught here; the core's data folder is the boundary for that.
 
 export const SDK_VERSION = "1.0.0"; // the Pi the T3 recordings were made with; there is no SDK, only the person's own binary
 
 const START_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const PROBE_TIMEOUT_MS = 2_000;
+const SETTLE_FALLBACK_MS = 1_500; // Pi 0.73.1 never sends agent_settled: agent_end alone starts the settle probe after this long
 const PROBE_ATTEMPTS = 3;
 const PROBE_RETRY_MS = 100;
 const COMPACT_TIMEOUT_MS = 10 * 60_000;
 const CANCEL_GRACE_MS = 5_000;
 const KILL_GRACE_MS = 1_000;
+const MAX_ATTACHMENTS = 100; // T3 contracts: PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+const IMAGE_TYPES = new Map([[".gif", "image/gif"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".png", "image/png"], [".webp", "image/webp"]]);
+const NATIVE_IMAGES = new Set(IMAGE_TYPES.values()); // PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES
+const HISTORY_BUDGET_BYTES = 6 * 1024 * 1024; // the same limit as the other families' history, under the 8 MiB frame cap
 const MAX_RECORD_CHARS = 7 * 1024 * 1024; // a frame over 8 MiB is a protocol error (docs/engine-host-protocol.md)
 const THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const THINKING_LEVELS = new Set(THINKING_ORDER);
@@ -136,6 +152,92 @@ export function checkLaunchArgs(args) {
     throw hostError("InvalidArgs", "Pi launch arguments cannot include positional prompts.", "invalid_request");
   }
   if (hasProvider && !hasModel) throw hostError("InvalidArgs", "Pi launch argument '--provider' requires '--model'.", "invalid_request");
+  return out;
+}
+
+const EXTENSION_FLAGS = new Set(["--extension", "-e"]);
+const sameFile = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+/** The extension flags in checked launch tokens (`checkLaunchArgs` output), and the tokens without them. */
+function splitExtensions(tokens) {
+  const rest = [];
+  const paths = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (EXTENSION_FLAGS.has(token)) {
+      paths.push(tokens[i + 1]);
+      i += 1;
+      continue;
+    }
+    rest.push(token);
+    if (ARGS_WITH_VALUES.has(token)) {
+      rest.push(tokens[i + 1]);
+      i += 1;
+    }
+  }
+  return { rest, paths };
+}
+
+const refused = (why) => hostError("PiExtensionRefused", `Pi extension refused: ${why}`, "engine");
+const tampered = (why) => hostError("PiExtensionTampered", `The Pi extension file ${why}; Orbyn will not start Pi with it.`, "engine");
+const MAX_EXTENSION_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Checks the launch arguments and the one allowed extension, now: returns the arguments without extension flags and the resolved path
+ * of the verified file (undefined when none is named). Call it right before every launch.
+ */
+export async function verifyLaunch({ args, extensionPath, extensionSha256 } = {}) {
+  const { rest, paths } = splitExtensions(checkLaunchArgs(args));
+  if (extensionPath === undefined && extensionSha256 === undefined) {
+    if (paths.length > 0) throw refused("no extension is allowed for this session.");
+    return { args: rest, extensionPath: undefined };
+  }
+  if (typeof extensionPath !== "string" || !isAbsolute(extensionPath)) throw refused("the allowed extension needs an absolute path.");
+  if (typeof extensionSha256 !== "string" || !/^[0-9a-f]{64}$/i.test(extensionSha256)) throw refused("the allowed extension needs a sha-256 as 64 hex digits.");
+  if (paths.length > 1) throw refused("only one extension is allowed.");
+  let real;
+  try {
+    if ((await lstat(extensionPath)).isSymbolicLink()) throw refused("the allowed extension path is a symlink.");
+    real = await realpath(extensionPath);
+  } catch (cause) {
+    if (owned.has(cause)) throw cause;
+    throw tampered("is missing");
+  }
+  if (paths.length === 1) {
+    const given = paths[0];
+    let givenReal;
+    try {
+      givenReal = isAbsolute(given) ? await realpath(given) : undefined;
+    } catch {
+      givenReal = undefined;
+    }
+    if (givenReal === undefined || !sameFile(givenReal, real)) throw refused("that path is not the extension Orbyn wrote.");
+  }
+  let bytes;
+  try {
+    const info = await stat(real);
+    if (!info.isFile() || info.size > MAX_EXTENSION_BYTES) throw tampered("is not a regular file of a sensible size");
+    bytes = await readFile(real);
+  } catch (cause) {
+    if (owned.has(cause)) throw cause;
+    throw tampered("cannot be read");
+  }
+  if (createHash("sha256").update(bytes).digest("hex") !== extensionSha256.toLowerCase()) throw tampered("changed");
+  return { args: rest, extensionPath: real };
+}
+
+/** Launch arguments without tool selection and explicit extensions: a forking Pi must not run tools or extensions (T3 mcpInjection.ts). */
+function withoutToolAndExtensionArgs(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (["--tools", "-t", "--exclude-tools", "-xt", "--extension", "-e"].includes(arg)) {
+      i += 1;
+      continue;
+    }
+    if (["--no-tools", "-nt", "--no-builtin-tools", "-nbt"].includes(arg)) continue;
+    out.push(arg);
+  }
   return out;
 }
 
@@ -276,6 +378,15 @@ const usageOf = (u) =>
     ? { inputTokens: num(u, "input"), outputTokens: num(u, "output"), cachedInputTokens: num(u, "cacheRead"), reasoningTokens: num(u, "reasoning") }
     : undefined;
 
+/** The counters of a `get_session_stats` reply that have the expected type; null when there is none. */
+function piStats(data) {
+  const stats = {};
+  if (isObject(data?.tokens)) stats.tokens = data.tokens;
+  if (typeof data?.cost === "number" && Number.isFinite(data.cost)) stats.cost = data.cost;
+  if (isObject(data?.contextUsage)) stats.contextUsage = data.contextUsage;
+  return Object.keys(stats).length === 0 ? null : stats;
+}
+
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** `promise`, or undefined after `ms`; the timer never outlives either. */
@@ -335,11 +446,11 @@ export function defaultSpawn(options) {
   };
 }
 
-export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, probeTimeoutMs = PROBE_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
+export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, probeTimeoutMs = PROBE_TIMEOUT_MS, settleFallbackMs = SETTLE_FALLBACK_MS, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
   return {
     name: "pi",
     sdk: { name: "pi --mode rpc", version: SDK_VERSION },
-    capabilities: ["steer", "rollback", "models"],
+    capabilities: ["steer", "fork", "rollback", "models", "usage", "readHistory"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
 
@@ -420,6 +531,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         const run = session.run;
         if (!run || run.done) return;
         run.done = true;
+        clearTimeout(run.settleTimer);
         session.run = null;
         const usage = usageOf(run.usage);
         const withUsage = usage && frame.result ? { ...frame, result: { ...frame.result, usage } } : frame;
@@ -544,6 +656,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         if (type === "agent_start") {
           run.sawActivity = true;
           run.nativeAborted = false;
+          clearTimeout(run.settleTimer);
         }
         if (type === "message_end" && str(event.message, "role") === "assistant") {
           const u = event.message.usage;
@@ -562,7 +675,14 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         // bound toward the 8 MiB frame limit, so only its type is forwarded.
         const update = type === "agent_end" ? { type: "agent_end" } : event;
         emit(run, { type: "delta", sendId: run.sendId, update });
+        if (type === "agent_end" && run.kind === "prompt") {
+          // An older Pi (0.73.1 was observed) has no agent_settled; if none follows, the settle probe still decides whether Pi is idle.
+          clearTimeout(run.settleTimer);
+          run.settleTimer = setTimeout(() => void settle(session, run), settleFallbackMs);
+          run.settleTimer.unref?.();
+        }
         if (type === "agent_settled") {
+          clearTimeout(run.settleTimer);
           if (event.aborted === true) run.nativeAborted = true;
           if (run.kind === "prompt") void settle(session, run);
         }
@@ -610,17 +730,18 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
       };
 
       // ---- session ------------------------------------------------------------------------------------------------------
-      const startProcess = (request, session) => {
-        const { cwd, options = {}, confinement } = request;
+      const startProcess = (request, session, launched) => {
+        const { cwd, confinement } = request;
         const prefix = confinement?.argvPrefix;
         if (prefix !== undefined && !(Array.isArray(prefix) && prefix.length > 0 && prefix.every((p) => typeof p === "string" && p.length > 0))) {
           throw hostError("InvalidConfinement", "confinement.argvPrefix must be a list of non-empty strings.", "invalid_request");
         }
-        const extra = checkLaunchArgs(options.args);
+        const forking = session.forkFrom !== undefined;
+        const extra = forking ? withoutToolAndExtensionArgs(launched.args) : [...launched.args, ...(launched.extensionPath === undefined ? [] : ["--extension", launched.extensionPath])];
         const fromCore = confinement?.env !== undefined;
         const env = {};
         for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
-        const binary = options.piPath ?? "pi";
+        const binary = request.options?.piPath ?? "pi";
         const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
         const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];
         // A throwaway process (the model list) keeps no session file and stays off the network of its own (T3 mcpInjection.ts).
@@ -630,7 +751,9 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
           "rpc",
           ...(session.ephemeral === true ? ["--no-session"] : session.resumeFile === undefined ? [] : ["--session", session.resumeFile]),
           ...extra,
-          ...(session.ephemeral === true && !extra.includes("--offline") ? ["--offline"] : []),
+          ...((session.ephemeral === true || forking) && !extra.includes("--offline") ? ["--offline"] : []),
+          // A fork reads and writes a session file only: no extension, no tool (T3 forkSessionIntoCwd, `--fork` uses Pi's own session copy).
+          ...(forking ? ["--no-extensions", "--no-tools", "--fork", session.forkFrom] : []),
         ];
         try {
           return spawn({ command, args, cwd: confinement?.cwd ?? cwd, env });
@@ -643,6 +766,21 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         if (owned.has(cause)) return cause;
         if (cause?.code === "ENOENT") return hostError("PiNotFound", "Pi is not installed or not on PATH.", "engine");
         return hostError("PiStartFailed", `Pi did not start${cause?.message ? `: ${cause.message}` : "."}`, "engine", cause);
+      };
+
+      /**
+       * The session tree at open and rollback. A Pi without `get_entries` (observed on 0.73.1, which answers "Unknown command" without an id)
+       * cannot give the turn list, so it is refused by name instead of failing as a bare RPC error.
+       */
+      const readEntries = async (session) => {
+        try {
+          return await call(session, { type: "get_entries" });
+        } catch (cause) {
+          if (/unknown command/i.test(String(cause?.message))) {
+            throw hostError("PiTooOld", "This Pi does not support get_entries, which Orbyn reads the session tree with. Update Pi.", "engine", cause);
+          }
+          throw cause;
+        }
       };
 
       const isUserEntry = (entry) => entry?.type === "message" && str(entry.message, "role") === "user" && typeof entry.id === "string";
@@ -683,6 +821,88 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         if (effort !== undefined && (resetThinking || str(state, "thinkingLevel") !== effort)) await call(session, { type: "set_thinking_level", level: effort });
       };
 
+      /**
+       * The prompt text with each attachment's path listed after it, and the native images (T3 adapter.ts resolvePromptPayload and
+       * provider-core attachmentPrompt.ts): a gif, jpeg, png or webp also goes to Pi as `{type: "image", data: base64, mimeType}`.
+       */
+      const promptPayload = async (text, attachments) => {
+        if (attachments === undefined) return { text, images: [] };
+        if (!Array.isArray(attachments)) throw hostError("InvalidMessage", "message.attachments must be a list.", "invalid_request");
+        if (attachments.length > MAX_ATTACHMENTS) throw hostError("InvalidAttachment", `At most ${MAX_ATTACHMENTS} attachments are allowed.`, "invalid_request");
+        const images = [];
+        let message = text;
+        for (const attachment of attachments) {
+          const path = typeof attachment === "string" ? attachment : attachment?.path;
+          if (typeof path !== "string" || path === "") throw hostError("InvalidAttachment", "an attachment needs a path.", "invalid_request");
+          const given = typeof attachment === "object" ? attachment.mimeType : undefined;
+          const mimeType = (typeof given === "string" && given !== "" ? given : IMAGE_TYPES.get(extname(path).toLowerCase()))?.toLowerCase();
+          const native = mimeType !== undefined && NATIVE_IMAGES.has(mimeType);
+          const name = typeof attachment === "object" && typeof attachment.name === "string" && attachment.name !== "" ? attachment.name : basename(path);
+          if (native) {
+            try {
+              if ((await stat(path)).size > MAX_IMAGE_BYTES) throw hostError("InvalidAttachment", `The image ${name} is over 10 MiB.`, "invalid_request");
+              images.push({ type: "image", data: (await readFile(path)).toString("base64"), mimeType });
+            } catch (cause) {
+              throw owned.has(cause) ? cause : hostError("InvalidAttachment", `Could not read attachment ${name}.`, "invalid_request");
+            }
+          } else {
+            // Pi gets only the path of a file; it must at least exist so the model is not pointed at nothing.
+            await stat(path).catch(() => {
+              throw hostError("InvalidAttachment", `Could not read attachment ${name}.`, "invalid_request");
+            });
+          }
+          const context = `[Attached ${native ? "image" : "file"} "${name}" is saved at: ${path}]`;
+          message = message ? `${message}\n\n${context}` : context;
+        }
+        return { text: message, images };
+      };
+
+      /** A short-lived Pi process (the model list, a fork) with its own pending table, started now and read by `pump`. */
+      const throwaway = async (request, flags) => {
+        const launched = await verifyLaunch(request.options);
+        const session = {
+          id: undefined, cwd: request.cwd, options: {}, proc: undefined, pending: new Map(), nextId: 0, run: null, compacting: false,
+          closing: false, broken: false, ...flags,
+        };
+        session.proc = startProcess(request, session, launched);
+        void pump(session);
+        void Promise.resolve(session.proc.exited).then((exit) =>
+          exit?.error ? lose(session, exit.error, spawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
+        );
+        return session;
+      };
+
+      /**
+       * Removes the uncut copy a `pi --fork` leaves beside the cut file (issue #2732). Only a regular file in the source's own sessions
+       * folder that is a session of its own (a header id that is neither the source's nor the kept file's) and is not the kept file or
+       * the source is ever removed; anything else is left and logged.
+       */
+      const removeUncutCopy = async (uncut, source, kept) => {
+        const skip = (reason) => ctx.log({ type: "forkCopyKept", reason });
+        try {
+          if (uncut === source || uncut === kept || !uncut.endsWith(".jsonl")) return skip("not a separate copy");
+          const folder = await realpath(dirname(uncut));
+          if (!sameFile(folder, await realpath(dirname(source)))) return skip("outside the session folder");
+          if (!(await lstat(uncut)).isFile()) return skip("not a regular file");
+          const headerId = async (file) => {
+            const handle = await openFile(file, "r");
+            try {
+              const { bytesRead, buffer } = await handle.read(Buffer.alloc(65_536), 0, 65_536, 0);
+              const header = JSON.parse(buffer.toString("utf8", 0, bytesRead).split("\n")[0]);
+              return header?.type === "session" && typeof header.id === "string" ? header.id : undefined;
+            } finally {
+              await handle.close();
+            }
+          };
+          const id = await headerId(uncut);
+          if (id === undefined) return skip("no session header");
+          if (id === (await headerId(source).catch(() => undefined)) || (kept !== undefined && id === (await headerId(kept).catch(() => undefined)))) return skip("same session id");
+          await unlink(uncut);
+        } catch (cause) {
+          skip(cause?.code ?? "unreadable");
+        }
+      };
+
       const closeProcess = async (session) => {
         session.closing = true;
         failPending(session, hostError("PiServerLost", "Pi was closed.", "session_lost"));
@@ -690,10 +910,10 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
       };
 
       /** Sends a prompt (Pi queues it as a steer if the agent is running) and waits for Pi to accept or refuse it. */
-      const promptAck = async (session, run, text) => {
+      const promptAck = async (session, run, text, images = []) => {
         run.pendingPrompts += 1;
         try {
-          return await call(session, { type: "prompt", message: text, streamingBehavior: "steer" });
+          return await call(session, { type: "prompt", message: text, streamingBehavior: "steer", ...(images.length === 0 ? {} : { images }) });
         } finally {
           run.pendingPrompts -= 1;
           if (run.pendingPrompts === 0 && run.settleWhenAcked && session.run === run && !run.done) {
@@ -709,14 +929,15 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
             case "open": {
               const { sessionId, cwd, options = {}, operation } = request;
               if (sessions.has(sessionId)) throw hostError("SessionOpen", "this session is already open", "invalid_request");
-              if (operation === "fork") throw hostError("UnsupportedFork", "Pi cannot fork a session yet.", "unsupported");
+              if (operation === "fork") throw hostError("UnsupportedFork", "Pi forks through the fork request on an open session, not through open.", "unsupported");
               if (operation === "resume" && typeof request.engineSessionId !== "string") throw hostError("InvalidOpen", "resume needs engineSessionId.", "invalid_request");
               const session = {
                 id: sessionId, cwd, options, proc: undefined, pending: new Map(), nextId: 0, engineSessionId: undefined, leaf: undefined, turns: [],
-                run: null, compacting: false, closing: false, broken: false, models: undefined,
+                run: null, compacting: false, closing: false, broken: false, models: undefined, confinement: request.confinement,
                 resumeFile: operation === "resume" ? request.engineSessionId : undefined,
               };
-              session.proc = startProcess(request, session);
+              const launched = await verifyLaunch(options); // immediately before the launch
+              session.proc = startProcess(request, session, launched);
               void pump(session);
               void Promise.resolve(session.proc.exited).then((exit) =>
                 exit?.error ? lose(session, exit.error, spawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
@@ -729,7 +950,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                   throw hostError("PiSessionLost", "Pi opened a different session than the one asked for.", "session_lost");
                 }
                 session.engineSessionId = file;
-                const entries = await call(session, { type: "get_entries" });
+                const entries = await readEntries(session);
                 session.leaf = str(entries, "leafId");
                 session.turns = branchTurns(entries);
                 await applySelection(session, {}, state);
@@ -742,13 +963,17 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
             }
             case "send": {
               const session = sessionOf(request.sessionId);
-              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
-              if (session.run) throw hostError("RunInProgress", "a run is already open on this session", "invalid_request");
               const message = request.message;
               const text = typeof message === "string" ? message : message?.text;
               if (typeof text !== "string") throw hostError("InvalidMessage", "message must be text.", "invalid_request");
-              if (Array.isArray(message?.attachments) && message.attachments.length > 0) throw hostError("UnsupportedAttachment", "Attachments are not supported for Pi yet.", "unsupported");
               const compact = parseCompactCommand(text);
+              const wanted = typeof message === "object" ? message.attachments : undefined;
+              if (compact && Array.isArray(wanted) && wanted.length > 0) throw hostError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
+              const plain = compact || wanted === undefined || (Array.isArray(wanted) && wanted.length === 0); // no await then: a send stays one synchronous step
+              const payload = plain ? { text, images: [] } : await promptPayload(text, wanted);
+              // The files are read first; the checks and the run follow with no await between them, so two sends cannot both pass.
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              if (session.run) throw hostError("RunInProgress", "a run is already open on this session", "invalid_request");
               const run = {
                 sendId: request.id, kind: compact ? "compact" : "prompt", open: false, buffer: [], done: false, failure: null, usage: undefined,
                 cancelling: false, nativeAborted: false, sawActivity: false, pendingPrompts: 0, settling: false, settleAgain: false, settleWhenAcked: false,
@@ -766,7 +991,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                   );
                 } else {
                   await applySelection(session, request.options);
-                  const ack = await promptAck(session, run, text);
+                  const ack = await promptAck(session, run, payload.text, payload.images);
                   if (str(ack, "disposition") === "handled" && !run.sawActivity) void settle(session, run); // an extension command: no agent run follows
                 }
               } catch (cause) {
@@ -829,6 +1054,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               const index = session.turns.indexOf(request.toTurn);
               if (index < 0) throw hostError("UnknownTurn", "Pi does not know that turn.", "invalid_request");
               if (index === session.turns.length - 1) return { ok: true, engineSessionId: session.engineSessionId };
+              await verifyLaunch(session.options); // Pi may reload its extensions on a fork: the file is checked again first
               // Pi's fork starts a new session just before the named user message, so the turn after `toTurn` is the one dropped.
               const forked = await call(session, { type: "fork", entryId: session.turns[index + 1] }, 60_000);
               if (forked?.cancelled === true) return { ok: false };
@@ -839,7 +1065,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                 throw hostError("PiSession", "Pi fork did not return a persisted session file.", "engine");
               }
               session.engineSessionId = file;
-              const entries = await call(session, { type: "get_entries" });
+              const entries = await readEntries(session);
               session.leaf = str(entries, "leafId");
               session.turns = branchTurns(entries).slice(0, index + 1);
               return { ok: true, engineSessionId: file };
@@ -854,14 +1080,9 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                 return piModels(listed, state);
               }
               // Without a session, host-wide like Muse: a throwaway `pi --mode rpc --no-session --offline` lists what Pi reports and is stopped.
-              const session = {
-                id: undefined, cwd: request.cwd, options: {}, proc: undefined, pending: new Map(), nextId: 0, run: null, compacting: false,
-                closing: false, broken: false, ephemeral: true,
-              };
-              session.proc = startProcess({ cwd: request.cwd, options: { piPath: request.piPath, args: request.args }, confinement: request.confinement }, session);
-              void pump(session);
-              void Promise.resolve(session.proc.exited).then((exit) =>
-                exit?.error ? lose(session, exit.error, spawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
+              const session = await throwaway(
+                { cwd: request.cwd, options: { piPath: request.piPath, args: request.args, extensionPath: request.extensionPath, extensionSha256: request.extensionSha256 }, confinement: request.confinement },
+                { ephemeral: true },
               );
               try {
                 const state = await call(session, { type: "get_state" }, startTimeoutMs);
@@ -872,6 +1093,60 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               } finally {
                 await closeProcess(session);
               }
+            }
+            case "fork": {
+              // A copy of the session in a new file (T3 adapter.ts forkThread and forkSessionIntoCwd): a throwaway `pi --fork <file>` is cut
+              // before the turn after `atTurn` (or not cut at all), and its session file is the result. The open session is left alone.
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              if (session.run) throw hostError("RunInProgress", "Cannot fork while a run is active.", "invalid_request");
+              let before;
+              if (request.atTurn !== undefined) {
+                const index = session.turns.indexOf(request.atTurn);
+                if (index < 0) throw hostError("UnknownTurn", "Pi does not know that turn.", "invalid_request");
+                before = session.turns[index + 1]; // nothing after the latest turn: the whole session is copied
+              }
+              const source = session.engineSessionId;
+              const copy = await throwaway({ cwd: session.cwd, options: session.options, confinement: session.confinement }, { forkFrom: source });
+              let uncut; // the full copy Pi's own `--fork` writes before the cut; only this process's, only when a cut follows
+              let kept;
+              try {
+                if (before !== undefined) {
+                  uncut = str(await call(copy, { type: "get_state" }), "sessionFile");
+                  const forked = await call(copy, { type: "fork", entryId: before }, 60_000);
+                  if (forked?.cancelled === true) throw hostError("PiForkCancelled", "A Pi extension cancelled the session fork.", "engine");
+                }
+                const file = str(await call(copy, { type: "get_state" }), "sessionFile");
+                if (file === undefined || file === source) throw hostError("PiSession", "Pi fork did not create a distinct session file.", "engine");
+                kept = file;
+                return { engineSessionId: file };
+              } catch (cause) {
+                throw owned.has(cause) ? cause : spawnError(cause);
+              } finally {
+                await closeProcess(copy);
+                if (uncut !== undefined) await removeUncutCopy(uncut, source, kept);
+              }
+            }
+            case "usage": {
+              // The last finished run's total, plus Pi's own counters from `get_session_stats` (T3 adapter.ts tokenUsageFromStats).
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              let stats = null;
+              try {
+                stats = piStats(await call(session, { type: "get_session_stats" }, probeTimeoutMs));
+              } catch (cause) {
+                if (session.broken) throw cause; // a lost Pi is an error; an older Pi without the command, or a slow one, only has no counters
+              }
+              return { usage: session.lastUsage ?? null, limits: null, stats };
+            }
+            case "readHistory": {
+              // `get_messages` holds only the active branch (T3 adapter.ts readThreadSnapshot); the messages go back as Pi shaped them.
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              const data = await call(session, { type: "get_messages" });
+              if (!Array.isArray(data?.messages)) throw hostError("PiHistory", "Pi returned no message list.", "engine");
+              if (JSON.stringify(data.messages).length > HISTORY_BUDGET_BYTES) throw hostError("HistoryTooLarge", "This conversation is too large to read in one piece.", "host");
+              return data.messages;
             }
             case "closeSession": {
               const session = sessions.get(request.sessionId);

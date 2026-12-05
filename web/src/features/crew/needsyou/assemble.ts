@@ -11,9 +11,10 @@ import { modeName, plural } from "../autopilot/approvals/areas";
 import { stopOf } from "../autopilot/approvals/ledger";
 import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
+import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
 import { diskLowOf, diskSentence, NO_WORKER_RAN } from "../tool";
-import { KIND_FILTER, NEEDS_KINDS, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
+import { KIND_FILTER, NEEDS_KINDS, NO_CHIP, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
 
 const time = (text: string | null | undefined) => {
   const at = text ? Date.parse(text) : Number.NaN;
@@ -23,12 +24,28 @@ const time = (text: string | null | undefined) => {
 /** The service's own kind, id and dismissible flag a shared-read row keeps, so its Dismiss can address the route. */
 const shared = (item: NeedsYouItem) => ({ serviceKind: item.kind, serviceId: item.id, dismissible: item.dismissible });
 
+/** What a row says when the service sent no name for its task or merge. A raw id is never a title: ids stay in `ref` and `serviceId`. */
+export const A_TASK = "A task";
+export const A_MERGE = "A merge";
+
+/** A merge's candidate when it is words (a branch name), never when it is an id or a commit hash. */
+const readable = (text?: string | null): string | null => {
+  const t = text?.trim();
+  return t && !/^sha256:/.test(t) && !/^[0-9a-f]{40,64}$/i.test(t) ? t : null;
+};
+
+/** An item's own title, trimmed; null when the service sent none or only an id. */
+const nameOf = (item: { name?: string | null; id: string }): string | null => {
+  const name = item.name?.trim();
+  return name && name !== item.id && !/^sha256:/.test(name) ? name : null;
+};
+
 /** Existing approval-one-vendor frame, pinned to design Git a582a9ba4fb9.
  * Ordinary notices have Sign in and Dismiss; guarded-command authority is separate. */
 export function secondEngineItems(notices: AutopilotSecondEngineNotice[]): NeedsItem[] {
   return notices.map((notice) => ({
     id: `second-engine:${notice.id}`, kind: "denied", title: `Sign in to a second engine to allow: ${notice.target}`,
-    risk: null, undo: null, from: `Task ${notice.task_id}`, since: time(notice.at),
+    risk: null, undo: null, from: A_TASK, since: time(notice.at),
     cost: "The worker is told to take another approach, and the rest of the crew carries on.",
     actions: [{ key: "sign-in", label: "Sign in to a second engine", primary: true }, { key: "dismiss", label: "Dismiss" }],
     ref: String(notice.id),
@@ -47,7 +64,7 @@ export function heldItems(rows: ApprovalRow[], now: number): NeedsItem[] {
         title: row.title,
         risk: null,
         undo: null,
-        from: `Task ${row.taskId ?? ""}`.trim(),
+        from: A_TASK,
         cost: null,
         since: row.at ? (time(row.at) ?? now) : null,
         actions: [
@@ -89,10 +106,10 @@ export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
         id: `task:${card.id}`,
         kind: "could_not_start" as const,
         // The task's name: the narrow card's title (its kind label says "Could not start"). The wide row keeps the drawn frame's "Could not start" in bold (NeedsRow).
-        title: card.name?.trim() || card.id,
+        title: nameOf(card) ?? A_TASK,
         risk: null,
         undo: null,
-        from: `Task ${card.name?.trim() || card.id}${card.engine ? ` · ${card.engine}` : ""}`,
+        from: `${nameOf(card) ?? A_TASK}${card.engine ? ` · ${card.engine}` : ""}`,
         cost: lowDisk ? diskSentence(lowDisk.free_bytes, lowDisk.floor_gb) : (card.reason?.trim() || NEVER_RAN),
         hint: lowDisk ? NO_WORKER_RAN : undefined,
         since: time(card.updated_at),
@@ -101,6 +118,10 @@ export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
           ? [{ key: "dismiss" as const, label: "Dismiss" }]
           : [{ key: "retry" as const, label: "Retry on another engine", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
         ref: card.id,
+        // The field's own item for this task has the task's id; its Dismiss asks the service.
+        serviceKind: "could_not_start" as const,
+        serviceId: card.id,
+        dismissible: true,
       };
     });
 }
@@ -117,7 +138,7 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
   return read.items
     .filter((item) => item.kind === "could_not_stop")
     .map((item) => {
-      const name = item.name?.trim() || `Task ${item.id}`;
+      const name = nameOf(item) ?? A_TASK;
       const engine = [item.engine, item.model].filter(Boolean).join(" · ");
       return {
         id: `stuck:${item.id}`,
@@ -125,7 +146,7 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
         title: name,
         risk: null,
         undo: null,
-        from: engine || `Task ${item.id}`,
+        from: engine || A_TASK,
         cost: item.reason?.trim() || WORKER_MAY_RUN,
         since: time(item.since),
         ...(item.engine ? { engine: item.engine } : {}),
@@ -154,10 +175,10 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
       return {
         id: `merge-gate:${item.id}`,
         kind: "merge" as const,
-        title: item.name?.trim() || `Task ${item.id}`,
+        title: nameOf(item) ?? A_MERGE,
         risk: null,
         undo: null,
-        from: engine || `Task ${item.id}`,
+        from: engine || A_TASK,
         cost: item.reason?.trim() || MERGE_GATE,
         since: time(item.since),
         ...(item.engine ? { engine: item.engine } : {}),
@@ -169,11 +190,81 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     });
 }
 
+/** The service's own sentence for a manual check, when its item carries none. */
+export const MANUAL_CHECK = "A check only a person can make is waiting.";
+
+/**
+ * A task whose worker is held on a check only a person can make (`manual_check`, needs-one-source-inbox-manual-check): one task row
+ * with the task's name, its id and the item's own scrubbed reason. Open the check goes to the task page, where the person passes
+ * or fails the check; it writes nothing. Not dismissible: the wait ends when the check is decided. No chip, no waiting time, risk or path.
+ */
+export function manualCheckItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items
+    .filter((item) => item.kind === "manual_check")
+    .map((item) => ({
+      id: `manual-check:${item.id}`,
+      kind: "manual_check" as const,
+      title: nameOf(item) ?? A_TASK,
+      risk: null,
+      undo: null,
+      from: A_TASK,
+      cost: item.reason?.trim() || MANUAL_CHECK,
+      since: null,
+      ...shared(item),
+      actions: [{ key: "open-check" as const, label: "Open the check", primary: true }],
+      ref: item.id,
+      ...(item.project_id ? { project: item.project_id } : {}),
+    }));
+}
+
+/** How long a terminal has been silent, in the frames' words: "38 s", "1 min", "2 h". */
+export function silenceWords(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+}
+
+/**
+ * An engine console that stopped and waits for the person (`attention-inbox`, `attention-inbox-secret`; docs/cli-agent-attention.md).
+ * One row per terminal. The title says what the engine wants, the line under it is "Thread · terminal", and the cost line is the
+ * terminal's own last line as plain text with how long it has been silent. A secret shows only the prompt's label and the sentence
+ * that says where to type it. Open terminal goes to the thread and brings the terminal forward and writes nothing; Dismiss hides the
+ * row on this device only. There is no Answer here: answering stays in the thread. No chip, no risk, no path.
+ */
+export function terminalAttentionItems(waits: readonly TerminalWait[], threadTitle: (threadId: string) => string, now: number): NeedsItem[] {
+  return waits.map((wait) => {
+    const what = wait.kind === "secret" ? "asked for a password" : wait.kind === "yes_no" ? "is waiting for yes or no" : "is waiting for an answer";
+    const tail = wait.kind === "secret" ? SECRET_WHY : `It stopped printing ${silenceWords(now - wait.since)} ago`;
+    return {
+      id: `terminal:${wait.id}`,
+      kind: "terminal_attention" as const,
+      title: `${wait.engine} ${what}`,
+      risk: null,
+      undo: null,
+      from: `${threadTitle(wait.threadId).trim() || "Thread"} · terminal “${wait.terminalTitle}”`,
+      cost: [wait.line, tail].filter((part) => part !== "").join(" · "),
+      since: wait.since,
+      actions: [
+        { key: "open-terminal" as const, label: "Open terminal", primary: true },
+        { key: "dismiss" as const, label: "Dismiss" },
+      ],
+      ref: wait.terminalId,
+      thread: wait.threadId,
+      engine: wait.engine,
+    };
+  });
+}
+
 /** The risk word the Inbox's own rows carry when a read names one, as the frames draw it ("Medium risk"). */
 const RISK_WORDS: Record<string, string> = { high: "High risk", medium: "Medium risk", low: "Low risk" };
 
 /** The design's line for a merge that landed and waits for the person's review, the board's one needs-you line for the same wait. */
 export const MERGE_WAITING = "The merge waits for you";
+
+/** The words of a break the crew was not certain enough to revert (the Main row's title and line), also said by the merge's own row. */
+const MAIN_BROKE = "Main broke and the cause isn’t certain";
+const MAIN_KEPT = "Nothing has been reverted. Main stays as it is until you choose.";
 
 /**
  * A merge that landed and waits for the person's review (`merge_waiting`, needs-one-source-inbox's row 3): a Merges row whose one
@@ -190,15 +281,17 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
       // The queue's own risk is the row's risk, so a high-risk merge ranks ahead of a low-risk row instead of beside the
       // rows that state none. Only a word this inbox draws counts; an unknown one stays null, as a missing queue entry does.
       const risk: NeedsItem["risk"] = merge?.risk && RISK_WORDS[merge.risk] ? merge.risk : null;
+      // The watch found main broken and the crew was not certain of the cause: the one row says so, in the words the Main row had.
+      const broken = merge?.needs_person != null && merge.needs_person !== "";
       const named = [merge?.engine, merge?.model, risk ? RISK_WORDS[risk] : null].filter(Boolean).join(" · ");
       return {
         id: `merge-wait:${item.id}`,
         kind: "merge" as const,
-        title: merge?.candidate?.trim() || `Task ${item.id}`,
+        title: nameOf(item) ?? readable(merge?.candidate) ?? A_MERGE,
         risk,
         undo: null,
-        from: named || `Task ${item.id}`,
-        cost: MERGE_WAITING,
+        from: named || A_TASK,
+        cost: broken ? `${MERGE_WAITING}. ${MAIN_BROKE}. ${MAIN_KEPT}` : MERGE_WAITING,
         since: time(item.since),
         ...(merge?.engine ? { engine: merge.engine } : {}),
         ...shared(item),
@@ -229,7 +322,7 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
       title: "Stopped: its worker stopped twice",
       risk: null,
       undo: null,
-      from: `Task ${item.id}`,
+      from: nameOf(item) ?? A_TASK,
       cost: item.reason?.trim() || WORKER_STOPPED_TWICE,
       since: time(item.since),
       hint: STOP_HINT,
@@ -240,11 +333,16 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
     }));
 }
 
+/** The titles of a `task_needs_person` row: a wait the checks left to a person (`checks_undecided`, nobody asked anything), and a worker's question. */
+export const UNDECIDED_TITLE = "Needs your decision";
+export const QUESTION_TITLE = "Asked you a question";
+
 /** The sentence of the design when the service's question item carries no line of its own. */
 export const QUESTION_WAITING = "The worker is waiting for your answer.";
 
 /**
- * A task whose worker asked the person a question (`task_needs_person`). The row shows the service's own redacted question line and
+ * A task whose worker asked the person a question (`task_needs_person`), or whose checks could not decide it (`checks_undecided`,
+ * titled "Needs your decision" because nothing was asked; it is the same row otherwise). The row shows the service's own redacted question line and
  * opens the lead thread it was asked in, when the task has one. Nothing in the app answers from the Inbox, so there is no Answer;
  * the service clears the item when the question is answered, so there is no Dismiss either. A task with no lead thread has nowhere
  * to open and keeps no actions.
@@ -255,10 +353,10 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     .map((item) => ({
       id: `question:${item.id}`,
       kind: "questions" as const,
-      title: "Asked you a question",
+      title: item.checks_undecided ? UNDECIDED_TITLE : QUESTION_TITLE,
       risk: null,
       undo: null,
-      from: `Task ${item.id}`,
+      from: nameOf(item) ?? A_TASK,
       cost: item.reason?.trim() || QUESTION_WAITING,
       since: time(item.since),
       ...shared(item),
@@ -269,7 +367,7 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     }));
 }
 
-/** Tasks Crew stopped on a trip wire, from `GET /api/crew/stops`. The service lists the latest wires; none says it was answered. */
+/** The words of a trip wire stop from the stops ledger (`GET /api/crew/stops`). It lists the latest wires and says nothing of an answer, so it makes no row of its own: `tripwireItems` does. */
 export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; inARun: number }): NeedsItem[] {
   return recent
     .filter((row) => row.kind === "tripwire")
@@ -282,7 +380,7 @@ export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; i
         title: stop.reason === "injected_instructions" ? "Stopped · possible injected instructions" : "Stopped · too many denials",
         risk: null,
         undo: null,
-        from: `Task ${row.task_id}`,
+        from: A_TASK,
         // The reason in words, as Crew Designs v37 words it.
         cost:
           stop.reason === "injected_instructions"
@@ -296,18 +394,59 @@ export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; i
     });
 }
 
-/** Only a break the crew was not certain enough to revert needs the person here. Other merges wait in the Review tab, not in Needs you. */
-export function mainItems(queue: AutopilotReviewItem[]): NeedsItem[] {
+/** The service's own sentence for a trip wire stop, when its item carries none. */
+export const TRIPWIRE_STOP = "A trip wire stopped the task.";
+
+/**
+ * A task a trip wire (or its budget) stopped: one row for each `tripwire_stop` item of the needs-you field, which is the only thing
+ * that says a stop waits (a dismissed stop leaves the field, so it leaves the Inbox and the sidebar's count with it). The stops
+ * ledger only words a row: when it lists a trip wire for the same task, the row keeps its title and its count of denials
+ * (`stopItems`); a stop it does not list (a budget stop writes no ledger row, or the ledger could not be read) keeps the field's own
+ * sentence. Dismiss asks the service (`serviceKind`, `serviceId`), never a local hide.
+ */
+export function tripwireItems(read: { items: NeedsYouItem[] }, recent: AutopilotLogRow[] | undefined, limits: { inARow: number; inARun: number }): NeedsItem[] {
+  const worded = recent ? stopItems(recent, limits) : [];
+  return read.items
+    .filter((item) => item.kind === "tripwire_stop")
+    .map((item) => {
+      // The latest ledger row of this task.
+      const row = worded.filter((one) => one.ref === item.id).reduce<NeedsItem | null>((latest, one) => (latest && (latest.since ?? 0) > (one.since ?? 0) ? latest : one), null);
+      const reason = item.reason?.trim() || TRIPWIRE_STOP;
+      return {
+        id: `stop:${item.id}:${item.since}`,
+        kind: "stopped" as const,
+        title: row?.title ?? (/budget/i.test(reason) ? "Stopped · budget" : "Stopped"),
+        risk: null,
+        undo: null,
+        from: nameOf(item) ?? A_TASK,
+        cost: row?.cost ?? reason,
+        since: time(item.since),
+        hint: STOP_HINT,
+        ...shared(item),
+        actions: [{ key: "open" as const, label: "Open", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
+        ref: item.id,
+        ...(item.project_id ? { project: item.project_id } : {}),
+      };
+    });
+}
+
+/**
+ * Only a break the crew was not certain enough to revert needs the person here. Other merges wait in the Review tab, not in Needs you.
+ * A merge the needs-you field already names (`merge_waiting`) is that one row (`mergeWaitItems`, which says the break in words), so
+ * the Review queue's read of the same merge draws no second one. Without the field's read (an older service) the Main row stands.
+ */
+export function mainItems(queue: AutopilotReviewItem[], field?: { items: NeedsYouItem[] }): NeedsItem[] {
+  const named = new Set((field?.items ?? []).filter((item) => item.kind === "merge_waiting").map((item) => item.id));
   return queue
-    .filter((item) => item.needs_person != null && item.needs_person !== "")
+    .filter((item) => item.needs_person != null && item.needs_person !== "" && !named.has(item.task_id))
     .map((item) => ({
       id: `main:${item.task_id}`,
       kind: "main" as const,
-      title: "Main broke and the cause isn’t certain",
+      title: MAIN_BROKE,
       risk: item.risk as Risk,
       undo: null,
       from: `Watch on main · ${item.merge_commit.slice(0, 7)}`,
-      cost: "Nothing has been reverted. Main stays as it is until you choose.",
+      cost: MAIN_KEPT,
       overdue: item.overdue,
       since: item.merged_unix ? item.merged_unix * 1000 : null,
       actions: [{ key: "open" as const, label: "Open", primary: true }],
@@ -371,7 +510,7 @@ const STREAK = /^(\d+) checks? in a row/;
  */
 export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, string> }): NeedsItem[] {
   return read.items.map((item) => {
-    const name = read.names[item.crew_id ?? item.id] ?? item.id;
+    const name = read.names[item.crew_id ?? item.id] ?? "A watch";
     const reason = item.reason?.trim() || (item.kind === "watch_failing" ? "The watch’s command is failing." : "Checks in a row could not run.");
     const streak = item.kind === "watch_could_not_run" ? STREAK.exec(reason)?.[1] : undefined;
     const failing = item.kind === "watch_failing";
@@ -450,7 +589,7 @@ export function rank(items: NeedsItem[]): NeedsItem[] {
 
 /** The filter chips: one for each kind that has an item, in the designs' order. */
 export function viewOf(items: NeedsItem[]): NeedsView {
-  const filters = NEEDS_KINDS.flatMap((kind) => {
+  const filters = NEEDS_KINDS.filter((kind) => !NO_CHIP.has(kind)).flatMap((kind) => {
     const count = items.filter((item) => item.kind === kind).length;
     return count ? [{ kind, label: KIND_FILTER[kind], count }] : [];
   });

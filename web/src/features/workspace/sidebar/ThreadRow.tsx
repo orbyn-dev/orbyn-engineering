@@ -15,6 +15,7 @@ import { createLongPress } from "./longPress";
 import { createSwipeReveal } from "./swipeReveal";
 import { threadRunState } from "./RunState";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
+import { warmThread } from "../../../product/state/threadLogs";
 
 const DONE_WINDOW_MS = 5 * 60_000;
 const HOVER_DELAY_MS = 150;
@@ -449,6 +450,7 @@ export function ThreadRow({
           actions.onClick(event, thread);
         }}
         onPointerDown={(event) => {
+          warmThread(thread.id);
           stopHover();
           longPress.down(event);
           swipe.down(event);
@@ -467,6 +469,7 @@ export function ThreadRow({
           swipe.end();
         }}
         onFocus={(event) => {
+          warmThread(thread.id);
           actions.onRowFocus(thread.id);
           if (!event.currentTarget.matches(":focus-visible")) return;
           startHover(event.currentTarget.getBoundingClientRect());
@@ -477,6 +480,7 @@ export function ThreadRow({
         }}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
+          warmThread(thread.id);
           menuFromRow.current = false;
           startHover(event.currentTarget.getBoundingClientRect());
         }}

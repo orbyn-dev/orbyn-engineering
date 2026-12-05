@@ -84,7 +84,8 @@ fn known_template(template: &str) -> bool {
 }
 
 /// The top-level entries of `HEAD` a run may write: a folder as `name/**`, a file by its name. `.git`, `.github` and `.orbyn` are
-/// left out, and so is anything the task format cannot name.
+/// left out, and so is anything the task format cannot name (a `:` or a control character). Square brackets are plain text: `[id].tsx`
+/// and `[locale]/**` are listed like any other name, and no name can spell a worker directive because `:` is never allowed.
 pub(super) async fn write_entries(root: &std::path::Path) -> Result<Vec<String>> {
     let listing = match crate::source_control::git::git_hardened(root, &["ls-tree", "-z", "HEAD"])
         .await

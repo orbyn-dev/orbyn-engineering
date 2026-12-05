@@ -19,7 +19,8 @@ import { RunTab } from "../../crew";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
-import { pullsApi } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
+import { pullsApi, pullsIn } from "../api";
 import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
 import { forgeName, numberLabel } from "../../../product/pulls/labels";
 import { useVisibleProjects } from "../../../product/state/workspace";
@@ -60,14 +61,15 @@ export function PullDetail({
   onOpen?(number: number): void;
 }) {
   const changed = pullChanged(projectId, number);
-  const detail = useAsync(`pull:${projectId}:${number}`, (signal, how) => pullsApi.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, (signal, how) => api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
   const page = layout === "page";
   // What the page layout adds beside the detail: files, checks, the details the list also reads, and who is signed in.
-  const fileList = useAsync(`pull-files:${projectId}:${number}:${page}`, (signal) => (page ? pullsApi.files(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
-  const checkList = useAsync(`pull-checklist:${projectId}:${number}:${page}`, (signal) => (page ? pullsApi.checks(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
+  const fileList = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}`, (signal) => (page ? api.files(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
+  const checkList = useAsync(`pull-checklist:${projectId}${repoPart(repoId)}:${number}:${page}`, (signal) => (page ? api.checks(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
   const revision = detail.data?.pull.updated_at ?? null;
   const extras = useAsync(`pull-extras:${projectId}:${number}:${page}:${detail.data ? "loaded" : "pending"}:${revision}`, (signal, how) =>
-    page && detail.data ? pullsApi.details({ pulls: [{ project_id: projectId, number, updated_at: revision }], fresh: how.force }, signal) : Promise.resolve({ details: [], paused: [] }),
+    page && detail.data && !repoId ? pullsApi.details({ pulls: [{ project_id: projectId, number, updated_at: revision }], fresh: how.force }, signal) : Promise.resolve({ details: [], paused: [] }),
     { refreshOn: changed },
   );
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
@@ -148,8 +150,8 @@ export function PullDetail({
       pushToast(`Couldn't do that. ${toFailure(failure).message}`);
     }
   };
-  const update = (change: Parameters<typeof pullsApi.update>[2], done: string) => run(pullsApi.update(projectId, number, change), done);
-  const act = (action: string, done: string) => run(pullsApi.action(projectId, number, action), done);
+  const update = (change: Parameters<typeof pullsApi.update>[2], done: string) => run(api.update(projectId, number, change), done);
+  const act = (action: string, done: string) => run(api.action(projectId, number, action), done);
   const engine = engines?.find((entry) => entry.installed)?.id;
   const work = async () => {
     if (!engine) {
@@ -157,7 +159,7 @@ export function PullDetail({
       return;
     }
     try {
-      const thread = await pullsApi.work(projectId, number, engine);
+      const thread = await api.work(projectId, number, engine);
       await refreshAll();
       navigate({ name: "thread", id: thread.id });
     } catch (failure) {
@@ -166,7 +168,7 @@ export function PullDetail({
   };
   const checkout = async (worktree: boolean) => {
     try {
-      const done = await pullsApi.checkout(projectId, number, worktree);
+      const done = await api.checkout(projectId, number, worktree);
       pushToast(done.warning ?? `Checked out ${done.branch}`);
     } catch (failure) {
       pushToast(`Couldn't check it out. ${toFailure(failure).message}`);
@@ -230,8 +232,8 @@ export function PullDetail({
       title="Reviewers"
       chosen={current.reviewers}
       refreshTopic={`pull-people:${projectId}`}
-      load={(signal) => pullsApi.reviewerCandidates(projectId, signal)}
-      save={(add, remove) => pullsApi.setReviewers(projectId, number, add, remove).then(detail.reload)}
+      load={(signal) => api.reviewerCandidates(projectId, signal)}
+      save={(add, remove) => api.setReviewers(projectId, number, add, remove).then(detail.reload)}
     />
   );
   const labels = (
@@ -239,8 +241,8 @@ export function PullDetail({
       title="Labels"
       chosen={pull.labels}
       refreshTopic={`pull-people:${projectId}`}
-      load={(signal) => pullsApi.labelCandidates(projectId, signal)}
-      save={(add, remove) => pullsApi.setLabels(projectId, number, add, remove).then(detail.reload)}
+      load={(signal) => api.labelCandidates(projectId, signal)}
+      save={(add, remove) => api.setLabels(projectId, number, add, remove).then(detail.reload)}
     />
   );
   const description = <Description detail={current} projectId={projectId} onSave={(body) => update({ body }, "Description saved")} />;
@@ -261,7 +263,7 @@ export function PullDetail({
           tone="danger"
           cancelFocus
           onClose={() => setConfirm(null)}
-          onConfirm={() => run(pullsApi.action(projectId, number, confirm), confirm === "close" ? "Closed" : "Branch deleted")}
+          onConfirm={() => run(api.action(projectId, number, confirm), confirm === "close" ? "Closed" : "Branch deleted")}
         >
           <p>{confirm === "close" ? `${pull.title} is closed without merging. It can be reopened.` : `${pull.head} is deleted from the forge.`}</p>
         </ConfirmDialog>
@@ -393,7 +395,7 @@ export function PullDetail({
   const mineAsked = requested !== null || mine?.viewer_review_state === "changes_requested";
   const askedHint = requestedByMeHint(gate.hint, mineAsked) ?? mergeHint;
   const submitReview = (event: "approve" | "request_changes") =>
-    run(pullsApi.review(projectId, number, event, ""), event === "approve" ? "Approved" : "Changes requested");
+    run(api.review(projectId, number, event, ""), event === "approve" ? "Approved" : "Changes requested");
   const forgeLink = (
     <a className="btn btn-secondary btn-small pull-forge" href={pull.url} target="_blank" rel="noreferrer" aria-disabled={offline || undefined} tabIndex={offline ? -1 : undefined} onClick={(event) => offline && event.preventDefault()}>
       Open on {forge === "The host" ? "the forge" : forge}
@@ -500,7 +502,7 @@ export function PullDetail({
                   <TimelineList events={activity as TimelineRead} />
                 </>
               ) : tab === "run" && runTask !== null ? (
-                <RunTab task={runTask} pull={number} />
+                <RunTab task={runTask} pull={number} currentHead={current.head_sha} />
               ) : tab === "run" ? (
                 <Loading label="Opening the run page" />
               ) : (

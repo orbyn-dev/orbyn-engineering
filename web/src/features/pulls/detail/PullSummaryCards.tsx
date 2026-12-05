@@ -9,7 +9,8 @@ import { Button, IconButton, Pill } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { Markdown } from "../../content";
-import { pullsApi } from "../api";
+import { pullsIn } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
 
 const checkIcon = (check: PullCheck) =>
   check.state === "pass" ? (
@@ -28,11 +29,12 @@ const waitingRun = (check: PullCheck): number | null => {
 };
 
 export function Checks({ projectId, number }: { projectId: string; number: number }) {
-  const checks = useAsync(`pull-checks:${projectId}:${number}`, (signal) => pullsApi.checks(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const checks = useAsync(`pull-checks:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.checks(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
   const pushToast = useUi((state) => state.pushToast);
   if (checks.status !== "ready" || checks.data.length === 0) return null;
   const approve = (run: number) => {
-    pullsApi.approveWorkflow(projectId, run).then(
+    api.approveWorkflow(projectId, run).then(
       () => {
         pushToast("Workflow approved");
         checks.reload();
@@ -85,7 +87,7 @@ export function People({
   save(add: string[], remove: string[]): Promise<void>;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const candidates = useAsync(`pull-${title}:${refreshTopic ?? ""}`, load, { refreshOn: refreshTopic ? topics(refreshTopic) : undefined });
+  const candidates = useAsync(`pull-${title}${repoPart(usePullRepo())}:${refreshTopic ?? ""}`, load, { refreshOn: refreshTopic ? topics(refreshTopic) : undefined });
   const pushToast = useUi((state) => state.pushToast);
   const change = (add: string[], remove: string[]) => {
     save(add, remove).catch((failure: unknown) => pushToast(`Couldn't change that. ${toFailure(failure).message}`));

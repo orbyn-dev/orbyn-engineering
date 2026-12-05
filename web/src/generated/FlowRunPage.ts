@@ -2,6 +2,7 @@
 import type { FlowRunCheck } from "./FlowRunCheck";
 import type { FlowRunPrompt } from "./FlowRunPrompt";
 import type { FlowRunPull } from "./FlowRunPull";
+import type { FlowRunStep } from "./FlowRunStep";
 
 /**
  * One work task's run as its own page shows it. A read: no write, no process, no file. It is listed in
@@ -28,6 +29,10 @@ not_verified: Array<string>,
  * The commit the checks ran on.
  */
 commit?: string | null, pull?: FlowRunPull | null, 
+/**
+ * The worker's last plan, at most 30 steps. Absent when its engine reported none: the page never invents one.
+ */
+plan?: Array<FlowRunStep> | null, 
 /**
  * A list or a check's text was cut at its cap.
  */

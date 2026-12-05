@@ -62,7 +62,7 @@ it("s-providers: the page ends with Add provider, Check again, Agent history imp
   expect(await screen.findByRole("button", { name: "Add provider" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
   expect(screen.getByText("Agent history import")).toBeVisible();
-  expect(screen.getByText("Bring in sessions you ran in Claude Code or Codex outside Orbyn")).toBeVisible();
+  expect(screen.getByText("Finds sessions your coding agents kept on this computer from before Orbyn and imports the ones you choose as threads. Nothing is changed in the agent’s own history.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Import…" })).toBeVisible();
   expect(screen.getByText("ACP registry")).toBeVisible();
   expect(screen.getByText("Add other agents that speak ACP")).toBeVisible();
