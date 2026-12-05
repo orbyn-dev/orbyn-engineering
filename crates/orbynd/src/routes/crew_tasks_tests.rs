@@ -622,7 +622,7 @@ async fn a_pull_requests_run_link_names_the_task_that_made_it_and_nothing_else()
 
 #[tokio::test]
 async fn the_run_read_names_the_pull_requests_address_and_published_head() {
-    let app = served(true).await;
+    let app = serve("run-url", true, false).await;
     let (task, _) = seed_task(&app.core, "run-url");
     app.core
         .store
