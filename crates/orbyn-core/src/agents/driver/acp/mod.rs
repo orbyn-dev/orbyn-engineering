@@ -48,6 +48,14 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// ACP's JSON-RPC code for a call the agent serves only after a sign-in. The message it
 /// carries is the agent's own and is never taken as the reason.
 const AUTH_REQUIRED: i64 = -32000;
+/// JSON-RPC's code for a request an agent will not serve. It is generic, so it says nothing
+/// about a sign-in by itself: it counts only beside words that name one.
+const INVALID_REQUEST: i64 = -32600;
+/// fx answers its handshake with [`INVALID_REQUEST`] and the remedy in its message, because
+/// it fails before it advertises any auth method to read instead. These are its words for
+/// that remedy; another invalid request says something else, and stays a plain failure.
+const FX_ENGINE_ID: &str = "fx";
+const FX_SIGN_IN_WORDS: &[&str] = &["fx login", "ai_gateway_api_key"];
 /// How many models one probe tries, and how long it may take over them.
 const MAX_PROBED_MODELS: usize = 24;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -70,6 +78,8 @@ const MAX_REASON_CHARS: usize = 160;
 /// note is shown to the person and must not carry an engine's raw output.
 struct StartFailure {
     error: Box<CoreError>,
+    /// The code the agent answered with, when it answered at all.
+    code: Option<i64>,
     /// The agent answered with ACP's auth-required code.
     auth_required: bool,
     reason: String,
@@ -77,11 +87,13 @@ struct StartFailure {
 
 impl StartFailure {
     /// A failure the RPC layer reported, with a stage the core wrote. The code is the
-    /// only thing read from the agent.
+    /// only thing read from the agent, unless [`Self::words_name_a_sign_in`] finds that the
+    /// agent speaks the sign-in itself.
     fn agent(error: RpcCallError, reason: &'static str) -> Self {
         let RpcCallError { code, error } = error;
         Self {
             error: Box::new(error),
+            code,
             auth_required: code == Some(AUTH_REQUIRED),
             reason: reason.to_owned(),
         }
@@ -93,6 +105,7 @@ impl StartFailure {
         let reason = short_reason(&error);
         Self {
             error: Box::new(error),
+            code: None,
             auth_required: false,
             reason,
         }
@@ -103,6 +116,7 @@ impl StartFailure {
     fn core_at(error: CoreError, reason: &'static str) -> Self {
         Self {
             error: Box::new(error),
+            code: None,
             auth_required: false,
             reason: reason.to_owned(),
         }
@@ -111,9 +125,28 @@ impl StartFailure {
     fn restore(failure: RestoreFailure) -> Self {
         Self {
             error: failure.error,
+            code: None,
             auth_required: failure.auth_required,
             reason: "the agent did not reopen the session".to_owned(),
         }
+    }
+
+    /// Whether this failure says the engine has no usable sign-in. ACP's auth-required code
+    /// carries that for every engine. A generic code says nothing, so it counts only beside
+    /// the words of the one engine that names its sign-in there.
+    fn sign_in_needed(&self, engine_id: &str) -> bool {
+        self.auth_required || self.words_name_a_sign_in(engine_id)
+    }
+
+    /// The narrow case the code cannot carry: [`INVALID_REQUEST`] from fx, whose message
+    /// names the gateway sign-in it wants. Any other message with that code, from fx or any
+    /// other engine, stays a plain failure.
+    fn words_name_a_sign_in(&self, engine_id: &str) -> bool {
+        if self.code != Some(INVALID_REQUEST) || engine_id != FX_ENGINE_ID {
+            return false;
+        }
+        let message = self.error.to_string().to_lowercase();
+        FX_SIGN_IN_WORDS.iter().any(|words| message.contains(words))
     }
 }
 
@@ -140,7 +173,7 @@ fn short_reason(error: &CoreError) -> String {
 /// Writes the core's sentence for a start failure, keyed by the engine id the sign-in
 /// capture uses. An agent's own words never reach it.
 fn note_start_failure(id: &str, name: &str, failure: &StartFailure) {
-    let (kind, message) = if failure.auth_required {
+    let (kind, message) = if failure.sign_in_needed(id) {
         (
             EngineStartIssueKind::SignedOut,
             match known_sign_in(id) {
@@ -556,6 +589,13 @@ async fn run_protocol(
                 EngineOutcome::Cancelled
             } else if matches!(&*failure.error, CoreError::SessionLost) {
                 EngineOutcome::SessionLost
+            } else if failure.words_name_a_sign_in(&notes.id) {
+                // The run layer reads a sign-in from the core's own words, and this engine
+                // refuses its handshake in its own. Say it in the core's, so the run ends with
+                // the sign-in event and the guidance, not a bare engine failure.
+                EngineOutcome::Failed(crate::agents::driver::diagnostics::sign_in_sentence(
+                    known_sign_in(&notes.id).as_deref(),
+                ))
             } else {
                 EngineOutcome::Failed(crate::agents::driver::diagnostics::outward(
                     &failure.error.to_string(),

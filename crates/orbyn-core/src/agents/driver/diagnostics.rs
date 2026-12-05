@@ -195,6 +195,13 @@ pub fn failure_message(text: &str, sign_in: Option<&str>) -> String {
     if !is_sign_in_failure(&cleaned) {
         return cleaned;
     }
+    sign_in_sentence(sign_in)
+}
+
+/// The core's own sentence for a run that failed for want of a sign-in, naming the
+/// engine's command when Orbyn has it. The words are the ones [`is_sign_in_failure`]
+/// reads back, so a driver whose engine says it differently can say it in the core's.
+pub fn sign_in_sentence(sign_in: Option<&str>) -> String {
     match sign_in {
         Some(command) => format!("This engine is not signed in. Run `{command}`, then try again."),
         None => {

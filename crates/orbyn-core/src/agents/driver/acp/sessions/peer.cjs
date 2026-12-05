@@ -22,6 +22,12 @@ readline.createInterface({input:process.stdin}).on("line", line => {
   const id = msg.id;
   if (msg.method === "initialize") {
     if (scenario === "init-error") return send({id,error:{code:-32002,message:"Unknown session"}});
+    // fx 0.0.18 with no sign-in refuses its handshake with JSON-RPC's generic "invalid
+    // request" and names the credential it wants. The words, not the code, are the signal.
+    if (scenario === "fx-no-login") return send({id,error:{code:-32600,message:"fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY."}});
+    // The same generic code, from the same engine, for a request it cannot read: this one
+    // is a plain failure.
+    if (scenario === "invalid-request") return send({id,error:{code:-32600,message:"fx cannot read this request: unknown field in params"}});
     // Kiro 2.32.0's recorded answer (engine-host/test/fixtures/kiro/multi_turn.ndjson): version 2 in version 1's
     // shape, with list, close, delete and fork offered and Kiro's own `_meta`.
     if (scenario === "kiro-recorded") return send({id,result:{protocolVersion:2,agentCapabilities:{loadSession:true,promptCapabilities:{image:true,embeddedContext:true},mcpCapabilities:{http:true,sse:true},sessionCapabilities:{list:{},close:{},delete:{},fork:{_meta:{kiro:{messageId:true}}}},_meta:{kiro:{checkpoints:true,sessionList:true,sessionListScopes:["workspace","user"]}}},authMethods:[{id:"aws-builder-id",name:"AWS Builder ID"}]}});

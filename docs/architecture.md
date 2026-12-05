@@ -470,7 +470,11 @@ like a credential, by key name, vendor prefix or shape, is dropped whole, and a 
 its own address cannot leak one. A run that
 failed for want of a login says so and names the vendor's command, such as `claude auth
 login`, and logs `CUSTOM engine.sign_in_required`. Orbyn only names the command, under
-rule 1. A run that failed because its engine host stopped carries the stable `RUN_ERROR`
+rule 1. A sign-in is read from ACP's `-32000` code for every ACP engine, and from an
+engine's own words only where the code is generic: fx refuses its handshake with
+`-32600` and names the gateway credential it wants, so those words count for fx alone,
+and another `-32600` stays a plain failure. A run that failed because its engine host
+stopped carries the stable `RUN_ERROR`
 code `engine_host_stopped` beside its unchanged message, so a client can show the
 host-stopped banner from the code rather than matching the words. Status commands are
 bounded by time and to 256 KiB, and `claude auth status` is read for its logged-in flag

@@ -518,6 +518,54 @@ async fn an_auth_required_session_new_records_signed_out_and_a_good_open_clears_
 }
 
 #[tokio::test]
+async fn an_fx_handshake_refused_for_a_sign_in_records_signed_out() {
+    let id = "fx";
+    clear_start_issue(id);
+    let refused = Fixture::with_id(id, "fx-no-login");
+    let events = refused.run(None).await;
+    let Some(EngineEvent::Finished(EngineOutcome::Failed(message))) = events.last() else {
+        panic!("the refused handshake fails the run");
+    };
+    // The run layer raises `engine.sign_in_required` for exactly this sentence, naming the
+    // engine's command when Orbyn has it (conversation/runs/execute.rs, `is_sign_in_failure`).
+    assert!(
+        crate::agents::driver::diagnostics::is_sign_in_failure(message),
+        "{message}"
+    );
+    // A signed-out start issue is what makes the engine's status read `logged_out`
+    // (agents/engines/mod.rs, `with_start_issue`).
+    let issue = start_issue(id).expect("the refused handshake records a start issue");
+    assert_eq!(issue.kind, EngineStartIssueKind::SignedOut);
+    assert!(
+        issue.message.contains("isn't signed in"),
+        "{}",
+        issue.message
+    );
+    clear_start_issue(id);
+}
+
+#[tokio::test]
+async fn another_invalid_request_from_fx_is_still_a_plain_failure() {
+    let id = "fx";
+    clear_start_issue(id);
+    let refused = Fixture::with_id(id, "invalid-request");
+    let events = refused.run(None).await;
+    let Some(EngineEvent::Finished(EngineOutcome::Failed(message))) = events.last() else {
+        panic!("the refused handshake fails the run");
+    };
+    // -32600 is generic: without the words that name a sign-in, the run keeps the agent's
+    // failure and raises no sign-in event.
+    assert!(
+        !crate::agents::driver::diagnostics::is_sign_in_failure(message),
+        "{message}"
+    );
+    assert!(message.contains("unknown field"), "{message}");
+    let issue = start_issue(id).expect("the refused handshake records a start issue");
+    assert_eq!(issue.kind, EngineStartIssueKind::Failed);
+    clear_start_issue(id);
+}
+
+#[tokio::test]
 async fn an_agent_that_exits_at_once_records_a_failed_start() {
     let id = "test-acp-start-issue-exit";
     let gone = Fixture::with_id(id, "exit");
