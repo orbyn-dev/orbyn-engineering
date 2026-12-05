@@ -448,7 +448,9 @@ test("a worker waiting on a check only the person can make is the Map's Needs yo
     0,
   );
   await checkRow.getByRole("button", { name: /^Open the check/ }).click();
-  await expect(page).toHaveURL(new RegExp(`#/crew/flow/task/${askTask}$`));
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).hash))
+    .toBe(`#/crew/flow/task/${askTask}`);
   // It wrote nothing: the check still waits.
   expect((await needsYou()).items.map((item) => item.kind).sort()).toEqual([
     "manual_check",
