@@ -121,7 +121,7 @@ function storedTrackers(service: Service): string[] {
  * Watches one page: every request's URL and body, and the answers of the trackers and binding routes, so a token typed in the
  * dialog can be searched for everywhere it could go. The connect request itself is the one place the token may be.
  */
-function watch(page: Page, secrets: string[]) {
+function watch(page: Page, secrets: string[], servicePage: string) {
   const leaks: string[] = [];
   const writes: { method: string; path: string; body: unknown }[] = [];
   const reads: Promise<void>[] = [];
@@ -130,8 +130,10 @@ function watch(page: Page, secrets: string[]) {
   page.on("request", (request) => {
     const url = new URL(request.url());
     const data = request.postData() ?? "";
+    const ours = url.origin === new URL(servicePage).origin;
     // Every request is searched, whatever its host or path; only recording a write is limited to the service's own routes.
     if (
+      ours &&
       url.pathname.startsWith("/api/") &&
       request.method() !== "GET" &&
       /\/(connect|disconnect|issue-tracker)$/.test(url.pathname)
@@ -145,7 +147,9 @@ function watch(page: Page, secrets: string[]) {
       leaks.push(`url ${request.method()} ${url.host}${url.pathname}`);
     if (
       carries(data) &&
-      !/^\/api\/issues\/trackers\/[a-z_]+\/connect$/.test(url.pathname)
+      !(
+        ours && /^\/api\/issues\/trackers\/[a-z_]+\/connect$/.test(url.pathname)
+      )
     )
       leaks.push(`body ${request.method()} ${url.host}${url.pathname}`);
   });
@@ -248,7 +252,7 @@ test.describe("Forgejo token flows in Settings", () => {
   test("Add token… saves through the one dialog: the host gets https://, the token travels only in the connect body, and the row reads Saved", async ({
     page,
   }) => {
-    const seen = watch(page, [standIn.token]);
+    const seen = watch(page, [standIn.token], service.page);
     await openSettings(page, service, projectId);
     const forgejo = trackerRow(page, "Forgejo");
     await expect(forgejo).toContainText("Not connected");
@@ -345,7 +349,7 @@ test.describe("Forgejo token flows in Settings", () => {
   test("Replace… keeps the saved token until Save; Cancel writes nothing; the replacement is the token the service then sends", async ({
     page,
   }) => {
-    const seen = watch(page, [standIn.token, WRONG_TOKEN]);
+    const seen = watch(page, [standIn.token, WRONG_TOKEN], service.page);
     await openSettings(page, service, projectId);
     const forgejo = trackerRow(page, "Forgejo");
     await expect(forgejo).toContainText("Saved");
@@ -407,7 +411,7 @@ test.describe("Forgejo token flows in Settings", () => {
   test("Remove… asks first; Cancel writes nothing; confirming is one disconnect, the binding stays and reads as not connected", async ({
     page,
   }) => {
-    const seen = watch(page, [standIn.token, WRONG_TOKEN]);
+    const seen = watch(page, [standIn.token, WRONG_TOKEN], service.page);
     await openSettings(page, service, projectId);
     const forgejo = trackerRow(page, "Forgejo");
     await expect(forgejo).toContainText("Saved");
@@ -492,7 +496,7 @@ test.describe("Needs attention: No token is saved", () => {
   test("the banner, the row and the API say the service's reason; Retry asks again; Try again picks up a token saved meanwhile", async ({
     page,
   }) => {
-    const seen = watch(page, [standIn.token]);
+    const seen = watch(page, [standIn.token], service.page);
     storeConnection(service, "gitlab", GL_HOST);
     expect(await rowOf(service, "gitlab")).toEqual({
       tracker: "gitlab",
@@ -565,7 +569,7 @@ test.describe("Needs attention: No token is saved", () => {
     // Drop the token the previous test saved, then store the connection alone again.
     await service.api("POST", disconnectPath("gitlab"));
     storeConnection(service, "gitlab", GL_HOST);
-    const seen = watch(page, [standIn.token]);
+    const seen = watch(page, [standIn.token], service.page);
     await openSettings(page, service, projectId);
     const gitlab = trackerRow(page, "GitLab");
     await expect(gitlab).toContainText("Needs attention");
@@ -640,7 +644,7 @@ test.describe("Needs attention: no usable keychain", () => {
     page,
   }) => {
     const secret = "never-saved-token-4242";
-    const seen = watch(page, [secret]);
+    const seen = watch(page, [secret], service.page);
     await openSettings(page, service, projectId);
     const forgejo = trackerRow(page, "Forgejo");
     await forgejo.getByRole("button", { name: "Add token…" }).click();
