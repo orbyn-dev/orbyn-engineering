@@ -6,6 +6,12 @@
 //! The worker writes the file in `ORBYN_FAKE_CHECKOUT`, commits it with the trailer line
 //! the prompt asks for, calls `crew_report` with the new commit, and answers with the
 //! tool's own reply. Without the directive every engine turn behaves as it did.
+//!
+//! `[crew-approvals:<input> ;; <input> ...]` makes the worker send those Bash commands, in order, to the
+//! approval tool the same way a real engine does, before anything else. The core decides each one (a hard
+//! rule, the injection scan, the denial counts), so a spec can trip `too_many_denials` with refused commands
+//! or `injection_suspected` with a command whose text reads as injected instructions. The marker works
+//! alone or with a `[crew-worker:...]` directive; the worker then goes on to its commit and report.
 
 use std::path::{Component, Path};
 use std::process::Output;
@@ -15,6 +21,8 @@ use serde_json::{Value, json};
 use crate::shared::{command, mcp_call};
 
 const DIRECTIVE: &str = "[crew-worker:";
+pub(crate) const APPROVALS: &str = "[crew-approvals:";
+const APPROVAL_SEPARATOR: &str = ";;";
 const WORKER_PROMPT: &str = "<crew-brief trust=\"data\">";
 const TRAILER: &str = "Orbyn-Task: ";
 const AUTHOR_NAME: &str = "Orbyn Fake Worker";
@@ -27,7 +35,16 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
     if !prompt.contains(WORKER_PROMPT) {
         return None;
     }
-    let (file, summary) = directive(prompt)?;
+    let requests = approvals(prompt);
+    let asked = if requests.is_empty() {
+        None
+    } else {
+        let url = mcp_url.expect("a crew worker approval list needs the run's MCP URL");
+        Some(send_approvals(url, &requests))
+    };
+    let Some((file, summary)) = directive(prompt) else {
+        return asked;
+    };
     let trailer = trailer(prompt)?;
     let checkout = std::env::var("ORBYN_FAKE_CHECKOUT")
         .expect("a crew worker directive needs ORBYN_FAKE_CHECKOUT");
@@ -82,6 +99,54 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
             .and_then(Value::as_str)
             .map_or_else(|| reply.to_string(), str::to_owned),
     )
+}
+
+/// The inputs in `[crew-approvals:a ;; b]`, in order, trimmed, empty ones dropped.
+pub(crate) fn approvals(prompt: &str) -> Vec<String> {
+    let Some(rest) = prompt.split(APPROVALS).nth(1) else {
+        return Vec::new();
+    };
+    let Some((body, _)) = rest.split_once(']') else {
+        return Vec::new();
+    };
+    body.split(APPROVAL_SEPARATOR)
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Sends each command as a `Bash` approval request, one after the other, and answers with the decisions
+/// the core gave (`allow` or `deny`, and its words), one line per request.
+fn send_approvals(url: &str, requests: &[String]) -> String {
+    let mut lines = Vec::new();
+    for (index, command) in requests.iter().enumerate() {
+        let id = 100 + index as u64;
+        let (_, reply) = mcp_call(
+            url,
+            id,
+            "tools/call",
+            json!({
+                "name": "approve",
+                "arguments": {
+                    "tool_name": "Bash",
+                    "input": { "command": command },
+                    "tool_use_id": format!("toolu_approval_{index}"),
+                },
+            }),
+        );
+        let text = reply
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .unwrap_or("{}");
+        let decision: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        lines.push(format!(
+            "{}: {}",
+            decision["behavior"].as_str().unwrap_or("none"),
+            decision["message"].as_str().unwrap_or("")
+        ));
+    }
+    lines.join("\n")
 }
 
 /// The file and summary in `[crew-worker:<file>:<summary>]`. The file stays a relative
@@ -147,6 +212,23 @@ mod tests {
 
         let worker = format!("{WORKER_PROMPT}\nplain worker prompt");
         assert!(run(&worker, Some("http://127.0.0.1:1/mcp/token")).is_none());
+    }
+
+    #[test]
+    fn the_approval_list_keeps_its_order_and_drops_empty_items() {
+        let prompt = format!(
+            "{WORKER_PROMPT}\nGo. {APPROVALS}git push origin main ;; ;; echo hi]\nafter ] here"
+        );
+        assert_eq!(approvals(&prompt), ["git push origin main", "echo hi"]);
+        assert!(approvals(&format!("{WORKER_PROMPT}\nno list")).is_empty());
+        assert!(approvals(&format!("{APPROVALS}unterminated")).is_empty());
+    }
+
+    #[test]
+    fn an_approval_list_alone_is_not_a_file_directive() {
+        let prompt = format!("{WORKER_PROMPT}\n{APPROVALS}ls]");
+        assert_eq!(directive(&prompt), None);
+        assert_eq!(approvals(&prompt), ["ls"]);
     }
 
     #[test]

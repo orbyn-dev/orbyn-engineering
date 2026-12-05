@@ -19,7 +19,9 @@ export const NOT_RECORDED = "Not recorded.";
 export const SAVED_ON_DEVICE = "Run page saved on this device";
 
 /** The most characters of one cleaned text, by where it is shown. */
-const CAP = { title: 120, line: 300, short: 60, check: 300, prompt: 2000, commit: 80 } as const;
+const CAP = { title: 120, line: 300, short: 60, check: 300, prompt: 2000, commit: 80, plan: 200 } as const;
+/** The most plan steps the page keeps, the service's own cap. */
+const PLAN_CAP = 30;
 /** The most findings, gates and files the page lists. */
 const LIST_CAP = 50;
 /** The longest PR comment. The forge's own limit is far above it. */
@@ -111,6 +113,13 @@ export interface RunPageCheck {
   evidence: string[];
 }
 
+/** One step of the worker's own plan, cleaned again. `status` is one of the three words the service sends; anything else waits. */
+export interface RunPageStep {
+  text: string;
+  engine: string;
+  status: "pending" | "running" | "completed";
+}
+
 export interface RunPagePull {
   number: number | null;
   branch: string | null;
@@ -149,6 +158,8 @@ export interface RunPageModel {
   notVerified: string[] | null;
   commit: string | null;
   pull: RunPagePull | null;
+  /** The worker's last plan from the run read (frame `runpage-plan-long`); empty when its engine reported none, null when there is no run read. */
+  plan: RunPageStep[] | null;
   /** The run read cut a list at its cap. */
   runTruncated: boolean;
   /** The sections this page cannot fill, named so the page never implies them. */
@@ -182,6 +193,18 @@ function promptNote(hidden: boolean, truncated: boolean): string {
   if (hidden) return "Your words. A value was hidden because it looked like a key.";
   if (truncated) return "Your words. The brief was cut at this page’s length.";
   return "Your words.";
+}
+
+/** The plan the read carries, cleaned again and held to its cap. A step with no words is not a step. */
+function planOf(run: FlowRunPage): RunPageStep[] {
+  const steps: RunPageStep[] = [];
+  for (const one of (run.plan ?? []).slice(0, PLAN_CAP)) {
+    const text = cleanText(one.step ?? "", CAP.plan);
+    if (text === "") continue;
+    const status = one.status === "completed" || one.status === "running" ? one.status : "pending";
+    steps.push({ text, engine: cleanText(one.engine ?? "", CAP.short), status });
+  }
+  return steps;
 }
 
 /** One check, cleaned again. The task's `finished` is the signal: until it is final its key words are withheld, even if an
@@ -267,9 +290,10 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
     notVerified: run ? run.not_verified.slice(0, LIST_CAP).map((line) => cleanText(line, CAP.line)).filter((line) => line !== "") : null,
     commit: textOrNull(run?.commit, CAP.commit),
     pull,
+    plan: run ? planOf(run) : null,
     runTruncated: run ? run.truncated === true || run.checks.length > LIST_CAP || run.not_verified.length > LIST_CAP : false,
     planned: run
-      ? ["Plan", ...(pull?.head || pull?.url ? [] : ["Pull request URL and head (stale proof)"]), "Signed proof and verify"]
+      ? [...(pull?.head || pull?.url ? [] : ["Pull request URL and head (stale proof)"]), "Signed proof and verify"]
       : ["Prompt and plan", "Check commands, exit codes and durations", "What was not verified", "Signed proof and verify"],
   };
 }

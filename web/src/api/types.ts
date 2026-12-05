@@ -36,6 +36,7 @@ import type { NativeSessionCount as NativeSessionCountWire } from "../generated/
 import type { CleanupPreview as CleanupPreviewWire } from "../generated/CleanupPreview";
 import type { ThreadEvent } from "../generated/ThreadEvent";
 import type { UsageReport as UsageReportWire } from "../generated/UsageReport";
+import type { UsageScanProgress as UsageScanProgressWire } from "../generated/UsageScanProgress";
 
 export type { AcpRegistryEntry } from "../generated/AcpRegistryEntry";
 export type { BranchInfo } from "../generated/BranchInfo";
@@ -116,6 +117,7 @@ export type Wired<T> = T extends bigint
       : T;
 
 export type UsageReport = Wired<UsageReportWire>;
+export type UsageScanProgress = Wired<UsageScanProgressWire>;
 export type EngineUsage = Wired<EngineUsageWire>;
 export type ModelUsage = Wired<ModelUsageWire>;
 export type LimitsOverview = Wired<LimitsOverviewWire>;
