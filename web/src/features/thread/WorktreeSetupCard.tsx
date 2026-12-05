@@ -1,13 +1,14 @@
 import { CircleCheck, CircleX, LoaderCircle, Square, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, listTerminals } from "./api";
+import { followSetup } from "../../api/setupTopic";
 import type { Thread } from "../../api/types";
 import type { ThreadSetup } from "../../generated/ThreadSetup";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { useUi } from "../../product/state/ui";
 import { Button } from "../../ui/controls";
 
-/** How often a setup that is still going is read again. */
+/** How often a setup that is still going is read again while the stream is not giving its changes. */
 const POLL_MS = 1000;
 
 const live = (setup: ThreadSetup | null | undefined) => setup?.phase === "preparing" || setup?.phase === "running";
@@ -39,12 +40,18 @@ export function WorktreeSetupCard({ thread }: { thread: Thread }) {
   const setup = state.data;
   const going = live(setup);
   const succeeded = setup?.phase === "finished" && setup.exit_code === 0;
-  const { reload } = state;
+  const { reload, setData } = state;
+  // The window's shared stream gives the setup now and each change; the read above stays the way to start and the fallback.
+  const [streamed, setStreamed] = useState(false);
   useEffect(() => {
-    if (!going) return;
+    setStreamed(false);
+    return followSetup(thread.id, (next) => setData(next), setStreamed);
+  }, [thread.id, setData]);
+  useEffect(() => {
+    if (!going || streamed) return;
     const timer = setInterval(() => void reload(), POLL_MS);
     return () => clearInterval(timer);
-  }, [going, reload]);
+  }, [going, streamed, reload]);
   // A successful setup stays a moment, so its result is seen, then leaves.
   useEffect(() => {
     if (!succeeded) return;
