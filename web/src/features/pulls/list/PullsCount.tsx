@@ -16,8 +16,8 @@ export function PullsCount() {
     keep: true,
     refreshOn: topics("pulls"),
   });
-  // The page's own Refresh asked the forge afresh: this read follows it, still without a state of its own.
-  const { reloadNow: reload } = list;
+  // The page's own Refresh asked the forge afresh: the service has just recounted, so this read only takes its answer.
+  const { reload } = list;
   useEffect(() => onForcedPullsList(() => void reload()), [reload]);
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
   const entries = useMemo(() => list.data?.pulls ?? [], [list.data]);
