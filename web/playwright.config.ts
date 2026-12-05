@@ -9,6 +9,8 @@ const PORT = Number(process.env.ORBYN_E2E_PORT) || 5274;
 /** Runs against the dev server's deterministic mock API; `e2e/real` starts the real service. */
 export default defineConfig({
   testDir: "./e2e",
+  // Builds the production UI once per run for the real specs (e2e/global-setup.ts).
+  globalSetup: "./e2e/global-setup.ts",
   // Needs the production build and half an hour; `playwright.perf.config.ts` runs it on purpose.
   testIgnore: /perf-baseline/,
   timeout: 30_000,

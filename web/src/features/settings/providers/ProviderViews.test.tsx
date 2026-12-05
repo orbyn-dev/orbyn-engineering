@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -73,4 +73,16 @@ it("s-x-history-import: imports exactly the sessions that are ticked", async () 
   await waitFor(() => expect(wireWrites()).toContainEqual({ method: "POST", path: "/api/history/import", body: { engine: "claude", session_id: "h1" } }));
   expect(wireWrites()).not.toContainEqual(expect.objectContaining({ body: { engine: "claude", session_id: "h2" } }));
   expect(wireWrites()).not.toContainEqual(expect.objectContaining({ body: { engine: "claude", session_id: "h3" } }));
+});
+
+it("s-x-history-import-none: an empty scan says no coding agent kept sessions, names no engine, and offers Scan again", async () => {
+  const service = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
+    String(url) === "/api/history/sessions" ? new Response(JSON.stringify({ truncated: false, sessions: [] }), { status: 200 }) : service(url, init)));
+  try {
+    render(<HistoryImportView onBack={() => undefined} />);
+    expect(await screen.findByText("Orbyn didn’t find past sessions from your coding agents on this computer.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Scan again" })).toBeVisible();
+    expect(screen.queryByText(/Claude|Codex/)).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
 });
