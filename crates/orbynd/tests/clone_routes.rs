@@ -8,8 +8,8 @@ mod support;
 use std::net::TcpListener;
 use std::time::Duration;
 
-use serde_json::{Value, json};
-use support::{Options, Service, TempDir, run_git};
+use serde_json::{json, Value};
+use support::{run_git, Options, Service, TempDir};
 
 fn upstream(path: &std::path::Path) {
     std::fs::create_dir_all(path).unwrap();
@@ -53,21 +53,29 @@ fn stalled() -> (
     String,
     std::thread::JoinHandle<()>,
     std::sync::mpsc::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
 ) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).unwrap();
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let (accepted, connections) = std::sync::mpsc::channel::<()>();
     let handle = std::thread::spawn(move || {
         let mut held = Vec::new();
         while stopped.try_recv().is_err() {
             if let Ok((stream, _)) = listener.accept() {
                 held.push(stream);
+                let _ = accepted.send(());
             }
             std::thread::sleep(Duration::from_millis(20));
         }
     });
-    (format!("http://127.0.0.1:{port}/stalled.git"), handle, stop)
+    (
+        format!("http://127.0.0.1:{port}/stalled.git"),
+        handle,
+        stop,
+        connections,
+    )
 }
 
 #[tokio::test]
@@ -123,7 +131,7 @@ async fn a_synchronous_clone_answers_with_its_project_and_refuses_a_bad_url() {
 async fn a_running_clone_is_cancelled_then_retried_and_the_others_are_refused() {
     let dir = TempDir::new();
     let service = Service::start(&dir.path().join("data"), Options::default());
-    let (url, server, stop) = stalled();
+    let (url, server, stop, connections) = stalled();
     let chosen = dir.path().join("stalled-dest");
 
     let (status, started) = service
@@ -148,6 +156,10 @@ async fn a_running_clone_is_cancelled_then_retried_and_the_others_are_refused() 
         assert_eq!(status, 404, "{action}: {body}");
     }
 
+    // Git connects only after the staging folder exists, so cancelling after this exercises its cleanup.
+    connections
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the clone never reached the remote");
     let (status, _) = service
         .send(&format!("/api/clones/{id}/cancel"), json!({}))
         .await;
@@ -185,6 +197,10 @@ async fn a_running_clone_is_cancelled_then_retried_and_the_others_are_refused() 
         service.json("/api/clones").await.as_array().unwrap().len(),
         1
     );
+    // Git connects only after the staging folder exists, so cancelling the retried attempt after this exercises its cleanup.
+    connections
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the clone never reached the remote");
     let (status, _) = service
         .send(&format!("/api/clones/{id}/cancel"), json!({}))
         .await;
