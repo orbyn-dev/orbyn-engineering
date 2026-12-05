@@ -287,7 +287,7 @@ emulator.
 | `tap` Android (UNVERIFIED) | `adb -s <serial> shell input tap <px> <py>` after the screen size read |
 | `swipe` Android (UNVERIFIED) | `adb -s <serial> shell input swipe <x1> <y1> <x2> <y2> <duration_ms>` after the screen size read |
 | `type_text` Android (UNVERIFIED) | `adb -s <serial> shell input text <run>` for each non-empty run (a space is `%s`), and `adb -s <serial> shell input keyevent KEYCODE_ENTER` for each `\n`, in order |
-| `button` iOS home | `xcrun simctl ui <udid> home` |
+| `button` iOS home | `xcrun simctl launch <udid> com.apple.springboard` (SpringBoard comes to the front; `simctl ui` has no `home`, it exits 117 on Xcode 27.2) |
 | `power_off` Android | `adb -s <serial> emu kill` |
 | `power_off` iOS | `xcrun simctl shutdown <udid>` |
 | `fold` / preset `closed` | `adb -s <serial> emu fold` |
@@ -361,7 +361,12 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   inside the Devices tab; closing a tab never shuts the device down. `+` lists the other devices from the service and opens one. A tab
   menu holds Float over chat, Rename, Device tools (Planned), Setup and tools…, Agent access… (Planned) and Shut down. Double click or
   Rename edits the person's label inline (Return saves, Escape cancels, an empty label goes back to the device name). Float opens a
-  fixed window over the chat with a draggable title, a resize corner and Dock. Tab labels, the open tabs, the last device and the float
+  fixed window over the chat with a draggable title, a resize corner and Dock. The window shows the live screen the docked tab
+  streams (device-float, -starting, -stopped, -no-frame): the same poll, one PNG at a time 400 ms after each answer, nothing asked while
+  hidden, "Starting the live screen…" before the first frame, "The live screen stopped. Try again." with Try again after five failures or
+  a terminal answer, and the old Planned sentence when the detail does not list `frame`. It is view only (no taps, no Type text);
+  Dock is the control path. Tested in jsdom with mocked clients only (`FloatingDeviceLive.test.tsx`), not on a real device or simulator.
+  Tab labels, the open tabs, the last device and the float
   place are per-person UI state in `orbyn.prefs.v1`; `readJson`/`writeJson` catch browser-storage failures and damaged values are cleaned
   on load.
 - **Setup hub (device-setup-hub, -platform-windows, -tools-ios(-missing), -tools-android, -installing, -failed, -access, -done).**
@@ -378,7 +383,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   re-reads. Offline keeps the installed versions and hides any update claim. With no Planned client every row and the check are Planned.
 - **Toolbar and fold (H24, H25; existing).** Android, booted: Back, Home and Recents (`button`), Rotate, Screenshot, Power off. iOS,
   booted: Screenshot and Power off only; Rotate and Home are disabled and marked Planned. The service does implement iOS `button home`
-  (`xcrun simctl ui <udid> home`); the web hides it. iOS devices are never foldable in the UI and show no fold or hinge control. Controls appear only when the device's `GET /api/devices/{id}` `actions` lists them. A device that is not
+  (`xcrun simctl launch <udid> com.apple.springboard`); the web hides it. iOS devices are never foldable in the UI and show no fold or hinge control. Controls appear only when the device's `GET /api/devices/{id}` `actions` lists them. A device that is not
   `booted` shows no controls. The bar shows the orientation the service reports (Portrait, Landscape left, Portrait upside down,
   Landscape right), and Rotate sends the next one in the contract's order; with no reported orientation it sends `landscape_left`
   (the first next from portrait) and the bar shows none. Fold, Unfold (one shows at a time by the returned posture; both when it is unreported), a hinge slider 1

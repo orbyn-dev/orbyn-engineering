@@ -7,7 +7,10 @@
 use orbyn_contracts::VendorPage;
 
 /// Engine id, the vendor's install page and the domain shown beside the link. Each address is
-/// the final one after its redirects, fetched on 2026-11-12; re-check each before the beta.
+/// the final one after its redirects, last fetched on 2026-12-05 (every one answered 200 with
+/// no redirect and the vendor's own install or CLI page). Codex's page is OpenAI's docs site at
+/// learn.chatgpt.com: the older developers.openai.com/codex/cli redirects to it. Re-check each
+/// again before the beta ships.
 const PAGES: &[(&str, &str, &str)] = &[
     (
         "claude",

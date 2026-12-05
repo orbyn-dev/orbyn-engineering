@@ -817,6 +817,20 @@ pub(crate) async fn diff(cwd: &Path, base: Option<&str>) -> Result<Vec<FileDiff>
     let cwd = root.as_path();
     let base = base.unwrap_or("HEAD");
     let mut files = tracked_diff(cwd, &[base]).await?;
+    let cached = git(
+        cwd,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--cached",
+            base,
+        ],
+    )
+    .await?;
+    super::hunk_staging::mark(&mut files, &cached, split_git_patch, patch_chunk_is_for);
     let listing = git(cwd, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
     let paths: Vec<_> = listing
         .split(|byte| *byte == 0)
@@ -956,6 +970,7 @@ async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileDiff>> {
             additions,
             deletions,
             patch,
+            hunk_staging: Vec::new(),
             repo_id: None,
         });
     }
@@ -1125,6 +1140,7 @@ async fn untracked_diff(cwd: &Path, path: &str) -> Result<FileDiff> {
         additions,
         deletions: 0,
         patch,
+        hunk_staging: Vec::new(),
         repo_id: None,
     })
 }
@@ -1247,6 +1263,7 @@ async fn git_untracked_diff(cwd: &Path, path: &str) -> Result<FileDiff> {
         additions,
         deletions: 0,
         patch,
+        hunk_staging: Vec::new(),
         repo_id: None,
     })
 }
@@ -1811,6 +1828,7 @@ mod tests {
                 status,
                 additions,
                 deletions,
+                hunk_staging: Vec::new(),
                 repo_id: None,
             });
         }
