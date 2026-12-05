@@ -6,19 +6,31 @@ import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage } from "../flow/live/useFlow";
-import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
+import {
+  hasDesktopSave,
+  revealSaved,
+  savePage,
+  type SaveFailure,
+} from "./hostSave";
 import { PublishDialog } from "./PublishDialog";
-import { fileNameOf, runPageHtml, runPageMarkdown, runPageModel, type Include } from "./runExport";
+import {
+  fileNameOf,
+  runPageHtml,
+  runPageMarkdown,
+  runPageModel,
+  type Include,
+} from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
 import { staleOf } from "./stale";
-import { useTaskWrite, WriteStatus } from "../writes/TaskWrite";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
 
 type Copy = { kind: "copied"; at: string } | { kind: "failed" } | null;
 
 const Planned = ({ why }: { why: string }) => (
-  <span className="rp-chip rp-planned" title={why}>Planned</span>
+  <span className="rp-chip rp-planned" title={why}>
+    Planned
+  </span>
 );
 
 /**
@@ -30,33 +42,59 @@ const Planned = ({ why }: { why: string }) => (
  * request is at another head than the run published, the page says so (frame `runpage-stale`) and shows nothing when
  * either head is unknown.
  */
-export function RunPage({ detail, pull = null, currentHead = null, onBack, slow }: { detail: FlowTaskDetail; pull?: number | null; /** The pull request's head now, from the pull request page's own read; null when that page does not know it. */ currentHead?: string | null; onBack?(): void; slow?: boolean }) {
+export function RunPage({
+  detail,
+  pull = null,
+  currentHead = null,
+  onBack,
+  slow,
+}: {
+  detail: FlowTaskDetail;
+  pull?: number | null;
+  /** The pull request's head now, from the pull request page's own read; null when that page does not know it. */ currentHead?:
+    string | null;
+  onBack?(): void;
+  slow?: boolean;
+}) {
   const pushToast = useUi((state) => state.pushToast);
   const runRead = useRunPage(detail.row.id);
-  const noRunRead = runRead.error instanceof ApiFailure && runRead.error.status === 404;
+  const noRunRead =
+    runRead.error instanceof ApiFailure && runRead.error.status === 404;
   const runFailure = runRead.error && !noRunRead ? runRead.error : null;
   const run = runRead.data ?? undefined;
-  const model = useMemo(() => runPageModel(detail, new Date().toISOString(), run), [detail, run]);
-  const stale = useMemo(() => staleOf(model.pull, currentHead), [model.pull, currentHead]);
-  // "Run the checks again" is the person's own re-run of this task's checks (`POST /api/crew/tasks/{id}/rerun-checks`), the
-  // same confirm and answer as the Flow zoom; it stores no evidence, so the banner stays until the pull request's head and
-  // the proof's agree.
-  const write = useTaskWrite({ id: detail.row.id, name: detail.row.name, allowCancel: false, allowRerun: detail.row.state === "passed" });
-  const rerun = write.can("rerun");
+  const model = useMemo(
+    () => runPageModel(detail, new Date().toISOString(), run),
+    [detail, run],
+  );
+  const stale = useMemo(
+    () => staleOf(model.pull, currentHead),
+    [model.pull, currentHead],
+  );
+  // The frame's "Run the checks again" button is not drawn: the only re-run route (`POST /api/crew/tasks/{id}/rerun-checks`)
+  // runs the task's own checks in its own checkout and stores no evidence, so it could not clear this banner. It comes back
+  // with a route that runs them on the pull request's current head.
   const [copy, setCopy] = useState<Copy>(null);
   /** A file was saved on this device, so the PR comment says so and carries no path (frame `runpage-publish-menu`). */
   const [saved, setSaved] = useState(false);
   const [panel, setPanel] = useState(false);
   /** Where the last save went, kept in this component only: never in the comment, a store or the URL (frame `runpage-published`). */
   const [where, setWhere] = useState<{ path: string; at: Date } | null>(null);
-  const [failure, setFailure] = useState<{ why: SaveFailure | null } | null>(null);
-  const [revealNote, setRevealNote] = useState<{ save: Date; text: string } | null>(null);
+  const [failure, setFailure] = useState<{ why: SaveFailure | null } | null>(
+    null,
+  );
+  const [revealNote, setRevealNote] = useState<{
+    save: Date;
+    text: string;
+  } | null>(null);
   const [lastChosen, setLastChosen] = useState<Include | null>(null);
   const save = async (chosen: Include) => {
     setPanel(false);
     setLastChosen(chosen);
     const made = runPageModel(detail, new Date().toISOString(), run);
-    const outcome = await savePage(fileNameOf(made.title), runPageHtml(made, chosen));
+    const outcome = await savePage(
+      fileNameOf(made.title),
+      runPageHtml(made, chosen),
+    );
     if (outcome.kind === "cancelled") return;
     if (outcome.kind === "failed") {
       // The desktop shell's failure is drawn in the page with its reason (frame `runpage-publish-error`); a browser download has none.
@@ -70,14 +108,26 @@ export function RunPage({ detail, pull = null, currentHead = null, onBack, slow 
       setWhere({ path: outcome.path, at: new Date() });
       return;
     }
-    pushToast(hasDesktopSave() ? "Run page saved on this device" : "Download started");
+    pushToast(
+      hasDesktopSave() ? "Run page saved on this device" : "Download started",
+    );
   };
   const reveal = async () => {
     if (!where) return;
     const { path, at } = where;
     const outcome = await revealSaved(path);
     // The note belongs to the save it checked (not just its path, which a re-save can repeat) and shows only while that save is current.
-    setRevealNote(outcome === "shown" ? null : { save: at, text: outcome === "missing" ? "The file is gone from that place. Save it again to get it back." : "Couldn’t show the file in its folder." });
+    setRevealNote(
+      outcome === "shown"
+        ? null
+        : {
+            save: at,
+            text:
+              outcome === "missing"
+                ? "The file is gone from that place. Save it again to get it back."
+                : "Couldn’t show the file in its folder.",
+          },
+    );
   };
   const copyText = async (text: string): Promise<boolean> => {
     try {
@@ -90,10 +140,18 @@ export function RunPage({ detail, pull = null, currentHead = null, onBack, slow 
   };
   const copyComment = async (chosen: Include) => {
     setPanel(false);
-    const text = runPageMarkdown(runPageModel(detail, new Date().toISOString(), run), pull, saved, chosen);
+    const text = runPageMarkdown(
+      runPageModel(detail, new Date().toISOString(), run),
+      pull,
+      saved,
+      chosen,
+    );
     try {
       await navigator.clipboard.writeText(text);
-      setCopy({ kind: "copied", at: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC" });
+      setCopy({
+        kind: "copied",
+        at: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+      });
     } catch {
       setCopy({ kind: "failed" });
       pushToast("Couldn’t copy. The clipboard is unavailable.");
@@ -106,32 +164,85 @@ export function RunPage({ detail, pull = null, currentHead = null, onBack, slow 
   return (
     <section className="rp" aria-label="Run page">
       <div className="rp-head">
-        {onBack ? <Button small onClick={onBack}>Task</Button> : null}
-        <h2 tabIndex={-1} data-page-title>{model.title}</h2>
-        <span className={`rp-chip ${model.tone === "fail" ? "rp-fail" : ""}`}>{model.stateWord}</span>
-        <span className="rp-muted">Crew {model.crew} · round {model.round} · {model.madeAt}</span>
+        {onBack ? (
+          <Button small onClick={onBack}>
+            Task
+          </Button>
+        ) : null}
+        <h2 tabIndex={-1} data-page-title>
+          {model.title}
+        </h2>
+        <span className={`rp-chip ${model.tone === "fail" ? "rp-fail" : ""}`}>
+          {model.stateWord}
+        </span>
+        <span className="rp-muted">
+          Crew {model.crew} · round {model.round} · {model.madeAt}
+        </span>
       </div>
       <div className="rp-actions">
-        {where ? <span className="rp-chip">Saved</span> : <span className="rp-muted">On this device. Nothing is uploaded.</span>}
+        {where ? (
+          <span className="rp-chip">Saved</span>
+        ) : (
+          <span className="rp-muted">On this device. Nothing is uploaded.</span>
+        )}
         <span className="rp-spacer" />
-        {where ? <Button small onClick={() => void reveal()}>Show in folder</Button> : null}
-        <Button small onClick={() => setPanel(true)}>Save as file</Button>
-        <Button small onClick={() => setPanel(true)}>Copy PR comment</Button>
+        {where ? (
+          <Button small onClick={() => void reveal()}>
+            Show in folder
+          </Button>
+        ) : null}
+        <Button small onClick={() => setPanel(true)}>
+          Save as file
+        </Button>
+        <Button small onClick={() => setPanel(true)}>
+          Copy PR comment
+        </Button>
       </div>
-      <p className="rp-muted"><span className="rp-chip">Preview</span> Workers run as you, with your machine’s permissions.</p>
-      {panel ? <PublishDialog model={model} pull={pull} saved={saved} onSave={(chosen) => void save(chosen)} onCopy={(chosen) => void copyComment(chosen)} onClose={() => setPanel(false)} /> : null}
+      <p className="rp-muted">
+        <span className="rp-chip">Preview</span> Workers run as you, with your
+        machine’s permissions.
+      </p>
+      {panel ? (
+        <PublishDialog
+          model={model}
+          pull={pull}
+          saved={saved}
+          onSave={(chosen) => void save(chosen)}
+          onCopy={(chosen) => void copyComment(chosen)}
+          onClose={() => setPanel(false)}
+        />
+      ) : null}
       {failure ? (
         <SaveError
           failure={failure.why}
-          onChooseAnother={() => { if (lastChosen) void save(lastChosen); else setPanel(true); }}
-          onChooseSections={() => { setFailure(null); setPanel(true); }}
+          onChooseAnother={() => {
+            if (lastChosen) void save(lastChosen);
+            else setPanel(true);
+          }}
+          onChooseSections={() => {
+            setFailure(null);
+            setPanel(true);
+          }}
           onCopyError={(text) => void copyText(text)}
         />
       ) : null}
-      {where && !failure ? <SavedNotice key={where.path} path={where.path} at={where.at} note={revealNote?.save === where.at ? revealNote.text : null} onCopyPath={copyText} /> : null}
+      {where && !failure ? (
+        <SavedNotice
+          key={where.path}
+          path={where.path}
+          at={where.at}
+          note={revealNote?.save === where.at ? revealNote.text : null}
+          onCopyPath={copyText}
+        />
+      ) : null}
       {runFailure ? (
         <div className="rp-sec">
-          <ErrorState compact title="Can’t read this run’s details" failure={runFailure} onRetry={() => void runRead.reload()} />
+          <ErrorState
+            compact
+            title="Can’t read this run’s details"
+            failure={runFailure}
+            onRetry={() => void runRead.reload()}
+          />
         </div>
       ) : null}
       {copy ? (
@@ -144,22 +255,29 @@ export function RunPage({ detail, pull = null, currentHead = null, onBack, slow 
       {stale ? (
         <div className="rp-banner rp-stale-banner" role="status">
           <p>
-            This pull request has new commits since this run. The proof covers {stale.proof}; the pull request is now at {stale.now}. The checks below are from the earlier commit.
+            This pull request has new commits since this run. The proof covers{" "}
+            {stale.proof}; the pull request is now at {stale.now}. The checks
+            below are from the earlier commit.
           </p>
-          <Button small disabled={!rerun.enabled} title={rerun.why ?? (rerun.enabled ? undefined : "Only a passed task’s checks can be run again")} onClick={() => write.ask("rerun")}>Run the checks again</Button>
         </div>
       ) : null}
-      <WriteStatus id={detail.row.id} op={write.op} />
-      {write.dialog}
-      {model.tone === "fail" ? <p className="rp-banner" role="alert">{model.stateWord}: this run did not pass. Check the checks and the findings before relying on it.</p> : null}
+      {model.tone === "fail" ? (
+        <p className="rp-banner" role="alert">
+          {model.stateWord}: this run did not pass. Check the checks and the
+          findings before relying on it.
+        </p>
+      ) : null}
 
       <div className="rp-sec">
         <h3>Brief</h3>
         <p>{model.purpose}</p>
         <dl>
-          <dt>Files</dt><dd>{model.files.length === 0 ? "None" : model.files.join(", ")}</dd>
-          <dt>Budget</dt><dd>{model.budget}</dd>
-          <dt>Route</dt><dd>{model.route ?? "Not routed yet"}</dd>
+          <dt>Files</dt>
+          <dd>{model.files.length === 0 ? "None" : model.files.join(", ")}</dd>
+          <dt>Budget</dt>
+          <dd>{model.budget}</dd>
+          <dt>Route</dt>
+          <dd>{model.route ?? "Not routed yet"}</dd>
         </dl>
         {model.hasRun ? (
           model.prompt ? (
@@ -168,48 +286,104 @@ export function RunPage({ detail, pull = null, currentHead = null, onBack, slow 
               <p>{model.prompt.text}</p>
               <p className="rp-muted">{model.prompt.note}</p>
             </>
-          ) : <p className="rp-muted">No prompt was saved for this task.</p>
+          ) : (
+            <p className="rp-muted">No prompt was saved for this task.</p>
+          )
         ) : null}
         <p className="rp-muted">
           {model.hasRun ? "Plan" : "Prompt and plan"}{" "}
-          <Planned why={model.hasRun ? "Nothing stores a task's plan steps" : "The Flow read carries the brief's purpose only"} />
+          <Planned
+            why={
+              model.hasRun
+                ? "Nothing stores a task's plan steps"
+                : "The Flow read carries the brief's purpose only"
+            }
+          />
         </p>
       </div>
 
       <div className="rp-sec">
         <h3>Checks</h3>
-        <p className={model.checksFailed ? "rp-fail" : undefined}>{stale && model.checks ? `${model.checksFailed ? "Did not pass" : "Passed"} on ${stale.proof}` : model.checks ?? "No check result yet."}</p>
+        <p className={model.checksFailed ? "rp-fail" : undefined}>
+          {stale && model.checks
+            ? `${model.checksFailed ? "Did not pass" : "Passed"} on ${stale.proof}`
+            : (model.checks ?? "No check result yet.")}
+        </p>
         {model.checkList ? (
-          model.checkList.length === 0
-            ? <p className="rp-muted">No checks were recorded for this run.</p>
-            : (
-              <ul>
-                {model.checkList.map((one, at) => (
-                  <li key={at}>
-                    <b>{one.outcome}</b> <code>{one.command}</code>{stale ? <> <span className="rp-chip rp-planned">Stale</span></> : null}
-                    <div className="rp-muted">
-                      {one.exitCode != null ? <span>exit {one.exitCode}</span> : <span>no exit code</span>}
-                      {one.duration ? <> · <span>{one.duration}</span></> : null}
-                      {one.commit ? <> · <span>commit {one.commit}</span></> : null}
-                    </div>
-                    <div className="rp-muted">Proves: <span>{one.proves}</span></div>
-                    {one.evidence.length > 0 ? <ul className="rp-evidence" aria-label="What the page check saw">{one.evidence.map((line, index) => <li key={index} className="rp-muted">{line}</li>)}</ul> : null}
-                  </li>
-                ))}
-              </ul>
-            )
+          model.checkList.length === 0 ? (
+            <p className="rp-muted">No checks were recorded for this run.</p>
+          ) : (
+            <ul>
+              {model.checkList.map((one, at) => (
+                <li key={at}>
+                  <b>{one.outcome}</b> <code>{one.command}</code>
+                  {stale ? (
+                    <>
+                      {" "}
+                      <span className="rp-chip rp-planned">Stale</span>
+                    </>
+                  ) : null}
+                  <div className="rp-muted">
+                    {one.exitCode != null ? (
+                      <span>exit {one.exitCode}</span>
+                    ) : (
+                      <span>no exit code</span>
+                    )}
+                    {one.duration ? (
+                      <>
+                        {" "}
+                        · <span>{one.duration}</span>
+                      </>
+                    ) : null}
+                    {one.commit ? (
+                      <>
+                        {" "}
+                        · <span>commit {one.commit}</span>
+                      </>
+                    ) : null}
+                  </div>
+                  <div className="rp-muted">
+                    Proves: <span>{one.proves}</span>
+                  </div>
+                  {one.evidence.length > 0 ? (
+                    <ul
+                      className="rp-evidence"
+                      aria-label="What the page check saw"
+                    >
+                      {one.evidence.map((line, index) => (
+                        <li key={index} className="rp-muted">
+                          {line}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )
         ) : (
-          <p className="rp-muted">Each check's command, exit code, duration and what it proves <Planned why="The Flow read carries counts, never a check" /></p>
+          <p className="rp-muted">
+            Each check's command, exit code, duration and what it proves{" "}
+            <Planned why="The Flow read carries counts, never a check" />
+          </p>
         )}
-        {model.runTruncated ? <p className="rp-muted">A list of this run was cut at its cap.</p> : null}
+        {model.runTruncated ? (
+          <p className="rp-muted">A list of this run was cut at its cap.</p>
+        ) : null}
       </div>
 
       {model.notVerified ? (
         <div className="rp-sec">
           <h3>Not verified</h3>
-          {model.notVerified.length === 0
-            ? <p className="rp-muted">Nothing was recorded as not verified.</p>
-            : <ul>{model.notVerified.map((line, at) => <li key={at}>{line}</li>)}</ul>}
+          {model.notVerified.length === 0 ? (
+            <p className="rp-muted">Nothing was recorded as not verified.</p>
+          ) : (
+            <ul>
+              {model.notVerified.map((line, at) => (
+                <li key={at}>{line}</li>
+              ))}
+            </ul>
+          )}
         </div>
       ) : null}
 
@@ -217,55 +391,124 @@ export function RunPage({ detail, pull = null, currentHead = null, onBack, slow 
         <div className="rp-sec">
           <h3>Commit and pull request</h3>
           <dl>
-            <dt>Commit</dt><dd>{model.commit ?? "No commit recorded."}</dd>
+            <dt>Commit</dt>
+            <dd>{model.commit ?? "No commit recorded."}</dd>
             <dt>Pull request</dt>
             <dd>
               {model.pull ? (
                 <>
-                  {model.pull.number != null ? <span>#{model.pull.number}</span> : <span>Not numbered yet</span>}
-                  {model.pull.branch ? <> · <code>{model.pull.branch}</code></> : null}
-                  {model.pull.commit ? <> · <code>{model.pull.commit}</code></> : null}
+                  {model.pull.number != null ? (
+                    <span>#{model.pull.number}</span>
+                  ) : (
+                    <span>Not numbered yet</span>
+                  )}
+                  {model.pull.branch ? (
+                    <>
+                      {" "}
+                      · <code>{model.pull.branch}</code>
+                    </>
+                  ) : null}
+                  {model.pull.commit ? (
+                    <>
+                      {" "}
+                      · <code>{model.pull.commit}</code>
+                    </>
+                  ) : null}
                 </>
-              ) : "This task made no pull request."}
+              ) : (
+                "This task made no pull request."
+              )}
             </dd>
           </dl>
           {model.pull?.url || model.pull?.head ? (
             <dl>
-              {model.pull.url ? <><dt>Address</dt><dd><code>{model.pull.url}</code></dd></> : null}
-              {model.pull.head ? <><dt>Published head</dt><dd><code>{model.pull.head}</code></dd></> : null}
+              {model.pull.url ? (
+                <>
+                  <dt>Address</dt>
+                  <dd>
+                    <code>{model.pull.url}</code>
+                  </dd>
+                </>
+              ) : null}
+              {model.pull.head ? (
+                <>
+                  <dt>Published head</dt>
+                  <dd>
+                    <code>{model.pull.head}</code>
+                  </dd>
+                </>
+              ) : null}
             </dl>
           ) : (
-            <p className="rp-muted">Pull request URL and head (the stale proof) <Planned why="The read has no pull request URL or head" /></p>
+            <p className="rp-muted">
+              Pull request URL and head (the stale proof){" "}
+              <Planned why="The read has no pull request URL or head" />
+            </p>
           )}
         </div>
       ) : null}
 
       <div className="rp-sec">
         <h3>Findings</h3>
-        {model.findings.length === 0 ? <p className="rp-muted">No findings.</p> : (
+        {model.findings.length === 0 ? (
+          <p className="rp-muted">No findings.</p>
+        ) : (
           <ul>
             {model.findings.map((one, at) => (
               <li key={at}>
                 <b>{one.claim}</b> <code>{one.where}</code>
-                <div className="rp-muted">{one.who} · {one.severity} · {one.check} · {one.status}{one.blocks ? " · blocks" : ""}</div>
+                <div className="rp-muted">
+                  {one.who} · {one.severity} · {one.check} · {one.status}
+                  {one.blocks ? " · blocks" : ""}
+                </div>
               </li>
             ))}
           </ul>
         )}
-        {model.findingsOmitted > 0 ? <p className="rp-muted">{model.findingsOmitted} more findings are not listed.</p> : null}
-        <p className="rp-muted">Only confirmed findings block. Model reviews are advisory.</p>
+        {model.findingsOmitted > 0 ? (
+          <p className="rp-muted">
+            {model.findingsOmitted} more findings are not listed.
+          </p>
+        ) : null}
+        <p className="rp-muted">
+          Only confirmed findings block. Model reviews are advisory.
+        </p>
       </div>
 
       {model.gates.length > 0 ? (
-        <div className="rp-sec"><h3>Gates</h3><ul>{model.gates.map((gate, at) => <li key={at}>{gate}</li>)}</ul></div>
+        <div className="rp-sec">
+          <h3>Gates</h3>
+          <ul>
+            {model.gates.map((gate, at) => (
+              <li key={at}>{gate}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
-      {model.merge ? <div className="rp-sec"><h3>Merge</h3><p>{model.merge}</p></div> : null}
+      {model.merge ? (
+        <div className="rp-sec">
+          <h3>Merge</h3>
+          <p>{model.merge}</p>
+        </div>
+      ) : null}
 
       <div className="rp-sec">
-        <h3>Signed proof <Planned why="Signing the result is not in the beta" /></h3>
-        <p className="rp-muted">Signing the result and verifying it are not in the beta. This page is a snapshot of this device’s records.</p>
-        <div><Button small disabled title="Planned: verifying is not in the beta">Verify <span className="rp-planned">(Planned)</span></Button></div>
-        <p className="rp-muted">Opening this page from another device <Planned why="The page is built from this device's records" /></p>
+        <h3>
+          Signed proof <Planned why="Signing the result is not in the beta" />
+        </h3>
+        <p className="rp-muted">
+          Signing the result and verifying it are not in the beta. This page is
+          a snapshot of this device’s records.
+        </p>
+        <div>
+          <Button small disabled title="Planned: verifying is not in the beta">
+            Verify <span className="rp-planned">(Planned)</span>
+          </Button>
+        </div>
+        <p className="rp-muted">
+          Opening this page from another device{" "}
+          <Planned why="The page is built from this device's records" />
+        </p>
       </div>
     </section>
   );
@@ -274,14 +517,38 @@ export function RunPage({ detail, pull = null, currentHead = null, onBack, slow 
 /** The Run page of a task by id: reads the task, then draws it. While it reads, the page's own shape is drawn past a
  * 400 ms wait (frame `runpage-loading`), never before, so a quick read shows the page and no skeleton. The wait is owned
  * here, so the page taking over from the tab's shape does not start a second one. */
-export function RunTab({ task, pull, currentHead = null, onBack }: { task: string; pull: number | null; currentHead?: string | null; onBack?(): void }) {
+export function RunTab({
+  task,
+  pull,
+  currentHead = null,
+  onBack,
+}: {
+  task: string;
+  pull: number | null;
+  currentHead?: string | null;
+  onBack?(): void;
+}) {
   const read = useFlowTask(task);
   const slow = useWaited(true);
   if (read.status === "loading") return <RunPageShape slow={slow} />;
   if (!read.data) {
-    return read.error instanceof ApiFailure && read.error.status === 404
-      ? <Empty title="This run isn’t in Flow" />
-      : <ErrorState title="Can’t read this run" failure={read.error} onRetry={() => void read.reload()} />;
+    return read.error instanceof ApiFailure && read.error.status === 404 ? (
+      <Empty title="This run isn’t in Flow" />
+    ) : (
+      <ErrorState
+        title="Can’t read this run"
+        failure={read.error}
+        onRetry={() => void read.reload()}
+      />
+    );
   }
-  return <RunPage detail={read.data} pull={pull} currentHead={currentHead} onBack={onBack} slow={slow} />;
+  return (
+    <RunPage
+      detail={read.data}
+      pull={pull}
+      currentHead={currentHead}
+      onBack={onBack}
+      slow={slow}
+    />
+  );
 }

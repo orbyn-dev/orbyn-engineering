@@ -120,8 +120,9 @@ have.
   them, so the page does not invent them.
 - The stale proof (`runpage-stale`) is built for pull requests published after this change. An older one has no address
   to show and the page keeps the Planned line; its head is read from the intent (`candidate`), so it can still say stale.
-  "Run the checks again" re-runs the task's checks in its own checkout rather than on the new pull request commit, and
-  stores no Evidence: a proof that covers the new commit would need a verification of that commit, which nothing builds yet.
+  The frame's "Run the checks again" button is not drawn: the only re-run route runs the task's checks in its own checkout
+  rather than on the new pull request commit and stores no Evidence, so it could not clear the banner. It returns with a
+  route that checks out the pull request's current head, runs the checks there and stores the proof keyed to that head.
 - The section chooser before saving (`runpage-publish-menu`) is drawn for a page of Result, Plan, Route, Checks, Findings,
   Diff and Prompt. Nothing stores a task's plan steps and no read carries the route's own table (which engine did what,
   and why), while the diff is not on the run page at all, so a chooser cannot offer the sections the frame names. One
