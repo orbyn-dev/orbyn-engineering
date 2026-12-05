@@ -1,11 +1,12 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWrites } from "../writes/store";
 import { runPage, taskDetail } from "./fixture";
 import { RunPage } from "./RunPage";
-import { staleOf } from "./stale";
+import { provedOf, staleOf } from "./stale";
 
 /** Frame `runpage-stale`: the run published a41c9e2 and the pull request is now at e7d03bb. */
 const PROOF = `a41c9e2${"0".repeat(33)}`;
@@ -21,24 +22,56 @@ const publishedPull = {
   head: PROOF,
 };
 
-const serve = (pull: unknown = publishedPull) =>
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((_url: string, init?: RequestInit) =>
-      Promise.resolve(
-        init?.method === "POST"
-          ? answer({
-              ran: 2,
-              total: 2,
-              passed: 2,
-              refused: 0,
-              skipped: 0,
-              gate: "pass",
-            })
-          : answer(runPage({ pull: pull as never })),
-      ),
-    ),
-  );
+/** A proof as the run read carries it once a person ran the checks on `head`: two checks, the second failing when `passed` is false. */
+const proofOn = (head: string, passed = true) => ({
+  head,
+  outcome: passed ? "passed" : "failed",
+  at: "2026-11-07T15:10:00Z",
+  checks: [
+    { label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 3000, proves: "The changed files follow the style rules.", commit: head.slice(0, 7) },
+    { label: "pnpm test auth", outcome: passed ? "pass" : "fail", exit_code: passed ? 0 : 1, duration_ms: 20000, proves: "next=//evil.com is rejected.", commit: head.slice(0, 7) },
+  ],
+});
+const done = (gate: "pass" | "fail" | "none" = "pass", head = NOW) => ({
+  task: "task-redirect",
+  pull: 142,
+  head,
+  total: 2,
+  ran: gate === "none" ? 0 : 2,
+  passed: gate === "pass" ? 2 : gate === "fail" ? 1 : 0,
+  refused: 0,
+  skipped: 0,
+  gate,
+});
+
+/**
+ * The service as the page meets it: the run read answers `pull` until a person's proof is stored, and from then on carries it. The
+ * proof route answers what `prove` says (held, for a test that looks at the busy state) and stores `stored` when it answers.
+ */
+function serve(
+  options: {
+    pull?: unknown;
+    stored?: ReturnType<typeof proofOn>;
+    prove?: () => Response | Promise<Response>;
+  } = {},
+) {
+  const base = (options.pull ?? publishedPull) as Record<string, unknown>;
+  let proof: ReturnType<typeof proofOn> | null = null;
+  const fetchStub = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      if (String(url).endsWith("/prove-head")) {
+        const response = options.prove ? await options.prove() : answer(done());
+        if (response.ok && options.stored) proof = options.stored;
+        return response;
+      }
+      return answer({ ran: 2, total: 2, passed: 2, refused: 0, skipped: 0, gate: "pass" });
+    }
+    return answer(runPage({ pull: (proof ? { ...base, proof } : base) as never }));
+  });
+  vi.stubGlobal("fetch", fetchStub);
+  return fetchStub;
+}
+const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
 
 const open = async (currentHead: string | null) => {
   const view = render(
@@ -71,13 +104,128 @@ describe("runpage-stale", () => {
     ).toBeVisible();
   });
 
-  it("runpage-stale: draws no Run the checks again button while no route can clear the banner", async () => {
+  it("runpage-stale: offers Run the checks again, which asks first and then runs the checks on the pull request's current head", async () => {
     serve();
+    const user = userEvent.setup();
+    await open(NOW);
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    expect(
+      await screen.findByRole("heading", { name: "Run the checks on the pull request’s latest commit?" }),
+    ).toBeVisible();
+    expect(posts()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Run the checks" }));
+    await screen.findByText(/^Passed on e7d03bb · 2 of 2 ran/);
+    expect(posts()).toHaveLength(1);
+    expect(String(posts()[0]![0])).toBe("/api/crew/tasks/task-redirect/prove-head");
+    expect(posts()[0]![1]?.body).toBeUndefined();
+    expect(posts().some(([url]) => String(url).endsWith("/rerun-checks"))).toBe(false);
+  });
+
+  it("runpage-stale: while the checks run the status says so and nothing else can be started", async () => {
+    let release: (response: Response) => void = () => {};
+    serve({ prove: () => new Promise<Response>((resolve) => (release = resolve)) });
+    const user = userEvent.setup();
+    await open(NOW);
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    await user.click(await screen.findByRole("button", { name: "Run the checks" }));
+    expect(
+      await screen.findByText(/^Running the checks on the pull request’s latest commit\. This can take up to 30 minutes\./),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Run the checks again" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    expect(posts()).toHaveLength(1);
+    release(answer(done()));
+    await screen.findByText(/^Passed on e7d03bb/);
+  });
+
+  it("runpage-stale: a passing proof clears the banner, and the checks read Passed on the new head without a Stale label", async () => {
+    serve({ stored: proofOn(NOW) });
+    const user = userEvent.setup();
+    const { container } = await open(NOW);
+    expect(screen.getByText(/new commits since this run/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    await user.click(await screen.findByRole("button", { name: "Run the checks" }));
+    await waitFor(() => expect(screen.queryByText(/new commits since this run/)).toBeNull());
+    expect(screen.queryByRole("button", { name: "Run the checks again" })).toBeNull();
+    expect(screen.queryByText("Stale")).toBeNull();
+    expect(screen.getByText("The checks passed on e7d03bb, the pull request’s latest commit.")).toBeVisible();
+    expect(screen.getByText("Passed on e7d03bb", { selector: ".rp-sec p" })).toBeVisible();
+    // The checks listed are the proof's, run on the new head.
+    const items = [...container.querySelectorAll(".rp-sec ul > li")].filter((item) =>
+      item.querySelector("code")?.textContent?.startsWith("pnpm"),
+    );
+    expect(items).toHaveLength(2);
+    for (const item of items) expect(item.textContent).toContain("commit e7d03bb");
+  });
+
+  it("runpage-stale: a proof that does not pass says so on the new head and keeps the button", async () => {
+    serve({ stored: proofOn(NOW, false), prove: () => answer(done("fail")) });
+    const user = userEvent.setup();
+    await open(NOW);
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    await user.click(await screen.findByRole("button", { name: "Run the checks" }));
+    expect(await screen.findByText(/^Did not pass on e7d03bb · 2 of 2 ran · 1 passed/)).toBeVisible();
+    expect(
+      await screen.findByText("The checks did not pass on e7d03bb, the pull request’s latest commit."),
+    ).toBeVisible();
+    expect(screen.queryByText(/new commits since this run/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Run the checks again" })).toBeEnabled();
+    expect(screen.getByText("Did not pass on e7d03bb", { selector: ".rp-sec p" })).toBeVisible();
+  });
+
+  it("runpage-stale: a run that decided nothing says no check could be run on the head and the banner stays", async () => {
+    serve({ prove: () => answer(done("none")) });
+    const user = userEvent.setup();
+    await open(NOW);
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    await user.click(await screen.findByRole("button", { name: "Run the checks" }));
+    expect(await screen.findByText(/^No check could be run on e7d03bb/)).toBeVisible();
+    expect(screen.getByText(/new commits since this run/)).toBeVisible();
+  });
+
+  it("runpage-stale: a refusal shows the service's own words and leaves the banner", async () => {
+    serve({
+      prove: () =>
+        answer({ code: "task_busy", message: "The pull request is closed. There is no current head to prove." }, 409),
+    });
+    const user = userEvent.setup();
+    await open(NOW);
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    await user.click(await screen.findByRole("button", { name: "Run the checks" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The pull request is closed. There is no current head to prove.",
+    );
+    expect(screen.getByText(/new commits since this run/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Run the checks again" })).toBeEnabled();
+  });
+
+  it("runpage-stale: a proof on an earlier head does not clear the banner for a newer one", async () => {
+    serve({ pull: { ...publishedPull, proof: proofOn(`b19d00c${"2".repeat(33)}`) } });
     await open(NOW);
     expect(screen.getByText(/new commits since this run/)).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Run the checks again" }),
-    ).toBeNull();
+    expect(screen.getAllByText("Stale")).toHaveLength(2);
+    expect(screen.queryByText(/the pull request’s latest commit\.$/)).toBeNull();
+  });
+
+  it("runpage-stale: Run the checks again is off for a task that did not pass and from another computer", async () => {
+    serve();
+    const failed = taskDetail({
+      row: {
+        ...taskDetail().row,
+        state: "failed",
+        cells: [{ stage: "checks", state: "failed", passed: 2, of: 3 }],
+      },
+    });
+    const first = render(<RunPage detail={failed} pull={142} currentHead={NOW} />);
+    await waitFor(() => expect(first.container.querySelector(".rp-head")).not.toBeNull());
+    expect(screen.getByRole("button", { name: "Run the checks again" })).toBeDisabled();
+    first.unmount();
+    useConnection.setState({ remote: true });
+    await open(NOW);
+    const button = screen.getByRole("button", { name: "Run the checks again" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "Not available from another computer");
+    expect(posts()).toHaveLength(0);
   });
 
   it("runpage-stale: the checks' summary reads Passed on the proof's head instead of a count", async () => {
@@ -137,7 +285,7 @@ describe("runpage-stale", () => {
   });
 
   it("runpage-stale: keeps the Planned line and invents nothing when the publish recorded neither the address nor the head", async () => {
-    serve({ number: 142, branch: "crew/task-redirect", commit: "a41c9e2" });
+    serve({ pull: { number: 142, branch: "crew/task-redirect", commit: "a41c9e2" } });
     await open(NOW);
     expect(screen.queryByText(/new commits since this run/)).toBeNull();
     expect(
@@ -170,6 +318,7 @@ describe("runpage-stale", () => {
       commit: null,
       url: null,
       head: "a41c9e2",
+      proof: null,
     };
     expect(staleOf(pull, NOW)).toEqual({ proof: "a41c9e2", now: "e7d03bb" });
     expect(staleOf(pull, PROOF)).toBeNull();
@@ -177,5 +326,17 @@ describe("runpage-stale", () => {
     expect(staleOf({ ...pull, head: "zzzzzzz" }, NOW)).toBeNull();
     expect(staleOf(null, NOW)).toBeNull();
     expect(staleOf(pull, undefined)).toBeNull();
+  });
+
+  it("runpage-stale: a stored proof covers the pull request's head only when it ran on that commit, full or short", () => {
+    const proof = { head: NOW, passed: true, checks: [] };
+    const pull = { number: 1, branch: null, commit: null, url: null, head: PROOF, proof };
+    expect(provedOf(pull, NOW)).toBe(proof);
+    expect(provedOf(pull, "e7d03bb")).toBe(proof);
+    expect(provedOf(pull, PROOF)).toBeNull();
+    expect(provedOf(pull, null)).toBeNull();
+    expect(provedOf(pull, "not a hash")).toBeNull();
+    expect(provedOf({ ...pull, proof: null }, NOW)).toBeNull();
+    expect(provedOf(null, NOW)).toBeNull();
   });
 });

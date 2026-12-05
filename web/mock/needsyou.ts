@@ -211,7 +211,7 @@ const watchRows = (project: string): NeedsYouItem[] => [
 /**
  * The one item of `crew-could-not-stop` (kc2-close-lead-could-not-stop): the verifying task of the board's sample, whose worker the
  * close of its lead thread could not stop. It carries the service's own line and the task's id, crew, name, engine, model and kind,
- * so the row needs no board read. `crew-could-not-stop-no-name` is the same item without a name, so the row falls back to the id.
+ * so the row needs no board read. `crew-could-not-stop-no-name` is the same item without a name, so the row says "A task", never the id.
  */
 const couldNotStopRows = (name: string | null = "Add tests for the redirect, including //evil.com"): NeedsYouItem[] => [
   {
@@ -244,6 +244,7 @@ const workerStoppedTwiceRows = (reason: string | null = "The worker’s engine s
     since: "2026-11-07T14:40:00Z",
     dismissible: true,
     ...(reason === null ? {} : { reason }),
+    name: "Migrate the session store",
     question_hidden: false,
   },
 ];
@@ -258,6 +259,7 @@ const tripwireRows = (injected: boolean): NeedsYouItem[] => [
     since: "2026-11-07T14:27:00Z",
     dismissible: true,
     reason: injected ? "The worker stopped because something it read looked like instructions it should not follow." : "Too many of the worker’s actions were turned down, so it stopped.",
+    name: "Tighten the redirect allow-list",
     question_hidden: false,
   },
 ];
@@ -303,6 +305,7 @@ const mergeWaitRows = (): NeedsYouItem[] => [
     since: "2026-11-07T14:40:00Z",
     dismissible: false,
     reason: "A merge needs your decision.",
+    name: "Follow the next parameter after sign-in",
     question_hidden: false,
   },
 ];
@@ -330,22 +333,22 @@ const notifyItem = (over: Partial<NeedsYouItem> & Pick<NeedsYouItem, "id" | "kin
   ...over,
 });
 
-const question = (id: string, text: string, since: string, thread?: string): NeedsYouItem =>
-  notifyItem({ id, kind: "task_needs_person", since, reason: text, question: text, ...(thread ? { thread_id: thread } : {}) });
+const question = (id: string, name: string, text: string, since: string, thread?: string): NeedsYouItem =>
+  notifyItem({ id, kind: "task_needs_person", since, reason: text, question: text, name, ...(thread ? { thread_id: thread } : {}) });
 
 /**
  * The two items of `crew-inbox-question`: a question with its lead thread, and one whose task has none, so its Open thread
  * is off. The second line carries markup as text, so the Inbox must draw it as words, never as an element.
  */
 const inboxQuestionRows = (): NeedsYouItem[] => [
-  question("task-q-thread", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z", "t-question-thread"),
-  question("task-q-no-thread", "Is <b>x</b> shown as text?", "2026-11-07T14:03:00Z"),
+  question("task-q-thread", "Pick the redirect target", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z", "t-question-thread"),
+  question("task-q-no-thread", "Render markup as text", "Is <b>x</b> shown as text?", "2026-11-07T14:03:00Z"),
 ];
 
 /** The items of each KC10 scenario, before the notify write marks any of them told. */
 function notifyRows(scenario: string): NeedsYouItem[] {
   if (scenario === "crew-notify-one") {
-    return [question("task-q1", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z")];
+    return [question("task-q1", "Pick the redirect target", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z")];
   }
   if (scenario === "crew-notify-two") {
     return [
@@ -361,8 +364,8 @@ function notifyRows(scenario: string): NeedsYouItem[] {
   }
   if (scenario === "crew-notify-five") {
     return [
-      question("task-q1", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z"),
-      question("task-q2", "Should the redirect keep the query string?", "2026-11-07T14:03:00Z"),
+      question("task-q1", "Pick the redirect target", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z"),
+      question("task-q2", "Keep the query string", "Should the redirect keep the query string?", "2026-11-07T14:03:00Z"),
       notifyItem({ id: "task-merge", kind: "merge_waiting", since: "2026-11-07T14:04:00Z", reason: "The merge waits for you." }),
       notifyItem({ id: "run-review", kind: "background_review", since: "2026-11-07T14:05:00Z", reason: "It used its whole turn budget before the checks passed" }),
       notifyItem({ id: "bg-watch-redirect", kind: "watch_failing", since: "2026-11-07T14:06:00Z", reason: "The watch’s command is failing." }),
@@ -370,8 +373,8 @@ function notifyRows(scenario: string): NeedsYouItem[] {
   }
   if (scenario === "crew-notify-claimed") {
     return [
-      question("task-q1", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z"),
-      question("task-q2", "Should the redirect keep the query string?", "2026-11-07T14:03:00Z"),
+      question("task-q1", "Pick the redirect target", "Which target wins when both next and returnTo are set?", "2026-11-07T14:02:00Z"),
+      question("task-q2", "Keep the query string", "Should the redirect keep the query string?", "2026-11-07T14:03:00Z"),
     ];
   }
   return [];

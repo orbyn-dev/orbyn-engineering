@@ -14,6 +14,7 @@ import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQu
 import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import type { FlowMap } from "../../src/generated/FlowMap";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
@@ -35,15 +36,20 @@ import { libraryReady, startService, type Service } from "./service";
  *   board's and dashboard's own reads of the same work.
  * - A merge held at the gate (`merge_gate_waiting`, Autopilot Off): a passed worker task queued through the person's route, a
  *   forge-shaped origin with stand-in `gh` and SSH programs, and the person's release that drops the item.
+ * - A task no check can decide (`task_needs_person`, "No check this version can run decided the task, so a person decides."):
+ *   the field with its question, the Inbox's one "Asked you a question" row with Open thread and no Dismiss, the sidebar's
+ *   count, the board card, the Review line, the dashboard row, and a refused dismissal.
  *
  * Not covered, honestly (see docs/parity.md M23):
  * - A worker stopped by a trip wire (`too_many_denials`, `injection_suspected`). The service stops a task for these only on a
  *   request the worker's engine sends to its approval tool, and the fake engine's one approval request is a fixed `ls`, which
  *   neither a hard rule nor the injection scan refuses, so no run here can trip one.
- * - A merge that landed and waits for the review (`merge_waiting`). Only the watch on main sets it, and the watch reads a
- *   forge merge (a merge a lead's tool or the person's route makes goes through the forge). Landing one needs a forge that
- *   answers pull request creation, required checks and the merge, which the stand-in `gh` here does not. The Linux Rust test
- *   `crates/orbynd/tests/crew_forge_watch.rs` reaches the watch with rows written offline, which is not a worker's merge.
+ * - A merge that landed and waits for the review (`merge_waiting`) is raised by `crew-needs-you-merge.spec.ts` (a person's
+ *   push and the watch) and `crew-needs-you-merge-landed.spec.ts` (the forge's own result, no push), over a forge stand-in that
+ *   can create, read and merge a pull request; the stand-in `gh` here answers only the queue's one read of the branch tip.
+ * - A worker's own question. No tool lets a worker ask the person: `crew_ask` goes to a crew member and `crew_report` reports
+ *   work, so nothing but the service puts a task in `needs_person`. The last test raises the item kind a question uses
+ *   (`task_needs_person`) with the service's own sentence for a task no check could decide, and says so.
  */
 
 const WINDOW = { width: 1500, height: 1000 };
@@ -156,7 +162,7 @@ interface Started {
 async function startWorker(
   outcome: string,
   file: string,
-  run: string,
+  run: string | null,
   turns: number,
 ): Promise<Started> {
   const thread = await service.api<{ id: string }>("POST", "/api/threads", {
@@ -177,13 +183,21 @@ async function startWorker(
       engine: { id: "claude", model: "default", assigned_by: "lead" },
     },
     answer_key: {
+      // `null`: the key's one check is a kind this version does not run, so nothing decides the task and a person does.
       checks: [
-        {
-          id: "chk-ok",
-          kind: "command",
-          params: { run },
-          proves: "The command exits 0.",
-        },
+        run === null
+          ? {
+              id: "chk-scan",
+              kind: "licence_scan",
+              params: {},
+              proves: "The licences are allowed.",
+            }
+          : {
+              id: "chk-ok",
+              kind: "command",
+              params: { run },
+              proves: "The command exits 0.",
+            },
       ],
       protected_paths: [],
     },
@@ -280,6 +294,7 @@ test("a worker stopped for its budget is one item the board, the review line, th
     true,
     BUDGET_WORDS,
   ]);
+  expectTitled(item, BUDGET_OUTCOME);
 
   // The Taskboard's Needs you column draws the card with the same sentence, not on the Stopped rail.
   await page.goto(`${service.page}#/crew/board`);
@@ -332,6 +347,10 @@ test("a worker stopped for its budget is one row in the Inbox and one in the sid
     .getByRole("listitem");
   await expect(rows).toHaveCount(1, { timeout: 10_000 });
   await expect(rows.first()).toContainText(BUDGET_WORDS);
+  await expect(rows.first()).toContainText(
+    BUDGET_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(rows, (await needsYou()).items[0]!);
   await expect(crewCount(page)).toHaveAttribute(
     "aria-label",
     "1 thing waits for you",
@@ -494,6 +513,7 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
     false,
     GATE_WORDS,
   ]);
+  expectTitled(item, SLOW_OUTCOME);
 
   // The Inbox draws one row, and the sidebar's Crew count says the same number.
   await page.goto(`${service.page}#/crew/inbox`);
@@ -502,6 +522,10 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
     .getByRole("listitem");
   await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
   await expect(rows.first()).toContainText(GATE_WORDS);
+  await expect(rows.first()).toContainText(
+    SLOW_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(rows, item);
   await expect(crewCount(page)).toHaveAttribute(
     "aria-label",
     "1 thing waits for you",
@@ -542,4 +566,106 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
   expect((await dashboard(page)).live.needs_you).toEqual([]);
+});
+
+const UNDECIDED_OUTCOME =
+  "Write undecided.txt, commit it and report it. [crew-worker:undecided.txt:the file is committed]";
+const UNDECIDED_WORDS =
+  "No check this version can run decided the task, so a person decides.";
+
+test("a task no check can decide waits for a person (`task_needs_person`): the field, the Inbox's question row, the sidebar, the board and the dashboard read it", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize(WINDOW);
+  expect((await needsYou()).items).toEqual([]);
+
+  // The worker finishes and reports; the service's verifier can run nothing the key names, so it hands the task to the person
+  // with its own sentence. This is the one way the service puts a task that is neither a refusal nor a manual check in
+  // `needs_person`: no tool lets a worker ask the person a question of its own.
+  const started = await startWorker(
+    UNDECIDED_OUTCOME,
+    "undecided.txt",
+    null,
+    10,
+  );
+  await expect
+    .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
+    .toBe("needs_person");
+
+  const list = await needsYou();
+  expect(list.items).toHaveLength(1);
+  const item = list.items[0]!;
+  expect([item.kind, item.id, item.dismissible, item.reason]).toEqual([
+    "task_needs_person",
+    started.task,
+    false,
+    UNDECIDED_WORDS,
+  ]);
+  expect(item.question).toBe(UNDECIDED_WORDS);
+  expect(item.question_hidden).toBe(false);
+  expect(item.thread_id).toBe(started.crew);
+  expectTitled(item, UNDECIDED_OUTCOME);
+
+  // The Inbox draws one row with the service's sentence and one action, which opens the lead thread and writes nothing.
+  await page.goto(`${service.page}#/crew/inbox`);
+  const rows = page
+    .getByRole("list", { name: "Needs you" })
+    .getByRole("listitem");
+  await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
+  await expect(rows.first()).toHaveAttribute("data-kind", "questions");
+  await expect(rows.first()).toContainText(UNDECIDED_WORDS);
+  await expect(rows.first()).toContainText(
+    UNDECIDED_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(rows, item);
+  await expect(rows.first().getByRole("button")).toHaveText(["Open thread"]);
+  await expect(
+    rows.first().getByRole("button", { name: /Dismiss/ }),
+  ).toHaveCount(0);
+  await expect(crewCount(page)).toHaveAttribute(
+    "aria-label",
+    "1 thing waits for you",
+  );
+
+  // The Taskboard's Needs you column holds the card, the Review queue's line names the wait it does not answer, and the
+  // dashboard draws it.
+  await page.goto(`${service.page}#/crew/board`);
+  const card = page
+    .getByRole("region", { name: /^Needs you, 1/ })
+    .locator(`[data-task="${started.task}"]`);
+  await expect(card).toBeVisible({ timeout: PAGE_READY });
+  await expect(card).toContainText(UNDECIDED_WORDS);
+  expect((await review()).waiting_elsewhere).toEqual([
+    { kind: "task_needs_person", count: 1 },
+  ]);
+  await page.goto(`${service.page}#/crew/review`);
+  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
+    /^1 more waits for you in the Inbox/,
+    { timeout: PAGE_READY },
+  );
+  expect((await dashboard(page)).live.needs_you).toEqual([
+    { kind: "task_needs_person", count: 1 },
+  ]);
+  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
+  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
+    "asked",
+    { timeout: PAGE_READY, ignoreCase: true },
+  );
+
+  // Open thread lands on the lead's thread; the row has no dismissal and nothing was written.
+  await page.goto(`${service.page}#/crew/inbox`);
+  await rows.first().getByRole("button", { name: "Open thread" }).click();
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).hash))
+    .toContain(started.crew);
+  expect((await needsYou()).items.map((one) => one.id)).toEqual([started.task]);
+  // A wait that is not dismissible refuses a dismissal, so nothing here hides it.
+  await expect(
+    service.api("POST", "/api/crew/needs-you/dismiss", {
+      kind: "task_needs_person",
+      id: started.task,
+    }),
+  ).rejects.toThrow();
+  expect((await needsYou()).items).toHaveLength(1);
 });

@@ -10,7 +10,8 @@ import { dirname, join } from "node:path";
  * for the merge, and everything it records is read from what the stand-in really did.
  *
  * What the stand-in decides, and nothing else: the repository is `o/r` on `github.com`; a pull request's required check `ci` reports
- * success at the head (the forge's own CI is not run here); `gh pr merge` merges the head into the target with `--no-ff`.
+ * success at the head (the forge's own CI is not run here); `gh pr merge` merges the head into the target with `--no-ff`, or
+ * squashes it when `setForgeMergeStyle(forge, "squash")` was called (a forge whose result is not the one the service checked).
  *
  * The earlier stand-in in `crew-needs-you-mac.spec.ts` answers the one read of the branch tip and cannot create a pull request, read
  * a check or merge, so no Crew merge could land through it.
@@ -36,6 +37,20 @@ export interface ForgeStandIn {
   bare: string;
   /** The stand-in's log of every `gh` call, one line each. */
   log: string;
+  /** The file `gh pr merge` reads to know how this forge merges: absent or `merge` is a merge commit, `squash` one commit. */
+  style: string;
+}
+
+/**
+ * How the forge lands a pull request from now on. `merge` (the default) is the `--no-ff` merge commit the service asked for;
+ * `squash` is a forge that squashes whatever is asked of it (a repository set to allow only squash merges), so the commit it
+ * makes has the checked tree but not the checked parents.
+ */
+export function setForgeMergeStyle(
+  forge: ForgeStandIn,
+  style: "merge" | "squash",
+): void {
+  writeFileSync(forge.style, style);
 }
 
 /** The tip the forge holds for a branch. */
@@ -88,6 +103,7 @@ export function createForge(root: string, project: string): ForgeStandIn {
   const bin = join(root, "bin");
   const log = join(root, "gh-calls.log");
   const state = join(root, "gh-state.json");
+  const style = join(root, "gh-merge-style");
   writeFileSync(log, "");
   writeFileSync(state, JSON.stringify({ next: 1, pulls: [] }));
   script(
@@ -100,6 +116,7 @@ const path = require("node:path");
 const BARE = ${JSON.stringify(bare)};
 const STATE = ${JSON.stringify(state)};
 const LOG = ${JSON.stringify(log)};
+const STYLE = ${JSON.stringify(style)};
 const args = process.argv.slice(2);
 fs.appendFileSync(LOG, args.join(" ") + "\\n");
 const fail = (text) => { process.stderr.write("gh stand-in: " + text + "\\n"); process.exit(1); };
@@ -160,7 +177,14 @@ if (args[0] === "api") {
     git(work, "remote", "add", "origin", BARE);
     git(work, "fetch", "-q", "origin", pull.target, pull.source);
     git(work, "checkout", "-q", "-B", pull.target, "origin/" + pull.target);
-    git(work, "-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", "-c", "commit.gpgsign=false", "merge", "--no-ff", "-q", "-m", "Merge pull request #" + number, pull.head);
+    const who = ["-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", "-c", "commit.gpgsign=false"];
+    const squash = fs.existsSync(STYLE) && fs.readFileSync(STYLE, "utf8").trim() === "squash";
+    if (squash) {
+      git(work, ...who, "merge", "--squash", "-q", pull.head);
+      git(work, ...who, "commit", "-q", "-m", "Squash pull request #" + number);
+    } else {
+      git(work, ...who, "merge", "--no-ff", "-q", "-m", "Merge pull request #" + number, pull.head);
+    }
     pull.merge_commit = git(work, "rev-parse", "HEAD");
     git(work, "push", "-q", "origin", pull.target + ":" + pull.target);
   } finally {
@@ -185,5 +209,5 @@ case "$last" in
 esac
 `,
   );
-  return { bin, ssh, bare, log };
+  return { bin, ssh, bare, log, style };
 }
