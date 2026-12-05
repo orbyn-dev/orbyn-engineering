@@ -17,6 +17,11 @@
 //! rule, the injection scan, the denial counts), so a spec can trip `too_many_denials` with refused commands
 //! or `injection_suspected` with a command whose text reads as injected instructions. The marker works
 //! alone or with a `[crew-worker:...]` directive; the worker then goes on to its commit and report.
+//!
+//! `[crew-ask:<question text>]` (one or more) makes the worker ask the person that question through `AskUserQuestion`, the way
+//! a real engine does, after its approvals and before anything else, and wait for the answer (it blocks until the person
+//! answers, dismisses it or the run ends). The text may not hold a `]`. Alone it ends the turn with the answer; with a
+//! `[crew-worker:...]` directive the worker goes on to its commit and report once it is answered.
 
 use std::path::{Component, Path};
 use std::process::Output;
@@ -29,6 +34,7 @@ const DIRECTIVE: &str = "[crew-worker:";
 const CALL: &str = "[crew-worker-call:";
 const CALL_END: &str = "[/crew-worker-call]";
 pub(crate) const APPROVALS: &str = "[crew-approvals:";
+pub(crate) const ASK: &str = "[crew-ask:";
 const APPROVAL_SEPARATOR: &str = ";;";
 const WORKER_PROMPT: &str = "<crew-brief trust=\"data\">";
 const TRAILER: &str = "Orbyn-Task: ";
@@ -48,12 +54,21 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
         return Some(run_calls(&calls, url));
     }
     let requests = approvals(prompt);
-    let asked = if requests.is_empty() {
+    let mut asked = if requests.is_empty() {
         None
     } else {
         let url = mcp_url.expect("a crew worker approval list needs the run's MCP URL");
         Some(send_approvals(url, &requests))
     };
+    let questions = asks(prompt);
+    if !questions.is_empty() {
+        let url = mcp_url.expect("a crew worker question needs the run's MCP URL");
+        let heard = send_asks(url, &questions);
+        asked = Some(match asked {
+            Some(before) => format!("{before}\n{heard}"),
+            None => heard,
+        });
+    }
     let Some((file, summary)) = directive(prompt) else {
         return asked;
     };
@@ -185,6 +200,61 @@ fn send_approvals(url: &str, requests: &[String]) -> String {
     lines.join("\n")
 }
 
+/// The questions in `[crew-ask:text]`, in order, trimmed, empty ones dropped.
+pub(crate) fn asks(prompt: &str) -> Vec<String> {
+    prompt
+        .split(ASK)
+        .skip(1)
+        .filter_map(|rest| rest.split_once(']'))
+        .map(|(text, _)| text.trim())
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Asks each question as an `AskUserQuestion` approval request, one after the other, each blocking until the person
+/// answers it, and answers with what came back (`allow` and the answer, or `deny` and its words), one line per question.
+fn send_asks(url: &str, questions: &[String]) -> String {
+    let mut lines = Vec::new();
+    for (index, question) in questions.iter().enumerate() {
+        let (_, reply) = mcp_call(
+            url,
+            200 + index as u64,
+            "tools/call",
+            json!({
+                "name": "approve",
+                "arguments": {
+                    "tool_name": "AskUserQuestion",
+                    "tool_use_id": format!("toolu_ask_{index}"),
+                    "input": { "questions": [{
+                        "question": question,
+                        "header": "Question",
+                        "multiSelect": false,
+                        "options": [
+                            { "label": "Yes", "description": "Go ahead" },
+                            { "label": "No", "description": "Do not" },
+                        ],
+                    }]},
+                },
+            }),
+        );
+        let text = reply
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .unwrap_or("{}");
+        let decision: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        lines.push(format!(
+            "ask {}: {}",
+            decision["behavior"].as_str().unwrap_or("none"),
+            decision["updatedInput"]["answers"][question.as_str()]
+                .as_str()
+                .or_else(|| decision["message"].as_str())
+                .unwrap_or("-")
+        ));
+    }
+    lines.join("\n")
+}
+
 /// The tool and JSON arguments of every `[crew-worker-call:<tool>]<json>[/crew-worker-call]`.
 /// A call whose arguments are not JSON is left out.
 fn calls(prompt: &str) -> Vec<(&str, Value)> {
@@ -290,6 +360,16 @@ mod tests {
         assert_eq!(approvals(&prompt), ["git push origin main", "echo hi"]);
         assert!(approvals(&format!("{WORKER_PROMPT}\nno list")).is_empty());
         assert!(approvals(&format!("{APPROVALS}unterminated")).is_empty());
+    }
+
+    #[test]
+    fn the_ask_marker_keeps_its_order_and_drops_empty_ones() {
+        let prompt = format!("{WORKER_PROMPT}\nGo. {ASK}Which color?] and {ASK}  ] {ASK}Keep it?]");
+        assert_eq!(asks(&prompt), ["Which color?", "Keep it?"]);
+        assert!(asks(&format!("{WORKER_PROMPT}\nnone")).is_empty());
+        assert!(asks(&format!("{ASK}unterminated")).is_empty());
+        // It is not a file directive, so the turn that carries only a question writes and reports nothing.
+        assert_eq!(directive(&prompt), None);
     }
 
     #[test]

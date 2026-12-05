@@ -139,11 +139,13 @@ fn commit_rule(value: &str) -> Result<(), String> {
         .ok_or_else(|| format!("commit {value:?} is not a full lowercase hex object id"))
 }
 
+/// A name character. Square brackets are plain text here (`[id].tsx`, `[...slug].ts`); `:` stays out, so a name can never spell a
+/// directive such as `[crew-worker:<file>:<summary>]`.
 fn segment_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | '+' | ' ' | '-')
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | '+' | ' ' | '-' | '[' | ']')
 }
 
-/// `^[A-Za-z0-9._@+ -]+(/[A-Za-z0-9._@+ -]+)*$`, no `..` segment, at most 1024 characters.
+/// `^[A-Za-z0-9._@+ \[\]-]+(/[A-Za-z0-9._@+ \[\]-]+)*$`, no `..` segment, at most 1024 characters.
 fn path_rule(value: &str) -> Result<(), String> {
     let ok = value.chars().count() <= 1024
         && value
@@ -409,6 +411,27 @@ mod tests {
             r#"token "Claude" does not match its pattern"#
         );
         assert!(CrewToken::new("claude").is_ok());
+    }
+
+    #[test]
+    fn bracketed_names_are_plain_path_text_and_never_a_directive() {
+        for good in [
+            "[id].tsx",
+            "[...slug].ts",
+            "app/[locale]/[id].tsx",
+            "app/[locale]/**",
+        ] {
+            assert!(CrewPathPattern::new(good).is_ok(), "{good}");
+        }
+        assert!(CrewPath::new("app/[...slug].ts").is_ok());
+        // A name with a colon cannot spell `[crew-worker:<file>:<summary>]`, so it is refused whole.
+        for marker in ["[crew-worker:x:y]", "src/[crew-worker:x:y].txt/**"] {
+            assert!(CrewPathPattern::new(marker).is_err(), "{marker}");
+        }
+        // Brackets do not loosen the other rules.
+        for bad in ["../[b]", "a/../[b]", "[a]//b"] {
+            assert!(CrewPath::new(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
