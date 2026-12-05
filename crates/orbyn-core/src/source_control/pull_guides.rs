@@ -46,6 +46,12 @@ impl Core {
 
     pub fn pull_guide_state(&self, project_id: &str, number: u64) -> Result<PullGuideState> {
         self.store.project(project_id)?;
+        if self.asks_second_repo(project_id) {
+            return Ok(PullGuideState {
+                enabled: false,
+                guide: None,
+            });
+        }
         Ok(PullGuideState {
             enabled: self.guides_enabled(project_id)?,
             guide: self.store.pull_guide(project_id, number)?,
@@ -60,6 +66,11 @@ impl Core {
         number: u64,
         request: &GeneratePullGuide,
     ) -> Result<Thread> {
+        if self.asks_second_repo(project_id) {
+            return Err(CoreError::Invalid(
+                "Review guides are not available for a second repository yet.".into(),
+            ));
+        }
         if !self.guides_enabled(project_id)? {
             return Err(CoreError::Invalid(
                 "Review guides are off for this project.".into(),
@@ -107,6 +118,11 @@ impl Core {
         number: u64,
         request: &AskAboutStop,
     ) -> Result<AskedAboutStop> {
+        if self.asks_second_repo(project_id) {
+            return Err(CoreError::Invalid(
+                "Review guides are not available for a second repository yet.".into(),
+            ));
+        }
         let guide = self
             .store
             .pull_guide(project_id, number)?

@@ -81,6 +81,16 @@ pub struct FlowRunPull {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub commit: Option<String>,
+    /// The forge's own address for the pull request, as the publish recorded it. Absent for a pull request recorded
+    /// before the address was kept, or one found on the forge's list after an interrupted publish.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub url: Option<String>,
+    /// The head commit the run published to the forge, in full: the commit the proof covers. The pull request's current
+    /// head is not here (the read starts no process); the page compares it with the pull request page's own read.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub head: Option<String>,
 }
 }
 

@@ -150,8 +150,8 @@ async fn ios_state_reads_every_field_and_hides_reduce_motion() {
     assert_eq!(state.appearance.mode, Some(AppearanceMode::Dark));
     assert_eq!(state.appearance.increase_contrast, Some(true));
     assert_eq!(state.appearance.reduce_motion, None);
-    assert_eq!(state.text.step, 5);
-    assert_eq!(state.text.name, "Larger");
+    assert_eq!(state.text.step, 6);
+    assert_eq!(state.text.name, "Extra large");
     assert_eq!(state.text.bold, None);
     assert_eq!(state.location.place, None);
     assert_eq!(state.location.latitude, None);
@@ -390,8 +390,8 @@ async fn unreadable_fields_are_none_and_text_answers_default() {
     assert_eq!(state.appearance.mode, None);
     assert_eq!(state.appearance.increase_contrast, None);
     assert_eq!(state.appearance.reduce_motion, None);
-    assert_eq!(state.text.step, 3);
-    assert_eq!(state.text.name, "Default");
+    assert_eq!(state.text.step, 4);
+    assert_eq!(state.text.name, "Large (Default)");
     assert_eq!(state.text.bold, None);
     assert!(state.permissions.is_empty());
     assert!(state.push.apps.is_empty());
@@ -407,8 +407,13 @@ async fn a_failed_read_leaves_fields_unknown_without_an_error() {
         assert_eq!(state.appearance.mode, None, "{platform}");
         assert_eq!(state.appearance.increase_contrast, None, "{platform}");
         assert_eq!(state.appearance.reduce_motion, None, "{platform}");
-        assert_eq!(state.text.step, 3, "{platform}");
-        assert_eq!(state.text.name, "Default", "{platform}");
+        let (step, name) = if platform == IOS {
+            (4, "Large (Default)")
+        } else {
+            (3, "Default")
+        };
+        assert_eq!(state.text.step, step, "{platform}");
+        assert_eq!(state.text.name, name, "{platform}");
         assert_eq!(state.location.place, None, "{platform}");
         assert!(state.permissions.is_empty(), "{platform}");
         assert!(state.push.apps.is_empty(), "{platform}");
@@ -482,42 +487,103 @@ async fn the_android_font_scale_table_reads_back_to_its_own_steps_and_names() {
     }
 }
 
+const IOS_CATEGORIES: [&str; 12] = [
+    "extra-small",
+    "small",
+    "medium",
+    "large",
+    "extra-large",
+    "extra-extra-large",
+    "extra-extra-extra-large",
+    "accessibility-medium",
+    "accessibility-large",
+    "accessibility-extra-large",
+    "accessibility-extra-extra-large",
+    "accessibility-extra-extra-extra-large",
+];
+
 #[tokio::test]
-async fn ios_content_size_maps_to_the_lowest_step_and_extra_small_is_one() {
+async fn ios_content_size_reads_back_to_its_own_step() {
     let fake = Fake::new();
     let devices = fake.devices();
-    for (category, step) in [
-        ("small", 1),
-        ("medium", 2),
-        ("large", 3),
-        ("extra-large", 4),
-        ("extra-extra-large", 5),
-        ("extra-extra-extra-large", 6),
-        ("accessibility-medium", 7),
-        ("accessibility-large", 8),
-        ("accessibility-extra-large", 9),
-        ("accessibility-extra-extra-large", 10),
-        ("accessibility-extra-extra-extra-large", 11),
-        ("extra-small", 1),
-        ("gigantic", 3),
-    ] {
+    for (index, category) in IOS_CATEGORIES.into_iter().enumerate() {
         fake.set("ui_content_size", category);
         let state = devices.tools_state(IOS).await.unwrap();
-        assert_eq!(state.text.step, step, "{category}");
+        assert_eq!(state.text.step, index as u8 + 1, "{category}");
+    }
+    fake.set("ui_content_size", "gigantic");
+    // Unreadable: the platform's own default, step 4 "Large (Default)".
+    let state = devices.tools_state(IOS).await.unwrap();
+    assert_eq!(
+        (state.text.step, state.text.name.as_str()),
+        (4, "Large (Default)")
+    );
+}
+
+#[tokio::test]
+async fn ios_names_step_3_medium_and_step_4_the_default() {
+    let fake = Fake::new();
+    let devices = fake.devices();
+    for (category, name) in [("medium", "Medium"), ("large", "Large (Default)")] {
+        fake.set("ui_content_size", category);
+        assert_eq!(devices.tools_state(IOS).await.unwrap().text.name, name);
+    }
+    fake.set("font_scale", "1.0");
+    assert_eq!(
+        devices.tools_state(ANDROID).await.unwrap().text.name,
+        "Default"
+    );
+    fake.set("font_scale", "1.1");
+    assert_eq!(
+        devices.tools_state(ANDROID).await.unwrap().text.name,
+        "Large"
+    );
+}
+
+#[tokio::test]
+async fn ios_content_size_reads_back_in_the_casing_simctl_prints() {
+    let fake = Fake::new();
+    let devices = fake.devices();
+    // A real `xcrun simctl ui <udid> content_size` capitalises the two smallest.
+    let printed = [
+        "extra-Small",
+        "Small",
+        "medium",
+        "large",
+        "extra-large",
+        "extra-extra-large",
+        "extra-extra-extra-large",
+        "accessibility-medium",
+        "accessibility-large",
+        "accessibility-extra-large",
+        "accessibility-extra-extra-large",
+        "accessibility-extra-extra-extra-large",
+    ];
+    for (index, category) in printed.into_iter().enumerate() {
+        fake.set("ui_content_size", category);
+        let state = devices.tools_state(IOS).await.unwrap();
+        assert_eq!(state.text.step, index as u8 + 1, "{category}");
     }
 }
 
 #[tokio::test]
-async fn ios_step_twelve_writes_step_eleven_category_and_reads_back_eleven() {
+async fn every_ios_text_step_writes_and_reads_back_its_own_category() {
     let fake = Fake::new();
     set_apps(&fake);
-    let state = fake
-        .devices()
-        .change_tool(IOS, DeviceToolChange::TextSize { step: 12 })
-        .await
-        .unwrap();
-    assert_eq!(state.text.step, 11);
-    assert_eq!(state.text.name, "Accessibility 4");
+    let devices = fake.devices();
+    for (index, category) in IOS_CATEGORIES.into_iter().enumerate() {
+        let step = index as u8 + 1;
+        let state = devices
+            .change_tool(IOS, DeviceToolChange::TextSize { step })
+            .await
+            .unwrap();
+        assert_eq!(state.text.step, step, "{category}");
+        assert_eq!(
+            std::fs::read_to_string(fake.dir.path().join("ui_content_size")).unwrap(),
+            category,
+            "step {step}"
+        );
+    }
     expect_ran(
         &fake,
         &[
@@ -573,7 +639,7 @@ async fn every_ios_change_writes_its_argv_and_reads_back() {
             "ui",
             "UDID-1",
             "content_size",
-            "accessibility-medium",
+            "extra-extra-extra-large",
         ],
     );
 
@@ -1206,6 +1272,41 @@ async fn a_shutdown_device_is_device_not_booted_for_reads_and_writes() {
     }
     assert!(!fake.called("adb", "uimode"));
     assert!(!fake.called("xcrun", "increase_contrast"));
+}
+
+#[tokio::test]
+async fn a_write_queued_behind_a_boot_sees_the_device_booted_once_it_has_the_slot() {
+    let fake = Fake::new();
+    fake.set("booted", 0);
+    let devices = Arc::new(fake.devices());
+    let reference = DeviceRef::parse(ANDROID).unwrap();
+    let (_, tool_id) = devices.resolve_tool_device(&reference).await.unwrap();
+    // The boot holds the slot while the device still lists as shut down.
+    let boot = devices.try_busy(&tool_id).unwrap();
+    let write = {
+        let devices = devices.clone();
+        tokio::spawn(async move {
+            devices
+                .change_tool(
+                    ANDROID,
+                    DeviceToolChange::Appearance {
+                        mode: AppearanceMode::Dark,
+                    },
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while devices.writers.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the write never queued");
+    fake.set("booted", 1);
+    drop(boot);
+    let state = write.await.unwrap().unwrap();
+    assert_eq!(state.appearance.mode, Some(AppearanceMode::Dark));
 }
 
 #[tokio::test]

@@ -180,6 +180,7 @@ fn seed_merge(
         evidence: Vec::new(),
         note: None,
         merge_sent: false,
+        pull_url: None,
         revision: 0,
     };
     store.add_crew_forge_merge(&intent).unwrap();
