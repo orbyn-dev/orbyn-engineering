@@ -37,10 +37,10 @@ pub(crate) use parse::github_checks;
 pub use parse::parse_pull;
 pub(crate) use process::call_input;
 #[cfg(test)]
-pub(crate) use process::with_crew_fixture;
-#[cfg(test)]
 pub(crate) use process::with_crew_input_fixture;
 pub use process::{call, no_such_pull};
+#[cfg(test)]
+pub(crate) use process::{current_crew_fixture, with_crew_fixture, with_crew_fixture_if};
 pub use pulls::{
     PullFilter, approve_workflow, check_log, conversation, fetch_pull, list_pulls, pull_checks,
     pull_detail, pull_files, pull_node_id, pull_revisions, pull_viewed, rerun_failed,

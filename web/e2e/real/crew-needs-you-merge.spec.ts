@@ -20,6 +20,7 @@ import {
   pushPersonCommit,
   type ForgeStandIn,
 } from "./crew-forge-stand-in";
+import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
@@ -312,12 +313,18 @@ test("a landed merge whose branch then fails the repository's check is one item 
     false,
     MERGE_WORDS,
   ]);
+  // The merge record keeps no pull request title, so the task's own title names the wait.
+  expectTitled(item, MERGE_OUTCOME);
 
   // The Inbox draws the field's row: one Merges row with the field's own line and one action, which opens the Review queue.
   await page.goto(`${service.page}#/crew/inbox`);
   const mergeRow = inboxRows(page).and(page.locator('[data-kind="merge"]'));
   await expect(mergeRow).toHaveCount(1, { timeout: PAGE_READY });
   await expect(mergeRow).toContainText(MERGE_ROW_WORDS);
+  await expect(mergeRow).toContainText(
+    MERGE_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(inboxRows(page), item);
   await expect(mergeRow.getByRole("button")).toHaveText([
     "Open in the Review queue",
   ]);
@@ -425,6 +432,11 @@ test("a worker waiting on a check only the person can make is the Map's Needs yo
 
   // The Inbox draws the check as one row beside the merge's, and the sidebar's Crew count says both.
   const check = list.items.find((item) => item.kind === "manual_check")!;
+  expectTitled(check, ASK_OUTCOME);
+  expectTitled(
+    list.items.find((item) => item.kind === "merge_waiting")!,
+    MERGE_OUTCOME,
+  );
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(inboxRows(page)).toHaveCount(2, { timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveAttribute(
@@ -436,7 +448,10 @@ test("a worker waiting on a check only the person can make is the Map's Needs yo
   );
   await expect(checkRow).toHaveCount(1);
   await expect(checkRow).toContainText(check.name ?? "");
-  await expect(checkRow).toContainText(`Task ${askTask}`);
+  await expect(checkRow).toContainText(
+    ASK_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(checkRow, check);
   await expect(checkRow).toContainText(
     check.reason?.trim() || "A check only a person can make is waiting.",
   );
