@@ -23,9 +23,26 @@ const HOLD_MS = 3_000;
 
 declare global {
   interface Window {
-    __wait?: { firstSkeleton: number | null; firstContent: number | null };
+    __wait?: { firstSkeleton: number | null; firstContent: number | null; started: Record<string, number> };
   }
 }
+
+const watch = () => {
+  const seen = { firstSkeleton: null as number | null, firstContent: null as number | null, started: {} as Record<string, number> };
+  window.__wait = seen;
+  const original = window.fetch.bind(window);
+  // The page's own fetches are timestamped when they start, on the page's clock.
+  window.fetch = (input, init) => {
+    const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.href).pathname;
+    if (seen.started[path] === undefined) seen.started[path] = performance.now();
+    return original(input, init);
+  };
+  new MutationObserver(() => {
+    const now = performance.now();
+    if (seen.firstSkeleton === null && document.querySelector(".iss-skel, .iss-detail-skel")) seen.firstSkeleton = now;
+    if (seen.firstContent === null && document.querySelector(".iss-rows > li, .iss-detail .iss-body")) seen.firstContent = now;
+  }).observe(document, { subtree: true, childList: true });
+};
 
 let service: Service;
 
@@ -36,24 +53,9 @@ test.beforeAll(async () => {
 test.afterAll(() => service.stop());
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize(WINDOW);
-  // The page timestamps the first skeleton and the first real content on its own clock.
-  await page.addInitScript(() => {
-    const seen = { firstSkeleton: null as number | null, firstContent: null as number | null };
-    window.__wait = seen;
-    new MutationObserver(() => {
-      const now = performance.now();
-      if (seen.firstSkeleton === null && document.querySelector(".iss-skel, .iss-detail-skel")) seen.firstSkeleton = now;
-      if (seen.firstContent === null && document.querySelector(".iss-rows > li, .iss-detail .iss-body")) seen.firstContent = now;
-    }).observe(document, { subtree: true, childList: true });
-  });
+  // The page timestamps the first skeleton, the first real content and the start of its own reads on its own clock.
+  await page.addInitScript(watch);
 });
-
-/** When the page started the first read of this path, on the page's clock. */
-const requestStart = (page: Page, path: string) =>
-  page.evaluate((target) => {
-    const entry = performance.getEntriesByType("resource").find((one) => new URL(one.name).pathname === target);
-    return entry ? entry.startTime : null;
-  }, path);
 
 const held = (page: Page, path: string) =>
   page.route(/\/api\/issues(\/item)?\?/, async (route) => {
@@ -73,7 +75,7 @@ test("a list read held for 3 s draws no skeleton at the start, draws one while s
   await expect(page.locator(".iss-skel")).toHaveCount(0);
 
   const seen = await page.evaluate(() => window.__wait!);
-  const started = await requestStart(page, "/api/issues");
+  const started = seen.started["/api/issues"] ?? null;
   expect(started, "the page's own list request was timed").not.toBeNull();
   expect(seen.firstSkeleton, "a skeleton was drawn").not.toBeNull();
   // The skeleton came after the wait, not with the request.
@@ -90,7 +92,7 @@ test("an issue read held for 3 s waits before its skeleton, draws one while stil
   await expect(page.locator(".iss-detail-skel")).toHaveCount(0);
 
   const seen = await page.evaluate(() => window.__wait!);
-  const started = await requestStart(page, "/api/issues/item");
+  const started = seen.started["/api/issues/item"] ?? null;
   expect(started, "the page's own issue request was timed").not.toBeNull();
   expect(seen.firstSkeleton).not.toBeNull();
   expect(seen.firstSkeleton! - started!).toBeGreaterThanOrEqual(300);
@@ -102,20 +104,12 @@ test("a quick answer never draws a skeleton", async ({ page }) => {
   for (let attempt = 0; attempt < 6 && decided < 2; attempt += 1) {
     const fresh = await page.context().newPage();
     await fresh.setViewportSize(WINDOW);
-    await fresh.addInitScript(() => {
-      const seen = { firstSkeleton: null as number | null, firstContent: null as number | null };
-      window.__wait = seen;
-      new MutationObserver(() => {
-        const now = performance.now();
-        if (seen.firstSkeleton === null && document.querySelector(".iss-skel, .iss-detail-skel")) seen.firstSkeleton = now;
-        if (seen.firstContent === null && document.querySelector(".iss-rows > li, .iss-detail .iss-body")) seen.firstContent = now;
-      }).observe(document, { subtree: true, childList: true });
-    });
+    await fresh.addInitScript(watch);
     const target = attempt % 2 === 0 ? { hash: "#/issues", path: "/api/issues", ready: ".iss-rows > li" } : { hash: "#/issues/github/o%2Fr/7", path: "/api/issues/item", ready: ".iss-detail .iss-body" };
     await fresh.goto(`${service.page}${target.hash}`);
     await expect(fresh.locator(target.ready).first()).toBeVisible({ timeout: 30_000 });
     const seen = await fresh.evaluate(() => window.__wait!);
-    const started = await requestStart(fresh, target.path);
+    const started = seen.started[target.path] ?? null;
     await fresh.close();
     if (started === null || seen.firstContent === null) continue;
     const took = seen.firstContent - started;
