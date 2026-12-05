@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use orbyn_contracts::AgUiEvent;
 use serde_json::{Value, json};
@@ -17,6 +17,9 @@ pub(crate) struct UpdateMapper {
     historical_id: Option<u64>,
     reasoning: Option<String>,
     tools: HashSet<String>,
+    /// Text already shown for each version 2 `messageId`, so a whole-message
+    /// update adds only what a chunk or an earlier update has not.
+    shown: HashMap<String, String>,
 }
 
 impl UpdateMapper {
@@ -25,6 +28,40 @@ impl UpdateMapper {
             historical_id: Some(0),
             ..Self::default()
         }
+    }
+    fn note_shown(&mut self, update: &Value) {
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        if !matches!(
+            kind,
+            Some("agent_message_chunk" | "user_message_chunk" | "agent_thought_chunk")
+        ) {
+            return;
+        }
+        if let Some(id) = update.get("messageId").and_then(Value::as_str) {
+            self.shown
+                .entry(id.to_owned())
+                .or_default()
+                .push_str(&chunk_text(update));
+        }
+    }
+    /// The text of a whole-message update's content that its message has not shown
+    /// yet; `None` when there is none. A replacement that rewrites text already
+    /// shown cannot be applied to a streamed message and adds nothing.
+    fn unseen_text(&mut self, update: &Value) -> Option<String> {
+        let full: String = update
+            .get("content")?
+            .as_array()?
+            .iter()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect();
+        let id = update.get("messageId").and_then(Value::as_str)?;
+        let shown = self.shown.entry(id.to_owned()).or_default();
+        let delta = full.strip_prefix(shown.as_str())?.to_owned();
+        if delta.is_empty() {
+            return None;
+        }
+        // The chunk this becomes records `delta`, so `shown` stays the full text.
+        Some(delta)
     }
     fn next_message_id(&mut self) -> String {
         if let Some(next) = &mut self.historical_id {
@@ -36,7 +73,22 @@ impl UpdateMapper {
     }
     pub(crate) fn on_update(&mut self, update: &Value) -> Vec<EngineEvent> {
         let mut events = Vec::new();
-        match update.get("sessionUpdate").and_then(Value::as_str) {
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        if let Some(chunk_kind) = whole_message_chunk_kind(kind) {
+            // Version 2's whole-message upsert carries the message's full content
+            // array; show the part not yet shown as one chunk of the same message.
+            let Some(delta) = self.unseen_text(update) else {
+                return events;
+            };
+            let chunk = json!({
+                "sessionUpdate": chunk_kind,
+                "messageId": update.get("messageId"),
+                "content": { "type": "text", "text": delta },
+            });
+            return self.on_update(&chunk);
+        }
+        self.note_shown(update);
+        match kind {
             Some("agent_message_chunk" | "user_message_chunk") => {
                 let role = if update.get("sessionUpdate").and_then(Value::as_str)
                     == Some("user_message_chunk")
@@ -222,6 +274,15 @@ impl UpdateMapper {
             events.push(AgUiEvent::ToolCallEnd { tool_call_id: id }.into());
         }
         events
+    }
+}
+
+fn whole_message_chunk_kind(kind: Option<&str>) -> Option<&'static str> {
+    match kind? {
+        "user_message" => Some("user_message_chunk"),
+        "agent_message" => Some("agent_message_chunk"),
+        "agent_thought" => Some("agent_thought_chunk"),
+        _ => None,
     }
 }
 
