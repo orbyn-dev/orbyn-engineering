@@ -58,7 +58,7 @@ test("duplicate a built-in, rename the copy and delete it from the profiles list
   await list.getByRole("button", { name: "Actions for Mine renamed" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
-  await expect(page.getByRole("status")).toContainText("Deleted Mine renamed.");
+  await expect(region.getByText("Deleted Mine renamed.")).toBeVisible();
   expect(await saved()).toEqual([]);
   expect(writes).toEqual(["POST /api/profiles", "PATCH /api/profiles/:id", "DELETE /api/profiles/:id"]);
 });
