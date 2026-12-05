@@ -809,3 +809,16 @@ input.welcome-radio:checked {
     transition: none;
   }
 }
+
+/* The history choice: a few rows tall, then the list scrolls under a header that stays put. */
+.welcome-history-scroll {
+  max-height: 200px;
+  overflow-y: auto;
+  border-radius: 6px;
+}
+.welcome-history-scroll .pick-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-background);
+}
