@@ -361,7 +361,12 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   inside the Devices tab; closing a tab never shuts the device down. `+` lists the other devices from the service and opens one. A tab
   menu holds Float over chat, Rename, Device tools (Planned), Setup and tools…, Agent access… (Planned) and Shut down. Double click or
   Rename edits the person's label inline (Return saves, Escape cancels, an empty label goes back to the device name). Float opens a
-  fixed window over the chat with a draggable title, a resize corner and Dock. Tab labels, the open tabs, the last device and the float
+  fixed window over the chat with a draggable title, a resize corner and Dock. The window shows the live screen the docked tab
+  streams (device-float, -starting, -stopped, -no-frame): the same poll, one PNG at a time 400 ms after each answer, nothing asked while
+  hidden, "Starting the live screen…" before the first frame, "The live screen stopped. Try again." with Try again after five failures or
+  a terminal answer, and the old Planned sentence when the detail does not list `frame`. It is view only (no taps, no Type text);
+  Dock is the control path. Tested in jsdom with mocked clients only (`FloatingDeviceLive.test.tsx`), not on a real device or simulator.
+  Tab labels, the open tabs, the last device and the float
   place are per-person UI state in `orbyn.prefs.v1`; `readJson`/`writeJson` catch browser-storage failures and damaged values are cleaned
   on load.
 - **Setup hub (device-setup-hub, -platform-windows, -tools-ios(-missing), -tools-android, -installing, -failed, -access, -done).**
