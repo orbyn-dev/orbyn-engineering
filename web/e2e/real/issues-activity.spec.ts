@@ -11,7 +11,7 @@ import { startProject, type Service } from "./service";
  *
  * Covered: the rows oldest first, one each, with the sentence and the relative time: `<actor> closed this`, `<actor> closed this as
  * not planned`, `<actor> reopened this`, and `Someone` when the tracker names no actor; an event nothing dates is left out; a node
- * that is not a state change is left out; an issue with no events (and one whose timeline read fails) draws no Activity list at all,
+ * that is not a state change is left out; an issue with no events draws no Activity list at all,
  * never a "nothing happened" line, and the page still loads.
  *
  * Not covered: the other four trackers (their services report no activity); the stand-in's field names stay unverified against
