@@ -11,6 +11,8 @@ interface Info {
 }
 
 test("a reported database upgrade is announced once and not after a reload", async ({ page }) => {
+  // Takes 25 to 35 s on the box, against the 30 s default, so it timed out under full-shard load (issue #2629).
+  test.slow();
   const service = await startService();
   try {
     // The real response, with the upgrade a start from the previous schema would add.
