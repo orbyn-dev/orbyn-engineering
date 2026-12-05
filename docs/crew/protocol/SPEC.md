@@ -81,7 +81,9 @@ object, which names the old one in `refs`.
 
 - Text fields are Unicode strings with the length limits their schema gives.
 - A path is repository-relative, uses `/`, has no leading `/`, no drive and no `..`
-  segment. A *path pattern* is a path, optionally ending in `/**` to cover a directory
+  segment. A name segment is letters, digits and `. _ @ + - [ ]` and the space; square
+  brackets are plain text (`[id].tsx`, `[...slug].ts`) and `:` is not allowed, so a name
+  never spells a directive. A *path pattern* is a path, optionally ending in `/**` to cover a directory
   tree. v0 has no other glob syntax. Two patterns *overlap* when they can name the same
   file: equal files, or a tree and anything inside it. `crates/crew` and
   `crates/crew-demo` do not overlap.
