@@ -249,7 +249,11 @@ impl Core {
         task: &str,
         scrub: &Scrub,
     ) -> Result<(Option<Vec<wire::FlowRunStep>>, bool)> {
-        let Some(thread) = self.store.crew_run(task)?.and_then(|run| run.worker_thread_id) else {
+        let Some(thread) = self
+            .store
+            .crew_run(task)?
+            .and_then(|run| run.worker_thread_id)
+        else {
             return Ok((None, false));
         };
         let Some((engine, content)) = self.store.crew_worker_last_plan(&thread)? else {

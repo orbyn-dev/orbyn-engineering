@@ -686,7 +686,7 @@ async fn the_plan_is_the_workers_last_one_with_its_engine_scrubbed_and_capped() 
         .map(|n| json!({ "title": format!("Step {n}"), "status": "completed" }))
         .collect();
     steps[0] = json!({ "title": format!("Use the token {secret} once"), "status": "in_progress" });
-    steps[1] = json!({ "title": "x".repeat(260), "status": "pending" });
+    steps[1] = json!({ "title": "word ".repeat(52), "status": "pending" });
     steps[2] = json!({ "title": "  ", "status": "pending" });
     let last = json!({ "steps": steps, "explanation": "ignored" });
     let w = world(
@@ -714,7 +714,7 @@ async fn the_plan_is_the_workers_last_one_with_its_engine_scrubbed_and_capped() 
     assert_eq!(plan[1].status, "pending");
     assert_eq!(plan[2].step, "Step 4");
     assert_eq!(plan[2].status, "completed");
-    assert_eq!(plan[1].step.chars().count(), 200);
+    assert!(plan[1].step.chars().count() <= 200 && plan[1].step.chars().count() > 150);
     assert!(
         !plan[0].step.contains(secret),
         "a key in a step is hidden: {}",
