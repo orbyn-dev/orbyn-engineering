@@ -36,6 +36,7 @@ mod guard;
 mod http_probe;
 mod index_flags;
 mod leases;
+mod licence;
 pub mod lessons;
 mod lessons_person;
 pub mod lessons_view;
