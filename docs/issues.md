@@ -596,12 +596,9 @@ write answers the updated `IssueDetail`.
   than the moment. GitHub
   (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search` qualifier), GitLab (`order_by=updated_at|created_at`),
   Forgejo (`sort=recentupdate|latest`), Azure DevOps (`ORDER BY [System.ChangedDate|CreatedDate] DESC`) and Linear (`orderBy: createdAt|updatedAt`) also fetch
-  in that order. So
-  `sort=created` there re-orders the newest-updated page; it does not choose the newest-created issues, and the
-  cut (the `limit`, at most 100 per tracker and scope) is still made in update order. The answer is therefore sorted,
-  while the list it was cut from is not: unless the tracker itself can order by creation date, the newest-created
-  issues in a scope may be missing, and a list assembled from several pages is an update-order list of pages each
-  sorted on its own. Every GitHub list is now a `gh issue list --search sort:...` call, so it reads through GitHub's
+  in that order, so every tracker's newest-created issues are the ones `sort=created` fetches and the cut (the `limit`, at
+  most 100 per tracker and scope) is made in that order too. Core still sorts the merged list, so a list assembled from
+  several trackers or scopes is each page's own order merged by `sort`, not one tracker-wide ordering. Every GitHub list is now a `gh issue list --search sort:...` call, so it reads through GitHub's
   search API: a lower rate limit than the plain list, and a result that can lag a new or changed issue by a short while.
   The `label` (repeat, all must match) and `assignee` filters already exist in the read route above and are built; the
   web side sends T3's `labels[]` as repeated `label`.
