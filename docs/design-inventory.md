@@ -430,6 +430,10 @@ Side-panel tab switch, range of 3 runs (budget: under 100 ms):
 
 Activity re-measured after `perf(web): mount the Activity tab's newest rows first` (2,000 items, 3 runs, box load 12-26): 142 ms, from 368-574 ms before the change on the same box; Changes, Browser and Side chat unchanged at 79-111 ms.
 
+Thread switch re-measured after `perf(web): warm a thread's log on hover` (#2729, 2,000 items): the first switch to a long thread went from about 340 ms to about 120 ms in the harness.
+
+10,000-item scroll re-measured on main after the virtualised list, before any further change (5 Dec 2026, three runs on the Linux box at load 9-19): 59.8, 60.0 and 60.3 fps with no frame over 33 ms. The 55.5 fps seen once in #2642 was a single run at load 12-17 and did not reproduce, so no regression was found. A CPU profile of the scroll showed the minimap costing about 50 ms per 4 s, growing with thread length; a fix is held until it can be measured.
+
 The startup layout shift is the largest miss: CLS 0.51 against a budget of 0.1, from
 the draft layout and `BODY`. At 10,000 items scrolling drops to under 5 fps, which is
 the case the virtualised thread list in Phase 2 has to fix. Startup figures were not

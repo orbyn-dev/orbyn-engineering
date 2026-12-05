@@ -9,7 +9,8 @@ import { Button, IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { Markdown } from "../../content";
-import { pullsApi } from "../api";
+import { pullsIn } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
 
 const REACTIONS: [string, string][] = [
   ["+1", "👍"],
@@ -33,12 +34,13 @@ function Comment({
   comment: PullComment;
   onChanged(): void;
 }) {
+  const repoId = usePullRepo(), api = pullsIn(repoId);
   const [draft, setDraft] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const pushToast = useUi((state) => state.pushToast);
   const save = async () => {
     try {
-      await pullsApi.editComment(projectId, number, comment.id, comment.kind, draft ?? "");
+      await api.editComment(projectId, number, comment.id, comment.kind, draft ?? "");
       setDraft(null);
       onChanged();
     } catch (failure) {
@@ -46,7 +48,7 @@ function Comment({
     }
   };
   const react = (content: string) => {
-    pullsApi.react(projectId, number, comment.id, comment.kind, content).then(
+    api.react(projectId, number, comment.id, comment.kind, content).then(
       () => pushToast("Reaction added"),
       (failure: unknown) => pushToast(`Couldn't react. ${toFailure(failure).message}`),
     );
@@ -110,6 +112,7 @@ function Thread({
   thread: PullThread;
   onChanged(): void;
 }) {
+  const repoId = usePullRepo(), api = pullsIn(repoId);
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(!thread.resolved);
   const pushToast = useUi((state) => state.pushToast);
@@ -137,7 +140,7 @@ function Thread({
           disabled={!reply.trim() || !first}
           onClick={() => {
             act(
-              pullsApi.comment(projectId, number, reply, first?.id).then(() => setReply("")),
+              api.comment(projectId, number, reply, first?.id).then(() => setReply("")),
               "Couldn't reply.",
             );
           }}
@@ -147,7 +150,7 @@ function Thread({
         <Button
           small
           icon={<Check size={14} aria-hidden />}
-          onClick={() => act(pullsApi.resolve(projectId, number, thread.id, !thread.resolved), "Couldn't change that.")}
+          onClick={() => act(api.resolve(projectId, number, thread.id, !thread.resolved), "Couldn't change that.")}
         >
           {thread.resolved ? "Unresolve" : "Resolve"}
         </Button>
@@ -158,8 +161,9 @@ function Thread({
 
 /** Comments and line threads, with the review form at the end. */
 export function PullConversation({ projectId, number }: { projectId: string; number: number }) {
-  const conversation = useAsync(`pull-comments:${projectId}:${number}`, (signal) =>
-    pullsApi.conversation(projectId, number, signal),
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const conversation = useAsync(`pull-comments:${projectId}${repoPart(repoId)}:${number}`, (signal) =>
+    api.conversation(projectId, number, signal),
     { refreshOn: pullChanged(projectId, number) },
   );
   const [body, setBody] = useState("");
@@ -170,8 +174,8 @@ export function PullConversation({ projectId, number }: { projectId: string; num
   const send = async (event: string | null) => {
     setBusy(true);
     try {
-      if (event) await pullsApi.review(projectId, number, event, body);
-      else await pullsApi.comment(projectId, number, body);
+      if (event) await api.review(projectId, number, event, body);
+      else await api.comment(projectId, number, body);
       setBody("");
       conversation.reload();
     } catch (failure) {

@@ -32,19 +32,33 @@ pub fn routes() -> Router<AppState> {
         .route("/api/forges", get(forges))
         .route("/api/pulls", get(all))
         .route("/api/pulls/details", post(details))
-        .route("/api/projects/{id}/pulls", get(list))
         .route("/api/projects/{id}/branches/detail", get(branch_detail))
         .route("/api/projects/{id}/branches/action", post(branch_action))
         .route("/api/projects/{id}/pulls/close", post(close_many))
+        .route("/api/threads/{id}/watches", get(watches))
+        .route("/api/watches/check", post(check_watches))
+        .route(
+            "/api/threads/{id}/pulls/{number}/watch",
+            post(watch).delete(unwatch),
+        )
+        .merge(repo_scoped_routes())
+}
+
+/// The pull request routes of one project that name a repository of it with `?repo_id=`: absent is the project's own
+/// repository, so a single-repository project and every older link are unchanged. A pull request number belongs to
+/// one repository, so the reads and writes of the pull request and the commits it shows all take the same scope.
+fn repo_scoped_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/projects/{id}/pulls", get(list))
+        .route(
+            "/api/projects/{id}/workflows/{run}/approve",
+            post(approve_workflow),
+        )
         .route(
             "/api/projects/{id}/pulls/reviewers",
             get(reviewer_candidates),
         )
         .route("/api/projects/{id}/pulls/labels", get(label_candidates))
-        .route(
-            "/api/projects/{id}/workflows/{run}/approve",
-            post(approve_workflow),
-        )
         .route(
             "/api/projects/{id}/pulls/{number}",
             get(detail).patch(update),
@@ -107,12 +121,19 @@ pub fn routes() -> Router<AppState> {
             "/api/projects/{id}/pulls/{number}/guide/ask",
             post(ask_about_stop),
         )
-        .route("/api/threads/{id}/watches", get(watches))
-        .route("/api/watches/check", post(check_watches))
-        .route(
-            "/api/threads/{id}/pulls/{number}/watch",
-            post(watch).delete(unwatch),
-        )
+        .route_layer(axum::middleware::from_fn(repo_scope))
+}
+
+/// Runs the rest of the call in the repository `?repo_id=` names, so the project's pull request reads resolve its
+/// folder. An unreadable query is left to the handler's own extractors to refuse.
+async fn repo_scope(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let repo_id = Query::<RepoQuery>::try_from_uri(request.uri())
+        .ok()
+        .and_then(|Query(query)| query.repo_id);
+    orbyn_core::in_repo(repo_id, next.run(request)).await
 }
 
 /// `?refresh=1` or `?refresh=true` reads the forge now instead of answering from the

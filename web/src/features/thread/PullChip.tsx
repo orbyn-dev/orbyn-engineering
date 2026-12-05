@@ -162,7 +162,7 @@ function Row({ thread, row, onOpen }: { thread: Thread; row: PullRow; onOpen(): 
         aria-label={`${name}${numberLabel(pull)} ${pull.title}`}
         onClick={() => {
           onOpen();
-          navigate({ name: "pulls", project: thread.project_id, number: pull.number });
+          navigate({ name: "pulls", project: thread.project_id, number: pull.number, ...(repoId === undefined ? {} : { repo: repoId }) });
         }}
       >
         <span className="pr-title">
