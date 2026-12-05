@@ -332,6 +332,33 @@ async fn diagnostics_cleanup_and_the_otlp_check_report_what_happened() {
 }
 
 #[tokio::test]
+async fn reclaiming_database_space_is_refused_while_a_run_is_active_and_keeps_the_data() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, fake_engines(), "claude").await;
+    let settings = service.json("/api/settings").await;
+    assert!(settings.is_object(), "{settings}");
+    let run = service.admit(&thread, "[hang]").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 1);
+    let (code, refused) = service.send("/api/diagnostics/repair", json!({})).await;
+    assert_eq!(code, 409, "{refused}");
+    assert_eq!(refused["code"], "runs_active", "{refused}");
+    service
+        .send(&format!("/api/runs/{run}/cancel"), json!({}))
+        .await;
+    service.finished(&thread).await;
+    let title = service.json(&format!("/api/threads/{thread}")).await["title"].clone();
+    let (code, _) = service.send("/api/diagnostics/repair", json!({})).await;
+    assert_eq!(code, 204, "the vacuum runs once nothing is active");
+    assert_eq!(
+        service.json(&format!("/api/threads/{thread}")).await["title"],
+        title,
+        "a vacuum keeps the rows"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
 async fn worktrees_follow_the_prefix_the_chosen_base_and_a_settled_one_is_cleaned() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, fake_engines(), "claude").await;
