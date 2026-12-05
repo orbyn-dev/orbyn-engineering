@@ -190,6 +190,7 @@ fn file_of(lines: &[&str]) -> Option<FileDiff> {
         additions,
         deletions,
         patch: lines.concat(),
+        hunk_staging: Vec::new(),
         repo_id: None,
     })
 }
