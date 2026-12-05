@@ -159,7 +159,7 @@ async fn the_list_of_one_repository_is_addressable_and_an_unknown_one_is_a_404()
 /// A second repository whose pull request #12 can be checked out: its origin is the GitHub-shaped URL the forge
 /// is read from, rewritten to a local bare remote that has the pull request's branch `feature`.
 fn serve_second_repo_branch(f: &Fixture) {
-    let path = support::canonical(&f._dir.path().join("second-repo"));
+    let path = support::canonical(f._dir.path().join("second-repo"));
     let bare = f._dir.path().join("second-remote.git");
     run_git(
         f._dir.path(),
