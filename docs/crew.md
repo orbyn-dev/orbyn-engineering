@@ -2146,7 +2146,7 @@ the Taskboard's `FlowCard` for the new task.
   is `409 confirm_required`).
 - **What the worker gets.** The new lead thread is the task's crew. The task is Medium and person-started, and its key is the
   one a background start uses: a `file_scope` over the project's writable entries and a `diff_size` cap. The goal, the brief
-  and the evidence are text inputs only, so a path named in them never widens the files the worker may write. The repository's
+  and the evidence are text inputs only, so a path named in them never widens the files the worker may write. A background run's key lists the project's top-level entries by name; a name with square brackets (`[id].tsx`, `[...slug].ts`, a `[locale]` folder) is kept as plain text and reaches the worker's brief as an ordinary JSON string, while a name the task format cannot hold, such as one with a `:`, is left out, so no file name can spell a worker directive like `[crew-worker:<file>:<summary>]`. The repository's
   own required checks are inherited like every other start's. **The key proves scope, size and the repository's own checks, not that the change is correct.**
 - **The record.** The audit row `crew.task.start_from_brief` holds ids and counts only: never the goal, the brief or the
   evidence text. With the Preview flag off the route answers as a route that does not exist.
