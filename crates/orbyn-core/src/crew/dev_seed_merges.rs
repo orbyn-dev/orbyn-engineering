@@ -53,6 +53,10 @@ pub struct DevSeedMerge {
     pub reverted_commit: Option<String>,
     #[serde(default)]
     pub reverted_reason: Option<String>,
+    /// Why the merge waits for the person: the row then reads as a `merge_waiting` item of the needs-you field (and so of
+    /// the device notification claim). Absent, the merge only waits in the Review queue and raises nothing.
+    #[serde(default)]
+    pub needs_person: Option<String>,
 }
 
 /// What one seed wrote: the task id of each merge, in the order given.
@@ -250,7 +254,12 @@ impl Core {
                 watch: "unknown".to_owned(),
                 reverted_commit: None,
                 reverted_reason: None,
-                needs_person: None,
+                needs_person: merge
+                    .needs_person
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|why| !why.is_empty())
+                    .map(str::to_owned),
             };
             self.store.add_crew_merge(&record)?;
             if let Some(commit) = merge.reverted_commit.as_deref() {

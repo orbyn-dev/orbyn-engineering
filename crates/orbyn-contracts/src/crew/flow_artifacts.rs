@@ -97,6 +97,14 @@ pub struct FlowTaskArtifacts {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub diff_absent: Option<String>,
+    /// Who made the change: the member whose worker ran the task, redacted and capped. Never a patch or a person's address.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub author: Option<String>,
+    /// The branch the build's run published, as its newest result names it; absent until it published one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub branch: Option<String>,
     /// The commit the task's checkout is on now, read from git when this is asked for, so it is the checkout as it is now and
     /// not a record of the verification.
     #[serde(default)]

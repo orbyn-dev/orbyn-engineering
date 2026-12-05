@@ -211,6 +211,21 @@ it("sums a turn's totals over the trusted repositories, names the one it did not
   expect(turnReads.every((call) => call[3] !== "docs")).toBe(true);
 });
 
+it("says \"2 repos not counted\" when two repositories were left out", async () => {
+  const user = userEvent.setup();
+  const all: ThreadRepo[] = [...repos, { repo_id: "docs", name: "docs", branch: "main", added: 0, deleted: 0, trusted: false, files: null }, { repo_id: "site", name: "site", branch: "main", added: 0, deleted: 0, trusted: false, files: null }];
+  setReposApi(createReposMock({ threads: { t: all } }));
+  const { diff } = setup();
+  vi.spyOn(api, "checkpoints").mockResolvedValue([{ run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" }]);
+  diff.mockImplementation(async (_t, _s, scope) => (typeof scope === "string" && scope.startsWith("turn") ? [patchOf(1, 0, "a.ts")] : []));
+  render(<DiffPanel threadId="t" />);
+  await screen.findByRole("button", { name: "Scope: Working tree" });
+  await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Turn" }));
+  const picker = await screen.findByRole("menu", { name: "Turn" });
+  await waitFor(() => expect(within(picker).getByRole("menuitem")).toHaveTextContent("2 repos not counted"));
+});
+
 it("a repository whose turn read fails is not counted as zero changes", async () => {
   const user = userEvent.setup();
   setReposApi(createReposMock({ threads: { t: repos } }));

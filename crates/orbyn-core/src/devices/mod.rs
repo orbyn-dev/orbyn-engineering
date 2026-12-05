@@ -391,7 +391,12 @@ impl Devices {
         }
         loop {
             match self.try_busy(id) {
-                Ok(busy) => return Ok(WriteSlot { busy, _turn: turn }),
+                Ok(busy) => {
+                    return Ok(WriteSlot {
+                        _busy: busy,
+                        _turn: turn,
+                    });
+                }
                 Err(error) => {
                     if tokio::time::Instant::now() >= deadline {
                         return Err(error);
@@ -1069,7 +1074,8 @@ impl Drop for WriterTurn<'_> {
 
 /// The busy slot held by a tools write, with its place in the write queue.
 struct WriteSlot<'a> {
-    busy: BusyGuard<'a>,
+    // Held for its Drop.
+    _busy: BusyGuard<'a>,
     _turn: WriterTurn<'a>,
 }
 

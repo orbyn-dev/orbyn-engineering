@@ -1,7 +1,8 @@
-// The Crew writes the beta has: cancel a task, run its checks again, and start a task from a person's brief. Each is the
+// The Crew writes the beta has: cancel a task, run its checks again, run them on its pull request's current head, and start a task from a person's brief. Each is the
 // person's own click (never a load, a focus or a retry of a read). Cancel and re-run have no body unless the person typed a
 // reason; a start names the project and the person's text. No answer carries a command, output or check text.
 import { ApiFailure, request } from "../../../api/client";
+import type { CrewHeadProofDone } from "../../../generated/CrewHeadProofDone";
 import type { CrewReassignBody } from "../../../generated/CrewReassignBody";
 import type { CrewTaskCancel } from "../../../generated/CrewTaskCancel";
 import type { CrewTaskFromBrief } from "../../../generated/CrewTaskFromBrief";
@@ -27,7 +28,7 @@ export function bodyOf(reason: string): CrewTaskCancel | CrewTaskRerun | undefin
  */
 export const validTaskId = (id: string): boolean => id.length <= 96 && /^[A-Za-z0-9:_-][A-Za-z0-9:_.-]*$/.test(id);
 
-function path(id: string, what: "cancel" | "rerun-checks" | "retry-elsewhere" | "reassign"): string {
+function path(id: string, what: "cancel" | "rerun-checks" | "prove-head" | "retry-elsewhere" | "reassign"): string {
   if (!validTaskId(id)) throw new ApiFailure("invalid", "That task’s id is not valid.", 0);
   return `/api/crew/tasks/${encodeURIComponent(id)}/${what}`;
 }
@@ -41,6 +42,8 @@ export const writesApi = {
     request<CrewTaskRetried>("POST", path(id, "reassign"), { engine } satisfies CrewReassignBody),
   /** Can take up to 30 minutes: nothing times it out, retries it or polls it. */
   rerun: (id: string, reason: string): Promise<CrewTaskRerunDone> => request<CrewTaskRerunDone>("POST", path(id, "rerun-checks"), bodyOf(reason)),
+  /** The checks on the pull request's current head, stored as that head's proof. No body. Can take up to 30 minutes: nothing times it out, retries it or polls it. */
+  prove: (id: string): Promise<CrewHeadProofDone> => request<CrewHeadProofDone>("POST", path(id, "prove-head")),
 };
 
 /** Starts one Crew task from the person's goal and brief. Evidence is ids only; the service reads and redacts the block. */

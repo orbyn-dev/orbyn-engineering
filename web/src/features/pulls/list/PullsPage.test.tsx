@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RouteView, type PageRoute } from "../../../app/shell/routes";
 import { pullsApi } from "../../../api/pulls";
@@ -157,6 +157,22 @@ describe("the Crew run marker on a row", () => {
     // The address names the tab, so the page the shell mounts for that address opens on the Run page.
     expect(window.location.hash).toBe("#/pulls/p/142?run=1");
     expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens the page for the repository the address names, and for the project's own when it names none", async () => {
+    vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [], failed: [] });
+    const read = vi.spyOn(pullsApi, "detail").mockResolvedValue(detailRead(7));
+    vi.stubGlobal("fetch", linkRead(7));
+    window.history.replaceState(null, "", "#/pulls/p/7?repo=r2");
+    await opened();
+    expect(read).toHaveBeenCalled();
+    expect(read.mock.calls.every((call) => call[5] === "r2")).toBe(true);
+    cleanup();
+    read.mockClear();
+    window.history.replaceState(null, "", "#/pulls/p/7");
+    await opened();
+    expect(read).toHaveBeenCalled();
+    expect(read.mock.calls.every((call) => call[5] === undefined)).toBe(true);
   });
 
   it("opens a plain row on the Summary, naming no tab", async () => {

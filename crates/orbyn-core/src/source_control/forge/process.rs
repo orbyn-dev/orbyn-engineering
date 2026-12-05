@@ -43,6 +43,25 @@ pub(crate) async fn with_crew_fixture<T>(
     CREW_FIXTURE.scope(fixture, future).await
 }
 
+/// The fixture scoped to the running test future, if any. A spawned task does not inherit a task-local, so code that hands work to
+/// a task of its own carries the fixture across with this and [`with_crew_fixture_if`].
+#[cfg(test)]
+pub(crate) fn current_crew_fixture() -> Option<Fixture> {
+    CREW_FIXTURE.try_with(Clone::clone).ok()
+}
+
+/// Runs `future` under `fixture` when there is one, and as it is otherwise.
+#[cfg(test)]
+pub(crate) async fn with_crew_fixture_if<T>(
+    fixture: Option<Fixture>,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    match fixture {
+        Some(fixture) => CREW_FIXTURE.scope(fixture, future).await,
+        None => future.await,
+    }
+}
+
 /// What one CLI call produced. Some commands report through their exit code.
 pub(super) struct Output {
     pub(super) success: bool,

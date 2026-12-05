@@ -112,7 +112,7 @@ impl Core {
     }
 
     /// A worker whose engine run is still open is writing the checkout.
-    fn refuse_open_worker(&self, task_id: &str) -> Result<()> {
+    pub(super) fn refuse_open_worker(&self, task_id: &str) -> Result<()> {
         let Some(thread) = self
             .store
             .crew_run(task_id)?
@@ -171,6 +171,7 @@ impl Core {
         let rerun = Rerun {
             refused: &refused,
             cap,
+            kept: None,
         };
         let verdict = self
             .judge(task, run, &key, worktree, false, Some(&rerun))

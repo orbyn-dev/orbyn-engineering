@@ -25,7 +25,7 @@ use crate::util::now;
 /// lead's reason is not known) and a reason this list does not name, is refused: allow-list, never block-list.
 const BENIGN_STOPS: [&str; 3] = ["repeated_failure", "budget", "engine_error"];
 
-fn audit(
+pub(super) fn audit(
     tx: &rusqlite::Transaction<'_>,
     actor: &str,
     action: &str,
@@ -48,8 +48,70 @@ fn audit(
     Ok(())
 }
 
-fn busy(why: &str) -> CoreError {
+pub(super) fn busy(why: &str) -> CoreError {
     CoreError::CrewTaskBusy(why.to_owned())
+}
+
+/// What one claim writes, and how often it may be taken.
+pub(super) struct Claim<'a> {
+    pub actor: &'a str,
+    /// The intent row's action, written with the claim and before any command runs.
+    pub action: &'a str,
+    /// The `LIKE` pattern of this claim's own audit rows, to count the gap from the end of the last.
+    pub gap_prefix: &'a str,
+    pub detail: Value,
+    pub min_gap_secs: i64,
+}
+
+/// The claim a re-run and a proof on a pull request's head share: the column a live verification uses, so none of them runs
+/// beside another. Refused while this task is being verified or claimed, while another task of the device holds a claim (a claim
+/// on a task that has ended is one of theirs), and inside the gap after the last of its own rows. Then the intent row and the
+/// claim are written together, in the caller's transaction.
+pub(super) fn take_claim(
+    tx: &rusqlite::Transaction<'_>,
+    run: &CrewRun,
+    claim: &Claim<'_>,
+) -> Result<()> {
+    let task_id = run.task_id.as_str();
+    if run.verifying_since.is_some() {
+        return Err(busy("The task's checks are being run now."));
+    }
+    // One at a time on this device: a claim on a task that has ended is a re-run's or a proof's.
+    let running: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM crew_runs r JOIN crew_tasks t ON t.id = r.task_id
+         WHERE r.verifying_since IS NOT NULL AND t.state IN ('passed', 'stopped'))",
+        [],
+        |row| row.get(0),
+    )?;
+    if running {
+        return Err(busy(
+            "Another task's checks are being run again. Wait for it.",
+        ));
+    }
+    // A gap between two of one task's, counted from the end of the last.
+    let last: Option<String> = tx
+        .query_row(
+            "SELECT MAX(ts) FROM audit_events WHERE target = ?1 AND action LIKE ?2",
+            params![task_id, claim.gap_prefix],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(last) = last.as_deref().and_then(crate::util::parse_time) {
+        let wait = last + claim.min_gap_secs - crate::util::unix_now();
+        if wait > 0 {
+            return Err(busy(&format!(
+                "This task's checks were run again just now. Try again in {wait} seconds."
+            )));
+        }
+    }
+    audit(tx, claim.actor, claim.action, task_id, claim.detail.clone())?;
+    tx.execute(
+        "UPDATE crew_runs SET verifying_since = ?2
+         WHERE task_id = ?1 AND verifying_since IS NULL",
+        params![task_id, now()],
+    )?;
+    Ok(())
 }
 
 impl Store {
@@ -113,48 +175,16 @@ impl Store {
                     )));
                 }
             }
-            if run.verifying_since.is_some() {
-                return Err(busy("The task's checks are being run now."));
-            }
-            // One re-run at a time on this device: a claim on a task that has ended is a re-run's.
-            let running: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM crew_runs r JOIN crew_tasks t ON t.id = r.task_id
-                 WHERE r.verifying_since IS NOT NULL AND t.state IN ('passed', 'stopped'))",
-                [],
-                |row| row.get(0),
-            )?;
-            if running {
-                return Err(busy("Another task's checks are being run again. Wait for it."));
-            }
-            // A gap between two re-runs of one task, counted from the end of the last.
-            let last: Option<String> = tx
-                .query_row(
-                    "SELECT MAX(ts) FROM audit_events
-                     WHERE target = ?1 AND action LIKE 'crew.task.rerun_checks%'",
-                    [task_id],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .flatten();
-            if let Some(last) = last.as_deref().and_then(crate::util::parse_time) {
-                let wait = last + min_gap_secs - crate::util::unix_now();
-                if wait > 0 {
-                    return Err(busy(&format!(
-                        "This task's checks were run again just now. Try again in {wait} seconds."
-                    )));
-                }
-            }
-            audit(
+            take_claim(
                 tx,
-                actor,
-                "crew.task.rerun_checks",
-                task_id,
-                json!({ "state": task.state, "reason": reason }),
-            )?;
-            tx.execute(
-                "UPDATE crew_runs SET verifying_since = ?2
-                 WHERE task_id = ?1 AND verifying_since IS NULL",
-                params![task_id, now()],
+                &run,
+                &Claim {
+                    actor,
+                    action: "crew.task.rerun_checks",
+                    gap_prefix: "crew.task.rerun_checks%",
+                    detail: json!({ "state": task.state, "reason": reason }),
+                    min_gap_secs,
+                },
             )?;
             Ok((task, run))
         })
