@@ -318,15 +318,30 @@ test("a worker stopped for its budget is one item the board, the review line, th
   );
   await expect(mapRow(page, BUDGET_OUTCOME)).toContainText("Stopped");
   await expect(page.locator(".mp-idle")).toHaveCount(0);
+});
 
-  // The Inbox, observed as built: it draws a trip wire only from the stops read (a ledger event), and a budget stop writes
-  // none, so this item is in the field and on three readers but the Inbox says nothing needs the person and the sidebar
-  // draws no count. The note in docs/parity.md M23 records the gap; when the Inbox draws the item this assertion fails.
+/**
+ * KNOWN BUG, so `test.fail` (#2698): a budget stop is in the field and on the board, the Review line and the dashboard,
+ * but the Inbox reads trip wires from the stops ledger and a budget stop writes no ledger event, so the Inbox says
+ * "Nothing needs you" and the sidebar draws no count. This states what a person should see; it passes as an expected
+ * failure now and fails the run when the fix lands, which is the cue to drop `test.fail`.
+ */
+test("a worker stopped for its budget is one row in the Inbox and one in the sidebar's Crew count", async ({
+  page,
+}) => {
+  test.fail();
+  test.setTimeout(120_000);
+  await page.setViewportSize(WINDOW);
   await page.goto(`${service.page}#/crew/inbox`);
-  await expect(
-    page.getByText("Nothing needs you", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  await expect(crewCount(page)).toHaveCount(0);
+  const rows = page
+    .getByRole("list", { name: "Needs you" })
+    .getByRole("listitem");
+  await expect(rows).toHaveCount(1, { timeout: 10_000 });
+  await expect(rows.first()).toContainText(BUDGET_WORDS);
+  await expect(crewCount(page)).toHaveAttribute(
+    "aria-label",
+    "1 thing waits for you",
+  );
 });
 
 test("one dismissal clears the board, the review line and the dashboard, leaves the card on the Stopped rail and the crew Idle", async ({
