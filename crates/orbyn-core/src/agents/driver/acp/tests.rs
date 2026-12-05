@@ -501,6 +501,32 @@ fn a_sign_in_needed_is_the_structured_code_not_the_words() {
 }
 
 #[test]
+fn fx_names_a_sign_in_behind_the_generic_code_and_no_other_invalid_request_does() {
+    let failure = |engine: &str, code: Option<i64>, message: &str| {
+        super::StartFailure::agent(
+            crate::agents::driver::rpc::RpcCallError {
+                code,
+                error: CoreError::EngineUnavailable(message.into()),
+            },
+            "the agent did not answer its handshake",
+        )
+        .sign_in_needed(engine)
+    };
+    // fx 0.0.18 with no sign-in, answering `initialize`.
+    let no_login = "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login \
+        vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY.";
+    assert!(failure("fx", Some(-32600), no_login));
+    // The code alone decides nothing: another invalid request from fx is a plain failure.
+    assert!(!failure("fx", Some(-32600), "fx cannot read this request"));
+    // Nor do the words alone: the remedy is only read for the engine that says it, and only
+    // in its "invalid request" answer.
+    assert!(!failure("cursor", Some(-32600), no_login));
+    assert!(!failure("fx", Some(-32002), no_login));
+    // ACP's own auth code still decides for every engine, whatever the words are.
+    assert!(failure("cursor", Some(-32000), "Unknown session"));
+}
+
+#[test]
 fn only_this_sessions_updates_reach_the_run() {
     assert!(about_session(&json!({"sessionId":"s","update":{}}), "s"));
     assert!(!about_session(
