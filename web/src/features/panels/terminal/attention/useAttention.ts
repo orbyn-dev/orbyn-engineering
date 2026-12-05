@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { setTerminalWaitActions } from "../../../../product/state/terminalWaits";
 import { navigate } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -24,6 +25,8 @@ export async function openAttentionTerminal(target: { threadId: string; terminal
   }
   useUi.getState().revealTerminal(target.threadId, group);
 }
+
+setTerminalWaitActions({ dismiss: (id) => useAttention.getState().dismiss(id), open: (wait) => void openAttentionTerminal(wait) });
 
 const threadTitleOf = (id: string): string => useWorkspace.getState().threads[id]?.title ?? "";
 
