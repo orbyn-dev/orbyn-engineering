@@ -260,9 +260,93 @@ impl UserGit {
                     }
                 }
             }
+            // Files the config pulls in with `include.path` or `includeIf.*.path` are read as part of it.
+            let config = if path.is_dir() {
+                path.join("config")
+            } else {
+                path.clone()
+            };
+            include_targets(&config, &self.homes, 0, &mut found)?;
         }
         Ok(found)
     }
+}
+
+/// The files a Git config names with `include.path` and `includeIf.<condition>.path`, and those files' own includes, closed like
+/// the config itself: a worker that writes one changes the settings Git reads. A path is read as Git reads it: `~/` is the
+/// first home, and a relative one is relative to the file that names it. A config that does not exist names nothing; one Git
+/// cannot read, or includes nested deeper than Git follows (10), refuses the worker rather than leaving a target open.
+fn include_targets(
+    config: &Path,
+    homes: &[PathBuf],
+    depth: usize,
+    found: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let refuse = |why: String| read_only_refusal(why);
+    if !config.is_file() {
+        return Ok(());
+    }
+    if depth > 10 {
+        return Err(refuse(format!(
+            "{} includes files nested deeper than Git follows",
+            config.display()
+        )));
+    }
+    let dir = config.parent().unwrap_or_else(|| Path::new("/"));
+    let Some(name) = config.to_str() else {
+        return Err(refuse(format!(
+            "{} has a name that is not text",
+            config.display()
+        )));
+    };
+    let listed = git_in(
+        dir,
+        &[
+            "config",
+            "--file",
+            name,
+            "-z",
+            "--get-regexp",
+            "^include(if\\..*)?\\.path$",
+        ],
+    )
+    .map_err(|error| refuse(format!("Git did not start ({error})")))?;
+    match listed.status.code() {
+        Some(0) => {}
+        // No include line in this file.
+        Some(1) => return Ok(()),
+        _ => {
+            return Err(refuse(format!(
+                "Git could not read {} to find the files it includes",
+                config.display()
+            )));
+        }
+    }
+    for entry in listed.stdout.split(|byte| *byte == 0) {
+        let Some(newline) = entry.iter().position(|byte| *byte == b'\n') else {
+            continue;
+        };
+        let value = std::str::from_utf8(&entry[newline + 1..]).map_err(|_| {
+            refuse(format!(
+                "{} includes a name that is not text",
+                config.display()
+            ))
+        })?;
+        if value.is_empty() {
+            continue;
+        }
+        let target = match value.strip_prefix("~/") {
+            Some(rest) => match homes.first() {
+                Some(home) => home.join(rest),
+                None => continue,
+            },
+            None if Path::new(value).is_absolute() => PathBuf::from(value),
+            None => dir.join(value),
+        };
+        closed_names(&target, found)?;
+        include_targets(&target, homes, depth + 1, found)?;
+    }
+    Ok(())
 }
 
 /// `path` as the sandbox sees it (its folders resolved, its own name kept, so a file that does not exist yet is still named) and, for
@@ -468,6 +552,15 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
         if !hooks.starts_with(&checkout) {
             add(hooks);
         }
+    }
+    // Files the checkout's own configs include are read as part of them.
+    let homes: Vec<PathBuf> = crate::util::home_dir().into_iter().collect();
+    for config in [
+        common.join("config"),
+        common.join("config.worktree"),
+        git_dir.join("config.worktree"),
+    ] {
+        include_targets(&config, &homes, 0, &mut found)?;
     }
     if let Some(error) = failed {
         return Err(error);

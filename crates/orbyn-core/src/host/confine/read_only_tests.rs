@@ -1152,3 +1152,69 @@ fn a_link_chain_too_long_to_follow_or_a_settings_folder_that_cannot_be_listed_re
     std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     assert_refused(result, "could not be listed");
 }
+
+#[test]
+fn files_a_config_includes_are_closed_with_it() {
+    let c = checkout();
+    fill_user(&c);
+    let home = c.base.join("home");
+    let shared = c.base.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    let nested = shared.join("nested.inc");
+    let relative = home.join("rel.inc");
+    let tilde = home.join("tilde.inc");
+    let conditional = shared.join("cond.inc");
+    for file in [&nested, &relative, &tilde, &conditional] {
+        std::fs::write(file, "[user]\n\tname = X\n").unwrap();
+    }
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[include]\n\tpath = {}\n\tpath = rel.inc\n\tpath = ~/tilde.inc\n[includeIf \"gitdir:/x/\"]\n\tpath = {}\n",
+            shared.join("first.inc").display(),
+            conditional.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        shared.join("first.inc"),
+        format!("[include]\n\tpath = {}\n", nested.display()),
+    )
+    .unwrap();
+    let rules = rules(&c, &[("crates/a/src", true)]);
+    for file in [
+        shared.join("first.inc"),
+        nested.clone(),
+        relative.clone(),
+        tilde.clone(),
+        conditional.clone(),
+    ] {
+        let file = std::fs::canonicalize(file).unwrap();
+        assert!(
+            rules.read_only.contains(&file),
+            "{file:?} is not closed: {:?}",
+            rules.read_only
+        );
+        let out = run_as_user(
+            &c,
+            &rules,
+            &c.path,
+            &format!("echo x >> {}", file.display()),
+        );
+        assert!(!out.status.success(), "{file:?} stayed writable: {out:?}");
+    }
+}
+
+#[test]
+fn a_config_that_includes_a_file_through_the_checkouts_own_config_is_closed_too() {
+    let c = checkout();
+    let outside = c.base.join("outside.inc");
+    std::fs::write(&outside, "[core]\n").unwrap();
+    crate::testing::run_git(
+        &c.path,
+        &["config", "include.path", outside.to_str().unwrap()],
+    );
+    let rules = rules(&c, &[("crates/a/src", true)]);
+    let outside = std::fs::canonicalize(outside).unwrap();
+    assert!(rules.read_only.contains(&outside), "{:?}", rules.read_only);
+}
