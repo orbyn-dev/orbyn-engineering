@@ -471,8 +471,8 @@ These are named so nobody assumes them. They arrive in later versions of this pr
     does not exist is closed at its highest missing folder, so the worker can neither create it nor link `~/.config` elsewhere.
     A worker's environment does not set `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_CONFIG_NOSYSTEM`; a worker can set them
     for a Git process it starts itself, which reaches only its own processes and not the core's later unconfined Git, whose
-    environment is the core's own. Not closed: a file the global config pulls in with `include.path` or `includeIf` (named in the
-    config's text), and the system config (`/etc/gitconfig`), which the worker's user cannot write.
+    environment is the core's own. Files a config pulls in with `include.path` or `includeIf.*.path` (the global ones and the checkout's own, followed to
+    10 levels, `~/` and relative names resolved as Git does) are closed with it. Not closed: the system config (`/etc/gitconfig`), which the worker's user cannot write.
   - Submodules: each Git folder under `modules/` of the common Git folder (and of a linked worktree's own folder), however
     nested or named, has `hooks`, `config` and `config.worktree` closed, and so has the `.git` file of every submodule checkout
     the index lists (or its `hooks` and `config` when the checkout holds its own `.git` folder). The folders are listed when the
