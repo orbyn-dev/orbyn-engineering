@@ -411,7 +411,9 @@ if (tool === 'xcrun') {
     fs.writeFileSync(file, png(size));
     process.exit(0);
   }
-  if (args.includes('ui') && args.includes('home')) process.exit(0);
+  // Xcode 27.2: `simctl ui <udid> home` does not exist and exits 117; Home is a launch of SpringBoard.
+  if (args.includes('ui') && args.includes('home')) process.exit(117);
+  if (args.includes('launch') && args.includes('com.apple.springboard')) process.exit(0);
   // `simctl boot|shutdown <udid>` move the simulator the list reads (UDID-1: ios_booted, UDID-2: ios_fold_state).
   // `boot_fail` holds the exit code a boot answers with (149 is simctl's "already booted").
   const bootState = (udid, state) => {
