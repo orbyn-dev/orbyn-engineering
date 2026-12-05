@@ -67,19 +67,9 @@ async fn repo_id_picks_the_repository_a_pull_request_number_is_read_from() {
     assert_eq!(code, 200, "{other}");
     assert_eq!(other["pull"]["title"], "Second");
     let (_, again) = get(&f, &base).await;
-    assert_eq!(
-        again["pull"]["title"], "T",
-        "the read of one is not the other's"
-    );
+    assert_eq!(again["pull"]["title"], "T", "the read of one is not the other's");
     // The reads the detail page makes beside it take the same scope.
-    for part in [
-        "checks",
-        "files",
-        "comments",
-        "timeline",
-        "breakdown",
-        "revisions",
-    ] {
+    for part in ["checks", "files", "comments", "timeline", "breakdown", "revisions"] {
         let (code, body) = get(&f, &format!("{base}/{part}?repo_id={second}")).await;
         assert_eq!(code, 200, "{part}: {body}");
     }
@@ -125,10 +115,7 @@ async fn the_threads_that_link_a_pull_request_are_those_of_its_repository() {
     // The fixture's thread links #12 in the project's own repository.
     let (code, linked) = f
         .service
-        .send(
-            &format!("/api/threads/{}/pulls", f.thread),
-            json!({ "number": 12 }),
-        )
+        .send(&format!("/api/threads/{}/pulls", f.thread), json!({ "number": 12 }))
         .await;
     assert_eq!(code, 201, "{linked}");
     let base = format!("/api/projects/{project}/pulls/12/linked-threads");
@@ -154,6 +141,57 @@ async fn the_list_of_one_repository_is_addressable_and_an_unknown_one_is_a_404()
     assert_eq!(other[0]["title"], "Other (second)");
     let (code, body) = get(&f, &format!("{base}&repo_id=no-such-repo")).await;
     assert_eq!(code, 404, "{body}");
+}
+
+#[tokio::test]
+async fn details_read_the_repository_each_entry_names_and_keep_their_cache_apart() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    f.hosted();
+    let project = f.project().await;
+    let second = add_second_repo(&f, &project).await;
+    let asked = |log: &str| {
+        log.lines()
+            .filter(|line| line.contains("reviewRequests"))
+            .count()
+    };
+    let both = json!({ "pulls": [
+        { "project_id": project, "number": 3, "updated_at": "t1" },
+        { "project_id": project, "repo_id": second, "number": 3, "updated_at": "t1" },
+    ] });
+    let (code, response) = f.service.send("/api/pulls/details", both.clone()).await;
+    assert_eq!(code, 200, "{response}");
+    let rows = response["details"].as_array().unwrap();
+    assert_eq!(
+        rows.len(),
+        2,
+        "the same number in two repositories is two rows: {response}"
+    );
+    let own = rows.iter().find(|r| r.get("repo_id").is_none()).unwrap();
+    let other = rows
+        .iter()
+        .find(|r| r["repo_id"] == second.as_str())
+        .unwrap();
+    assert_eq!(own["created_at"], "2026-01-02T03:04:05Z");
+    assert_eq!(
+        other["created_at"], "2027-01-02T03:04:05Z",
+        "read in the second folder"
+    );
+    assert_eq!(asked(&f.log()), 2, "one read per repository");
+    // Each repository's known row is reused on its own, never the other's.
+    f.service.send("/api/pulls/details", both).await;
+    assert_eq!(asked(&f.log()), 2);
+    // Naming the project's own id is the primary repository, the same row and cache.
+    let named = json!({ "pulls": [{ "project_id": project, "repo_id": project, "number": 3, "updated_at": "t1" }] });
+    let (_, response) = f.service.send("/api/pulls/details", named).await;
+    assert_eq!(response["details"][0]["created_at"], "2026-01-02T03:04:05Z");
+    assert!(response["details"][0].get("repo_id").is_none());
+    assert_eq!(asked(&f.log()), 2);
+    // A repository that is not the project's leaves its rows out whole.
+    let unknown =
+        json!({ "pulls": [{ "project_id": project, "repo_id": "no-such-repo", "number": 3 }] });
+    let (code, response) = f.service.send("/api/pulls/details", unknown).await;
+    assert_eq!(code, 200, "{response}");
+    assert_eq!(response["details"].as_array().unwrap().len(), 0);
 }
 
 /// A second repository whose pull request #12 can be checked out: its origin is the GitHub-shaped URL the forge

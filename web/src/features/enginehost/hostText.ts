@@ -65,7 +65,7 @@ export function listLine(row: HostRow, now = Date.now()): string {
       ? `One host for every ${plain(row.name, 60)} thread${sinceClock(row)}`
       : [`Host ${plain(row.host_version ?? "", 20)}`.trimEnd(), row.protocol != null ? `protocol ${row.protocol}` : null, sinceClock(row).slice(3) || null].filter(Boolean).join(" · ");
     case "stopped": return `Stopped ${ago(row.stopped_at, now)} because nothing was using it. Starts with the next thread.`;
-    case "crashed": return `Stopped at ${clock(row.stopped_at)}.${crashedThreads(row)} Restarting next.`;
+    case "crashed": return `Stopped at ${clock(row.stopped_at)}.${crashedThreads(row)}`;
     case "restarting": return restartLine(row);
     case "cant_start": return `${cantStartLead(row)}${row.last_error ? ` Last error: ${sentence(plain(row.last_error.message, 200))}` : ""}`;
     case "version_mismatch": return mismatchLine(row);

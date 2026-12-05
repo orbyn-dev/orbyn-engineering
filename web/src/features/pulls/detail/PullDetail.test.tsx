@@ -860,8 +860,9 @@ describe("one pull request of the project's second repository", () => {
     expect(vi.mocked(pullsApi.linkedThreads).mock.calls[0]?.[3]).toBe("r2");
   });
 
-  it("leaves out the batched details, which name no repository and would answer for the project's own", async () => {
+  it("asks the batched details for that repository, not the project's own", async () => {
     await open();
-    expect(pullsApi.details).not.toHaveBeenCalled();
+    const [body] = vi.mocked(pullsApi.details).mock.calls[0]!;
+    expect(body.pulls).toEqual([expect.objectContaining({ project_id: "p", repo_id: "r2", number: 142 })]);
   });
 });

@@ -569,6 +569,7 @@ pub(crate) fn claude(args: &[String]) {
     if prompt.contains("[crew-worker:")
         || prompt.contains("[crew-worker-call:")
         || prompt.contains(crew_worker::APPROVALS)
+        || prompt.contains(crew_worker::ASK)
     {
         let url = flag("--mcp-config")
             .and_then(|path| std::fs::read_to_string(path).ok())
