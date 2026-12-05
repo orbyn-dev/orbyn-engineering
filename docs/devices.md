@@ -52,8 +52,9 @@ A device is `foldable` only when the service can prove it from the tool, never f
 - Android, shutdown: the AVD's `config.ini` must declare `hw.sensors.posture*`, `hw.sensors.hinge*` or `hw.device.foldable=true`.
   The display name is never used. The AVD folder is `ANDROID_AVD_HOME`, `ANDROID_USER_HOME/avd`, or `$HOME/.android/avd`.
 - iOS: never foldable. T3 supports an iPhone Duo device type; this contract has no fold control on iOS.
-- **Not verified against a real adb or emulator.** The state names, `print-states` output and `config.ini` keys above are the
-  shapes the parsers accept, not observed output.
+- **Verified 5 Dec 2026 on a real Android 15 emulator** (adb 37.0.3, emulator 37.3.10, android-35 google_apis arm64-v8a): the booted
+  `print-states` output (`CLOSED`, `HALF_OPENED`, `OPENED`, `REAR_DISPLAY_MODE` on a Pixel Fold, only `DEFAULT` on a Pixel),
+  `print-state` and `sensor get hinge-angle0` parse as above. **Not verified:** the `config.ini` keys of a shut-down AVD.
 
 If the check fails or times out the device is listed with `foldable: false`; detection never fails the list.
 
@@ -98,8 +99,9 @@ temp-directory cleanup is covered only by the fake `xcrun`.
 
 ### Hinge presets
 
-Presets are named so the web never sends raw numbers for them. **Not verified against a real adb or emulator: all three values,
-and the 1 to 179 `hinge` bound below, are still to confirm.**
+Presets are named so the web never sends raw numbers for them. **Verified on a real Pixel Fold emulator, 5 Dec 2026:
+Closed reads back 0 (closed), Half open 130 (half_opened), Open 180 (opened), and `hinge` 90 reads back 90. Not verified: the other
+angles in the 1 to 179 `hinge` bound below.**
 
 | Preset | Angle | Maps to |
 | --- | --- | --- |
@@ -287,7 +289,7 @@ emulator.
 | `tap` Android (UNVERIFIED) | `adb -s <serial> shell input tap <px> <py>` after the screen size read |
 | `swipe` Android (UNVERIFIED) | `adb -s <serial> shell input swipe <x1> <y1> <x2> <y2> <duration_ms>` after the screen size read |
 | `type_text` Android (UNVERIFIED) | `adb -s <serial> shell input text <run>` for each non-empty run (a space is `%s`), and `adb -s <serial> shell input keyevent KEYCODE_ENTER` for each `\n`, in order |
-| `button` iOS home | `xcrun simctl ui <udid> home` |
+| `button` iOS home | `xcrun simctl launch <udid> com.apple.springboard` (SpringBoard comes to the front; `simctl ui` has no `home`, it exits 117 on Xcode 27.2) |
 | `power_off` Android | `adb -s <serial> emu kill` |
 | `power_off` iOS | `xcrun simctl shutdown <udid>` |
 | `fold` / preset `closed` | `adb -s <serial> emu fold` |
@@ -383,7 +385,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   re-reads. Offline keeps the installed versions and hides any update claim. With no Planned client every row and the check are Planned.
 - **Toolbar and fold (H24, H25; existing).** Android, booted: Back, Home and Recents (`button`), Rotate, Screenshot, Power off. iOS,
   booted: Screenshot and Power off only; Rotate and Home are disabled and marked Planned. The service does implement iOS `button home`
-  (`xcrun simctl ui <udid> home`); the web hides it. iOS devices are never foldable in the UI and show no fold or hinge control. Controls appear only when the device's `GET /api/devices/{id}` `actions` lists them. A device that is not
+  (`xcrun simctl launch <udid> com.apple.springboard`); the web hides it. iOS devices are never foldable in the UI and show no fold or hinge control. Controls appear only when the device's `GET /api/devices/{id}` `actions` lists them. A device that is not
   `booted` shows no controls. The bar shows the orientation the service reports (Portrait, Landscape left, Portrait upside down,
   Landscape right), and Rotate sends the next one in the contract's order; with no reported orientation it sends `landscape_left`
   (the first next from portrait) and the bar shows none. Fold, Unfold (one shows at a time by the returned posture; both when it is unreported), a hinge slider 1
@@ -426,7 +428,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   `DeviceToolsState.controls` lists (a control a platform lacks is hidden, never disabled): an iPhone has no Reduce motion, Android has
   no Bold text, and Android has no Push. Each press sends one typed `DeviceToolChange` on `PUT /api/devices/{id}/tools` behind a busy
   guard, and the answer's state is what the drawer shows next; a field the service could not read is `null` and reads Unknown. Text is
-  the one 12-step scale with Default at step 3, and iOS step 12 says it is the same as step 11. Location keeps both coordinate fields
+  the one 12-step scale, Default at step 3 on Android and at step 4 on iOS (step 4 reads "Large (Default)", step 3 "Medium", and the Default button sets the platform's own step). Every iOS step is its own category, so no step carries a repeated-size note. Location keeps both coordinate fields
   empty until something is remembered; Android refuses a clear with the service's sentence. Permission rows read `<app> · Unknown`
   with "Orbyn can’t read these back from the device." Push counts the payload against 4,000, lists the installed apps the state reports,
   checks for an `aps` object before sending, and shows only "Sent." or the fixed refusal. A `404` read means an older service: the drawer
@@ -475,8 +477,8 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   Person-class, share the one-writer-per-device rule with the actions (`device_busy`) and are never reachable through the agent path.
   Every value is looked up or validated (`invalid_action`), no client text reaches argv, and no tool text reaches a message. An app id must be
   an installed user app the device itself lists; permission ids, places and text steps come from fixed tables. Text size is one 12-step scale
-  with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 11 to its categories `small` through
-  `accessibility-extra-extra-extra-large`, so step 12 repeats step 11 and `extra-small` reads as step 1. A simulated location cannot be read
+  with Default at step 3 on Android and step 4 (`large`) on iOS; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 12 one to one to its categories `extra-small` through
+  `accessibility-extra-extra-extra-large`, read back without regard to case (`simctl` prints `extra-Small` and `Small`). A text size the service cannot read answers the platform's default step. A simulated location cannot be read
   back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Android permission
   rows read their runtime decision from `adb shell dumpsys package <pkg>` (one read per listed app, at most 20): a `granted=true` line under
   `runtime permissions:` is `grant`, `granted=false` is `revoke`, and a permission not listed there, an unparseable dump or a failed read stays
@@ -522,7 +524,7 @@ These services are not started; the device list, detail and actions service is b
 device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
-The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3), the short place list,
+The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3 on Android, step 4 on iOS), the short place list,
 Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the service contract. H27's access writes now have a
 production web client (`agentApi.ts`) and its read/write/answer paths are jsdom-tested against a mock; the switch still resolves off
 until the service enables it. Show elements has a service read (Android only, fake adb only) that the Accessibility tab calls on a Read again press; outlines over a live screen stay unbuilt (no service change).

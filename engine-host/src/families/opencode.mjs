@@ -53,6 +53,8 @@ function clientError(cause, fallback = "engine") {
 const retryFor = (kind, status) =>
   kind === "rate_limit" ? { why: "rate_limit" } : kind === "network" ? { why: status === 529 ? "overloaded" : "network" } : undefined;
 
+const ANSI_COLOR = /\u001b\[[0-9;]*m/g; // a colored banner (FORCE_COLOR in the environment) must not leak codes into the URL
+
 /** Starts `opencode serve` and resolves with its URL once it prints where it listens. */
 export async function spawnServer({ command, args, env, cwd }) {
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -72,7 +74,7 @@ export async function spawnServer({ command, args, env, cwd }) {
       child.stdout.on("data", (chunk) => {
         out += chunk;
         for (const line of out.split("\n").slice(0, -1)) {
-          const match = line.match(/server listening on\s+(https?:\/\/\S+)/i);
+          const match = line.replace(ANSI_COLOR, "").match(/server listening on\s+(https?:\/\/\S+)/i);
           if (match) resolve(match[1]);
         }
         out = out.slice(-4096);

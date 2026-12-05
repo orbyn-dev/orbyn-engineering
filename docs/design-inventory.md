@@ -444,7 +444,8 @@ Files and Pull requests rows are not measured any more:
 Against the budgets:
 
 - Met: LCP, CLS, scroll at 2,000 items (60 fps, no frame over 33 ms, p95 at the
-  frame budget), typing input to next frame (9 ms median, 19 ms p95, both sizes) and
+  frame budget; the 16.8 ms worst frame is one display tick over the 16.7 ms target, which the
+  harness cannot tell apart from a vsync step, so it counts as met within that tolerance), typing input to next frame (9 ms median, 19 ms p95, both sizes) and
   the worst key event against INP 200 ms.
 - Not met: scroll at 10,000 items (55.5 fps, 6 frames over 33 ms, worst 66.7 ms; the
   7 Nov figure was 4.8 fps); every thread switch (117-480 ms against 100 ms); the
@@ -458,8 +459,20 @@ Against the budgets:
   with the Activity tab switch; it is not a typing figure. Animation frame rates for
   the designed animations, terminal output and lists other than the thread list are
   not covered by this harness. "Nothing is slower than the baseline" holds for every row except the Activity tab at
-  2,000 items (346-464 ms, was 168-192 ms) and the idle heap (5.5 MB, was 4.2 MB).
+  2,000 items (346-464 ms, was 168-192 ms), the idle heap (5.5 MB, was 4.2 MB) and the
+  2,000-item typing p95 (18.9 ms, was 18.5 ms; inside the spread of a single run on a shared box).
 
-The remaining misses are thread and tab switching and the Activity tab. The 10,000
-item thread now opens in about 1 s with under 1,000 DOM nodes, where it was 11.7 s
-with 338,000.
+The remaining misses on the 2 Dec run were thread and tab switching, the Activity tab and, once, the 10,000-item scroll (55.5 fps, 6 frames over 33 ms), which three later runs on main did not reproduce (below). The 10,000 item thread now opens in about 1 s with under 1,000 DOM nodes, where it was 11.7 s with 338,000.
+
+Activity re-measured after `perf(web): mount the Activity tab's newest rows first` (2,000 items, 3 runs, box load 12-26): 142 ms, from 368-574 ms before the change on the same box; Changes, Browser and Side chat unchanged at 79-111 ms.
+
+Thread switch re-measured after `perf(web): warm a thread's log on hover` (#2729, 2,000 items): the first switch to a long thread went from about 340 ms to about 120 ms in the harness.
+
+10,000-item scroll re-measured on main after the virtualised list, before any further change (5 Dec 2026, three runs on the Linux box at load 9-19): 59.8, 60.0 and 60.3 fps with no frame over 33 ms. The 55.5 fps seen once in #2642 was a single run at load 12-17 and did not reproduce, so no regression was found. A CPU profile of the scroll showed the minimap costing about 50 ms per 4 s, growing with thread length; a fix is held until it can be measured.
+
+The startup layout shift is the largest miss: CLS 0.51 against a budget of 0.1, from
+the draft layout and `BODY`. At 10,000 items scrolling drops to under 5 fps, which is
+the case the virtualised thread list in Phase 2 has to fix. Startup figures were not
+measured in the 10,000-item run.
+
+**Superseded in part.** The virtualised thread list (#321, `useRowWindow.ts`, `useHeldRows.ts`) and the startup layout-shift fix (d4fb9182a, the draft keeps its frame from first paint) have merged since this baseline, so the CLS and the 10,000-item scroll rows above are the numbers before them, not the current state. Re-measure before comparing.

@@ -15,6 +15,10 @@ task?: string | null, engine: string, model?: string | null, effort?: string | n
  */
 state?: string | null, quiet: FlowQuiet, 
 /**
+ * The branch the worker's run published, as its newest result names it; `null` before it published one, and for the lead.
+ */
+branch?: string | null, 
+/**
  * Why the worker owns live work now (KC3), from the one `working` function; `null` when it owns none or is the lead.
  * Quiet and Working are separate words: a silent worker is still working.
  */

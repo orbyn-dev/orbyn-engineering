@@ -592,6 +592,10 @@
 .pd-hb:hover {
   color: var(--color-text);
 }
+.pd-hb:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .pd-hb.ic1 {
   width: 24px;
   padding: 0;

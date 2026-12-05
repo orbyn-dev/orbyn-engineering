@@ -3571,7 +3571,7 @@ async fn the_device_screenshot_row_is_written_before_the_device_answers() {
     let w = DeviceWorld::new(Fake::devices).await;
     // The fake logs the screenshot command and then holds its answer, so the row has to be
     // there while the call is still running.
-    w.fake.set("screenshot_delay_ms", 2000);
+    w.fake.hold_screenshots();
     let core = w.core.clone();
     let binding = w.binding.clone();
     let args = json!({ "device_id": "android:Pixel_8" });
@@ -3584,6 +3584,7 @@ async fn the_device_screenshot_row_is_written_before_the_device_answers() {
     let row = the_one(&audit, "device.tool.screenshot");
     assert_eq!(row.target, "android:Pixel_8");
     assert_eq!(row.detail, json!({}));
+    w.fake.release_screenshots();
     let answer = call.await.unwrap().unwrap();
     assert_eq!(answer["ok"], true);
     // One row for the one call, not a second one after the answer.
@@ -3968,9 +3969,10 @@ async fn the_button_tool_presses_the_named_button() {
     assert!(!error, "{answer}");
     assert_eq!(answer["device"]["id"], "ios:UDID-1");
     assert!(
-        device_calls(&w, "xcrun")
-            .iter()
-            .any(|argv| argv_ends_with(argv, &["simctl", "ui", "UDID-1", "home"])),
+        device_calls(&w, "xcrun").iter().any(|argv| argv_ends_with(
+            argv,
+            &["simctl", "launch", "UDID-1", "com.apple.springboard"]
+        )),
         "{:?}",
         device_calls(&w, "xcrun")
     );

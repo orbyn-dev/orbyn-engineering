@@ -159,6 +159,22 @@ pub fn close_checkout(
         .with_git_control(&git)
 }
 
+/// The system config this machine's Git reads when `GIT_CONFIG_SYSTEM` is not set (`git var GIT_CONFIG_SYSTEM`: `/etc/gitconfig`, or
+/// the Homebrew prefix's `etc/gitconfig`). When Git cannot say, `/etc/gitconfig`.
+fn compiled_system_config() -> PathBuf {
+    let asked = Command::new("git")
+        .args(["var", "GIT_CONFIG_SYSTEM"])
+        .env_remove("GIT_CONFIG_SYSTEM")
+        .env("LC_ALL", "C")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|text| PathBuf::from(text.trim()))
+        .filter(|path| path.is_absolute());
+    asked.unwrap_or_else(|| PathBuf::from("/etc/gitconfig"))
+}
+
 /// Where the person's own Git settings live, read from the core's environment and never the worker's: Git applies these to every
 /// repository, so a `core.fsmonitor`, `alias.*`, `core.hooksPath` or `include.path` there would run a program as the person the first
 /// time Orbyn runs Git in any checkout. A worker may read them (Git has to), not write, create, rename or remove them.
@@ -168,12 +184,22 @@ pub struct UserGit {
     pub homes: Vec<PathBuf>,
     /// `XDG_CONFIG_HOME`, when the core has it set.
     pub xdg_config_home: Option<PathBuf>,
-    /// Files the core's own environment points Git at (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`).
+    /// Files the core's own environment points Git at (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`), and the system config Git was built
+    /// with when `GIT_CONFIG_SYSTEM` is not set.
     pub config_files: Vec<PathBuf>,
 }
 
 impl UserGit {
     pub fn from_process() -> Self {
+        Self::build(
+            &|name| std::env::var_os(name).map(PathBuf::from),
+            compiled_system_config(),
+        )
+    }
+
+    /// `from_process` with the environment and the system config path Git was built with named by the caller, so a test can say
+    /// what the core has.
+    pub(super) fn build(var: &dyn Fn(&str) -> Option<PathBuf>, system_default: PathBuf) -> Self {
         let mut homes = Vec::new();
         for home in [crate::util::home_dir(), crate::util::account_home()]
             .into_iter()
@@ -183,14 +209,18 @@ impl UserGit {
                 homes.push(home);
             }
         }
-        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let mut config_files: Vec<PathBuf> = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"]
+            .iter()
+            .filter_map(|name| var(name))
+            .collect();
+        // With no `GIT_CONFIG_SYSTEM` the core's Git reads the system config it was built with, so that file is closed too.
+        if var("GIT_CONFIG_SYSTEM").is_none() {
+            config_files.push(system_default);
+        }
         Self {
             homes,
             xdg_config_home: var("XDG_CONFIG_HOME"),
-            config_files: ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"]
-                .iter()
-                .filter_map(|name| var(name))
-                .collect(),
+            config_files,
         }
     }
 
@@ -215,7 +245,7 @@ impl UserGit {
     /// The global config, attributes, ignore and credential files, and the folders that hold them, with each link's target: Git's
     /// `~/.gitconfig`, the `git` folder of `XDG_CONFIG_HOME` (else `~/.config`) and `~/.git-credentials`. A name that is empty or
     /// relative names nothing Git would read, so it makes no rule. A path that does not exist yet is named as it would be made.
-    fn paths(&self) -> Result<Vec<PathBuf>> {
+    pub(super) fn paths(&self) -> Result<Vec<PathBuf>> {
         let mut named: Vec<PathBuf> = Vec::new();
         for home in self.homes.iter().filter(|home| home.is_absolute()) {
             named.push(home.join(".gitconfig"));

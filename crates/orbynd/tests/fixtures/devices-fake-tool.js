@@ -10,6 +10,7 @@
 //   action_started        the pid of the action that is running now
 //   action_delay_ms       sleep before an action answers (the busy case)
 //   action_hold           "1" holds an action until the test deletes this file (a gate, not a timer)
+//   screenshot_hold       "1" holds a screenshot until the test deletes this file (a gate, not a timer)
 //   action_timeout        hang an action past the service's timeout
 //   action_exit           exit code for an action (2 is tool_failed)
 //   action_stdout_bytes   bytes an action writes before exiting
@@ -298,6 +299,8 @@ if (tool === 'adb') {
     if (maybeAction()) process.exit(0);
   }
   if (args.includes('exec-out') && args.includes('screencap')) {
+    // A held screenshot waits on the gate file, not on the clock.
+    for (let waited = 0; read('screenshot_hold', '0') === '1' && waited < 30000; waited += 20) sleep(20);
     const delay = Number(read('screenshot_delay_ms', '0'));
     if (delay > 0) sleep(delay);
     const size = Number(read('screenshot_bytes', '64'));
@@ -411,7 +414,9 @@ if (tool === 'xcrun') {
     fs.writeFileSync(file, png(size));
     process.exit(0);
   }
-  if (args.includes('ui') && args.includes('home')) process.exit(0);
+  // Xcode 27.2: `simctl ui <udid> home` does not exist and exits 117; Home is a launch of SpringBoard.
+  if (args.includes('ui') && args.includes('home')) process.exit(117);
+  if (args.includes('launch') && args.includes('com.apple.springboard')) process.exit(0);
   // `simctl boot|shutdown <udid>` move the simulator the list reads (UDID-1: ios_booted, UDID-2: ios_fold_state).
   // `boot_fail` holds the exit code a boot answers with (149 is simctl's "already booted").
   const bootState = (udid, state) => {

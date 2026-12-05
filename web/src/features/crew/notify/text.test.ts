@@ -24,6 +24,15 @@ describe("a Crew notification's words", () => {
     });
   });
 
+  it("does not call a wait the checks could not decide a question", () => {
+    const reason = "No check this version can run decided the task, so a person decides.";
+    expect(noticeOf(item("task_needs_person", { reason, question: reason, checks_undecided: true }))).toEqual({
+      title: "Needs your decision",
+      lines: [reason],
+      target: NEEDS_YOU_INBOX,
+    });
+  });
+
   it("never shows a question that is hidden or absent", () => {
     expect(noticeOf(item("task_needs_person", { question: "token=secret", question_hidden: true })).lines).toEqual([QUESTION_HIDDEN]);
     expect(noticeOf(item("task_needs_person", { question: null })).lines).toEqual([QUESTION_HIDDEN]);

@@ -90,8 +90,10 @@ async function openItem(page: Page, issue: AzureIssueFixture): Promise<void> {
 test.beforeAll(async () => {
   azure = await startAzureStandIn();
   linear = await startLinearStandIn();
+  // builtUi: false: New issue is a write that needs the dev-preview person key, which a production build lacks without a desktop shell
   ({ service } = await startProject({
     issues: true,
+    builtUi: false,
     env: {
       ORBYN_E2E_TRACKER_ORIGIN_AZURE: azure.origin,
       ORBYN_E2E_TRACKER_ORIGIN_LINEAR: linear.origin,

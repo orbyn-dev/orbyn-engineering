@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
 import { useAsync, toFailure } from "../../../lib/useAsync";
+import { useTerminalWaits } from "../../../product/state/terminalWaits";
+import { useWorkspace } from "../../../product/state/workspace";
 import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, stopItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
@@ -18,9 +20,10 @@ export const NEEDS_REFRESH_MS = 30_000;
 const NO_AREAS: AutopilotAreas = { project: "", ceiling: "full", as_of: 0, enforced: true, total: 0, rows: [] };
 
 /**
- * "Stop answered" and "Autonomy row dismissed", for the beta, are client-side only for the rows no route carries: the stops read and
- * autonomy demotions. A shared needs-you row dismisses through `needsApi.dismissNeedsYou` and falls back to the local hide only when
- * the service has no such route. A local dismissal changes nothing on the service and is not shared with other windows or devices.
+ * "Autonomy row dismissed" is client-side only for the rows no route carries.
+ * Every row of the shared needs-you field (a trip wire stop, a stopped-twice task, a task that could not start) dismisses through `needsApi.dismissNeedsYou` and
+ * falls back to the local hide only when the service has no such route. A local dismissal changes nothing on the service and is not
+ * shared with other windows or devices.
  */
 const DISMISSED_KEY = "orbyn.needsyou.dismissedStops";
 const DISMISSED_AUTONOMY_KEY = "orbyn.needsyou.dismissedAutonomy";
@@ -79,6 +82,10 @@ export function useNeedsYou(project: string | null): NeedsState {
   const refused = useAsync("needs-could-not-start", (signal) => needsApi.couldNotStart(signal));
   const areas = useAsync(`needs-areas:${project ?? "none"}`, (signal) => (project ? crewApi.areas(project, signal) : Promise.resolve(NO_AREAS)), { keep: true });
   const notices = useSecondEngineNotices();
+  // Engine consoles that wait for the person come from the window's attention store, not from a read of this hook.
+  const terminalWaits = useTerminalWaits((state) => state.waits);
+  const threads = useWorkspace((state) => state.threads);
+  const [clock, setClock] = useState(() => Date.now());
   const reloadNotices = notices.reload;
   const quietNotices = notices.refreshQuietly;
   const quietStops = stops.refreshQuietly;
@@ -98,6 +105,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "hidden") return;
+      setClock(Date.now());
       // A read the timer starts keeps the list on screen and never turns a source into an error: only a person's retry does.
       void quietStops();
       void quietReview();
@@ -128,40 +136,39 @@ export function useNeedsYou(project: string | null): NeedsState {
     const now = Date.now();
     return rank([
       ...heldItems(heldRows, now),
-      ...(stops.data ? stopItems(stops.data.recent, { inARow: stops.data.in_a_row_limit, inARun: stops.data.in_a_run_limit }).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
+      // A trip wire stop is a row of the field; the stops ledger only words it, and is not needed for the row to be there.
+      ...(shared.data ? tripwireItems(shared.data.stops, stops.data?.recent, { inARow: stops.data?.in_a_row_limit ?? 0, inARun: stops.data?.in_a_run_limit ?? 0 }) : []),
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
-      ...(refused.data ? couldNotStartItems(refused.data) : []),
+      ...(refused.data ? couldNotStartItems(refused.data).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
       ...(shared.data ? couldNotStopItems(shared.data.stopped) : []),
       ...(shared.data ? mergeGateItems(shared.data.gate) : []),
       // A landed merge whose review waits: the field names the wait, the Review queue read names the merge.
       ...(shared.data ? mergeWaitItems(shared.data.review, review.data ?? []) : []),
       ...(shared.data ? questionItems(shared.data.questions) : []),
-      ...(review.data ? mainItems(review.data) : []),
+      ...(shared.data ? manualCheckItems(shared.data.manual) : []),
+      ...(review.data ? mainItems(review.data, shared.data?.review) : []),
       ...(background.data ? backgroundItems(background.data) : []),
       ...(shared.data ? watchItems(shared.data.watch) : []),
       ...(areaRows && project ? autonomyItems(areaRows, project).filter((one) => !dismissedAutonomy.has(dismissKey(one.id))) : []),
       ...(notices.data ? secondEngineItems(notices.data) : []),
+      ...terminalAttentionItems(terminalWaits, (id) => threads[id]?.title ?? "", clock),
     ]);
-  }, [heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
-  // Keep only the dismissals whose row is still in the service's list, so the stored lists cannot grow without end. A source that has
-  // not answered yet keeps its own entries: the twice rows arrive with the shared read, apart from the stops read.
-  const recent = stops.data?.recent;
+  }, [terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
+  // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
+  // with the shared read: until it answers, its entries stay.
+  // A could-not-start row's hide is kept in the same list, so it is pruned only once its own read has answered too.
   const twice = shared.data?.twice;
+  const refusedCards = refused.data;
   useEffect(() => {
-    if (!recent && !twice) return;
-    const present = new Set([
-      ...(recent ? stopItems(recent, { inARow: 0, inARun: 0 }).map((one) => dismissKey(one.id)) : []),
-      ...(twice ? workerStoppedTwiceItems(twice).map((one) => dismissKey(one.id)) : []),
-    ]);
-    const stopPrefix = dismissKey("stop:");
-    const twicePrefix = dismissKey("twice:");
+    if (!twice || !refusedCards) return;
+    const present = new Set([...workerStoppedTwiceItems(twice), ...couldNotStartItems(refusedCards)].map((one) => dismissKey(one.id)));
     setDismissed((now) => {
-      const kept = [...now].filter((key) => present.has(key) || (!recent && key.startsWith(stopPrefix)) || (!twice && key.startsWith(twicePrefix)));
+      const kept = [...now].filter((key) => present.has(key));
       if (kept.length === now.size) return now;
       writeDismissed(DISMISSED_KEY, new Set(kept));
       return new Set(kept);
     });
-  }, [recent, twice]);
+  }, [twice, refusedCards]);
   // A dismissed demotion returns only if the area trips again (a new trip time is a new row). Only this repository's own entries are
   // pruned: another repository's stay until it is shown again.
   useEffect(() => {
@@ -176,7 +183,7 @@ export function useNeedsYou(project: string | null): NeedsState {
     });
   }, [project, areaRows]);
   const dismissNotice = notices.dismiss;
-  /** The old, browser-only hide: autonomy demotions, stops from the stops read, and a shared row when its route is absent. */
+  /** The old, browser-only hide, for a shared row when its route is absent. */
   const hideLocally = useCallback((id: string) => {
     setDismissed((now) => {
       const next = new Set(now).add(dismissKey(id));
@@ -186,6 +193,8 @@ export function useNeedsYou(project: string | null): NeedsState {
   }, []);
   const dismiss = useCallback((id: string) => {
     setDismissFailure(null);
+    // A waiting terminal hides on this device only; the attention store remembers it until the terminal waits again with a new id.
+    if (id.startsWith("terminal:")) { useTerminalWaits.getState().dismiss(id.slice("terminal:".length)); return; }
     if (id.startsWith("second-engine:")) { dismissNotice(Number(id.slice("second-engine:".length))); return; }
     if (id.startsWith("autonomy:")) {
       setDismissedAutonomy((now) => {
@@ -200,7 +209,7 @@ export function useNeedsYou(project: string | null): NeedsState {
     const item = items.find((one) => one.id === id);
     if (item?.serviceKind && item.serviceId && item.dismissible) {
       void needsApi.dismissNeedsYou(item.serviceKind, item.serviceId)
-        .then(() => reloadShared())
+        .then(() => Promise.all([reloadShared(), reloadRefused()]))
         .catch((error: unknown) => {
           if (error instanceof ApiFailure && error.status === 404) {
             hideLocally(id);
@@ -211,7 +220,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       return;
     }
     hideLocally(id);
-  }, [dismissNotice, hideLocally, items, reloadShared]);
+  }, [dismissNotice, hideLocally, items, reloadShared, reloadRefused]);
 
   const hold = useCallback((id: string) => {
     const row = heldRows.find((one) => one.id === id);
@@ -220,6 +229,7 @@ export function useNeedsYou(project: string | null): NeedsState {
 
   const reads = [
     { name: "held commands", failed: held.failure !== null, error: held.failure },
+    // The stops ledger only words a trip wire row of the field, so its failure hides no row; it is still named as unread.
     { name: "stops", failed: stops.status === "error", error: stops.error },
     { name: "the Review queue", failed: review.status === "error", error: review.error },
     { name: "background crews", failed: background.status === "error", error: background.error },
