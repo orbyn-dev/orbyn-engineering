@@ -136,7 +136,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       // A landed merge whose review waits: the field names the wait, the Review queue read names the merge.
       ...(shared.data ? mergeWaitItems(shared.data.review, review.data ?? []) : []),
       ...(shared.data ? questionItems(shared.data.questions) : []),
-      ...(review.data ? mainItems(review.data) : []),
+      ...(review.data ? mainItems(review.data, shared.data?.review) : []),
       ...(background.data ? backgroundItems(background.data) : []),
       ...(shared.data ? watchItems(shared.data.watch) : []),
       ...(areaRows && project ? autonomyItems(areaRows, project).filter((one) => !dismissedAutonomy.has(dismissKey(one.id))) : []),

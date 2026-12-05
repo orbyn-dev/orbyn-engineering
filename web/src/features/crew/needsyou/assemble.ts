@@ -175,6 +175,10 @@ const RISK_WORDS: Record<string, string> = { high: "High risk", medium: "Medium 
 /** The design's line for a merge that landed and waits for the person's review, the board's one needs-you line for the same wait. */
 export const MERGE_WAITING = "The merge waits for you";
 
+/** The words of a break the crew was not certain enough to revert (the Main row's title and line), also said by the merge's own row. */
+const MAIN_BROKE = "Main broke and the cause isn’t certain";
+const MAIN_KEPT = "Nothing has been reverted. Main stays as it is until you choose.";
+
 /**
  * A merge that landed and waits for the person's review (`merge_waiting`, needs-one-source-inbox's row 3): a Merges row whose one
  * action opens the Review queue, where that waiting review is answered. The field names the wait and its task id; the merge itself
@@ -190,6 +194,8 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
       // The queue's own risk is the row's risk, so a high-risk merge ranks ahead of a low-risk row instead of beside the
       // rows that state none. Only a word this inbox draws counts; an unknown one stays null, as a missing queue entry does.
       const risk: NeedsItem["risk"] = merge?.risk && RISK_WORDS[merge.risk] ? merge.risk : null;
+      // The watch found main broken and the crew was not certain of the cause: the one row says so, in the words the Main row had.
+      const broken = merge?.needs_person != null && merge.needs_person !== "";
       const named = [merge?.engine, merge?.model, risk ? RISK_WORDS[risk] : null].filter(Boolean).join(" · ");
       return {
         id: `merge-wait:${item.id}`,
@@ -198,7 +204,7 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
         risk,
         undo: null,
         from: named || `Task ${item.id}`,
-        cost: MERGE_WAITING,
+        cost: broken ? `${MERGE_WAITING}. ${MAIN_BROKE}. ${MAIN_KEPT}` : MERGE_WAITING,
         since: time(item.since),
         ...(merge?.engine ? { engine: merge.engine } : {}),
         ...shared(item),
@@ -296,18 +302,23 @@ export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; i
     });
 }
 
-/** Only a break the crew was not certain enough to revert needs the person here. Other merges wait in the Review tab, not in Needs you. */
-export function mainItems(queue: AutopilotReviewItem[]): NeedsItem[] {
+/**
+ * Only a break the crew was not certain enough to revert needs the person here. Other merges wait in the Review tab, not in Needs you.
+ * A merge the needs-you field already names (`merge_waiting`) is that one row (`mergeWaitItems`, which says the break in words), so
+ * the Review queue's read of the same merge draws no second one. Without the field's read (an older service) the Main row stands.
+ */
+export function mainItems(queue: AutopilotReviewItem[], field?: { items: NeedsYouItem[] }): NeedsItem[] {
+  const named = new Set((field?.items ?? []).filter((item) => item.kind === "merge_waiting").map((item) => item.id));
   return queue
-    .filter((item) => item.needs_person != null && item.needs_person !== "")
+    .filter((item) => item.needs_person != null && item.needs_person !== "" && !named.has(item.task_id))
     .map((item) => ({
       id: `main:${item.task_id}`,
       kind: "main" as const,
-      title: "Main broke and the cause isn’t certain",
+      title: MAIN_BROKE,
       risk: item.risk as Risk,
       undo: null,
       from: `Watch on main · ${item.merge_commit.slice(0, 7)}`,
-      cost: "Nothing has been reverted. Main stays as it is until you choose.",
+      cost: MAIN_KEPT,
       overdue: item.overdue,
       since: item.merged_unix ? item.merged_unix * 1000 : null,
       actions: [{ key: "open" as const, label: "Open", primary: true }],

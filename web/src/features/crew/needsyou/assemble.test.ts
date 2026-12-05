@@ -86,6 +86,15 @@ describe("each source becomes one inbox row", () => {
     expect(items[0]).toMatchObject({ id: "main:t-main", kind: "main", risk: "high", from: "Watch on main · 9be4410", cost: "Nothing has been reverted. Main stays as it is until you choose.", since: 1_000_000, overdue: false });
   });
 
+  it("a break the field already names as a waiting merge is that merge's row, not a second Main row; the merge row says the break in words", () => {
+    const field = { items: [{ id: "t-main", kind: "merge_waiting", project_id: "p", crew_id: "c", since: "2026-11-07T14:40:00Z", dismissible: false, question_hidden: false } as NeedsYouItem] };
+    const queue = [review(), review({ task_id: "t-other" })];
+    expect(mainItems(queue, field).map((one) => one.id)).toEqual(["main:t-other"]);
+    const [wait] = mergeWaitItems(field, queue);
+    expect(wait?.cost).toBe(`${MERGE_WAITING}. Main broke and the cause isn’t certain. Nothing has been reverted. Main stays as it is until you choose.`);
+    expect(mergeWaitItems(field, [review({ needs_person: null })])[0]?.cost).toBe(MERGE_WAITING);
+  });
+
   it("a background run waiting on you is Paused: budget reached, or Needs approval with its reason; a run not waiting is not an item", () => {
     const items = backgroundItems([{ crew, runs: [bgRun({ stop_reason: "budget" }), bgRun({ id: "r2", review_reason: null }), bgRun({ id: "r4", review_reason: "Checks failed twice" }), bgRun({ id: "r3", review_waiting: false })] }]);
     expect(items.map((one) => [one.id, one.kind, one.title, one.cost, one.from, one.ref])).toEqual([
