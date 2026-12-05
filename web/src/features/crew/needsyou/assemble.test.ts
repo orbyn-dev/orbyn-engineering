@@ -7,7 +7,7 @@ import type { BackgroundRun } from "../../../generated/BackgroundRun";
 import { heldRow } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
-import { autonomyItems, backgroundItems, couldNotStopItems, heldItems, mainItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, rank, stopItems, viewOf, watchItems, WORKER_MAY_RUN } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStopItems, heldItems, mainItems, MERGE_WAITING, mergeWaitItems, only, questionItems, QUESTION_WAITING, rank, stopItems, tripwireItems, viewOf, watchItems, WORKER_MAY_RUN } from "./assemble";
 import type { NeedsItem } from "./model";
 
 const NOW = Date.parse("2026-11-12T15:04:00");
@@ -84,6 +84,32 @@ describe("each source becomes one inbox row", () => {
     const items = mainItems([review(), review({ task_id: "t-plain", needs_person: null }), review({ task_id: "t-empty", needs_person: "" })]);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ id: "main:t-main", kind: "main", risk: "high", from: "Watch on main · 9be4410", cost: "Nothing has been reverted. Main stays as it is until you choose.", since: 1_000_000, overdue: false });
+  });
+
+  it("a break the field already names as a waiting merge is that merge's row, not a second Main row; the merge row says the break in words", () => {
+    const field = { items: [{ id: "t-main", kind: "merge_waiting", project_id: "p", crew_id: "c", since: "2026-11-07T14:40:00Z", dismissible: false, question_hidden: false } as NeedsYouItem] };
+    const queue = [review(), review({ task_id: "t-other" })];
+    expect(mainItems(queue, field).map((one) => one.id)).toEqual(["main:t-other"]);
+    const [wait] = mergeWaitItems(field, queue);
+    expect(wait?.cost).toBe(`${MERGE_WAITING}. Main broke and the cause isn’t certain. Nothing has been reverted. Main stays as it is until you choose.`);
+    expect(mergeWaitItems(field, [review({ needs_person: null })])[0]?.cost).toBe(MERGE_WAITING);
+  });
+
+  it("a trip wire stop is a row only when the needs-you field names it; the ledger only words it, and a budget stop has no ledger row", () => {
+    const stop = (over: Partial<NeedsYouItem>): NeedsYouItem => ({ id: "task-client", kind: "tripwire_stop", project_id: "p", crew_id: "c", since: "2026-11-07T14:27:00Z", dismissible: true, reason: "Too many of the worker’s actions were turned down, so it stopped.", question_hidden: false, ...over });
+    // The ledger lists a stop the field no longer does (it was dismissed): no row.
+    expect(tripwireItems({ items: [] }, [wire({ id: 7 })], limits)).toEqual([]);
+    const [worded] = tripwireItems({ items: [stop({})] }, [wire({ id: 7 })], limits);
+    expect(worded).toMatchObject({ id: "stop:task-client:2026-11-07T14:27:00Z", kind: "stopped", title: "Stopped · too many denials", from: "Task task-client", ref: "task-client", serviceKind: "tripwire_stop", serviceId: "task-client", dismissible: true });
+    expect(worded?.cost).toBe("3 denials in a row stopped the task. Nothing else is blocked; the other tasks keep going.");
+    expect(worded?.actions.map((one) => one.key)).toEqual(["open", "dismiss"]);
+    // No ledger row (a budget stop writes none): the field's own sentence, and a title that says budget.
+    const [budget] = tripwireItems({ items: [stop({ id: "t-budget", reason: "The task used up its budget, so the worker stopped." })] }, [wire({ id: 7 })], limits);
+    expect([budget?.title, budget?.cost, budget?.ref]).toEqual(["Stopped · budget", "The task used up its budget, so the worker stopped.", "t-budget"]);
+    // The ledger not read yet or failed: the field alone still draws the row.
+    expect(tripwireItems({ items: [stop({ reason: null })] }, undefined, limits)[0]).toMatchObject({ title: "Stopped", cost: "A trip wire stopped the task." });
+    // Another kind of item is not a stop.
+    expect(tripwireItems({ items: [stop({ kind: "could_not_stop" })] }, [], limits)).toEqual([]);
   });
 
   it("a background run waiting on you is Paused: budget reached, or Needs approval with its reason; a run not waiting is not an item", () => {
@@ -326,7 +352,7 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
   });
 
   it("is a Merges row named by the Review queue's own merge, with the design's line and Open in the Review queue alone", () => {
-    const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", candidate: "crew/next-redirect", risk: "medium" })]);
+    const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", candidate: "crew/next-redirect", risk: "medium", needs_person: null })]);
     expect(row).toHaveLength(1);
     expect(row[0]).toMatchObject({
       id: "merge-wait:task-merge",

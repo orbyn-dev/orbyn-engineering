@@ -153,14 +153,15 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const reloadPage = (hard: boolean) => {
     if (active) void act(() => reloadPreview(threadId, active.id, hard));
   };
-  /** Clears after the person confirmed. A failure keeps the page as it is and offers Try again; a success says the page reloaded. */
+  /** Clears after the person confirmed. A failure keeps the page as it is and offers Try again; a success reloads the page and says so; if only that reload fails, the toast says the clear worked and the page needs a manual reload. */
   const clear = async (kind: ClearKind, tabId: string) => {
     if (clearRunning.current) return;
     clearRunning.current = true;
     setClearing(true);
     try {
       await clearPreview(threadId, tabId, kind === "cookies" ? { cookies: true } : { cache: true });
-      pushToast(`${clearedName(kind)} cleared · the page reloaded`, "done");
+      const reloaded = await reloadPreview(threadId, tabId, false).then(() => true, () => false);
+      pushToast(reloaded ? `${clearedName(kind)} cleared · the page reloaded` : `${clearedName(kind)} cleared · reload the page to see it`, "done");
       reload();
     } catch (failure) {
       pushToast(`Couldn't clear ${kind}. ${toFailure(failure).message}`, "failed", { label: "Try again", run: () => void clear(kind, tabId) });
