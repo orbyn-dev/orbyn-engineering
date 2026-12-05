@@ -217,7 +217,7 @@ async fn a_second_repositorys_pull_request_has_a_review_guide_of_its_own() {
         .service
         .admit(
             &id,
-            r#"[mcp-call:orbyn_pull_guide_write]{"number":12,"head_sha":"abc","stops":[{"title":"Second's stop","summary":"Why."}]}[/mcp-call]"#,
+            r#"[mcp-call:orbyn_pull_guide_write]{"number":12,"head_sha":"abcdef1","stops":[{"title":"Second's stop","summary":"Why."}]}[/mcp-call]"#,
         )
         .await;
     let events = f
