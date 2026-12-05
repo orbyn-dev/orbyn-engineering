@@ -2,8 +2,8 @@ use super::background::Background;
 use super::catalog::{apply_configured_tier, parse_model};
 use super::events::{TurnMapper, plan_content};
 use super::protocol::{
-    answer_request, approval_content, approval_response, classify_request, feedback_params, feedback_receipt,
-    is_tool_approval,
+    answer_request, approval_content, approval_response, classify_request, feedback_params,
+    feedback_receipt, is_tool_approval,
 };
 use super::sandbox::{
     approval_policy, collaboration_mode, sandbox_policy, thread_config, tier_param,
@@ -695,7 +695,14 @@ async fn wire_answer(method: &str, params: Value, verdict: Option<Verdict>) -> V
         false,
     );
     let (events, mut asked) = tokio::sync::mpsc::channel(4);
-    answer_request(&rpc, &events, &mapper(), json!(7), method.to_owned(), params);
+    answer_request(
+        &rpc,
+        &events,
+        &mapper(),
+        json!(7),
+        method.to_owned(),
+        params,
+    );
     drop(rpc);
     if let Some(verdict) = verdict {
         let Some(EngineEvent::Permission(request)) = asked.recv().await else {
@@ -726,7 +733,10 @@ async fn a_form_that_wants_data_is_cancelled_on_the_wire_without_asking() {
         "requestedSchema": { "type": "object", "properties": { "email": { "type": "string" } } },
     });
     let reply = wire_answer("mcpServer/elicitation/request", form, None).await;
-    assert_eq!(reply["result"], json!({ "action": "cancel", "content": null }));
+    assert_eq!(
+        reply["result"],
+        json!({ "action": "cancel", "content": null })
+    );
     assert!(reply.get("error").is_none());
 }
 
@@ -739,7 +749,10 @@ async fn a_url_request_is_cancelled_on_the_wire_without_asking() {
     });
     let reply = wire_answer("mcpServer/elicitation/request", url, None).await;
     // Cancelled with a valid answer, never accepted and never an error.
-    assert_eq!(reply["result"], json!({ "action": "cancel", "content": null }));
+    assert_eq!(
+        reply["result"],
+        json!({ "action": "cancel", "content": null })
+    );
     assert!(reply.get("error").is_none());
 }
 
@@ -753,7 +766,10 @@ async fn an_approval_waits_for_the_person_and_is_answered_from_their_verdict() {
         Some(Verdict::Allow),
     )
     .await;
-    assert_eq!(accepted["result"], json!({ "action": "accept", "content": null }));
+    assert_eq!(
+        accepted["result"],
+        json!({ "action": "accept", "content": null })
+    );
     let declined = wire_answer(
         "mcpServer/elicitation/request",
         params,
@@ -773,7 +789,10 @@ async fn an_approval_waits_for_the_person_and_is_answered_from_their_verdict() {
         Some(Verdict::Allow),
     )
     .await;
-    assert_eq!(guessed["result"], json!({ "action": "decline", "content": null }));
+    assert_eq!(
+        guessed["result"],
+        json!({ "action": "decline", "content": null })
+    );
 }
 
 #[test]
