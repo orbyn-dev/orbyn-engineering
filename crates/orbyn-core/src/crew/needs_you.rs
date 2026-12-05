@@ -26,6 +26,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use orbyn_contracts as wire;
 use orbyn_contracts::ResultState;
@@ -35,6 +36,7 @@ use super::flow::scrub::Scrub;
 use super::{valid_id, wire_name};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use crate::redaction::Redactor;
 use crate::util::{format_unix, parse_time};
 
 /// The most items one request may ask to announce.
@@ -202,6 +204,26 @@ impl Core {
         ))
     }
 
+    /// The title of an item whose task is known: the brief's outcome line, scrubbed with the crew's scrub like every other text
+    /// here, on one line. Never the task's id: a task with no brief, or an outcome the scan emptied, has no title and the item
+    /// sends none, so a window words it itself instead of drawing an id.
+    fn needs_you_title(
+        &self,
+        person: &Arc<Redactor>,
+        scrubs: &mut BTreeMap<String, Scrub>,
+        task_id: &str,
+        crew_id: &str,
+    ) -> Result<Option<String>> {
+        let Some(brief) = self.store.crew_brief(task_id)? else {
+            return Ok(None);
+        };
+        let scrub = match scrubs.entry(crew_id.to_owned()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(Scrub::of_crew(self, person, crew_id)?),
+        };
+        Ok(line(scrub.text(&brief.outcome, REASON_MAX)))
+    }
+
     /// Every item in `scope`, dismissed or not, before the cap and the order. The first rule for an id wins. The scope narrows
     /// each store read to its crew or repository, and is asked again per item before any facts, results or scrubs are loaded,
     /// so a read for one crew never pays for another's.
@@ -303,6 +325,12 @@ impl Core {
                 )
             };
             if seen.insert(place.task.id.clone()) {
+                let name = self.needs_you_title(
+                    &person,
+                    &mut scrubs,
+                    &place.task.id,
+                    &place.task.crew_id,
+                )?;
                 items.push(wire::NeedsYouItem {
                     id: place.task.id.clone(),
                     kind,
@@ -311,7 +339,7 @@ impl Core {
                     since: place.task.updated_at,
                     dismissible: dismissible(kind),
                     reason,
-                    name: None,
+                    name,
                     engine: None,
                     model: None,
                     task_kind: None,
@@ -337,6 +365,9 @@ impl Core {
             {
                 continue;
             }
+            // The merge record keeps no pull request title (the forge intent holds only its number), so the task's title names it.
+            let name =
+                self.needs_you_title(&person, &mut scrubs, &merge.task_id, &merge.crew_id)?;
             items.push(wire::NeedsYouItem {
                 id: merge.task_id.clone(),
                 kind: wire::NeedsYouKind::MergeWaiting,
@@ -345,7 +376,7 @@ impl Core {
                 since: format_unix(merge.merged_unix),
                 dismissible: false,
                 reason: fixed_reason(wire::NeedsYouKind::MergeWaiting).map(str::to_owned),
-                name: None,
+                name,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -368,6 +399,8 @@ impl Core {
                 {
                     continue;
                 }
+                let name =
+                    self.needs_you_title(&person, &mut scrubs, &hold.task_id, &hold.crew_id)?;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::CommandApproval,
                     id: hold.id,
@@ -376,7 +409,7 @@ impl Core {
                     since: format_unix(hold.held_at),
                     dismissible: dismissible(wire::NeedsYouKind::CommandApproval),
                     reason: fixed_reason(wire::NeedsYouKind::CommandApproval).map(str::to_owned),
-                    name: None,
+                    name,
                     engine: None,
                     model: None,
                     task_kind: None,
@@ -402,6 +435,8 @@ impl Core {
                 {
                     continue;
                 }
+                let name =
+                    self.needs_you_title(&person, &mut scrubs, &entry.task_id, &entry.crew_id)?;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::MergeGateWaiting,
                     id: entry.task_id,
@@ -410,7 +445,7 @@ impl Core {
                     since: format_unix(entry.queued_unix),
                     dismissible: dismissible(wire::NeedsYouKind::MergeGateWaiting),
                     reason: fixed_reason(wire::NeedsYouKind::MergeGateWaiting).map(str::to_owned),
-                    name: None,
+                    name,
                     engine: None,
                     model: None,
                     task_kind: None,
@@ -520,6 +555,8 @@ impl Core {
             {
                 continue;
             }
+            let name =
+                self.needs_you_title(&person, &mut scrubs, &place.task.id, &place.task.crew_id)?;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::TripwireStop,
@@ -528,7 +565,7 @@ impl Core {
                 since: place.task.updated_at.clone(),
                 dismissible: true,
                 reason: stop_words(place.task.stop_reason.as_deref()).map(str::to_owned),
-                name: None,
+                name,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -544,6 +581,8 @@ impl Core {
             if !stopped_twice || !seen.insert(place.task.id.clone()) {
                 continue;
             }
+            let name =
+                self.needs_you_title(&person, &mut scrubs, &place.task.id, &place.task.crew_id)?;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::WorkerStoppedTwice,
@@ -552,7 +591,7 @@ impl Core {
                 since: place.task.updated_at.clone(),
                 dismissible: true,
                 reason: fixed_reason(wire::NeedsYouKind::WorkerStoppedTwice).map(str::to_owned),
-                name: None,
+                name,
                 engine: None,
                 model: None,
                 task_kind: None,

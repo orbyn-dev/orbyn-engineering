@@ -30,6 +30,30 @@ fn one_item(w: &World, id: &str) -> NeedsYouItem {
     ours.pop().expect("the task's one item")
 }
 
+/// The item's title is the task's own brief outcome line: never absent for a kind with a task, never an id.
+fn assert_titled(w: &World, item: &NeedsYouItem, task_id: &str) {
+    let outcome = w
+        .core
+        .store
+        .crew_brief(task_id)
+        .unwrap()
+        .expect("the task's brief")
+        .outcome;
+    let name = item
+        .name
+        .as_deref()
+        .unwrap_or_else(|| panic!("{:?} carries no title", item.kind));
+    assert_eq!(
+        name,
+        outcome.split_whitespace().collect::<Vec<_>>().join(" ")
+    );
+    assert_ne!(name, item.id, "{:?} is titled by its id", item.kind);
+    assert!(
+        !name.contains("sha256:") && !name.contains(task_id),
+        "{name} holds an id"
+    );
+}
+
 /// A task whose worker is running and stays running.
 pub(super) async fn started_hanging(w: &World, outcome: &str) -> String {
     let (answer, error) = w.start(brief(json!({ "outcome": outcome })), key()).await;
@@ -86,6 +110,7 @@ async fn a_task_whose_worker_never_ran_is_could_not_start_and_dismissible() {
     let item = item_of(&w, NeedsYouKind::CouldNotStart, &id);
     assert_eq!(item.id, id);
     assert!(item.dismissible);
+    assert_titled(&w, &item, &id);
     assert!(item.project_id.is_some(), "the lead thread names a project");
     assert!(item.crew_id.is_some());
     assert!(!item.since.is_empty());
@@ -118,12 +143,13 @@ async fn a_task_waiting_on_a_person_is_task_needs_person_with_its_scrubbed_reaso
 
     let item = item_of(&w, NeedsYouKind::TaskNeedsPerson, &id);
     assert!(!item.dismissible);
-    let reason = item.reason.expect("the task's own reason");
+    let reason = item.reason.clone().expect("the task's own reason");
     assert!(reason.contains("A person decides"), "{reason}");
     assert!(!reason.contains('\n'), "one line: {reason}");
     assert!(reason.chars().count() <= 160, "{}", reason.chars().count());
-    // Only a could-not-stop item carries the brief and the route.
-    assert!(item.name.is_none(), "{:?}", item.name);
+    assert_titled(&w, &item, &id);
+    assert_eq!(item.name.as_deref(), Some("Undecided."));
+    // Only a could-not-stop item carries the route.
     assert!(item.engine.is_none(), "{:?}", item.engine);
     assert!(item.model.is_none(), "{:?}", item.model);
     assert!(item.task_kind.is_none(), "{:?}", item.task_kind);
@@ -251,6 +277,7 @@ async fn a_task_waiting_on_a_manual_check_is_manual_check_and_not_dismissible() 
 
     let item = item_of(&w, NeedsYouKind::ManualCheck, &id);
     assert!(!item.dismissible);
+    assert_titled(&w, &item, &id);
     assert!(item.reason.is_some());
 }
 
@@ -266,6 +293,7 @@ async fn a_merge_waiting_on_a_person_is_merge_waiting() {
 
     let item = item_of(&w, NeedsYouKind::MergeWaiting, &id);
     assert_eq!(item.id, id);
+    assert_titled(&w, &item, &id);
     assert!(!item.dismissible);
     assert_eq!(item.since, crate::util::format_unix(1_800_000_000));
     assert!(item.project_id.is_some());
@@ -328,6 +356,7 @@ async fn a_stopped_task_with_a_tripwire_event_is_tripwire_stop() {
 
     let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
     assert!(item.dismissible);
+    assert_titled(&w, &item, &id);
     assert_eq!(item.since, w.task(&id).updated_at);
     assert_eq!(
         item.reason.as_deref(),
@@ -358,6 +387,7 @@ async fn a_stopped_task_whose_worker_stopped_twice_is_worker_stopped_twice() {
 
     let item = item_of(&w, NeedsYouKind::WorkerStoppedTwice, &id);
     assert!(item.dismissible);
+    assert_titled(&w, &item, &id);
     assert_eq!(item.since, w.task(&id).updated_at);
     assert!(item.reason.is_some());
 }
@@ -376,9 +406,10 @@ async fn a_task_whose_last_cancel_attempt_failed_is_could_not_stop_and_not_dismi
     assert!(item.project_id.is_some(), "the lead thread names a project");
     assert_eq!(item.crew_id.as_deref(), Some(w.task(&id).crew_id.as_str()));
     assert!(!item.since.is_empty());
-    let reason = item.reason.expect("fixed words");
+    let reason = item.reason.clone().expect("fixed words");
     assert!(!reason.is_empty() && reason.chars().count() <= 160);
     // The row carries the brief and the route, so it draws without a board read.
+    assert_titled(&w, &item, &id);
     let name = item.name.expect("the task's name");
     assert!(!name.is_empty() && !name.contains('\n'), "{name}");
     assert!(name.contains("Stuck"), "{name} does not hold the outcome");
@@ -779,6 +810,7 @@ async fn a_held_command_is_its_own_wait_and_a_decision_drops_it() {
         Some("A command waits for your approval.")
     );
     assert!(!item.dismissible, "only Approvals decides a held command");
+    assert_titled(&w, &item, &task);
     let crew_id = w.task(&task).crew_id;
     assert_eq!(item.crew_id.as_deref(), Some(crew_id.as_str()));
     assert!(matches!(
@@ -862,6 +894,7 @@ async fn a_merge_held_at_the_gate_is_its_own_wait_and_a_release_drops_it() {
         !item.dismissible,
         "the merge queue answers it, not the Inbox"
     );
+    assert_titled(&w, &item, &task);
     assert_eq!(item.crew_id.as_deref(), Some(crew_id.as_str()));
     assert!(
         items(&w)
@@ -928,4 +961,42 @@ async fn a_trip_wire_stop_says_why_in_the_words_the_board_uses() {
         item.reason.as_deref(),
         Some("The task used up its budget, so the worker stopped.")
     );
+}
+
+/// The title is one line of at most 160 characters, like every other text of the item: a long outcome with line breaks is
+/// collapsed and cut, and it is still words, never the task's id. (A brief that holds a secret is refused when the task is
+/// stored, so a secret cannot reach the title; the scrub is the same one the other texts use.)
+#[tokio::test]
+async fn a_title_is_one_capped_line_and_never_an_id() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let outcome = format!("Rotate the\n\tdeploy job {}", "words ".repeat(60));
+    let id = started_hanging(&w, &outcome).await;
+    let crew_id = w.task(&id).crew_id;
+    stop_task(&w, &id, "too_many_denials");
+    w.core
+        .store
+        .add_crew_autopilot_event(&id, &crew_id, "tripwire", &json!({ "in_a_row": 3 }))
+        .unwrap();
+
+    let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
+    let name = item.name.expect("a title");
+    assert!(name.starts_with("Rotate the deploy job words"), "{name}");
+    assert!(!name.contains('\n') && !name.contains('\t'), "{name:?}");
+    assert!(name.chars().count() <= 160, "{}", name.chars().count());
+    assert!(!name.contains(&id) && !name.contains("sha256:"), "{name}");
+}
+
+/// Every title on the read is the task's outcome line, a budget stop included; none is an id.
+#[tokio::test]
+async fn every_title_on_the_read_is_the_tasks_title_and_never_its_id() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let id = started_hanging(&w, "Gone.").await;
+    stop_task(&w, &id, "budget");
+    let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
+    assert_eq!(item.name.as_deref(), Some("Gone."));
+    assert!(items(&w).iter().all(|item| {
+        item.name
+            .as_deref()
+            .is_none_or(|name| name != item.id && !name.starts_with("sha256:"))
+    }));
 }
