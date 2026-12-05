@@ -185,7 +185,8 @@ test("one could-not-start task is the one item every reader draws", async ({
   await expect(live).toBeVisible({ timeout: PAGE_READY });
   const tile = live.locator('[data-tile="Needs you"]');
   await expect(tile).toContainText("A task that could not start");
-  await expect(tile).toContainText("1");
+  // The tile's own total, apart from the per-kind count beside the kind's name.
+  await expect(tile.locator(".cx-t10b")).toHaveText("1");
   await expect(tile).not.toContainText("Nothing waits for you.");
 });
 
@@ -243,6 +244,7 @@ test("one dismissal clears every reader on one reload, and touches nothing behin
   await expect(tile).toContainText("Nothing waits for you.", {
     timeout: PAGE_READY,
   });
+  await expect(tile.locator(".cx-t10b")).toHaveText("0");
 
   // Board: the card leaves Needs you and sits on the Stopped rail with its own sentence; the task itself is untouched.
   await page.goto(`${service.page}#/crew/board`);

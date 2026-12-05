@@ -1370,6 +1370,8 @@ export function createMockApi(options: MockOptions = {}) {
           status: 200,
           body: { host_id: "mock", scanned_at: now(), engines: fixtures.usageEngines() },
         };
+      case "GET /api/usage/scan":
+        return { status: 200, body: { running: false, engines: [] } };
       case "GET /api/limits": {
                 if (!scenario.startsWith("limits")) return { status: 200, body: { pooled: [], engines: [], unavailable: [] } };
         return { status: 200, body: fixtures.limits(scenario, now()) };
