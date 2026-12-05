@@ -521,6 +521,31 @@ async fn limits_come_from_the_engine_and_only_where_it_reports_them() {
     assert_eq!(claude.status(), 422);
 }
 
+/// J14: Antigravity, OpenCode, Cursor and Grok have no allowed credential-free limits route yet.
+/// Each one says so (422 `unsupported`) and none appears in the overview, so no figure is invented
+/// and no token file or quota request is made on their behalf.
+#[tokio::test]
+async fn engines_without_an_allowed_limits_route_say_so_and_stay_out_of_the_overview() {
+    let dir = TempDir::new();
+    let service = support::Service::start(&dir.path().join("data"), Options::default());
+    for engine in ["antigravity", "opencode", "cursor", "grok"] {
+        let response = service
+            .get(&format!("/api/engines/{engine}/limits"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 422, "{engine}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["code"], "unsupported", "{engine}: {body}");
+        assert!(body.get("windows").is_none(), "{engine}: {body}");
+    }
+    let overview = service.json("/api/limits").await;
+    for engine in ["antigravity", "opencode", "cursor", "grok"] {
+        assert!(!overview.to_string().contains(engine), "{overview}");
+    }
+    service.stop().await;
+}
+
 #[tokio::test]
 async fn a_turn_can_set_the_mode_and_full_access_never_widens_codex_writes() {
     let dir = TempDir::new();
