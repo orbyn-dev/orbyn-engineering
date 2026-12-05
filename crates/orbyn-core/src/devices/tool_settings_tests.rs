@@ -1275,6 +1275,41 @@ async fn a_shutdown_device_is_device_not_booted_for_reads_and_writes() {
 }
 
 #[tokio::test]
+async fn a_write_queued_behind_a_boot_sees_the_device_booted_once_it_has_the_slot() {
+    let fake = Fake::new();
+    fake.set("booted", 0);
+    let devices = Arc::new(fake.devices());
+    let reference = DeviceRef::parse(ANDROID).unwrap();
+    let (_, tool_id) = devices.resolve_tool_device(&reference).await.unwrap();
+    // The boot holds the slot while the device still lists as shut down.
+    let boot = devices.try_busy(&tool_id).unwrap();
+    let write = {
+        let devices = devices.clone();
+        tokio::spawn(async move {
+            devices
+                .change_tool(
+                    ANDROID,
+                    DeviceToolChange::Appearance {
+                        mode: AppearanceMode::Dark,
+                    },
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while devices.writers.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the write never queued");
+    fake.set("booted", 1);
+    drop(boot);
+    let state = write.await.unwrap().unwrap();
+    assert_eq!(state.appearance.mode, Some(AppearanceMode::Dark));
+}
+
+#[tokio::test]
 async fn a_failed_tool_is_tool_failed_with_fixed_copy_and_no_tool_text() {
     let fake = Fake::new();
     fake.set("action_exit", 2);

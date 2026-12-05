@@ -357,6 +357,10 @@ impl Devices {
             if writers.contains_key(id) {
                 return Err(device_busy());
             }
+            // Keep the guard until the slot is taken: a write that registers in
+            // between would otherwise find a frame already holding it. `try_busy`
+            // is synchronous and takes only the busy lock, so nothing awaits here.
+            return self.try_busy(id);
         }
         self.try_busy(id)
     }

@@ -185,10 +185,61 @@ async fn a_tools_write_during_a_slow_frame_lands_and_frames_resume() {
 }
 
 #[tokio::test]
-async fn a_frame_is_skipped_while_a_tools_write_is_queued() {
+async fn a_frame_is_refused_while_a_write_is_registered_even_with_the_slot_free() {
+    let fake = Fake::new();
+    let devices = fake.devices();
+    // A write that has queued but not yet taken the slot: the frame must yield on
+    // the queue itself, not only on a busy slot.
+    devices
+        .writers
+        .lock()
+        .unwrap()
+        .entry("emulator-5554".to_owned())
+        .or_default()
+        .count += 1;
+    let error = devices
+        .try_busy_unless_writing("emulator-5554", true)
+        .err()
+        .expect("a frame yields to a queued write");
+    assert_eq!(error.code(), "device_busy");
+    // An action that is not a frame does not yield, and another device is free.
+    drop(
+        devices
+            .try_busy_unless_writing("emulator-5554", false)
+            .unwrap(),
+    );
+    drop(
+        devices
+            .try_busy_unless_writing("emulator-5556", true)
+            .unwrap(),
+    );
+    devices.writers.lock().unwrap().clear();
+    drop(
+        devices
+            .try_busy_unless_writing("emulator-5554", true)
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn a_frame_is_skipped_while_a_tools_write_waits_behind_an_action() {
     let fake = Fake::new();
     fake.hold_actions();
     let devices = Arc::new(fake.devices());
+    let action = {
+        let devices = devices.clone();
+        tokio::spawn(async move {
+            devices
+                .act(
+                    "android:Pixel_8",
+                    DeviceActionInput::Button {
+                        value: DeviceButton::Home,
+                    },
+                )
+                .await
+        })
+    };
+    fake.wait_for_action().await;
     let write = {
         let devices = devices.clone();
         tokio::spawn(async move {
@@ -200,13 +251,21 @@ async fn a_frame_is_skipped_while_a_tools_write_is_queued() {
                 .await
         })
     };
-    fake.wait_for_action().await;
+    // The write queues behind the held action.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while devices.writers.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the write never queued");
     let error = devices
         .act("android:Pixel_8", DeviceActionInput::Frame {})
         .await
         .unwrap_err();
     assert_eq!(error.code(), "device_busy");
     fake.release_actions();
+    action.await.unwrap().unwrap();
     write.await.unwrap().unwrap();
     devices
         .act("android:Pixel_8", DeviceActionInput::Frame {})

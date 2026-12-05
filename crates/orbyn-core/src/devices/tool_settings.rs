@@ -171,6 +171,15 @@ impl Devices {
                 return Err(error);
             }
         };
+        // The state was read before the wait; a boot that held the slot may have
+        // finished since, so an unbooted read is taken again now the slot is ours.
+        let (device, tool_id) = match self.refresh_unbooted(&reference, device, tool_id).await {
+            Ok(found) => found,
+            Err(error) => {
+                log_action("change_tool", &reference.id, None, started.elapsed());
+                return Err(error);
+            }
+        };
         if device.state != DeviceState::Booted {
             log_action("change_tool", &reference.id, None, started.elapsed());
             return Err(device_not_booted());
@@ -236,6 +245,13 @@ impl Devices {
                 return Err(error);
             }
         };
+        let (device, tool_id) = match self.refresh_unbooted(&reference, device, tool_id).await {
+            Ok(found) => found,
+            Err(error) => {
+                log_action("push", &reference.id, None, started.elapsed());
+                return Err(error);
+            }
+        };
         if device.state != DeviceState::Booted {
             log_action("push", &reference.id, None, started.elapsed());
             return Err(device_not_booted());
@@ -249,6 +265,21 @@ impl Devices {
         log_action("push", &reference.id, exit, started.elapsed());
         drop(busy);
         result
+    }
+
+    /// A device read before a write waited for its slot, read again when it was
+    /// not booted: a boot holds the same slot, so the wait may have outlasted it.
+    /// The tool id comes back too: a booted device may list under another one.
+    async fn refresh_unbooted(
+        &self,
+        reference: &DeviceRef,
+        device: Device,
+        tool_id: String,
+    ) -> Result<(Device, String)> {
+        if device.state == DeviceState::Booted {
+            return Ok((device, tool_id));
+        }
+        self.resolve_tool_device(reference).await
     }
 
     pub(super) async fn resolve_tool_device(
