@@ -112,7 +112,7 @@ function ElementsList({ deviceId }: { deviceId: string }) {
         </div>
       ) : null}
       {list ? (
-        <div className={reading ? "dt-elements dt-elements-dim" : "dt-elements"} aria-busy={reading}>
+        <div className={reading ? "dt-elements-dim" : undefined} aria-busy={reading}>
           {list.elements.length === 0 ? (
             <div className="dt-row"><div className="dt-row-label"><small>Nothing on the screen has a label.</small></div></div>
           ) : (
