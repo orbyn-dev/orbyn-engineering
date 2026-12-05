@@ -16,9 +16,9 @@ function Host({ panel = true }: { panel?: boolean }) {
 }
 
 describe("the app data-handling notice", () => {
-  it("carries a dated version and says it is a draft awaiting owner review", () => {
-    expect(APP_DATA_NOTICE).toContain("Version 2026-12-03");
-    expect(APP_DATA_NOTICE).toContain("DRAFT AWAITING OWNER REVIEW");
+  it("carries a dated version and records the owner's approval", () => {
+    expect(APP_DATA_NOTICE).toContain("Version 2026-12-05");
+    expect(APP_DATA_NOTICE).toContain("APPROVED AS AN APP DATA-HANDLING NOTICE");
   });
 
   it("names the sections a person needs: local storage, recipients, automatic requests, optional export, browser profiles", () => {
@@ -55,10 +55,10 @@ describe("the app data-handling notice", () => {
     render(<Host />);
     const button = screen.getByRole("button", { name: "Read the app data notice" });
     expect(button).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText(/DRAFT AWAITING OWNER REVIEW/)).toBeNull();
+    expect(screen.queryByText(/APPROVED AS AN APP DATA-HANDLING NOTICE/)).toBeNull();
     await user.click(button);
     expect(screen.getByRole("button", { name: "Hide the app data notice" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/DRAFT AWAITING OWNER REVIEW/)).toBeVisible();
+    expect(screen.getByText(/APPROVED AS AN APP DATA-HANDLING NOTICE/)).toBeVisible();
   });
 
   it("opens from the keyboard", async () => {
@@ -67,11 +67,11 @@ describe("the app data-handling notice", () => {
     screen.getByRole("button", { name: "Read the app data notice" }).focus();
     await user.keyboard("{Enter}");
     expect(screen.getByRole("button", { name: "Hide the app data notice" })).toBeVisible();
-    expect(screen.getByText(/Version 2026-12-03/)).toBeVisible();
+    expect(screen.getByText(/Version 2026-12-05/)).toBeVisible();
   });
 
   it("draws the document itself, not a summary of it", () => {
     render(<AppDataNoticePanel />);
-    expect(screen.getByText(/DRAFT AWAITING OWNER REVIEW/).textContent).toBe(APP_DATA_NOTICE);
+    expect(screen.getByText(/APPROVED AS AN APP DATA-HANDLING NOTICE/).textContent).toBe(APP_DATA_NOTICE);
   });
 });
