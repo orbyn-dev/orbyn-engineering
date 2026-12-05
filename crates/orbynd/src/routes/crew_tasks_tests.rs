@@ -555,6 +555,7 @@ fn seed_run_link(app: &Served, name: &str, repo: &str, pull: u64) -> (String, St
             evidence: Vec::new(),
             note: None,
             merge_sent: false,
+            pull_url: None,
             revision: 0,
         })
         .unwrap();
@@ -617,4 +618,36 @@ async fn a_pull_requests_run_link_names_the_task_that_made_it_and_nothing_else()
         assert_eq!(status, 400, "{path}");
         assert_eq!(body["code"], "invalid_input", "{path}");
     }
+}
+
+#[tokio::test]
+async fn the_run_read_names_the_pull_requests_address_and_published_head() {
+    let app = serve("run-url", true, false).await;
+    let (task, _) = seed_task(&app.core, "run-url");
+    app.core
+        .store
+        .add_crew_forge_merge(&orbyn_core::store::ForgeMerge {
+            task_id: task.clone(),
+            repo: "/checkout/run-url".into(),
+            remote: "origin".into(),
+            branch: "main".into(),
+            source: "crew/task-1".into(),
+            candidate: "a".repeat(40),
+            base: "b".repeat(40),
+            combined: None,
+            pull: Some(7),
+            phase: orbyn_core::store::ForgePhase::Prepared,
+            merge_commit: None,
+            evidence: Vec::new(),
+            note: None,
+            merge_sent: false,
+            pull_url: Some("https://example.invalid/repo/pull/7".into()),
+            revision: 0,
+        })
+        .unwrap();
+    let (status, run) = app.get(&format!("/api/crew/flow/tasks/{task}/run")).await;
+    assert_eq!(status, 200);
+    assert_eq!(run["pull"]["number"], 7);
+    assert_eq!(run["pull"]["url"], "https://example.invalid/repo/pull/7");
+    assert_eq!(run["pull"]["head"], "a".repeat(40));
 }

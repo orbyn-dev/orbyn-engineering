@@ -1934,8 +1934,9 @@ mod tests {
             many_spawns, few_spawns,
             "the diff read must not start more programs as the change grows"
         );
+        // Eight programs for the working diff and one more for the staged read that says which hunks are staged.
         assert!(
-            many_spawns <= 8,
+            many_spawns <= 9,
             "the diff read spawned {many_spawns} programs for 60 files"
         );
     }
