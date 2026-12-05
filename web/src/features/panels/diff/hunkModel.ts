@@ -1,3 +1,4 @@
+import type { HunkStaging } from "../../../generated/HunkStaging";
 import type { Row } from "./diffModel";
 
 /** One hunk of a patch as drawn: its header row and the rows under it, up to the next header. */
@@ -89,3 +90,15 @@ export function editedContent(content: string, number: number, was: string, next
   lines[number - 1] = `${next}${endingOf(line)}`;
   return lines.join("");
 }
+
+/** Why Revert hunk and Edit a line are off for a hunk that is in the index. Orbyn's Changes tab cannot unstage, so the reason points to the Git tool. */
+export const HUNK_HELD = {
+  staged: { tip: "Staged: unstage it in your Git tool first", suffix: "(staged: unstage it first)" },
+  partial: { tip: "Partly staged: unstage it in your Git tool first", suffix: "(partly staged: unstage it first)" },
+} as const;
+
+/** The reason for hunk `index` of a file, or null when it is not staged or its state is not known (absent, empty or short of that index). */
+export const heldReason = (staging: readonly HunkStaging[] | undefined, index: number) => {
+  const state = staging?.[index];
+  return state === "staged" || state === "partial" ? HUNK_HELD[state] : null;
+};

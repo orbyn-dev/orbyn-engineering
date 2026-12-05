@@ -74,6 +74,17 @@ opened, so it raises no toast and no system notification, while the amber termin
 still show it. A read that fails or answers 404 draws nothing and says nothing; the log follow still starts. Items beyond 8 and unknown
 shapes are ignored.
 
+## The Crew inbox row
+
+A waiting terminal is also one row of the Crew Needs you inbox (frames `attention-inbox`, `attention-inbox-secret`). The window builds it
+from the same items as the thread's own item, one row per terminal (the newest episode), and writes nothing to the service. The title
+says what the engine wants ("Claude Code is waiting for an answer", "Codex is waiting for yes or no", "Claude Code asked for a
+password"), the line under it is "Thread · terminal", and the last line is the terminal's own line as plain text with "It stopped printing
+38 s ago". A secret shows only the prompt's label and "Orbyn does not take passwords, tokens or keys here. Type it in the terminal, where
+it stays hidden." Open terminal goes to the thread and brings that terminal forward and writes nothing; Dismiss hides the row on this
+device only, until the terminal waits again with a new id. Answering stays in the thread. The row has no chip of its own and counts once
+under Needs you and in the sidebar's Crew number; it leaves when the service clears the item.
+
 ## Detection rules (built)
 
 A terminal is waiting when all hold: it is an engine console (G14; a plain shell is never reported), it printed nothing for the
