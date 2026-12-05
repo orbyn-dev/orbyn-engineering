@@ -11,6 +11,11 @@ import { waitingOnYou } from "../model/waitingCount";
  * closes or gets reviewed leaves it as the list changes. Bare, in the muted ink, and nothing at zero or while it is not known.
  */
 export function PullsCount() {
+  // The page's own key for its default list, so the two share what was read.
+  const list = useAsync("pulls:open:", (signal, how) => pullsApi.list("open", "", signal, how.background ? undefined : { priority: "foreground" }, how.force), {
+    keep: true,
+    refreshOn: topics("pulls"),
+  });
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
   const entries = useMemo(() => list.data?.pulls ?? [], [list.data]);
   const details = usePullDetails(entries);
