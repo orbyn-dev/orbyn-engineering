@@ -813,3 +813,81 @@ async fn a_key_never_goes_over_plain_http_to_another_host() {
     .await;
     assert_eq!(error.as_deref(), Some(GENERIC));
 }
+
+/// A core with the Cursor endpoint pointed at the fake server and an in-memory keychain.
+fn core_for(dir: &TempDir, base: &str) -> crate::app::Core {
+    let data = dir.path().join("data");
+    let mut config = crate::CoreConfig::new(data.clone(), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.known_engine_ids = Some(Vec::new());
+    let mut core = crate::app::Core::open(config).unwrap();
+    core.usage = std::sync::Arc::new(
+        crate::agents::usage::UsageCenter::new(&data)
+            .unwrap()
+            .with_cursor_endpoint(base),
+    );
+    core.credentials = crate::credentials::Credentials::new(
+        std::sync::Arc::new(crate::credentials::MemoryBackend::default()),
+        "cursor-usage-test",
+    );
+    core
+}
+
+/// The whole route behind `/api/usage`: with the setting off or no key saved nothing leaves the
+/// machine and no `cursor` row appears; with the opt-in and a saved key the core trades the key,
+/// reads the window and the report carries the account's billed tokens, never the key or token.
+#[tokio::test]
+async fn the_core_reads_the_account_only_with_the_setting_on_and_a_key_saved() {
+    let now =
+        u64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap();
+    let mut billed = event(0);
+    billed["timestamp"] = json!((now - 3_600_000).to_string());
+    billed["tokenUsage"]["inputTokens"] = json!(321);
+    let server = exchange_server(vec![billed], || {
+        Reply::json(&json!({ "accessToken": DASHBOARD_TOKEN }))
+    })
+    .await;
+    let dir = TempDir::new();
+    let core = core_for(&dir, &server.base);
+    let settings = crate::store::default_settings();
+    let cursor_row = async |core: &crate::app::Core| {
+        core.usage
+            .report(Some(&core.store), &settings, Some(7))
+            .await
+            .unwrap()
+            .engines
+            .into_iter()
+            .find(|row| row.engine == "cursor")
+    };
+
+    // Setting off, nothing saved: no request, no row.
+    assert_eq!(core.refresh_cursor_usage(Some(7)).await, None);
+    assert!(server.seen().is_empty());
+    assert!(cursor_row(&core).await.is_none());
+
+    // Setting on but no key saved: still nothing is asked.
+    core.set_engine_credentials_opt_in("cursor", true).unwrap();
+    assert_eq!(core.refresh_cursor_usage(Some(7)).await, None);
+    assert!(server.seen().is_empty());
+
+    // Key saved: the key is traded once, the window is read and kept, the report shows the spend.
+    core.save_engine_credentials_key("cursor", API_KEY).unwrap();
+    assert_eq!(core.refresh_cursor_usage(Some(7)).await, None);
+    assert!(
+        server
+            .seen()
+            .iter()
+            .any(|request| request.path().ends_with("/auth/exchange_user_api_key"))
+    );
+    let row = cursor_row(&core).await.expect("the account was read");
+    assert_eq!(row.models.len(), 1);
+    assert_eq!(row.models[0].input_tokens, 321);
+    let shown = serde_json::to_string(&row).unwrap();
+    assert!(!shown.contains(API_KEY) && !shown.contains(DASHBOARD_TOKEN));
+
+    // Setting turned off again: the saved key is not read and nothing more is asked.
+    let before = server.seen().len();
+    core.set_engine_credentials_opt_in("cursor", false).unwrap();
+    assert_eq!(core.refresh_cursor_usage(Some(7)).await, None);
+    assert_eq!(server.seen().len(), before);
+}
