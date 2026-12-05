@@ -223,6 +223,8 @@ async fn fx_without_a_sign_in_raises_the_sign_in_event_and_reads_signed_out() {
         .find(|engine| engine["id"] == "fx")
         .expect("fx found on PATH");
     assert_eq!(fx["start_issue"]["kind"], "signed_out", "{fx}");
+    service.stop().await;
+}
 
 /// fx lists its provider and its model as two config options in the model category. The catalog lists the
 /// models of the `model` option and keeps the provider as a separate option, not as a model.
