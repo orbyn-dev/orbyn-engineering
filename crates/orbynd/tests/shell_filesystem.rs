@@ -4,6 +4,7 @@
 
 mod support;
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
@@ -118,6 +119,8 @@ async fn browse_without_a_path_starts_in_the_home_folder() {
     }
 }
 
+// Stand-in editors are shell scripts, so this runs on unix only (as scm.rs does).
+#[cfg(unix)]
 #[tokio::test]
 async fn editors_lists_what_is_on_the_path_with_its_launch_style_and_the_file_manager_last() {
     let dir = TempDir::new();
