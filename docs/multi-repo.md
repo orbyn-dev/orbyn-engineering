@@ -407,8 +407,10 @@ The new-thread dialog, the Repos popover and the client now use the generated `S
   from a changed file — names the repository and keeps the thread's own reads, writes and failures (see "Editor and file tabs of
   a repository's file"), so its Copy path is `<thread folder>/<name>/<path>` and its line comments and chip name the repository
   too. `GET .../files/metadata` still has no web caller: no screen shows a file's metadata. No frame
-  draws this row or the explorer's chip, so both reuse what exists: a worktree row (branch label, Git icon, current dot) and the
-  repository chip the header, Changes and branch dialogs already draw, in the explorer's own header; listed as undrawn for the Designer.
+  draws this row, so it reuses a worktree row (branch label, Git icon, current dot). The explorer's chip is drawn (frame
+  `repo-choice-explorer`, orbyn-designs pass 448): the repository chip the header, Changes and branch dialogs draw, under the
+  Threads | Files switch and above the tree, for a thread in two or more repositories only. It is the same choice as the header's
+  (picking in either changes both; the primary by default), and `e2e/real/multi-repo-explorer-chip.spec.ts` runs it against a real service.
 - **First message and delete.** The new-thread dialog asks for an optional First message; a trimmed non-empty one is sent as `message`
   and the service queues it as the thread's first turn. The delete confirm of one multi-repository thread says every repository's worktree
   stays on disk when it holds changes; several threads, a thread in one repository and a failed repository read keep the existing words
