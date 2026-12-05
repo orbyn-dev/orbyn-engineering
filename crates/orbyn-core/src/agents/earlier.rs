@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::agents::history_import::find_session_file;
-use crate::agents::usage::{Engine, history_root};
+use crate::agents::history_import::{Kind, find_session_file, kind_root};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::redaction::Redactor;
@@ -83,20 +82,20 @@ fn not_imported() -> CoreError {
     }
 }
 
-fn provider_engine(name: &str) -> Option<Engine> {
+fn provider_engine(name: &str) -> Option<Kind> {
     match name {
-        "claude" => Some(Engine::Claude),
-        "codex" => Some(Engine::Codex),
+        "claude" => Some(Kind::Claude),
+        "codex" => Some(Kind::Codex),
+        "pi" => Some(Kind::Pi),
         _ => None,
     }
 }
 
-fn source_name(engine: Engine) -> &'static str {
+fn source_name(engine: Kind) -> &'static str {
     match engine {
-        Engine::Claude => "Claude Code",
-        Engine::Codex => "Codex",
-        // No Muse history is imported, so this read never answers for one.
-        Engine::Muse => "Muse",
+        Kind::Claude => "Claude Code",
+        Kind::Codex => "Codex",
+        Kind::Pi => "Pi",
     }
 }
 
@@ -664,11 +663,170 @@ fn parse_codex(reader: impl BufRead) -> Result<Vec<Mapped>> {
     Ok(out)
 }
 
-pub(crate) fn parse_session(engine: Engine, reader: impl BufRead) -> Result<Vec<Mapped>> {
+/// Entries of the active branch of a Pi session. Pi stores a tree: each entry names its
+/// `parentId`, and the conversation a resume continues is the path from the last entry to the
+/// root, so an abandoned branch is not shown. A file without ids is read in file order.
+struct PiEntry {
+    id: Option<String>,
+    parent: Option<String>,
+    messages: Vec<Mapped>,
+}
+
+fn pi_content(role: &str, content: Option<&Value>) -> Vec<Mapped> {
+    let mut out = Vec::new();
+    let Some(content) = content else {
+        return out;
+    };
+    if let Some(text) = content.as_str() {
+        flush_text(&mut text.to_owned(), &mut out, role);
+        return out;
+    }
+    let Some(parts) = content.as_array() else {
+        return out;
+    };
+    let mut text = String::new();
+    for part in parts {
+        let kind = part.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "text" => {
+                if let Some(value) = part.get("text").and_then(Value::as_str) {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(value.trim());
+                }
+            }
+            "toolCall" | "tool_call" | "toolUse" => {
+                flush_text(&mut text, &mut out, role);
+                let name = part.get("name").and_then(Value::as_str).unwrap_or("");
+                out.push(Mapped {
+                    role: "tool".into(),
+                    text: tool_line(name),
+                });
+            }
+            "thinking" | "redacted_thinking" => {}
+            other => {
+                if let Some(placeholder) = image_part(other) {
+                    push_part(&mut out, role, &mut text, placeholder);
+                }
+            }
+        }
+    }
+    flush_text(&mut text, &mut out, role);
+    out
+}
+
+fn parse_pi(reader: impl BufRead) -> Result<Vec<Mapped>> {
+    let mut entries: Vec<PiEntry> = Vec::new();
+    let mut seen = 0usize;
+    let mut recognized = 0usize;
+    let mut count = 0usize;
+    for (line_no, line) in reader.lines().enumerate() {
+        if line_no >= MAX_SESSION_LINES {
+            return Err(unreadable());
+        }
+        let line = line.map_err(|_| unreadable())?;
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if !value.is_object() {
+            continue;
+        }
+        seen += 1;
+        let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "session"
+            && (declared_too_new(&value) || field_major(&value, "version").is_some_and(|v| v > 3))
+        {
+            return Err(unreadable());
+        }
+        if matches!(
+            kind,
+            "session"
+                | "message"
+                | "model_change"
+                | "thinking_level_change"
+                | "compaction"
+                | "branch_summary"
+                | "custom"
+                | "custom_message"
+                | "label"
+                | "session_info"
+        ) {
+            recognized += 1;
+        }
+        let text_of = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+        let messages = if kind == "message" {
+            let message = value.get("message").unwrap_or(&Value::Null);
+            match message.get("role").and_then(Value::as_str).unwrap_or("") {
+                "user" => pi_content("user", message.get("content")),
+                "assistant" => pi_content("assistant", message.get("content")),
+                "bashExecution" => vec![Mapped {
+                    role: "tool".into(),
+                    text: "Ran a command".into(),
+                }],
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        count += messages.len();
+        if count > MAX_MESSAGES {
+            return Err(unreadable());
+        }
+        if kind == "session" {
+            continue;
+        }
+        entries.push(PiEntry {
+            id: text_of("id"),
+            parent: text_of("parentId"),
+            messages,
+        });
+    }
+    if seen == 0 || recognized == 0 {
+        return Err(unreadable());
+    }
+    // Follow parent links from the last entry; any entry without an id means file order.
+    let linked = !entries.is_empty() && entries.iter().all(|entry| entry.id.is_some());
+    if !linked {
+        return Ok(entries
+            .into_iter()
+            .flat_map(|entry| entry.messages)
+            .collect());
+    }
+    let index: std::collections::HashMap<&str, usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(at, entry)| entry.id.as_deref().map(|id| (id, at)))
+        .collect();
+    let mut chain = Vec::new();
+    let mut at = Some(entries.len() - 1);
+    while let Some(current) = at {
+        if chain.len() > entries.len() {
+            return Err(unreadable());
+        }
+        chain.push(current);
+        at = entries[current]
+            .parent
+            .as_deref()
+            .and_then(|parent| index.get(parent).copied());
+    }
+    chain.reverse();
+    let mut out = Vec::new();
+    for at in chain {
+        out.append(&mut entries[at].messages);
+    }
+    Ok(out)
+}
+
+pub(crate) fn parse_session(engine: Kind, reader: impl BufRead) -> Result<Vec<Mapped>> {
     match engine {
-        Engine::Claude => parse_claude(reader),
-        Engine::Codex => parse_codex(reader),
-        Engine::Muse => Err(unreadable()),
+        Kind::Claude => parse_claude(reader),
+        Kind::Codex => parse_codex(reader),
+        Kind::Pi => parse_pi(reader),
     }
 }
 
@@ -686,7 +844,7 @@ impl Core {
         {
             return Err(not_imported());
         }
-        let Some(root) = history_root(engine) else {
+        let Some(root) = kind_root(engine) else {
             return Err(unreadable());
         };
         self.earlier_messages_in(&thread.id, before, &root)
@@ -790,7 +948,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::agents::usage::Engine;
+    use crate::agents::history_import::Kind;
     use crate::store::{NewProject, NewThread};
     use crate::{CoreConfig, testing::TempDir};
 
@@ -853,7 +1011,7 @@ mod tests {
         })
     }
 
-    fn parse(engine: Engine, text: &str) -> Result<Vec<Mapped>> {
+    fn parse(engine: Kind, text: &str) -> Result<Vec<Mapped>> {
         parse_session(engine, Cursor::new(text.as_bytes()))
     }
 
@@ -885,7 +1043,7 @@ mod tests {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
-        let messages = parse(Engine::Claude, &text).unwrap();
+        let messages = parse(Kind::Claude, &text).unwrap();
         let pairs: Vec<(&str, &str)> = messages
             .iter()
             .map(|message| (message.role.as_str(), message.text.as_str()))
@@ -925,7 +1083,7 @@ mod tests {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
-        let messages = parse(Engine::Codex, &text).unwrap();
+        let messages = parse(Kind::Codex, &text).unwrap();
         let pairs: Vec<(&str, &str)> = messages
             .iter()
             .map(|message| (message.role.as_str(), message.text.as_str()))
@@ -946,21 +1104,21 @@ mod tests {
 
     #[test]
     fn an_unreadable_or_newer_session_is_refused() {
-        assert!(parse(Engine::Claude, "not json").is_err());
-        assert!(parse(Engine::Claude, "").is_err());
-        assert!(parse(Engine::Codex, "{\"no\":\"conversation\"}\n").is_err());
+        assert!(parse(Kind::Claude, "not json").is_err());
+        assert!(parse(Kind::Claude, "").is_err());
+        assert!(parse(Kind::Codex, "{\"no\":\"conversation\"}\n").is_err());
         let newer_claude = json!({"type": "user", "version": "3.0.0",
             "message": {"content": "hello"}})
         .to_string();
-        assert!(parse(Engine::Claude, &newer_claude).is_err());
+        assert!(parse(Kind::Claude, &newer_claude).is_err());
         let newer_codex =
             json!({"type": "session_meta", "payload": {"id": "k1", "cli_version": "1.0.0"}})
                 .to_string();
-        assert!(parse(Engine::Codex, &newer_codex).is_err());
+        assert!(parse(Kind::Codex, &newer_codex).is_err());
         let newer_shape = json!({"type": "user", "format_version": 2,
             "message": {"content": "hello"}})
         .to_string();
-        assert!(parse(Engine::Claude, &newer_shape).is_err());
+        assert!(parse(Kind::Claude, &newer_shape).is_err());
     }
 
     #[test]
@@ -1161,5 +1319,189 @@ mod tests {
         assert!(page.messages[1].text.ends_with('…'));
         assert!(page.messages[1].text.len() <= 16 * 1024);
         assert!(!format!("{page:?}").contains(secret));
+    }
+
+    fn pi_head(id: &str, cwd: &str) -> Value {
+        json!({"type": "session", "version": 3, "id": id, "timestamp": "2026-12-05T10:00:00.000Z", "cwd": cwd})
+    }
+
+    fn pi_msg(id: &str, parent: Option<&str>, role: &str, content: Value) -> Value {
+        json!({"type": "message", "id": id, "parentId": parent,
+            "timestamp": "2026-12-05T10:00:01.000Z",
+            "message": {"role": role, "content": content}})
+    }
+
+    #[test]
+    fn pi_maps_the_active_branch_text_tools_and_images_only() {
+        let text = [
+            pi_head("p1", "/work"),
+            json!({"type": "model_change", "id": "m0", "parentId": null, "provider": "ollama", "modelId": "q"}),
+            pi_msg("u0", Some("m0"), "user", json!([{"type": "text", "text": "first"}])),
+            pi_msg("a0", Some("u0"), "assistant", json!([
+                {"type": "thinking", "thinking": "THINKING_SENTINEL"},
+                {"type": "text", "text": "answer"},
+                {"type": "toolCall", "id": "c", "name": "bash", "arguments": {"command": "ARG_SENTINEL"}}
+            ])),
+            pi_msg("t0", Some("a0"), "toolResult", json!([{"type": "text", "text": "OUTPUT_SENTINEL"}])),
+            // An abandoned branch from `u0`, then the branch the session continues on.
+            pi_msg("a1", Some("u0"), "assistant", json!([{"type": "text", "text": "ABANDONED"}])),
+            pi_msg("u1", Some("t0"), "user", json!([{"type": "text", "text": "again"}, {"type": "image", "data": "AAAA"}])),
+            pi_msg("a2", Some("u1"), "assistant", json!("plain string")),
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        let messages = parse(Kind::Pi, &text).unwrap();
+        let pairs: Vec<(&str, &str)> = messages
+            .iter()
+            .map(|message| (message.role.as_str(), message.text.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("user", "first"),
+                ("assistant", "answer"),
+                ("tool", "Ran a command"),
+                ("user", "again"),
+                ("user", "[image]"),
+                ("assistant", "plain string"),
+            ]
+        );
+        let debug = format!("{messages:?}");
+        for hidden in [
+            "THINKING_SENTINEL",
+            "ARG_SENTINEL",
+            "OUTPUT_SENTINEL",
+            "ABANDONED",
+        ] {
+            assert!(!debug.contains(hidden), "{hidden}");
+        }
+    }
+
+    #[test]
+    fn a_pi_file_without_ids_reads_in_file_order_and_a_bad_one_is_refused() {
+        let text = [
+            pi_head("p2", "/work"),
+            json!({"type": "message", "message": {"role": "user", "content": "one"}}),
+            "not json".into(),
+            json!({"type": "message", "message": {"role": "assistant", "content": "two"}}),
+        ]
+        .iter()
+        .map(|line: &Value| match line.as_str() {
+            Some(raw) => raw.to_owned(),
+            None => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+        let messages = parse(Kind::Pi, &text).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1].text, "two");
+        assert!(parse(Kind::Pi, "").is_err());
+        assert!(parse(Kind::Pi, "not json").is_err());
+        assert!(parse(Kind::Pi, "{\"no\":\"conversation\"}\n").is_err());
+        let newer =
+            json!({"type": "session", "version": 4, "id": "p3", "cwd": "/work"}).to_string();
+        assert!(parse(Kind::Pi, &newer).is_err());
+        // A parent loop cannot be walked forever.
+        let looped = [
+            pi_head("p4", "/work"),
+            pi_msg("x", Some("y"), "user", json!("a")),
+            pi_msg("y", Some("x"), "user", json!("b")),
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        assert!(parse(Kind::Pi, &looped).is_err());
+    }
+
+    #[test]
+    fn an_imported_pi_thread_reads_its_earlier_messages_by_its_session_file() {
+        let dir = TempDir::new();
+        let core = core(&dir);
+        let project_id = project(&core, &dir);
+        let cwd = dir.path().join("work").to_str().unwrap().to_owned();
+        let root = dir.path().join("pi-agent/sessions");
+        let id = "019b0000-0000-7000-8000-0000000000bb";
+        let file = root.join(format!("--work--/2026-12-05T10-00-00-000Z_{id}.jsonl"));
+        let mut lines = vec![pi_head(id, &cwd)];
+        let mut parent: Option<String> = None;
+        for at in 0..60 {
+            let role = if at % 2 == 0 { "user" } else { "assistant" };
+            let entry = format!("e{at}");
+            lines.push(pi_msg(
+                &entry,
+                parent.as_deref(),
+                role,
+                json!([{"type": "text", "text": format!("message {at}")}]),
+            ));
+            parent = Some(entry);
+        }
+        let bytes = write(&file, &lines);
+        let session = file.to_str().unwrap();
+        let thread = imported(&core, &project_id, &cwd, "pi", session);
+
+        let first = core.earlier_messages_in(&thread, None, &root).unwrap();
+        assert_eq!(first.source, "Pi");
+        assert_eq!(first.total, 60);
+        assert_eq!(first.messages.len(), 50);
+        assert_eq!(first.messages[0].text, "message 10");
+        assert_eq!(first.messages[0].role, "user");
+        let cursor = first.next_before.unwrap();
+        let second = core
+            .earlier_messages_in(&thread, Some(&cursor), &root)
+            .unwrap();
+        assert_eq!(second.messages.len(), 10);
+        assert_eq!(second.messages[0].text, "message 0");
+        assert!(second.next_before.is_none());
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+
+        // A session path outside the scanned folder, or no longer a file in it, is refused.
+        let outside = dir.path().join("elsewhere.jsonl");
+        write(&outside, &lines);
+        let stray = imported(&core, &project_id, &cwd, "pi", outside.to_str().unwrap());
+        assert_eq!(
+            core.earlier_messages_in(&stray, None, &root)
+                .unwrap_err()
+                .code(),
+            "history_unreadable"
+        );
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(
+            core.earlier_messages_in(&thread, None, &root)
+                .unwrap_err()
+                .code(),
+            "history_unreadable"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_pi_session_file_is_not_followed() {
+        let dir = TempDir::new();
+        let core = core(&dir);
+        let project_id = project(&core, &dir);
+        let cwd = dir.path().join("work").to_str().unwrap().to_owned();
+        let root = dir.path().join("pi-agent/sessions");
+        let real = dir.path().join("real.jsonl");
+        write(
+            &real,
+            &[
+                pi_head("019b0000-0000-7000-8000-0000000000cc", &cwd),
+                pi_msg("u0", None, "user", json!("hi")),
+            ],
+        );
+        let link = root
+            .join("--work--/2026-12-05T10-00-00-000Z_019b0000-0000-7000-8000-0000000000cc.jsonl");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let thread = imported(&core, &project_id, &cwd, "pi", link.to_str().unwrap());
+        assert_eq!(
+            core.earlier_messages_in(&thread, None, &root)
+                .unwrap_err()
+                .code(),
+            "history_unreadable"
+        );
     }
 }
