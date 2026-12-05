@@ -7,9 +7,10 @@ use axum::extract::{MatchedPath, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use orbyn_contracts::{
-    AddPullComment, AskAboutStop, BulkClosePulls, CheckoutPull, EditPullComment, GeneratePullGuide,
-    MergePull, PullAction, PullDetailsRequest, ReactPullComment, ResolvePullThread, SetFilesViewed,
-    SetPullPeople, StackAction, SubmitReview, UpdatePull, WorkOnPull,
+    AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull, EditPullComment,
+    GeneratePullGuide, MergePull, PullAction, PullDetailsRequest, ReactPullComment,
+    ResolvePullThread, SetFilesViewed, SetPullPeople, StackAction, SubmitReview, UpdatePull,
+    WorkOnPull,
 };
 use orbyn_core::source_control::forge::PullFilter;
 
@@ -32,6 +33,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/pulls", get(all))
         .route("/api/pulls/details", post(details))
         .route("/api/projects/{id}/branches/detail", get(branch_detail))
+        .route("/api/projects/{id}/branches/action", post(branch_action))
         .route("/api/projects/{id}/pulls/close", post(close_many))
         .route("/api/threads/{id}/watches", get(watches))
         .route("/api/watches/check", post(check_watches))
@@ -204,6 +206,17 @@ async fn branch_detail(
             .core
             .branch_detail(&id, query.repo_id.as_deref(), &query.branch)
             .await?,
+    ))
+}
+
+/// Pushes a branch and opens a pull request from it with no thread involved (issue 2751, frame `pr-detail-none`).
+async fn branch_action(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<BranchAction>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state.core.branch_action(&id, &body, LOCAL_USER).await?,
     ))
 }
 

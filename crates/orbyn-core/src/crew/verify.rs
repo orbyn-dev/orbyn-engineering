@@ -260,6 +260,28 @@ pub(super) fn worker_reason(ran: &Ran, needles: &[String]) -> String {
     safe
 }
 
+/// The most characters of a failed check's own output that are kept as its `log` artifact.
+const LOG_KEPT: usize = 64 * 1024;
+
+/// Keeps what a failed or errored check printed, redacted, so the check's own text can be read later.
+/// Only a successful write adds the artifact; a check that already named a log keeps that one.
+fn keep_check_log(core: &Core, task_id: &str, rerun: bool, ran: &mut Ran) {
+    if !matches!(ran.outcome, CheckOutcome::Fail | CheckOutcome::Error)
+        || ran
+            .artifacts
+            .iter()
+            .any(|artifact| artifact.kind == orbyn_contracts::ArtifactKind::Log)
+    {
+        return;
+    }
+    let text = redact(&tail(&ran.log, LOG_KEPT));
+    let dir = core.crew_page_evidence_dir(task_id);
+    let dir = if rerun { dir.join("reruns") } else { dir };
+    if let Ok(artifact) = super::evidence_files::keep_log(&dir, &text) {
+        ran.artifacts.push(artifact);
+    }
+}
+
 impl Core {
     /// Runs every check of the task's key, stores their Evidence and the Gate, and judges.
     /// Can be called again at any time, including after the run has ended: it adds Evidence
@@ -445,7 +467,7 @@ impl Core {
                     "the task is no longer being verified",
                 ));
             }
-            let ran = match rerun
+            let mut ran = match rerun
                 .and_then(|r| r.refused.iter().find(|(id, _)| id == check.id.as_str()))
             {
                 // A check the screen refused is never run. It counts as an error, so the Gate cannot pass on the rest.
@@ -522,6 +544,7 @@ impl Core {
                     }
                 }
             };
+            keep_check_log(self, &task.id, rerun.is_some(), &mut ran);
             let mut evidence = Evidence {
                 v: 0,
                 id: key.id.clone(),
