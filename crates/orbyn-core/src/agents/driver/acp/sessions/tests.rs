@@ -196,6 +196,50 @@ async fn load_captures_closed_history_and_denies_client_effects() {
 }
 
 #[tokio::test]
+async fn a_kiro_handshake_offers_native_list_load_and_delete() {
+    // Kiro answers version 2 in version 1's shape with `list`, `close`, `delete` and `fork` offered.
+    let f = Fixture::with_id("kiro", "kiro-recorded");
+    let caps = f
+        .driver
+        .native_session_capabilities()
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(caps.can_list && caps.can_load && caps.can_delete);
+    assert!(!caps.can_resume);
+}
+
+#[tokio::test]
+async fn a_kiro_session_is_listed_and_deleted_with_the_protocol_methods_only() {
+    let f = Fixture::with_id("kiro", "kiro-recorded");
+    let page = f.driver.list_native_sessions(&f.cwd, None).await.unwrap();
+    assert_eq!(page.sessions.len(), 1);
+    assert_eq!(page.sessions[0].session_id, "native");
+    let list = f
+        .calls()
+        .into_iter()
+        .find(|v| v["method"] == "session/list")
+        .unwrap();
+    assert_eq!(list["params"], json!({"cwd": f.cwd}));
+    f.driver
+        .delete_native_session(&f.cwd, "native")
+        .await
+        .unwrap();
+    let delete = f
+        .calls()
+        .into_iter()
+        .find(|v| v["method"] == "session/delete")
+        .unwrap();
+    assert_eq!(delete["params"], json!({"sessionId": "native"}));
+    // Neither operation starts a session, prompts, signs in or calls a `_kiro/` extension.
+    assert!(
+        f.methods()
+            .iter()
+            .all(|m| matches!(m.as_str(), "initialize" | "session/list" | "session/delete"))
+    );
+}
+
+#[tokio::test]
 async fn resume_only_activation_returns_empty_history() {
     let f = Fixture::new("resume");
     assert!(

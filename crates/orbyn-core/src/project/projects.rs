@@ -510,7 +510,14 @@ impl Core {
         confirm: bool,
         delete_files: bool,
     ) -> Result<ProjectRemoval> {
-        let project = self.store.project(id)?;
+        // A project removed already is not there to remove again: the row stays for its archived threads, but
+        // the request names nothing that exists, so it is a missing project, not a conflict.
+        let project = match self.store.project(id) {
+            Err(CoreError::ProjectRemoved(_)) => {
+                return Err(CoreError::NotFound("project".into()));
+            }
+            other => other?,
+        };
         let path = PathBuf::from(&project.path);
         if self.workspace.root().is_ok_and(|root| root == path) {
             return Err(CoreError::Invalid(
