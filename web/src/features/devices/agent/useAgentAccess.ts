@@ -4,7 +4,7 @@
  * when the person comes back to the window or the tab becomes visible (docs/devices.md defines no event or poll for this
  * route; only the shim's own token route long-polls). After an answer the answer's state is used as the re-read.
  */
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useAsync } from "../../../lib/useAsync";
 import { agentApi, agentRouteMissing, useAgentApiVersion, type AgentAccessState } from "../agentApi";
 
@@ -22,11 +22,35 @@ async function readAgentAccess(signal: AbortSignal): Promise<AgentAccessRead> {
   }
 }
 
-/** The access state for one open panel, with `scope` when two panels of one screen read beside each other. */
-export function useAgentAccess(scope = "") {
+/**
+ * The readers on one screen share one request: an answer one of them makes is handed to the others, so the card in the
+ * Devices panel and the card in the thread (and the tab's count) resolve the same request and never leave a second copy.
+ */
+const readers = new Set<(from: object, data: AgentAccessRead) => void>();
+
+/**
+ * The access state for one open panel, with `scope` when two panels of one screen read beside each other. With `on`
+ * false it asks nothing and answers Planned, so a caller that is not shown yet costs no read.
+ */
+export function useAgentAccess(scope = "", on = true) {
   const seen = useAgentApiVersion();
-  const read = useAsync(`agent-access:${seen}:${scope}`, (signal) => readAgentAccess(signal));
+  const read = useAsync(`agent-access:${seen}:${scope}:${on}`, (signal) => (on ? readAgentAccess(signal) : Promise.resolve<AgentAccessRead>({ state: null, planned: true })));
   const refresh = read.refreshQuietly;
+  const own = useRef({});
+  const apply = read.setData;
+  const setData = useCallback((data: AgentAccessRead) => {
+    apply(data);
+    for (const reader of readers) reader(own.current, data);
+  }, [apply]);
+
+  useEffect(() => {
+    if (!on) return undefined;
+    const reader = (from: object, data: AgentAccessRead) => {
+      if (from !== own.current) apply(data);
+    };
+    readers.add(reader);
+    return () => { readers.delete(reader); };
+  }, [apply, on]);
 
   useEffect(() => {
     const onActive = () => {
@@ -40,5 +64,5 @@ export function useAgentAccess(scope = "") {
     };
   }, [refresh]);
 
-  return read;
+  return { ...read, setData };
 }
