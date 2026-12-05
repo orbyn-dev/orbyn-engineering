@@ -38,7 +38,8 @@ function setTrusted(id: string, trusted: boolean) {
 }
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
+  // builtUi: false: needs the dev-preview person key, which a production build lacks without a desktop shell (Trust and write actions stay hidden)
+  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, builtUi: false }));
   const path = join(dirname(service.dataDir), "second-repo");
   mkdirSync(path);
   writeFileSync(join(path, "notes.txt"), BASE);

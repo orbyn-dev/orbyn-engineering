@@ -38,10 +38,10 @@ async function open(scenario: `crew-${string}` = "crew-manual-check") {
 
 // needs-one-source-inbox-manual-check: the field's `manual_check` kind is one task row with one action.
 describe("a task held on a check only a person can make (manual_check)", () => {
-  it("is one row: the task's name, its id, the item's reason and Open the check alone, with no Dismiss", async () => {
+  it("is one row: the task's name, the item's reason and Open the check alone, with no Dismiss", async () => {
     const { row } = await open();
     expect(row).toHaveTextContent("Check the redirect on a real phone");
-    expect(row).toHaveTextContent("Task task-9c41");
+    expect(row).not.toHaveTextContent("task-9c41");
     expect(row).toHaveTextContent("Open the redirect on a phone and read the banner.");
     expect(within(row).getAllByRole("button").map((one) => one.textContent)).toEqual(["Open the check"]);
     expect(within(row).queryByRole("button", { name: /Dismiss/ })).toBeNull();

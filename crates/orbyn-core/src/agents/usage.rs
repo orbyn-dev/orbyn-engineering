@@ -10,8 +10,8 @@ mod limits;
 pub(crate) mod limits_tests;
 mod profile;
 
-pub(crate) use profile::history_root;
 use profile::{display_path, history_home};
+pub(crate) use profile::{history_root, pi_history_root};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};

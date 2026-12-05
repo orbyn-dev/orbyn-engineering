@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
 import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { startProject, type Service } from "./service";
 
 /**
@@ -140,6 +141,7 @@ test("one could-not-start task is the one item every reader draws", async ({
     task,
     true,
   ]);
+  expectTitled(item, "Write note.txt and commit it.");
   const sentence = item.reason ?? "";
   expect(sentence.length).toBeGreaterThan(0);
 
@@ -158,6 +160,8 @@ test("one could-not-start task is the one item every reader draws", async ({
     .getByRole("listitem");
   await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
   await expect(rows.first()).toContainText(sentence);
+  await expect(rows.first()).toContainText("Write note.txt and commit it.");
+  await expectNoRawId(rows, item);
   await expect(crewCount(page)).toHaveAttribute(
     "aria-label",
     "1 thing waits for you",

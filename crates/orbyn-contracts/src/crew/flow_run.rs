@@ -66,6 +66,22 @@ pub struct FlowRunLink {
 }
 
 wire! {
+/// The checks a person ran on the pull request's head, stored keyed to that head (`POST /api/crew/tasks/{id}/prove-head`). The
+/// page compares `head` with the pull request's current head, which this read does not know: equal and `passed` clears the
+/// stale banner. `checks` follows the same text rule as the run's own: the command and what it proves are empty until the task
+/// is final.
+pub struct FlowRunProof {
+    /// The pull request's head the checks ran on, in full.
+    pub head: String,
+    /// `passed` or `failed`: the verifier's verdict on that head.
+    pub outcome: String,
+    /// When the proof was stored, RFC 3339.
+    pub at: String,
+    pub checks: Vec<FlowRunCheck>,
+}
+}
+
+wire! {
 /// The pull request one task made, from its forge intent and its result: the number the forge gave it and what the run
 /// published. A task Orbyn opened no pull request for has none.
 pub struct FlowRunPull {
@@ -91,6 +107,11 @@ pub struct FlowRunPull {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub head: Option<String>,
+    /// The newest proof a person stored for this pull request's head, when there is one. Absent until a proof ran, and for a
+    /// pull request the forge never numbered.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub proof: Option<FlowRunProof>,
 }
 }
 

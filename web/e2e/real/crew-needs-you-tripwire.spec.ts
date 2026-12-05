@@ -13,6 +13,7 @@ import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQu
 import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import type { FlowMap } from "../../src/generated/FlowMap";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
@@ -257,6 +258,7 @@ for (const one of CASES) {
         true,
         one.words,
       ]);
+      expectTitled(item, one.outcome);
 
       await page.goto(`${service.page}#/crew/board`);
       const column = page.getByRole("region", { name: /^Needs you, 1/ });
@@ -303,6 +305,10 @@ for (const one of CASES) {
       await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
       for (const text of one.inbox)
         await expect(rows.first()).toContainText(text);
+      await expect(rows.first()).toContainText(
+        one.outcome.split(/\s+/).join(" ").slice(0, 60),
+      );
+      await expectNoRawId(rows, (await needsYou()).items[0]!);
       await expect(crewCount(page)).toHaveAttribute(
         "aria-label",
         "1 thing waits for you",

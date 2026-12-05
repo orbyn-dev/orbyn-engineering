@@ -22,6 +22,11 @@ use crate::store::{CrewRun, CrewTask};
 /// The most of failure text one prompt carries.
 const REASON_CHARS: usize = 2500;
 
+/// What a task says when its checks ran and none of them could decide it. The needs-you read types such a wait by this exact
+/// sentence (`checks_undecided`), so the Inbox does not title it as a question.
+pub(super) const UNDECIDED_CHECKS: &str =
+    "No check this version can run decided the task, so a person decides.";
+
 fn short(text: &str) -> CrewShortText {
     let cut: String = text.chars().take(1000).collect();
     CrewShortText::new(if cut.trim().is_empty() {
@@ -313,11 +318,7 @@ impl Core {
                 tokio::spawn(async move { core.review_task_passed(&id).await });
             }
         } else if judged.undecided() {
-            self.crew_needs_person(
-                task_id,
-                "No check this version can run decided the task, so a person decides.",
-                true,
-            );
+            self.crew_needs_person(task_id, UNDECIDED_CHECKS, true);
         } else {
             let reasons: Vec<String> = judged
                 .failures
