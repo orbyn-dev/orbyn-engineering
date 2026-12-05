@@ -1749,7 +1749,9 @@ resumes; the client still names the session by its id. The earlier-messages read
 file too: the recorded path must be a file the scan under the Pi folder lists (a link or a
 path outside it is `422 history_unreadable`), and the messages are those of the branch the
 session continues on, followed from the last entry by `parentId`, with system, tool-result
-and reasoning entries left out and a tool call shown as one short line.
+and reasoning entries left out and a tool call shown as one short line. A resumed Pi thread
+appends to that same file, so the read stops at entries stamped after the import and does
+not treat the file's growth as a change.
 
 `GET /api/threads/{id}/earlier?before=<cursor>` reads an imported thread's earlier
 messages from that same session file: the service resolves the recorded session id
