@@ -903,6 +903,8 @@ export const diffs: Record<string, FileDiff[]> = {
 +        self.finish(status.into()).await
      }
 `,
+      // One hunk, fully in the index: the Changes tab turns Revert hunk and Edit a line off for it.
+      hunk_staging: ["staged"],
     },
     {
       path: "crates/orbyn-core/tests/approval_expiry_with_a_long_test_file_name_to_check_row_wrapping.rs",

@@ -51,6 +51,8 @@
 .rp-saved p, .rp-saveerr p { margin: 0; }
 .rp-saveerr { border-color: var(--color-dangerBorder); }
 .rp-saveerr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rp-stale-banner { display: flex; align-items: center; gap: 12px; justify-content: space-between; border-color: var(--color-warn); }
+.rp-stale-banner p { margin: 0; }
 
 /* Crew Designs, frame `runpage-plan-long`: the first eight steps, then the rest in the same list. */
 .rp-plan { display: flex; flex-direction: column; gap: 6px; }
