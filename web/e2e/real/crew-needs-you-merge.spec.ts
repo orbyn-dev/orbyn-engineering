@@ -20,6 +20,7 @@ import {
   pushPersonCommit,
   type ForgeStandIn,
 } from "./crew-forge-stand-in";
+import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
@@ -40,8 +41,9 @@ import { libraryReady, startService, type Service } from "./service";
  *   the sidebar count, the Taskboard, the dashboard and the Review queue's own list. The Review queue's `waiting_elsewhere`
  *   does not carry it, by design: that queue answers a landed merge itself. The Inbox draws it as one row.
  * - A worker waiting on a check only the person can make (a `manual` check): the task is `needs_person`, the field names it
- *   (`manual_check`), the Map draws the "Needs you" word on that worker's row and the summary counts it. The Inbox draws no row
- *   for that kind, which is observed and not asserted.
+ *   (`manual_check`), the Map draws the "Needs you" word on that worker's row and the summary counts it. The Inbox draws one
+ *   row for it (the task's name, "Task <id>", the service's sentence, one "Open the check" button and no Dismiss), the sidebar's
+ *   Crew count includes it, and "Open the check" lands on the task's page.
  * - The wait ends: the person's "Looks good" drops the merge wait and the person's pass of the check drops the worker's, from
  *   every reader on one load.
  *
@@ -311,12 +313,18 @@ test("a landed merge whose branch then fails the repository's check is one item 
     false,
     MERGE_WORDS,
   ]);
+  // The merge record keeps no pull request title, so the task's own title names the wait.
+  expectTitled(item, MERGE_OUTCOME);
 
   // The Inbox draws the field's row: one Merges row with the field's own line and one action, which opens the Review queue.
   await page.goto(`${service.page}#/crew/inbox`);
   const mergeRow = inboxRows(page).and(page.locator('[data-kind="merge"]'));
   await expect(mergeRow).toHaveCount(1, { timeout: PAGE_READY });
   await expect(mergeRow).toContainText(MERGE_ROW_WORDS);
+  await expect(mergeRow).toContainText(
+    MERGE_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(inboxRows(page), item);
   await expect(mergeRow.getByRole("button")).toHaveText([
     "Open in the Review queue",
   ]);
@@ -422,8 +430,49 @@ test("a worker waiting on a check only the person can make is the Map's Needs yo
   await expect(mapRow(page, MERGE_OUTCOME)).toContainText("Passed");
   await expect(page.locator(".mp-idle")).toHaveCount(0);
 
-  // The dashboard's live row carries both kinds. (The Inbox draws no row for a `manual_check` item: it keeps its Main and Merges
-  // rows for the merge, so its count of two here is not the field's two.)
+  // The Inbox draws the check as one row beside the merge's, and the sidebar's Crew count says both.
+  const check = list.items.find((item) => item.kind === "manual_check")!;
+  expectTitled(check, ASK_OUTCOME);
+  expectTitled(
+    list.items.find((item) => item.kind === "merge_waiting")!,
+    MERGE_OUTCOME,
+  );
+  await page.goto(`${service.page}#/crew/inbox`);
+  await expect(inboxRows(page)).toHaveCount(2, { timeout: PAGE_READY });
+  await expect(crewCount(page)).toHaveAttribute(
+    "aria-label",
+    "2 things wait for you",
+  );
+  const checkRow = inboxRows(page).and(
+    page.locator('[data-kind="manual_check"]'),
+  );
+  await expect(checkRow).toHaveCount(1);
+  await expect(checkRow).toContainText(check.name ?? "");
+  await expect(checkRow).toContainText(
+    ASK_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(checkRow, check);
+  await expect(checkRow).toContainText(
+    check.reason?.trim() || "A check only a person can make is waiting.",
+  );
+  await expect(checkRow.getByRole("button")).toHaveCount(1);
+  await expect(
+    checkRow.getByRole("button", { name: /^Open the check/ }),
+  ).toBeVisible();
+  await expect(checkRow.getByRole("button", { name: /Dismiss/ })).toHaveCount(
+    0,
+  );
+  await checkRow.getByRole("button", { name: /^Open the check/ }).click();
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).hash))
+    .toBe(`#/crew/flow/task/${askTask}`);
+  // It wrote nothing: the check still waits.
+  expect((await needsYou()).items.map((item) => item.kind).sort()).toEqual([
+    "manual_check",
+    "merge_waiting",
+  ]);
+
+  // The dashboard's live row carries both kinds.
   expect((await dashboard(page)).live.needs_you).toEqual(
     expect.arrayContaining([
       { kind: "merge_waiting", count: 1 },

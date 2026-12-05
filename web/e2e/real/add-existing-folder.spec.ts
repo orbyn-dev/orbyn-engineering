@@ -19,7 +19,8 @@ const underHome = (leaf: string) => `${HOME}${leaf}`;
 let service: Service;
 
 test.beforeAll(async () => {
-  service = await startService();
+  // builtUi: false: needs the dev-preview person key, which a production build lacks without a desktop shell (Trust and write actions stay hidden)
+  service = await startService({ builtUi: false });
   await libraryReady(service);
 });
 

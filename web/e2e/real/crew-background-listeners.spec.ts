@@ -21,8 +21,8 @@ import { startProject, type Service } from "./service";
  *
  * What is not observed, and is said so: a run that really starts (that needs a macOS worker); a real tracker. The feed shapes
  * below are copied from the private scratch repository kinqsradio/orbyn-m27-listener-test (read with the real `gh`, never by
- * this spec: the box has no `gh`). The real Dependabot alerts feed there rejects the `page` parameter the service sends
- * (HTTP 400): orbyn-dev/orbyn-engineering#2657, so the stand-in's paging answer is what the service is shown here.
+ * this spec: the box has no `gh`). The stand-in's alerts route answers as real GitHub does: cursor pages with a `Link: rel="next"`
+ * header (read with `gh api -i`) and HTTP 400 for the `page` parameter, which the service no longer sends (#2687).
  */
 
 const PASS_MS = 60_000;

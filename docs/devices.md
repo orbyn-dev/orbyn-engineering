@@ -428,7 +428,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   `DeviceToolsState.controls` lists (a control a platform lacks is hidden, never disabled): an iPhone has no Reduce motion, Android has
   no Bold text, and Android has no Push. Each press sends one typed `DeviceToolChange` on `PUT /api/devices/{id}/tools` behind a busy
   guard, and the answer's state is what the drawer shows next; a field the service could not read is `null` and reads Unknown. Text is
-  the one 12-step scale with Default at step 3, and iOS step 12 says it is the same as step 11. Location keeps both coordinate fields
+  the one 12-step scale, Default at step 3 on Android and at step 4 on iOS (step 4 reads "Large (Default)", step 3 "Medium", and the Default button sets the platform's own step). Every iOS step is its own category, so no step carries a repeated-size note. Location keeps both coordinate fields
   empty until something is remembered; Android refuses a clear with the service's sentence. Permission rows read `<app> · Unknown`
   with "Orbyn can’t read these back from the device." Push counts the payload against 4,000, lists the installed apps the state reports,
   checks for an `aps` object before sending, and shows only "Sent." or the fixed refusal. A `404` read means an older service: the drawer
@@ -477,8 +477,8 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   Person-class, share the one-writer-per-device rule with the actions (`device_busy`) and are never reachable through the agent path.
   Every value is looked up or validated (`invalid_action`), no client text reaches argv, and no tool text reaches a message. An app id must be
   an installed user app the device itself lists; permission ids, places and text steps come from fixed tables. Text size is one 12-step scale
-  with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 11 to its categories `small` through
-  `accessibility-extra-extra-extra-large`, so step 12 repeats step 11 and `extra-small` reads as step 1. A simulated location cannot be read
+  with Default at step 3 on Android and step 4 (`large`) on iOS; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 12 one to one to its categories `extra-small` through
+  `accessibility-extra-extra-extra-large`, read back without regard to case (`simctl` prints `extra-Small` and `Small`). A text size the service cannot read answers the platform's default step. A simulated location cannot be read
   back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Android permission
   rows read their runtime decision from `adb shell dumpsys package <pkg>` (one read per listed app, at most 20): a `granted=true` line under
   `runtime permissions:` is `grant`, `granted=false` is `revoke`, and a permission not listed there, an unparseable dump or a failed read stays
@@ -524,7 +524,7 @@ These services are not started; the device list, detail and actions service is b
 device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
-The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3), the short place list,
+The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3 on Android, step 4 on iOS), the short place list,
 Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the service contract. H27's access writes now have a
 production web client (`agentApi.ts`) and its read/write/answer paths are jsdom-tested against a mock; the switch still resolves off
 until the service enables it. Show elements has a service read (Android only, fake adb only) that the Accessibility tab calls on a Read again press; outlines over a live screen stay unbuilt (no service change).

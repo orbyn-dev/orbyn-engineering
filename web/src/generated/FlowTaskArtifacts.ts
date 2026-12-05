@@ -18,6 +18,14 @@ checks: Array<FlowCheck>, diff?: FlowTaskDiff | null,
  */
 diff_absent?: string | null, 
 /**
+ * Who made the change: the member whose worker ran the task, redacted and capped. Never a patch or a person's address.
+ */
+author?: string | null, 
+/**
+ * The branch the build's run published, as its newest result names it; absent until it published one.
+ */
+branch?: string | null, 
+/**
  * The commit the task's checkout is on now, read from git when this is asked for, so it is the checkout as it is now and
  * not a record of the verification.
  */

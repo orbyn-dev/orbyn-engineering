@@ -50,6 +50,7 @@ mod person_start;
 mod preview;
 pub mod proposals;
 mod protect;
+mod prove_head;
 mod recover;
 mod report;
 pub mod rerun;
