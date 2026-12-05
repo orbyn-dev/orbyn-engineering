@@ -44,14 +44,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    fn of(engine: Engine) -> Option<Self> {
-        match engine {
-            Engine::Claude => Some(Self::Claude),
-            Engine::Codex => Some(Self::Codex),
-            Engine::Muse => None,
-        }
-    }
-
     fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -241,15 +233,27 @@ fn read_head(kind: Kind, path: &Path) -> Option<Head> {
     })
 }
 
-/// The newest history file that names `session_id`, by the same scan, file order and head
-/// parser the import uses. A caller names a session by id, never by path.
-pub(crate) fn find_session_file(engine: Engine, root: &Path, session_id: &str) -> Option<PathBuf> {
-    let kind = Kind::of(engine)?;
+/// The history file that holds a session. Claude and Codex name a session by its id and the
+/// newest file naming it is taken; Pi resumes by its session file, so `session` is that path and
+/// is accepted only when the scan under `root` lists that very file (no link followed).
+pub(crate) fn find_session_file(kind: Kind, root: &Path, session: &str) -> Option<PathBuf> {
     let (files, _) = history_files(kind, root);
     files.into_iter().find_map(|found| {
+        if kind == Kind::Pi {
+            return (found.path.to_str() == Some(session)).then_some(found.path);
+        }
         let head = read_head(kind, &found.path)?;
-        (head.session_id.as_str() == session_id).then_some(found.path)
+        (head.session_id.as_str() == session).then_some(found.path)
     })
+}
+
+/// Where an engine's own history lives, resolved for this process.
+pub(crate) fn kind_root(kind: Kind) -> Option<PathBuf> {
+    match kind {
+        Kind::Claude => history_root(Engine::Claude),
+        Kind::Codex => history_root(Engine::Codex),
+        Kind::Pi => pi_history_root(),
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -282,19 +286,20 @@ fn same_folder(a: &str, b: &str) -> bool {
 }
 
 impl Core {
-    /// How many conversations Claude or Codex keeps in its own history folder. It
-    /// counts files and opens none.
+    /// How many conversation files Claude, Codex or Pi keeps in its own history folder. It
+    /// counts files and opens none, so a forked Pi session counts once per file.
     pub fn native_session_count(&self, engine: &str) -> Result<NativeSessionCount> {
         let kind = match engine {
-            "claude" => Engine::Claude,
-            "codex" => Engine::Codex,
+            "claude" => Kind::Claude,
+            "codex" => Kind::Codex,
+            "pi" => Kind::Pi,
             _ => {
                 return Err(CoreError::Unsupported(
                     "Orbyn reads no history folder for this engine.".into(),
                 ));
             }
         };
-        let (count, truncated) = history_root(kind)
+        let (count, truncated) = kind_root(kind)
             .filter(|root| root.is_dir())
             .map_or((0, false), |root| count_history_files(&root));
         Ok(NativeSessionCount {
