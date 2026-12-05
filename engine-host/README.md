@@ -145,9 +145,9 @@ Read-only readers (`models`, `usage`; fake `fetch` tests only): see the T3 compa
 Not done, so Planned: any run against the real `@cursor/sdk` (the transcripts were recorded by T3, and the error class names,
 the `session_lost` message match and the `CURSOR_API_KEY` handoff are unverified); loading the SDK from disk in the single executable
 (its webpack chunks and native binaries; T3 loads it with `createRequire`); background shells as `background` frames (T3 reads an
-SDK-internal hook, no transcript covers it) and `stopTask`; `readHistory`, `rollback`, `fork`; attachments;
-subagent, todo and plan transcripts (`proposed_plan`'s recorded personal folder was scrubbed to `/home/user`); per-session
-confinement; Windows.
+SDK-internal hook, no transcript covers it) and `stopTask`; `readHistory`, `rollback`, `fork`; attachments; per-session
+confinement; Windows. A real `cursor-agent acp` run needs the binary, which is not installed on the build host.
+The subagent, todo and plan transcripts are replayed (`proposed_plan`'s recorded personal folder was scrubbed to `/home/user`).
 
 ## OpenCode family
 
@@ -253,7 +253,7 @@ list after a resume, model errors with Pi's auto-retry, and a lost process (`run
 Not done, so Planned: any run against a real `pi` or model turn (nothing here has run against one; the meaning of `--approve` in Pi is unobserved,
 which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
 unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
-bridge); `models` and `usage` (Pi's `get_available_models` is used only to resolve a model slug; `usage.ts`, `modelCapabilities.ts`, `status.ts`);
+bridge); `usage` and a host-wide `models` (`models` answers only for an open session, from `get_available_models` and `get_state`; `usage.ts`, `modelCapabilities.ts`, `status.ts`);
 text generation (`textGeneration.ts`); `readHistory` (`get_messages`); `fork` and `open` `operation: "fork"`; attachments and images; slash commands
 and skills discovery (`get_commands`); holding a prompt while Pi compacts on its own (Pi refuses prompts then; the send fails); subagent and async-run
 widgets; rollback targets inside a run (a steered message is a turn of its own after a resume); Windows launchers (`.cmd` under `cmd.exe`) are
