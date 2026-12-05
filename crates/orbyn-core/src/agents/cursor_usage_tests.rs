@@ -885,9 +885,28 @@ async fn the_core_reads_the_account_only_with_the_setting_on_and_a_key_saved() {
     let shown = serde_json::to_string(&row).unwrap();
     assert!(!shown.contains(API_KEY) && !shown.contains(DASHBOARD_TOKEN));
 
-    // Setting turned off again: the saved key is not read and nothing more is asked.
-    let before = server.seen().len();
-    core.set_engine_credentials_opt_in("cursor", false).unwrap();
-    assert_eq!(core.refresh_cursor_usage(Some(7)).await, None);
-    assert_eq!(server.seen().len(), before);
+    // Setting turned off after the key was saved, before any refresh: a separate core with an
+    // empty cache, so only the opt-out can be what stops the request (a fresh window would also
+    // suppress one, as the first test shows).
+    let off_server = exchange_server(vec![event(0)], || {
+        Reply::json(&json!({ "accessToken": DASHBOARD_TOKEN }))
+    })
+    .await;
+    let off_dir = TempDir::new();
+    let off_core = core_for(&off_dir, &off_server.base);
+    off_core
+        .set_engine_credentials_opt_in("cursor", true)
+        .unwrap();
+    off_core
+        .save_engine_credentials_key("cursor", API_KEY)
+        .unwrap();
+    off_core
+        .set_engine_credentials_opt_in("cursor", false)
+        .unwrap();
+    assert_eq!(off_core.refresh_cursor_usage(Some(7)).await, None);
+    assert!(
+        off_server.seen().is_empty(),
+        "an opted-out core asks Cursor for nothing"
+    );
+    assert!(cursor_row(&off_core).await.is_none());
 }
