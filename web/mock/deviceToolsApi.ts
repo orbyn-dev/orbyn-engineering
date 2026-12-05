@@ -214,10 +214,10 @@ export function createDeviceToolsApiMock(init: {
       // Taken when the read starts, so a read of another device started later is not held by this one.
       const held = elementsGate;
       elementsGate = null;
-      await wait();
-      if (held) await held;
       const code = take(elementsFail);
       elementsFail = null;
+      await wait();
+      if (held) await held;
       if (code !== null) refuse(code);
       return structuredClone(elements);
     },
