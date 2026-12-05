@@ -601,7 +601,16 @@ fn user_files(c: &Checkout) -> Vec<PathBuf> {
 fn fill_user(c: &Checkout) {
     for file in user_files(c) {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, "[user]\n\tname = Person\n").unwrap();
+        // A credentials file holds URLs, not config syntax: it must be closed without being parsed.
+        let body = if file
+            .file_name()
+            .is_some_and(|name| name == ".git-credentials")
+        {
+            "https://person:token@example.com\n"
+        } else {
+            "[user]\n\tname = Person\n"
+        };
+        std::fs::write(&file, body).unwrap();
     }
 }
 
@@ -661,12 +670,15 @@ fn a_shell_cannot_change_the_global_git_config_or_credentials_that_every_reposit
         assert!(!out.status.success(), "{script} succeeded: {out:?}");
     }
     for file in user_files(&c) {
-        assert_eq!(
-            read(&file),
-            "[user]\n\tname = Person\n",
-            "{}",
-            file.display()
-        );
+        let written = if file
+            .file_name()
+            .is_some_and(|name| name == ".git-credentials")
+        {
+            "https://person:token@example.com\n"
+        } else {
+            "[user]\n\tname = Person\n"
+        };
+        assert_eq!(read(&file), written, "{}", file.display());
     }
     assert!(!home.join(".gitconfig.lock").exists());
     // Git still reads all of it, and the worker's own repository work goes on.
@@ -1217,4 +1229,36 @@ fn a_config_that_includes_a_file_through_the_checkouts_own_config_is_closed_too(
     let rules = rules(&c, &[("crates/a/src", true)]);
     let outside = std::fs::canonicalize(outside).unwrap();
     assert!(rules.read_only.contains(&outside), "{:?}", rules.read_only);
+}
+
+#[test]
+fn a_linked_folder_above_an_include_is_closed() {
+    let c = checkout();
+    fill_user(&c);
+    let home = c.base.join("home");
+    let real_dir = c.base.join("realdir");
+    std::fs::create_dir_all(&real_dir).unwrap();
+    std::fs::write(real_dir.join("settings.inc"), "[user]\n").unwrap();
+    let link = c.base.join("git-link");
+    std::os::unix::fs::symlink(&real_dir, &link).unwrap();
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!("[include]\n\tpath = {}/settings.inc\n", link.display()),
+    )
+    .unwrap();
+    let rules = rules(&c, &[("crates/a/src", true)]);
+    let link_name = std::fs::canonicalize(&c.base).unwrap().join("git-link");
+    assert!(
+        rules.read_only.contains(&link_name),
+        "the linked folder is not closed: {:?}",
+        rules.read_only
+    );
+    assert!(
+        rules
+            .read_only
+            .iter()
+            .any(|path| path.ends_with("realdir/settings.inc")),
+        "{:?}",
+        rules.read_only
+    );
 }

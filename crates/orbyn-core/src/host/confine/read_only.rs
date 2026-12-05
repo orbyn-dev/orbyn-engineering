@@ -42,8 +42,20 @@ struct Node {
 /// Runs `git` in `checkout` against that checkout's own repository: the variables that point Git at another one are removed, and
 /// the language is fixed, since the "not a git repository" answer is matched as text and Git must not translate it.
 fn git_in(checkout: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    git_in_home(checkout, args, None)
+}
+
+/// `git_in`, with `HOME` set to the person's home when one is given, so a `~/` Git expands is theirs.
+fn git_in_home(
+    checkout: &Path,
+    args: &[&str],
+    home: Option<&Path>,
+) -> std::io::Result<std::process::Output> {
     let mut command = Command::new("git");
     command.args(args).current_dir(checkout);
+    if let Some(home) = home {
+        command.env("HOME", home);
+    }
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -260,25 +272,52 @@ impl UserGit {
                     }
                 }
             }
-            // Files the config pulls in with `include.path` or `includeIf.*.path` are read as part of it.
-            let config = if path.is_dir() {
-                path.join("config")
-            } else {
-                path.clone()
-            };
-            include_targets(&config, &self.homes, 0, &mut found)?;
+            // Files the config pulls in with `include.path` or `includeIf.*.path` are read as part of it. `~/.git-credentials`
+            // holds credential URLs, not config syntax: it is closed above and never parsed.
+            if path
+                .file_name()
+                .is_some_and(|name| name != ".git-credentials")
+            {
+                let config = if path.is_dir() {
+                    path.join("config")
+                } else {
+                    path.clone()
+                };
+                include_targets(
+                    &config,
+                    self.homes.first().map(PathBuf::as_path),
+                    0,
+                    &mut found,
+                )?;
+            }
         }
         Ok(found)
     }
 }
 
+/// Each folder above `path` that is itself a link is closed by its own name: replaced, it would send Git to another file.
+/// The first two levels (`/var`, `/tmp`, `/etc`, `/Users`) are the system's own links and are left alone.
+fn close_linked_folders(path: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+    for folder in path.ancestors().skip(1) {
+        let depth = folder.components().count();
+        if depth > 3
+            && folder
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_symlink())
+        {
+            closed_names(folder, found)?;
+        }
+    }
+    Ok(())
+}
+
 /// The files a Git config names with `include.path` and `includeIf.<condition>.path`, and those files' own includes, closed like
-/// the config itself: a worker that writes one changes the settings Git reads. A path is read as Git reads it: `~/` is the
-/// first home, and a relative one is relative to the file that names it. A config that does not exist names nothing; one Git
+/// the config itself: a worker that writes one changes the settings Git reads. A path is read as Git reads it: Git expands
+/// `~/` and `~name/` (and refuses the worker when it cannot), and a relative one is relative to the file that names it. A config that does not exist names nothing; one Git
 /// cannot read, or includes nested deeper than Git follows (10), refuses the worker rather than leaving a target open.
 fn include_targets(
     config: &Path,
-    homes: &[PathBuf],
+    home: Option<&Path>,
     depth: usize,
     found: &mut Vec<PathBuf>,
 ) -> Result<()> {
@@ -299,16 +338,19 @@ fn include_targets(
             config.display()
         )));
     };
-    let listed = git_in(
+    let listed = git_in_home(
         dir,
         &[
             "config",
             "--file",
             name,
             "-z",
+            "--no-includes",
+            "--type=path",
             "--get-regexp",
             "^include(if\\..*)?\\.path$",
         ],
+        home,
     )
     .map_err(|error| refuse(format!("Git did not start ({error})")))?;
     match listed.status.code() {
@@ -317,8 +359,9 @@ fn include_targets(
         Some(1) => return Ok(()),
         _ => {
             return Err(refuse(format!(
-                "Git could not read {} to find the files it includes",
-                config.display()
+                "Git could not read {} to find the files it includes ({})",
+                config.display(),
+                String::from_utf8_lossy(&listed.stderr).trim()
             )));
         }
     }
@@ -335,16 +378,16 @@ fn include_targets(
         if value.is_empty() {
             continue;
         }
-        let target = match value.strip_prefix("~/") {
-            Some(rest) => match homes.first() {
-                Some(home) => home.join(rest),
-                None => continue,
-            },
-            None if Path::new(value).is_absolute() => PathBuf::from(value),
-            None => dir.join(value),
+        // Git has expanded `~/` and `~name/` (`--type=path`), as it does when it reads the file; what is left is absolute or
+        // relative to the file that names it.
+        let target = if Path::new(value).is_absolute() {
+            PathBuf::from(value)
+        } else {
+            dir.join(value)
         };
+        close_linked_folders(&target, found)?;
         closed_names(&target, found)?;
-        include_targets(&target, homes, depth + 1, found)?;
+        include_targets(&target, home, depth + 1, found)?;
     }
     Ok(())
 }
@@ -554,13 +597,13 @@ fn git_control_paths(checkout: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     // Files the checkout's own configs include are read as part of them.
-    let homes: Vec<PathBuf> = crate::util::home_dir().into_iter().collect();
+    let home = crate::util::home_dir();
     for config in [
         common.join("config"),
         common.join("config.worktree"),
         git_dir.join("config.worktree"),
     ] {
-        include_targets(&config, &homes, 0, &mut found)?;
+        include_targets(&config, home.as_deref(), 0, &mut found)?;
     }
     if let Some(error) = failed {
         return Err(error);
