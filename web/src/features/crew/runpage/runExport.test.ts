@@ -53,7 +53,7 @@ describe("the model with a run read", () => {
     expect(model.planned).not.toContain("Prompt and plan");
     expect(model.planned).not.toContain("Check commands, exit codes and durations");
     expect(model.planned).not.toContain("What was not verified");
-    expect(model.planned.join(" ")).toMatch(/Plan/);
+    expect(model.planned).not.toContain("Plan");
     expect(model.planned.join(" ")).toMatch(/URL/);
     expect(model.planned.join(" ")).toMatch(/Signed proof/);
   });
