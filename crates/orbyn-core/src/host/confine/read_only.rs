@@ -295,22 +295,6 @@ impl UserGit {
     }
 }
 
-/// Each folder above `path` that is itself a link is closed by its own name: replaced, it would send Git to another file.
-/// The first two levels (`/var`, `/tmp`, `/etc`, `/Users`) are the system's own links and are left alone.
-fn close_linked_folders(path: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
-    for folder in path.ancestors().skip(1) {
-        let depth = folder.components().count();
-        if depth > 3
-            && folder
-                .symlink_metadata()
-                .is_ok_and(|meta| meta.is_symlink())
-        {
-            closed_names(folder, found)?;
-        }
-    }
-    Ok(())
-}
-
 /// The files a Git config names with `include.path` and `includeIf.<condition>.path`, and those files' own includes, closed like
 /// the config itself: a worker that writes one changes the settings Git reads. A path is read as Git reads it: Git expands
 /// `~/` and `~name/` (and refuses the worker when it cannot), and a relative one is relative to the file that names it. A config that does not exist names nothing; one Git
@@ -385,7 +369,6 @@ fn include_targets(
         } else {
             dir.join(value)
         };
-        close_linked_folders(&target, found)?;
         closed_names(&target, found)?;
         include_targets(&target, home, depth + 1, found)?;
     }
@@ -398,6 +381,21 @@ fn closed_names(path: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     let mut current = path.to_path_buf();
     // More than the 32 links the system itself follows, so a chain that resolves anywhere is followed to its end.
     for _ in 0..40 {
+        // A folder in this name's chain that is itself a link (`pivot` in `inc -> pivot/settings.inc`) is closed by its own
+        // name: replaced, it would lead the whole chain somewhere else. The first two levels (`/var`, `/tmp`, `/Users`) are
+        // the system's own links and are left alone.
+        for folder in current.ancestors().skip(1) {
+            if folder.components().count() > 3
+                && folder
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.is_symlink())
+            {
+                let linked = anchored(folder);
+                if !found.contains(&linked) {
+                    found.push(linked);
+                }
+            }
+        }
         let named = anchored(&current);
         // A name that is not there yet is closed at its highest missing folder: a link made there (`ln -s /elsewhere ~/.config`) would
         // lead every name below it somewhere else.

@@ -1262,3 +1262,39 @@ fn a_linked_folder_above_an_include_is_closed() {
         rules.read_only
     );
 }
+
+#[test]
+fn every_link_crossed_by_an_include_is_closed() {
+    let c = checkout();
+    fill_user(&c);
+    let home = c.base.join("home");
+    // `inc -> pivot/settings.inc` and `pivot -> real`: replacing `pivot` would redirect the include.
+    let real = c.base.join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join("settings.inc"), "[user]\n").unwrap();
+    let pivot = c.base.join("pivot");
+    std::os::unix::fs::symlink(&real, &pivot).unwrap();
+    let inc = c.base.join("inc");
+    std::os::unix::fs::symlink(pivot.join("settings.inc"), &inc).unwrap();
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!("[include]\n\tpath = {}\n", inc.display()),
+    )
+    .unwrap();
+    let rules = rules(&c, &[("crates/a/src", true)]);
+    let base = std::fs::canonicalize(&c.base).unwrap();
+    for name in ["pivot", "inc"] {
+        assert!(
+            rules.read_only.contains(&base.join(name)),
+            "{name} is not closed: {:?}",
+            rules.read_only
+        );
+    }
+    let out = run_as_user(
+        &c,
+        &rules,
+        &c.path,
+        &format!("rm {0}/pivot && ln -s /tmp {0}/pivot", c.base.display()),
+    );
+    assert!(!out.status.success(), "{out:?}");
+}
