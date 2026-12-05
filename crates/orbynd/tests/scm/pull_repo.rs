@@ -66,19 +66,9 @@ async fn repo_id_picks_the_repository_a_pull_request_number_is_read_from() {
     assert_eq!(code, 200, "{other}");
     assert_eq!(other["pull"]["title"], "Second");
     let (_, again) = get(&f, &base).await;
-    assert_eq!(
-        again["pull"]["title"], "T",
-        "the read of one is not the other's"
-    );
+    assert_eq!(again["pull"]["title"], "T", "the read of one is not the other's");
     // The reads the detail page makes beside it take the same scope.
-    for part in [
-        "checks",
-        "files",
-        "comments",
-        "timeline",
-        "breakdown",
-        "revisions",
-    ] {
+    for part in ["checks", "files", "comments", "timeline", "breakdown", "revisions"] {
         let (code, body) = get(&f, &format!("{base}/{part}?repo_id={second}")).await;
         assert_eq!(code, 200, "{part}: {body}");
     }
@@ -124,10 +114,7 @@ async fn the_threads_that_link_a_pull_request_are_those_of_its_repository() {
     // The fixture's thread links #12 in the project's own repository.
     let (code, linked) = f
         .service
-        .send(
-            &format!("/api/threads/{}/pulls", f.thread),
-            json!({ "number": 12 }),
-        )
+        .send(&format!("/api/threads/{}/pulls", f.thread), json!({ "number": 12 }))
         .await;
     assert_eq!(code, 201, "{linked}");
     let base = format!("/api/projects/{project}/pulls/12/linked-threads");
