@@ -257,7 +257,7 @@ impl Core {
     /// The project a pull request read is about: a trusted project whose folder is the repository the call
     /// named (`in_repo`), else the project's own folder, its primary repository. A repository id that is not
     /// one of this project's is `NotFound`, and an untrusted one is refused, as for a thread's repository.
-    pub(super) fn repo_project(&self, project_id: &str) -> Result<Project> {
+    pub(crate) fn repo_project(&self, project_id: &str) -> Result<Project> {
         let mut project = self.trusted_project(project_id)?;
         let Some(repo_id) = crate::repos::asked_repo() else {
             return Ok(project);
