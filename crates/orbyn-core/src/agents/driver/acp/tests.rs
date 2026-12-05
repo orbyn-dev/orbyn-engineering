@@ -797,8 +797,15 @@ fn a_version_two_whole_message_update_maps_like_its_chunks() {
     );
     let starts = message_starts(&events);
     assert_eq!(
-        starts.iter().map(|s| (s.0, s.2.as_str())).collect::<Vec<_>>(),
-        vec![("text", "user"), ("reasoning", "reasoning"), ("text", "assistant")],
+        starts
+            .iter()
+            .map(|s| (s.0, s.2.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("text", "user"),
+            ("reasoning", "reasoning"),
+            ("text", "assistant")
+        ],
         "{events:?}"
     );
     let contents: Vec<String> = message_contents(&events)

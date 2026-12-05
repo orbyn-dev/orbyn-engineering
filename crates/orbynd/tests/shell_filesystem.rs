@@ -81,10 +81,7 @@ async fn browse_refuses_a_relative_a_missing_and_a_file_path_with_a_plain_400() 
 
     let (status, body) = browse(&service, &[("path", "relative/folder")]).await;
     assert_eq!(status, 400, "{body}");
-    assert!(
-        body.to_string().contains("absolute folder path"),
-        "{body}"
-    );
+    assert!(body.to_string().contains("absolute folder path"), "{body}");
 
     let missing = dir.path().join("nowhere");
     let (status, body) = browse(&service, &[("path", missing.to_str().unwrap())]).await;
