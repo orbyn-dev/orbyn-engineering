@@ -179,7 +179,7 @@ fn worker_question_text(questions: &[wire::Question]) -> String {
         .unwrap_or_default();
     match questions.len() {
         0 | 1 => first.to_owned(),
-        more => format!("{first} (and {} more)", more - 1),
+        more => format!("{first} ({more} questions in one request)"),
     }
 }
 
