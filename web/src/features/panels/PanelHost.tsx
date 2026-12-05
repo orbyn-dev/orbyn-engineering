@@ -27,7 +27,7 @@ import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
-import { useDevicesEntry } from "../devices";
+import { useAgentWaiting, useDevicesEntry } from "../devices";
 import { useLibraryOffered } from "../library";
 import { useCrewPreview } from "../crew";
 import { setPageResizing, type PanelDrag } from "./strip/panelDrag";
@@ -199,6 +199,7 @@ export function PanelHost({
   const libraryOffered = useLibraryOffered();
   const crewPreview = useCrewPreview();
   const devicesShown = devices.state === "ready" && devices.enabled;
+  const waiting = useAgentWaiting(devicesShown);
   const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview)));
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);
@@ -457,7 +458,7 @@ export function PanelHost({
                       : { transform: `translateX(${slotShift(shown.indexOf(id), drag.from, drag.to)}px)` }
                     : undefined
                 }
-                aria-label={isDirty(sessionFor(id)) ? `${label}, unsaved changes` : label}
+                aria-label={isDirty(sessionFor(id)) ? `${label}, unsaved changes` : id === "devices" && waiting > 0 ? `${label}, ${waiting} request${waiting === 1 ? "" : "s"} waiting` : label}
                 aria-selected={tab === id}
                 aria-controls={tab === id ? `context-${domId(id)}` : undefined}
                 tabIndex={tab === id ? 0 : -1}
@@ -468,6 +469,7 @@ export function PanelHost({
               >
                 <Icon size={14} aria-hidden />
                 {isDirty(sessionFor(id)) ? <i className="ctx-dot" aria-hidden /> : null}
+                {id === "devices" && waiting > 0 ? <span className="ctx-count" aria-hidden>{waiting}</span> : null}
               </button>
             );
           })}

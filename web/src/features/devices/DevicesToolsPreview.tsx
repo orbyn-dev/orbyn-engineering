@@ -38,7 +38,22 @@ export const TOOLS_FRAMES = [
   "device-agent-permission-granted",
   "device-agent-permission-revoked",
   "device-agent-off",
+  "device-agent-panel-waiting",
+  "device-agent-panel-answered",
+  "device-agent-panel-lead",
 ] as const;
+
+/**
+ * The Devices-panel frames (H27 step 1) draw the same stage as the thread frames they were cloned from; the panel's own
+ * card or row is the real panel's, and the thread beside it is the Planned one. `device-agent-panel-waiting-several` is
+ * not drawn: the service's state carries one request, so there is nothing to seed it from.
+ */
+const PANEL_FRAMES: Record<string, string> = {
+  "device-agent-panel-waiting": "device-agent-permission",
+  "device-agent-panel-answered": "device-agent-permission-granted",
+  "device-agent-panel-lead": "device-agent-permission-lead",
+};
+const baseFrame = (frame: string): string => PANEL_FRAMES[frame] ?? frame;
 
 const TOOL_TABS: Record<string, ToolTab> = {
   "device-tools-appearance": "appearance",
@@ -87,7 +102,8 @@ interface Seed {
   grant: AgentDeviceGrant | null;
 }
 
-function agentSeed(frame: string, device: Device): Seed {
+function agentSeed(named: string, device: Device): Seed {
+  const frame = baseFrame(named);
   // These are the frame's own states: the permission frames show a person who has already turned access on. The default
   // mock stays off; drawing a frame seeds the state but never writes, so no render grants anything.
   if (frame === "device-agent-permission") {
@@ -192,7 +208,8 @@ function AgentFrame({ frame, device }: { frame: string; device: Device }) {
   );
 }
 
-function AgentThread({ frame, device }: { frame: string; device: Device }) {
+function AgentThread({ frame: named, device }: { frame: string; device: Device }) {
+  const frame = baseFrame(named);
   const read = useAgentAccess(frame);
   const data = read.status === "ready" ? read.data : null;
   const state = data?.state ?? null;
