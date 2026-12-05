@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PreviewTab } from "../../../api/types";
 import { BrowserPanel } from "./BrowserPanel";
 import { useBrowserPanels } from "./browserPanels";
+import { useUi } from "../../../product/state/ui";
 
 class FakeSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
@@ -12,11 +13,12 @@ class FakeSocket {
 
 beforeEach(() => {
   useBrowserPanels.setState({ moved: {} });
+  useUi.setState({ toasts: [] });
   vi.stubGlobal("WebSocket", FakeSocket);
 });
 
 /** One open tab, with the posts the page sends recorded for the test to read. */
-function serve(over: Partial<PreviewTab> = {}) {
+function serve(over: Partial<PreviewTab> = {}, clearFails: { count: number } = { count: 0 }) {
   const tab: PreviewTab = {
     id: "one", thread_id: "t", url: "http://localhost:5173/login", title: "Acme", control: "none", recording: false, viewers: 0,
     width: 1280, height: 800, can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
@@ -26,6 +28,10 @@ function serve(over: Partial<PreviewTab> = {}) {
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (method === "POST") posts.push({ path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+    if (path.endsWith("/clear") && clearFails.count > 0) {
+      clearFails.count -= 1;
+      return new Response(JSON.stringify({ error: "The profile is locked" }), { status: 500 });
+    }
     const body = path === "/api/shell" ? { attached: false, windows: 1, facts: {} } : path.endsWith("/previews") ? [tab] : {};
     return new Response(JSON.stringify(body), { status: 200 });
   });
@@ -102,5 +108,70 @@ describe("the Preview's more menu", () => {
     expect(within(menu).getByRole("menuitem", { name: "Actual size" })).toBeDisabled();
     expect(within(menu).getByRole("menuitem", { name: "Zoom in" })).toBeEnabled();
     expect(within(menu).getByRole("menuitem", { name: "Zoom out" })).toBeEnabled();
+  });
+
+  const clears = (posts: { path: string }[]) => posts.filter((post) => post.path.endsWith("/clear"));
+  const toasts = () => useUi.getState().toasts;
+
+  it("preview-more-clear-confirm: Clear cookies asks first, with the profile named and the page reload said, and sends nothing until confirmed", async () => {
+    const posts = serve();
+    const { user, menu } = await openMore();
+    await user.click(within(menu).getByRole("menuitem", { name: "Clear cookies" }));
+    const dialog = await screen.findByRole("dialog", { name: "Clear cookies for this preview?" });
+    expect(within(dialog).getByText("The page signs out and forgets what it stored in this browser profile. Other profiles and your own browser are not touched. The page reloads.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(clears(posts)).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Clear cookies" }));
+    await waitFor(() => expect(clears(posts)).toEqual([{ path: "/api/threads/t/previews/one/clear", body: { cookies: true } }]));
+  });
+
+  it("preview-more-clear-confirm: Clear cache has its own dialog and sends only the cache", async () => {
+    const posts = serve();
+    const { user, menu } = await openMore();
+    await user.click(within(menu).getByRole("menuitem", { name: "Clear cache" }));
+    const dialog = await screen.findByRole("dialog", { name: "Clear cache for this preview?" });
+    expect(within(dialog).getByText(/reloads without stored files/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Other profiles and your own browser are not touched/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Clear cache" }));
+    await waitFor(() => expect(clears(posts)).toEqual([{ path: "/api/threads/t/previews/one/clear", body: { cache: true } }]));
+  });
+
+  it("preview-more-clear-confirm: Cancel closes the dialog and clears nothing", async () => {
+    const posts = serve();
+    const { user, menu } = await openMore();
+    await user.click(within(menu).getByRole("menuitem", { name: "Clear cookies" }));
+    const dialog = await screen.findByRole("dialog", { name: "Clear cookies for this preview?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(clears(posts)).toEqual([]);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("preview-more-clear-done: a cleared profile says what was cleared and that the page reloaded", async () => {
+    serve();
+    const { user, menu } = await openMore();
+    await user.click(within(menu).getByRole("menuitem", { name: "Clear cookies" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear cookies" }));
+    await waitFor(() => expect(toasts().map((toast) => toast.text)).toEqual(["Cookies cleared · the page reloaded"]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More page actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Clear cache" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear cache" }));
+    await waitFor(() => expect(toasts().map((toast) => toast.text)).toContain("Cache cleared · the page reloaded"));
+  });
+
+  it("preview-more-clear-done: a failed clear gives a failed toast with the reason and Try again, which clears again", async () => {
+    const posts = serve({}, { count: 1 });
+    const { user, menu } = await openMore();
+    await user.click(within(menu).getByRole("menuitem", { name: "Clear cookies" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear cookies" }));
+    await waitFor(() => expect(toasts()).toHaveLength(1));
+    const [failed] = toasts();
+    expect(failed).toMatchObject({ kind: "failed", action: { label: "Try again" } });
+    expect(failed!.text).toMatch(/^Couldn't clear cookies\. /);
+    expect(failed!.text).not.toMatch(/reloaded/);
+    failed!.action!.run();
+    await waitFor(() => expect(toasts().map((toast) => toast.text)).toContain("Cookies cleared · the page reloaded"));
+    expect(clears(posts)).toHaveLength(2);
   });
 });
