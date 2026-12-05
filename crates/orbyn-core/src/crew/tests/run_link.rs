@@ -94,6 +94,7 @@ fn intent(core: &Core, task: &str, repo: &str, pull: Option<u64>) {
             evidence: Vec::new(),
             note: None,
             merge_sent: false,
+            pull_url: None,
             revision: 0,
         })
         .unwrap();

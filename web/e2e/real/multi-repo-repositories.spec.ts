@@ -113,7 +113,8 @@ const repositories = (page: Page) => page.getByRole("region", { name: "Repositor
 const row = (page: Page, name: string) => repositories(page).getByRole("listitem").filter({ hasText: name });
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
+  // builtUi: false: needs the dev-preview person key, which a production build lacks without a desktop shell (Trust and write actions stay hidden)
+  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, builtUi: false }));
   const parent = dirname(service.dataDir);
   // A second Git folder, trusted, so the project has two usable repositories and a thread can be started in both.
   secondRepo = makeRepo(parent, "second-repo");

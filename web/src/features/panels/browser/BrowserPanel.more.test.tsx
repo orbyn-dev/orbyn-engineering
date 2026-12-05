@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 
 /** One open tab, with the posts the page sends recorded for the test to read. */
-function serve(over: Partial<PreviewTab> = {}, clearFails: { count: number } = { count: 0 }) {
+function serve(over: Partial<PreviewTab> = {}, clearFails: { count: number } = { count: 0 }, reloadFails = false) {
   const tab: PreviewTab = {
     id: "one", thread_id: "t", url: "http://localhost:5173/login", title: "Acme", control: "none", recording: false, viewers: 0,
     width: 1280, height: 800, can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
@@ -32,6 +32,7 @@ function serve(over: Partial<PreviewTab> = {}, clearFails: { count: number } = {
       clearFails.count -= 1;
       return new Response(JSON.stringify({ error: "The profile is locked" }), { status: 500 });
     }
+    if (path.endsWith("/reload") && reloadFails) return new Response(JSON.stringify({ error: "The page is gone" }), { status: 500 });
     const body = path === "/api/shell" ? { attached: false, windows: 1, facts: {} } : path.endsWith("/previews") ? [tab] : {};
     return new Response(JSON.stringify(body), { status: 200 });
   });
@@ -160,6 +161,27 @@ describe("the Preview's more menu", () => {
     await waitFor(() => expect(toasts().map((toast) => toast.text)).toContain("Cache cleared · the page reloaded"));
   });
 
+  it("preview-more-clear-done: the page is really reloaded after a clear, so the toast tells the truth", async () => {
+    const posts = serve();
+    const { user, menu } = await openMore();
+    await user.click(within(menu).getByRole("menuitem", { name: "Clear cookies" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear cookies" }));
+    await waitFor(() => expect(toasts().map((toast) => toast.text)).toEqual(["Cookies cleared · the page reloaded"]));
+    const sent = posts.map((post) => post.path.replace("/api/threads/t/previews/one", "")).filter((path) => path === "/clear" || path === "/reload");
+    expect(sent).toEqual(["/clear", "/reload"]);
+    expect(posts.find((post) => post.path.endsWith("/reload"))?.body).toEqual({ hard: false });
+  });
+
+  it("preview-more-clear-done: a clear whose reload failed does not claim the page reloaded", async () => {
+    serve({}, { count: 0 }, true);
+    const { user, menu } = await openMore();
+    await user.click(within(menu).getByRole("menuitem", { name: "Clear cookies" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear cookies" }));
+    await waitFor(() => expect(toasts()).toHaveLength(1));
+    expect(toasts()[0]!.text).toMatch(/^Cookies cleared · reload the page to see it/);
+    expect(toasts()[0]!.text).not.toMatch(/the page reloaded/);
+  });
+
   it("preview-more-clear-done: a failed clear gives a failed toast with the reason and Try again, which clears again", async () => {
     const posts = serve({}, { count: 1 });
     const { user, menu } = await openMore();
@@ -170,6 +192,7 @@ describe("the Preview's more menu", () => {
     expect(failed).toMatchObject({ kind: "failed", action: { label: "Try again" } });
     expect(failed!.text).toMatch(/^Couldn't clear cookies\. /);
     expect(failed!.text).not.toMatch(/reloaded/);
+    expect(posts.some((post) => post.path.endsWith("/reload"))).toBe(false);
     failed!.action!.run();
     await waitFor(() => expect(toasts().map((toast) => toast.text)).toContain("Cookies cleared · the page reloaded"));
     expect(clears(posts)).toHaveLength(2);

@@ -66,11 +66,11 @@ case "$1 $2" in
   "pr create") [ -f "$GH_FAIL" ] && { echo "no permission" >&2; exit 1; }
     echo "https://github.com/o/r/pull/12" ;;
   "pr view") [ "$3" = 99999 ] && { echo "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)" >&2; exit 1; }
-    pull 12 T feature main ',"body":"Details","comments":[{"body":"hi"}],"reviews":[],"mergeable":"MERGEABLE","headRefOid":"abc","baseRefOid":"def","additions":3,"reviewRequests":[{"login":"sam"}]' ;;
+    pull 12 "$(case "$PWD" in *second-repo*) echo Second;; *) echo T;; esac)" feature main ',"body":"Details","comments":[{"body":"hi"}],"reviews":[],"mergeable":"MERGEABLE","headRefOid":"abc","baseRefOid":"def","additions":3,"reviewRequests":[{"login":"sam"}]' ;;
   "pr checks") echo '[{"name":"ci","state":"SUCCESS","link":"x","bucket":"pass"},{"name":"lint","state":"FAILURE","link":"y","bucket":"fail"}]'; exit 1 ;;
   "pr list") case "$*" in
       *--head*) echo "[$(pull 12 T feature main)]" ;;
-      *) echo "[$(pull 3 Other h main),$(pull 4 Next i h)]" ;;
+      *) echo "[$(pull 3 "Other$(case "$PWD" in *second-repo*) echo ' (second)';; esac)" h main),$(pull 4 Next i h)]" ;;
     esac ;;
   "pr merge") echo MERGED > "$GH_STATE" ;;
   "pr close") [ "$3" = 66 ] && { echo "refused" >&2; exit 1; } ;;
@@ -118,11 +118,18 @@ case "$*" in
   api*/issues/*/timeline*) echo '[{"id":1,"event":"labeled","actor":{"login":"me"}}]' ;;
   api*/pulls/*/files*) echo '[{"filename":"a.rs","status":"changed","additions":1,"deletions":2,"patch":"@@"},{"filename":"b.rs","status":"removed","additions":0,"deletions":1}]' ;;
   api*/pulls/*/reviews*--input*) cat >> "$GH_LOG" ;;
-  api*assignees*) echo '[{"login":"sam"}]' ;;
+  api*/pulls/*/commits*) echo '[{"sha":"aaa111","author":{"login":"sam"},"commit":{"message":"First change","author":{"name":"Sam"},"committer":{"date":"2026-01-02T03:04:05Z"}}},{"sha":"bbb222","author":null,"commit":{"message":"Second change","author":{"name":"Kim"},"committer":{"date":"2026-01-03T03:04:05Z"}}}]' ;;
+  api*/commits/*) echo '{"sha":"aaa111","files":[{"filename":"a.rs","status":"modified","additions":2,"deletions":1,"patch":"@@ -1 +1,2 @@"},{"filename":"c.rs","status":"added","additions":4,"deletions":0}]}' ;;
+  api*assignees*) echo '[{"login":"sam","name":"Sam Lee"},{"login":"kim"}]' ;;
 esac
 "#;
 
 async fn fixture() -> Fixture {
+    fixture_with(Vec::new()).await
+}
+
+/// `fixture` with more environment for the service, as `ORBYN_MULTI_REPO=1` for a project of several repositories.
+async fn fixture_with(more_env: Vec<(String, String)>) -> Fixture {
     let dir = TempDir::new();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -133,7 +140,7 @@ async fn fixture() -> Fixture {
     let state_file = dir.path().join("gh-state");
     std::fs::write(&state_file, "OPEN").unwrap();
     std::fs::write(dir.path().join("gh-viewed"), "").unwrap();
-    let env = vec![
+    let mut env = vec![
         (
             "GH_COMMENTS".to_owned(),
             dir.path()
@@ -171,6 +178,7 @@ async fn fixture() -> Fixture {
             dir.path().join("gh-short").to_string_lossy().into_owned(),
         ),
     ];
+    env.extend(more_env);
     let (service, thread) = setup(
         &dir,
         Options {
@@ -1230,3 +1238,9 @@ mod forges;
 
 #[path = "scm/details.rs"]
 mod details;
+
+#[path = "scm/pull_repo.rs"]
+mod pull_repo;
+
+#[path = "scm/candidates_revisions.rs"]
+mod candidates_revisions;

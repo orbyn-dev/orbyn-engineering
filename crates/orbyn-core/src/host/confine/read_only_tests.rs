@@ -808,6 +808,46 @@ fn a_global_config_file_the_core_environment_names_is_closed_too() {
 }
 
 #[test]
+fn the_system_config_git_was_built_with_is_closed_when_the_environment_names_none() {
+    // With no `GIT_CONFIG_SYSTEM` the core's later Git reads the system config it was built with (`/etc/gitconfig`, the Homebrew
+    // prefix's file): a worker that wrote it would run a planted alias, hook path or credential helper as the person. The built-in
+    // path is a fake one here, since a real `/etc` write cannot be tested.
+    let c = checkout();
+    let etc = c.base.join("fake-etc");
+    std::fs::create_dir_all(&etc).unwrap();
+    let system = etc.join("gitconfig");
+    let mut user = UserGit::build(&|_| None, system.clone());
+    user.homes = vec![c.base.join("home")];
+    assert!(user.config_files.contains(&system), "{user:?}");
+    let rules = Confinement::new(
+        &c.data,
+        &c.data.join("runs/mine"),
+        &[&c.data.join("workspace/lib")],
+        &[&c.path],
+    )
+    .unwrap();
+    let rules = close_checkout(rules, &c.path, &[], &user).unwrap();
+    for script in [
+        format!("echo '[alias]' > {}", system.display()),
+        format!(
+            "GIT_CONFIG_SYSTEM={} git config --system worker.mark planted",
+            system.display()
+        ),
+    ] {
+        let out = run_as_user(&c, &rules, &c.path, &script);
+        assert!(!out.status.success(), "{script} succeeded: {out:?}");
+    }
+    assert!(!system.exists(), "a worker created the system config");
+    // The environment's own name wins and is not doubled by the built-in one.
+    let named = etc.join("named");
+    let user = UserGit::build(
+        &|name| (name == "GIT_CONFIG_SYSTEM").then(|| named.clone()),
+        system.clone(),
+    );
+    assert!(user.config_files.contains(&named) && !user.config_files.contains(&system));
+}
+
+#[test]
 fn an_empty_user_setting_names_no_rule_and_a_missing_home_still_starts() {
     let c = checkout();
     let user = UserGit {

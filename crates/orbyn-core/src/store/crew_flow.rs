@@ -124,6 +124,38 @@ impl Store {
             |row| row.get::<_, u32>(0),
         )? == 1)
     }
+
+    /// The last plan a worker's engine reported on `thread_id`, and the engine that reported it: the newest `plan` activity
+    /// among the thread's own events, which the run's event pump already stores (the drivers turn an engine's plan or todo
+    /// list into it). A read of what is stored: no write and no process. `None` when the engine never reported one. The
+    /// content is the engine's own words, unredacted; the caller redacts and caps it.
+    pub fn crew_worker_last_plan(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<(String, serde_json::Value)>> {
+        use rusqlite::OptionalExtension;
+        // Newest first by the key, so the walk stops at the first plan. The text test is a cheap filter before the JSON one.
+        let found: Option<(Option<String>, String)> = self
+            .reader()
+            .query_row(
+                "SELECT r.engine, e.event FROM thread_events e LEFT JOIN runs r ON r.id = e.run_id
+                  WHERE e.thread_id = ?1 AND instr(e.event, '\"activityType\":\"plan\"') > 0
+                    AND json_extract(e.event, '$.type') = 'ACTIVITY_SNAPSHOT'
+                    AND json_extract(e.event, '$.activityType') = 'plan'
+                  ORDER BY e.seq DESC LIMIT 1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((engine, event)) = found else {
+            return Ok(None);
+        };
+        let content = serde_json::from_str::<serde_json::Value>(&event)?
+            .get("content")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        Ok(Some((engine.unwrap_or_default(), content)))
+    }
 }
 
 /// One message by its labels. The body is read inside SQL only for its time and reply link; it never reaches Rust.

@@ -46,7 +46,7 @@ it("welcome-history-none: an empty scan says so plainly instead of closing the w
   await user.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
-  expect(screen.getByText("Orbyn didn’t find past sessions from Claude Code or Codex on this computer. You can look again later in Settings › Providers.")).toBeInTheDocument();
+  expect(screen.getByText("Orbyn didn’t find past sessions from your coding agents on this computer. You can look again later in Settings › Providers.")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Import/ })).toBeNull();
   expect(["Back", "Scan again", "Finish"].map((name) => screen.getByRole("button", { name }))).toHaveLength(3);

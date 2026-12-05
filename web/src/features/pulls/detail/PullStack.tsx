@@ -4,17 +4,19 @@ import { projectPullsChanged } from "../model/pullTopics";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
-import { pullsApi } from "../api";
+import { pullsIn } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
 
 /** Where this pull request sits among the ones stacked on each other. */
 export function Stack({ projectId, number, onOpen }: { projectId: string; number: number; onOpen?(number: number): void }) {
-  const stack = useAsync(`pull-stack:${projectId}:${number}`, (signal) => pullsApi.stack(projectId, number, signal), { refreshOn: projectPullsChanged(projectId) });
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const stack = useAsync(`pull-stack:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.stack(projectId, number, signal), { refreshOn: projectPullsChanged(projectId) });
   const [method, setMethod] = useState("squash");
   const pushToast = useUi((state) => state.pushToast);
   if (!stack.data || stack.data.layers.length < 2) return null;
   const { layers, position } = stack.data;
   const act = (action: string) => {
-    pullsApi.stackAction(projectId, number, action, action === "merge" ? method : undefined).then(
+    api.stackAction(projectId, number, action, action === "merge" ? method : undefined).then(
       (results) => {
         const failed = results.find((result) => !result.ok);
         pushToast(failed ? `Stopped at #${failed.number}. ${failed.message ?? ""}` : "Stack updated");

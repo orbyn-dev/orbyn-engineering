@@ -9,12 +9,12 @@
 //! `tools.rs` carries.
 //!
 //! Two contract limits are recorded here rather than hidden:
-//! - `ToolsText` has no null step. A failed text-size read answers step 3,
-//!   Default, because the contract cannot express Unknown there; every other
-//!   unreadable scalar field is `None`.
-//! - iOS has twelve content-size categories but its default is the fourth, so the
-//!   shared Default-at-step-3 scale cannot be one to one. Step 12 writes the same
-//!   category as step 11 and reads back as step 11; `extra-small` reads as step 1.
+//! - `ToolsText` has no null step. A failed text-size read answers the
+//!   platform's default step (Android 3, iOS 4), because the contract cannot
+//!   express Unknown there; every other unreadable scalar field is `None`.
+//! - iOS has twelve content-size categories and its default (`large`) is the
+//!   fourth, so iOS names step 3 "Medium" and step 4 "Large (Default)". Each
+//!   step still writes and reads back its own category, one to one.
 //!
 //! `permissions` and `push.apps` have no null either: a failed installed-app read
 //! leaves those two lists empty rather than failing or guessing.
@@ -124,8 +124,10 @@ impl Devices {
         Ok(state)
     }
 
-    /// One typed change, written and then read back. A second write for the same
-    /// tool id answers `device_busy`; a read does not take the writer slot.
+    /// One typed change, written and then read back. A write waits (up to five
+    /// seconds, in order) for the frame or action already running on the device,
+    /// and a second write queues behind the first; only a wait that runs out
+    /// answers `device_busy`. A read does not take the writer slot.
     pub async fn change_tool(
         &self,
         id: &str,
@@ -162,8 +164,17 @@ impl Devices {
                 return Err(error);
             }
         };
-        let busy = match self.try_busy(&tool_id) {
+        let busy = match self.write_slot(&tool_id).await {
             Ok(busy) => busy,
+            Err(error) => {
+                log_action("change_tool", &reference.id, None, started.elapsed());
+                return Err(error);
+            }
+        };
+        // The state was read before the wait; a boot that held the slot may have
+        // finished since, so an unbooted read is taken again now the slot is ours.
+        let (device, tool_id) = match self.refresh_unbooted(&reference, device, tool_id).await {
+            Ok(found) => found,
             Err(error) => {
                 log_action("change_tool", &reference.id, None, started.elapsed());
                 return Err(error);
@@ -227,8 +238,15 @@ impl Devices {
                 return Err(error);
             }
         };
-        let busy = match self.try_busy(&tool_id) {
+        let busy = match self.write_slot(&tool_id).await {
             Ok(busy) => busy,
+            Err(error) => {
+                log_action("push", &reference.id, None, started.elapsed());
+                return Err(error);
+            }
+        };
+        let (device, tool_id) = match self.refresh_unbooted(&reference, device, tool_id).await {
+            Ok(found) => found,
             Err(error) => {
                 log_action("push", &reference.id, None, started.elapsed());
                 return Err(error);
@@ -247,6 +265,21 @@ impl Devices {
         log_action("push", &reference.id, exit, started.elapsed());
         drop(busy);
         result
+    }
+
+    /// A device read before a write waited for its slot, read again when it was
+    /// not booted: a boot holds the same slot, so the wait may have outlasted it.
+    /// The tool id comes back too: a booted device may list under another one.
+    async fn refresh_unbooted(
+        &self,
+        reference: &DeviceRef,
+        device: Device,
+        tool_id: String,
+    ) -> Result<(Device, String)> {
+        if device.state == DeviceState::Booted {
+            return Ok((device, tool_id));
+        }
+        self.resolve_tool_device(reference).await
     }
 
     pub(super) async fn resolve_tool_device(
@@ -304,12 +337,12 @@ impl Devices {
         };
         let text_command = table::text_read(platform, tool_id);
         let text = self.read_value(tool, &text_command, exit).await;
-        // ToolsText has no null step; Default (3) is the one representable answer
-        // when the platform's value is not readable.
+        // ToolsText has no null step; the platform's default step is the one
+        // representable answer when its value is not readable.
         let step = text
             .as_deref()
             .and_then(|text| text_step(platform, text))
-            .unwrap_or(3);
+            .unwrap_or_else(|| table::text_default_step(platform));
         let apps = self
             .read_user_apps(platform, tool, tool_id, exit)
             .await
@@ -332,7 +365,9 @@ impl Devices {
             },
             text: ToolsText {
                 step,
-                name: table::text_name(step).unwrap_or("Default").to_owned(),
+                name: table::text_name(platform, step)
+                    .unwrap_or("Default")
+                    .to_owned(),
                 bold: None,
             },
             location: self.location_state(platform, &reference.id),
@@ -651,7 +686,7 @@ fn prepare(platform: DevicePlatform, change: DeviceToolChange) -> Result<Prepare
             DevicePlatform::Ios => Err(action_unsupported()),
         },
         DeviceToolChange::TextSize { step } => {
-            if table::text_name(step).is_none() {
+            if table::text_name(platform, step).is_none() {
                 return Err(invalid_action());
             }
             Ok(PreparedChange::TextSize { step })

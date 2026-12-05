@@ -283,6 +283,66 @@ async fn keybindings_merge_the_file_and_survive_a_bad_entry() {
 }
 
 #[tokio::test]
+async fn a_removal_rule_posted_to_keybindings_takes_a_default_out_and_persists() {
+    let dir = TempDir::new();
+    let (service, _) = setup(&dir, fake_engines(), "claude").await;
+    let start = service.json("/api/keybindings").await;
+    let target = start["rules"][0].clone();
+    let (key, command) = (
+        target["key"].as_str().unwrap().to_owned(),
+        target["command"].as_str().unwrap().to_owned(),
+    );
+    assert_eq!(target["custom"], false, "the first rule is a built-in");
+    let (code, view) = service
+        .send(
+            "/api/keybindings",
+            json!({ "key": key, "command": command, "when": target["when"], "remove": true }),
+        )
+        .await;
+    assert_eq!(code, 200, "{view}");
+    let listed = |view: &Value| {
+        view["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule["key"] == key.as_str() && rule["command"] == command.as_str())
+    };
+    assert!(!listed(&view), "the returned view drops the removed default");
+    assert!(!listed(&service.json("/api/keybindings").await));
+    let written = std::fs::read_to_string(view["path"].as_str().unwrap()).unwrap();
+    assert!(written.contains(&key) && written.contains("remove"), "{written}");
+    let bare = service
+        .client
+        .post(format!("{}/api/keybindings", service.url))
+        .json(&json!({ "key": key, "command": command, "remove": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bare.status().as_u16(), 401);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn repair_is_refused_while_a_run_is_active_and_runs_after_it_ends() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, fake_engines(), "claude").await;
+    let run = service.admit(&thread, "[hang]").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 1);
+    let (code, body) = service.send("/api/diagnostics/repair", json!({})).await;
+    assert_eq!(code, 409, "{body}");
+    assert_eq!(body["code"], "runs_active");
+    service
+        .send(&format!("/api/runs/{run}/cancel"), json!({}))
+        .await;
+    service.finished(&thread).await;
+    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 0);
+    let (code, _) = service.send("/api/diagnostics/repair", json!({})).await;
+    assert_eq!(code, 204);
+    service.stop().await;
+}
+
+#[tokio::test]
 async fn diagnostics_cleanup_and_the_otlp_check_report_what_happened() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, fake_engines(), "claude").await;

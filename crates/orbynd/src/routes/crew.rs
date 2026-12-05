@@ -245,6 +245,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/prove-head",
+        "core crew_prove_head: the person's proof of a passed task's checks on its pull request's current head; no body; the task must be passed with a key and a forge intent the forge numbered (422 unsupported), no live verification, re-run or other proof on the device and a 10 second gap per task (409 task_busy); the intent audit row first, then the forge is asked for the pull request through the origin the intent pinned (the same number, source and target, and open: else 409 task_busy), its head is fetched as an object only and checked out detached in a scratch folder of its own, never the person's checkout or the task's; every command of the key screened as a re-run's is, bounded in time, the outcome row after with counts and the head only; the Evidence is stored keyed to that head in its own table and never as the task's Evidence or Gate, and no state changes; the answer has counts, the head and the ids of refused checks, never a command, output or claim; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/checks/{check}/decide",
         "core crew_decide_manual_check: the person's answer to a `manual` check of a task that waits for it; the task must be needs_person and the id must be a manual check of its key that is still waiting, else invalid; the audit row first, then the check's row from awaiting to passed or failed (a repeat writes nothing, the opposite is refused), then the person's own checks-stage Gate; when no check of the task waits any more it goes back to verifying and the key runs again in its own checkout, so a pass ends the task and a denial is the worker's reason through the ordinary loop guard; the answer is the checks still waiting; no command, output or key text reaches the caller; no agent tool reaches it; local only",
     ),
@@ -466,6 +471,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_lessons::writes())
         .merge(super::crew_skill_proposals::writes())
         .route("/api/crew/tasks/{id}/rerun-checks", post(rerun_checks))
+        .route("/api/crew/tasks/{id}/prove-head", post(prove_head))
         .route(
             "/api/crew/tasks/{id}/checks/{check}/decide",
             post(decide_manual_check),
@@ -1353,6 +1359,18 @@ async fn rerun_checks(
             .crew_rerun_checks(&id, body.reason.as_deref(), "user")
             .await?,
     ))
+}
+
+/// The person's proof of a task's checks on its pull request's current head. No body. The answer is counts, the head and outcomes.
+async fn prove_head(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    // The flag first: with it off nothing here exists.
+    if !state.core.config.crew_preview {
+        return Err(CoreError::NotFound("route".into()).into());
+    }
+    Ok(Json(state.core.crew_prove_head(&id, "user").await?))
 }
 
 /// A person's answer to one `manual` check of a task: `{ "decision": "pass" | "deny", "note": "..." }`, the note optional. The answer

@@ -144,7 +144,7 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
         </p>
       ) : (
         <Patch lines={lines} path={file.path} threadId={threadId} origin={origin} needle={needle} current={current}
-          full={full} split={split} onShowAll={onShowAll} actions={actions} narrow={narrow}
+          full={full} split={split} onShowAll={onShowAll} actions={actions} staging={file.hunk_staging} narrow={narrow}
           repoId={fileRepoId} repoName={repoName} />
       )}
     </div>

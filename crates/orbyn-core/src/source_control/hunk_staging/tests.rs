@@ -116,3 +116,87 @@ async fn a_custom_diff_prefix_does_not_hide_a_staged_file() {
     let files = diff(dir.path(), None).await.unwrap();
     assert_eq!(staging(&files, "b.txt"), [Staged]);
 }
+
+/// Two distant hunks that both replace `line 3` and `line 38` text with the same new text are told apart by where they
+/// are in the base, so staging one never vouches for the other.
+async fn identical_hunks_repo(dir: &Path) {
+    repo(dir).await;
+    let lines: Vec<String> = (1..=40)
+        .map(|n| if n == 3 || n == 38 { "old".into() } else { format!("line {n}") })
+        .collect();
+    std::fs::write(dir.join("a.txt"), lines.join("\n") + "\n").unwrap();
+    git(dir, &["commit", "-q", "-am", "old twice"]).await.unwrap();
+}
+
+async fn stage_patch(dir: &Path, base: &str, edited: &str) {
+    std::fs::write(dir.join("a.txt"), edited).unwrap();
+    git(dir, &["add", "a.txt"]).await.unwrap();
+    std::fs::write(dir.join("a.txt"), base).unwrap();
+}
+
+#[tokio::test]
+async fn identical_replacements_in_distant_hunks_are_matched_by_base_position() {
+    for (staged_line, expected) in [(38, [Unstaged, Staged]), (3, [Staged, Unstaged])] {
+        let dir = TempDir::new();
+        identical_hunks_repo(dir.path()).await;
+        let base = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+        let both = base.replace("old\n", "new\n");
+        let mut only = base.clone().split('\n').map(String::from).collect::<Vec<_>>();
+        only[staged_line - 1] = "new".into();
+        stage_patch(dir.path(), &both, &only.join("\n")).await;
+        let files = diff(dir.path(), None).await.unwrap();
+        assert_eq!(staging(&files, "a.txt"), expected, "staged line {staged_line}");
+    }
+}
+
+#[tokio::test]
+async fn an_unstaged_insertion_above_a_staged_hunk_does_not_hide_it() {
+    let dir = TempDir::new();
+    repo(dir.path()).await;
+    let base = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    let staged = base.replace("line 20\n", "TWENTY\n");
+    std::fs::write(dir.path().join("a.txt"), &staged).unwrap();
+    git(dir.path(), &["add", "a.txt"]).await.unwrap();
+    std::fs::write(
+        dir.path().join("a.txt"),
+        staged.replace("line 2\n", "line 2\ninserted\ninserted too\n"),
+    )
+    .unwrap();
+    let files = diff(dir.path(), None).await.unwrap();
+    assert_eq!(staging(&files, "a.txt"), [Unstaged, Staged]);
+}
+
+/// Each diff-prefix setting Git offers, applied to a repo whose only edit in b.txt is fully staged.
+async fn staged_hunk_under(settings: &[(&str, &str)]) -> Vec<HunkStaging> {
+    let dir = TempDir::new();
+    repo(dir.path()).await;
+    for (key, value) in settings {
+        git(dir.path(), &["config", key, value]).await.unwrap();
+    }
+    std::fs::write(dir.path().join("b.txt"), "b2\n").unwrap();
+    git(dir.path(), &["add", "b.txt"]).await.unwrap();
+    let files = diff(dir.path(), None).await.unwrap();
+    staging(&files, "b.txt")
+}
+
+#[tokio::test]
+async fn a_custom_src_and_dst_prefix_leave_a_staged_hunk_staged() {
+    let settings = [("diff.srcPrefix", "old/"), ("diff.dstPrefix", "new/")];
+    assert_eq!(staged_hunk_under(&settings).await, [Staged]);
+}
+
+#[tokio::test]
+async fn diff_noprefix_leaves_a_staged_hunk_staged() {
+    assert_eq!(
+        staged_hunk_under(&[("diff.noprefix", "true")]).await,
+        [Staged]
+    );
+}
+
+#[tokio::test]
+async fn diff_mnemonic_prefix_leaves_a_staged_hunk_staged() {
+    assert_eq!(
+        staged_hunk_under(&[("diff.mnemonicPrefix", "true")]).await,
+        [Staged]
+    );
+}
