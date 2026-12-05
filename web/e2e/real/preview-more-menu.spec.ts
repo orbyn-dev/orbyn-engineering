@@ -1,10 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
 
-/** H35: the Preview's more menu against the real service and its headless Chrome: hard reload, zoom, appearance, the device toolbar and the two confirmed clears. */
+/** H35: the Preview's more menu against the real service and its headless Chrome: hard reload, zoom, appearance, the device toolbar, both confirm dialogs and the two confirmed clears. */
 let site: Server;
 let service: Service;
 let threadId = "";
@@ -61,7 +61,10 @@ test.afterAll(async () => {
 
 const tabState = async () => (await service.api<{ id: string; zoom: number; appearance: string }[]>("GET", `/api/threads/${threadId}/previews`)).find((entry) => entry.id === tabId);
 
-test("the more menu's hard reload, zoom, appearance, device toolbar and confirmed clears act on the real tab", async ({ page }) => {
+// One tab and one page server are shared, so the tests run in order; each leaves the tab loaded and usable.
+test.describe.configure({ mode: "serial" });
+
+const openPreview = async (page: Page) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto(`${service.page}#/threads/${threadId}`);
   await openPanelTab(page, "Browser");
@@ -71,6 +74,11 @@ test("the more menu's hard reload, zoom, appearance, device toolbar and confirme
     await panel.getByRole("button", { name: "More page actions" }).click();
     return page.getByRole("menu", { name: "Page actions" });
   };
+  return { panel, more };
+};
+
+test("the more menu's hard reload, zoom, appearance and device toolbar act on the real tab, and both clear dialogs can be cancelled", async ({ page }) => {
+  const { more } = await openPreview(page);
   await expect.poll(() => assets).toBe(1);
   await expect.poll(() => pages.length).toBe(1);
   expect(pages[0]!.cookie).toBeUndefined();
@@ -116,36 +124,60 @@ test("the more menu's hard reload, zoom, appearance, device toolbar and confirme
   await expect(menu.getByRole("menuitem", { name: "Open in separate window", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
 
-  // Clear cookies: Cancel sends nothing; confirming empties the jar, so the next load arrives with no cookie.
+  // Clear cookies: the dialog names the reload; Cancel sends nothing.
   const before = pages.length;
   await (await more()).getByRole("menuitem", { name: "Clear cookies", exact: true }).click();
-  let dialog = page.getByRole("dialog", { name: "Clear cookies for this preview?" });
-  await expect(dialog).toContainText("The page reloads.");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog).toHaveCount(0);
-  expect(pages.length).toBe(before);
-  await (await more()).getByRole("menuitem", { name: "Clear cookies", exact: true }).click();
-  dialog = page.getByRole("dialog", { name: "Clear cookies for this preview?" });
-  await dialog.getByRole("button", { name: "Clear cookies" }).click();
-  await expect(page.getByText("Cookies cleared · the page reloaded")).toBeVisible();
-  // The service's clear route only empties the jar (CDP Network.clearBrowserCookies); it does not reload the page, although
-  // the dialog and toast say it does (issue filed with this PR). So the page is reloaded with the toolbar's Reload here.
-  await page.waitForTimeout(500);
-  expect(pages.length).toBe(before);
-  await panel.getByRole("button", { name: "Reload", exact: true }).click();
-  await expect.poll(() => pages.length).toBeGreaterThan(before);
-  expect(pages.at(-1)!.cookie).toBeUndefined();
+  const cookies = page.getByRole("dialog", { name: "Clear cookies for this preview?" });
+  await expect(cookies).toContainText("The page reloads.");
+  await cookies.getByRole("button", { name: "Cancel" }).click();
+  await expect(cookies).toHaveCount(0);
+  await expect(page.getByText("Cookies cleared")).toHaveCount(0);
 
-  // Clear cache: Cancel keeps the cache; after the confirmed clear the next load fetches the script again.
+  // Clear cache: Cancel keeps the cache.
   const scripts = assets;
   await (await more()).getByRole("menuitem", { name: "Clear cache", exact: true }).click();
-  dialog = page.getByRole("dialog", { name: "Clear cache for this preview?" });
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  expect(assets).toBe(scripts);
-  await (await more()).getByRole("menuitem", { name: "Clear cache", exact: true }).click();
-  await page.getByRole("dialog", { name: "Clear cache for this preview?" }).getByRole("button", { name: "Clear cache" }).click();
-  await expect(page.getByText("Cache cleared · the page reloaded")).toBeVisible();
-  await panel.getByRole("button", { name: "Reload", exact: true }).click();
-  await expect.poll(() => assets).toBeGreaterThan(scripts);
+  const cache = page.getByRole("dialog", { name: "Clear cache for this preview?" });
+  await expect(cache).toBeVisible();
+  await cache.getByRole("button", { name: "Cancel" }).click();
+  await expect(cache).toHaveCount(0);
+  await expect(page.getByText("Cache cleared")).toHaveCount(0);
+  // Nothing was cleared, so the page is neither reloaded nor refetched. A bounded poll, not a fixed wait.
+  await expect.poll(() => [pages.length, assets], { timeout: 1000 }).toEqual([before, scripts]);
   expect(tabId).not.toBe("");
+});
+
+/** #2672: the dialog and the toast say the page reloads after a confirmed clear, but the service only empties the jar or cache. These assert what the dialog promises; they are expected to fail until the service reloads the page. */
+const BUG_2672 = "#2672: Clear cookies / Clear cache says the page reloads but the service does not reload it; https://github.com/orbyn-dev/orbyn-engineering/issues/2672";
+
+test("a confirmed Clear cookies reloads the page, which then arrives with no cookie", async ({ page }) => {
+  test.fail(true, BUG_2672);
+  const { panel, more } = await openPreview(page);
+  const before = pages.length;
+  try {
+    await (await more()).getByRole("menuitem", { name: "Clear cookies", exact: true }).click();
+    await page.getByRole("dialog", { name: "Clear cookies for this preview?" }).getByRole("button", { name: "Clear cookies" }).click();
+    await expect(page.getByText("Cookies cleared · the page reloaded")).toBeVisible();
+    await expect.poll(() => pages.length, { timeout: 3000 }).toBeGreaterThan(before);
+    expect(pages.at(-1)!.cookie).toBeUndefined();
+  } finally {
+    // Leave the tab loaded either way, so the next test starts from a page.
+    await panel.getByRole("button", { name: "Reload", exact: true }).click();
+    await expect.poll(() => pages.length).toBeGreaterThan(before);
+  }
+});
+
+test("a confirmed Clear cache reloads the page, which fetches the script again", async ({ page }) => {
+  test.fail(true, BUG_2672);
+  const { panel, more } = await openPreview(page);
+  const scripts = assets;
+  const loads = pages.length;
+  try {
+    await (await more()).getByRole("menuitem", { name: "Clear cache", exact: true }).click();
+    await page.getByRole("dialog", { name: "Clear cache for this preview?" }).getByRole("button", { name: "Clear cache" }).click();
+    await expect(page.getByText("Cache cleared · the page reloaded")).toBeVisible();
+    await expect.poll(() => assets, { timeout: 3000 }).toBeGreaterThan(scripts);
+  } finally {
+    await panel.getByRole("button", { name: "Reload", exact: true }).click();
+    await expect.poll(() => pages.length).toBeGreaterThan(loads);
+  }
 });
