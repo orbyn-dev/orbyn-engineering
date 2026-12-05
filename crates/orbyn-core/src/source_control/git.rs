@@ -819,7 +819,15 @@ pub(crate) async fn diff(cwd: &Path, base: Option<&str>) -> Result<Vec<FileDiff>
     let mut files = tracked_diff(cwd, &[base]).await?;
     let cached = git(
         cwd,
-        &["diff", "--no-ext-diff", "--no-textconv", "--cached", base],
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--cached",
+            base,
+        ],
     )
     .await?;
     super::hunk_staging::mark(&mut files, &cached, split_git_patch, patch_chunk_is_for);

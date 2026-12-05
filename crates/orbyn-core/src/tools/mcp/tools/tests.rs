@@ -3968,9 +3968,10 @@ async fn the_button_tool_presses_the_named_button() {
     assert!(!error, "{answer}");
     assert_eq!(answer["device"]["id"], "ios:UDID-1");
     assert!(
-        device_calls(&w, "xcrun")
-            .iter()
-            .any(|argv| argv_ends_with(argv, &["simctl", "ui", "UDID-1", "home"])),
+        device_calls(&w, "xcrun").iter().any(|argv| argv_ends_with(
+            argv,
+            &["simctl", "launch", "UDID-1", "com.apple.springboard"]
+        )),
         "{:?}",
         device_calls(&w, "xcrun")
     );
