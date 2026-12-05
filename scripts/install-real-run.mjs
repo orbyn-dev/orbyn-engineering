@@ -1,19 +1,20 @@
-// A real run of scripts/install.sh with the real `orbyn` and `orbynd` binaries, for a Linux host where CI
-// runs no installer. The installer only knows macOS, so a `uname` shim answers Darwin; the archive, the
-// checksum, the launcher, the channels and the service are real. Nothing but a throwaway HOME is written.
+// A real run of scripts/install.sh with the real `orbyn` and `orbynd` binaries. On macOS nothing is faked.
+// On Linux the installer only knows macOS, so a `uname` shim answers Darwin; the archive, the checksum,
+// the launcher, the channels and the service are real. Nothing but a throwaway HOME is written.
 // Usage: node scripts/install-real-run.mjs <dir with built orbyn and orbynd>
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { arch, platform, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packCli } from "./pack-cli.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
 const binaries = resolve(process.argv[2] ?? "");
-const target = "x86_64-apple-darwin";
+const onMac = platform() === "darwin";
+const target = onMac && arch() === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
 const root = mkdtempSync(join(tmpdir(), "orbyn-real-install-"));
 const requests = [];
 let service;
@@ -39,8 +40,11 @@ try {
 
   const shim = join(root, "shim");
   mkdirSync(shim);
-  writeFileSync(join(shim, "uname"), `#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; *) echo Darwin ;; esac\n`);
-  chmodSync(join(shim, "uname"), 0o755);
+  if (!onMac) {
+    writeFileSync(join(shim, "uname"), `#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; *) echo Darwin ;; esac\n`);
+    chmodSync(join(shim, "uname"), 0o755);
+  }
+  console.log(`platform: ${onMac ? "real macOS, no uname shim" : "uname shim"}; target ${target}`);
 
   // Asynchronous on purpose: a blocking spawn would stop this process from answering the installer's download.
   const run = (command, args, env) =>
