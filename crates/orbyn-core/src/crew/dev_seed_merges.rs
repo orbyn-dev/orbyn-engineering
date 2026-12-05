@@ -44,11 +44,11 @@ pub struct DevSeedMerge {
     pub files: Option<u32>,
     #[serde(default)]
     pub lines: Option<u32>,
-    /// A real commit that reverted the merge: the row is stored as already reverted.
     /// A model of the lead's engine the task's brief pins (`assigned_by` the lead), so a later fix task of the row can be
     /// routed to an engine whose models are known (the fake engine lists `default`). The brief pins none when absent.
     #[serde(default)]
     pub pin_model: Option<String>,
+    /// A real commit that reverted the merge: the row is stored as already reverted.
     #[serde(default)]
     pub reverted_commit: Option<String>,
     #[serde(default)]
