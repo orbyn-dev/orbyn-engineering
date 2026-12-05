@@ -424,3 +424,31 @@ fn a_real_worker_shell_cannot_find_the_cli_or_the_data_folder_and_keeps_the_rest
 fn contains(text: &str, wanted: &str) -> bool {
     text.to_lowercase().contains(&wanted.to_lowercase())
 }
+
+/// The system config Git was built with is one of the files the person's own later Git reads, so the read-only list names it when the
+/// core's environment names none, and the core's own `GIT_CONFIG_SYSTEM` instead when it does. The folder is a fake one: a real
+/// `/etc` write cannot be tested, and the list is what the profile is made from on every platform.
+#[test]
+fn the_system_git_config_is_on_the_read_only_list() {
+    use super::read_only::UserGit;
+    let dir = crate::testing::TempDir::new();
+    let etc = dir.path().join("fake-etc");
+    std::fs::create_dir_all(&etc).unwrap();
+    let built_in = etc.join("gitconfig");
+    let named = etc.join("named-gitconfig");
+    let home = dir.path().join("home");
+
+    let mut user = UserGit::build(&|_| None, built_in.clone());
+    user.homes = vec![home.clone()];
+    let paths = user.paths().unwrap();
+    assert!(paths.contains(&built_in), "{paths:?}");
+
+    let mut user = UserGit::build(
+        &|name| (name == "GIT_CONFIG_SYSTEM").then(|| named.clone()),
+        built_in.clone(),
+    );
+    user.homes = vec![home];
+    let paths = user.paths().unwrap();
+    assert!(paths.contains(&named), "{paths:?}");
+    assert!(!paths.contains(&built_in), "{paths:?}");
+}
