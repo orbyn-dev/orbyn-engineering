@@ -86,6 +86,8 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   /** What is being confirmed, with the tab the menu was opened for: a tab list change must not move it to another tab. */
   const [confirming, setConfirming] = useState<{ kind: ClearKind; tabId: string } | null>(null);
   const [clearing, setClearing] = useState(false);
+  /** The clear in flight, read by a Try again from an older render. */
+  const clearRunning = useRef(false);
   const recent = useUi((state) => state.recentUrls);
   const waiting = useUi((state) => state.previewRequest);
   const searchEngine = useUi((state) => state.previewSearchEngine);
@@ -153,7 +155,8 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   };
   /** Clears after the person confirmed. A failure keeps the page as it is and offers Try again; a success says the page reloaded. */
   const clear = async (kind: ClearKind, tabId: string) => {
-    if (clearing) return;
+    if (clearRunning.current) return;
+    clearRunning.current = true;
     setClearing(true);
     try {
       await clearPreview(threadId, tabId, kind === "cookies" ? { cookies: true } : { cache: true });
@@ -162,6 +165,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
     } catch (failure) {
       pushToast(`Couldn't clear ${kind}. ${toFailure(failure).message}`, "failed", { label: "Try again", run: () => void clear(kind, tabId) });
     } finally {
+      clearRunning.current = false;
       setClearing(false);
       setConfirming(null);
     }
