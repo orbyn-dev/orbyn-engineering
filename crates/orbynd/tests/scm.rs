@@ -118,7 +118,9 @@ case "$*" in
   api*/issues/*/timeline*) echo '[{"id":1,"event":"labeled","actor":{"login":"me"}}]' ;;
   api*/pulls/*/files*) echo '[{"filename":"a.rs","status":"changed","additions":1,"deletions":2,"patch":"@@"},{"filename":"b.rs","status":"removed","additions":0,"deletions":1}]' ;;
   api*/pulls/*/reviews*--input*) cat >> "$GH_LOG" ;;
-  api*assignees*) echo '[{"login":"sam"}]' ;;
+  api*/pulls/*/commits*) echo '[{"sha":"aaa111","author":{"login":"sam"},"commit":{"message":"First change","author":{"name":"Sam"},"committer":{"date":"2026-01-02T03:04:05Z"}}},{"sha":"bbb222","author":null,"commit":{"message":"Second change","author":{"name":"Kim"},"committer":{"date":"2026-01-03T03:04:05Z"}}}]' ;;
+  api*/commits/*) echo '{"sha":"aaa111","files":[{"filename":"a.rs","status":"modified","additions":2,"deletions":1,"patch":"@@ -1 +1,2 @@"},{"filename":"c.rs","status":"added","additions":4,"deletions":0}]}' ;;
+  api*assignees*) echo '[{"login":"sam","name":"Sam Lee"},{"login":"kim"}]' ;;
 esac
 "#;
 
@@ -1230,3 +1232,6 @@ mod forges;
 
 #[path = "scm/details.rs"]
 mod details;
+
+#[path = "scm/candidates_revisions.rs"]
+mod candidates_revisions;
