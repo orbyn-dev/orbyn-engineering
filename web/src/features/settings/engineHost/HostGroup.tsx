@@ -1,33 +1,9 @@
-import { useRef, useState } from "react";
-import { Button } from "../../../ui/controls";
-import { type HostRow, engineHostApi, useEngineHosts, listLine } from "../../enginehost";
-import { HostChip, reasonOf } from "./HostParts";
+import { useEngineHosts, listLine } from "../../enginehost";
+import { HostChip, TryAgain } from "./HostParts";
 import "./engineHost.css";
 
 /** The first letter of an engine's name, as the provider rows' mark. */
 const mark = (name: string) => name.trim().charAt(0).toUpperCase();
-
-/** Try again: the one action on this group, one request per click. It stays on the row if the request fails. */
-function TryAgain({ row, onDone }: { row: HostRow; onDone(): void }) {
-  const pending = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const click = async () => {
-    if (pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setError(null);
-    try { await engineHostApi().retry(row.id); onDone(); }
-    catch (failure) { setError(reasonOf(failure)); }
-    finally { pending.current = false; setBusy(false); }
-  };
-  return (
-    <>
-      <Button small busy={busy} onClick={() => void click()}>Try again</Button>
-      {error ? <p className="field-error eh-row-error" role="alert">{error}</p> : null}
-    </>
-  );
-}
 
 /**
  * The Engine host group at the end of the Providers page: one row per engine family, with its state chip and one

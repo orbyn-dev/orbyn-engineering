@@ -5,7 +5,11 @@ import type { RequestedReviewer } from "./RequestedReviewer";
  * What the base list leaves out, for one pull request. A field is absent when it is
  * unknown, never zero or partial.
  */
-export type PullDetails = { project_id: string, number: bigint, 
+export type PullDetails = { project_id: string, 
+/**
+ * The repository the entry asked for; absent for the project's own folder.
+ */
+repo_id?: string, number: bigint, 
 /**
  * When the pull request was opened, as the forge writes it.
  */

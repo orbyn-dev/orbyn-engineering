@@ -2,6 +2,7 @@ import { lazy } from "react";
 
 // Front door: the only module other features import from devices.
 export { DevicesPanel } from "./DevicesPanel";
+export { useAgentWaiting } from "./agent/AgentRequests";
 export { DevicesFloat } from "./FloatingDevice";
 export { devicesApi, setDevicesApi, useDevices, useDevicesEntry, useDevicesOffered, useApiVersion, type DevicesEntry } from "./api";
 export { devicesLivePlannedApi, devicesPlannedApi, setDevicesPlannedApi, usePlannedApiVersion, usePlannedSupport } from "./planned";

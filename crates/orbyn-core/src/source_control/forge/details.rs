@@ -280,6 +280,7 @@ pub(super) fn parse_details(
                 *number,
                 PullDetails {
                     project_id: project_id.to_owned(),
+                    repo_id: None,
                     number: *number,
                     created_at,
                     requested_reviewers,
