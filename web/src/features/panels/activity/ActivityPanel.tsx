@@ -78,7 +78,7 @@ export function ActivityPanel({ threadId }: { threadId: string }) {
           {newest.slice(0, limit).map((entry) => (
             <Row key={`${entry.seq}-${entry.label}`} entry={entry} failed={entry.call ? failedCalls.get(entry.call) : undefined} threadId={threadId} format={timestampFormat} />
           ))}
-          {more ? <li ref={end} aria-hidden className="timeline-end" /> : null}
+          {more ? <li ref={end} aria-hidden /> : null}
         </ol>
       )}
     </>
