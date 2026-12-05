@@ -393,7 +393,7 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   `{models: [{id: "provider/model", name, provider, efforts: [{id, label, isDefault?}], defaultEffort?}]}`. A model's efforts are Pi's thinking levels
   it can take: none without `reasoning`; a `null` in its `thinkingLevelMap` removes a level; `xhigh` and `max` appear only when the map names them.
   Only the active model gets a `defaultEffort` (Pi's current level, moved to the nearest offered one). An inventory without a list or a model
-  without provider and id is an engine error. The core does not read this result yet (`HostDriver::models` still answers none for Pi).
+  without provider and id is an engine error. The core reads it in `HostDriver::models` (same mapping as ACP: thinking levels become the `effort` option); a failed request reaches the caller as an error, and a host without `models` leaves Pi with no catalog.
 - **Loss.** A Pi process that exits, closes its output, never answers the idle probe, or starts agent work outside a run ends the open run
   `failed` with `threadDisposition: "broken"` and the session must be opened again.
 
