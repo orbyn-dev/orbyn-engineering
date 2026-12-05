@@ -129,9 +129,10 @@ function watch(page: Page, secrets: string[]) {
     secrets.some((secret) => text.includes(secret));
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (!url.pathname.startsWith("/api/")) return;
     const data = request.postData() ?? "";
+    // Every request is searched, whatever its host or path; only recording a write is limited to the service's own routes.
     if (
+      url.pathname.startsWith("/api/") &&
       request.method() !== "GET" &&
       /\/(connect|disconnect|issue-tracker)$/.test(url.pathname)
     )
@@ -141,12 +142,12 @@ function watch(page: Page, secrets: string[]) {
         body: data === "" ? undefined : JSON.parse(data),
       });
     if (carries(request.url()))
-      leaks.push(`url ${request.method()} ${url.pathname}`);
+      leaks.push(`url ${request.method()} ${url.host}${url.pathname}`);
     if (
       carries(data) &&
       !/^\/api\/issues\/trackers\/[a-z_]+\/connect$/.test(url.pathname)
     )
-      leaks.push(`body ${request.method()} ${url.pathname}`);
+      leaks.push(`body ${request.method()} ${url.host}${url.pathname}`);
   });
   page.on("response", (response: Response) => {
     const url = new URL(response.url());
