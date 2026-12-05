@@ -231,7 +231,7 @@ One `pi` process per open session. `confinement.argvPrefix` prefixes the command
 (for example `--provider`, `--model`, `--no-extensions`); the host refuses `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`,
 `--approve` and `--api-key` (a key in argv is visible to every process: credentials come in the environment the core allows) and positional
 prompts. `options.model` (`provider/model`, resolved through the pairs Pi reports) and `options.effort` (Pi's thinking level) are applied at
-`open` and on each `send`, and only when Pi's own `get_state` says they differ. `fork` is `unsupported`.
+`open` and on each `send`, and only when Pi's own `get_state` says they differ. `open` with `operation: "fork"` is `unsupported`; the `fork` request copies an open session (below).
 
 **Pi has no approval gate of its own.** T3 Code gets one by injecting an extension of its own (a permission hook over `ctx.ui.confirm`); this
 host injects nothing and invents nothing, so a Pi session runs its tools unattended inside the core's confinement. There are no `permission` or
@@ -245,14 +245,14 @@ message list, which repeats the conversation), the run ending once after `agent_
 compacting, nothing queued), token usage summed from the assistant `message_end` events, the turn id (the run's first user message entry, sent
 in a `session` frame before `runDone`), multi-turn, steer (`prompt` with `streamingBehavior: "steer"`: `queued` when Pi queues it),
 cancel (`clear_queue`, then `abort`), `/compact [instructions]` as its own run (Pi's `compact` command; a refusal such as "Nothing to
-compact" is a failed run), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
-list after a resume, model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
+compact" is a failed run), `models` (with a `sessionId` from that open Pi, else a throwaway `pi --mode rpc --no-session --offline`: `get_state`, then `get_available_models`, thinking levels from each model's `thinkingLevelMap`), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
+list after a resume, `fork` (a throwaway `pi --mode rpc --offline --no-extensions --no-tools --fork <file>` cut before the turn after `atTurn`, as T3's `forkSessionIntoCwd`; tested with the recorded `fork` and `get_state` replies, no recording holds a `--fork` process), `usage` (the last run's total and Pi's `get_session_stats` counters, tested with the recorded replies), attachments (by path: a gif, jpeg, png or webp up to 10 MiB also goes as the prompt's `images`, every attachment is listed by path in the text, as T3 does; the frame is T3's, tested without a recording of it), `readHistory` (Pi's `get_messages`: the active branch's messages unchanged; the reply shape is T3's `readThreadSnapshot`, no recording holds it, so it is tested with the messages T3 recorded), model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
 
 Not done, so Planned: any run against a real `pi` or model turn (nothing here has run against one; the meaning of `--approve` in Pi is unobserved,
 which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
 unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
-bridge); `usage` and a host-wide `models` (`models` answers only for an open session, from `get_available_models` and `get_state`; `usage.ts`, `modelCapabilities.ts`, `status.ts`);
-text generation (`textGeneration.ts`); `readHistory` (`get_messages`); `fork` and `open` `operation: "fork"`; attachments and images; slash commands
+bridge); the account-wide `usage.ts` reader of Pi's session files (not an RPC; `usage` here is per session); the core reading the `models` result (the host answers it, see the protocol; `textGeneration.ts`, `modelCapabilities.ts` beyond the thinking levels and the `get_commands` skills probe are not ported);
+text generation (`textGeneration.ts`); `open` `operation: "fork"` (the core's contract for it is unsettled) and T3's recovery of a fork target from sibling session files; images on a steer; slash commands
 and skills discovery (`get_commands`); holding a prompt while Pi compacts on its own (Pi refuses prompts then; the send fails); subagent and async-run
 widgets; rollback targets inside a run (a steered message is a turn of its own after a resume); Windows launchers (`.cmd` under `cmd.exe`) are
 unit tested with injected platform checks only, no Windows run.
