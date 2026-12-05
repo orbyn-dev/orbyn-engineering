@@ -15,7 +15,8 @@ use orbyn_contracts::{FileDiff, HunkStaging};
 /// hunk, context lines and "\ No newline at end of file" markers are not changes.
 fn changed_lines(patch: &str) -> Vec<Vec<&str>> {
     let mut hunks: Vec<Vec<&str>> = Vec::new();
-    for line in patch.lines() {
+    // Split on '\n' only: `lines()` would also drop the '\r' that is part of a changed line's text.
+    for line in patch.split('\n') {
         if line.starts_with("@@ ") {
             hunks.push(Vec::new());
         } else if let Some(hunk) = hunks.last_mut()

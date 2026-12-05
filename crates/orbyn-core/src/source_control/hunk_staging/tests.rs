@@ -93,3 +93,26 @@ async fn nothing_staged_marks_every_hunk_unstaged() {
     let files = diff(dir.path(), None).await.unwrap();
     assert_eq!(staging(&files, "b.txt"), [Unstaged]);
 }
+
+#[test]
+fn a_carriage_return_is_part_of_the_changed_line() {
+    let working = format!("{HEADER}@@ -1,1 +1,1 @@\n-old\n+new\n");
+    let cached = format!("{HEADER}@@ -1,1 +1,1 @@\n-old\r\n+new\r\n");
+    assert_eq!(classify(&working, &cached), [Unstaged]);
+}
+
+#[tokio::test]
+async fn a_custom_diff_prefix_does_not_hide_a_staged_file() {
+    let dir = TempDir::new();
+    repo(dir.path()).await;
+    git(dir.path(), &["config", "diff.srcPrefix", "old/"])
+        .await
+        .unwrap();
+    git(dir.path(), &["config", "diff.dstPrefix", "new/"])
+        .await
+        .unwrap();
+    std::fs::write(dir.path().join("b.txt"), "b2\n").unwrap();
+    git(dir.path(), &["add", "b.txt"]).await.unwrap();
+    let files = diff(dir.path(), None).await.unwrap();
+    assert_eq!(staging(&files, "b.txt"), [Staged]);
+}
