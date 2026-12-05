@@ -157,7 +157,6 @@ export function createDeviceToolsApiMock(init: {
   let elements: DeviceElements = deviceElementsFixture();
   let elementsFail: string | null = null;
   let elementsGate: Promise<void> | null = null;
-  let elementsRelease: (() => void) | null = null;
   const elementReads: string[] = [];
   const writes: DeviceToolChange[] = [];
   const pushes: PushRequest[] = [];
@@ -171,13 +170,10 @@ export function createDeviceToolsApiMock(init: {
     setElements(next) { elements = structuredClone(next); },
     failNextElements(code) { elementsFail = code; },
     holdNextElements() {
-      elementsGate = new Promise<void>((resolve) => { elementsRelease = resolve; });
-      return () => {
-        const go = elementsRelease;
-        elementsGate = null;
-        elementsRelease = null;
-        go?.();
-      };
+      // The release is bound to this hold: it cannot release or clear a later one, and the read that starts next takes the gate.
+      let release!: () => void;
+      elementsGate = new Promise<void>((resolve) => { release = resolve; });
+      return () => release();
     },
     readState: () => clone(state),
     setState(next) { state = clone(next); },
@@ -215,8 +211,10 @@ export function createDeviceToolsApiMock(init: {
     },
     async elements(id) {
       elementReads.push(id);
-      await wait();
+      // Taken when the read starts, so a read of another device started later is not held by this one.
       const held = elementsGate;
+      elementsGate = null;
+      await wait();
       if (held) await held;
       const code = take(elementsFail);
       elementsFail = null;

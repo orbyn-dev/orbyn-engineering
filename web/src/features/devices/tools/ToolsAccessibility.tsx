@@ -98,7 +98,7 @@ function ElementsList({ deviceId }: { deviceId: string }) {
       <div className="dt-row">
         <div className="dt-row-label">
           <b>Elements on screen</b>
-          <small>{summary}</small>
+          <small role="status">{summary}</small>
         </div>
         <Button small disabled={reading} onClick={() => void readAgain()}>Read again</Button>
       </div>
