@@ -137,14 +137,16 @@ const piCatalog = {
       id: "anthropic/claude-sonnet-4",
       name: "Claude Sonnet 4",
       provider: "anthropic",
+      isDefault: true,
       efforts: [
         { id: "low", label: "Low" },
         { id: "medium", label: "Medium", isDefault: true },
         { id: "high", label: "High" },
+        { id: "xhigh", label: "Extra High" },
       ],
       defaultEffort: "medium",
     },
-    { id: "openrouter/plain", name: "Plain", provider: "openrouter", efforts: [] },
+    { id: "openrouter/plain", name: "Plain", provider: "openrouter", isDefault: false, efforts: [] },
   ],
 };
 

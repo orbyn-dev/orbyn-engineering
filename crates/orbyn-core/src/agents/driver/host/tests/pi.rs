@@ -451,9 +451,11 @@ async fn pi_models_come_from_the_host_with_their_thinking_levels_as_efforts() {
         [
             ("low", "Low", false),
             ("medium", "Medium", true),
-            ("high", "High", false)
+            ("high", "High", false),
+            ("xhigh", "Extra High", false)
         ]
     );
+    assert!(catalog.models[0].is_default && !catalog.models[1].is_default);
     assert!(catalog.models[1].options.is_empty());
     rig.pool.shutdown().await;
 }
