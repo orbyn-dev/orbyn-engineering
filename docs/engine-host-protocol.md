@@ -392,12 +392,15 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   is a new session file, returned as an optional `engineSessionId` in the result `{ok, engineSessionId?}` (ignorable by a core that does not read it;
   the core must store it, or the next `open` `resume` names the old file). `{ok: false}` when a Pi extension cancels the fork; an unknown turn is
   `invalid_request`. After a reopen the turn list is rebuilt from Pi's entries with each user message as a turn.
-- **`models`** (host-wide, no session) starts a throwaway `pi --mode rpc --no-session --offline` (`--offline` is not added twice) with the request's
-  `cwd`, `piPath`, `args` (same checks as `open`), and `confinement`, asks `get_state` then `get_available_models`, stops the process and returns
-  `{models: [{id: "provider/model", name, provider, efforts: [{id, label, isDefault?}], defaultEffort?}]}`. A model's efforts are Pi's thinking levels
-  it can take: none without `reasoning`; a `null` in its `thinkingLevelMap` removes a level; `xhigh` and `max` appear only when the map names them.
-  Only the active model gets a `defaultEffort` (Pi's current level, moved to the nearest offered one). An inventory without a list or a model
-  without provider and id is an engine error. The core does not read this result yet (`HostDriver::models` still answers none for Pi).
+- **`models`** answers two ways through one catalog. With `{sessionId}` (an open session) it asks that session's Pi `get_available_models` and
+  `get_state`. Without a session it is host-wide: it starts a throwaway `pi --mode rpc --no-session --offline` (`--offline` is not added twice) with
+  the request's `cwd`, `piPath`, `args` (same checks as `open`) and `confinement`, asks `get_state` then `get_available_models`, and stops the
+  process. Both return `{models: [{id: "provider/model", name, provider, isDefault, efforts: [{id, label, isDefault?}], defaultEffort?}]}`:
+  `id` is the slug `open.options.model` takes, `isDefault` marks the model Pi has selected now. A model's efforts are Pi's thinking levels it can
+  take (labels Off, Minimal, Low, Medium, High, Extra High, Max): none without `reasoning`; a `null` in its `thinkingLevelMap` removes a level;
+  `xhigh` and `max` appear only when the map names them. Only the active model gets a `defaultEffort` (Pi's current level, moved to the nearest
+  offered one) and the matching effort's `isDefault`. An inventory without a list or a model without provider and id is an engine error; an
+  unknown `sessionId` is `invalid_request`. The core does not read this result yet (`HostDriver::models` still answers none for Pi).
 - **`fork`** `{sessionId, atTurn?}` copies the open session into a new session file and answers `{engineSessionId}`; the open session is untouched and no new session is
   opened (the core opens the copy with `open` `resume`). It starts a throwaway `pi --mode rpc [launch args without --tools, --exclude-tools and --extension] --offline --no-extensions --no-tools --fork <session file>`
   (T3 `forkSessionIntoCwd`; the process has the session's working folder, prefix and environment), sends `fork {entryId}` for the first user message after `atTurn`
