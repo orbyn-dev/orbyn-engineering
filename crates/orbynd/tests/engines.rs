@@ -516,12 +516,14 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         .as_str()
         .unwrap()
         .to_owned();
-    // fx and DeepSeek are not verified to ask before an edit (`asks: false` in known.rs), so they offer only no
-    // approvals: the fx Supervised/Auto matrix of `permission_modes::offered` is not what the service reports.
+    // DeepSeek is not verified to ask before an edit (`asks: false` in known.rs), so it offers only no approvals.
+    // fx asks through `acp --ask`, so it reports the Supervised, Auto and Full access matrix of `permission_modes::offered`.
     let none = json!(["no_approvals"]);
+    let fx_modes = json!(["supervised", "auto", "full_access"]);
     let every_mode = json!(["supervised", "auto_edits", "auto", "full_access"]);
     for (id, expected_args, expected_modes) in [
-        ("fx", json!(["acp"]), none.clone()),
+        // A new thread is Supervised, and fx's own ask mode is a launch flag.
+        ("fx", json!(["acp", "--ask"]), fx_modes),
         ("kimi", json!(["acp"]), every_mode.clone()),
         ("deepseek", json!(["--profile", "acp"]), none.clone()),
         ("commandcode", json!(["acp"]), every_mode.clone()),
@@ -552,7 +554,7 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         );
 
         // The fake agent answers `acp`, `--acp` (Cline), `--profile acp` (DeepSeek) and Grok's `--no-auto-update ... agent stdio`, so every
-        // listed engine runs. fx stops at its notice below; DeepSeek never asks either, so its notice is accepted first.
+        // listed engine runs. DeepSeek never asks, so its notice is accepted first.
         let thread = service.thread(&project, id).await;
         if id == "deepseek" {
             let (code, ack) = service
@@ -567,18 +569,6 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
                 .patch(&thread, json!({ "permission_mode": "no_approvals" }))
                 .await;
             assert_eq!(code, 200, "{saved}");
-        }
-        if id == "fx" {
-            // fx has a notice to accept first, so its first run is refused until the project accepts it.
-            let (code, body) = service
-                .send(
-                    &format!("/api/threads/{thread}/runs"),
-                    json!({ "prompt": "hello" }),
-                )
-                .await;
-            assert_eq!(code, 409, "{body}");
-            assert_eq!(body["code"], "engine_notice_required", "{body}");
-            continue;
         }
         service.admit(&thread, "hello").await;
         assert_eq!(service.finished(&thread).await, "completed", "{id}");
@@ -623,7 +613,7 @@ async fn the_provider_list_labels_what_was_found_and_lists_what_is_not_built() {
             .unwrap_or_else(|| panic!("no {id} row in {list}"))
     };
     assert_eq!(row("fx")["group"], "found");
-    assert_eq!(row("fx")["labels"], json!(["unmanaged", "not_verified"]));
+    assert_eq!(row("fx")["labels"], json!(["not_verified"]));
     assert_eq!(row("kimi")["labels"], json!(["not_verified"]));
     assert_eq!(row("kimi")["group"], "more");
     assert_eq!(row("fx")["openable"], false);

@@ -2,7 +2,7 @@
 //! on this machine, and its own login stays its own: an agent that is not signed in
 //! says so when it runs. Muse Code has no ACP mode, so only the engine host starts it.
 
-use orbyn_contracts::{CustomEngine, EngineTier};
+use orbyn_contracts::{CustomEngine, EngineTier, PermissionMode};
 
 use super::instances::LOCAL_ACP_DRIVER;
 use crate::error::{CoreError, Result};
@@ -104,9 +104,10 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         programs: &["fx"],
         args: &["acp"],
         env: &[],
-        // Its starting mode is unobserved, and its automatic mode writes without
-        // asking, so it stays labelled until a run shows it asks.
-        asks: false,
+        // Plain `acp` starts in the mode fx saved, `auto` unless changed, which writes without asking. `--ask` is
+        // its ask mode, where a write raised `session/request_permission` (fx 0.0.18). Every run states its
+        // mode at launch (`mode_args`), so a saved `full-access` never leaks into a Supervised run.
+        asks: true,
         // The `fx` JSON viewer from npm or Homebrew has the same name.
         not_from: &["node_modules/fx", "Cellar/fx"],
     },
@@ -319,6 +320,18 @@ const CLINE_THINKING: EffortLaunch = EffortLaunch {
     levels: &["none", "low", "medium", "high", "xhigh"],
 };
 
+/// Arguments an agent takes for the run's permission mode, when it chooses its mode on the command line. They
+/// follow the engine's `args`. Stating the mode outranks the one the agent saved for itself.
+pub fn mode_args(id: &str, mode: PermissionMode) -> &'static [&'static str] {
+    match (id, mode) {
+        // `fx acp --permission-mode <ask|auto|full-access>` and its shortcuts (https://fx.sh/docs/using-fx/acp).
+        ("fx", PermissionMode::Supervised) => &["--ask"],
+        ("fx", PermissionMode::Auto) => &["--auto"],
+        ("fx", PermissionMode::FullAccess) => &["--full-access"],
+        _ => &[],
+    }
+}
+
 pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
     (id == "cline").then_some(&CLINE_THINKING)
 }
@@ -470,6 +483,21 @@ mod tests {
     }
 
     #[test]
+    fn fx_asks_and_states_its_mode_at_launch() {
+        let fx = known_engine("fx").unwrap();
+        assert!(fx.asks, "fx acp --ask raised session/request_permission");
+        assert_eq!(fx.args, ["acp"]);
+        assert_eq!(mode_args("fx", PermissionMode::Supervised), ["--ask"]);
+        assert_eq!(mode_args("fx", PermissionMode::Auto), ["--auto"]);
+        assert_eq!(
+            mode_args("fx", PermissionMode::FullAccess),
+            ["--full-access"]
+        );
+        assert!(mode_args("fx", PermissionMode::AutoEdits).is_empty());
+        assert!(mode_args("kimi", PermissionMode::Supervised).is_empty());
+    }
+
+    #[test]
     fn only_the_engines_that_may_not_ask_are_marked() {
         let silent: Vec<_> = KNOWN_ENGINES
             .iter()
@@ -481,7 +509,6 @@ mod tests {
             [
                 "deepseek",
                 "droid",
-                "fx",
                 "glm",
                 "kiro",
                 "mistral-vibe",

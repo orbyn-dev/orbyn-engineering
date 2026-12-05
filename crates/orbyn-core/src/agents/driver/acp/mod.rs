@@ -300,9 +300,21 @@ impl AcpDriver {
         })
     }
 
-    /// The engine's own arguments, and its effort flag when it takes effort at launch and the level is one it knows.
-    fn launch_args(&self, effort: Option<&str>) -> Vec<OsString> {
+    /// The engine's own arguments, its permission-mode arguments, and its effort flag when it
+    /// takes effort at launch and the level is one it knows.
+    fn launch_args(
+        &self,
+        mode: orbyn_contracts::PermissionMode,
+        effort: Option<&str>,
+    ) -> Vec<OsString> {
         let mut args: Vec<OsString> = self.engine.args.iter().map(OsString::from).collect();
+        if let Some(known) = self.known {
+            args.extend(
+                crate::agents::engines::known::mode_args(known.id, mode)
+                    .iter()
+                    .map(OsString::from),
+            );
+        }
         let launch = self
             .known
             .and_then(|known| crate::agents::engines::known::effort_launch(known.id));
@@ -470,7 +482,7 @@ impl EngineDriver for AcpDriver {
             self.note_start_failure(&failure);
             *failure.error
         })?;
-        let args = self.launch_args(spec.effort.as_deref());
+        let args = self.launch_args(spec.mode, spec.effort.as_deref());
         let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
             worker_env(task, &self.engine.id, spec.model.as_deref())
         });

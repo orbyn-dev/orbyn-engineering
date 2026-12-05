@@ -1,5 +1,4 @@
-//! fx, an engine that never asks before it acts, found on PATH and driven through a real service:
-//! the one mode it lists, the notice a project accepts first, and what a saved mode outside it does.
+//! fx found on PATH and driven through a real service: the modes it lists, the mode flag every run launches with, and what a saved mode outside them does.
 
 mod support;
 
@@ -53,7 +52,7 @@ async fn run(service: &Service, thread: &str) -> (u16, Value) {
 }
 
 #[tokio::test]
-async fn fx_lists_only_no_approvals_and_needs_its_notice_before_its_mode() {
+async fn fx_lists_its_three_modes_and_states_the_run_mode_at_launch() {
     let dir = TempDir::new();
     let (service, project, thread) = fx_service(&dir).await;
 
@@ -65,66 +64,54 @@ async fn fx_lists_only_no_approvals_and_needs_its_notice_before_its_mode() {
         .find(|engine| engine["id"] == "fx")
         .expect("fx found on PATH");
     assert_eq!(fx["installed"], true);
+    assert_eq!(fx["capabilities"]["approvals"], true);
+    assert_eq!(fx["capabilities"]["managed"], true);
     assert_eq!(
         fx["capabilities"]["permission_modes"],
-        json!(["no_approvals"])
+        json!(["supervised", "auto", "full_access"])
     );
 
-    // The notice is unread, and the first run is refused with the engine and project beside the code.
-    let notice_path = format!("/api/projects/{project}/engines/fx/notice");
-    let notice = service.json(&notice_path).await;
-    assert_eq!(notice["acknowledged"], false, "{notice}");
-    let (code, body) = run(&service, &thread).await;
-    assert_eq!(code, 409, "{body}");
-    assert_eq!(body["code"], "engine_notice_required", "{body}");
-    assert_eq!(body["engine"], "fx", "{body}");
-    assert_eq!(body["project_id"], json!(project), "{body}");
-    assert_eq!(
-        body["message"], "Read and accept the fx notice for this project before the first run.",
-        "{body}"
-    );
+    // fx asks, so it has no never-asks notice to accept first.
+    let notice = service
+        .get(&format!("/api/projects/{project}/engines/fx/notice"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notice.status().as_u16(), 404);
 
-    // Accepting is idempotent and is what the next read reports.
-    let (code, first) = service
-        .send(&format!("{notice_path}/acknowledge"), json!(null))
-        .await;
-    assert_eq!(code, 200, "{first}");
-    assert_eq!(first["acknowledged"], true);
-    assert!(first["acknowledged_at"].is_string());
-    let (code, again) = service
-        .send(&format!("{notice_path}/acknowledge"), json!(null))
-        .await;
-    assert_eq!((code, &again), (200, &first));
-    assert_eq!(service.json(&notice_path).await, first);
-
-    // With the notice accepted, a thread saved Supervised or Auto-accept edits is refused: a never-asks engine does
-    // not run those Supervised, it asks the person to choose No approvals.
-    for mode in ["supervised", "auto_edits"] {
+    // The args of the last ACP launch after a run in `mode`.
+    async fn launched(service: &Service, thread: &str, mode: &str) -> Value {
         let (code, saved) = service
-            .patch(&thread, json!({ "permission_mode": mode }))
+            .patch(thread, json!({ "permission_mode": mode }))
             .await;
         assert_eq!(code, 200, "{saved}");
-        let (code, body) = run(&service, &thread).await;
-        assert_eq!(code, 409, "{mode}: {body}");
-        assert_eq!(body["code"], "engine_mode_refused", "{body}");
-        assert_eq!(body["engine"], "fx", "{body}");
-        assert_eq!(body["mode"], mode, "{body}");
-        assert_eq!(body["allowed"], json!(["no_approvals"]), "{body}");
+        service.admit(thread, "hello").await;
+        assert_eq!(service.finished(thread).await, "completed", "{mode}");
+        service
+            .launches()
+            .iter()
+            .rfind(|entry| entry["mode"] == "acp")
+            .expect("an ACP launch")["args"]
+            .clone()
     }
-
-    // Saved in the one mode fx lists, the run goes through the fake agent over ACP.
-    let (code, saved) = service
-        .patch(&thread, json!({ "permission_mode": "no_approvals" }))
-        .await;
-    assert_eq!(code, 200, "{saved}");
-    service.admit(&thread, "hello").await;
-    assert_eq!(service.finished(&thread).await, "completed");
-    let launches = service.launches();
-    let acp = launches
-        .iter()
-        .rfind(|entry| entry["mode"] == "acp")
-        .expect("an ACP launch");
-    assert_eq!(acp["args"], json!(["acp"]));
+    // Every run states fx's mode, which outranks the mode fx saved for itself. Auto-accept edits is not
+    // offered, so a thread saved with it runs Supervised.
+    assert_eq!(
+        launched(&service, &thread, "supervised").await,
+        json!(["acp", "--ask"])
+    );
+    assert_eq!(
+        launched(&service, &thread, "auto").await,
+        json!(["acp", "--auto"])
+    );
+    assert_eq!(
+        launched(&service, &thread, "full_access").await,
+        json!(["acp", "--full-access"])
+    );
+    assert_eq!(
+        launched(&service, &thread, "auto_edits").await,
+        json!(["acp", "--ask"])
+    );
     service.stop().await;
 }
 
@@ -133,7 +120,7 @@ async fn fx_lists_only_no_approvals_and_needs_its_notice_before_its_mode() {
 #[tokio::test]
 async fn fx_effort_is_the_sessions_config_option_chosen_per_model_and_sent_before_the_prompt() {
     let dir = TempDir::new();
-    let (service, project, thread) =
+    let (service, _project, thread) =
         fx_service_with(&dir, &[("ORBYN_FAKE_ACP_SESSIONS", "1")]).await;
 
     // The catalog reads each model's own options from a probe session; the large model reports effort.
@@ -144,16 +131,11 @@ async fn fx_effort_is_the_sessions_config_option_chosen_per_model_and_sent_befor
     assert_eq!(effort["id"], "config:effort", "{catalog}");
     assert_eq!(effort["values"][1]["id"], "max", "{catalog}");
 
-    let notice_path = format!("/api/projects/{project}/engines/fx/notice");
-    let (code, _) = service
-        .send(&format!("{notice_path}/acknowledge"), json!(null))
-        .await;
-    assert_eq!(code, 200);
     let (code, saved) = service
         .patch(
             &thread,
             json!({
-                "permission_mode": "no_approvals",
+                "permission_mode": "supervised",
                 "model": "acp-large",
                 "options": { "config:effort": "max" },
             }),
