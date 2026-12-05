@@ -243,7 +243,12 @@ impl Core {
     /// request number belongs to one repository.
     pub fn linked_threads(&self, project_id: &str, number: u64) -> Result<Vec<Thread>> {
         self.store.project(project_id)?;
-        self.store.threads_linked_to_pull(project_id, number)
+        let repo = crate::repos::asked_repo().unwrap_or_else(|| project_id.to_owned());
+        if repo != project_id && self.store.repo(project_id, &repo)?.is_none() {
+            return Err(CoreError::NotFound("repository".into()));
+        }
+        self.store
+            .threads_linked_to_repo_pull(project_id, &repo, number)
     }
 
     pub async fn pull_detail(&self, id: &str, number: u64) -> Result<PullRequestDetail> {
@@ -291,10 +296,7 @@ impl Core {
 
     /// A trusted project's folder and forge.
     pub(super) async fn pull_site(&self, project_id: &str) -> Result<(Project, Forge)> {
-        let project = self.store.project(project_id)?;
-        if !project.trusted {
-            return Err(CoreError::FolderUntrusted);
-        }
+        let project = self.repo_project(project_id)?;
         let forge = forge_of(Path::new(&project.path)).await?;
         self.ensure_host_enabled(forge)?;
         Ok((project, forge))
@@ -309,7 +311,7 @@ impl Core {
         refresh: bool,
     ) -> Result<Vec<PullRequest>> {
         check_state(&filter.state)?;
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         let key = crate::util::swr::key(&[
             &project.id,

@@ -9,7 +9,8 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Markdown } from "../../content";
-import { pullsApi } from "../api";
+import { pullsIn } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
 
 /** The guide names a commit, and the pull request has moved past it. */
 export const guideIsStale = (guide: Guide, headSha: string | null | undefined) =>
@@ -17,7 +18,8 @@ export const guideIsStale = (guide: Guide, headSha: string | null | undefined) =
 
 /** The review guide: the stops an agent wrote, in reading order. */
 export function PullGuide({ projectId, number, headSha }: { projectId: string; number: number; headSha?: string | null }) {
-  const state = useAsync(`pull-guide:${projectId}:${number}`, (signal) => pullsApi.guide(projectId, number, signal));
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const state = useAsync(`pull-guide:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.guide(projectId, number, signal));
   const engines = useWorkspace((store) => store.engines.data);
   const refreshAll = useWorkspace((store) => store.refreshAll);
   const pushToast = useUi((store) => store.pushToast);
@@ -38,7 +40,7 @@ export function PullGuide({ projectId, number, headSha }: { projectId: string; n
     }
     setBusy(true);
     try {
-      const thread = await pullsApi.writeGuide(projectId, number, engine);
+      const thread = await api.writeGuide(projectId, number, engine);
       await refreshAll();
       navigate({ name: "thread", id: thread.id });
     } catch (failure) {
@@ -53,7 +55,7 @@ export function PullGuide({ projectId, number, headSha }: { projectId: string; n
       return;
     }
     try {
-      const asked = await pullsApi.askAboutStop(projectId, number, engine, stop);
+      const asked = await api.askAboutStop(projectId, number, engine, stop);
       setDraft(asked.thread.id, asked.draft);
       await refreshAll();
       navigate({ name: "thread", id: asked.thread.id });

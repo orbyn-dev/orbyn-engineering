@@ -51,15 +51,15 @@ describe("couldNotStartItems", () => {
   it("makes a Could not start item with the reason and only Retry and Dismiss, and skips a card that did start", () => {
     const items = couldNotStartItems([card({ reason: REFUSED, engine: "codex" }), card({ id: "t2", could_not_start: false })]);
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ kind: "could_not_start", title: "Build it", from: "Task Build it · codex", cost: REFUSED, ref: "t1" });
+    expect(items[0]).toMatchObject({ kind: "could_not_start", title: "Build it", from: "Build it · codex", cost: REFUSED, ref: "t1" });
     expect(items[0]!.actions.map((a) => a.label)).toEqual(["Retry on another engine", "Dismiss"]);
     expect(items[0]!.actions.some((a) => a.key === "approve" || a.key === "deny")).toBe(false);
     // Its Dismiss addresses the field's own item: the task's id.
     expect(items[0]).toMatchObject({ serviceKind: "could_not_start", serviceId: "t1", dismissible: true });
   });
-  it("titles the item with the task's name, or its id when it has none", () => {
-    expect(couldNotStartItems([card({ name: "" })])[0]!.title).toBe("t1");
-    expect(couldNotStartItems([card({ name: "   " })])[0]).toMatchObject({ title: "t1", from: "Task t1" });
+  it("titles the item with the task's name, or \"A task\" when it has none, never its id", () => {
+    expect(couldNotStartItems([card({ name: "" })])[0]!.title).toBe("A task");
+    expect(couldNotStartItems([card({ name: "   " })])[0]).toMatchObject({ title: "A task", from: "A task", ref: "t1" });
   });
   it("says the worker never ran when the service gave no reason", () => {
     expect(couldNotStartItems([card()])[0]!.cost).toBe(NEVER_RAN);

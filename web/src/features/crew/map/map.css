@@ -46,6 +46,7 @@
 .mp-card-why { color: var(--color-muted); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-card-meta { display: flex; flex-wrap: nowrap; gap: 3px 10px; min-width: 0; overflow: hidden; color: var(--color-muted); font-size: 11.5px; }
 .mp-card-meta > span { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
+.mp-branch { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-elab-start { transform: translate(0, -50%); }
 .mp-pl { margin-left: 4px; height: 16px; flex: none; }
 .mp-spin { width: 11px; height: 11px; margin-right: 4px; border-radius: 50%; border: 1.6px solid var(--color-borderStrong); border-top-color: var(--color-textSoft); display: inline-block; animation: spin 900ms linear infinite; }

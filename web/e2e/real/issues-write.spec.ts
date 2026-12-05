@@ -19,7 +19,8 @@ let service: Service;
 const WINDOW = { width: 1500, height: 1000 };
 
 test.beforeAll(async () => {
-  ({ service } = await startProject({ forge: true, issues: true, fakeEngines: true }));
+  // builtUi: false: create and react are writes that need the dev-preview person key, which a production build lacks without a desktop shell
+  ({ service } = await startProject({ forge: true, issues: true, fakeEngines: true, builtUi: false }));
   await service.api("POST", "/api/issues/trackers/github/connect", { scope: "o/r" });
 });
 test.afterAll(() => service.stop());

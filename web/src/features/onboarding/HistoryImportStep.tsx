@@ -48,7 +48,7 @@ export function HistoryImportStep({
         <p className="welcome-quiet">
           {scanFailed
             ? "Orbyn couldn’t look for past sessions just now. Scan again, or finish and look later in Settings › Providers."
-            : "Orbyn didn’t find past sessions from Claude Code or Codex on this computer. You can look again later in Settings › Providers."}
+            : "Orbyn didn’t find past sessions from your coding agents on this computer. You can look again later in Settings › Providers."}
         </p>
         <div className="welcome-wizard-actions">
           <Button small disabled={scanning} onClick={onBack}>
@@ -78,14 +78,13 @@ export function HistoryImportStep({
   // A remount with no sessions while a task runs must observe that task, not show a ready state, so it
   // falls through to the progress view below.
   if (task === null && sessions.length > 0) {
-    const engines = engineNames(sessions);
     return (
       <>
         <h2 id="welcome-title" ref={heading} tabIndex={-1}>
           Bring in your agent history
         </h2>
         <p className="welcome-quiet">
-          {sessions.length} saved {sessions.length === 1 ? "session" : "sessions"} from {engines} will become threads in your trusted projects.
+          Orbyn found sessions your coding agents kept on this computer from before Orbyn. Choose the ones to import as threads. Nothing in the agents’ own history is changed.
         </p>
         <div className="welcome-wizard-actions">
           <Button small onClick={onBack}>
@@ -152,15 +151,4 @@ export function HistoryImportStep({
       </div>
     </>
   );
-}
-
-/** The distinct engines these sessions came from, display-cased and joined as a plain English list. */
-function engineNames(sessions: readonly HistorySession[]): string {
-  const seen: string[] = [];
-  for (const session of sessions) {
-    const name = session.engine.charAt(0).toUpperCase() + session.engine.slice(1);
-    if (!seen.includes(name)) seen.push(name);
-  }
-  if (seen.length <= 1) return seen[0] ?? "";
-  return `${seen.slice(0, -1).join(", ")} and ${seen[seen.length - 1]}`;
 }

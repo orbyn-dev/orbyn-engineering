@@ -5,6 +5,7 @@
 // the format it goes into.
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
+import type { FlowRunProof } from "../../../generated/FlowRunProof";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import { cellOf, decidedBy, plain } from "../flow/live/model";
 import { checkWord, findingStatusWord } from "../map/model";
@@ -113,6 +114,16 @@ export interface RunPageCheck {
   evidence: string[];
 }
 
+/** The checks a person ran on a head of the pull request (frame `runpage-stale`), as the run read stored them under that head. */
+export interface RunPageProof {
+  /** The full head the checks ran on, which the page compares with the pull request's own. */
+  head: string;
+  /** The verifier's verdict on that head. */
+  passed: boolean;
+  /** The checks of that run, in the page's order. */
+  checks: RunPageCheck[];
+}
+
 /** One step of the worker's own plan, cleaned again. `status` is one of the three words the service sends; anything else waits. */
 export interface RunPageStep {
   text: string;
@@ -128,6 +139,8 @@ export interface RunPagePull {
   head: string | null;
   /** The forge's own address for the pull request, from the run read. */
   url: string | null;
+  /** The newest proof stored for a head of this pull request; null when none ran or the read has none. */
+  proof: RunPageProof | null;
 }
 
 export interface RunPageModel {
@@ -238,6 +251,18 @@ const webAddress = (url: string | null | undefined): string | null => {
   return cleaned !== null && /^https?:\/\/\S+$/.test(cleaned) ? cleaned : null;
 };
 
+/** The stored proof, cleaned again. One whose head is not a hash or whose verdict is not `passed` or `failed` is ignored, never guessed at. */
+function proofOf(proof: FlowRunProof | null | undefined, finished: boolean): RunPageProof | null {
+  if (!proof || typeof proof.head !== "string" || !/^[0-9a-f]{7,64}$/i.test(proof.head)) return null;
+  if (proof.outcome !== "passed" && proof.outcome !== "failed") return null;
+  const checks = Array.isArray(proof.checks) ? proof.checks : [];
+  return {
+    head: proof.head.toLowerCase(),
+    passed: proof.outcome === "passed",
+    checks: brokeFirst(checks.slice(0, LIST_CAP).map((check) => checkOf(check, finished))),
+  };
+}
+
 /** What the page and the comment say, from one Flow task read and, when the service answers it, the run read. */
 export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage): RunPageModel {
   const { row } = detail;
@@ -253,6 +278,7 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
         commit: textOrNull(run.pull.commit, CAP.commit),
         head: textOrNull(run.pull.head, CAP.commit),
         url: webAddress(run.pull.url),
+        proof: proofOf(run.pull.proof, run.finished),
       }
     : null;
   return {
