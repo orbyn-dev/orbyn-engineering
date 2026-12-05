@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
 import { useAsync, toFailure } from "../../../lib/useAsync";
+import { useTerminalWaits } from "../../../product/state/terminalWaits";
+import { useWorkspace } from "../../../product/state/workspace";
 import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
@@ -80,6 +82,10 @@ export function useNeedsYou(project: string | null): NeedsState {
   const refused = useAsync("needs-could-not-start", (signal) => needsApi.couldNotStart(signal));
   const areas = useAsync(`needs-areas:${project ?? "none"}`, (signal) => (project ? crewApi.areas(project, signal) : Promise.resolve(NO_AREAS)), { keep: true });
   const notices = useSecondEngineNotices();
+  // Engine consoles that wait for the person come from the window's attention store, not from a read of this hook.
+  const terminalWaits = useTerminalWaits((state) => state.waits);
+  const threads = useWorkspace((state) => state.threads);
+  const [clock, setClock] = useState(() => Date.now());
   const reloadNotices = notices.reload;
   const quietNotices = notices.refreshQuietly;
   const quietStops = stops.refreshQuietly;
@@ -99,6 +105,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "hidden") return;
+      setClock(Date.now());
       // A read the timer starts keeps the list on screen and never turns a source into an error: only a person's retry does.
       void quietStops();
       void quietReview();
@@ -144,8 +151,9 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...(shared.data ? watchItems(shared.data.watch) : []),
       ...(areaRows && project ? autonomyItems(areaRows, project).filter((one) => !dismissedAutonomy.has(dismissKey(one.id))) : []),
       ...(notices.data ? secondEngineItems(notices.data) : []),
+      ...terminalAttentionItems(terminalWaits, (id) => threads[id]?.title ?? "", clock),
     ]);
-  }, [heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
+  }, [terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
   // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
   // with the shared read: until it answers, its entries stay.
   // A could-not-start row's hide is kept in the same list, so it is pruned only once its own read has answered too.
@@ -185,6 +193,8 @@ export function useNeedsYou(project: string | null): NeedsState {
   }, []);
   const dismiss = useCallback((id: string) => {
     setDismissFailure(null);
+    // A waiting terminal hides on this device only; the attention store remembers it until the terminal waits again with a new id.
+    if (id.startsWith("terminal:")) { useTerminalWaits.getState().dismiss(id.slice("terminal:".length)); return; }
     if (id.startsWith("second-engine:")) { dismissNotice(Number(id.slice("second-engine:".length))); return; }
     if (id.startsWith("autonomy:")) {
       setDismissedAutonomy((now) => {
