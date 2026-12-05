@@ -333,10 +333,8 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
     }));
 }
 
-/** The title of a wait the checks left to a person (`checks_undecided`): the service's sentence says no check could decide the task, and nobody asked anything. */
+/** The titles of a `task_needs_person` row: a wait the checks left to a person (`checks_undecided`, nobody asked anything), and a worker's question. */
 export const UNDECIDED_TITLE = "Needs your decision";
-
-/** The title of a worker's question. */
 export const QUESTION_TITLE = "Asked you a question";
 
 /** The sentence of the design when the service's question item carries no line of its own. */
