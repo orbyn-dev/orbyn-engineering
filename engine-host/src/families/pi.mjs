@@ -273,6 +273,15 @@ const usageOf = (u) =>
     ? { inputTokens: num(u, "input"), outputTokens: num(u, "output"), cachedInputTokens: num(u, "cacheRead"), reasoningTokens: num(u, "reasoning") }
     : undefined;
 
+/** The counters of a `get_session_stats` reply that have the expected type; null when there is none. */
+function piStats(data) {
+  const stats = {};
+  if (isObject(data?.tokens)) stats.tokens = data.tokens;
+  if (typeof data?.cost === "number" && Number.isFinite(data.cost)) stats.cost = data.cost;
+  if (isObject(data?.contextUsage)) stats.contextUsage = data.contextUsage;
+  return Object.keys(stats).length === 0 ? null : stats;
+}
+
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** `promise`, or undefined after `ms`; the timer never outlives either. */
@@ -336,7 +345,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
   return {
     name: "pi",
     sdk: { name: "pi --mode rpc", version: SDK_VERSION },
-    capabilities: ["steer", "rollback", "models", "readHistory"],
+    capabilities: ["steer", "rollback", "models", "usage", "readHistory"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
 
@@ -861,6 +870,18 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               } finally {
                 await closeProcess(session);
               }
+            }
+            case "usage": {
+              // The last finished run's total, plus Pi's own counters from `get_session_stats` (T3 adapter.ts tokenUsageFromStats).
+              const session = sessionOf(request.sessionId);
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              let stats = null;
+              try {
+                stats = piStats(await call(session, { type: "get_session_stats" }, probeTimeoutMs));
+              } catch (cause) {
+                if (session.broken) throw cause; // a lost Pi is an error; an older Pi without the command, or a slow one, only has no counters
+              }
+              return { usage: session.lastUsage ?? null, limits: null, stats };
             }
             case "readHistory": {
               // `get_messages` holds only the active branch (T3 adapter.ts readThreadSnapshot); the messages go back as Pi shaped them.

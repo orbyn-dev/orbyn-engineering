@@ -77,7 +77,7 @@ one `response` frame with the same `id`, except `send`, whose response comes whe
 | `fork` | `sessionId`, `atTurn?` | `{engineSessionId}` |
 | `readHistory` | `sessionId` | list of messages (family-shaped, mapped by the core) |
 | `readSubagent` | `sessionId`, `agentId`, `limit?` (1 to 5000) | list of one subagent's messages (family-shaped, mapped by the core) |
-| `usage` | `sessionId` (optional for the Cursor, Muse and Codex families, which also answer account-wide) | context and cost counters. Cursor, Muse and Codex: `{usage, limits}`, see below |
+| `usage` | `sessionId` (optional for the Cursor, Muse and Codex families, which also answer account-wide; required for Pi) | context and cost counters. Cursor, Muse and Codex: `{usage, limits}`, see below. Pi: `{usage, limits: null, stats}`, see the Pi family |
 | `models` | none (host-wide; Muse takes optional `cwd`, `musePath`, `confinement` for its throwaway process; Codex takes optional `cwd`, `codexPath`, `env`, `confinement`; ACP takes optional `agent`, `cwd`, `confinement`, or an open `sessionId` for that session's catalog) | model list with efforts and capabilities. Cursor, Muse and Codex: `{models, account?}`, see below. ACP: `{models}`, see the ACP family below |
 | `closeSession` | `sessionId` | `null` |
 | `probe` | `sessionId`, `kind` (`confinement`) | `{refused: [...], allowed: [...]}`: the host runs a scripted attempt to write outside the roots and read a forbidden path through the engine and reports which were refused; the Crew probe per family and the Codex confinement probe use it |
@@ -362,7 +362,7 @@ beta, with a subagent transcript panel.
 
 Family `pi` (`src/families/pi.mjs`) speaks Pi's own newline-delimited JSON RPC (`pi --mode rpc`; not ACP) to one `pi` process per open
 session, the person's own binary (`options.piPath`, default `pi`; never bundled). It is registered only when `ORBYN_ENGINE_HOST_PI=1`; the core
-reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer`, `rollback`, `models` and `readHistory`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
+reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer`, `rollback`, `models`, `usage` and `readHistory`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
 provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725430b515b44e1551544af`).
 
 - **No approval gate.** Pi has none of its own (T3 injects an extension for it; this host does not). The family never sends a `permission`
@@ -394,6 +394,11 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   it can take: none without `reasoning`; a `null` in its `thinkingLevelMap` removes a level; `xhigh` and `max` appear only when the map names them.
   Only the active model gets a `defaultEffort` (Pi's current level, moved to the nearest offered one). An inventory without a list or a model
   without provider and id is an engine error. The core does not read this result yet (`HostDriver::models` still answers none for Pi).
+- **`usage`** `{sessionId}` (required; Pi has no account-wide read) answers `{usage, limits, stats}`: `usage` is the session's last finished run total (or `null`),
+  `limits` is always `null` (Pi reports no rate-limit windows), `stats` is `{tokens?, cost?, contextUsage?}` copied from `get_session_stats`
+  (`tokens` `{input, output, cacheRead, cacheWrite, total}`, `cost` a number, `contextUsage` `{tokens, contextWindow, percent}`; each only when it has that type) or
+  `null` when Pi cannot answer (an older Pi, a timeout). A lost Pi is `session_lost`. Shape from the recorded Pi 1.0.0 replies; T3's own `usage.ts` reads
+  Pi's session files instead and is not ported.
 - **`readHistory`** `{sessionId}` sends `get_messages` and returns its `messages` unchanged (Pi's own message objects: `role`, `content` blocks, `timestamp`;
   active branch only, so no abandoned branch leaks). A reply without a list is an engine error; more than 6 MiB of JSON is `HistoryTooLarge`
   (kind `host`). The reply shape follows T3's `readThreadSnapshot`; no recording holds `get_messages`, so tests use the messages T3 recorded.

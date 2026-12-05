@@ -114,7 +114,7 @@ test("hello names the family and the requests it implements; there is no permiss
   assert.equal(hello.family, "pi");
   assert.equal(hello.sdk.name, "pi --mode rpc");
   assert.equal(hello.sdk.version, SDK_VERSION);
-  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models", "readHistory"]);
+  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models", "usage", "readHistory"]);
 });
 
 test("simple: one prompt streams Pi's own events and ends once as completed with its token usage and turn id", async () => {
@@ -977,7 +977,7 @@ test("the host starts the pi family only with ORBYN_ENGINE_HOST_PI=1", () => {
   assert.equal(on.status, 0);
   const hello = JSON.parse(on.stdout.split("\n")[0]);
   assert.equal(hello.family, "pi");
-  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models", "readHistory"]);
+  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models", "usage", "readHistory"]);
 });
 
 // ---- readHistory: get_messages (no recording holds it; the reply shape is T3's readThreadSnapshot, the messages are recorded) ----
@@ -1019,4 +1019,64 @@ test("readHistory: no message list is an engine error, a huge one HistoryTooLarg
   const tooLarge = await big.h.request({ type: "readHistory", sessionId: "s" });
   assert.equal(tooLarge.ok, false);
   assert.equal(tooLarge.error.cause.name, "HistoryTooLarge");
+});
+
+// ---- usage: get_session_stats (recorded in multi_turn, thread_rollback and pi_compaction) ---------------------------------------
+
+/** The `get_session_stats` replies of a recording, as Pi sent them. */
+const recordedStats = (name) =>
+  readFileSync(fixture(name), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((e) => e.type === "emit_inbound" && e.frame?.type === "response" && e.frame.command === "get_session_stats")
+    .map((e) => e.frame.data);
+
+test("usage: the last finished run's total with Pi's own session counters, tokens, cost and context window, from the recorded get_session_stats", async () => {
+  const ctx = await ready("multi_turn");
+  await open(ctx);
+  const first = await run(ctx, ctx.replay.promptTexts()[0]);
+  const res = await ctx.h.request({ type: "usage", sessionId: "s" });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result.usage, first.done.result.usage, "the last run's total");
+  assert.equal(res.result.limits, null, "Pi reports no rate-limit windows");
+  const recorded = recordedStats("multi_turn").map(({ tokens, cost, contextUsage }) => ({ tokens, cost, contextUsage }));
+  assert.ok(recorded.some((r) => JSON.stringify(r) === JSON.stringify(res.result.stats)), JSON.stringify(res.result.stats));
+  assert.equal(res.result.stats.contextUsage.contextWindow, 1048576);
+  assert.equal(typeof res.result.stats.tokens.total, "number");
+  assert.equal(ctx.replay.commands("get_session_stats").length, 1);
+});
+
+test("usage: before any run usage is null; stats Pi cannot give are null; a lost Pi or an unknown session is refused", async () => {
+  const stats = recordedStats("thread_rollback")[0];
+  const { h } = await synth((frame, p) => {
+    if (frame.type === "get_session_stats") p.ok(frame, stats);
+  });
+  const fresh = await h.request({ type: "usage", sessionId: "s" });
+  assert.equal(fresh.result.usage, null);
+  assert.deepEqual(fresh.result.stats, { tokens: stats.tokens, cost: stats.cost, contextUsage: stats.contextUsage });
+
+  const old = await synth((frame, p) => {
+    if (frame.type === "get_session_stats") p.fail(frame, "Unknown command: get_session_stats");
+  });
+  const none = await old.h.request({ type: "usage", sessionId: "s" });
+  assert.equal(none.ok, true, JSON.stringify(none));
+  assert.deepEqual(none.result, { usage: null, limits: null, stats: null });
+
+  const odd = await synth((frame, p) => {
+    if (frame.type === "get_session_stats") p.ok(frame, { tokens: "many", cost: null, contextUsage: [1] });
+  });
+  assert.deepEqual((await odd.h.request({ type: "usage", sessionId: "s" })).result.stats, null);
+
+  const unknown = await h.request({ type: "usage", sessionId: "nope" });
+  assert.equal(unknown.error.cause.kind, "invalid_request");
+  const nothing = await h.request({ type: "usage" });
+  assert.equal(nothing.error.cause.kind, "invalid_request");
+
+  const dead = await synth(() => {});
+  dead.pi.die();
+  await settleMs();
+  const lost = await dead.h.request({ type: "usage", sessionId: "s" });
+  assert.equal(lost.ok, false);
+  assert.equal(lost.error.cause.kind, "session_lost");
 });
