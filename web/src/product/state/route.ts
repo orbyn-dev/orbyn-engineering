@@ -97,7 +97,8 @@ export type Route =
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, and `repo` the project a sub-view that picks its own opens for. */
   | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
-  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean }
+  /** A pull request is a project's and a number's; `repo` names which of the project's repositories it is in, absent for the project's own. */
+  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string }
   /** The issues of the connected trackers, or one issue by its tracker, scope and key (a key is unique only within a scope). Drawn only while the service reports issues. */
   | { name: "issues"; tracker?: string; scope?: string; key?: string };
 
@@ -158,7 +159,10 @@ export function routeHref(route: Route): string {
       return route.repo !== undefined && route.view !== undefined ? `${base}?repo=${enc(route.repo)}` : base;
     }
     case "pulls":
-      if (route.project !== undefined && route.number !== undefined) return `#/pulls/${enc(route.project)}/${route.number}${route.run ? "?run=1" : ""}`;
+      if (route.project !== undefined && route.number !== undefined) {
+        const query = [...(route.run ? ["run=1"] : []), ...(route.repo ? [`repo=${enc(route.repo)}`] : [])].join("&");
+        return `#/pulls/${enc(route.project)}/${route.number}${query ? `?${query}` : ""}`;
+      }
       // A branch with no pull request: `branch/<name>` cannot be read as a number, so it never collides with the pull-request form.
       if (route.project !== undefined && route.branch !== undefined) return `#/pulls/${enc(route.project)}/branch/${enc(route.branch)}`;
       return "#/pulls";
@@ -258,7 +262,7 @@ export function parseRoute(hash: string): Route {
     }
     case "pulls": {
       const number = Number(second);
-      if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number, ...(params.get("run") === "1" ? { run: true } : {}) };
+      if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number, ...(params.get("run") === "1" ? { run: true } : {}), ...(params.get("repo") ? { repo: params.get("repo")! } : {}) };
       // `pulls/<project>/branch/<name>`: the branch that has no pull request yet.
       if (first && second === "branch" && third) return { name: "pulls", project: first, branch: third };
       return { name: "pulls" };
