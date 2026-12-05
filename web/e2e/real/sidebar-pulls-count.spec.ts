@@ -47,14 +47,15 @@ test("the row shows the number of open pull requests waiting on the person, and 
   }));
 
   // The review is no longer asked and the ready one is no longer approved: nothing waits, so the number leaves.
-  service.ghEdit(1, { reviewers: [] });
-  service.ghEdit(2, { reviewDecision: "" });
+  // The service reuses a row's details until the forge says it was updated, so each edit moves its update time too.
+  service.ghEdit(1, { reviewers: [], updatedAt: "2026-10-02T00:00:00Z" });
+  service.ghEdit(2, { reviewDecision: "", updatedAt: "2026-10-02T00:00:00Z" });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(count).toHaveCount(0, { timeout: 30_000 });
   await expect(row(page)).toHaveAccessibleName("Pull requests");
 
   // One asks again, and the number comes back as 1 (the singular).
-  service.ghEdit(3, { reviewers: ["me"] });
+  service.ghEdit(3, { reviewers: ["me"], updatedAt: "2026-10-03T00:00:00Z" });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(count).toHaveText("1", { timeout: 30_000 });
   await expect(row(page)).toHaveAccessibleName("Pull requests 1 pull request waits for you");
