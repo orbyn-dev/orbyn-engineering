@@ -99,6 +99,7 @@ mod person_check;
 mod preview;
 mod proposals;
 mod protect;
+mod prove_head;
 mod provider_facts;
 mod reassign;
 mod resume;

@@ -226,8 +226,9 @@ async fn a_frame_is_skipped_while_a_tools_write_waits_behind_an_action() {
     let fake = Fake::new();
     fake.hold_actions();
     let mut devices = fake.devices();
-    // The test wait is short; the write must outlast the held action.
-    devices.write_wait = Duration::from_secs(5);
+    // The write must outlast the held action, and the action is released by the test, not by a
+    // clock: the wait is far longer than any loaded run, so only the release ends it.
+    devices.write_wait = Duration::from_secs(300);
     let devices = Arc::new(devices);
     let action = {
         let devices = devices.clone();
@@ -254,8 +255,8 @@ async fn a_frame_is_skipped_while_a_tools_write_waits_behind_an_action() {
                 .await
         })
     };
-    // The write queues behind the held action.
-    tokio::time::timeout(Duration::from_secs(5), async {
+    // The write queues behind the held action. The bound only guards a hang.
+    tokio::time::timeout(Duration::from_secs(60), async {
         while devices.writers.lock().unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }

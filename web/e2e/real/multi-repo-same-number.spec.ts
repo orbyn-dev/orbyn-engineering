@@ -12,7 +12,8 @@ import { startProject, type PullFixture, type Service } from "./service";
  *
  * Covered: the header list draws both as separate rows (repository name, number, own title); Watch and Unlink
  * on one repository's row send its own `repo_id` and leave the other repository's watch and link alone; and
- * what opening each row does (see the last test: the detail page is addressed by project and number only).
+ * opening each row shows that repository's own pull request (the address names it with `?repo=`, the reads with
+ * `repo_id`; the project's own repository names neither).
  */
 
 test.setTimeout(120_000);
@@ -190,13 +191,10 @@ test("opening the primary's #7 shows the primary's pull request", async ({ page 
   await expect(page.getByText("seven-primary → main")).toBeVisible();
 });
 
-// KNOWN GAP (F70): the detail route is `#/pulls/<project>/<number>`, with no repository, and the detail reads
-// `/api/projects/{id}/pulls/{number}`, which answers the project's own folder. The second repository's row therefore
-// opens the primary's #7. `test.fail` keeps this run green while that holds and goes red once the row opens its own.
 test("opening the second repository's #7 shows the second repository's pull request", async ({ page }) => {
-  test.fail();
   const thread = await startThread();
   await openRow(page, `${thread.second} #${SAME} ${SECOND_TITLE}`, thread.id);
+  await expect(page).toHaveURL(new RegExp(`#/pulls/[^/]+/${SAME}\\?repo=${secondRepoId}$`));
   await expect(page.getByText(SECOND_TITLE, { exact: true }).first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("seven-second → main")).toBeVisible();
 });

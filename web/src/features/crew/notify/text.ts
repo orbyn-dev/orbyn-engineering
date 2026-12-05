@@ -80,7 +80,10 @@ const budgetStop = (item: NeedsYouItem): boolean => /budget/i.test(item.reason ?
 export function noticeOf(item: NeedsYouItem): Notice {
   switch (item.kind) {
     case "task_needs_person":
-      return { title: "Asked you a question", lines: questionLines(item), target: NEEDS_YOU_INBOX };
+      // The checks' own sentence is not a question: it is the reason, under a title that says what is asked of the person.
+      return item.checks_undecided
+        ? { title: "Needs your decision", lines: reasonLines(item), target: NEEDS_YOU_INBOX }
+        : { title: "Asked you a question", lines: questionLines(item), target: NEEDS_YOU_INBOX };
     case "could_not_start":
       return { title: "Could not start", lines: reasonLines(item), target: NEEDS_YOU_INBOX };
     case "merge_waiting":

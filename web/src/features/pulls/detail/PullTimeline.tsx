@@ -3,16 +3,18 @@ import { relativeTime } from "../../../lib/format";
 import { pullChanged } from "../model/pullTopics";
 import { useAsync } from "../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { pullsApi } from "../api";
+import { pullsIn } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
 
 /**
  * The pull request's activity: comments, reviews, commits and the rest. It is paginated on the forge, so it is read
  * only when something shows it (the Conversation tab); until then the tab's count is the comments' count.
  */
 export function useTimelineEvents(projectId: string, number: number, enabled: boolean) {
+  const repoId = usePullRepo(), api = pullsIn(repoId);
   return useAsync(
-    `pull-timeline:${projectId}:${number}:${enabled}`,
-    (signal) => (enabled ? pullsApi.timeline(projectId, number, signal) : Promise.resolve(null)),
+    `pull-timeline:${projectId}${repoPart(repoId)}:${number}:${enabled}`,
+    (signal) => (enabled ? api.timeline(projectId, number, signal) : Promise.resolve(null)),
     { keep: true, refreshOn: pullChanged(projectId, number) },
   );
 }

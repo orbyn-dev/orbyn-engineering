@@ -43,8 +43,10 @@ let service: Service;
 
 test.beforeAll(async () => {
   forgejo = await startForgejoStandIn({ scope: SCOPE, issues: ISSUES });
+  // builtUi: false: New issue is a write that needs the dev-preview person key, which a production build lacks without a desktop shell
   ({ service } = await startProject({
     issues: true,
+    builtUi: false,
     env: { ORBYN_E2E_TRACKER_ORIGIN_FORGEJO: forgejo.origin, ORBYN_E2E_MEMORY_CREDENTIALS: "1" },
   }));
   // Forgejo's scope comes from the project's origin remote, which names the connection's host.
