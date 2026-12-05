@@ -307,7 +307,8 @@ export function TerminalDrawerBody({
       ...(mainHidden ? [{ label: "Show Terminal", onSelect: () => { setMainHidden(false); setActive(MAIN); } }] : []),
       { label: "Clear output", disabled: !there, separatorBefore: true, onSelect: () => keysOf(group).forEach((key) => controlsOf(key)?.clear()) },
       { label: "Copy all output", disabled: !there, onSelect: () => copyAll(group) },
-      ...clearAll.itemsFor(group),
+      // The thread's own shell keeps blocks but the service does not list it as a terminal, so its tab's group is empty: clear `main`.
+      ...clearAll.itemsFor(group.length === 0 ? [{ id: MAIN } as TerminalInfo] : group),
       { label: "Watch only", selected: watching, onSelect: () => setWatching(!watching) },
       ...(first && first.id !== MAIN && group.some((pane) => pane.alive)
         ? [{ label: "End process", icon: <Square size={14} aria-hidden />, destructive: true, separatorBefore: true, onSelect: () => endTab(group) }]

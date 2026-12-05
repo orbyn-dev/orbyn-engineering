@@ -329,5 +329,8 @@ async fn several_questions_in_one_request_are_still_one_item() {
     .await;
     let ours = of_task(&w, &id);
     assert_eq!(ours.len(), 1, "{ours:?}");
-    assert_eq!(ours[0].question.as_deref(), Some("First? (and 2 more)"));
+    assert_eq!(
+        ours[0].question.as_deref(),
+        Some("First? (3 questions in one request)")
+    );
 }
