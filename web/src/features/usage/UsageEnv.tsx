@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { UsageReport } from "../../api/types";
 import { Button } from "../../ui/controls";
+import type { ScanProgress } from "./useUsageScan";
 
 /** A scan older than this is shown dimmed and says how old it is (usage-env-stale). */
 export const USAGE_STALE_MS = 24 * 60 * 60 * 1000;
@@ -34,7 +35,7 @@ export function detailLines(report: UsageReport, nameOf: (engine: string) => str
     return `${name}: ${files(engine.files_scanned)} read.`;
   };
   return report.engines
-    .map((engine, at) => ({ engine: engine.engine, text: text(engine), rank: rank(engine), at }))
+    .map((engine, at) => ({ engine: engine.engine, text: text(engine), path: engine.history_path, rank: rank(engine), at }))
     .sort((x, y) => x.rank - y.rank || x.at - y.at);
 }
 
@@ -44,6 +45,7 @@ export function ScanLine({
   stale,
   now,
   pending,
+  progress,
   nameOf,
   onScan,
 }: {
@@ -51,6 +53,8 @@ export function ScanLine({
   stale: boolean;
   now: number;
   pending: boolean;
+  /** How far a running scan has got; null when none is running or it is not counted yet. */
+  progress?: ScanProgress | null;
   nameOf(engine: string): string;
   onScan(): void;
 }) {
@@ -63,7 +67,11 @@ export function ScanLine({
     <div className="usage-scan" role="group" aria-label="Scan status">
       <div className="usage-scan-line">
         <span>
-          {stale ? (
+          {pending && progress ? (
+            <>
+              Scanning <b>this computer</b> … {progress.done.toLocaleString("en-US")} of {files(progress.total)}
+            </>
+          ) : stale ? (
             <>
               Showing the last scan: <b>{scanAge(report.scanned_at, now)}</b> · <b>{files(read)} read</b>
             </>
@@ -72,7 +80,7 @@ export function ScanLine({
               Scanned <b>this computer</b> at {when} · <b>{files(read)} read</b>
             </>
           )}
-          {unreadable > 0 ? ` · ${unreadable} unreadable` : ""}
+          {unreadable > 0 && !(pending && progress) ? ` · ${unreadable} unreadable` : ""}
         </span>
         <button type="button" className="text-action" aria-expanded={open} aria-controls="usage-scan-details" onClick={() => setOpen(!open)}>
           Details
@@ -84,7 +92,10 @@ export function ScanLine({
       {open ? (
         <ul id="usage-scan-details" className="usage-scan-details" aria-label="Scan details">
           {detailLines(report, nameOf).map((line) => (
-            <li key={line.engine}>{line.text}</li>
+            <li key={line.engine}>
+              {line.text}
+              {line.path ? <> Read from <code>{line.path}</code>.</> : null}
+            </li>
           ))}
         </ul>
       ) : null}
