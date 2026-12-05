@@ -343,6 +343,7 @@ pub(crate) fn acp() {
             }
 
             "session/prompt" if acp_async_turns() => {
+                record_launch("acp-prompt", &[message["method"].to_string()]);
                 // Version 2: the reply only says the prompt was accepted; the turn's
                 // output and its end arrive later as `session/update` notifications.
                 let prompt = message["params"]["prompt"][0]["text"]
@@ -387,6 +388,7 @@ pub(crate) fn acp() {
             }
 
             "session/prompt" => {
+                record_launch("acp-prompt", &[message["method"].to_string()]);
                 let prompt = message["params"]["prompt"][0]["text"]
                     .as_str()
                     .unwrap_or_default()

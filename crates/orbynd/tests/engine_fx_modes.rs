@@ -175,6 +175,11 @@ async fn fx_effort_is_the_sessions_config_option_chosen_per_model_and_sent_befor
         effort > model,
         "effort follows the model it belongs to: {launches:?}"
     );
+    let prompt = position("acp-prompt", "session/prompt").expect("the prompt reached fx");
+    assert!(
+        effort < prompt,
+        "effort is sent before the prompt, not after it: {launches:?}"
+    );
     assert!(
         launches[effort]["args"][0]
             .as_str()
