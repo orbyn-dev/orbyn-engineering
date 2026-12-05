@@ -206,7 +206,7 @@ pub(super) async fn run_check_with(
             } else if check.kind == CheckKind::LicenceScan {
                 let allowed = TIMEOUT.min(site.deadline.saturating_duration_since(Instant::now()));
                 match super::licence::scan(site, allowed, description, started).await {
-                    super::licence::Scan::Done(result) => result,
+                    super::licence::Scan::Done(result) => *result,
                     super::licence::Scan::NotConfigured => skipped(check, started),
                 }
             } else {
