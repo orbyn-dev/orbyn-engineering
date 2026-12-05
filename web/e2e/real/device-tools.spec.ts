@@ -247,7 +247,18 @@ test("opening the drawer reads the Android tools state and draws the controls it
   expect(state.text).toEqual({ step: 3, name: "Default", bold: null });
   expect(state.location).toEqual({ place: null, latitude: null, longitude: null, places: PLACES });
   expect(state.permissions.map((row) => row.id)).toEqual(ANDROID_PERMISSION_IDS);
-  expect(state.permissions.every((row) => row.app === APP && row.asked_once === null && row.decision === null)).toBe(true);
+  // Android rows read their grant from the fixture's default `dumpsys package` text (#2557): camera and notifications are
+  // granted, contacts is revoked, and a permission the dump does not list as a runtime permission stays Unknown (null).
+  expect(state.permissions.every((row) => row.app === APP && row.asked_once === null)).toBe(true);
+  expect(Object.fromEntries(state.permissions.map((row) => [row.id, row.decision]))).toEqual({
+    camera: "grant",
+    microphone: null,
+    location: null,
+    contacts: "revoke",
+    calendar: null,
+    photos: null,
+    notifications: "grant",
+  });
 
   await expect(drawer.getByRole("tab", { name: "Appearance", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(drawer.getByRole("group", { name: "Appearance", exact: true })).toBeVisible();
@@ -374,8 +385,8 @@ test("a permission press grants an installed app the service's permission consta
 
   const readBack = (await write.response.json()) as DeviceToolsState;
   expect(readBack.permissions.find((row) => row.app === APP && row.id === "camera"))
-    .toMatchObject({ asked_once: null, decision: null });
-  await expect(camera.getByRole("button", { name: "Allow", exact: true })).not.toHaveAttribute("aria-pressed", "true");
+    .toMatchObject({ asked_once: null, decision: "grant" });
+  await expect(camera.getByRole("button", { name: "Allow", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(drawer.getByRole("alert")).toHaveCount(0);
   await expectAdb("-s", SERIAL, "shell", "pm", "list", "packages", "-3");
   await expectAdb("-s", SERIAL, "shell", "pm", "grant", APP, "android.permission.CAMERA");
