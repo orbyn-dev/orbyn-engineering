@@ -63,6 +63,8 @@ mod workspace;
 #[cfg(test)]
 mod account_approval_tests;
 #[cfg(test)]
+mod usage_cursor_tests;
+#[cfg(test)]
 mod account_canary_tests;
 #[cfg(test)]
 mod account_logging_tests;

@@ -8,7 +8,8 @@
 //! the same crew that has not ended. Repro and finding evidence is not a check on this page at all. Every other text passes
 //! the ordinary scrub, which withholds a text that still holds a key (H1, H2), and the web cleans it again.
 //!
-//! Still missing, and named in `docs/crew-run-page.md`: the plan (no table, object or read stores a task's plan steps).
+//! The plan is the worker's own: the last plan its engine reported, read from the events the run already stores.
+//!
 //! The pull request carries the forge's address and the head the run published (both recorded at publish); the pull
 //! request's current head is the web's to read, since this read starts no process.
 
@@ -32,6 +33,9 @@ const PROMPT_MAX: usize = 2000;
 const CHECK_TEXT_MAX: usize = 200;
 /// The longest pull request address, in characters (the store keeps at most this many).
 const URL_MAX: usize = 300;
+/// The most plan steps one page shows, and the longest step, in characters.
+const PLAN_STEPS_MAX: usize = 30;
+const PLAN_STEP_MAX: usize = 200;
 
 impl Core {
     /// Which Crew task made one pull request: what the pull request page's Run tab reads
@@ -196,6 +200,9 @@ impl Core {
             pull.proof = Some(proof_of(&proof, &scrub, finished, &mut truncated));
         }
 
+        let (plan, plan_cut) = self.run_page_plan(&facts.task.id, &scrub)?;
+        truncated |= plan_cut;
+
         Ok(wire::FlowRunPage {
             task: facts.task.id.clone(),
             crew: facts.task.crew_id.clone(),
@@ -206,8 +213,31 @@ impl Core {
             not_verified,
             commit,
             pull,
+            plan,
             truncated,
         })
+    }
+
+    /// The worker's last plan: what its engine reported through its plan or todo tool, as stored with the worker thread's
+    /// own events. A read. `None` when the task has no worker yet or its engine reported no steps, never a made-up list.
+    /// The words are the worker's, so each passes the same scrub as the page's other texts; the page keeps the first
+    /// [`PLAN_STEPS_MAX`] steps and says when it cut.
+    fn run_page_plan(
+        &self,
+        task: &str,
+        scrub: &Scrub,
+    ) -> Result<(Option<Vec<wire::FlowRunStep>>, bool)> {
+        let Some(thread) = self
+            .store
+            .crew_run(task)?
+            .and_then(|run| run.worker_thread_id)
+        else {
+            return Ok((None, false));
+        };
+        let Some((engine, content)) = self.store.crew_worker_last_plan(&thread)? else {
+            return Ok((None, false));
+        };
+        Ok(plan_steps(&engine, &content, scrub))
     }
 
     /// The round the page shows: the latest fix's checks gate when the fix has one, else a fix that has written a result,
@@ -335,6 +365,56 @@ fn shown_url(forge: &ForgeMerge, scrub: &Scrub) -> Option<String> {
         .as_deref()
         .and_then(crate::store::usable_pull_url)
         .filter(|url| scrub.text(url, URL_MAX) == *url)
+}
+
+/// The steps of an engine's `plan` activity (`{ steps: [{ title, status }] }`), scrubbed and capped, and whether the page
+/// cut any. A step with no words is not a step; no steps at all is no plan.
+fn plan_steps(
+    engine: &str,
+    content: &serde_json::Value,
+    scrub: &Scrub,
+) -> (Option<Vec<wire::FlowRunStep>>, bool) {
+    let rows: Vec<(&str, &str)> = content
+        .get("steps")
+        .and_then(serde_json::Value::as_array)
+        .map(|steps| {
+            steps
+                .iter()
+                .filter_map(|step| {
+                    let title = step.get("title")?.as_str()?;
+                    let status = step.get("status").and_then(|s| s.as_str()).unwrap_or("");
+                    (!title.trim().is_empty()).then_some((title, status))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return (None, false);
+    }
+    let mut cut = rows.len() > PLAN_STEPS_MAX;
+    let steps = rows
+        .into_iter()
+        .take(PLAN_STEPS_MAX)
+        .map(|(title, status)| {
+            cut |= title.trim().chars().count() > PLAN_STEP_MAX;
+            wire::FlowRunStep {
+                step: scrub.text(title, PLAN_STEP_MAX),
+                engine: engine.to_owned(),
+                status: plan_status(status).to_owned(),
+            }
+        })
+        .collect();
+    (Some(steps), cut)
+}
+
+/// The engines' own status words as three: Claude says `in_progress` or `running`, Codex `in_progress`, and a step with no
+/// status is waiting.
+fn plan_status(status: &str) -> &'static str {
+    match status {
+        "completed" => "completed",
+        "in_progress" | "running" => "running",
+        _ => "pending",
+    }
 }
 
 /// The pull request one task made, from its forge intent and what the run published. A run that named no branch still

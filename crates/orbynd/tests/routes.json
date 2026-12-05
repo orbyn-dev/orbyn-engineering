@@ -162,6 +162,7 @@
     ["GET","/api/profiles","local"],
     ["GET","/api/profiles/{id}","local"],
     ["GET","/api/projects","local"],
+    ["POST","/api/projects/{id}/branches/action","local"],
     ["GET","/api/projects/{id}/branches/detail","local"],
     ["GET","/api/projects/{id}/commits/{sha}/files","local"],
     ["GET","/api/projects/{id}/icon","local"],

@@ -17,8 +17,13 @@ device; nothing is uploaded; the signed proof and its verify step stay Planned.
 | The saved-on-device line | `runPageMarkdown` in `runExport.ts`, `runpage/RunPage.tsx` | Frame `runpage-publish-menu`: once a file was saved, Copy PR comment ends with "Run page saved on this device", and never a path (a path would carry the person's name and folders into the pull request). Before a save the line is not there, and the saved file itself never carries it. |
 | The 400 ms shape | `runpage/shape.tsx` | Frame `runpage-loading`: the tab opens at once and no page is drawn for the first 400 ms, so a quick read draws the page and never flashes a skeleton. Past that the page's own shape is drawn: the header, the line that does not change ("On this device. Nothing is uploaded."), four placeholder sections and the signed proof card saying "Checking…". No value, count or copy the page has not read is drawn, and no control it cannot answer. Both of the page's reads hold that shape, the task and its run read, so a quick task read beside a slow run read draws the shape rather than "No check result yet." over records it has not read. |
 
+Plan (frame `runpage-plan-long`): the Brief section's Plan shows the first eight steps of the worker's own plan, each with
+its engine and state, and, for a plan of nine or more steps, one button "Show all N steps" (N the real count, at most the
+service's 30) that reveals the rest in the same list and becomes "Show fewer steps". A plan the engine did not report says
+"No plan was reported." The saved file and the PR comment do not carry the plan yet (the section chooser waits on it, below).
+
 Planned and shown as such: signed proof, Verify (frame `runpage-verify`), opening the page from another device (frame
-`runpage-other-device`) and the plan steps.
+`runpage-other-device`).
 
 ## The read (built)
 
@@ -57,7 +62,7 @@ running check's text is not drawn as final. A final task's empty string becomes 
 | Not verified | `CrewResult.not_verified`, empty until the task is final | 20 lines, 200 characters | Built |
 | Commit | the commit the same round's checks ran on | one hash | Built |
 | Pull request | `{ number, branch, commit, url?, head? }`: the forge's number from the task's forge intent, and the branch and commit the run published; the forge intent's source when the run named no branch. `url` is the address the forge answered when the pull request was created, kept on the intent (`pull_url`, beside `pull`; the intent is a JSON body, so no migration, and an intent saved earlier reads as none). It is a plain `http(s)` address of at most 300 characters with no space or control character, else not recorded, and it passes the ordinary scrub. `head` is the intent's `candidate`, the commit pushed to the pull request's branch, and is read only once the forge numbered the pull request. A pull request found on the forge's list after an interrupted publish has a number and a head but no `url` | one per task | Built |
-| Plan | list of `{ step, engine }` | 30 steps, 200 characters each | Missing: no table, object or read stores a task's plan steps |
+| Plan | list of `{ step, engine, status }`: the worker's own last plan. The agent drivers turn an engine's plan or todo list (Claude's `TodoWrite` and task tools, Codex's `turn/plan/updated`, ACP's plan) into a `plan` activity, which the run's event pump already stores with the worker thread's events; the read takes the newest one (`Store::crew_worker_last_plan`) and the engine of the run that reported it. Each step passes the core's redaction and is cut at the cap; a step with no words is dropped; `status` is `pending`, `running` or `completed`. Absent when the engine reported no plan or no steps (the page then says "No plan was reported."): nothing is invented, and a task with no worker yet has none | 30 steps, 200 characters each | Built |
 | Pull request's current head | not in this read: the read starts no process and asks no forge. The web takes it from the pull request page's own detail read (`head_sha`) | one hash | Built (web) |
 
 Rules: reads only, behind Crew Preview like every Crew route; the core redacts, the web never trusts it (it cleans again).
@@ -116,8 +121,9 @@ The page now uses the read for the prompt, each check (outcome, exit code, durat
 the not-verified lines, the commit and the pull request number, branch and commit. The list below is what it still does not
 have.
 
-- Plan (`runpage-plan-long`) and the per-check detail frame (`runpage-findings`) need the plan rows above; nothing stores
-  them, so the page does not invent them.
+- The plan is the engine's own report: an engine that sends no plan or todo list (a plain chat engine) has none, and the
+  page does not make one from the brief. It is the last plan reported, so a plan the worker rewrote shows its newest form,
+  not its history.
 - The stale proof (`runpage-stale`) is built for pull requests published after this change. An older one has no address
   to show and the page keeps the Planned line; its head is read from the intent (`candidate`), so it can still say stale.
   "Run the checks again" is built (see the row above). Its limits: the checkout holds tracked files only, so a check that needs

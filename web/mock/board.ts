@@ -190,7 +190,7 @@ function writeMock(scenario: string, path: string): MockResponse | null {
 }
 
 /** The answer for a board read, or null when the route is not the board's (or Crew is off) and the other Crew mocks answer. */
-export function boardMock(scenario: string, method: string, path: string, query: URLSearchParams): MockResponse | null {
+export function boardMock(scenario: string, method: string, path: string, query: URLSearchParams, dismissed: (id: string) => boolean = () => false): MockResponse | null {
   if (!(scenario === "crew" || scenario.startsWith("crew-"))) return null;
   if (method === "POST") return writeMock(scenario, path);
   if (method !== "GET" || path !== "/api/crew/flow/board") return null;
@@ -206,6 +206,8 @@ export function boardMock(scenario: string, method: string, path: string, query:
     : scenario.startsWith("crew-could-not-start") ? couldNotStart()
     : scenario.startsWith("crew-could-not-stop") ? couldNotStop()
     : sample();
+  // A dismissed could-not-start task leaves the Needs you column for the Stopped rail, still needing a person, as the service's board does.
+  for (const row of all) if (row.column === "needs_you" && row.could_not_start && dismissed(row.id)) row.column = "stopped_cancelled";
   const engine = query.get("engine");
   const kind = query.get("kind");
   const only = query.get("column") as FlowColumnId | null;

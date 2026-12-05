@@ -1,6 +1,6 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../../api/types";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
@@ -100,5 +100,40 @@ describe("panel-activity frames", () => {
     act(() => useThreadLogs.setState({ logs: { t: { ...emptyLog, timeline: [entry(1, "2026-11-08T14:01:20Z", "Tool: Read")] } } }));
     await user.click(await screen.findByRole("radio", { name: "Commands" }));
     expect(screen.getByText("Nothing matches this filter")).toBeVisible();
+  });
+});
+
+describe("activity-long-thread", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => at(i + 1, `Tool: Read ${i + 1}`, "2026-01-01T00:00:01Z"));
+
+  it("activity-long-thread: mounts only the newest rows of a 2,000-row thread, newest first", () => {
+    load(many(2000));
+    render(<ActivityPanel threadId="t" />);
+    const shown = labels();
+    expect(shown.length).toBeLessThan(300);
+    expect(shown[0]).toBe("Tool: Read 2000");
+    expect(document.querySelector(".activity-summary")).toHaveTextContent("2000 calls");
+  });
+
+  it("activity-long-thread: mounts the next rows when the end of the list nears the view", () => {
+    let seen: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+    class Watch {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        seen = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("IntersectionObserver", Watch);
+    try {
+      load(many(2000));
+      render(<ActivityPanel threadId="t" />);
+      const first = labels().length;
+      act(() => seen?.([{ isIntersecting: true }]));
+      expect(labels().length).toBeGreaterThan(first);
+      expect(labels()[labels().length - 1]).not.toBe("Tool: Read 1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

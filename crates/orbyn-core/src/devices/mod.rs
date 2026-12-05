@@ -64,6 +64,8 @@ use crate::host::process::{CappedOutputError, ManagedChild, resolve};
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(12);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a tools write waits for a frame or action already running before `device_busy`.
+const WRITE_WAIT: Duration = Duration::from_secs(5);
 const STDOUT_CAP: usize = 1024 * 1024;
 const STDERR_CAP: usize = 1024 * 1024;
 const SCREENSHOT_CAP: usize = 16 * 1024 * 1024;
@@ -98,6 +100,11 @@ pub struct Devices {
     /// Where the optional `agent-device` tarball is unpacked: `<data_dir>/devices/agent-device`.
     data_dir: PathBuf,
     busy: Mutex<HashSet<String>>,
+    /// The tools writes per tool id that are queued or running, so a person's write is
+    /// never turned away by the live screen's frame poll (`write_slot`).
+    writers: Mutex<HashMap<String, WriterQueue>>,
+    /// How long a tools write waits for the busy slot before it answers `device_busy`.
+    write_wait: Duration,
     /// The start and restart rate cap per device (`start`).
     starts: start::Starts,
     /// The Android emulators this service started, their sidecars and crashes (`emulator`).
@@ -157,6 +164,8 @@ impl Devices {
             avd_home: default_avd_home(),
             data_dir,
             busy: Mutex::new(HashSet::new()),
+            writers: Mutex::new(HashMap::new()),
+            write_wait: WRITE_WAIT,
             starts: start::Starts::new(start::START_CAP),
             emulators,
             silent: Mutex::new(HashMap::new()),
@@ -189,6 +198,8 @@ impl Devices {
             avd_home,
             data_dir,
             busy: Mutex::new(HashSet::new()),
+            writers: Mutex::new(HashMap::new()),
+            write_wait: Duration::from_millis(300),
             starts: start::Starts::new(Duration::ZERO),
             emulators,
             silent: Mutex::new(HashMap::new()),
@@ -317,7 +328,11 @@ impl Devices {
         };
         // One writer per tool id: a changing AVD name must not let a second
         // action through for the same emulator.
-        let busy = match self.try_busy(&tool_id) {
+        // The frame poll yields to a person's tools write: it skips this frame, and the
+        // next poll takes the slot once the write is done.
+        let busy = match self
+            .try_busy_unless_writing(&tool_id, matches!(input, DeviceActionInput::Frame { .. }))
+        {
             Ok(busy) => busy,
             Err(error) => {
                 log_action(action.as_str(), &reference.id, None, started.elapsed());
@@ -331,6 +346,60 @@ impl Devices {
         log_action(action.as_str(), &reference.id, exit, started.elapsed());
         drop(busy);
         result
+    }
+
+    fn try_busy_unless_writing<'a>(&'a self, id: &str, yields: bool) -> Result<BusyGuard<'a>> {
+        if yields {
+            let writers = self
+                .writers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if writers.contains_key(id) {
+                return Err(device_busy());
+            }
+            // Keep the guard until the slot is taken: a write that registers in
+            // between would otherwise find a frame already holding it. `try_busy`
+            // is synchronous and takes only the busy lock, so nothing awaits here.
+            return self.try_busy(id);
+        }
+        self.try_busy(id)
+    }
+
+    /// A tools write's turn: queue behind earlier writes for this tool id (first come,
+    /// first served), then take the busy slot, waiting up to `write_wait` for a frame or
+    /// action already in flight. New frames skip while a write is queued, so the wait is
+    /// one capture at most.
+    async fn write_slot<'a>(&'a self, id: &str) -> Result<WriteSlot<'a>> {
+        let deadline = tokio::time::Instant::now() + self.write_wait;
+        let gate = {
+            let mut writers = self
+                .writers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let queue = writers.entry(id.to_owned()).or_default();
+            queue.count += 1;
+            queue.gate.clone()
+        };
+        let mut turn = WriterTurn {
+            writers: &self.writers,
+            id: id.to_owned(),
+            gate: None,
+        };
+        match tokio::time::timeout_at(deadline, gate.lock_owned()).await {
+            Ok(held) => turn.gate = Some(held),
+            Err(_) => return Err(device_busy()),
+        }
+        loop {
+            match self.try_busy(id) {
+                Ok(busy) => return Ok(WriteSlot { busy, _turn: turn }),
+                Err(error) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(error);
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        }
     }
 
     fn try_busy<'a>(&'a self, id: &str) -> Result<BusyGuard<'a>> {
@@ -966,6 +1035,42 @@ impl Devices {
             .map(|text| parse::config_declares_foldable(&text))
             .unwrap_or(false)
     }
+}
+
+/// The writes queued or running for one tool id, and the gate that orders them.
+#[derive(Default)]
+struct WriterQueue {
+    count: usize,
+    gate: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+/// One tools write's place in its queue; dropping it leaves the queue.
+struct WriterTurn<'a> {
+    writers: &'a Mutex<HashMap<String, WriterQueue>>,
+    id: String,
+    gate: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for WriterTurn<'_> {
+    fn drop(&mut self) {
+        drop(self.gate.take());
+        let mut writers = self
+            .writers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(queue) = writers.get_mut(&self.id) {
+            queue.count -= 1;
+            if queue.count == 0 {
+                writers.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// The busy slot held by a tools write, with its place in the write queue.
+struct WriteSlot<'a> {
+    busy: BusyGuard<'a>,
+    _turn: WriterTurn<'a>,
 }
 
 struct BusyGuard<'a> {

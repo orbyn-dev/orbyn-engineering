@@ -357,6 +357,28 @@ async fn dev_seed_with_the_flag_fills_the_queue_and_a_revert_acts_on_real_git() 
     rig.service.stop().await;
 }
 
+/// `needs_person` makes the seeded merge an item of the needs-you field, so the notification claim has something to give;
+/// a merge seeded without it waits in the Review queue only.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn a_seeded_merge_with_needs_person_is_a_needs_you_item_and_one_without_is_not() {
+    let rig = rig(true).await;
+    let h = &rig.history;
+    let mut a = spec("crew-main", &h.a);
+    a["risk"] = json!("high");
+    a["needs_person"] = json!("A person must look at this merge.");
+    let (status, seeded) = seed(&rig, vec![a, spec("crew-main", &h.b)]).await;
+    assert_eq!(status, 200, "{seeded}");
+    let waits = seeded["tasks"][0].as_str().unwrap().to_owned();
+
+    let needs = rig.service.json("/api/crew/needs-you").await;
+    let items = needs["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{needs}");
+    assert_eq!(items[0]["kind"], "merge_waiting", "{needs}");
+    assert_eq!(items[0]["id"], waits.as_str(), "{needs}");
+    rig.service.stop().await;
+}
+
 #[cfg(debug_assertions)]
 #[tokio::test]
 async fn without_the_flag_the_merge_seed_route_is_absent() {
