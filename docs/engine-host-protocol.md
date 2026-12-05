@@ -396,7 +396,7 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   take (labels Off, Minimal, Low, Medium, High, Extra High, Max): none without `reasoning`; a `null` in its `thinkingLevelMap` removes a level;
   `xhigh` and `max` appear only when the map names them. Only the active model gets a `defaultEffort` (Pi's current level, moved to the nearest
   offered one) and the matching effort's `isDefault`. An inventory without a list or a model without provider and id is an engine error; an
-  unknown `sessionId` is `invalid_request`. The core does not read this result yet (`HostDriver::models` still answers none for Pi).
+  unknown `sessionId` is `invalid_request`. The core reads the host-wide form in `HostDriver::models` (no `sessionId`, a private probe folder as `cwd`; thinking levels become the `effort` option with their labels); a failed request reaches the caller as an error, and a host without `models` leaves Pi with no catalog.
 - **Loss.** A Pi process that exits, closes its output, never answers the idle probe, or starts agent work outside a run ends the open run
   `failed` with `threadDisposition: "broken"` and the session must be opened again.
 
