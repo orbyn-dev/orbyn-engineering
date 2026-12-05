@@ -110,6 +110,43 @@ test("there is no Plan button or /plan and /default, and /usage-limits answers i
   await expect(limits).toBeHidden();
 });
 
+test("/plan is sent as ordinary text, Shift+Tab patches nothing, and the service ignores a plan_mode patch", async ({ page }) => {
+  const id = await newThread(page);
+  const patches: string[] = [];
+  page.on("request", (request) => {
+    // The app itself marks a viewed thread visited; that is not a mode change.
+    const body = request.postData() ?? "";
+    if (request.method() === "PATCH" && request.url().includes("/api/threads/") && body !== '{"visited":true}') patches.push(body);
+  });
+  // No Plan entry anywhere in the composer, and Shift+Tab with focus in the box changes nothing.
+  await expect(page.getByRole("button", { name: "Plan", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Plan mode" })).toHaveCount(0);
+  await box(page).focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByText(/Plan mode|Plan ready/)).toHaveCount(0);
+  expect(patches).toEqual([]);
+
+  // Typed `/plan` is a prompt like any other: one run request carries it as the message text, and no patch follows.
+  const before = (await service.api<unknown[]>("GET", "/api/threads")).length;
+  const run = page.waitForRequest((request) => request.method() === "POST" && /\/api\/threads\/[^/]+\/(?:runs|queue|steer)$/.test(new URL(request.url()).pathname));
+  await box(page).fill("/plan");
+  await box(page).press("Enter");
+  expect((await run).postData() ?? "").toContain("/plan");
+  await settled(service, id);
+  await expect(page.locator(".msg-user").last()).toContainText("/plan");
+  expect(patches).toEqual([]);
+  expect((await service.api<unknown[]>("GET", "/api/threads")).length).toBe(before);
+
+  // The service has no plan_mode: a patch that names it is ignored (the field is unknown), the rest of the patch applies,
+  // and the thread never carries the field.
+  await service.api("PATCH", `/api/threads/${id}`, { plan_mode: true, pinned: true });
+  const after = await service.api<{ lifecycle: { pinned_at: string | null } }>("GET", `/api/threads/${id}`);
+  expect(after.lifecycle.pinned_at).not.toBeNull();
+  expect(JSON.stringify(after)).not.toContain("plan_mode");
+  await expect(page.getByRole("button", { name: "Plan", exact: true })).toHaveCount(0);
+});
+
 test("stash saves and restores a draft", async ({ page }) => {
   await newThread(page);
   await box(page).fill("keep this for later");

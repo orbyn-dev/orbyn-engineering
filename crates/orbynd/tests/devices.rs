@@ -951,3 +951,123 @@ async fn show_elements_is_a_local_read_for_android_and_unsupported_on_ios() {
     assert_eq!(body["code"], "action_unsupported", "{body}");
     assert_eq!(calls(&dir), before, "iOS started a tool");
 }
+
+async fn detail_status(service: &Service, id: &str) -> (u16, Value) {
+    let response = service
+        .get(&format!("/api/devices/{id}"))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+fn action_names(detail: &Value) -> Vec<&str> {
+    detail["actions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{detail} has no actions"))
+        .iter()
+        .map(|action| action.as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn detail_of_a_booted_simulator_offers_the_ios_actions_and_starts_no_write() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    let detail = service.json("/api/devices/ios:UDID-1").await;
+    assert_eq!(detail["id"], "ios:UDID-1", "{detail}");
+    assert_eq!(detail["name"], "iPhone 17 Pro", "{detail}");
+    assert_eq!(detail["platform"], "ios", "{detail}");
+    assert_eq!(detail["state"], "booted", "{detail}");
+    assert_eq!(
+        action_names(&detail),
+        ["screenshot", "frame", "button", "power_off"],
+        "{detail}"
+    );
+    let log = calls(&dir);
+    assert!(
+        !log.contains("\"boot\"") && !log.contains("shutdown"),
+        "a detail read changed the simulator: {log}"
+    );
+}
+
+#[tokio::test]
+async fn detail_of_a_stopped_device_offers_no_action() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    std::fs::write(dir.path().join("ios_booted"), "0").unwrap();
+    let detail = service.json("/api/devices/ios:UDID-1").await;
+    assert_eq!(detail["state"], "shutdown", "{detail}");
+    assert!(action_names(&detail).is_empty(), "{detail}");
+
+    std::fs::write(dir.path().join("booted"), "0").unwrap();
+    let detail = service.json("/api/devices/android:Pixel_8").await;
+    assert_eq!(detail["id"], "android:Pixel_8", "{detail}");
+    assert_eq!(detail["state"], "shutdown", "{detail}");
+    assert!(action_names(&detail).is_empty(), "{detail}");
+}
+
+#[tokio::test]
+async fn detail_of_a_foldable_emulator_adds_the_fold_and_hinge_actions() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    std::fs::write(dir.path().join("android_mode"), "foldable").unwrap();
+    let detail = service.json("/api/devices/android:Pixel_Fold").await;
+    assert_eq!(detail["foldable"], true, "{detail}");
+    let actions = action_names(&detail);
+    for expected in ["fold", "unfold", "hinge", "hinge_preset", "tap", "swipe"] {
+        assert!(actions.contains(&expected), "{expected} missing: {detail}");
+    }
+
+    std::fs::write(dir.path().join("android_mode"), "flat").unwrap();
+    let detail = service.json("/api/devices/android:Pixel_8").await;
+    assert_eq!(detail["foldable"], false, "{detail}");
+    assert!(!action_names(&detail).contains(&"fold"), "{detail}");
+}
+
+#[tokio::test]
+async fn detail_of_a_device_that_is_not_listed_is_not_found() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+
+    // An unlisted id, an unlisted simulator, a runtime the service does not list, and ids
+    // that are not a platform and an id at all.
+    for id in [
+        "android:Nope",
+        "ios:UDID-9",
+        "ios:WATCH-1",
+        "pixel",
+        "windows:Pixel_8",
+        "android:",
+    ] {
+        let (status, answer) = detail_status(&service, id).await;
+        assert_eq!(status, 404, "{id}: {answer}");
+        assert_eq!(answer["code"], "device_not_found", "{id}: {answer}");
+        assert_eq!(
+            answer["message"], "That device is no longer there.",
+            "{id}: {answer}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn detail_names_the_platform_whose_tool_is_missing_and_keeps_the_other() {
+    let dir = TempDir::new();
+    let service = service_without_tool(&dir, "xcrun");
+
+    let (status, answer) = detail_status(&service, "ios:UDID-1").await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["code"], "tool_missing", "{answer}");
+    assert_eq!(
+        answer["message"],
+        "Xcode was not found. Install Xcode, then try again."
+    );
+
+    let detail = service.json("/api/devices/android:Pixel_8").await;
+    assert_eq!(detail["id"], "android:Pixel_8", "{detail}");
+    assert_eq!(detail["state"], "booted", "{detail}");
+}
