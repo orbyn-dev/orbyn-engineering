@@ -371,10 +371,20 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   this family.
 - **Options.** `open.options`: `piPath?`, `model?` (`provider/model`), `effort?` (Pi thinking level: `off`, `minimal`, `low`, `medium`, `high`,
   `xhigh`, `max`), `args?` (extra launch arguments as a list; `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`, `--approve`,
-  `--api-key` and positional prompts are `invalid_request`). `confinement.argvPrefix`, `.env` and `.cwd` apply to the process as for Muse. `open`
+  `--api-key` and positional prompts are `invalid_request`), `extensionPath?` and `extensionSha256?` (below). `confinement.argvPrefix`, `.env` and `.cwd` apply to the process as for Muse. `open`
   `operation` `create` starts Pi, `resume` starts it on `engineSessionId` (a session file path) and fails `session_lost` if Pi opens another file,
   `open` `fork` is `unsupported` (use the `fork` request). `engineSessionId` is the session file path. `model` and `effort` are applied at `open` and per `send` only when Pi's state
   differs.
+- **One extension, hash-checked.** Pi runs an extension with the person's full rights, so the host loads at most one: the file the core names in
+  `options.extensionPath` (absolute) with its expected sha-256 in `options.extensionSha256` (64 hex digits). Orbyn's own extension is written by the core
+  into its data folder; the core passes its path and the hash of what it wrote. The host hashes the file immediately before every Pi launch (`open`,
+  `models` with the same two fields on the request, `fork`) and before a `rollback`, and starts Pi with `--extension <resolved path>` (`realpath`). A
+  missing, unreadable, non-regular or changed file is a `PiExtensionTampered` engine error and Pi is not started. `options.args` may repeat that one file as
+  `--extension`/`-e` (not twice); any other `--extension`/`-e` value (another path, a second one, a relative path, a path that does not exist, a symlink
+  that resolves elsewhere, any at all when no extension is named), a relative or symlinked `extensionPath`, and a malformed hash are a `PiExtensionRefused`
+  engine error. A fork launch still checks the file and its arguments, then strips the flag and runs `--no-extensions`. The extension's bearer reaches Pi
+  through `confinement.env` only: never argv, never the file, never a frame the host emits (tested). Pi reads the file after the check, so a swap in that gap is
+  not caught by the host; the core's data folder permissions are the boundary. The core does not write the file or send these options yet.
 - **Frames.** `delta.update` is Pi's own event untouched, except that `agent_end` carries only its `type` (its `messages` repeat the conversation
   and could pass the frame limit). A run ends with exactly one `runDone` after Pi's `agent_settled` and an idle probe; `result.usage` is the sum over
   the run's assistant messages. Before `runDone` a `session` frame names the turn: `turnId` is the id of the run's first user-message entry in Pi's
@@ -404,7 +414,9 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
 - **`fork`** `{sessionId, atTurn?}` copies the open session into a new session file and answers `{engineSessionId}`; the open session is untouched and no new session is
   opened (the core opens the copy with `open` `resume`). It starts a throwaway `pi --mode rpc [launch args without --tools, --exclude-tools and --extension] --offline --no-extensions --no-tools --fork <session file>`
   (T3 `forkSessionIntoCwd`; the process has the session's working folder, prefix and environment), sends `fork {entryId}` for the first user message after `atTurn`
-  (`atTurn` omitted, or the latest turn: no `fork`, the whole session is copied), reads `get_state` and stops the process. An unknown `atTurn` or an open run is
+  (`atTurn` omitted, or the latest turn: no `fork`, the whole session is copied), reads `get_state` and stops the process. With a cut, `--fork` has already
+  written a full uncut copy, so the host reads `get_state` first and, after the cut, removes that copy (issue #2732) only if it is a regular `.jsonl` file in
+  the source's own sessions folder, is not the source or the returned file, and has a session header id that is neither of theirs; otherwise it is kept and logged. An unknown `atTurn` or an open run is
   `invalid_request`; a Pi extension that cancels the fork, or a copy that is the source file, is an engine error. The `fork` and `get_state` reply shapes are
   recorded (`thread_rollback`); no recording holds a `--fork` process, so its arguments come from T3's source and were never run against Pi.
 - **`usage`** `{sessionId}` (required; Pi has no account-wide read) answers `{usage, limits, stats}`: `usage` is the session's last finished run total (or `null`),

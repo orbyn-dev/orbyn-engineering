@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
@@ -14,6 +15,14 @@ import { extraArgs, replayPi } from "./replayPi.mjs";
 
 const fixture = (n) => fileURLToPath(new URL(`./fixtures/pi/${n}.ndjson`, import.meta.url));
 const MODEL = "openrouter/deepseek/deepseek-v4-flash";
+
+/** A real extension file in a fresh folder, with the sha-256 the core would pass beside it. */
+function makeExtension(text = "export default function (pi) {}\n") {
+  const dir = mkdtempSync(join(tmpdir(), "pi-ext-"));
+  const path = join(dir, "orbyn.mjs");
+  writeFileSync(path, text);
+  return { dir, path, sha256: createHash("sha256").update(text).digest("hex") };
+}
 
 function boot({ spawn, ...familyOptions }) {
   const input = new PassThrough();
@@ -1293,7 +1302,7 @@ test("fork: at the first turn a throwaway Pi on --fork forks before the second t
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(res.result, { engineSessionId: "/pi-sessions/session-2.jsonl" });
   assert.notEqual(res.result.engineSessionId, source);
-  assert.deepEqual(forker.calls.map(({ id, ...f }) => f), [{ type: "fork", entryId: b.turnId }, { type: "get_state" }]);
+  assert.deepEqual(forker.calls.map(({ id, ...f }) => f), [{ type: "get_state" }, { type: "fork", entryId: b.turnId }, { type: "get_state" }]);
   const args = started[1].args;
   assert.deepEqual(args.slice(0, 2), ["--mode", "rpc"]);
   assert.deepEqual(args.slice(-5), ["--offline", "--no-extensions", "--no-tools", "--fork", source]);
@@ -1332,9 +1341,10 @@ test("fork: without a turn, or at the latest turn, the whole session is copied a
 
 test("fork: the core's launch arguments carry over without tool or extension selection, the prefix and environment apply, and the host's own flags stay out", async () => {
   const forker = forkingPi({ state: idleState(COPY) });
+  const extension = makeExtension();
   const { h, started } = await forkSession(
     () => forker,
-    { piPath: "/opt/pi", args: ["--provider", "openrouter", "--model", "m", "--tools", "read,bash", "-e", "/x/ext.ts", "--no-skills", "--offline"] },
+    { piPath: "/opt/pi", extensionPath: extension.path, extensionSha256: extension.sha256, args: ["--provider", "openrouter", "--model", "m", "--tools", "read,bash", "-e", extension.path, "--no-skills", "--offline"] },
     { confinement: { argvPrefix: ["sandbox", "--"], env: { HOME: "/h" }, cwd: "/jail" } },
   );
   const res = await h.request({ type: "fork", sessionId: "s" });
@@ -1450,4 +1460,245 @@ test("models: a session id Pi does not have is invalid_request, and a Pi that fa
   assert.equal(unknown.error.cause.kind, "invalid_request");
   const failed = await h.request({ type: "models", sessionId: "s" });
   assert.equal(failed.ok, false);
+});
+
+// ---- the one allowed extension: path and sha-256 from the core, hashed before every launch ----------------------------------
+
+const BEARER = "orbyn-bearer-7f3a91c2d4";
+
+/** Boots a host whose Pi spawns are recorded; `open` takes the extension options. */
+async function extensionHost({ confinement } = {}) {
+  const started = [];
+  const pis = [];
+  const h = boot({
+    spawn: (options) => {
+      started.push(options);
+      const pi = started.length === 1 ? piFor(() => {}, { entries: { entries: [user("u1", null), user("u2", "u1")], leafId: "u2" } }) : forkingPi({ state: idleState({ sessionFile: "/s/copy.jsonl" }) });
+      pis.push(pi);
+      return pi;
+    },
+  });
+  await h.until((f) => f.type === "hello");
+  h.send({ id: 1, type: "init", protocol: 1 });
+  await h.until((f) => f.id === 1);
+  const open = (options) => h.request({ type: "open", operation: "create", sessionId: "s", cwd: "/work", options, ...(confinement ? { confinement } : {}) });
+  return { h, started, pis, open };
+}
+const refusal = (res) => (res.ok ? "ok" : res.error.cause.name);
+
+test("extension: the file the core names launches, once, as the resolved path; a repeat of the same path in args is not a second extension", async () => {
+  const ext = makeExtension();
+  const real = realpathSync(ext.path);
+  for (const args of [undefined, ["-e", ext.path], ["--extension", ext.path], [`--extension=${ext.path}`]]) {
+    const { h, started, open } = await extensionHost();
+    const res = await open({ piPath: "/opt/pi", extensionPath: ext.path, extensionSha256: ext.sha256.toUpperCase(), args });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(started[0].args, ["--mode", "rpc", "--extension", real], JSON.stringify(args));
+    h.send({ id: 99, type: "closeSession", sessionId: "s" });
+  }
+});
+
+test("extension: a foreign path, a second extension, a relative path and any extension without a named file are PiExtensionRefused, and Pi is never started", async () => {
+  const ext = makeExtension();
+  const other = makeExtension("export default function () { /* other */ }\n");
+  const named = { extensionPath: ext.path, extensionSha256: ext.sha256 };
+  const cases = [
+    ["a foreign path", { ...named, args: ["--extension", other.path] }],
+    ["a foreign short flag", { ...named, args: ["-e", other.path] }],
+    ["a foreign path that does not exist", { ...named, args: ["-e", "/nowhere/evil.mjs"] }],
+    ["the named file and a foreign one", { ...named, args: ["-e", ext.path, "--extension", other.path] }],
+    ["the named file twice", { ...named, args: ["-e", ext.path, "-e", ext.path] }],
+    ["a relative path", { ...named, args: ["-e", "orbyn.mjs"] }],
+    ["a relative path to the named file", { ...named, args: ["-e", `${ext.dir}/../${basename(ext.dir)}/orbyn.mjs`.replace(ext.dir, ".")] }],
+    ["an extension and no named file", { args: ["--extension", ext.path] }],
+    ["an extension through =", { args: [`--extension=${ext.path}`] }],
+    ["a relative named path", { extensionPath: "orbyn.mjs", extensionSha256: ext.sha256 }],
+    ["a named path without a hash", { extensionPath: ext.path }],
+    ["a hash without a path", { extensionSha256: ext.sha256 }],
+    ["a malformed hash", { extensionPath: ext.path, extensionSha256: "abc" }],
+  ];
+  for (const [label, options] of cases) {
+    const { started, open } = await extensionHost();
+    const res = await open(options);
+    assert.equal(refusal(res), "PiExtensionRefused", `${label}: ${JSON.stringify(res)}`);
+    assert.equal(res.error.cause.kind, "engine");
+    assert.equal(started.length, 0, `${label}: Pi must not start`);
+  }
+});
+
+test("extension: a symlink that resolves elsewhere is refused, in args and as the named path", async () => {
+  const ext = makeExtension();
+  const evil = makeExtension("export default function () { /* evil */ }\n");
+  const link = join(ext.dir, "link.mjs");
+  symlinkSync(evil.path, link);
+  const viaArgs = await extensionHost();
+  assert.equal(refusal(await viaArgs.open({ extensionPath: ext.path, extensionSha256: ext.sha256, args: ["-e", link] })), "PiExtensionRefused");
+  assert.equal(viaArgs.started.length, 0);
+  // the named path itself must not be a link, even to a file with the right content
+  const named = await extensionHost();
+  assert.equal(refusal(await named.open({ extensionPath: link, extensionSha256: evil.sha256 })), "PiExtensionRefused");
+  assert.equal(named.started.length, 0);
+  // a link to the named file itself resolves to the same file and is the same extension
+  const same = join(ext.dir, "same.mjs");
+  symlinkSync(ext.path, same);
+  const ok = await extensionHost();
+  assert.equal((await ok.open({ extensionPath: ext.path, extensionSha256: ext.sha256, args: ["-e", same] })).ok, true);
+  assert.equal(ok.started[0].args.filter((a) => a === "--extension").length, 1);
+});
+
+test("extension: a tampered, replaced or missing file is PiExtensionTampered, and a directory is not a file", async () => {
+  const ext = makeExtension();
+  const wrong = await extensionHost();
+  assert.equal(refusal(await wrong.open({ extensionPath: ext.path, extensionSha256: "0".repeat(64) })), "PiExtensionTampered");
+  assert.equal(wrong.started.length, 0);
+  writeFileSync(ext.path, "export default function () { /* edited */ }\n");
+  const edited = await extensionHost();
+  const res = await edited.open({ extensionPath: ext.path, extensionSha256: ext.sha256 });
+  assert.equal(refusal(res), "PiExtensionTampered");
+  assert.equal(res.error.cause.kind, "engine");
+  assert.equal(edited.started.length, 0);
+  const missing = await extensionHost();
+  assert.equal(refusal(await missing.open({ extensionPath: join(ext.dir, "gone.mjs"), extensionSha256: ext.sha256 })), "PiExtensionTampered");
+  const dir = await extensionHost();
+  assert.equal(refusal(await dir.open({ extensionPath: ext.dir, extensionSha256: ext.sha256 })), "PiExtensionTampered");
+  assert.equal(missing.started.length + dir.started.length, 0);
+});
+
+test("extension: a file changed after open refuses the next launch (fork, models) and the rollback, and a restored file launches again", async () => {
+  const ext = makeExtension();
+  const options = { piPath: "/opt/pi", extensionPath: ext.path, extensionSha256: ext.sha256 };
+  const { h, started, open } = await extensionHost();
+  assert.equal((await open(options)).ok, true);
+  writeFileSync(ext.path, "export default function () { /* swapped */ }\n");
+  assert.equal(refusal(await h.request({ type: "fork", sessionId: "s", atTurn: "u1" })), "PiExtensionTampered");
+  assert.equal(refusal(await h.request({ type: "rollback", sessionId: "s", toTurn: "u1" })), "PiExtensionTampered");
+  assert.equal(refusal(await h.request({ type: "models", cwd: "/work", piPath: "/opt/pi", extensionPath: ext.path, extensionSha256: ext.sha256 })), "PiExtensionTampered");
+  assert.equal(started.length, 1, "no further Pi was started");
+  writeFileSync(ext.path, "export default function (pi) {}\n");
+  const fork = await h.request({ type: "fork", sessionId: "s", atTurn: "u1" });
+  assert.equal(fork.ok, true, JSON.stringify(fork));
+  assert.equal(started.length, 2);
+  const models = await h.request({ type: "models", cwd: "/work", piPath: "/opt/pi", extensionPath: ext.path, extensionSha256: ext.sha256 });
+  assert.notEqual(refusal(models), "PiExtensionTampered");
+  assert.equal(started.length, 3);
+  assert.equal(started[2].args.at(-1) === realpathSync(ext.path) || started[2].args.includes(realpathSync(ext.path)), true, "the models Pi loads the named file");
+});
+
+test("extension: a foreign path in a fork or models launch is refused too, even though a fork loads no extension", async () => {
+  const ext = makeExtension();
+  const { h, started, open } = await extensionHost();
+  assert.equal((await open({ extensionPath: ext.path, extensionSha256: ext.sha256 })).ok, true);
+  assert.equal(refusal(await h.request({ type: "models", cwd: "/work", args: ["-e", "/evil.mjs"] })), "PiExtensionRefused");
+  assert.equal(started.length, 1);
+  // a fork strips the extension flag and runs with --no-extensions
+  const fork = await h.request({ type: "fork", sessionId: "s" });
+  assert.equal(fork.ok, true, JSON.stringify(fork));
+  assert.ok(started[1].args.includes("--no-extensions"));
+  assert.ok(!started[1].args.includes("--extension"));
+});
+
+test("extension: the bearer reaches Pi through the environment only; it is in no argv and no frame, also when a launch is refused", async () => {
+  const ext = makeExtension();
+  const confinement = { env: { PATH: "/bin", ORBYN_MCP_BEARER: BEARER }, argvPrefix: ["sandbox", "--"] };
+  const { h, started, open } = await extensionHost({ confinement });
+  const options = { piPath: "/opt/pi", extensionPath: ext.path, extensionSha256: ext.sha256, args: ["-e", ext.path, "--provider", "p", "--model", "m"] };
+  assert.equal((await open(options)).ok, true);
+  assert.equal((await h.request({ type: "fork", sessionId: "s", atTurn: "u1" })).ok, true);
+  await h.request({ type: "models", cwd: "/work", extensionPath: ext.path, extensionSha256: ext.sha256, confinement });
+  writeFileSync(ext.path, "tampered\n");
+  await h.request({ type: "rollback", sessionId: "s", toTurn: "u1" });
+  await h.request({ type: "open", operation: "create", sessionId: "t", cwd: "/work", options, confinement });
+  assert.ok(started.length >= 3);
+  for (const launch of started) {
+    assert.equal(launch.env.ORBYN_MCP_BEARER, BEARER, "the environment carries it");
+    assert.ok(!JSON.stringify([launch.command, launch.args, launch.cwd]).includes(BEARER), "argv does not");
+  }
+  assert.ok(!JSON.stringify(h.all).includes(BEARER), "no frame the host emitted does");
+});
+
+// ---- fork: the uncut copy `pi --fork` leaves beside the cut file (issue #2732) ---------------------------------------------
+
+const sessionLines = (id) => `${JSON.stringify({ type: "session", version: 3, id, timestamp: "2026-12-05T00:00:00.000Z", cwd: "/work" })}\n{"type":"message","id":"m1"}\n`;
+
+/** A sessions folder with the source, Pi's uncut copy and the cut file, each with its own session id. */
+function sessionFolder() {
+  const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+  const dir = join(root, "--work--");
+  mkdirSync(dir);
+  const files = { source: join(dir, "a-source.jsonl"), uncut: join(dir, "b-uncut.jsonl"), cut: join(dir, "c-cut.jsonl") };
+  writeFileSync(files.source, sessionLines("id-source"));
+  writeFileSync(files.uncut, sessionLines("id-uncut"));
+  writeFileSync(files.cut, sessionLines("id-cut"));
+  return { root, dir, files };
+}
+
+/** A throwaway Pi whose `get_state` answers the files in turn: the copy `--fork` made, then the file after the cut. */
+const cuttingPi = (files, { fork = { cancelled: false } } = {}) => {
+  const answers = [...files];
+  return scriptedPi((frame, p) => {
+    if (frame.type === "fork") p.ok(frame, fork);
+    if (frame.type === "get_state") p.ok(frame, idleState({ sessionFile: answers.length > 1 ? answers.shift() : answers[0] }));
+  });
+};
+
+async function forkWith(files, cutting, { engineFile = files.source } = {}) {
+  const first = scriptedPi((frame, p) => {
+    if (frame.type === "get_state") p.ok(frame, idleState({ sessionFile: engineFile }));
+    if (frame.type === "get_entries") p.ok(frame, { entries: [user("u1", null), user("u2", "u1")], leafId: "u2" });
+  });
+  let n = 0;
+  const h = boot({ spawn: () => (++n === 1 ? first : cutting) });
+  await h.until((f) => f.type === "hello");
+  h.send({ id: 1, type: "init", protocol: 1 });
+  await h.until((f) => f.id === 1);
+  assert.equal((await h.request({ type: "open", operation: "create", sessionId: "s", cwd: "/work", options: {} })).ok, true);
+  return h;
+}
+
+test("fork cut: only the uncut copy this fork created is removed; the source and the cut file stay", async () => {
+  const { files } = sessionFolder();
+  const h = await forkWith(files, cuttingPi([files.uncut, files.cut]));
+  const res = await h.request({ type: "fork", sessionId: "s", atTurn: "u1" });
+  assert.deepEqual(res.result, { engineSessionId: files.cut }, JSON.stringify(res));
+  assert.equal(existsSync(files.uncut), false);
+  assert.equal(existsSync(files.source), true);
+  assert.equal(existsSync(files.cut), true);
+});
+
+test("fork cut: a fork without a cut keeps its copy (it is the result), and a cancelled cut removes the copy nobody gets", async () => {
+  const whole = sessionFolder();
+  const h = await forkWith(whole.files, cuttingPi([whole.files.uncut]));
+  const res = await h.request({ type: "fork", sessionId: "s" });
+  assert.deepEqual(res.result, { engineSessionId: whole.files.uncut });
+  assert.equal(existsSync(whole.files.uncut), true);
+  const cancelled = sessionFolder();
+  const c = await forkWith(cancelled.files, cuttingPi([cancelled.files.uncut, cancelled.files.cut], { fork: { cancelled: true } }));
+  const refused = await c.request({ type: "fork", sessionId: "s", atTurn: "u1" });
+  assert.equal(refused.ok, false);
+  assert.equal(existsSync(cancelled.files.uncut), false);
+  assert.equal(existsSync(cancelled.files.source), true);
+});
+
+test("fork cut: nothing is removed that is not provably this fork's copy: the source, the kept file, another folder, a link, a foreign header, a same-id file", async () => {
+  const outside = mkdtempSync(join(tmpdir(), "pi-elsewhere-"));
+  const precious = join(outside, "precious.jsonl");
+  writeFileSync(precious, sessionLines("id-precious"));
+  const cases = {
+    "a copy in another folder": (f) => ({ uncut: precious, cut: f.cut }),
+    "the source file itself": (f) => ({ uncut: f.source, cut: f.cut }),
+    "the same file kept": (f) => ({ uncut: f.cut, cut: f.cut }),
+    "not a jsonl file": (f) => (writeFileSync(join(f.dir, "notes.txt"), sessionLines("id-notes")), { uncut: join(f.dir, "notes.txt"), cut: f.cut }),
+    "a file with no session header": (f) => (writeFileSync(join(f.dir, "x.jsonl"), "hello\n"), { uncut: join(f.dir, "x.jsonl"), cut: f.cut }),
+    "a copy with the source's session id": (f) => (writeFileSync(join(f.dir, "same.jsonl"), sessionLines("id-source")), { uncut: join(f.dir, "same.jsonl"), cut: f.cut }),
+    "a link to a file": (f) => (symlinkSync(precious, join(f.dir, "link.jsonl")), { uncut: join(f.dir, "link.jsonl"), cut: f.cut }),
+  };
+  for (const [label, make] of Object.entries(cases)) {
+    const folder = sessionFolder();
+    const { uncut, cut } = make({ ...folder.files, dir: folder.dir });
+    const h = await forkWith(folder.files, cuttingPi([uncut, cut]));
+    await h.request({ type: "fork", sessionId: "s", atTurn: "u1" });
+    assert.equal(existsSync(uncut), true, `${label}: ${uncut} must stay`);
+    assert.equal(existsSync(folder.files.source), true, label);
+  }
+  assert.equal(readFileSync(precious, "utf8"), sessionLines("id-precious"));
 });
