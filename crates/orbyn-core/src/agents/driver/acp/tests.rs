@@ -763,3 +763,64 @@ fn an_engine_that_cannot_ask_offers_no_approvals_and_nothing_else() {
         }
     }
 }
+
+fn whole(kind: &str, id: &str, texts: &[&str]) -> Value {
+    let content: Vec<Value> = texts
+        .iter()
+        .map(|text| json!({ "type": "text", "text": text }))
+        .collect();
+    json!({ "sessionUpdate": kind, "messageId": id, "content": content })
+}
+
+#[test]
+fn a_version_two_whole_message_update_maps_like_its_chunks() {
+    let mut mapper = UpdateMapper::default();
+    let events = mapped(
+        &mut mapper,
+        &[
+            whole("user_message", "u1", &["run ", "it"]),
+            whole("agent_thought", "t1", &["plan"]),
+            whole("agent_message", "a1", &["done"]),
+        ],
+    );
+    let starts = message_starts(&events);
+    assert_eq!(
+        starts.iter().map(|s| (s.0, s.2.as_str())).collect::<Vec<_>>(),
+        vec![("text", "user"), ("reasoning", "reasoning"), ("text", "assistant")],
+        "{events:?}"
+    );
+    let contents: Vec<String> = message_contents(&events)
+        .into_iter()
+        .map(|content| content.2)
+        .collect();
+    assert_eq!(contents, vec!["run it", "plan", "done"], "{events:?}");
+}
+
+#[test]
+fn a_whole_message_after_its_chunks_adds_only_the_text_not_yet_shown() {
+    let mut mapper = UpdateMapper::default();
+    let first = json!({ "sessionUpdate": "agent_message_chunk", "messageId": "a1", "content": { "type": "text", "text": "he" } });
+    let events = mapped(
+        &mut mapper,
+        &[
+            first,
+            whole("agent_message", "a1", &["hello"]),
+            whole("agent_message", "a1", &["hello"]),
+        ],
+    );
+    assert_eq!(message_starts(&events).len(), 1, "{events:?}");
+    let contents: Vec<String> = message_contents(&events)
+        .into_iter()
+        .map(|content| content.2)
+        .collect();
+    assert_eq!(contents, vec!["he", "llo"], "{events:?}");
+}
+
+#[test]
+fn a_whole_message_without_content_maps_to_nothing() {
+    let mut mapper = UpdateMapper::default();
+    let none = json!({ "sessionUpdate": "agent_message", "messageId": "a1" });
+    let null = json!({ "sessionUpdate": "agent_message", "messageId": "a1", "content": null });
+    let empty = json!({ "sessionUpdate": "agent_thought", "messageId": "t1", "content": [] });
+    assert!(mapped(&mut mapper, &[none, null, empty]).is_empty());
+}
