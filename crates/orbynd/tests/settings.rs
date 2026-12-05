@@ -283,6 +283,26 @@ async fn keybindings_merge_the_file_and_survive_a_bad_entry() {
 }
 
 #[tokio::test]
+async fn repair_is_refused_while_a_run_is_active_and_runs_after_it_ends() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, fake_engines(), "claude").await;
+    let run = service.admit(&thread, "[hang]").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 1);
+    let (code, body) = service.send("/api/diagnostics/repair", json!({})).await;
+    assert_eq!(code, 409, "{body}");
+    assert_eq!(body["code"], "runs_active");
+    service
+        .send(&format!("/api/runs/{run}/cancel"), json!({}))
+        .await;
+    service.finished(&thread).await;
+    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 0);
+    let (code, _) = service.send("/api/diagnostics/repair", json!({})).await;
+    assert_eq!(code, 204);
+    service.stop().await;
+}
+
+#[tokio::test]
 async fn diagnostics_cleanup_and_the_otlp_check_report_what_happened() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, fake_engines(), "claude").await;
