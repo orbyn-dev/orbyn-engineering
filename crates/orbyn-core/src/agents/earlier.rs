@@ -716,7 +716,7 @@ fn pi_content(role: &str, content: Option<&Value>) -> Vec<Mapped> {
     out
 }
 
-fn parse_pi(reader: impl BufRead) -> Result<Vec<Mapped>> {
+fn parse_pi(reader: impl BufRead, until: Option<i128>) -> Result<Vec<Mapped>> {
     let mut entries: Vec<PiEntry> = Vec::new();
     let mut seen = 0usize;
     let mut recognized = 0usize;
@@ -759,6 +759,21 @@ fn parse_pi(reader: impl BufRead) -> Result<Vec<Mapped>> {
             recognized += 1;
         }
         let text_of = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+        // Pi appends to this same file when the imported thread resumes, so what the file
+        // gained after the import is the thread's own history, not an earlier message.
+        if until.is_some_and(|until| {
+            text_of("timestamp")
+                .and_then(|text| {
+                    time::OffsetDateTime::parse(
+                        &text,
+                        &time::format_description::well_known::Rfc3339,
+                    )
+                    .ok()
+                })
+                .is_some_and(|stamp| stamp.unix_timestamp_nanos() > until)
+        }) {
+            continue;
+        }
         let messages = if kind == "message" {
             let message = value.get("message").unwrap_or(&Value::Null);
             match message.get("role").and_then(Value::as_str).unwrap_or("") {
@@ -822,11 +837,17 @@ fn parse_pi(reader: impl BufRead) -> Result<Vec<Mapped>> {
     Ok(out)
 }
 
-pub(crate) fn parse_session(engine: Kind, reader: impl BufRead) -> Result<Vec<Mapped>> {
+/// `until` is the import time in Unix nanoseconds; only Pi, which resumes inside the file
+/// it was imported from, stops there.
+pub(crate) fn parse_session(
+    engine: Kind,
+    reader: impl BufRead,
+    until: Option<i128>,
+) -> Result<Vec<Mapped>> {
     match engine {
         Kind::Claude => parse_claude(reader),
         Kind::Codex => parse_codex(reader),
-        Kind::Pi => parse_pi(reader),
+        Kind::Pi => parse_pi(reader, until),
     }
 }
 
@@ -886,7 +907,7 @@ impl Core {
                 Some(cursor.offset)
             }
         };
-        if changed_since_import(imported_at.as_str(), modified) {
+        if engine != Kind::Pi && changed_since_import(imported_at.as_str(), modified) {
             return Err(unreadable());
         }
         if !metadata.is_file() || size > MAX_SESSION_BYTES {
@@ -894,7 +915,17 @@ impl Core {
         }
         let file = std::fs::File::open(&path).map_err(|_| unreadable())?;
         let reader = BufReader::new(file.take(MAX_SESSION_BYTES + 1));
-        let parsed = parse_session(engine, reader)?;
+        let until = (engine == Kind::Pi)
+            .then(|| {
+                time::OffsetDateTime::parse(
+                    imported_at.as_str(),
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .ok()
+                .map(|at| at.unix_timestamp_nanos())
+            })
+            .flatten();
+        let parsed = parse_session(engine, reader, until)?;
         let after = std::fs::metadata(&path).map_err(|_| unreadable())?;
         if after.len() != size || mtime_ns(after.modified().ok()) != mtime {
             return Err(unreadable());
@@ -1012,7 +1043,7 @@ mod tests {
     }
 
     fn parse(engine: Kind, text: &str) -> Result<Vec<Mapped>> {
-        parse_session(engine, Cursor::new(text.as_bytes()))
+        parse_session(engine, Cursor::new(text.as_bytes()), None)
     }
 
     #[test]
@@ -1327,7 +1358,7 @@ mod tests {
 
     fn pi_msg(id: &str, parent: Option<&str>, role: &str, content: Value) -> Value {
         json!({"type": "message", "id": id, "parentId": parent,
-            "timestamp": "2026-12-05T10:00:01.000Z",
+            "timestamp": "2026-01-01T00:00:01.000Z",
             "message": {"role": role, "content": content}})
     }
 
@@ -1441,6 +1472,24 @@ mod tests {
         let bytes = write(&file, &lines);
         let session = file.to_str().unwrap();
         let thread = imported(&core, &project_id, &cwd, "pi", session);
+        // The thread resumes inside this file: what Pi appends afterwards is not "earlier".
+        {
+            use std::io::Write;
+            let mut handle = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&file)
+                .unwrap();
+            let mut later = pi_msg(
+                "late",
+                Some("e59"),
+                "user",
+                json!([{"type": "text", "text": "after the import"}]),
+            );
+            later["timestamp"] = json!("2999-01-01T00:00:00.000Z");
+            writeln!(handle).unwrap();
+            write!(handle, "{later}").unwrap();
+        }
+        let bytes = std::fs::read(&file).unwrap();
 
         let first = core.earlier_messages_in(&thread, None, &root).unwrap();
         assert_eq!(first.source, "Pi");
