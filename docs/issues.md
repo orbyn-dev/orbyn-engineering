@@ -848,64 +848,6 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   states. every tracker now offers states, and Linear's list `sort` is
   accepted and re-orders the page, but it is still fetched and cut by update date.
 
-## Create, comment, react, templates and project binding (contract)
-
-R15 rows `create`, `comment`, `react`, `templates` and `bindProject`. `create`, `comment` and `react` are built
-for all five trackers (GitHub in R15 PR1, the rest in R15 PR1b) and `templates` is built in R15 PR2 and
-`bindProject` in R15 PR3; the web keeps each unbuilt control as Planned. They follow the rules of "Issue writes and list
-controls": every write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`, answers the stored issue, and a
-tracker refusal answers the usual error (`forbidden`, `not_found`, `rate_limited`, `tracker_unavailable`) and changes
-nothing here. Issue text going in is sent as a field value, never in an argument position, and never rendered as markup
-by this side. Only trackers whose connection already holds the person's own credential can write (GitHub through the
-user's `gh`, the others through their keychain token); a tracker that needs a key Orbyn itself would hold is out.
-
-| Route | Person | Answers |
-|---|---|---|
-| `POST /api/issues/item/create` | **yes** | `IssueDetail`. Body `{ tracker, scope, title, body?, labels?, assignees?, template? }` |
-| `POST /api/issues/item/comment` | **yes** | `IssueComment`. Body `{ tracker, scope, key, body }` |
-| `POST /api/issues/item/react` | **yes** | `IssueDetail`. Body `{ tracker, scope, key, comment_id?, reaction, on }` |
-| `GET /api/issues/templates` | no | `IssueTemplate[]`. Query `tracker`, `scope` |
-| `POST /api/projects/{id}/issue-tracker` | **yes** | `200 { tracker, scope }`, or `204` to unbind. Body `{ tracker, scope }` or `{ tracker: null }` |
-
-- `create` (**built, GitHub**): `title` is one line, 1 to 256 characters; `body` at most 64 KiB; `labels` (at most 50) are names, `assignees`
-  (at most 25) are candidate `id`s from `GET /api/issues/candidates`, as in `update`. `template` is the `id` of a
-  template from `templates`: when present, a missing `body` is filled from the template's body, a body the person sent
-  wins, and an id the tracker does not report is `400 invalid_input` ("Unknown issue template."). The template's labels are
-  not merged into the create's: labels are the create body's own.
-  One call creates one issue: no retry loop, and a timeout answers `tracker_unavailable` with the issue possibly created
-  (the answer says so, and the page re-reads the list rather than sending again). A `scope` outside the connection is
-  refused as everywhere else.
-- `comment` (**built, GitHub**): `body` is 1 to 64 KiB and not blank. It answers the stored comment (`id`, `author`, `created_at`, `body` as the
-  tracker returned it). Editing and deleting comments are not part of this row.
-- `react` (**built, GitHub**): `reaction` is one of `thumbs_up`, `thumbs_down`, `laugh`, `hooray`, `confused`, `heart`, `rocket`, `eyes`;
-  `on` true adds the person's reaction and false removes it, both idempotent. `comment_id` absent means the issue itself.
-  A tracker with a smaller set refuses a value it lacks with `400 invalid_input` and names the ones it has; none is mapped to a
-  near one. The answer is the issue with its reaction counts as the tracker reports them, in the tracker's own words
-  (`IssueDetail.reactions`).
-- `templates` (**built, PR2**): the tracker's own issue templates for the scope, read-only:
-  `{ id, name, description?, body, labels[] }`, at most 50, bodies cut at 16 KiB. A tracker with none answers `[]`,
-  never `404`. GitLab, Linear, GitHub and Forgejo answer their own; Azure DevOps answers none. GitHub and Forgejo
-  have no issue-template endpoint: their templates are repository files (`.github/ISSUE_TEMPLATE` on GitHub,
-  `.forgejo`, `.gitea`, `.github` or `docs` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
-  `.md` template does not). Both read their markdown templates (#1548). Azure DevOps
-  has no issue template source at all (its work item types are not templates).
-  Template text is the tracker's text and as untrusted as any other (see "Issue text is untrusted"); it only ever
-  fills the person's own create form.
-- `bindProject` (**built, PR3**): stores which connected tracker and scope this project's issues come from, so the
-  page and the engine tools can default to it. `scope` must be one of the connection's scopes; a tracker that is not
-  connected is `400 invalid_input`. It stores two names and no secret, writes one audit row (`issues.project.bind`, ids
-  and names only), and never changes the connection, the project or any issue.
-- **Engines.** The engine-facing issue tools (N24) are list, read, create, comment, set_state, link, unlink and
-  thread list: create, comment and set_state call the same Core functions, in the project's own connected tracker and
-  scope, as the Person routes do, so they take the same inputs and answer the same refusals (a tracker that is not
-  connected answers the one "no connected issue tracker" refusal; all five build these writes, so the route's
-  unsupported refusal names none of them). They are acting tools, so a run's tool approval policy gates each call as it
-  gates every other acting tool; a Crew worker cannot use them (its allow list refuses an unlisted tool by default).
-  Engine tools never use the person key and add no Person-class authority; react is not an engine tool.
-- **Tests when built.** Each write against the local fake server of each tracker that supports it: exact status and `code`,
-  the exact field sent, no token in the answer or the audit row; `403 desktop_required` without the person key and
-  nothing sent; a refusal changes nothing here; the route table and class tests pass without special cases.
-
 ### As built (R15 PR1 and R15 PR1b)
 
 `POST /api/issues/item/create`, `/comment` and `/react` exist behind the Issues flag, are Person-class

@@ -27,7 +27,7 @@ describe("the Welcome page's app data notice", () => {
   it("offers the notice before a project or a thread exists", () => {
     render(<WelcomePage />);
     expect(screen.getByRole("button", { name: "Read the app data notice" })).toBeVisible();
-    expect(screen.queryByText(/DRAFT AWAITING OWNER REVIEW/)).toBeNull();
+    expect(screen.queryByText(/APPROVED AS AN APP DATA-HANDLING NOTICE/)).toBeNull();
   });
 
   it("names the notice in its visible text, so the name matches what is on screen", () => {
@@ -45,7 +45,7 @@ describe("the Welcome page's app data notice", () => {
     expect(read).toHaveAttribute("aria-expanded", "false");
     await user.click(read);
     expect(screen.getByRole("button", { name: "Hide the app data notice" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/DRAFT AWAITING OWNER REVIEW/)).toBeVisible();
+    expect(screen.getByText(/APPROVED AS AN APP DATA-HANDLING NOTICE/)).toBeVisible();
     expect(screen.getByText(/WHAT THE APP REQUESTS WITHOUT ASKING/)).toBeVisible();
   });
 

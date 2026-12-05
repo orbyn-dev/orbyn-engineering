@@ -4,6 +4,7 @@ import { api, queryPreferences, scanHistory, updatePreferences } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
 import type { HistorySession } from "../../generated/HistorySession";
+import { AgentsNone } from "./AgentsNone";
 import { HistoryImportStep } from "./HistoryImportStep";
 import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
@@ -76,8 +77,15 @@ function CopyAction({ command, name }: { command: string; name: string }) {
   );
 }
 
+/** The engine list has been read and not one agent is installed. A failed or pending read is not "none found". */
+const noAgentFound = ({ data, loading, error }: { data: EngineStatus[] | null; loading: boolean; error: unknown }) =>
+  data !== null && !loading && !error && data.every((engine) => !engine.installed);
+
 function AgentsStep() {
-  const known = listedEngines(useWorkspace((state) => state.engines.data) ?? []);
+  const loadable = useWorkspace((state) => state.engines);
+  const refresh = useWorkspace((state) => state.refreshEngines);
+  const known = listedEngines(loadable.data ?? []);
+  if (noAgentFound(loadable)) return <AgentsNone engines={known} onCheckAgain={() => void refresh()} />;
   return (
     <>
       {known.length === 0 ? <p role="status" className="welcome-note">Looking for agents…</p> : null}
@@ -277,7 +285,10 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   };
   const last = step === STEPS.length - 1;
   const first = step === 0;
-  const missing = listedEngines(engines).some((entry) => engineReadiness(entry).label !== "Ready");
+  const enginesRead = useWorkspace((state) => state.engines);
+  const none = noAgentFound(enginesRead);
+  // A read that failed leaves Check again on the step too, whatever list it kept.
+  const missing = !none && (enginesRead.error !== null || listedEngines(engines).some((entry) => engineReadiness(entry).label !== "Ready"));
   const done = async () => {
     setSaving(true);
     try {
@@ -353,7 +364,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
       {first ? null : <Stepper step={step} />}
       <h2 id="welcome-title">{STEPS[step]?.title}</h2>
       <p className="welcome-lede" aria-live="polite">
-        {STEPS[step]?.lede}
+        {step === 1 && none ? "Orbyn didn’t find an agent on this computer yet." : STEPS[step]?.lede}
       </p>
       {step === 0 ? (
         <Overview />
