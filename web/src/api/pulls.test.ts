@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pullsApi } from "./pulls";
+import { pullsApi, pullsIn } from "./pulls";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,6 +13,19 @@ describe("pullsApi.details", () => {
     expect(url).toContain("/api/pulls/details");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual(body);
+  });
+});
+
+describe("pullsIn(...).details", () => {
+  it("names the repository on each entry, and sends exactly what it did for the project's own", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ details: [], paused: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const body = { pulls: [{ project_id: "p", number: 3, updated_at: "t" }], fresh: false };
+    await pullsIn("r2").details(body);
+    await pullsIn().details(body);
+    const sent = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => JSON.parse(init.body as string));
+    expect(sent[0].pulls).toEqual([{ project_id: "p", repo_id: "r2", number: 3, updated_at: "t" }]);
+    expect(sent[1].pulls).toEqual([{ project_id: "p", number: 3, updated_at: "t" }]);
   });
 });
 
