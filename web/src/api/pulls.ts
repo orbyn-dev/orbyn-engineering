@@ -24,7 +24,9 @@ import type {
   Thread,
 } from "./types";
 import type { PullRevision } from "../generated/PullRevision";
+import type { BranchAction } from "../generated/BranchAction";
 import type { BranchDetail } from "../generated/BranchDetail";
+import type { GitActionResult } from "../generated/GitActionResult";
 import type { PullChangeBreakdown } from "../generated/PullChangeBreakdown";
 
 const q = encodeURIComponent;
@@ -47,6 +49,9 @@ export const pullsApi = {
   /** A branch as its forge sees it: whether origin has it and the pull request that already comes from it, `null` when none does (`pr-detail-none`). */
   branchDetail: (projectId: string, branch: string, signal?: AbortSignal, repoId?: string) =>
     request<BranchDetail>("GET", `/api/projects/${q(projectId)}/branches/detail?branch=${q(branch)}${repoId ? `&repo_id=${q(repoId)}` : ""}`, undefined, signal),
+  /** Push a branch and open a pull request from it, with no thread involved (`pr-detail-none`). Each phase that ran is in the answer; a refused one is `ok: false`. */
+  branchAction: (projectId: string, body: BranchAction, signal?: AbortSignal) =>
+    request<GitActionResult>("POST", `/api/projects/${q(projectId)}/branches/action`, body, signal),
   detail: (projectId: string, number: number, signal?: AbortSignal, options?: RequestOptions, force = false) =>
     request<PullRequestDetail>("GET", `${base(projectId, number)}${force ? "?refresh=1" : ""}`, undefined, signal, options),
   checks: (projectId: string, number: number, signal?: AbortSignal) =>
