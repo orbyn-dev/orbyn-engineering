@@ -74,6 +74,10 @@ pub struct FlowNode {
     #[ts(optional = nullable)]
     pub state: Option<String>,
     pub quiet: FlowQuiet,
+    /// The branch the worker's run published, as its newest result names it; `null` before it published one, and for the lead.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub branch: Option<String>,
     /// Why the worker owns live work now (KC3), from the one `working` function; `null` when it owns none or is the lead.
     /// Quiet and Working are separate words: a silent worker is still working.
     #[serde(default)]
