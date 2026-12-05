@@ -6,7 +6,7 @@ use ts_rs::TS;
 wire! {
 /// One saved conversation an engine keeps in its own history folder.
 pub struct HistorySession {
-    /// `claude` or `codex`.
+    /// `claude`, `codex` or `pi`.
     pub engine: String,
     pub session_id: String,
     /// The first prompt, cut to 120 characters, or the session id.
@@ -20,6 +20,10 @@ pub struct HistorySession {
     pub importable: bool,
     /// The thread already holding this session.
     pub thread_id: Option<String>,
+    /// User and assistant messages in the file. Only Pi's files are read whole, so only Pi sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message_count: Option<u32>,
 }
 }
 

@@ -441,6 +441,9 @@ impl Confinement {
                     .find(|(name, _)| is_path_name(name))
                     .map(|(_, value)| value.clone())
             });
+        // The worker's Git does not read the system config (`/etc/gitconfig`, the Homebrew prefix file), whatever the parent set: a
+        // planted alias, `core.fsmonitor` or credential helper there would not run in the worker's own Git commands.
+        command.env("GIT_CONFIG_NOSYSTEM", "1");
         let kept = worker_path(inherited.as_deref(), &folder);
         match std::env::join_paths(&kept)
             .ok()

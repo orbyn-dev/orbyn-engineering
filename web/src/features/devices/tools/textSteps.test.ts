@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { textStepLabel, textStepName, TEXT_STEP_NAMES } from "./textSteps";
+import { textStepDefault, textStepLabel, textStepName, TEXT_STEP_NAMES } from "./textSteps";
 
 const NAMES = [
   "Extra small",
@@ -24,6 +24,15 @@ it("names every step 1 to 12 on the one shared scale", () => {
     expect(textStepLabel(step)).toBe(`${name} · step ${step} of 12`);
   });
   expect(textStepLabel(4)).toBe("Large · step 4 of 12");
+});
+
+it("names iOS step 3 Medium and its default step 4 Large (Default)", () => {
+  expect(textStepDefault("ios")).toBe(4);
+  expect(textStepDefault("android")).toBe(3);
+  expect(textStepName(3, "ios")).toBe("Medium");
+  expect(textStepLabel(4, "ios")).toBe("Large (Default) · step 4 of 12");
+  expect(textStepName(3, "android")).toBe("Default");
+  expect(textStepName(5, "ios")).toBe("Larger");
 });
 
 it("reads Unknown outside the 12 steps rather than guessing", () => {

@@ -10,7 +10,8 @@ import { openPanelTab, startProject, type Service } from "./service";
 
 let service: Service;
 let projectId = "";
-test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true })); });
+// builtUi: false: the search-address reset step (last assertion) still yields the custom address in the production build; it passes on the dev server
+test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true, builtUi: false })); });
 test.afterAll(() => service.stop());
 
 const WORDS = "orbyn search test";

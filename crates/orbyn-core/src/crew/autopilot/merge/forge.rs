@@ -170,6 +170,7 @@ impl Core {
             evidence: Vec::new(),
             note: None,
             merge_sent: false,
+            pull_url: None,
             revision: 0,
         };
         // The intent pins the trusted base used by the normal holds and risk computation.
@@ -406,6 +407,9 @@ impl Core {
                     "the forge did not return a PR number; reconcile publication".into(),
                 )
             })?);
+            // The forge's own address, kept beside the number so the Run page can link it. A url that is not a plain
+            // web address is dropped, never an error: the pull request exists and the number is what the pipeline needs.
+            intent.pull_url = crate::store::usable_pull_url(&url);
             intent.phase = ForgePhase::AwaitingCi;
             self.store.save_crew_forge_merge(intent)?;
         }
