@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +66,7 @@ let bare: Service;
 let bareProject: string;
 let staged: Service;
 let stagedProject: string;
-let unborn: { project: string; dir: string } | undefined;
+let unborn: { dir: string } | undefined;
 
 test.beforeAll(async () => {
   ({ service: bare, projectId: bareProject } = await startProject({ crewPreview: true, backgroundWatchIntervalSecs: 60, watchWindowSecs: 60 }));
@@ -96,6 +96,30 @@ async function watch(service: Service, project: string, name: string, command: s
 const changesOf = (service: Service, crew: BackgroundCrew) =>
   service.api<BackgroundWatchChanges>("GET", `/api/crew/background/${crew.id}/watch/changes?offset=0&limit=20`);
 
+/** Each failing change row keeps the code and the one sentence core owns, with action needs_you and no run. */
+async function expectRows(watched: Watched[]): Promise<void> {
+  for (const { service, crew, code, name } of watched) {
+    let failing: BackgroundWatchChange | undefined;
+    await expect
+      .poll(async () => (failing = (await changesOf(service, crew)).changes.find((change) => change.kind === "failing")), { timeout: WAIT_MS, intervals: [2000, 5000], message: name })
+      .toBeDefined();
+    expect(failing, name).toMatchObject({ kind: "failing", action: "needs_you", exit_code: 1, reason_code: code, reason: SENTENCES[code] });
+    expect(failing?.run_id ?? null, name).toBeNull();
+  }
+}
+
+/** The page draws the same sentence from that row. */
+async function expectPages(page: Page, watched: Watched[]): Promise<void> {
+  for (const { service, crew, code, name } of watched) {
+    await page.goto(`${service.page}#/crew/background`);
+    const crews = page.getByRole("table", { name: "Background crews" });
+    await expect(crews).toBeVisible({ timeout: PAGE_READY });
+    await crews.getByRole("row").filter({ hasText: name }).getByRole("button", { name: `Open the ${crew.name} watch` }).click();
+    const panel = page.getByRole("region", { name: `${crew.name} watch` });
+    await expect(panel.getByRole("table", { name: "Watch changes" })).toContainText(SENTENCES[code], { timeout: PAGE_READY });
+  }
+}
+
 test("each reachable refused template start keeps its fixed code and sentence on the failing change row", async ({ page }) => {
   test.setTimeout(15 * MINUTE);
   await page.setViewportSize(WINDOW);
@@ -105,13 +129,6 @@ test("each reachable refused template start keeps its fixed code and sentence on
   const freeGb = (Number(volume.bavail) * Number(volume.bsize)) / GIB;
   await staged.api("PUT", "/api/preferences", { values: { crew_min_free_gb: Math.ceil(freeGb) + FLOOR_MARGIN_GB } });
 
-  // A project whose Git has no commit yet.
-  const dir = mkdtempSync(join(tmpdir(), "orbyn-watch-unborn-"));
-  unborn = { project: "", dir };
-  execFileSync("git", ["init", "-q", dir]);
-  unborn.project = (await staged.api<{ id: string }>("POST", "/api/projects/add", { path: dir })).id;
-  await staged.api("POST", `/api/projects/${unborn.project}/trust`);
-
   // No engine is installed on the bare service, and the stand-in is on the other.
   expect((await bare.api<{ installed: boolean }[]>("GET", "/api/engines")).every((engine) => engine.installed === false)).toBe(true);
 
@@ -120,7 +137,6 @@ test("each reachable refused template start keeps its fixed code and sentence on
     { service: bare, name: "No engine", code: "no_engine", crew: await watch(bare, bareProject, "No engine", failsWhen(".broken-engine")) },
     { service: bare, name: "Switched off", code: "not_allowed", crew: await watch(bare, bareProject, "Switched off", holdsWhen(hold.marker, hold.entered, hold.hold)) },
     { service: staged, name: "Low disk", code: "disk_low", crew: await watch(staged, stagedProject, "Low disk", failsWhen(".broken-disk")) },
-    { service: staged, name: "Nothing committed", code: "refused", crew: await watch(staged, unborn.project, "Nothing committed", failsWhen(".broken-unborn")) },
   ];
   const marks: [Service, string][] = [
     [bare, ".broken-engine"],
@@ -138,7 +154,6 @@ test("each reachable refused template start keeps its fixed code and sentence on
 
   // Every check breaks before the next window opens; the one that waits is held until the spec has turned its watch off.
   for (const [service, marker] of marks) writeFileSync(join(service.repo, marker), "x\n");
-  writeFileSync(join(unborn.dir, ".broken-unborn"), "x\n");
   writeFileSync(join(bare.repo, hold.hold), "x\n");
   const switchedOff = watched[1]!;
   try {
@@ -148,27 +163,24 @@ test("each reachable refused template start keeps its fixed code and sentence on
     rmSync(join(bare.repo, hold.hold), { force: true });
   }
 
-  // Each failing change row keeps the code and the one sentence core owns, with action needs_you and no run.
-  for (const { service, crew, code, name } of watched) {
-    let failing: BackgroundWatchChange | undefined;
-    await expect
-      .poll(async () => (failing = (await changesOf(service, crew)).changes.find((change) => change.kind === "failing")), { timeout: WAIT_MS, intervals: [2000, 5000], message: name })
-      .toBeDefined();
-    expect(failing, name).toMatchObject({ kind: "failing", action: "needs_you", exit_code: 1, reason_code: code, reason: SENTENCES[code] });
-    expect(failing?.run_id ?? null, name).toBeNull();
-  }
+  await expectRows(watched);
+  await expectPages(page, watched);
 
-  // The page draws the same sentence from that row.
-  for (const { service, crew, code, name } of watched) {
-    await page.goto(`${service.page}#/crew/background`);
-    const crews = page.getByRole("table", { name: "Background crews" });
-    await expect(crews).toBeVisible({ timeout: PAGE_READY });
-    await crews.getByRole("row").filter({ hasText: name }).getByRole("button", { name: `Open the ${crew.name} watch` }).click();
-    const panel = page.getByRole("region", { name: `${crew.name} watch` });
-    await expect(panel.getByRole("table", { name: "Watch changes" })).toContainText(SENTENCES[code], { timeout: PAGE_READY });
-  }
+  // The refused start of an unborn project last: the page lists the crews of the project it opens on, which is this newest one,
+  // so its watch is read after the others' pages.
+  const dir = mkdtempSync(join(tmpdir(), "orbyn-watch-unborn-"));
+  unborn = { dir };
+  execFileSync("git", ["init", "-q", dir]);
+  const project = (await staged.api<{ id: string }>("POST", "/api/projects/add", { path: dir })).id;
+  await staged.api("POST", `/api/projects/${project}/trust`);
+  const nothing: Watched = { service: staged, name: "Nothing committed", code: "refused", crew: await watch(staged, project, "Nothing committed", failsWhen(".broken-unborn")) };
+  await expect
+    .poll(async () => (await staged.api<{ baseline_done: boolean }>("GET", `/api/crew/background/${nothing.crew.id}/watch`)).baseline_done, { timeout: BASELINE_MS, intervals: [1000, 2000, 5000] })
+    .toBe(true);
+  writeFileSync(join(dir, ".broken-unborn"), "x\n");
+  await expectRows([nothing]);
+  await expectPages(page, [nothing]);
 
   for (const [service, marker] of marks) rmSync(join(service.repo, marker), { force: true });
-  rmSync(join(unborn.dir, ".broken-unborn"), { force: true });
   rmSync(join(bare.repo, hold.entered), { force: true });
 });
