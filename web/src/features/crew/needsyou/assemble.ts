@@ -333,11 +333,16 @@ export function workerStoppedTwiceItems(read: { items: NeedsYouItem[] }): NeedsI
     }));
 }
 
+/** The titles of a `task_needs_person` row: a wait the checks left to a person (`checks_undecided`, nobody asked anything), and a worker's question. */
+export const UNDECIDED_TITLE = "Needs your decision";
+export const QUESTION_TITLE = "Asked you a question";
+
 /** The sentence of the design when the service's question item carries no line of its own. */
 export const QUESTION_WAITING = "The worker is waiting for your answer.";
 
 /**
- * A task whose worker asked the person a question (`task_needs_person`). The row shows the service's own redacted question line and
+ * A task whose worker asked the person a question (`task_needs_person`), or whose checks could not decide it (`checks_undecided`,
+ * titled "Needs your decision" because nothing was asked; it is the same row otherwise). The row shows the service's own redacted question line and
  * opens the lead thread it was asked in, when the task has one. Nothing in the app answers from the Inbox, so there is no Answer;
  * the service clears the item when the question is answered, so there is no Dismiss either. A task with no lead thread has nowhere
  * to open and keeps no actions.
@@ -348,7 +353,7 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     .map((item) => ({
       id: `question:${item.id}`,
       kind: "questions" as const,
-      title: "Asked you a question",
+      title: item.checks_undecided ? UNDECIDED_TITLE : QUESTION_TITLE,
       risk: null,
       undo: null,
       from: nameOf(item) ?? A_TASK,

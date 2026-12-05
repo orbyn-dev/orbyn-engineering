@@ -33,6 +33,7 @@ use orbyn_contracts::ResultState;
 
 use super::flow::facts::Facts;
 use super::flow::scrub::Scrub;
+use super::settle::UNDECIDED_CHECKS;
 use super::{valid_id, wire_name};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -183,7 +184,7 @@ impl Core {
         &self,
         facts: &Facts,
         scrub: &Scrub,
-    ) -> Result<(Option<String>, Option<String>, bool)> {
+    ) -> Result<(Option<String>, Option<String>, bool, bool)> {
         let Some(result) = self
             .store
             .crew_results(&facts.task.id)?
@@ -191,16 +192,18 @@ impl Core {
             .rev()
             .find(|result| result.state == ResultState::NeedsPerson)
         else {
-            return Ok((None, None, false));
+            return Ok((None, None, false, false));
         };
+        let undecided = result.summary == UNDECIDED_CHECKS;
         let (question, hidden) = scrub.marked(&result.summary, QUESTION_MAX);
         if hidden {
-            return Ok((None, None, true));
+            return Ok((None, None, true, false));
         }
         Ok((
             line(scrub.text(&result.summary, REASON_MAX)),
             line(question),
             false,
+            undecided,
         ))
     }
 
@@ -275,6 +278,7 @@ impl Core {
                 task_kind,
                 question: None,
                 question_hidden: false,
+                checks_undecided: None,
                 thread_id: None,
             });
         }
@@ -305,14 +309,14 @@ impl Core {
             };
             // The task's own scrubbed result first: for a task that could not start, that result is the refusal the person
             // acts on, and taking a kind's fixed words instead was hiding it from the Board card and the Inbox row.
-            let (reason, question, question_hidden) = {
+            let (reason, question, question_hidden, undecided) = {
                 let scrub = match scrubs.entry(place.task.crew_id.clone()) {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => {
                         entry.insert(Scrub::of_crew(self, &person, &place.task.crew_id)?)
                     }
                 };
-                let (reason, question, hidden) = self.needs_you_reason(&facts, scrub)?;
+                let (reason, question, hidden, undecided) = self.needs_you_reason(&facts, scrub)?;
                 let reason = match reason {
                     Some(reason) => Some(reason),
                     None => fixed_reason(kind).map(str::to_owned),
@@ -322,6 +326,7 @@ impl Core {
                     reason,
                     asked.flatten(),
                     hidden && kind == wire::NeedsYouKind::TaskNeedsPerson,
+                    undecided && kind == wire::NeedsYouKind::TaskNeedsPerson,
                 )
             };
             if seen.insert(place.task.id.clone()) {
@@ -345,6 +350,7 @@ impl Core {
                     task_kind: None,
                     question,
                     question_hidden,
+                    checks_undecided: undecided.then_some(true),
                     thread_id: place
                         .lead_thread_id
                         .filter(|_| kind == wire::NeedsYouKind::TaskNeedsPerson),
@@ -382,6 +388,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                checks_undecided: None,
                 thread_id: None,
             });
         }
@@ -415,6 +422,7 @@ impl Core {
                     task_kind: None,
                     question: None,
                     question_hidden: false,
+                    checks_undecided: None,
                     thread_id: None,
                 });
             }
@@ -451,6 +459,7 @@ impl Core {
                     task_kind: None,
                     question: None,
                     question_hidden: false,
+                    checks_undecided: None,
                     thread_id: None,
                 });
             }
@@ -485,6 +494,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                checks_undecided: None,
                 thread_id: None,
             });
         }
@@ -539,6 +549,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                checks_undecided: None,
                 thread_id: None,
             });
         }
@@ -571,6 +582,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                checks_undecided: None,
                 thread_id: None,
             });
         }
@@ -597,6 +609,7 @@ impl Core {
                 task_kind: None,
                 question: None,
                 question_hidden: false,
+                checks_undecided: None,
                 thread_id: None,
             });
         }

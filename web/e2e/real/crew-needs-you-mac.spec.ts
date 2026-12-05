@@ -37,7 +37,7 @@ import { libraryReady, startService, type Service } from "./service";
  * - A merge held at the gate (`merge_gate_waiting`, Autopilot Off): a passed worker task queued through the person's route, a
  *   forge-shaped origin with stand-in `gh` and SSH programs, and the person's release that drops the item.
  * - A task no check can decide (`task_needs_person`, "No check this version can run decided the task, so a person decides."):
- *   the field with its question, the Inbox's one "Asked you a question" row with Open thread and no Dismiss, the sidebar's
+ *   the field with its sentence typed `checks_undecided`, the Inbox's one "Needs your decision" row with Open thread and no Dismiss, the sidebar's
  *   count, the board card, the Review line, the dashboard row, and a refused dismissal.
  *
  * Not covered, honestly (see docs/parity.md M23):
@@ -603,6 +603,7 @@ test("a task no check can decide waits for a person (`task_needs_person`): the f
     UNDECIDED_WORDS,
   ]);
   expect(item.question).toBe(UNDECIDED_WORDS);
+  expect(item.checks_undecided).toBe(true);
   expect(item.question_hidden).toBe(false);
   expect(item.thread_id).toBe(started.crew);
   expectTitled(item, UNDECIDED_OUTCOME);
@@ -615,6 +616,8 @@ test("a task no check can decide waits for a person (`task_needs_person`): the f
   await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
   await expect(rows.first()).toHaveAttribute("data-kind", "questions");
   await expect(rows.first()).toContainText(UNDECIDED_WORDS);
+  await expect(rows.first()).toContainText("Needs your decision");
+  await expect(rows.first()).not.toContainText("Asked you a question");
   await expect(rows.first()).toContainText(
     UNDECIDED_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
   );

@@ -139,5 +139,24 @@ async fn a_saved_pi_session_is_listed_and_imports_once_resuming_its_session_file
     assert_eq!(again["imported"], false);
     let scan = service.json("/api/history/sessions").await;
     assert_eq!(scan["sessions"][0]["thread_id"], first["thread_id"]);
+
+    // The folder count takes Pi's files too.
+    let count = service.json("/api/engines/pi/native-sessions/count").await;
+    assert_eq!(count["engine"], "pi", "{count}");
+    assert_eq!(count["count"], 1);
+    assert_eq!(count["truncated"], false);
+
+    // The imported thread has its earlier messages, read from the Pi file, oldest first.
+    let thread_id = first["thread_id"].as_str().unwrap();
+    let page = service
+        .json(&format!("/api/threads/{thread_id}/earlier"))
+        .await;
+    assert_eq!(page["source"], "Pi", "{page}");
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["messages"][0]["role"], "user");
+    assert_eq!(page["messages"][0]["text"], "Say hello");
+    assert_eq!(page["messages"][1]["role"], "assistant");
+    assert_eq!(page["messages"][1]["text"], "Hello.");
+    assert!(page["next_before"].is_null());
     service.stop().await;
 }
