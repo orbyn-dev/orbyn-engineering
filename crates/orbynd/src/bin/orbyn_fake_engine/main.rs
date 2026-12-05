@@ -9,8 +9,8 @@
 //! prompt, `[crew-worker:<file>:<summary>]` writes, commits and reports a file. With
 //! `ORBYN_FAKE_LOSE_SESSION` set, Claude and Codex refuse every resume.
 //!
-//! The ACP agent answers three launch shapes as its first arguments: `acp`, `--acp` and
-//! `--profile acp`; the launch is recorded as mode `acp` with the arguments as given.
+//! The ACP agent answers four launch shapes as its first arguments: `acp`, `--acp`,
+//! `--profile acp` and Grok's `--no-auto-update ... agent stdio`; the launch is recorded as mode `acp` with the arguments as given.
 //!
 //! Copied under the name `git` (or `git.exe`), it also stands in for Git: `version`
 //! answers an old release and every other call runs the real Git named by
@@ -101,6 +101,11 @@ fn main() {
             acp();
         }
         "--profile" if args.get(1).map(String::as_str) == Some("acp") => {
+            record_launch("acp", &args);
+            acp();
+        }
+        // Grok Build: global flags (`--no-auto-update --permission-mode <mode>`) come before `agent stdio`.
+        "--no-auto-update" if args.iter().any(|arg| arg == "agent") => {
             record_launch("acp", &args);
             acp();
         }
