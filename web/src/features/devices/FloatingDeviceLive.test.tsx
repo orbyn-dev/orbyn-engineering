@@ -110,6 +110,7 @@ it("device-float: asks nothing while the window is hidden and resumes when visib
 it("device-float: docking or closing the window stops the requests", async () => {
   const { calls } = install();
   const view = open();
+  await flush();
   await flush(1000);
   const before = frames(calls);
   expect(before).toBeGreaterThan(1);
