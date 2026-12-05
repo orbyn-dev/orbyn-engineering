@@ -14,6 +14,7 @@ mod autopilot_forecast;
 mod autopilot_guard;
 mod autopilot_held;
 mod autopilot_merge;
+mod autopilot_replay;
 mod autopilot_risk;
 mod autopilot_rules;
 mod autopilot_support;
