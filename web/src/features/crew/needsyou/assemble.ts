@@ -11,6 +11,7 @@ import { modeName, plural } from "../autopilot/approvals/areas";
 import { stopOf } from "../autopilot/approvals/ledger";
 import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
+import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
 import { diskLowOf, diskSentence, NO_WORKER_RAN } from "../tool";
 import { KIND_FILTER, NEEDS_KINDS, NO_CHIP, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
@@ -208,6 +209,45 @@ export function manualCheckItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
       ref: item.id,
       ...(item.project_id ? { project: item.project_id } : {}),
     }));
+}
+
+/** How long a terminal has been silent, in the frames' words: "38 s", "1 min", "2 h". */
+export function silenceWords(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+}
+
+/**
+ * An engine console that stopped and waits for the person (`attention-inbox`, `attention-inbox-secret`; docs/cli-agent-attention.md).
+ * One row per terminal. The title says what the engine wants, the line under it is "Thread · terminal", and the cost line is the
+ * terminal's own last line as plain text with how long it has been silent. A secret shows only the prompt's label and the sentence
+ * that says where to type it. Open terminal goes to the thread and brings the terminal forward and writes nothing; Dismiss hides the
+ * row on this device only. There is no Answer here: answering stays in the thread. No chip, no risk, no path.
+ */
+export function terminalAttentionItems(waits: readonly TerminalWait[], threadTitle: (threadId: string) => string, now: number): NeedsItem[] {
+  return waits.map((wait) => {
+    const what = wait.kind === "secret" ? "asked for a password" : wait.kind === "yes_no" ? "is waiting for yes or no" : "is waiting for an answer";
+    const tail = wait.kind === "secret" ? SECRET_WHY : `It stopped printing ${silenceWords(now - wait.since)} ago`;
+    return {
+      id: `terminal:${wait.id}`,
+      kind: "terminal_attention" as const,
+      title: `${wait.engine} ${what}`,
+      risk: null,
+      undo: null,
+      from: `${threadTitle(wait.threadId).trim() || "Thread"} · terminal “${wait.terminalTitle}”`,
+      cost: [wait.line, tail].filter((part) => part !== "").join(" · "),
+      since: wait.since,
+      actions: [
+        { key: "open-terminal" as const, label: "Open terminal", primary: true },
+        { key: "dismiss" as const, label: "Dismiss" },
+      ],
+      ref: wait.terminalId,
+      thread: wait.threadId,
+      engine: wait.engine,
+    };
+  });
 }
 
 /** The risk word the Inbox's own rows carry when a read names one, as the frames draw it ("Medium risk"). */

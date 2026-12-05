@@ -1,6 +1,7 @@
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { pullsApi } from "../api";
+import { pullsApi, pullsIn } from "../api";
+import { usePullRepo } from "./pullRepo";
 import type { PullRequestDetail } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button, Field } from "../../../ui/controls";
@@ -31,6 +32,7 @@ export function MergeDialog({
   fixedMethod?: boolean;
 }) {
   const { number } = detail.pull;
+  const repoId = usePullRepo(), api = pullsIn(repoId);
   const [method, setMethod] = useState(initialMethod);
   // The merge menu offers the same two options: they are one state, for this pull request.
   const { auto, setAuto, deleteBranch, setDeleteBranch } = useMergeOptions(projectId, number);
@@ -48,7 +50,7 @@ export function MergeDialog({
     setBusy(true);
     setError(null);
     try {
-      await pullsApi.merge(projectId, number, {
+      await api.merge(projectId, number, {
         method,
         auto,
         delete_branch: deleteBranch,

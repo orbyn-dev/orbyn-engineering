@@ -6,7 +6,8 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { pullsApi } from "../api";
+import { pullsIn } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
 
 interface PatchLine {
   text: string;
@@ -139,9 +140,10 @@ export function PullCode({
 }) {
   const [revision, setRevision] = useState("");
   const changed = pullChanged(projectId, number);
-  const revisions = useAsync(`pull-revisions:${projectId}:${number}`, (signal) => pullsApi.revisions(projectId, number, signal), { refreshOn: changed });
-  const own = useAsync(`pull-files:${projectId}:${number}:${revision}`, (signal) =>
-    revision ? pullsApi.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : pullsApi.files(projectId, number, signal),
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const revisions = useAsync(`pull-revisions:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.revisions(projectId, number, signal), { refreshOn: changed });
+  const own = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision}`, (signal) =>
+    revision ? api.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : api.files(projectId, number, signal),
     { refreshOn: revision ? undefined : changed },
   );
   const files = revision || !shared ? own : shared;
@@ -160,7 +162,7 @@ export function PullCode({
   const names = files.data.map((file) => file.path);
   const sentence = names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   const mark = (file: PullFile, next: boolean) => {
-    pullsApi.setViewed(projectId, number, [file.path], next).then(
+    api.setViewed(projectId, number, [file.path], next).then(
       () => files.reload(),
       (failure: unknown) => {
         // The service keeps a mark the forge did not save, and its message says so; read the
@@ -173,7 +175,7 @@ export function PullCode({
   const submit = async (event: string) => {
     setBusy(true);
     try {
-      await pullsApi.review(projectId, number, event, body, drafts);
+      await api.review(projectId, number, event, body, drafts);
       setDrafts([]);
       setBody("");
       pushToast("Review submitted");
