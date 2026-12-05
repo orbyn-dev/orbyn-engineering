@@ -96,6 +96,8 @@ async fn browse_refuses_a_relative_a_missing_and_a_file_path_with_a_plain_400() 
     assert!(body.to_string().contains("cannot be read"), "{body}");
 }
 
+// HOME is the unix variable; Windows reads USERPROFILE.
+#[cfg(unix)]
 #[tokio::test]
 async fn browse_without_a_path_starts_in_the_home_folder() {
     let dir = TempDir::new();
