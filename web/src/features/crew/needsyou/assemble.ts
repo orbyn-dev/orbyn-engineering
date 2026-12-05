@@ -101,6 +101,10 @@ export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
           ? [{ key: "dismiss" as const, label: "Dismiss" }]
           : [{ key: "retry" as const, label: "Retry on another engine", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
         ref: card.id,
+        // The field's own item for this task has the task's id; its Dismiss asks the service.
+        serviceKind: "could_not_start" as const,
+        serviceId: card.id,
+        dismissible: true,
       };
     });
 }

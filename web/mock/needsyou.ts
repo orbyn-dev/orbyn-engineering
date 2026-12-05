@@ -413,6 +413,12 @@ const digestBody = (empty: boolean): AutopilotDigest => {
   };
 };
 
+/** `crew-could-not-start*`: the field's own items for the two refused tasks of the board mock (the same task ids), dismissible. */
+const couldNotStartRows = (): NeedsYouItem[] => [
+  notifyItem({ id: "b-refused1", kind: "could_not_start", since: "2026-11-07T14:02:00Z", dismissible: true, reason: "Crew workers on Codex are not available yet." }),
+  notifyItem({ id: "b-refused2", kind: "could_not_start", since: "2026-11-07T14:03:00Z", dismissible: true, reason: "Crew workers on Codex are not available yet." }),
+];
+
 /** The scenarios in which nothing waits in any of this mock's reads. */
 const emptyScenario = (scenario: string): boolean =>
   scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
@@ -431,6 +437,7 @@ export function createNeedsYouMock() {
   function itemsOf(scenario: string): NeedsYouItem[] {
     if (scenario.startsWith("crew-notify-")) return notifyRows(scenario);
     if (scenario === "crew-inbox-question") return inboxQuestionRows();
+    if (scenario.startsWith("crew-could-not-start")) return couldNotStartRows();
     if (scenario === "crew-tripwire" || scenario === "crew-injected") return tripwireRows(scenario === "crew-injected");
     return scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : (scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken") ? mergeWaitRows() : [];
   }
@@ -549,5 +556,7 @@ export function createNeedsYouMock() {
     return null;
   }
 
-  return { handle, reset: () => { announced.clear(); dismissed.clear(); answered.clear(); reverted.clear(); } };
+  /** Whether this instance has dismissed the item, so the board mock moves its card out of Needs you as the service's board does. */
+  const isDismissed = (kind: NeedsYouRef["kind"], id: string): boolean => dismissed.has(keyOf({ kind, id }));
+  return { handle, isDismissed, reset: () => { announced.clear(); dismissed.clear(); answered.clear(); reverted.clear(); } };
 }

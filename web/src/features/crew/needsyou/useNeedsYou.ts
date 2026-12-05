@@ -18,8 +18,8 @@ export const NEEDS_REFRESH_MS = 30_000;
 const NO_AREAS: AutopilotAreas = { project: "", ceiling: "full", as_of: 0, enforced: true, total: 0, rows: [] };
 
 /**
- * "Autonomy row dismissed" and a could-not-start row's Dismiss, for the beta, are client-side only for the rows no route carries.
- * Every row of the shared needs-you field (a trip wire stop, a stopped-twice task) dismisses through `needsApi.dismissNeedsYou` and
+ * "Autonomy row dismissed" is client-side only for the rows no route carries.
+ * Every row of the shared needs-you field (a trip wire stop, a stopped-twice task, a task that could not start) dismisses through `needsApi.dismissNeedsYou` and
  * falls back to the local hide only when the service has no such route. A local dismissal changes nothing on the service and is not
  * shared with other windows or devices.
  */
@@ -132,7 +132,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       // A trip wire stop is a row of the field; the stops ledger only words it, and is not needed for the row to be there.
       ...(shared.data ? tripwireItems(shared.data.stops, stops.data?.recent, { inARow: stops.data?.in_a_row_limit ?? 0, inARun: stops.data?.in_a_run_limit ?? 0 }) : []),
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
-      ...(refused.data ? couldNotStartItems(refused.data) : []),
+      ...(refused.data ? couldNotStartItems(refused.data).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
       ...(shared.data ? couldNotStopItems(shared.data.stopped) : []),
       ...(shared.data ? mergeGateItems(shared.data.gate) : []),
       // A landed merge whose review waits: the field names the wait, the Review queue read names the merge.
@@ -147,17 +147,19 @@ export function useNeedsYou(project: string | null): NeedsState {
   }, [heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
   // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
   // with the shared read: until it answers, its entries stay.
+  // A could-not-start row's hide is kept in the same list, so it is pruned only once its own read has answered too.
   const twice = shared.data?.twice;
+  const refusedCards = refused.data;
   useEffect(() => {
-    if (!twice) return;
-    const present = new Set(workerStoppedTwiceItems(twice).map((one) => dismissKey(one.id)));
+    if (!twice || !refusedCards) return;
+    const present = new Set([...workerStoppedTwiceItems(twice), ...couldNotStartItems(refusedCards)].map((one) => dismissKey(one.id)));
     setDismissed((now) => {
       const kept = [...now].filter((key) => present.has(key));
       if (kept.length === now.size) return now;
       writeDismissed(DISMISSED_KEY, new Set(kept));
       return new Set(kept);
     });
-  }, [twice]);
+  }, [twice, refusedCards]);
   // A dismissed demotion returns only if the area trips again (a new trip time is a new row). Only this repository's own entries are
   // pruned: another repository's stay until it is shown again.
   useEffect(() => {
@@ -172,7 +174,7 @@ export function useNeedsYou(project: string | null): NeedsState {
     });
   }, [project, areaRows]);
   const dismissNotice = notices.dismiss;
-  /** The old, browser-only hide: could-not-start rows, and a shared row when its route is absent. */
+  /** The old, browser-only hide, for a shared row when its route is absent. */
   const hideLocally = useCallback((id: string) => {
     setDismissed((now) => {
       const next = new Set(now).add(dismissKey(id));
@@ -196,7 +198,7 @@ export function useNeedsYou(project: string | null): NeedsState {
     const item = items.find((one) => one.id === id);
     if (item?.serviceKind && item.serviceId && item.dismissible) {
       void needsApi.dismissNeedsYou(item.serviceKind, item.serviceId)
-        .then(() => reloadShared())
+        .then(() => Promise.all([reloadShared(), reloadRefused()]))
         .catch((error: unknown) => {
           if (error instanceof ApiFailure && error.status === 404) {
             hideLocally(id);
@@ -207,7 +209,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       return;
     }
     hideLocally(id);
-  }, [dismissNotice, hideLocally, items, reloadShared]);
+  }, [dismissNotice, hideLocally, items, reloadShared, reloadRefused]);
 
   const hold = useCallback((id: string) => {
     const row = heldRows.find((one) => one.id === id);
