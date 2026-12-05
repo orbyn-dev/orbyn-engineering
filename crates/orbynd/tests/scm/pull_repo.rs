@@ -67,9 +67,19 @@ async fn repo_id_picks_the_repository_a_pull_request_number_is_read_from() {
     assert_eq!(code, 200, "{other}");
     assert_eq!(other["pull"]["title"], "Second");
     let (_, again) = get(&f, &base).await;
-    assert_eq!(again["pull"]["title"], "T", "the read of one is not the other's");
+    assert_eq!(
+        again["pull"]["title"], "T",
+        "the read of one is not the other's"
+    );
     // The reads the detail page makes beside it take the same scope.
-    for part in ["checks", "files", "comments", "timeline", "breakdown", "revisions"] {
+    for part in [
+        "checks",
+        "files",
+        "comments",
+        "timeline",
+        "breakdown",
+        "revisions",
+    ] {
         let (code, body) = get(&f, &format!("{base}/{part}?repo_id={second}")).await;
         assert_eq!(code, 200, "{part}: {body}");
     }
@@ -115,7 +125,10 @@ async fn the_threads_that_link_a_pull_request_are_those_of_its_repository() {
     // The fixture's thread links #12 in the project's own repository.
     let (code, linked) = f
         .service
-        .send(&format!("/api/threads/{}/pulls", f.thread), json!({ "number": 12 }))
+        .send(
+            &format!("/api/threads/{}/pulls", f.thread),
+            json!({ "number": 12 }),
+        )
         .await;
     assert_eq!(code, 201, "{linked}");
     let base = format!("/api/projects/{project}/pulls/12/linked-threads");
@@ -186,7 +199,10 @@ async fn a_second_repositorys_pull_request_has_a_review_guide_of_its_own() {
     assert_eq!(code, 201, "{thread}");
     let id = thread["id"].as_str().unwrap().to_owned();
     let (_, primary_links) = get(&f, &format!("/api/threads/{id}/pulls")).await;
-    assert!(primary_links.as_array().unwrap().is_empty(), "{primary_links}");
+    assert!(
+        primary_links.as_array().unwrap().is_empty(),
+        "{primary_links}"
+    );
     let (_, second_links) = get(&f, &format!("/api/threads/{id}/pulls?repo_id={second}")).await;
     assert_eq!(second_links[0]["title"], "Second", "{second_links}");
     let prompt = prompt_of(&f.service, &id).await;
@@ -204,20 +220,36 @@ async fn a_second_repositorys_pull_request_has_a_review_guide_of_its_own() {
         .await;
     assert_eq!(f.service.finished(&id).await, "completed");
     let (_, written) = get(&f, &other).await;
-    assert_eq!(written["guide"]["stops"][0]["title"], "Second's stop", "{written}");
+    assert_eq!(
+        written["guide"]["stops"][0]["title"], "Second's stop",
+        "{written}"
+    );
     let (_, primary) = get(&f, &guide).await;
-    assert_eq!(primary["guide"], Value::Null, "the primary's #12 has no guide");
+    assert_eq!(
+        primary["guide"],
+        Value::Null,
+        "the primary's #12 has no guide"
+    );
 
     // A question about a stop opens a thread with the stop as its draft.
     let (code, asked) = f
         .service
-        .send(&format!("{guide}/ask?repo_id={second}"), json!({ "engine": "codex", "stop": 0 }))
+        .send(
+            &format!("{guide}/ask?repo_id={second}"),
+            json!({ "engine": "codex", "stop": 0 }),
+        )
         .await;
     assert_eq!(code, 201, "{asked}");
-    assert!(asked["draft"].as_str().unwrap().contains("Second's stop"), "{asked}");
+    assert!(
+        asked["draft"].as_str().unwrap().contains("Second's stop"),
+        "{asked}"
+    );
     let (code, none) = f
         .service
-        .send(&format!("{guide}/ask"), json!({ "engine": "codex", "stop": 0 }))
+        .send(
+            &format!("{guide}/ask"),
+            json!({ "engine": "codex", "stop": 0 }),
+        )
         .await;
     assert_eq!(code, 404, "the primary has no stop to ask about: {none}");
 }
@@ -246,7 +278,10 @@ async fn work_on_this_opens_a_thread_on_a_second_repositorys_pull_request() {
     let (_, second_links) = get(&f, &format!("/api/threads/{id}/pulls?repo_id={second}")).await;
     assert_eq!(second_links[0]["title"], "Second", "{second_links}");
     let (_, primary_links) = get(&f, &format!("/api/threads/{id}/pulls")).await;
-    assert!(primary_links.as_array().unwrap().is_empty(), "{primary_links}");
+    assert!(
+        primary_links.as_array().unwrap().is_empty(),
+        "{primary_links}"
+    );
     // The second repository's page finds it; the primary's #12 does not.
     let base = format!("/api/projects/{project}/pulls/12/linked-threads");
     let (_, found) = get(&f, &format!("{base}?repo_id={second}")).await;

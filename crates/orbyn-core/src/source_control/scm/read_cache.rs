@@ -284,8 +284,8 @@ impl Core {
         Ok(project)
     }
 
-    /// Whether the call named a repository other than the project's own. What a project keeps per pull request
-    /// number (a review guide, a thread that works on it) belongs to the primary repository only.
+    /// Whether the call named a repository other than the project's own. The viewed-file marks a project keeps per
+    /// pull request number belong to the primary repository only.
     pub(crate) fn asks_second_repo(&self, project_id: &str) -> bool {
         crate::repos::asked_repo().is_some_and(|repo| repo != project_id)
     }

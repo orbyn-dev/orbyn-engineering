@@ -173,11 +173,7 @@ impl Core {
         request: &WorkOnPull,
         actor: &str,
     ) -> Result<Thread> {
-        if self.asks_second_repo(project_id) {
-            return Err(CoreError::Invalid(
-                "Working on a pull request is not available for a second repository yet.".into(),
-            ));
-        }
+        let repo = crate::repos::asked_repo().unwrap_or_else(|| project_id.to_owned());
         let checkout = self
             .checkout_pull(project_id, number, &CheckoutPull { worktree: true }, actor)
             .await?;
@@ -199,8 +195,7 @@ impl Core {
             relation: None,
             scratch: false,
         })?;
-        self.store
-            .link_pull(&thread.id, &thread.project_id, &pull)?;
+        self.store.link_pull(&thread.id, &repo, &pull)?;
         Ok(thread)
     }
 }
