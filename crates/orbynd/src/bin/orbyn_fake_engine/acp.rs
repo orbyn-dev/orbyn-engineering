@@ -66,6 +66,12 @@ pub(crate) fn acp() {
         }
 
         match message["method"].as_str().unwrap_or_default() {
+            "initialize" if std::env::var_os("ORBYN_FAKE_ACP_FX_NO_SIGN_IN").is_some() => {
+                // fx 0.0.18 with no sign-in: -32600 on the handshake, with its own sentence.
+                acp_send(json!({ "id": id, "error": { "code": -32600,
+                    "message": "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY." } }));
+            }
+
             "initialize"
                 if std::env::var_os("ORBYN_FAKE_ACP_REJECT_V2").is_some()
                     && message["params"]["protocolVersion"] != 1 =>

@@ -22,6 +22,9 @@ readline.createInterface({input:process.stdin}).on("line", line => {
   const id = msg.id;
   if (msg.method === "initialize") {
     if (scenario === "init-error") return send({id,error:{code:-32002,message:"Unknown session"}});
+    // fx 0.0.18 without a sign-in answers its handshake with -32600; another -32600 stays a plain failure.
+    if (scenario === "fx-no-access") return send({id,error:{code:-32600,message:"fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY."}});
+    if (scenario === "invalid-request") return send({id,error:{code:-32600,message:"Invalid request: missing field `clientCapabilities`"}});
     // Kiro 2.32.0's recorded answer (engine-host/test/fixtures/kiro/multi_turn.ndjson): version 2 in version 1's
     // shape, with list, close, delete and fork offered and Kiro's own `_meta`.
     if (scenario === "kiro-recorded") return send({id,result:{protocolVersion:2,agentCapabilities:{loadSession:true,promptCapabilities:{image:true,embeddedContext:true},mcpCapabilities:{http:true,sse:true},sessionCapabilities:{list:{},close:{},delete:{},fork:{_meta:{kiro:{messageId:true}}}},_meta:{kiro:{checkpoints:true,sessionList:true,sessionListScopes:["workspace","user"]}}},authMethods:[{id:"aws-builder-id",name:"AWS Builder ID"}]}});
