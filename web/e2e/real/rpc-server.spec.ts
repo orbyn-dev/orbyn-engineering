@@ -223,6 +223,8 @@ test("reclaimDatabaseSpace: repair rewrites the database, frees what deleted thr
 
   const before = (await api<Storage>("GET", "/api/diagnostics")).database;
   expect(before.bytes).toBeGreaterThan(0);
+  // Without free pages to give back, a route that answered 204 and did nothing would pass every check below.
+  expect(before.reclaimable_bytes).toBeGreaterThan(0);
   expect(before.repair_suggested).toBe(false);
   // 204, no body: this is the same route `orbyn doctor --fix` calls.
   expect(await rawStatus("POST", "/api/diagnostics/repair")).toBe(204);
