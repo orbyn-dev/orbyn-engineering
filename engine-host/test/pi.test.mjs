@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
@@ -718,7 +720,7 @@ test("rebuilt turns follow the active branch only: a user message on an abandone
   assert.deepEqual(pi.writes.filter((f) => f.type === "fork").map(({ id, ...f }) => f), [{ type: "fork", entryId: "u2" }]);
 });
 
-test("resume fails with session_lost when Pi opens another file; fork, attachments and unknown requests are unsupported", async () => {
+test("resume fails with session_lost when Pi opens another file; fork and unknown requests are unsupported", async () => {
   const pi = piFor(() => {}, { state: idleState({ sessionFile: "/s/other.jsonl" }) });
   const h = boot({ spawn: () => pi });
   await h.until((f) => f.type === "hello");
@@ -733,8 +735,6 @@ test("resume fails with session_lost when Pi opens another file; fork, attachmen
   assert.equal(noId.error.cause.kind, "invalid_request");
 
   const ok = await synth(() => {});
-  const attach = await ok.h.request({ type: "send", sessionId: "s", message: { text: "x", attachments: [{ path: "/a.png" }] } });
-  assert.equal(attach.error.cause.kind, "unsupported");
   const bad = await ok.h.request({ type: "send", sessionId: "s", message: { nope: 1 } });
   assert.equal(bad.error.cause.kind, "invalid_request");
   const unknown = await ok.h.request({ type: "stopTask", sessionId: "s", taskId: "t" });
@@ -1079,4 +1079,84 @@ test("usage: before any run usage is null; stats Pi cannot give are null; a lost
   const lost = await dead.h.request({ type: "usage", sessionId: "s" });
   assert.equal(lost.ok, false);
   assert.equal(lost.error.cause.kind, "session_lost");
+});
+
+// ---- attachments: the prompt's `images` (T3 adapter.ts resolvePromptPayload; adapter.test.ts checks the `images` frame) ------------
+
+const attachDir = mkdtempSync(join(tmpdir(), "pi-attach-"));
+const attachFile = (name, bytes) => {
+  const path = join(attachDir, name);
+  writeFileSync(path, bytes);
+  return path;
+};
+/** A Pi that starts and ends a run for each prompt. */
+const promptingPi = () =>
+  synth((frame, p) => {
+    if (frame.type === "prompt") {
+      startRun(frame, p);
+      endRun(p);
+    }
+  });
+const sendWith = async ({ pi, h }, message) => {
+  const id = h.nextId();
+  h.send({ id, type: "send", sessionId: "s", message });
+  const accepted = await h.until((f) => f.type === "response" && f.id === id);
+  if (accepted.ok) await h.until((f) => f.type === "runDone" && f.sendId === id);
+  return { accepted, prompts: pi.writes.filter((f) => f.type === "prompt").map(({ id: _id, ...f }) => f) };
+};
+
+test("attachments: an image goes to Pi as a base64 `images` entry and its path is listed in the prompt text, as T3 sends it", async () => {
+  const path = attachFile("shot.png", Buffer.from([1, 2, 3]));
+  const ctx = await promptingPi();
+  const { accepted, prompts } = await sendWith(ctx, { text: "what is this?", attachments: [{ path, mimeType: "image/png" }] });
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  assert.deepEqual(prompts, [
+    {
+      type: "prompt",
+      message: `what is this?\n\n[Attached image "shot.png" is saved at: ${path}]`,
+      streamingBehavior: "steer",
+      images: [{ type: "image", data: "AQID", mimeType: "image/png" }],
+    },
+  ]);
+});
+
+test("attachments: the type comes from the extension without a mime type; a name is used when given; a file or an unsupported image is listed by path only", async () => {
+  const jpg = attachFile("a.JPG", Buffer.from([4]));
+  const note = attachFile("notes.txt", "hello");
+  const svg = attachFile("pic.svg", "<svg/>");
+  const ctx = await promptingPi();
+  const first = await sendWith(ctx, { text: "", attachments: [jpg, { path: note, name: "my notes" }, { path: svg, mimeType: "image/svg+xml" }] });
+  assert.equal(first.accepted.ok, true, JSON.stringify(first.accepted));
+  assert.deepEqual(first.prompts, [
+    {
+      type: "prompt",
+      message: [`[Attached image "a.JPG" is saved at: ${jpg}]`, `[Attached file "my notes" is saved at: ${note}]`, `[Attached file "pic.svg" is saved at: ${svg}]`].join("\n\n"),
+      streamingBehavior: "steer",
+      images: [{ type: "image", data: "BA==", mimeType: "image/jpeg" }],
+    },
+  ]);
+  const plain = await sendWith(ctx, { text: "no files", attachments: [] });
+  assert.deepEqual(plain.prompts.at(-1), { type: "prompt", message: "no files", streamingBehavior: "steer" });
+});
+
+test("attachments: an unreadable path, a bad entry, a huge image, too many files and /compact with files are refused before any prompt, and the session still works", async () => {
+  const big = attachFile("big.png", Buffer.alloc(10 * 1024 * 1024 + 1));
+  const ok = attachFile("ok.png", Buffer.from([9]));
+  const ctx = await promptingPi();
+  const refused = async (attachments, text = "x") => {
+    const { accepted, prompts } = await sendWith(ctx, { text, attachments });
+    assert.equal(accepted.ok, false, JSON.stringify(attachments));
+    assert.equal(accepted.error.cause.kind, "invalid_request");
+    assert.equal(prompts.length, 0, "nothing reached Pi");
+  };
+  await refused([{ path: join(attachDir, "missing.png") }]);
+  await refused([{ mimeType: "image/png" }]);
+  await refused([42]);
+  await refused("not a list");
+  await refused([big]);
+  await refused(Array.from({ length: 101 }, () => ok));
+  await refused([ok], "/compact");
+  const after = await sendWith(ctx, { text: "still fine", attachments: [ok] });
+  assert.equal(after.accepted.ok, true, JSON.stringify(after.accepted));
+  assert.equal(after.prompts.length, 1);
 });

@@ -246,13 +246,13 @@ compacting, nothing queued), token usage summed from the assistant `message_end`
 in a `session` frame before `runDone`), multi-turn, steer (`prompt` with `streamingBehavior: "steer"`: `queued` when Pi queues it),
 cancel (`clear_queue`, then `abort`), `/compact [instructions]` as its own run (Pi's `compact` command; a refusal such as "Nothing to
 compact" is a failed run), `models` (a throwaway `pi --mode rpc --no-session --offline`: `get_state`, then `get_available_models`, thinking levels from each model's `thinkingLevelMap`), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
-list after a resume, `usage` (the last run's total and Pi's `get_session_stats` counters, tested with the recorded replies), `readHistory` (Pi's `get_messages`: the active branch's messages unchanged; the reply shape is T3's `readThreadSnapshot`, no recording holds it, so it is tested with the messages T3 recorded), model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
+list after a resume, `usage` (the last run's total and Pi's `get_session_stats` counters, tested with the recorded replies), attachments (by path: a gif, jpeg, png or webp up to 10 MiB also goes as the prompt's `images`, every attachment is listed by path in the text, as T3 does; the frame is T3's, tested without a recording of it), `readHistory` (Pi's `get_messages`: the active branch's messages unchanged; the reply shape is T3's `readThreadSnapshot`, no recording holds it, so it is tested with the messages T3 recorded), model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
 
 Not done, so Planned: any run against a real `pi` or model turn (nothing here has run against one; the meaning of `--approve` in Pi is unobserved,
 which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
 unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
 bridge); the account-wide `usage.ts` reader of Pi's session files (not an RPC; `usage` here is per session); the core reading the `models` result (the host answers it from a throwaway Pi, see the protocol; `textGeneration.ts` and the `get_commands` skills probe are not ported);
-text generation (`textGeneration.ts`); `fork` and `open` `operation: "fork"`; attachments and images; slash commands
+text generation (`textGeneration.ts`); `fork` and `open` `operation: "fork"`; images on a steer; slash commands
 and skills discovery (`get_commands`); holding a prompt while Pi compacts on its own (Pi refuses prompts then; the send fails); subagent and async-run
 widgets; rollback targets inside a run (a steered message is a turn of its own after a resume); Windows launchers (`.cmd` under `cmd.exe`) are
 unit tested with injected platform checks only, no Windows run.

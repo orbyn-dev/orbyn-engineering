@@ -381,7 +381,11 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   session (Pi has no native turn id), and `engineSessionId` if an extension moved the session file. A model error (`stopReason: "error"`) fails
   the run unless Pi's own auto-retry succeeds; rate-limit and overload text adds `retry`.
 - **`send`.** Plain text; `/compact [instructions]` runs Pi's `compact` command as its own run (no turn id), and a refusal is a failed run.
-  Attachments are `unsupported`. **`steer`** sends the text as a steered prompt: `queued` when Pi queues it behind the running turn, else
+  **Attachments** (`message.attachments`: paths, or `{path, mimeType?, name?}`) follow T3's `resolvePromptPayload`: each one adds `[Attached image|file "<name>" is saved at: <path>]`
+  to the text after a blank line, and a gif, jpeg, png or webp (by `mimeType`, else by extension) is read and sent as the prompt's
+  `images: [{type: "image", data: <base64>, mimeType}]`; other files go by path only. An unreadable path, an entry without a path, an image over 10 MiB, more than
+  100 attachments, a non-list, or attachments on `/compact` are `invalid_request` before anything reaches Pi. No recording holds a prompt with images; the frame is T3's
+  (`adapter.ts`, `adapter.test.ts`). **`steer`** (text only) sends the text as a steered prompt: `queued` when Pi queues it behind the running turn, else
   `accepted`; `rejected` when no run is open or Pi refuses. **`cancel`** clears Pi's queue, sends `abort`, and ends the run `cancelled`; during a
   compaction Pi is stopped instead and the result is `cancelled` with `threadDisposition: "broken"`.
 - **`rollback`** `{sessionId, toTurn}` keeps `toTurn` and drops every later turn by forking Pi before the next turn's first user message. Pi's fork

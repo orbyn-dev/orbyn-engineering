@@ -1,6 +1,7 @@
 import { spawn as spawnProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { resolve, win32 } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { basename, extname, resolve, win32 } from "node:path";
 
 // Pi on the host: a plain-JS client for `pi --mode rpc` of the person's own `pi` binary (never bundled), one process per open
 // session. Pi speaks its own newline-delimited JSON RPC (not ACP): commands go in as `{type, id?, ...}`, `response` records
@@ -25,6 +26,10 @@ const PROBE_RETRY_MS = 100;
 const COMPACT_TIMEOUT_MS = 10 * 60_000;
 const CANCEL_GRACE_MS = 5_000;
 const KILL_GRACE_MS = 1_000;
+const MAX_ATTACHMENTS = 100; // T3 contracts: PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+const IMAGE_TYPES = new Map([[".gif", "image/gif"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".png", "image/png"], [".webp", "image/webp"]]);
+const NATIVE_IMAGES = new Set(IMAGE_TYPES.values()); // PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES
 const HISTORY_BUDGET_BYTES = 6 * 1024 * 1024; // the same limit as the other families' history, under the 8 MiB frame cap
 const MAX_RECORD_CHARS = 7 * 1024 * 1024; // a frame over 8 MiB is a protocol error (docs/engine-host-protocol.md)
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -689,6 +694,42 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         if (effort !== undefined && (resetThinking || str(state, "thinkingLevel") !== effort)) await call(session, { type: "set_thinking_level", level: effort });
       };
 
+      /**
+       * The prompt text with each attachment's path listed after it, and the native images (T3 adapter.ts resolvePromptPayload and
+       * provider-core attachmentPrompt.ts): a gif, jpeg, png or webp also goes to Pi as `{type: "image", data: base64, mimeType}`.
+       */
+      const promptPayload = async (text, attachments) => {
+        if (attachments === undefined) return { text, images: [] };
+        if (!Array.isArray(attachments)) throw hostError("InvalidMessage", "message.attachments must be a list.", "invalid_request");
+        if (attachments.length > MAX_ATTACHMENTS) throw hostError("InvalidAttachment", `At most ${MAX_ATTACHMENTS} attachments are allowed.`, "invalid_request");
+        const images = [];
+        let message = text;
+        for (const attachment of attachments) {
+          const path = typeof attachment === "string" ? attachment : attachment?.path;
+          if (typeof path !== "string" || path === "") throw hostError("InvalidAttachment", "an attachment needs a path.", "invalid_request");
+          const given = typeof attachment === "object" ? attachment.mimeType : undefined;
+          const mimeType = (typeof given === "string" && given !== "" ? given : IMAGE_TYPES.get(extname(path).toLowerCase()))?.toLowerCase();
+          const native = mimeType !== undefined && NATIVE_IMAGES.has(mimeType);
+          const name = typeof attachment === "object" && typeof attachment.name === "string" && attachment.name !== "" ? attachment.name : basename(path);
+          if (native) {
+            try {
+              if ((await stat(path)).size > MAX_IMAGE_BYTES) throw hostError("InvalidAttachment", `The image ${name} is over 10 MiB.`, "invalid_request");
+              images.push({ type: "image", data: (await readFile(path)).toString("base64"), mimeType });
+            } catch (cause) {
+              throw owned.has(cause) ? cause : hostError("InvalidAttachment", `Could not read attachment ${name}.`, "invalid_request");
+            }
+          } else {
+            // Pi gets only the path of a file; it must at least exist so the model is not pointed at nothing.
+            await stat(path).catch(() => {
+              throw hostError("InvalidAttachment", `Could not read attachment ${name}.`, "invalid_request");
+            });
+          }
+          const context = `[Attached ${native ? "image" : "file"} "${name}" is saved at: ${path}]`;
+          message = message ? `${message}\n\n${context}` : context;
+        }
+        return { text: message, images };
+      };
+
       const closeProcess = async (session) => {
         session.closing = true;
         failPending(session, hostError("PiServerLost", "Pi was closed.", "session_lost"));
@@ -696,10 +737,10 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
       };
 
       /** Sends a prompt (Pi queues it as a steer if the agent is running) and waits for Pi to accept or refuse it. */
-      const promptAck = async (session, run, text) => {
+      const promptAck = async (session, run, text, images = []) => {
         run.pendingPrompts += 1;
         try {
-          return await call(session, { type: "prompt", message: text, streamingBehavior: "steer" });
+          return await call(session, { type: "prompt", message: text, streamingBehavior: "steer", ...(images.length === 0 ? {} : { images }) });
         } finally {
           run.pendingPrompts -= 1;
           if (run.pendingPrompts === 0 && run.settleWhenAcked && session.run === run && !run.done) {
@@ -748,13 +789,17 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
             }
             case "send": {
               const session = sessionOf(request.sessionId);
-              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
-              if (session.run) throw hostError("RunInProgress", "a run is already open on this session", "invalid_request");
               const message = request.message;
               const text = typeof message === "string" ? message : message?.text;
               if (typeof text !== "string") throw hostError("InvalidMessage", "message must be text.", "invalid_request");
-              if (Array.isArray(message?.attachments) && message.attachments.length > 0) throw hostError("UnsupportedAttachment", "Attachments are not supported for Pi yet.", "unsupported");
               const compact = parseCompactCommand(text);
+              const wanted = typeof message === "object" ? message.attachments : undefined;
+              if (compact && Array.isArray(wanted) && wanted.length > 0) throw hostError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
+              const plain = compact || wanted === undefined || (Array.isArray(wanted) && wanted.length === 0); // no await then: a send stays one synchronous step
+              const payload = plain ? { text, images: [] } : await promptPayload(text, wanted);
+              // The files are read first; the checks and the run follow with no await between them, so two sends cannot both pass.
+              if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
+              if (session.run) throw hostError("RunInProgress", "a run is already open on this session", "invalid_request");
               const run = {
                 sendId: request.id, kind: compact ? "compact" : "prompt", open: false, buffer: [], done: false, failure: null, usage: undefined,
                 cancelling: false, nativeAborted: false, sawActivity: false, pendingPrompts: 0, settling: false, settleAgain: false, settleWhenAcked: false,
@@ -772,7 +817,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                   );
                 } else {
                   await applySelection(session, request.options);
-                  const ack = await promptAck(session, run, text);
+                  const ack = await promptAck(session, run, payload.text, payload.images);
                   if (str(ack, "disposition") === "handled" && !run.sawActivity) void settle(session, run); // an extension command: no agent run follows
                 }
               } catch (cause) {
