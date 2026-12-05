@@ -949,7 +949,7 @@ test("models: an inventory without a list, or a model without an identity, is a 
 });
 
 test("models: what real Pi 0.73.1 answered with no credentials is an empty list, not an error", async () => {
-  // Recorded 2026-12-05 from `pi --mode rpc --no-session --offline` (0.73.1) with an empty PI_CODING_AGENT_DIR: an "unknown" placeholder model.
+  // Recorded 2026-12-05 from `pi --mode rpc --no-session --offline` (0.73.1; 1.8.0 answers the same) with an empty PI_CODING_AGENT_DIR: an "unknown" placeholder model.
   const state = {
     model: { id: "unknown", name: "unknown", api: "unknown", provider: "unknown", baseUrl: "", reasoning: false, input: [], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 0, maxTokens: 0 },
     thinkingLevel: "off",
@@ -975,6 +975,17 @@ test("open: a Pi that does not know get_entries (real 0.73.1 answers without an 
   assert.equal(res.error.cause.kind, "engine");
   assert.match(res.error.cause.message, /get_entries/);
   assert.equal(pi.closed, true);
+});
+
+test("readHistory: Pi 1.8.0's leading system message (role system, sections) goes back unchanged", async () => {
+  const messages = [
+    { role: "system", content: "", sections: { preamble: "You are a coding assistant running inside pi.", tools: "<tools>\n- read\n</tools>" } },
+    { role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1 },
+  ];
+  const { h } = await synth((frame, p) => (frame.type === "get_messages" ? p.ok(frame, { messages }) : undefined));
+  const res = await h.request({ type: "readHistory", sessionId: "s" });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result, messages);
 });
 
 test("a malformed confinement prefix is invalid_request", async () => {
