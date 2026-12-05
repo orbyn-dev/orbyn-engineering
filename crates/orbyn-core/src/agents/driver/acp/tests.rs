@@ -501,6 +501,32 @@ fn a_sign_in_needed_is_the_structured_code_not_the_words() {
 }
 
 #[test]
+fn fx_needing_a_sign_in_is_named_narrowly() {
+    let failure = |code: Option<i64>, message: &str| {
+        super::StartFailure::agent(
+            crate::agents::driver::rpc::RpcCallError {
+                code,
+                error: CoreError::EngineUnavailable(message.into()),
+            },
+            "the agent did not answer its handshake",
+        )
+    };
+    let fx = "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY.";
+    assert!(failure(Some(-32600), fx).auth_required);
+    // Another invalid request, the same words under another code, or none, is not a sign-in.
+    assert!(!failure(Some(-32600), "Invalid request").auth_required);
+    assert!(
+        !failure(
+            Some(-32600),
+            "Invalid request: fx needs access to Vercel AI Gateway"
+        )
+        .auth_required
+    );
+    assert!(!failure(Some(-32602), fx).auth_required);
+    assert!(!failure(None, fx).auth_required);
+}
+
+#[test]
 fn only_this_sessions_updates_reach_the_run() {
     assert!(about_session(&json!({"sessionId":"s","update":{}}), "s"));
     assert!(!about_session(
