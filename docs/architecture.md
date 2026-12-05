@@ -1718,9 +1718,9 @@ publishes it and the settings environment label draws it.
 
 ## Agent history import
 
-`GET /api/history/sessions` lists Claude and Codex conversations from the engines' own
+`GET /api/history/sessions` lists Claude, Codex and Pi conversations from the engines' own
 history folders (`CLAUDE_CONFIG_DIR` or `~/.claude/projects`, `CODEX_HOME` or
-`~/.codex/sessions`), newest first. It runs only when a person asks. It reads at most
+`~/.codex/sessions`, `PI_CODING_AGENT_DIR` or `~/.pi/agent`, then `sessions`), newest first. It runs only when a person asks. It reads at most
 400 files per engine, 4000 folders, and the first 64 KiB and 200 lines of each file,
 keeping only the session id, folder and first prompt (120 characters); it follows no
 symlink, writes nothing there and reads no other file. A session whose id is not a
@@ -1734,8 +1734,19 @@ marked with `imported_at`, with no copied messages, so the next run resumes the
 engine's own conversation. A second import returns the same thread. Claude's `subagents` folders and `isSidechain`
 transcripts are skipped, and a session listed by several files appears once, from its
 newest file. A session whose folder is not a project offers Add folder, which registers
-it untrusted through the ordinary add path; trusting it is the ordinary trust page. Pi is not an engine Orbyn runs, so its history is not
-scanned.
+it untrusted through the ordinary add path; trusting it is the ordinary trust page.
+
+Pi's files (`sessions/--<folder>--/<time>_<uuid>.jsonl`; a `session` line with id and
+folder, then entries linked by `parentId`) take the same limits and refusals, with one
+difference: each is read whole, up to 16 MiB and 200000 lines, and 256 MiB in one scan, to
+count its user and assistant messages and find its latest entry time (`message_count`,
+`updated_at`). A file over a limit is skipped and the scan answers `truncated`; a line that
+is not JSON is skipped. The title is the first user message. A Pi fork leaves a second
+file with the same session id: the session is listed once, from its newest file, whichever
+is longer, and a thread holding either file is its thread. Pi resumes by its session file, so
+the thread's engine session is that file's path, which Pi's own `open` with that file
+resumes; the client still names the session by its id. The earlier-messages read does not
+read Pi files, so an imported Pi thread answers `404 not_imported` there.
 
 `GET /api/threads/{id}/earlier?before=<cursor>` reads an imported thread's earlier
 messages from that same session file: the service resolves the recorded session id

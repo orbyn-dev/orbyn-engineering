@@ -158,7 +158,7 @@ export function ProvidersSection() {
         <NeedsAttentionGroup engines={base} onOpen={(id) => setView({ page: "detail", id })} />
         <ProviderTable engines={engines.data} catalog={catalog} store={store} onOpen={(id) => setView({ page: "detail", id })} onEdit={setEditing} />
         <ProviderListActions onAdd={() => setAdding(true)} onRecheck={() => void recheck()} checking={refreshing} />
-        <SettingRow title="Agent history import" description="Bring in sessions you ran in Claude Code or Codex outside Orbyn">
+        <SettingRow title="Agent history import" description="Finds sessions your coding agents kept on this computer from before Orbyn and imports the ones you choose as threads. Nothing is changed in the agent’s own history.">
           <Button small onClick={() => setView({ page: "history" })}>Import…</Button>
         </SettingRow>
         <NativeSessionsRow engines={engines.data} onReview={() => setView({ page: "history" })} />

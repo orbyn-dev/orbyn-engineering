@@ -166,6 +166,17 @@ impl Fake {
         )
     }
 
+    /// Only the action is meant to time out. The device lookup before it gets a generous
+    /// limit, so a loaded machine starting node slowly cannot make that lookup run out
+    /// of time first and answer something other than the hung action's `tool_timeout`.
+    pub(super) fn hung_action_timeouts() -> Timeouts {
+        Timeouts {
+            list: Duration::from_secs(30),
+            action: Duration::from_secs(1),
+            screenshot: Duration::from_secs(30),
+        }
+    }
+
     pub(super) fn fast_timeouts() -> Timeouts {
         Timeouts {
             list: Duration::from_secs(2),
