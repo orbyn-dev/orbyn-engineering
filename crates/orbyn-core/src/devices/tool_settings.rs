@@ -124,8 +124,10 @@ impl Devices {
         Ok(state)
     }
 
-    /// One typed change, written and then read back. A second write for the same
-    /// tool id answers `device_busy`; a read does not take the writer slot.
+    /// One typed change, written and then read back. A write waits (up to five
+    /// seconds, in order) for the frame or action already running on the device,
+    /// and a second write queues behind the first; only a wait that runs out
+    /// answers `device_busy`. A read does not take the writer slot.
     pub async fn change_tool(
         &self,
         id: &str,
@@ -162,7 +164,7 @@ impl Devices {
                 return Err(error);
             }
         };
-        let busy = match self.try_busy(&tool_id) {
+        let busy = match self.write_slot(&tool_id).await {
             Ok(busy) => busy,
             Err(error) => {
                 log_action("change_tool", &reference.id, None, started.elapsed());
@@ -227,7 +229,7 @@ impl Devices {
                 return Err(error);
             }
         };
-        let busy = match self.try_busy(&tool_id) {
+        let busy = match self.write_slot(&tool_id).await {
             Ok(busy) => busy,
             Err(error) => {
                 log_action("push", &reference.id, None, started.elapsed());

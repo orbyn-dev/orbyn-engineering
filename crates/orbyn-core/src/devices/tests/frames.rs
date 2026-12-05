@@ -1,4 +1,5 @@
 use super::*;
+use orbyn_contracts::{AppearanceMode, DeviceToolChange};
 
 #[tokio::test]
 async fn screenshot_answers_base64_png_and_reads_the_device_back() {
@@ -146,4 +147,69 @@ async fn a_frame_while_another_action_runs_is_device_busy() {
             .any(|call| call_args(call).contains(&"screencap")),
         "the refused frame captured nothing"
     );
+}
+
+#[tokio::test]
+async fn a_tools_write_during_a_slow_frame_lands_and_frames_resume() {
+    let fake = Fake::new();
+    fake.set("screenshot_delay_ms", 1500);
+    let mut devices = fake.devices();
+    devices.write_wait = Duration::from_secs(5);
+    let devices = Arc::new(devices);
+    let frame = {
+        let devices = devices.clone();
+        tokio::spawn(async move {
+            devices
+                .act("android:Pixel_8", DeviceActionInput::Frame {})
+                .await
+        })
+    };
+    fake.wait_for_call("adb", "screencap").await;
+    // The write arrives while the frame is in flight: it waits, then lands.
+    let state = devices
+        .change_tool(
+            "android:Pixel_8",
+            DeviceToolChange::Appearance {
+                mode: AppearanceMode::Dark,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(state.appearance.mode, Some(AppearanceMode::Dark));
+    frame.await.unwrap().unwrap();
+    // Frames resume once the write is done.
+    devices
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_frame_is_skipped_while_a_tools_write_is_queued() {
+    let fake = Fake::new();
+    fake.hold_actions();
+    let devices = Arc::new(fake.devices());
+    let write = {
+        let devices = devices.clone();
+        tokio::spawn(async move {
+            devices
+                .change_tool(
+                    "android:Pixel_8",
+                    DeviceToolChange::IncreaseContrast { on: true },
+                )
+                .await
+        })
+    };
+    fake.wait_for_action().await;
+    let error = devices
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "device_busy");
+    fake.release_actions();
+    write.await.unwrap().unwrap();
+    devices
+        .act("android:Pixel_8", DeviceActionInput::Frame {})
+        .await
+        .unwrap();
 }
