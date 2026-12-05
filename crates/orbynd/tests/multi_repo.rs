@@ -680,3 +680,70 @@ async fn a_task_folder_holds_eight_repositories_by_default_and_refuses_a_ninth()
         "the refused repository got no branch"
     );
 }
+
+#[tokio::test]
+async fn file_metadata_names_the_repository_it_reads() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), options());
+    let project = service.project(&dir.path().join("project"), true).await;
+    seed_repo(
+        &dir.path().join("library/repo/project"),
+        &[("base.txt", "base\n")],
+    );
+    let other = seed_repo(&dir.path().join("other"), &[("a.txt", "one\n")]);
+    let other_id = add_trusted(&service, &project, &other).await;
+    let (status, thread) = service
+        .send(
+            &format!("/api/projects/{project}/repo-threads"),
+            json!({
+                "repos": [
+                    { "repo_id": project, "base_branch": "main" },
+                    { "repo_id": other_id, "base_branch": "main" },
+                ],
+                "engine": "codex",
+                "model": null,
+                "permission_mode": "supervised",
+                "message": null,
+                "branch_name": null,
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{thread}");
+    let thread_id = thread["id"].as_str().unwrap().to_owned();
+    let task = service
+        .json(&format!("/api/threads/{thread_id}/task-folder"))
+        .await;
+    // The same path with a different size in each repository, and a file only the second one has.
+    std::fs::write(worktree_of(&task, &project).join("same.txt"), "12345\n").unwrap();
+    std::fs::write(worktree_of(&task, &other_id).join("same.txt"), "123456789\n").unwrap();
+    std::fs::write(worktree_of(&task, &other_id).join("only-second.txt"), "x\n").unwrap();
+
+    let meta = |query: &str, path: &str| {
+        let url = format!("/api/threads/{thread_id}/files/metadata?path={path}{query}");
+        let service = &service;
+        async move { service.json(&url).await }
+    };
+    // No repo_id is the primary repository.
+    let primary = meta("", "same.txt").await;
+    assert_eq!(primary["exists"], true, "{primary}");
+    assert_eq!(primary["size"], 6, "{primary}");
+    // The repo_id is the second repository, whose file of that name is another size.
+    let second = meta(&format!("&repo_id={other_id}"), "same.txt").await;
+    assert_eq!(second["exists"], true, "{second}");
+    assert_eq!(second["size"], 10, "{second}");
+    // A path only one repository has is absent in the other, an answer rather than an error.
+    let absent = meta("", "only-second.txt").await;
+    assert_eq!(absent["exists"], false, "{absent}");
+    let present = meta(&format!("&repo_id={other_id}"), "only-second.txt").await;
+    assert_eq!(present["exists"], true, "{present}");
+    // A repository that is not the thread's is not found.
+    let missing = service
+        .get(&format!(
+            "/api/threads/{thread_id}/files/metadata?path=same.txt&repo_id=no-such-repo"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+    service.stop().await;
+}
