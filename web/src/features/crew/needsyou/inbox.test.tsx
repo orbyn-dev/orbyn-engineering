@@ -91,20 +91,21 @@ describe("the Needs you inbox on live data", () => {
   it("lists a task a trip wire stopped, and its Open goes to the Approvals tab", async () => {
     const { user } = await open("crew-tripwire");
     const item = (await screen.findByText("Stopped · too many denials")).closest("li") as HTMLElement;
-    expect(item).toHaveTextContent("Task task-client");
+    expect(item).toHaveTextContent("Tighten the redirect allow-list");
+    expect(item).not.toHaveTextContent("task-client");
     await user.click(within(item).getByRole("button", { name: /^Open/ }));
     expect(window.location.hash).toBe("#/crew/approvals");
   });
 
-  it("Dismiss hides a stop in this browser only: it is remembered locally, nothing is sent, and another read does not bring it back", async () => {
+  it("Dismiss on a stop asks the service, which clears the row; nothing is remembered in this browser", async () => {
     const { user, view } = await open("crew-tripwire");
     const item = (await screen.findByText("Stopped · too many denials")).closest("li") as HTMLElement;
     expect(item).toHaveTextContent("3 denials in a row stopped the task.");
-    expect(item).toHaveTextContent("Dismiss hides this stop on this device.");
     await user.click(within(item).getByRole("button", { name: /^Dismiss/ }));
-    expect(screen.queryByText("Stopped · too many denials")).toBeNull();
-    expect(writes()).toHaveLength(0);
-    expect(JSON.parse(window.localStorage.getItem("orbyn.needsyou.dismissedStops") ?? "[]")).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByText("Stopped · too many denials")).toBeNull());
+    const posts = vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/api/crew/needs-you/dismiss" && init?.method === "POST");
+    expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ kind: "tripwire_stop", id: "task-client" }]);
+    expect(window.localStorage.getItem("orbyn.needsyou.dismissedStops")).toBeNull();
     view.unmount();
     render(<NeedsYouInbox />);
     await screen.findByRole("list", { name: "Needs you" });
@@ -208,43 +209,6 @@ describe("the Needs you inbox on live data", () => {
     await waitFor(() => expect(writes().map(([url, init]) => [String(url), init?.method])).toContainEqual(["/api/crew/autopilot/areas/override", "POST"]));
     // The area is no longer demoted, so the inbox's line is gone.
     await waitFor(() => expect(screen.queryByText(/moved from Full to On/)).toBeNull());
-  });
-
-  const KEY = "orbyn.needsyou.dismissedStops";
-  const stored = () => JSON.parse(window.localStorage.getItem(KEY) ?? "[]") as string[];
-
-  it("a dismissal is keyed on the service, the ledger id, the task and the time: the same id with another task or time stays visible", async () => {
-    const origin = window.location.origin;
-    window.localStorage.setItem(KEY, JSON.stringify([`${origin}|stop:90:task-other:2026-11-07T14:27:00`, `${origin}|stop:90:task-client:2026-11-07T14:28:00`, `http://elsewhere.example|stop:90:task-client:2026-11-07T14:27:00`]));
-    await open("crew-tripwire");
-    expect(await screen.findByText("Stopped · too many denials")).toBeVisible();
-  });
-
-  it("the exact stop on this service stays hidden", async () => {
-    window.localStorage.setItem(KEY, JSON.stringify([`${window.location.origin}|stop:90:task-client:2026-11-07T14:27:00`]));
-    await open("crew-tripwire");
-    await screen.findByRole("list", { name: "Needs you" });
-    expect(screen.queryByText("Stopped · too many denials")).toBeNull();
-    expect(stored()).toHaveLength(1);
-  });
-
-  it("prunes dismissals whose stop is no longer in the service's list", async () => {
-    const origin = window.location.origin;
-    window.localStorage.setItem(KEY, JSON.stringify([`${origin}|stop:90:task-client:2026-11-07T14:27:00`, `${origin}|stop:1:gone:2026-01-01T00:00:00`]));
-    await open("crew-tripwire");
-    await screen.findByRole("list", { name: "Needs you" });
-    await waitFor(() => expect(stored()).toEqual([`${origin}|stop:90:task-client:2026-11-07T14:27:00`]));
-  });
-
-  it("still works with storage unavailable: the stop is hidden for this window", async () => {
-    const { user } = await open("crew-tripwire");
-    const item = (await screen.findByText("Stopped · too many denials")).closest("li") as HTMLElement;
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    await user.click(within(item).getByRole("button", { name: /^Dismiss/ }));
-    expect(screen.queryByText("Stopped · too many denials")).toBeNull();
-    vi.restoreAllMocks();
   });
 
   it("a background run's Open goes to the Background tab; the break on main has no screen to open yet", async () => {

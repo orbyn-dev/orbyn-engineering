@@ -41,11 +41,11 @@ describe("the question rows of the Inbox", () => {
   it("draws both questions with the service's reason, the task and Open thread only where there is a thread", async () => {
     const { rows } = await open();
     expect(rows[0]).toHaveTextContent(TITLE);
-    expect(rows[0]).toHaveTextContent("Task task-q-thread");
+    expect(rows[0]).toHaveTextContent("Pick the redirect target");
     expect(rows[0]).toHaveTextContent("Which target wins when both next and returnTo are set?");
     expect(within(rows[0]!).getAllByRole("button").map((one) => one.textContent)).toEqual(["Open thread"]);
     expect(rows[1]).toHaveTextContent(TITLE);
-    expect(rows[1]).toHaveTextContent("Task task-q-no-thread");
+    expect(rows[1]).toHaveTextContent("Render markup as text");
     expect(rows[1]).toHaveTextContent("Is <b>x</b> shown as text?");
     // Nothing in the app answers from the Inbox, and the service clears the item when it is answered: no Answer, no Dismiss.
     expect(within(rows[1]!).queryAllByRole("button")).toEqual([]);
@@ -75,7 +75,7 @@ describe("the question rows of the Inbox", () => {
     expect(within(row).queryByRole("button", { name: /Open thread/ })).toBeNull();
     expect(within(row).queryAllByRole("button")).toEqual([]);
     expect(row).toHaveTextContent(TITLE);
-    expect(row).toHaveTextContent("Task task-q-no-thread");
+    expect(row).toHaveTextContent("Render markup as text");
     expect(row).toHaveTextContent("Is <b>x</b> shown as text?");
     // No empty actions container is left in the row.
     expect(row.querySelector(".ny-ac")).toBeNull();

@@ -223,11 +223,10 @@ and the `candidates` read are built (R15 PR4), and the list's `sort` option orde
 
 `forgejo` reads issues in `crates/orbyn-core/src/issues/forgejo.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR5), and the list's `sort` is accepted and re-orders the page, though the
-fetch and the cut stay by update date.
+and the `candidates` read are built (R15 PR5), and the list's `sort` orders the fetch too (`sort=recentupdate` for `updated`, `sort=latest` for `created`, newest first).
 
 - **Requests.** `GET {host}/api/v1/repos/{owner}/{repo}/issues` (`type=issues`, `state` `open|closed|all`, `q`,
-  `labels` as comma-separated names, `assigned_by`, `sort=recentupdate`, `page`, `limit` up to Forgejo's 50), two
+  `labels` as comma-separated names, `assigned_by`, `sort=recentupdate|latest`, `page`, `limit` up to Forgejo's 50), two
   `limit=1` reads for the open and closed totals from `X-Total-Count` (best effort: no answer means `counts: null`,
   never a failed list), `GET .../issues/{number}` and `GET .../issues/{number}/comments` for a detail. `owner` and
   `repo` are validated to plain characters, so nothing needs encoding, and are sent as two separate path segments.
@@ -274,8 +273,7 @@ fetch and the cut stay by update date.
   and at most 50 assignees, an issue body to 64 KiB and a comment to 16 KiB. Text is never read for instructions
   and the draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons (`close_reason`
-  stays `null`), a tracker state name other than Open and Closed, and the T3 list `sort` in the fetch (the reader always
-  asks for newest update first, so a `created` sort re-orders the page it read). Thread link,
+  stays `null`), and a tracker state name other than Open and Closed. Thread link,
   start-thread, draft and find already work through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Forgejo link is not parsed as one and goes to the tracker as
   search text. A bare number is looked up as the issue `number` in every connected scope.
@@ -422,13 +420,12 @@ the fetch and the cut stay by update date.
 
 `linear` reads issues in `crates/orbyn-core/src/issues/linear.rs`, behind the same `ORBYN_ISSUES` flag. List and
 detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state` writes
-and the `candidates` read are built (R15 PR7), and the list's `sort` is accepted and re-orders the page, though the
-fetch and the cut stay by update date.
+and the `candidates` read are built (R15 PR7), and the list's `sort` orders the fetch too (`orderBy: updatedAt` or `createdAt`).
 
 - **Requests.** `POST https://api.linear.app/graphql` with a JSON body of `{ query, variables }`. The list query is
   `issues(filter: { team: { key: { eq: $team } }, state: { type: { in: $state } }, assignee: ..., labels: ..., or:
   [{ title: { containsIgnoreCase: $text } }, { description: { containsIgnoreCase: $text } }] }, first: $first, after:
-  $after, orderBy: updatedAt)` with `pageInfo { hasNextPage endCursor }`, and a label filter is one
+  $after, orderBy: updatedAt|createdAt)` with `pageInfo { hasNextPage endCursor }`, and a label filter is one
   `{ labels: { name: { eq: $labelN } } }` condition per label inside `and: [...]`. Only the filters that are set are
   in the filter object. The list reads `identifier title url createdAt updatedAt completedAt canceledAt state { name
   type } creator { name displayName } assignee { name displayName } labels(first: 100) { nodes { name } }`, and
@@ -512,8 +509,7 @@ fetch and the cut stay by update date.
   instructions and the draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
   (`close_reason` stays `null`), the list's open and closed totals (`counts` stays `null`), a comment count in a
-  listing (`comment_count` is `0` there), and the T3 list `sort` in the fetch (the reader always asks for newest update
-  first, so a `created` sort re-orders the page it read). Thread link, start-thread, draft and find already work
+  listing (`comment_count` is `0` there). Thread link, start-thread, draft and find already work
   through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Linear link or a bare `ENG-123` is search text, not a lookup by
   identifier. A bare number is looked up as the key in every connected scope, which Linear's identifier check refuses.
@@ -554,8 +550,8 @@ into them, so they are **data**, never instructions to an engine, and never reac
 T3 Code at `9168ca73d` (`issue.ts`: `IssueListSort`, `IssueUpdateInput`, `IssueSetStateInput`,
 `IssueCandidates`) has all of these, so they are in the beta, built after the read routes above. `update`,
 `state` and `candidates` are built for GitHub (R15 PR3), GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6)
-and Linear (R15 PR7), and the list's `sort` for every tracker: the core sorts what the answer carries, and only GitHub
-also fetches in that order. No tracker keeps any of the four Planned, and none answers `422 unsupported` for them:
+and Linear (R15 PR7), and the list's `sort` for every tracker: the core sorts what the answer carries, and GitHub, GitLab,
+Forgejo and Linear also fetch in that order. No tracker keeps any of the four Planned, and none answers `422 unsupported` for them:
 each of the five has its own section below. Each write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`; a
 write answers the updated `IssueDetail`.
 
@@ -597,11 +593,11 @@ write answers the updated `IssueDetail`.
   whatever order the tracker sent them in, and a page taken with `cursors` is sorted the same way within itself. It
   compares the timestamp text each reader carries, not parsed dates, so trackers that write the same instant with
   different precision or offset (plain seconds against fractional seconds, say) can order a row by the string rather
-  than the moment. Only
-  GitHub also fetches in that order (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search`
-  qualifier); GitLab (`order_by=updated_at`), Forgejo (`sort=recentupdate`), Azure DevOps
-  (`ORDER BY [System.ChangedDate] DESC`) and Linear (`orderBy: updatedAt`) always ask for newest update first. So
-  `sort=created` on those four re-orders the newest-updated page; it does not choose the newest-created issues, and the
+  than the moment. GitHub
+  (`sort:updated-desc` or `sort:created-desc` as a `gh issue list --search` qualifier), GitLab (`order_by=updated_at|created_at`),
+  Forgejo (`sort=recentupdate|latest`) and Linear (`orderBy: createdAt|updatedAt`) also fetch in that order; Azure DevOps
+  (`ORDER BY [System.ChangedDate] DESC`) always asks for newest update first. So
+  `sort=created` there re-orders the newest-updated page; it does not choose the newest-created issues, and the
   cut (the `limit`, at most 100 per tracker and scope) is still made in update order. The answer is therefore sorted,
   while the list it was cut from is not: unless the tracker itself can order by creation date, the newest-created
   issues in a scope may be missing, and a list assembled from several pages is an update-order list of pages each
@@ -851,64 +847,6 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 - **`states`** is `Some` for every Linear detail, its create answer and both write answers: the team's workflow
   states. every tracker now offers states, and Linear's list `sort` is
   accepted and re-orders the page, but it is still fetched and cut by update date.
-
-## Create, comment, react, templates and project binding (contract)
-
-R15 rows `create`, `comment`, `react`, `templates` and `bindProject`. `create`, `comment` and `react` are built
-for all five trackers (GitHub in R15 PR1, the rest in R15 PR1b) and `templates` is built in R15 PR2 and
-`bindProject` in R15 PR3; the web keeps each unbuilt control as Planned. They follow the rules of "Issue writes and list
-controls": every write is Person-class and goes in `ENFORCED` and `PERSON_ROUTES`, answers the stored issue, and a
-tracker refusal answers the usual error (`forbidden`, `not_found`, `rate_limited`, `tracker_unavailable`) and changes
-nothing here. Issue text going in is sent as a field value, never in an argument position, and never rendered as markup
-by this side. Only trackers whose connection already holds the person's own credential can write (GitHub through the
-user's `gh`, the others through their keychain token); a tracker that needs a key Orbyn itself would hold is out.
-
-| Route | Person | Answers |
-|---|---|---|
-| `POST /api/issues/item/create` | **yes** | `IssueDetail`. Body `{ tracker, scope, title, body?, labels?, assignees?, template? }` |
-| `POST /api/issues/item/comment` | **yes** | `IssueComment`. Body `{ tracker, scope, key, body }` |
-| `POST /api/issues/item/react` | **yes** | `IssueDetail`. Body `{ tracker, scope, key, comment_id?, reaction, on }` |
-| `GET /api/issues/templates` | no | `IssueTemplate[]`. Query `tracker`, `scope` |
-| `POST /api/projects/{id}/issue-tracker` | **yes** | `200 { tracker, scope }`, or `204` to unbind. Body `{ tracker, scope }` or `{ tracker: null }` |
-
-- `create` (**built, GitHub**): `title` is one line, 1 to 256 characters; `body` at most 64 KiB; `labels` (at most 50) are names, `assignees`
-  (at most 25) are candidate `id`s from `GET /api/issues/candidates`, as in `update`. `template` is the `id` of a
-  template from `templates`: when present, a missing `body` is filled from the template's body, a body the person sent
-  wins, and an id the tracker does not report is `400 invalid_input` ("Unknown issue template."). The template's labels are
-  not merged into the create's: labels are the create body's own.
-  One call creates one issue: no retry loop, and a timeout answers `tracker_unavailable` with the issue possibly created
-  (the answer says so, and the page re-reads the list rather than sending again). A `scope` outside the connection is
-  refused as everywhere else.
-- `comment` (**built, GitHub**): `body` is 1 to 64 KiB and not blank. It answers the stored comment (`id`, `author`, `created_at`, `body` as the
-  tracker returned it). Editing and deleting comments are not part of this row.
-- `react` (**built, GitHub**): `reaction` is one of `thumbs_up`, `thumbs_down`, `laugh`, `hooray`, `confused`, `heart`, `rocket`, `eyes`;
-  `on` true adds the person's reaction and false removes it, both idempotent. `comment_id` absent means the issue itself.
-  A tracker with a smaller set refuses a value it lacks with `400 invalid_input` and names the ones it has; none is mapped to a
-  near one. The answer is the issue with its reaction counts as the tracker reports them, in the tracker's own words
-  (`IssueDetail.reactions`).
-- `templates` (**built, PR2**): the tracker's own issue templates for the scope, read-only:
-  `{ id, name, description?, body, labels[] }`, at most 50, bodies cut at 16 KiB. A tracker with none answers `[]`,
-  never `404`. GitLab, Linear, GitHub and Forgejo answer their own; Azure DevOps answers none. GitHub and Forgejo
-  have no issue-template endpoint: their templates are repository files (`.github/ISSUE_TEMPLATE` on GitHub,
-  `.forgejo`, `.gitea`, `.github` or `docs` `ISSUE_TEMPLATE` on Forgejo) that the contents API lists (a `.yml` form needs a YAML reader; a
-  `.md` template does not). Both read their markdown templates (#1548). Azure DevOps
-  has no issue template source at all (its work item types are not templates).
-  Template text is the tracker's text and as untrusted as any other (see "Issue text is untrusted"); it only ever
-  fills the person's own create form.
-- `bindProject` (**built, PR3**): stores which connected tracker and scope this project's issues come from, so the
-  page and the engine tools can default to it. `scope` must be one of the connection's scopes; a tracker that is not
-  connected is `400 invalid_input`. It stores two names and no secret, writes one audit row (`issues.project.bind`, ids
-  and names only), and never changes the connection, the project or any issue.
-- **Engines.** The engine-facing issue tools (N24) are list, read, create, comment, set_state, link, unlink and
-  thread list: create, comment and set_state call the same Core functions, in the project's own connected tracker and
-  scope, as the Person routes do, so they take the same inputs and answer the same refusals (a tracker that is not
-  connected answers the one "no connected issue tracker" refusal; all five build these writes, so the route's
-  unsupported refusal names none of them). They are acting tools, so a run's tool approval policy gates each call as it
-  gates every other acting tool; a Crew worker cannot use them (its allow list refuses an unlisted tool by default).
-  Engine tools never use the person key and add no Person-class authority; react is not an engine tool.
-- **Tests when built.** Each write against the local fake server of each tracker that supports it: exact status and `code`,
-  the exact field sent, no token in the answer or the audit row; `403 desktop_required` without the person key and
-  nothing sent; a refusal changes nothing here; the route table and class tests pass without special cases.
 
 ### As built (R15 PR1 and R15 PR1b)
 
@@ -1186,7 +1124,7 @@ alike. The rest of the timeline, the "involved/mentioned" filters and more than 
 later row. Creating, commenting and reactions are built for all five trackers (GitHub in R15 PR1, the rest in R15
 PR1b), templates in R15 PR2 and project binding in R15 PR3. The edits and state moves are built for GitHub (R15 PR3),
 GitLab (R15 PR4), Forgejo (R15 PR5), Azure DevOps (R15 PR6) and Linear (R15 PR7); the list's `sort` is
-built for every tracker, and only GitHub also fetches in the order it names. The engine-facing issue tools (N24)
+built for every tracker, and GitHub, GitLab, Forgejo and Linear also fetch in the order it names. The engine-facing issue tools (N24)
 list, read, create, comment, set a state, link, unlink and list a thread's linked issues; a state move is built for
 every tracker.
 

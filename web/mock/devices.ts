@@ -16,7 +16,7 @@ import type { DeviceToolRow } from "../src/generated/DeviceToolRow.ts";
 import type { ActionResult, ActionType, Device, DeviceAction, DeviceDetail, DeviceList, DeviceState, DevicesApi, Fold, PlatformStatus } from "../src/features/devices/contract.ts";
 import { createDeviceToolsMock, type DeviceToolsMock } from "./deviceTools.ts";
 export { createAgentDeviceApiMock, createAgentMock } from "./agentDeviceApi.ts";
-export { createDeviceToolsApiMock, createToolsMock, deviceToolsFixture } from "./deviceToolsApi.ts";
+export { createDeviceToolsApiMock, createToolsMock, deviceElementsFixture, deviceToolsFixture } from "./deviceToolsApi.ts";
 import type { DeviceAgentState, DeviceLiveFrame, DevicePoint, DevicePointerInput, DeviceTool, DevicesLivePlannedApi, DevicesPlannedApi, InstallProgress, ToolSnapshot, ToolVersions } from "../src/features/devices/planned.ts";
 
 
