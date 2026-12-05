@@ -637,6 +637,90 @@ async fn claude_skills_come_from_config_the_checkout_and_enabled_plugins() {
     );
 }
 
+/// Skills Claude itself hides stay out of the menu through the real service, and another engine's thread never sees them.
+#[tokio::test]
+async fn hidden_claude_skills_stay_out_and_other_engines_see_none() {
+    let dir = TempDir::new();
+    let config = dir.path().join("claude");
+    let env = || {
+        vec![(
+            "CLAUDE_CONFIG_DIR".into(),
+            config.to_string_lossy().into_owned(),
+        )]
+    };
+    let options = Options {
+        env: env(),
+        ..Options::default()
+    };
+    let (service, thread) = setup(&dir, options, "claude").await;
+
+    for name in ["off", "kept", "seen"] {
+        write_skill(&config.join("skills"), name, name);
+    }
+    let hidden = config.join("skills/hidden");
+    std::fs::create_dir_all(&hidden).unwrap();
+    std::fs::write(
+        hidden.join("SKILL.md"),
+        "---\nname: hidden\nuser-invocable: false\n---\n",
+    )
+    .unwrap();
+    let plugin = config.join("plugins/cache/demo/1.0.0");
+    write_skill(&plugin.join("skills"), "disabled", "no");
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        r#"{"name":"demo"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config.join("plugins/installed_plugins.json"),
+        json!({ "plugins": { "demo@market": [
+            { "scope": "user", "installPath": plugin.to_string_lossy() }
+        ] } })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        config.join("settings.json"),
+        r#"{"enabledPlugins":{"demo@market":false},"skillOverrides":{"off":"off","kept":"user-invocable-only"}}"#,
+    )
+    .unwrap();
+
+    let mentions = service
+        .json(&format!("/api/threads/{thread}/mentions?q=e"))
+        .await;
+    let names: Vec<&str> = mentions["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        names.contains(&"kept") && names.contains(&"seen"),
+        "{mentions}"
+    );
+    for gone in ["off", "hidden", "demo:disabled"] {
+        assert!(!names.contains(&gone), "{gone} in {mentions}");
+    }
+
+    let other = TempDir::new();
+    let options = Options {
+        env: vec![(
+            "CLAUDE_CONFIG_DIR".into(),
+            config.to_string_lossy().into_owned(),
+        )],
+        ..Options::default()
+    };
+    let (service, thread) = setup(&other, options, "codex").await;
+    let mentions = service
+        .json(&format!("/api/threads/{thread}/mentions?q=seen"))
+        .await;
+    assert!(
+        !mentions["skills"].to_string().contains("seen"),
+        "{mentions}"
+    );
+}
+
 async fn upload(
     service: &Service,
     thread: &str,
