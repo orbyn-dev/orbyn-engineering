@@ -2,6 +2,8 @@
 //! the remote is a local bare repository that serves the pull request's head ref, and every
 //! checkout, worktree and branch is real Git.
 
+// Unix only: the stand-in `gh` is a POSIX shell script. A Windows twin needs a `.cmd`/Node
+// fixture and a Windows runner to prove it, so none is claimed here.
 #![cfg(unix)]
 
 mod support;
@@ -28,8 +30,9 @@ esac
 "#;
 
 struct Fixture {
-    _dir: TempDir,
+    // Fields drop in declaration order: the service stops before its folder is removed.
     service: Service,
+    _dir: TempDir,
     thread: String,
     checkout: PathBuf,
     gh_log: PathBuf,
@@ -96,7 +99,10 @@ async fn fixture() -> Fixture {
     run_git(&checkout, &["add", "."]);
     run_git(&checkout, &["commit", "-q", "-m", "feature work"]);
     let feature_sha = git_out(&checkout, &["rev-parse", "HEAD"]);
-    run_git(&checkout, &["push", "-q", "origin", "HEAD:refs/pull/12/head"]);
+    run_git(
+        &checkout,
+        &["push", "-q", "origin", "HEAD:refs/pull/12/head"],
+    );
     run_git(&checkout, &["switch", "-q", "main"]);
     run_git(&checkout, &["branch", "-q", "-D", "feature"]);
     // Forge routes need a GitHub-shaped origin; the fetch still reaches the local remote.
@@ -110,8 +116,8 @@ async fn fixture() -> Fixture {
         &["config", &rewrite, "https://github.com/o/r.git"],
     );
     Fixture {
-        _dir: dir,
         service,
+        _dir: dir,
         thread,
         checkout,
         gh_log,
@@ -151,7 +157,11 @@ async fn a_worktree_checkout_adds_the_pull_request_branch_and_leaves_the_project
     let (code, body) = f.checkout_pull(12, true).await;
     assert_eq!(code, 200, "{body}");
     assert_eq!(body["branch"], "feature");
-    assert_eq!(body["warning"], Value::Null, "the head is the forge's latest");
+    assert_eq!(
+        body["warning"],
+        Value::Null,
+        "the head is the forge's latest"
+    );
     let path = PathBuf::from(body["path"].as_str().unwrap());
     assert_eq!(path.file_name().unwrap(), "pr-12");
     assert!(
@@ -199,7 +209,10 @@ async fn an_in_place_checkout_switches_the_project_to_the_pull_request_branch() 
         std::fs::canonicalize(&path).unwrap(),
         std::fs::canonicalize(&f.checkout).unwrap()
     );
-    assert_eq!(git_out(&f.checkout, &["branch", "--show-current"]), "feature");
+    assert_eq!(
+        git_out(&f.checkout, &["branch", "--show-current"]),
+        "feature"
+    );
     assert_eq!(git_out(&f.checkout, &["rev-parse", "HEAD"]), f.feature_sha);
     assert_eq!(body["warning"], Value::Null);
 }
