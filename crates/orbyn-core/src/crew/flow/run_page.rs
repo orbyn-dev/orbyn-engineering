@@ -10,8 +10,8 @@
 //!
 //! The plan is the worker's own: the last plan its engine reported, read from the events the run already stores.
 //!
-//! Still missing, and named in `docs/crew-run-page.md`: the forge's own pull request URL and the pull request's current
-//! head (a crew pull request's publish records neither, so the page cannot say whether the proof is stale).
+//! The pull request carries the forge's address and the head the run published (both recorded at publish); the pull
+//! request's current head is the web's to read, since this read starts no process.
 
 use std::collections::HashMap;
 
@@ -31,6 +31,8 @@ const NOT_VERIFIED_MAX: usize = 20;
 /// The longest prompt, check label and proves line the page shows, in characters.
 const PROMPT_MAX: usize = 2000;
 const CHECK_TEXT_MAX: usize = 200;
+/// The longest pull request address, in characters (the store keeps at most this many).
+const URL_MAX: usize = 300;
 /// The most plan steps one page shows, and the longest step, in characters.
 const PLAN_STEPS_MAX: usize = 30;
 const PLAN_STEP_MAX: usize = 200;
@@ -217,10 +219,10 @@ impl Core {
             .map(|branch| branch.as_str().to_owned());
 
         // Only the forge intent says Orbyn opened a pull request for this task: no match by branch name or title.
-        let pull = self
-            .store
-            .crew_forge_merge(&facts.task.id)?
-            .map(|forge| pull_of(&forge, branch.as_deref(), commit.as_deref()));
+        let pull = self.store.crew_forge_merge(&facts.task.id)?.map(|forge| {
+            let url = shown_url(&forge, &scrub);
+            pull_of(&forge, url, branch.as_deref(), commit.as_deref())
+        });
 
         let (plan, plan_cut) = self.run_page_plan(&facts.task.id, &scrub)?;
         truncated |= plan_cut;
@@ -309,6 +311,15 @@ impl Core {
     }
 }
 
+/// The forge's address as the page may show it: a plain web address that the ordinary scrub leaves as it was, else none.
+fn shown_url(forge: &ForgeMerge, scrub: &Scrub) -> Option<String> {
+    forge
+        .pull_url
+        .as_deref()
+        .and_then(crate::store::usable_pull_url)
+        .filter(|url| scrub.text(url, URL_MAX) == *url)
+}
+
 /// The steps of an engine's `plan` activity (`{ steps: [{ title, status }] }`), scrubbed and capped, and whether the page
 /// cut any. A step with no words is not a step; no steps at all is no plan.
 fn plan_steps(
@@ -361,7 +372,16 @@ fn plan_status(status: &str) -> &'static str {
 
 /// The pull request one task made, from its forge intent and what the run published. A run that named no branch still
 /// has the branch the forge intent published, so the page never drops it.
-fn pull_of(forge: &ForgeMerge, branch: Option<&str>, commit: Option<&str>) -> wire::FlowRunPull {
+///
+/// `url` and `head` are what the publish recorded: the forge's address and the head commit pushed. Both exist only once the
+/// forge numbered the pull request; the page compares `head` with the pull request's current head, and a missing one shows
+/// nothing stale.
+fn pull_of(
+    forge: &ForgeMerge,
+    url: Option<String>,
+    branch: Option<&str>,
+    commit: Option<&str>,
+) -> wire::FlowRunPull {
     let branch = branch
         .filter(|branch| !branch.is_empty())
         .map(str::to_owned)
@@ -370,6 +390,8 @@ fn pull_of(forge: &ForgeMerge, branch: Option<&str>, commit: Option<&str>) -> wi
         number: forge.pull.and_then(|n| u32::try_from(n).ok()),
         branch,
         commit: commit.map(str::to_owned),
+        url,
+        head: forge.pull.map(|_| forge.candidate.clone()),
     }
 }
 
@@ -435,31 +457,43 @@ mod tests {
             evidence: vec![hash('d')],
             note: None,
             merge_sent: false,
+            pull_url: None,
             revision: 1,
         }
     }
 
     #[test]
     fn the_pull_request_is_the_forges_number_and_what_the_run_published() {
-        let pull = pull_of(&forge(Some(142)), Some("crew/task-1"), Some("aaaa"));
+        let pull = pull_of(&forge(Some(142)), None, Some("crew/task-1"), Some("aaaa"));
         assert_eq!(pull.number, Some(142));
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
         assert_eq!(pull.commit.as_deref(), Some("aaaa"));
     }
 
     #[test]
+    fn the_head_is_the_published_candidate_and_only_once_the_forge_numbered_it() {
+        let url = Some("https://example.invalid/repo/pull/142".to_owned());
+        let pull = pull_of(&forge(Some(142)), url.clone(), None, None);
+        assert_eq!(pull.head, Some("a".repeat(40)));
+        assert_eq!(pull.url, url);
+        let pull = pull_of(&forge(None), None, None, None);
+        assert_eq!(pull.head, None);
+        assert_eq!(pull.url, None);
+    }
+
+    #[test]
     fn an_intent_the_forge_has_not_numbered_yet_names_only_the_branch_and_commit() {
-        let pull = pull_of(&forge(None), Some("crew/task-1"), Some("aaaa"));
+        let pull = pull_of(&forge(None), None, Some("crew/task-1"), Some("aaaa"));
         assert_eq!(pull.number, None);
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
     }
 
     #[test]
     fn a_run_with_no_branch_names_the_forge_intents_source() {
-        let pull = pull_of(&forge(Some(142)), None, Some("aaaa"));
+        let pull = pull_of(&forge(Some(142)), None, None, Some("aaaa"));
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
         // A result may carry the field and leave it empty.
-        let pull = pull_of(&forge(Some(142)), Some(""), Some("aaaa"));
+        let pull = pull_of(&forge(Some(142)), None, Some(""), Some("aaaa"));
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
     }
 

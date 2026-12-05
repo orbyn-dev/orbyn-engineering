@@ -715,6 +715,7 @@ fn a_move_destination_only_in_raw_input_is_checked_too() {
     for raw in [
         json!({ "destination": "/Users/x/.ssh/config" }),
         json!({ "filePath": "/Users/x/.ssh/config" }),
+        json!({ "file_path": "/Users/x/.ssh/config" }),
         json!({ "path": "/Users/x/.ssh/config" }),
     ] {
         let params = json!({ "toolCall": { "title": "Move file", "kind": "move",
@@ -735,6 +736,17 @@ fn a_file_change_named_only_in_raw_input_is_gated_on_that_path() {
     let (kind, _, _) = classify(&params);
     assert_eq!(kind, ActionKind::FileChange);
     assert_eq!(gate_paths(&params, kind), ["src/a"]);
+}
+
+#[test]
+fn grok_build_names_a_written_file_only_as_file_path() {
+    // The request Grok Build 1.0.104 sent for its `write` tool, observed on 5 December 2026.
+    let params = json!({ "toolCall": { "toolCallId": "call_x", "kind": "edit", "title": "Write `hello.txt`",
+        "rawInput": { "variant": "Write", "file_path": "hello.txt", "content": "hi" } },
+        "options": [{ "optionId": "allow-once", "kind": "allow_once" }] });
+    let (kind, _, _) = classify(&params);
+    assert_eq!(kind, ActionKind::FileChange);
+    assert_eq!(gate_paths(&params, kind), ["hello.txt"]);
 }
 
 #[test]

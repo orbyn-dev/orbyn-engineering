@@ -272,6 +272,28 @@ pub(crate) fn acp() {
                 acp_send(json!({ "id": id, "result": {} }));
             }
 
+            // fx lists its provider and its model as two config options, both in the model category.
+            "session/new" if std::env::var_os("ORBYN_FAKE_ACP_FX_OPTIONS").is_some() => {
+                let choices = |names: &[&str]| -> Vec<Value> {
+                    names
+                        .iter()
+                        .map(|n| json!({ "value": n, "name": n }))
+                        .collect()
+                };
+                acp_send(json!({ "id": id, "result": {
+                    "sessionId": session,
+                    "configOptions": [
+                        { "id": "provider", "name": "Provider", "category": "model", "type": "select",
+                          "currentValue": "local", "options": choices(&["gateway", "codex", "grok", "local"]) },
+                        { "id": "model", "name": "Model", "category": "model", "type": "select",
+                          "currentValue": "qwen-small", "options": choices(&["qwen-small", "qwen-large"]) },
+                        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+                          "currentValue": "low", "options": choices(&["low", "max"]) },
+                    ],
+                    "modes": { "currentModeId": "ask", "availableModes": [{ "id": "ask", "name": "Ask" }] },
+                }}));
+            }
+
             "session/new" => acp_send(json!({ "id": id, "result": {
 
                 "sessionId": session,

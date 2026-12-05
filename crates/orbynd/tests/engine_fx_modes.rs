@@ -223,5 +223,37 @@ async fn fx_without_a_sign_in_raises_the_sign_in_event_and_reads_signed_out() {
         .find(|engine| engine["id"] == "fx")
         .expect("fx found on PATH");
     assert_eq!(fx["start_issue"]["kind"], "signed_out", "{fx}");
+
+/// fx lists its provider and its model as two config options in the model category. The catalog lists the
+/// models of the `model` option and keeps the provider as a separate option, not as a model.
+#[tokio::test]
+async fn fx_models_are_its_model_option_and_the_provider_stays_a_setting() {
+    let dir = TempDir::new();
+    let (service, _project, _thread) =
+        fx_service_with(&dir, &[("ORBYN_FAKE_ACP_FX_OPTIONS", "1")]).await;
+
+    let catalog = service.json("/api/engines/fx/models").await;
+    let ids: Vec<&str> = catalog["models"]
+        .as_array()
+        .expect("models")
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["qwen-small", "qwen-large"], "{catalog}");
+
+    let options = catalog["options"].as_array().expect("options");
+    let provider = options
+        .iter()
+        .find(|option| option["id"] == "config:provider")
+        .unwrap_or_else(|| panic!("provider is a separate option: {catalog}"));
+    assert_eq!(provider["values"].as_array().unwrap().len(), 4, "{catalog}");
+    assert!(
+        options.iter().any(|option| option["id"] == "config:effort"),
+        "{catalog}"
+    );
+    assert!(
+        options.iter().all(|option| option["id"] != "config:model"),
+        "{catalog}"
+    );
     service.stop().await;
 }

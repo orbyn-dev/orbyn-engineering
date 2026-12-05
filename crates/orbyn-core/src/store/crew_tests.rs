@@ -514,6 +514,7 @@ fn forge_intent(task_id: &str) -> ForgeMerge {
         evidence: Vec::new(),
         note: None,
         merge_sent: false,
+        pull_url: None,
         revision: 0,
     }
 }
@@ -549,6 +550,41 @@ fn forge_intent_keeps_identity_and_rejects_stale_or_backward_writers() {
     refused_by_constraint(
         store.add_crew_forge_merge(&forge_intent(&id)).unwrap_err(),
         "an intent is created once",
+    );
+}
+
+#[test]
+fn a_pull_request_address_is_kept_once_and_only_when_it_is_a_plain_web_address() {
+    use super::usable_pull_url;
+    assert_eq!(
+        usable_pull_url(" https://example.invalid/repo/pull/7\n").as_deref(),
+        Some("https://example.invalid/repo/pull/7")
+    );
+    for bad in [
+        "",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "https://example.invalid/a b",
+        "https://example.invalid/\u{7}",
+        &format!("https://example.invalid/{}", "x".repeat(300)),
+    ] {
+        assert_eq!(usable_pull_url(bad), None, "{bad:?}");
+    }
+    let (_dir, store) = open();
+    let id = task(&store);
+    let mut intent = queued_forge(&store, &id, ForgePhase::AwaitingCi);
+    assert_eq!(intent.pull_url, None);
+    intent.pull_url = Some("https://example.invalid/repo/pull/7".into());
+    store.save_crew_forge_merge(&mut intent).unwrap();
+    assert_eq!(
+        store.crew_forge_merge(&id).unwrap().unwrap().pull_url,
+        intent.pull_url
+    );
+    let mut other = intent.clone();
+    other.pull_url = Some("https://example.invalid/repo/pull/8".into());
+    assert_eq!(
+        refused_invalid(store.save_crew_forge_merge(&mut other).unwrap_err()),
+        "a forge intent keeps its identity"
     );
 }
 
