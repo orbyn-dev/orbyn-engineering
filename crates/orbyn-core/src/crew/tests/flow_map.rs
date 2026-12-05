@@ -107,6 +107,7 @@ async fn the_map_has_a_lead_and_the_workers_and_says_how_each_message_was_delive
     assert_eq!(
         keys(alpha),
         [
+            "branch",
             "created_at",
             "effort",
             "engine",
@@ -709,4 +710,33 @@ async fn a_crew_is_idle_only_when_it_ran_work_and_nothing_waits_and_nothing_work
     // Everything finished and nothing waits.
     set(&d.b, "passed");
     assert!(map(&crew).await.idle, "finished work and no wait is idle");
+}
+
+#[tokio::test]
+async fn a_worker_node_names_the_branch_its_run_published() {
+    let w = world(true, arc(|_, root| super::review_support::built(root))).await;
+    let subject = w.built_work().await;
+    let crew = w.task(&subject).crew_id;
+
+    let before = w.core.crew_flow_map(&crew).await.unwrap();
+    let node = before
+        .nodes
+        .iter()
+        .find(|n| n.task.as_deref() == Some(subject.as_str()))
+        .unwrap();
+    assert_eq!(node.branch, None, "nothing was published yet");
+
+    super::flow_artifacts::publish_branch(&w, &subject, "crew/the-work");
+    let after = w.core.crew_flow_map(&crew).await.unwrap();
+    let node = after
+        .nodes
+        .iter()
+        .find(|n| n.task.as_deref() == Some(subject.as_str()))
+        .unwrap();
+    assert_eq!(node.branch.as_deref(), Some("crew/the-work"));
+    let lead = after.nodes.iter().find(|n| n.role == FlowRole::Lead);
+    assert!(
+        lead.is_none_or(|lead| lead.branch.is_none()),
+        "a lead has no branch"
+    );
 }

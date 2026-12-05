@@ -195,6 +195,58 @@ test("a supervised write waits for approval, then create, comment and both close
   }
 });
 
+/**
+ * One run of a supervised thread: the run waits for an approval, nothing reaches `gh` until it is decided, then the
+ * decision (`allow`, never remembered) is sent through POST /api/approvals/{id}/decide and the run's tool result is returned.
+ */
+async function runDecided(threadId: string, tool: string, args: Record<string, unknown>, allow: boolean): Promise<string> {
+  const before = (await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`)).length;
+  const calls = service.ghCalls().length;
+  await service.api("POST", `/api/threads/${threadId}/runs`, { prompt: prompt(tool, args) });
+  let approvalId = "";
+  await expect.poll(async () => {
+    const pending = await service.api<{ id: string; thread_id: string }[]>("GET", "/api/approvals?state=pending");
+    approvalId = pending.find((approval) => approval.thread_id === threadId)?.id ?? "";
+    return approvalId;
+  }, { timeout: 30_000 }).not.toBe("");
+  expect(service.ghCalls().slice(calls)).toHaveLength(0);
+  await service.api("POST", `/api/approvals/${approvalId}/decide`, { allow, remember: false });
+  await settled(service, threadId);
+  const messages = await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`);
+  return messages.slice(before).filter((message) => message.role === "assistant").map((message) => message.text).join("\n");
+}
+
+test("create, comment and set_state each wait for one approval decided through the approvals route", async () => {
+  const thread = await newThread("Issue approvals");
+  const writes = () => service.ghCalls().filter((call) => call.includes("POST") || call.includes("PATCH"));
+  const base = writes().length;
+
+  // A denial sends nothing to the tracker and the tool answers with an error, not an issue.
+  const denied = await runDecided(thread, "orbyn_issue_set_state", { key: "12", state: "Closed" }, false);
+  expect(denied).not.toContain("tool error=false");
+  expect(writes()).toHaveLength(base);
+  expect(forge().issues.find((issue) => issue.number === 12)).toMatchObject({ state: "OPEN" });
+
+  // Allowing once runs that one call; the next call in the same thread asks again.
+  const title = "Approved through the decide route";
+  const made = answered<ToolIssue>(await runDecided(thread, "orbyn_issue_create", { title, body: "approved once" }, true));
+  expect(made.title).toBe(title);
+  expect(writes()).toHaveLength(base + 1);
+  expect(forge().creates?.at(-1)).toMatchObject({ title, body: "approved once" });
+
+  const comment = "Approved comment.";
+  const commented = answered<StoredComment>(await runDecided(thread, "orbyn_issue_comment", { key: "12", body: comment }, true));
+  expect(commented.body).toBe(comment);
+  expect(writes()).toHaveLength(base + 2);
+
+  const closed = answered<ToolIssue>(await runDecided(thread, "orbyn_issue_set_state", { key: "12", state: "Closed" }, true));
+  expect(closed.state).toMatchObject({ category: "closed", close_reason: "completed" });
+  expect(writes()).toHaveLength(base + 3);
+  expect(forge().issues.find((issue) => issue.number === 12)).toMatchObject({ state: "CLOSED", stateReason: "COMPLETED" });
+  // The thread stayed supervised: the decision was per call.
+  expect((await service.api<{ permission_mode: string }>("GET", `/api/threads/${thread}`)).permission_mode).not.toBe("full_access");
+});
+
 test("link_issue links the issue to the thread and unlink_issue removes it", async () => {
   const thread = await newThread("Issue links", "full_access");
 

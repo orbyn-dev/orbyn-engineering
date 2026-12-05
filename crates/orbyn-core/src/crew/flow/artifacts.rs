@@ -37,6 +37,8 @@ const GIT_READ_MAX: Duration = Duration::from_secs(10);
 /// The longest path, and the longest artifact name, the read shows in characters.
 const PATH_MAX: usize = 400;
 const NAME_MAX: usize = 120;
+const MEMBER_MAX: usize = 60;
+const BRANCH_MAX: usize = 200;
 
 /// One file that changed, before it is put in the view.
 struct Change {
@@ -78,12 +80,19 @@ impl Core {
         checks.truncate(CHECKS_MAX);
         let (diff, diff_absent) = diff_of(&facts, &scrub).await;
         let (head, head_absent) = head_of(&facts).await;
+        let author = facts
+            .run
+            .as_ref()
+            .map(|run| scrub.text(&run.member, MEMBER_MAX));
+        let branch = published_branch(&self.store, &[&building, &facts.task.id], &scrub)?;
         Ok(wire::FlowTaskArtifacts {
             crew: facts.task.crew_id.clone(),
             task: facts.task.id.clone(),
             checks,
             diff,
             diff_absent,
+            author,
+            branch,
             head,
             head_absent,
             truncated,
@@ -133,6 +142,26 @@ fn flow_check(
             })
             .collect(),
     }
+}
+
+/// The branch the newest result of the first of `tasks` that named one published, redacted and capped; `None` when no result
+/// of any of them did. The caller orders `tasks` by which build counts first (the latest fix, then the task itself).
+pub(super) fn published_branch(
+    store: &crate::store::Store,
+    tasks: &[&str],
+    scrub: &Scrub,
+) -> Result<Option<String>> {
+    for task in tasks {
+        let named = store
+            .crew_results(task)?
+            .into_iter()
+            .rev()
+            .find_map(|result| result.branch);
+        if let Some(branch) = named {
+            return Ok(Some(scrub.text(branch.as_str(), BRANCH_MAX)));
+        }
+    }
+    Ok(None)
 }
 
 /// The task's checkout on this machine, when it has one: the run's worktree, which is a directory now. No run, no worktree or

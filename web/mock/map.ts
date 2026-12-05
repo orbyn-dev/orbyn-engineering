@@ -55,7 +55,7 @@ function nodes(scenario: string): FlowNode[] {
   const codexState = scenario === "crew-map-offline" || scenario === "crew-map-signedout" ? "needs_person" : "verifying";
   const base = [
     lead(),
-    worker("implement", "claude", "Sonnet 5.5", "running", "Use next in the auth redirect when it points inside the app", { unread: 1 }),
+    worker("implement", "claude", "Sonnet 5.5", "running", "Use next in the auth redirect when it points inside the app", { unread: 1, branch: "crew/redirect-next" }),
     worker("tests", "codex", "GPT-5.5", codexState, "Add tests for the redirect, including //evil.com", { lease: ["auth/*.test.ts"], engine_status: status("codex", scenario) }),
     worker("review", "opencode", "DeepSeek V4", "running", "Which target wins when both next and returnTo are set?", { lease: [], read_only: true }),
   ];
