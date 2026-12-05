@@ -76,7 +76,8 @@ pub struct NeedsYouItem {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub task_kind: Option<String>,
-    /// The question a `task_needs_person` item waits on, redacted and on one line, at most 600 characters. Absent when the
+    /// The question a `task_needs_person` item waits on (a task's own sentence, or a crew worker's open question: its first
+    /// question, with "(and N more)" when it asked several), redacted and on one line, at most 600 characters. Absent when the
     /// secret scan hides it (`question_hidden`) and for every other kind.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -86,8 +87,10 @@ pub struct NeedsYouItem {
     /// so no part of the text is shown.
     #[serde(default)]
     pub question_hidden: bool,
-    /// The lead thread that leads the item's task (crew_runs.lead_thread_id), set only for a `task_needs_person` item so a
-    /// window can open the thread the question was asked in; absent for every other kind and when the task has no lead thread.
+    /// The thread a `task_needs_person` item's question is asked in, so a window can open it: the lead thread that leads the
+    /// task (crew_runs.lead_thread_id) for a task that waits on a person, and the worker's own thread
+    /// (crew_runs.worker_thread_id) for a crew worker's open `AskUserQuestion`, where its card is answered. Absent for every
+    /// other kind and when the task has no such thread.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub thread_id: Option<String>,
