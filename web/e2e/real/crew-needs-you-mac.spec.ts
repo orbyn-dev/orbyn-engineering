@@ -29,8 +29,8 @@ import { libraryReady, startService, type Service } from "./service";
  * Covered:
  * - A worker stopped for its budget (`tripwire_stop`, "The task used up its budget, so the worker stopped."): the field, the
  *   Taskboard's Needs you column, the Review queue's `waiting_elsewhere` and its line, the dashboard's Right now row, and the
- *   Map's own words; one dismissal clears them and the crew reads Idle. The Inbox is observed too, and does not draw this item
- *   (see the test).
+ *   Map's own words; one dismissal clears them and the crew reads Idle. The Inbox draws one row for it and the sidebar's
+ *   Crew count says 1 (#2698); its dismissal clears both (#2704).
  * - The Map's Working word and its why line ("Checks running") while a worker's check runs, with the summary counts and the
  *   board's and dashboard's own reads of the same work.
  * - A merge held at the gate (`merge_gate_waiting`, Autopilot Off): a passed worker task queued through the person's route, a
@@ -320,16 +320,10 @@ test("a worker stopped for its budget is one item the board, the review line, th
   await expect(page.locator(".mp-idle")).toHaveCount(0);
 });
 
-/**
- * KNOWN BUG, so `test.fail` (#2698): a budget stop is in the field and on the board, the Review line and the dashboard,
- * but the Inbox reads trip wires from the stops ledger and a budget stop writes no ledger event, so the Inbox says
- * "Nothing needs you" and the sidebar draws no count. This states what a person should see; it passes as an expected
- * failure now and fails the run when the fix lands, which is the cue to drop `test.fail`.
- */
+/** #2698: the Inbox's row and the sidebar's Crew count come from the same field, so a budget stop (no ledger row) is one row and a count of 1. */
 test("a worker stopped for its budget is one row in the Inbox and one in the sidebar's Crew count", async ({
   page,
 }) => {
-  test.fail();
   test.setTimeout(120_000);
   await page.setViewportSize(WINDOW);
   await page.goto(`${service.page}#/crew/inbox`);
@@ -357,6 +351,13 @@ test("one dismissal clears the board, the review line and the dashboard, leaves 
   );
   expect(answered.dismissed).toBe(true);
   expect((await needsYou()).items).toEqual([]);
+
+  // The Inbox row and the sidebar's count clear with the field (#2704), not on this device alone.
+  await page.goto(`${service.page}#/crew/inbox`);
+  await expect(
+    page.getByText("Nothing needs you", { exact: true }),
+  ).toBeVisible({ timeout: PAGE_READY });
+  await expect(crewCount(page)).toHaveCount(0);
 
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
   await page.goto(`${service.page}#/crew/review`);

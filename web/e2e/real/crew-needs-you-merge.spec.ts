@@ -38,8 +38,7 @@ import { libraryReady, startService, type Service } from "./service";
  *   checks fail on the forge's branch: a person pushes a commit that breaks the check (a commit the Crew did not make, so the
  *   watch asks and does not revert), and the person's `watch` operation runs the watch. The item is in the field, the Inbox,
  *   the sidebar count, the Taskboard, the dashboard and the Review queue's own list. The Review queue's `waiting_elsewhere`
- *   does not carry it, by design: that queue answers a landed merge itself. The Inbox draws the wait twice (see the
- *   `test.fail` case).
+ *   does not carry it, by design: that queue answers a landed merge itself. The Inbox draws it as one row.
  * - A worker waiting on a check only the person can make (a `manual` check): the task is `needs_person`, the field names it
  *   (`manual_check`), the Map draws the "Needs you" word on that worker's row and the summary counts it. The Inbox draws no row
  *   for that kind, which is observed and not asserted.
@@ -359,17 +358,10 @@ test("a landed merge whose branch then fails the repository's check is one item 
   );
 });
 
-/**
- * KNOWN BUG, so `test.fail`: one merge wait is two Inbox rows. The field names it once (`merge_waiting`, the test above), and the
- * Inbox draws that row and, from the Review queue's own read of the same merge, a second "Main broke and the cause isn't certain"
- * row (`mainItems`), so the Inbox says "Needs you 2" and the sidebar's Crew count says 2 where the field and the dashboard say 1.
- * This states what a person should see; it passes as an expected failure now and fails the run when the two are made one, which
- * is the cue to drop `test.fail`.
- */
+/** #2705: the field names the wait once, and the Review queue's own read of the same merge draws no second Inbox row, so the count says 1. */
 test("one landed merge that waits is one row in the Inbox and one in the sidebar's Crew count", async ({
   page,
 }) => {
-  test.fail();
   test.setTimeout(120_000);
   await page.setViewportSize(WINDOW);
   await page.goto(`${service.page}#/crew/inbox`);
