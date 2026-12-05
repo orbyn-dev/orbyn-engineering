@@ -27,7 +27,7 @@ export function turnItems(turns: readonly Checkpoint[], totals: readonly (TurnTo
         clock(turn.created_at),
         own ? `+${count(own.added)} −${count(own.removed)}` : "",
         own ? (own.files === 1 ? "1 file" : `${count(own.files)} files`) : "",
-        own?.skipped ? `${own.skipped} repo not counted` : "",
+        own?.skipped ? `${own.skipped} ${own.skipped === 1 ? "repo" : "repos"} not counted` : "",
       ].filter(Boolean).join(" · ");
       return {
         label: `Turn ${at + 1}`,

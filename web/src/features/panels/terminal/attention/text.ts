@@ -1,3 +1,4 @@
+import { SECRET_WHY } from "../../../../product/state/terminalWaits";
 import { stripTerminalText } from "../blocks/blockText";
 import { LIMITS, type AttentionEntry } from "./contract";
 
@@ -40,7 +41,7 @@ export const itemTitle = (entry: AttentionEntry): string =>
     : `${engineName(entry.engine)} in the terminal “${entry.terminalTitle}” is waiting for an answer.`;
 
 export function whyLine(entry: AttentionEntry, now: number): string {
-  if (entry.kind === "secret") return "Orbyn does not take passwords, tokens or keys here. Type it in the terminal, where it stays hidden.";
+  if (entry.kind === "secret") return SECRET_WHY;
   const seconds = Math.max(0, Math.round((now - entry.since) / 1000));
   return `It stopped printing ${seconds} s ago, and its last line reads like a question.`;
 }
