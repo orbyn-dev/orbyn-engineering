@@ -16,8 +16,8 @@ import { startProject, type Service } from "./service";
  *
  * Reachable on a real service, and how each is produced:
  * - `no_engine`: the default service has no engine installed, so the start says so.
- * - `disk_low`: the service has a stand-in engine (a start asks for a ready one first) and a 500 GB floor, which the
- *   volume under the fixture's temp folder is smaller than; the guard refuses after the engine check.
+ * - `disk_low`: the service has a stand-in engine (a start asks for a ready one first) and a floor set 100 GB above the free
+ *   space of the volume under the fixture's temp folder; the guard refuses after the engine check.
  * - `not_allowed`: the watch's own command waits for the spec, which turns the watch off through the real route while
  *   the check runs; the tick re-reads the crew before the start and the start refuses a crew that is off.
  * - `refused` (the fallback): a project whose Git has no commit yet gives "no files committed", which has no code of
@@ -38,7 +38,7 @@ const MINUTE = 60_000;
 const WAIT_MS = 5 * MINUTE;
 const BASELINE_MS = 150_000;
 const PAGE_READY = 30_000;
-const FLOOR_GB = 500;
+const FLOOR_MARGIN_GB = 100;
 const GIB = 1024 ** 3;
 const WINDOW = { width: 1280, height: 792 };
 
@@ -100,12 +100,10 @@ test("each reachable refused template start keeps its fixed code and sentence on
   test.setTimeout(15 * MINUTE);
   await page.setViewportSize(WINDOW);
 
-  // The floor sits above any volume the box has, so the disk guard can refuse; read the volume first so a bigger one
-  // fails here with its own message instead of turning the disk row into a false pass.
-  await staged.api("PUT", "/api/preferences", { values: { crew_min_free_gb: FLOOR_GB } });
+  // The floor sits above this volume's free space, so the disk guard refuses whatever the machine's disk is.
   const volume = statfsSync(staged.repo);
-  const freeBytes = Number(volume.bavail) * Number(volume.bsize);
-  expect(freeBytes, `the fixture volume holds ${(freeBytes / GIB).toFixed(1)} GB free; a ${FLOOR_GB} GB floor needs a smaller volume to refuse`).toBeLessThan(FLOOR_GB * GIB);
+  const freeGb = (Number(volume.bavail) * Number(volume.bsize)) / GIB;
+  await staged.api("PUT", "/api/preferences", { values: { crew_min_free_gb: Math.ceil(freeGb) + FLOOR_MARGIN_GB } });
 
   // A project whose Git has no commit yet.
   const dir = mkdtempSync(join(tmpdir(), "orbyn-watch-unborn-"));
