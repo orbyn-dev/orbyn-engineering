@@ -105,7 +105,7 @@ pub(super) struct RemoteState {
     pub(super) withdraw_on_read: usize,
 }
 
-type Fake =
+pub(super) type Fake =
     Arc<dyn Fn(Forge, &std::path::Path, &[&str]) -> crate::error::Result<String> + Send + Sync>;
 
 pub(super) async fn fake(setup: &Setup) -> (Arc<Mutex<RemoteState>>, Fake) {

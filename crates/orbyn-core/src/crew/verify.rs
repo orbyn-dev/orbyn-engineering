@@ -126,6 +126,10 @@ pub(super) struct Rerun<'a> {
     pub refused: &'a [(String, &'static str)],
     /// The longest the whole run may take, whatever the task's budget was.
     pub cap: std::time::Duration,
+    /// Set for a proof on a pull request's head (`prove_head`): the checkout is a scratch one, not the task's own, so the index
+    /// flags recorded for the task's folder do not apply (the scratch checkout is still read for flags), and each Evidence is
+    /// handed over here for the proof's own table instead of being dropped. It is still stored nowhere else.
+    pub kept: Option<&'a std::sync::Mutex<Vec<Evidence>>>,
 }
 
 /// What is left of a task's time budget: its start plus its minutes, less `now`.
@@ -393,23 +397,26 @@ impl Core {
         // flags cannot be read, or were recorded for another directory than the one checked, nothing is run: the task goes to a
         // person rather than passing a check that could not be made.
         if let Some(text) = run.index_flags.as_deref() {
-            let recorded: serde_json::Value = serde_json::from_str(text).map_err(|_| {
-                CrewError::new(
-                    ErrorCode::InvalidObject,
-                    "the index flags were not recorded",
-                )
-            })?;
-            serde_json::from_value::<Vec<String>>(recorded["flags"].clone()).map_err(|_| {
-                CrewError::new(
-                    ErrorCode::InvalidObject,
-                    "the index flags were not recorded",
-                )
-            })?;
-            if recorded["dir"].as_str().map(std::path::Path::new) != Some(worktree) {
-                return Err(CrewError::new(
-                    ErrorCode::InvalidObject,
-                    "the index flags were recorded for another directory than the one checked",
-                ));
+            // A proof's checkout is not the folder the flags were recorded for; it is read for flags below all the same.
+            if rerun.is_none_or(|r| r.kept.is_none()) {
+                let recorded: serde_json::Value = serde_json::from_str(text).map_err(|_| {
+                    CrewError::new(
+                        ErrorCode::InvalidObject,
+                        "the index flags were not recorded",
+                    )
+                })?;
+                serde_json::from_value::<Vec<String>>(recorded["flags"].clone()).map_err(|_| {
+                    CrewError::new(
+                        ErrorCode::InvalidObject,
+                        "the index flags were not recorded",
+                    )
+                })?;
+                if recorded["dir"].as_str().map(std::path::Path::new) != Some(worktree) {
+                    return Err(CrewError::new(
+                        ErrorCode::InvalidObject,
+                        "the index flags were recorded for another directory than the one checked",
+                    ));
+                }
             }
             let now = super::index_flags::flagged(worktree).await.ok_or_else(|| {
                 CrewError::new(
@@ -512,10 +519,12 @@ impl Core {
                         // forge watch, so it sits on a small stack (a 2 MiB thread overflowed there).
                         let page = self.browser_host().map(|host| super::browser::PageHost {
                             host,
-                            evidence: if rerun.is_some() {
-                                self.crew_page_evidence_dir(&task.id).join("reruns")
-                            } else {
-                                self.crew_page_evidence_dir(&task.id)
+                            evidence: match rerun {
+                                Some(r) if r.kept.is_some() => {
+                                    self.crew_page_evidence_dir(&task.id).join("proofs")
+                                }
+                                Some(_) => self.crew_page_evidence_dir(&task.id).join("reruns"),
+                                None => self.crew_page_evidence_dir(&task.id),
                             },
                         });
                         Box::pin(super::checks::run_check_with(check, &site, page.as_ref())).await
@@ -563,10 +572,18 @@ impl Core {
             evidence.id = CrewObject::Evidence(evidence.clone()).computed_id()?;
             let object = CrewObject::Evidence(evidence.clone());
             refuse_secret(&object.to_value())?;
-            if rerun.is_none() {
-                self.store
+            match rerun {
+                None => self
+                    .store
                     .add_crew_object(&task.id, &object)
-                    .map_err(internal)?;
+                    .map_err(internal)?,
+                Some(Rerun {
+                    kept: Some(kept), ..
+                }) => kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(evidence.clone()),
+                Some(_) => {}
             }
             verdict.checks.push(ResultCheck {
                 check: check.id.clone(),
