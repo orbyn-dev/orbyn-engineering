@@ -362,7 +362,7 @@ beta, with a subagent transcript panel.
 
 Family `pi` (`src/families/pi.mjs`) speaks Pi's own newline-delimited JSON RPC (`pi --mode rpc`; not ACP) to one `pi` process per open
 session, the person's own binary (`options.piPath`, default `pi`; never bundled). It is registered only when `ORBYN_ENGINE_HOST_PI=1`; the core
-reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer` and `rollback`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
+reads the same flag, adds the engine `pi` ("Pi", the person's own `pi` program) only when it is on, and starts the host family with the flag set. Capabilities: `steer`, `rollback` and `models`. The command set and run-end rules are a plain-JavaScript port of T3 Code's
 provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725430b515b44e1551544af`).
 
 - **No approval gate.** Pi has none of its own (T3 injects an extension for it; this host does not). The family never sends a `permission`
@@ -388,6 +388,10 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   is a new session file, returned as an optional `engineSessionId` in the result `{ok, engineSessionId?}` (ignorable by a core that does not read it;
   the core must store it, or the next `open` `resume` names the old file). `{ok: false}` when a Pi extension cancels the fork; an unknown turn is
   `invalid_request`. After a reopen the turn list is rebuilt from Pi's entries with each user message as a turn.
+- **`models`** `{sessionId}` (an open session; Pi lists its catalog only through a running process, so there is no host-wide form) calls Pi's
+  `get_available_models` and `get_state` and returns `{models: [{id, name, isDefault, efforts}]}`: `id` is the `provider/model` slug `open.options.model`
+  takes, `name` is Pi's, `isDefault` marks the model Pi has selected now, and `efforts` (`{id, label}`) are the thinking levels the model supports
+  (none when it does not reason, else every level its `thinkingLevelMap` does not map to null). The core does not send it yet.
 - **Loss.** A Pi process that exits, closes its output, never answers the idle probe, or starts agent work outside a run ends the open run
   `failed` with `threadDisposition: "broken"` and the session must be opened again.
 

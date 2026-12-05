@@ -239,6 +239,53 @@ fn a_folder_whose_name_only_starts_like_the_data_folder_is_not_inside_it() {
     );
 }
 
+/// Runs real `git config --get` for the planted key, with `system` as the system config file the environment names.
+fn reads_system_value(rules: Option<&Confinement>, system: &Path) -> bool {
+    let mut command = Command::new("git");
+    command
+        .args(["config", "--get", "worker.mark"])
+        .env("GIT_CONFIG_SYSTEM", system)
+        .env_remove("GIT_CONFIG_NOSYSTEM");
+    if let Some(rules) = rules {
+        rules.scrub_env(&mut command);
+    }
+    let output = command.output().expect("git ran");
+    output.status.success() && output.stdout.trim_ascii() == b"planted"
+}
+
+/// A worker's Git does not read the system config: what sits there (an alias, a hook path, `core.fsmonitor`, a credential helper)
+/// cannot reach the worker's own Git commands. The same Git with no rules does read it, so the check is a real one.
+#[test]
+fn a_worker_git_does_not_read_the_system_config() {
+    let dir = crate::testing::TempDir::new();
+    let (_, rules) = setup(&dir);
+    let system = dir.path().join("system-gitconfig");
+    std::fs::write(&system, "[worker]\n\tmark = planted\n").unwrap();
+    assert!(
+        reads_system_value(None, &system),
+        "control: Git with no rules reads the system config"
+    );
+    assert!(
+        !reads_system_value(Some(&rules), &system),
+        "a worker's Git read the system config"
+    );
+}
+
+/// The variable is the rules' own, so a parent that exports `GIT_CONFIG_NOSYSTEM=0` or sets it on the command does not turn the
+/// system config back on.
+#[test]
+fn the_rules_set_no_system_git_config_over_any_other_value() {
+    let dir = crate::testing::TempDir::new();
+    let (_, rules) = setup(&dir);
+    let mut command = Command::new("engine");
+    command.env("GIT_CONFIG_NOSYSTEM", "0");
+    rules.scrub_env(&mut command);
+    assert_eq!(
+        env_value(&command, "GIT_CONFIG_NOSYSTEM"),
+        Some(Some(OsStr::new("1")))
+    );
+}
+
 /// A real program that prints its environment.
 fn env_printer() -> Command {
     if cfg!(windows) {

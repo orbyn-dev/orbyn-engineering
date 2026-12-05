@@ -673,3 +673,90 @@ async fn an_app_tool_info_filters_a_multi_entry_reply_by_exact_server_name() {
     assert!(!body.to_string().contains("OTHER SERVER"), "{body}");
     service.stop().await;
 }
+
+#[tokio::test]
+async fn the_app_routes_refuse_a_stranger_a_bad_body_and_an_unknown_thread_or_render() {
+    let dir = TempDir::new();
+    let launch_file = dir.path().join("launches.jsonl");
+    let (service, thread) = setup(&dir, options(&launch_file), "codex").await;
+    let render = app_render(&service, &thread).await;
+    let base = format!("{}/api/threads/{thread}", service.url);
+    let turns_before = launches(&launch_file, "codex-turn").len();
+
+    // Every app route needs the service credential; no body can stand in for it.
+    let anonymous = &service.client;
+    let responses = [
+        anonymous
+            .post(format!("{base}/mcp-apps/{render}/tool-call"))
+            .json(&json!({ "name": "show_widget", "confirmed": true })),
+        anonymous
+            .post(format!("{base}/mcp-apps/{render}/message"))
+            .json(&json!({ "text": "hi", "confirmed": true })),
+        anonymous
+            .put(format!("{base}/mcp-apps/{render}/context"))
+            .json(&json!({ "text": "note" })),
+        anonymous.get(format!("{base}/mcp-apps/{render}/tool-info")),
+        anonymous.delete(format!("{base}/mcp-app-context")),
+    ];
+    for request in responses {
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), 401, "{}", response.url());
+    }
+    assert!(launches(&launch_file, "codex-app-tool").is_empty());
+    assert_eq!(launches(&launch_file, "codex-turn").len(), turns_before);
+
+    // A message over the cap or with a NUL is refused before it can queue a turn.
+    let message = format!("/api/threads/{thread}/mcp-apps/{render}/message");
+    for bad in ["x".repeat(16_001), "a\0b".to_owned()] {
+        let (status, body) = service
+            .send(&message, json!({ "text": bad, "confirmed": true }))
+            .await;
+        assert_eq!(status, 400, "{body}");
+    }
+    // A note with a NUL is refused as one over the cap is.
+    let note = service
+        .client
+        .put(format!("{base}/mcp-apps/{render}/context"))
+        .bearer_auth(&service.token)
+        .json(&json!({ "text": "a\0b" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(note.status(), 400);
+    assert_eq!(launches(&launch_file, "codex-turn").len(), turns_before);
+
+    // An unknown render names no app, whatever the route; an unknown thread has none.
+    let ghost = "01zzzzzzzzzzzzzzzzzzzzzzzz";
+    let (status, _) = service
+        .send(
+            &format!("/api/threads/{thread}/mcp-apps/{ghost}/message"),
+            json!({ "text": "hi", "confirmed": true }),
+        )
+        .await;
+    assert_eq!(status, 404);
+    let note = service
+        .client
+        .put(format!("{base}/mcp-apps/{ghost}/context"))
+        .bearer_auth(&service.token)
+        .json(&json!({ "text": "note" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(note.status(), 404);
+    assert_eq!(tool_info(&service, &thread, ghost).await.0, 404);
+    let (status, _) = tool_info(&service, "01zzzzzzzzzzzzzzzzzzzzzzzz", &render).await;
+    assert_eq!(status, 404, "a render of another thread is no app here");
+    let cleared = service
+        .client
+        .delete(format!(
+            "{}/api/threads/{ghost}/mcp-app-context",
+            service.url
+        ))
+        .bearer_auth(&service.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cleared.status(), 404);
+    assert!(launches(&launch_file, "codex-app-tool").is_empty());
+    service.stop().await;
+}

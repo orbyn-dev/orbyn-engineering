@@ -52,8 +52,9 @@ A device is `foldable` only when the service can prove it from the tool, never f
 - Android, shutdown: the AVD's `config.ini` must declare `hw.sensors.posture*`, `hw.sensors.hinge*` or `hw.device.foldable=true`.
   The display name is never used. The AVD folder is `ANDROID_AVD_HOME`, `ANDROID_USER_HOME/avd`, or `$HOME/.android/avd`.
 - iOS: never foldable. T3 supports an iPhone Duo device type; this contract has no fold control on iOS.
-- **Not verified against a real adb or emulator.** The state names, `print-states` output and `config.ini` keys above are the
-  shapes the parsers accept, not observed output.
+- **Verified 5 Dec 2026 on a real Android 15 emulator** (adb 37.0.3, emulator 37.3.10, android-35 google_apis arm64-v8a): the booted
+  `print-states` output (`CLOSED`, `HALF_OPENED`, `OPENED`, `REAR_DISPLAY_MODE` on a Pixel Fold, only `DEFAULT` on a Pixel),
+  `print-state` and `sensor get hinge-angle0` parse as above. **Not verified:** the `config.ini` keys of a shut-down AVD.
 
 If the check fails or times out the device is listed with `foldable: false`; detection never fails the list.
 
@@ -98,8 +99,9 @@ temp-directory cleanup is covered only by the fake `xcrun`.
 
 ### Hinge presets
 
-Presets are named so the web never sends raw numbers for them. **Not verified against a real adb or emulator: all three values,
-and the 1 to 179 `hinge` bound below, are still to confirm.**
+Presets are named so the web never sends raw numbers for them. **Verified on a real Pixel Fold emulator, 5 Dec 2026:
+Closed reads back 0 (closed), Half open 130 (half_opened), Open 180 (opened), and `hinge` 90 reads back 90. Not verified: the other
+angles in the 1 to 179 `hinge` bound below.**
 
 | Preset | Angle | Maps to |
 | --- | --- | --- |
