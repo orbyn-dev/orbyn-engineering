@@ -391,6 +391,8 @@ function scriptedPi(script) {
     push: (record) => incoming.push(`${typeof record === "string" ? record : JSON.stringify(record)}\n`),
     ok: (frame, data) => pi.push({ type: "response", id: frame.id, command: frame.type, success: true, ...(data === undefined ? {} : { data }) }),
     fail: (frame, error) => pi.push({ type: "response", id: frame.id, command: frame.type, success: false, error }),
+    // Real Pi 0.73.1 answers a command it does not know without an id: `{type, command, success: false, error}`.
+    failUnknown: (frame) => pi.push({ type: "response", command: frame.type, success: false, error: `Unknown command: ${frame.type}` }),
     write(text) {
       for (const line of text.split("\n")) {
         if (!line.trim()) continue;
@@ -421,7 +423,7 @@ const idleState = (extra = {}) => ({ model: MODEL_STATE, thinkingLevel: "high", 
 const piFor = (rest, { state = idleState(), entries = { entries: [], leafId: "e0" } } = {}) =>
   scriptedPi((frame, pi) => {
     if (frame.type === "get_state") return pi.ok(frame, typeof state === "function" ? state() : state);
-    if (frame.type === "get_entries") return pi.ok(frame, entries);
+    if (frame.type === "get_entries" && entries !== null) return pi.ok(frame, entries);
     return rest(frame, pi);
   });
 
@@ -603,6 +605,44 @@ test("the run stays open while Pi says it is still busy after agent_settled", as
   h.send({ id, type: "send", sessionId: "s", message: "go" });
   await settleMs(60);
   assert.ok(!h.all.some((f) => f.type === "runDone" && f.sendId === id), "busy: not done yet");
+});
+
+test("a Pi that sends agent_end but never agent_settled (real 0.73.1) still ends the run, after the idle probe", async () => {
+  const { h } = await synth(
+    (frame, p) => {
+      if (frame.type === "prompt") {
+        startRun(frame, p);
+        p.push({ type: "agent_end", messages: [] });
+      }
+    },
+    {},
+    {},
+    { settleFallbackMs: 20 },
+  );
+  const id = h.nextId();
+  h.send({ id, type: "send", sessionId: "s", message: "go" });
+  const done = await h.until((f) => f.type === "runDone" && f.sendId === id);
+  assert.equal(done.result.reason, "completed");
+});
+
+test("agent_end followed by more agent work (agent_start) does not end the run early", async () => {
+  const { h, pi } = await synth(
+    (frame, p) => {
+      if (frame.type === "prompt") {
+        startRun(frame, p);
+        p.push({ type: "agent_end", messages: [] });
+      }
+    },
+    {},
+    {},
+    { settleFallbackMs: 60 },
+  );
+  const id = h.nextId();
+  h.send({ id, type: "send", sessionId: "s", message: "go" });
+  await settleMs(20);
+  pi.push({ type: "agent_start" });
+  await settleMs(120);
+  assert.ok(!h.all.some((f) => f.type === "runDone" && f.sendId === id), "a new agent_start cancels the pending settle");
 });
 
 test("Pi starting agent work on its own, outside a run, stops the session", async () => {
@@ -906,6 +946,46 @@ test("models: an inventory without a list, or a model without an identity, is a 
   assert.equal(refused.res.ok, false);
   assert.equal(refused.res.error.cause.kind, "auth");
   assert.equal(refused.pi.closed, true);
+});
+
+test("models: what real Pi 0.73.1 answered with no credentials is an empty list, not an error", async () => {
+  // Recorded 2026-12-05 from `pi --mode rpc --no-session --offline` (0.73.1; 1.8.0 answers the same) with an empty PI_CODING_AGENT_DIR: an "unknown" placeholder model.
+  const state = {
+    model: { id: "unknown", name: "unknown", api: "unknown", provider: "unknown", baseUrl: "", reasoning: false, input: [], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 0, maxTokens: 0 },
+    thinkingLevel: "off",
+    isStreaming: false,
+    isCompacting: false,
+    steeringMode: "one-at-a-time",
+    followUpMode: "one-at-a-time",
+    sessionId: "01a24532-231d-762c-837c-f78b1ac18c53",
+    autoCompactionEnabled: true,
+    messageCount: 0,
+    pendingMessageCount: 0,
+  };
+  const { res, pi } = await listModels({ models: [] }, {}, state);
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result, { models: [] });
+  assert.equal(pi.closed, true);
+});
+
+test("open: a Pi that does not know get_entries (real 0.73.1 answers without an id) is refused as too old and stopped", async () => {
+  const { res, pi } = await synth((frame, p) => (frame.type === "get_entries" ? p.failUnknown(frame) : undefined), { entries: null });
+  assert.equal(res.ok, false, JSON.stringify(res));
+  assert.equal(res.error.cause.name, "PiTooOld");
+  assert.equal(res.error.cause.kind, "engine");
+  assert.match(res.error.cause.message, /get_entries/);
+  assert.equal(pi.closed, true);
+});
+
+test("readHistory: Pi 1.8.0's leading system message (role system, sections) goes back unchanged", async () => {
+  const messages = [
+    { role: "system", content: "", sections: { preamble: "You are a coding assistant running inside pi.", tools: "<tools>\n- read\n</tools>" } },
+    { role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1 },
+  ];
+  const { h } = await synth((frame, p) => (frame.type === "get_messages" ? p.ok(frame, { messages }) : undefined));
+  const res = await h.request({ type: "readHistory", sessionId: "s" });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.result, messages);
 });
 
 test("a malformed confinement prefix is invalid_request", async () => {

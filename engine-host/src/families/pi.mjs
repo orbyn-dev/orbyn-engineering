@@ -21,6 +21,7 @@ export const SDK_VERSION = "1.0.0"; // the Pi the T3 recordings were made with; 
 const START_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const PROBE_TIMEOUT_MS = 2_000;
+const SETTLE_FALLBACK_MS = 1_500; // Pi 0.73.1 never sends agent_settled: agent_end alone starts the settle probe after this long
 const PROBE_ATTEMPTS = 3;
 const PROBE_RETRY_MS = 100;
 const COMPACT_TIMEOUT_MS = 10 * 60_000;
@@ -365,7 +366,7 @@ export function defaultSpawn(options) {
   };
 }
 
-export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, probeTimeoutMs = PROBE_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
+export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, probeTimeoutMs = PROBE_TIMEOUT_MS, settleFallbackMs = SETTLE_FALLBACK_MS, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
   return {
     name: "pi",
     sdk: { name: "pi --mode rpc", version: SDK_VERSION },
@@ -450,6 +451,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         const run = session.run;
         if (!run || run.done) return;
         run.done = true;
+        clearTimeout(run.settleTimer);
         session.run = null;
         const usage = usageOf(run.usage);
         const withUsage = usage && frame.result ? { ...frame, result: { ...frame.result, usage } } : frame;
@@ -574,6 +576,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         if (type === "agent_start") {
           run.sawActivity = true;
           run.nativeAborted = false;
+          clearTimeout(run.settleTimer);
         }
         if (type === "message_end" && str(event.message, "role") === "assistant") {
           const u = event.message.usage;
@@ -592,7 +595,14 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         // bound toward the 8 MiB frame limit, so only its type is forwarded.
         const update = type === "agent_end" ? { type: "agent_end" } : event;
         emit(run, { type: "delta", sendId: run.sendId, update });
+        if (type === "agent_end" && run.kind === "prompt") {
+          // An older Pi (0.73.1 was observed) has no agent_settled; if none follows, the settle probe still decides whether Pi is idle.
+          clearTimeout(run.settleTimer);
+          run.settleTimer = setTimeout(() => void settle(session, run), settleFallbackMs);
+          run.settleTimer.unref?.();
+        }
         if (type === "agent_settled") {
+          clearTimeout(run.settleTimer);
           if (event.aborted === true) run.nativeAborted = true;
           if (run.kind === "prompt") void settle(session, run);
         }
@@ -676,6 +686,21 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         if (owned.has(cause)) return cause;
         if (cause?.code === "ENOENT") return hostError("PiNotFound", "Pi is not installed or not on PATH.", "engine");
         return hostError("PiStartFailed", `Pi did not start${cause?.message ? `: ${cause.message}` : "."}`, "engine", cause);
+      };
+
+      /**
+       * The session tree at open and rollback. A Pi without `get_entries` (observed on 0.73.1, which answers "Unknown command" without an id)
+       * cannot give the turn list, so it is refused by name instead of failing as a bare RPC error.
+       */
+      const readEntries = async (session) => {
+        try {
+          return await call(session, { type: "get_entries" });
+        } catch (cause) {
+          if (/unknown command/i.test(String(cause?.message))) {
+            throw hostError("PiTooOld", "This Pi does not support get_entries, which Orbyn reads the session tree with. Update Pi.", "engine", cause);
+          }
+          throw cause;
+        }
       };
 
       const isUserEntry = (entry) => entry?.type === "message" && str(entry.message, "role") === "user" && typeof entry.id === "string";
@@ -812,7 +837,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                   throw hostError("PiSessionLost", "Pi opened a different session than the one asked for.", "session_lost");
                 }
                 session.engineSessionId = file;
-                const entries = await call(session, { type: "get_entries" });
+                const entries = await readEntries(session);
                 session.leaf = str(entries, "leafId");
                 session.turns = branchTurns(entries);
                 await applySelection(session, {}, state);
@@ -926,7 +951,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                 throw hostError("PiSession", "Pi fork did not return a persisted session file.", "engine");
               }
               session.engineSessionId = file;
-              const entries = await call(session, { type: "get_entries" });
+              const entries = await readEntries(session);
               session.leaf = str(entries, "leafId");
               session.turns = branchTurns(entries).slice(0, index + 1);
               return { ok: true, engineSessionId: file };
