@@ -20,6 +20,7 @@ import { inDesktopApp } from "../api";
 import { LoadFailed, LoadingBar } from "./LoadState";
 import { DEVICES, TAB_POLL_MS, VIEWPORT, addRecent, isLocalUrl, resolveAddress, stepZoom } from "./browserModel";
 import { PageView } from "./PageView";
+import { ClearPreviewDialog, clearedName, type ClearKind } from "./ClearPreviewDialog";
 import { StartView } from "./StartView";
 import { deviceChoice, lockedPage, pageSize, type PageSize } from "./viewportResize";
 import { DeviceSizeFields } from "./DeviceSizeFields";
@@ -82,6 +83,11 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   /** The size at the moment the aspect ratio was locked. Not remembered: the toolbar closing puts it off. */
   const [lock, setLock] = useState<PageSize | null>(null);
   const [sizeProblem, setSizeProblem] = useState<string | null>(null);
+  /** What is being confirmed, with the tab the menu was opened for: a tab list change must not move it to another tab. */
+  const [confirming, setConfirming] = useState<{ kind: ClearKind; tabId: string } | null>(null);
+  const [clearing, setClearing] = useState(false);
+  /** The clear in flight, read by a Try again from an older render. */
+  const clearRunning = useRef(false);
   const recent = useUi((state) => state.recentUrls);
   const waiting = useUi((state) => state.previewRequest);
   const searchEngine = useUi((state) => state.previewSearchEngine);
@@ -147,8 +153,22 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const reloadPage = (hard: boolean) => {
     if (active) void act(() => reloadPreview(threadId, active.id, hard));
   };
-  const clear = (what: { cookies?: boolean; cache?: boolean }) => {
-    if (active) void act(() => clearPreview(threadId, active.id, what));
+  /** Clears after the person confirmed. A failure keeps the page as it is and offers Try again; a success says the page reloaded. */
+  const clear = async (kind: ClearKind, tabId: string) => {
+    if (clearRunning.current) return;
+    clearRunning.current = true;
+    setClearing(true);
+    try {
+      await clearPreview(threadId, tabId, kind === "cookies" ? { cookies: true } : { cache: true });
+      pushToast(`${clearedName(kind)} cleared · the page reloaded`, "done");
+      reload();
+    } catch (failure) {
+      pushToast(`Couldn't clear ${kind}. ${toFailure(failure).message}`, "failed", { label: "Try again", run: () => void clear(kind, tabId) });
+    } finally {
+      clearRunning.current = false;
+      setClearing(false);
+      setConfirming(null);
+    }
   };
   const chosen = active ? (devices[active.id] ?? "fit") : "fit";
   const size = { width: active?.width ?? 0, height: active?.height ?? 0 };
@@ -250,8 +270,8 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
     ...(!detached ? [{ label: "Float over chat", onSelect: () => useUi.getState().setPreviewFloat({ threadId, tabId: tab.id }) }] : []),
     ...(onMove ? [{ label: onlyTabId ? "Move to Browser panel" : "Move to another panel", onSelect: () => onMove(tab.id) }] : []),
     { label: "Open in separate window", disabled: !inDesktopApp(), onSelect: () => void act(() => popOutPreview(threadId, tab.id)) },
-    { label: "Clear cookies", separatorBefore: true, destructive: true, onSelect: () => clear({ cookies: true }) },
-    { label: "Clear cache", destructive: true, onSelect: () => clear({ cache: true }) },
+    { label: "Clear cookies", separatorBefore: true, destructive: true, onSelect: () => setConfirming({ kind: "cookies", tabId: tab.id }) },
+    { label: "Clear cache", destructive: true, onSelect: () => setConfirming({ kind: "cache", tabId: tab.id }) },
   ];
   const step = (back: boolean) => {
     if (!active) return;
@@ -449,6 +469,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
           {error}
         </p>
       ) : null}
+      {confirming && list.some((one) => one.id === confirming.tabId) ? <ClearPreviewDialog kind={confirming.kind} busy={clearing} onCancel={() => setConfirming(null)} onConfirm={() => void clear(confirming.kind, confirming.tabId)} /> : null}
       {active ? <PageBridge threadId={threadId} tab={active} onChanged={reload} /> : null}
       {active ? <LoadingBar tab={active} onStop={stopLoad} /> : null}
       {active?.load === "failed" && active.load_error ? (
