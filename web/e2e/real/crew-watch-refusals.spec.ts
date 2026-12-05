@@ -23,22 +23,19 @@ import { startProject, type Service } from "./service";
  * - `refused` (the fallback): a project whose Git has no commit yet gives "no files committed", which has no code of
  *   its own. The start reaches it after the engine check, so this one needs the stand-in engine too.
  *
- * Not reachable here: `folder_untrusted` (an untrusted folder only gives could_not_run before any start, and no route
- * revokes trust mid-check), `run_in_progress` (needs a started run still running at the next failing change, which a
- * template start does on macOS only, three windows later) and `crew_gone` (a deleted crew reads no on_failing, so
- * nothing is asked to start, and its rows go with it). The parity row says why.
+ * Not asserted here, and why:
+ * - `folder_untrusted` is unit-only: an untrusted folder only gives could_not_run before any start, and a start
+ *   would see it only if trust were revoked between the tick and the start, which no route does.
+ * - `crew_gone` is unit-only: it needs a hard-deleted project row (removing a project only tombstones it, and the
+ *   start then says `refused`).
+ * - `run_in_progress` is covered on the macOS run: it needs a started run still running at the next failing change.
  *
- * A watch checks once per `every_hours` window and the second window is the next epoch-hour boundary, with no clock
- * knob in the service, so this runs only when that boundary is 3 to 8 minutes away and skips otherwise. Set
- * `ORBYN_E2E_WATCH_MAX_WAIT_MIN` (up to 58) to wait for a farther one. One run takes the minutes to the boundary plus
- * about two.
+ * The service shortens a watch's window to 60 seconds (`watchWindowSecs`, a debug-build override) and ticks every
+ * 60 seconds, so the baseline and the pass-to-fail change are one tick apart and a run takes a few minutes.
  */
 
 const MINUTE = 60_000;
-const HOUR_MS = 60 * MINUTE;
-const MIN_WAIT_MS = 3 * MINUTE;
-const MAX_WAIT_MS = Math.min(58, Number(process.env.ORBYN_E2E_WATCH_MAX_WAIT_MIN ?? 8)) * MINUTE;
-const SLACK_MS = 4 * MINUTE;
+const WAIT_MS = 5 * MINUTE;
 const BASELINE_MS = 150_000;
 const PAGE_READY = 30_000;
 const FLOOR_GB = 500;
@@ -72,8 +69,8 @@ let stagedProject: string;
 let unborn: { project: string; dir: string } | undefined;
 
 test.beforeAll(async () => {
-  ({ service: bare, projectId: bareProject } = await startProject({ crewPreview: true, backgroundWatchIntervalSecs: 60 }));
-  ({ service: staged, projectId: stagedProject } = await startProject({ crewPreview: true, fakeEngines: true, backgroundWatchIntervalSecs: 60 }));
+  ({ service: bare, projectId: bareProject } = await startProject({ crewPreview: true, backgroundWatchIntervalSecs: 60, watchWindowSecs: 60 }));
+  ({ service: staged, projectId: stagedProject } = await startProject({ crewPreview: true, fakeEngines: true, backgroundWatchIntervalSecs: 60, watchWindowSecs: 60 }));
 });
 
 test.afterAll(async () => {
@@ -100,9 +97,7 @@ const changesOf = (service: Service, crew: BackgroundCrew) =>
   service.api<BackgroundWatchChanges>("GET", `/api/crew/background/${crew.id}/watch/changes?offset=0&limit=20`);
 
 test("each reachable refused template start keeps its fixed code and sentence on the failing change row", async ({ page }) => {
-  const toBoundary = HOUR_MS - (Date.now() % HOUR_MS);
-  test.skip(toBoundary > MAX_WAIT_MS || toBoundary < MIN_WAIT_MS, `The next epoch-hour boundary is ${(toBoundary / MINUTE).toFixed(1)} minutes away; start this ${MIN_WAIT_MS / MINUTE} to ${MAX_WAIT_MS / MINUTE} minutes before it.`);
-  test.setTimeout(toBoundary + 12 * MINUTE);
+  test.setTimeout(15 * MINUTE);
   await page.setViewportSize(WINDOW);
 
   // The floor sits above any volume the box has, so the disk guard can refuse; read the volume first so a bigger one
@@ -149,7 +144,7 @@ test("each reachable refused template start keeps its fixed code and sentence on
   writeFileSync(join(bare.repo, hold.hold), "x\n");
   const switchedOff = watched[1]!;
   try {
-    await expect.poll(() => existsSync(join(bare.repo, hold.entered)), { timeout: toBoundary + SLACK_MS, intervals: [2000, 5000] }).toBe(true);
+    await expect.poll(() => existsSync(join(bare.repo, hold.entered)), { timeout: WAIT_MS, intervals: [2000, 5000] }).toBe(true);
     expect((await bare.api<BackgroundCrew>("POST", `/api/crew/background/${switchedOff.crew.id}/disable`, {})).enabled).toBe(false);
   } finally {
     rmSync(join(bare.repo, hold.hold), { force: true });
@@ -159,7 +154,7 @@ test("each reachable refused template start keeps its fixed code and sentence on
   for (const { service, crew, code, name } of watched) {
     let failing: BackgroundWatchChange | undefined;
     await expect
-      .poll(async () => (failing = (await changesOf(service, crew)).changes.find((change) => change.kind === "failing")), { timeout: SLACK_MS, intervals: [2000, 5000], message: name })
+      .poll(async () => (failing = (await changesOf(service, crew)).changes.find((change) => change.kind === "failing")), { timeout: WAIT_MS, intervals: [2000, 5000], message: name })
       .toBeDefined();
     expect(failing, name).toMatchObject({ kind: "failing", action: "needs_you", exit_code: 1, reason_code: code, reason: SENTENCES[code] });
     expect(failing?.run_id ?? null, name).toBeNull();
