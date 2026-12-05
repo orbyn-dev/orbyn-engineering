@@ -10,6 +10,8 @@ import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostS
 import { PublishDialog } from "./PublishDialog";
 import { fileNameOf, runPageHtml, runPageMarkdown, runPageModel, type Include } from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
+import { staleOf } from "./stale";
+import { useTaskWrite, WriteStatus } from "../writes/TaskWrite";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
 
@@ -23,16 +25,24 @@ const Planned = ({ why }: { why: string }) => (
  * The Run page of one Crew task, built on this device from its Flow read and, when the service has it, the task's run read.
  * Save as file hands the person a static page and Copy PR comment puts Markdown on the clipboard; each is one click and
  * nothing is sent anywhere. A 404 run read means this service has none, so the page keeps the Flow-based Planned marks; any
- * other failure is reported beside the page without dropping it. What neither read carries (the plan, the pull request
- * URL and head, the signed proof, another device) stays Planned, never filled in.
+ * other failure is reported beside the page without dropping it. What neither read carries (the plan, the signed proof,
+ * another device) stays Planned, never filled in. The pull request's URL and head come from the run read; when the pull
+ * request is at another head than the run published, the page says so (frame `runpage-stale`) and shows nothing when
+ * either head is unknown.
  */
-export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTaskDetail; pull?: number | null; onBack?(): void; slow?: boolean }) {
+export function RunPage({ detail, pull = null, currentHead = null, onBack, slow }: { detail: FlowTaskDetail; pull?: number | null; /** The pull request's head now, from the pull request page's own read; null when that page does not know it. */ currentHead?: string | null; onBack?(): void; slow?: boolean }) {
   const pushToast = useUi((state) => state.pushToast);
   const runRead = useRunPage(detail.row.id);
   const noRunRead = runRead.error instanceof ApiFailure && runRead.error.status === 404;
   const runFailure = runRead.error && !noRunRead ? runRead.error : null;
   const run = runRead.data ?? undefined;
   const model = useMemo(() => runPageModel(detail, new Date().toISOString(), run), [detail, run]);
+  const stale = useMemo(() => staleOf(model.pull, currentHead), [model.pull, currentHead]);
+  // "Run the checks again" is the person's own re-run of this task's checks (`POST /api/crew/tasks/{id}/rerun-checks`), the
+  // same confirm and answer as the Flow zoom; it stores no evidence, so the banner stays until the pull request's head and
+  // the proof's agree.
+  const write = useTaskWrite({ id: detail.row.id, name: detail.row.name, allowCancel: false, allowRerun: detail.row.state === "passed" });
+  const rerun = write.can("rerun");
   const [copy, setCopy] = useState<Copy>(null);
   /** A file was saved on this device, so the PR comment says so and carries no path (frame `runpage-publish-menu`). */
   const [saved, setSaved] = useState(false);
@@ -131,6 +141,16 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
             : "Couldn’t copy. The clipboard is unavailable."}
         </p>
       ) : null}
+      {stale ? (
+        <div className="rp-banner rp-stale-banner" role="status">
+          <p>
+            This pull request has new commits since this run. The proof covers {stale.proof}; the pull request is now at {stale.now}. The checks below are from the earlier commit.
+          </p>
+          <Button small disabled={!rerun.enabled} title={rerun.why ?? (rerun.enabled ? undefined : "Only a passed task’s checks can be run again")} onClick={() => write.ask("rerun")}>Run the checks again</Button>
+        </div>
+      ) : null}
+      <WriteStatus id={detail.row.id} op={write.op} />
+      {write.dialog}
       {model.tone === "fail" ? <p className="rp-banner" role="alert">{model.stateWord}: this run did not pass. Check the checks and the findings before relying on it.</p> : null}
 
       <div className="rp-sec">
@@ -158,7 +178,7 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
 
       <div className="rp-sec">
         <h3>Checks</h3>
-        <p className={model.checksFailed ? "rp-fail" : undefined}>{model.checks ?? "No check result yet."}</p>
+        <p className={model.checksFailed ? "rp-fail" : undefined}>{stale && model.checks ? `${model.checksFailed ? "Did not pass" : "Passed"} on ${stale.proof}` : model.checks ?? "No check result yet."}</p>
         {model.checkList ? (
           model.checkList.length === 0
             ? <p className="rp-muted">No checks were recorded for this run.</p>
@@ -166,7 +186,7 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
               <ul>
                 {model.checkList.map((one, at) => (
                   <li key={at}>
-                    <b>{one.outcome}</b> <code>{one.command}</code>
+                    <b>{one.outcome}</b> <code>{one.command}</code>{stale ? <> <span className="rp-chip rp-planned">Stale</span></> : null}
                     <div className="rp-muted">
                       {one.exitCode != null ? <span>exit {one.exitCode}</span> : <span>no exit code</span>}
                       {one.duration ? <> · <span>{one.duration}</span></> : null}
@@ -209,7 +229,14 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
               ) : "This task made no pull request."}
             </dd>
           </dl>
-          <p className="rp-muted">Pull request URL and head (the stale proof) <Planned why="The read has no pull request URL or head" /></p>
+          {model.pull?.url || model.pull?.head ? (
+            <dl>
+              {model.pull.url ? <><dt>Address</dt><dd><code>{model.pull.url}</code></dd></> : null}
+              {model.pull.head ? <><dt>Published head</dt><dd><code>{model.pull.head}</code></dd></> : null}
+            </dl>
+          ) : (
+            <p className="rp-muted">Pull request URL and head (the stale proof) <Planned why="The read has no pull request URL or head" /></p>
+          )}
         </div>
       ) : null}
 
@@ -247,7 +274,7 @@ export function RunPage({ detail, pull = null, onBack, slow }: { detail: FlowTas
 /** The Run page of a task by id: reads the task, then draws it. While it reads, the page's own shape is drawn past a
  * 400 ms wait (frame `runpage-loading`), never before, so a quick read shows the page and no skeleton. The wait is owned
  * here, so the page taking over from the tab's shape does not start a second one. */
-export function RunTab({ task, pull, onBack }: { task: string; pull: number | null; onBack?(): void }) {
+export function RunTab({ task, pull, currentHead = null, onBack }: { task: string; pull: number | null; currentHead?: string | null; onBack?(): void }) {
   const read = useFlowTask(task);
   const slow = useWaited(true);
   if (read.status === "loading") return <RunPageShape slow={slow} />;
@@ -256,5 +283,5 @@ export function RunTab({ task, pull, onBack }: { task: string; pull: number | nu
       ? <Empty title="This run isn’t in Flow" />
       : <ErrorState title="Can’t read this run" failure={read.error} onRetry={() => void read.reload()} />;
   }
-  return <RunPage detail={read.data} pull={pull} onBack={onBack} slow={slow} />;
+  return <RunPage detail={read.data} pull={pull} currentHead={currentHead} onBack={onBack} slow={slow} />;
 }
