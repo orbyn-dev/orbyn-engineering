@@ -833,6 +833,7 @@ test("models: a throwaway Pi lists what it reports, with the thinking levels the
         id: "openrouter/deepseek/deepseek-v4-flash",
         name: "DeepSeek: DeepSeek V4 Flash 0423",
         provider: "openrouter",
+        isDefault: true,
         efforts: [
           { id: "off", label: "Off" },
           { id: "high", label: "High", isDefault: true },
@@ -886,7 +887,7 @@ test("models: no reasoning, no levels; xhigh and max need the model's own opt-in
   assert.equal(res.ok, true, JSON.stringify(res));
   const [plain, thinker, wide] = res.result.models;
   assert.equal(res.result.models.length, 3, "a repeated provider and id is listed once");
-  assert.deepEqual(plain, { id: "a/plain", name: "Plain", provider: "a", efforts: [] });
+  assert.deepEqual(plain, { id: "a/plain", name: "Plain", provider: "a", isDefault: false, efforts: [] });
   assert.equal(thinker.name, "b/thinker", "a model without a name is shown by its id");
   assert.deepEqual(thinker.efforts.map((e) => e.id), ["off", "minimal", "low", "medium", "high"]);
   assert.equal(thinker.defaultEffort, undefined, "only the active model has a known level");
@@ -978,4 +979,57 @@ test("the host starts the pi family only with ORBYN_ENGINE_HOST_PI=1", () => {
   const hello = JSON.parse(on.stdout.split("\n")[0]);
   assert.equal(hello.family, "pi");
   assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
+});
+
+// `models` with a `sessionId`: the catalog of an open session, from its own Pi's `get_available_models` (the recorded Pi 1.0.0 reply above).
+test("models: an open session answers with Pi's catalog, one entry per provider/model, efforts from the levels Pi supports, the live model default", async () => {
+  const recorded = recordedInventory();
+  const { h, res } = await synth((frame, p) => (frame.type === "get_available_models" ? p.ok(frame, recorded) : undefined));
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const models = await h.request({ type: "models", sessionId: "s" });
+  assert.equal(models.ok, true, JSON.stringify(models));
+  assert.deepEqual(models.result, {
+    models: [
+      {
+        id: MODEL,
+        name: "DeepSeek: DeepSeek V4 Flash 0423",
+        provider: MODEL.split("/")[0],
+        isDefault: true,
+        efforts: [
+          { id: "off", label: "Off" },
+          { id: "high", label: "High", isDefault: true },
+          { id: "xhigh", label: "Extra High" },
+        ],
+        defaultEffort: "high",
+      },
+    ],
+  });
+});
+
+test("models: a model that does not reason offers no efforts, and one that is not the live model is not the default", async () => {
+  const { h } = await synth((frame, p) =>
+    frame.type === "get_available_models"
+      ? p.ok(frame, { models: [{ provider: "local", id: "plain", name: "Plain", reasoning: false }, { provider: "local", id: "bare", reasoning: true }] })
+      : undefined,
+  );
+  const models = await h.request({ type: "models", sessionId: "s" });
+  assert.equal(models.ok, true, JSON.stringify(models));
+  assert.deepEqual(models.result.models, [
+    { id: "local/plain", name: "Plain", provider: "local", isDefault: false, efforts: [] },
+    {
+      id: "local/bare",
+      name: "local/bare",
+      provider: "local",
+      isDefault: false,
+      efforts: [["off", "Off"], ["minimal", "Minimal"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]].map(([id, label]) => ({ id, label })),
+    },
+  ]);
+});
+
+test("models: a session id Pi does not have is invalid_request, and a Pi that fails the read fails the request", async () => {
+  const { h } = await synth((frame, p) => (frame.type === "get_available_models" ? p.fail(frame, "no catalog") : undefined));
+  const unknown = await h.request({ type: "models", sessionId: "nope" });
+  assert.equal(unknown.error.cause.kind, "invalid_request");
+  const failed = await h.request({ type: "models", sessionId: "s" });
+  assert.equal(failed.ok, false);
 });
