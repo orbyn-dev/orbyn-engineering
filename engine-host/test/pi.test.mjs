@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
@@ -113,7 +114,7 @@ test("hello names the family and the requests it implements; there is no permiss
   assert.equal(hello.family, "pi");
   assert.equal(hello.sdk.name, "pi --mode rpc");
   assert.equal(hello.sdk.version, SDK_VERSION);
-  assert.deepEqual(hello.capabilities, ["steer", "rollback"]);
+  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
 });
 
 test("simple: one prompt streams Pi's own events and ends once as completed with its token usage and turn id", async () => {
@@ -867,5 +868,58 @@ test("the host starts the pi family only with ORBYN_ENGINE_HOST_PI=1", () => {
   assert.equal(on.status, 0);
   const hello = JSON.parse(on.stdout.split("\n")[0]);
   assert.equal(hello.family, "pi");
-  assert.deepEqual(hello.capabilities, ["steer", "rollback"]);
+  assert.deepEqual(hello.capabilities, ["steer", "rollback", "models"]);
+});
+
+// `models`: the catalog of an open session, from Pi's own `get_available_models`. The reply below is the one T3 recorded from Pi 1.0.0.
+const recordedModels = () => {
+  const lines = readFileSync(fixture("simple"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  return lines.find((l) => l.type === "emit_inbound" && l.frame?.command === "get_available_models").frame.data;
+};
+
+test("models: an open session answers with Pi's catalog, one entry per provider/model, efforts from the levels Pi supports, the live model default", async () => {
+  const recorded = recordedModels();
+  const { h, res } = await synth((frame, p) => (frame.type === "get_available_models" ? p.ok(frame, recorded) : undefined));
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const models = await h.request({ type: "models", sessionId: "s" });
+  assert.equal(models.ok, true, JSON.stringify(models));
+  assert.deepEqual(models.result, {
+    models: [
+      {
+        id: MODEL,
+        name: "DeepSeek: DeepSeek V4 Flash 0423",
+        isDefault: true,
+        efforts: [
+          { id: "off", label: "off" },
+          { id: "high", label: "high" },
+          { id: "xhigh", label: "xhigh" },
+        ],
+      },
+    ],
+  });
+});
+
+test("models: a model that does not reason offers no efforts, and one that is not the live model is not the default", async () => {
+  const { h } = await synth((frame, p) =>
+    frame.type === "get_available_models"
+      ? p.ok(frame, { models: [{ provider: "local", id: "plain", name: "Plain", reasoning: false }, { provider: "local", id: "bare", reasoning: true }] })
+      : undefined,
+  );
+  const models = await h.request({ type: "models", sessionId: "s" });
+  assert.equal(models.ok, true, JSON.stringify(models));
+  assert.deepEqual(models.result.models, [
+    { id: "local/plain", name: "Plain", isDefault: false, efforts: [] },
+    { id: "local/bare", name: "local/bare", isDefault: false, efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })) },
+  ]);
+});
+
+test("models: without a known open session the request is invalid_request, and a Pi that fails the read fails the request", async () => {
+  const { h } = await synth((frame, p) => (frame.type === "get_available_models" ? p.fail(frame, "no catalog") : undefined));
+  const none = await h.request({ type: "models" });
+  assert.equal(none.ok, false);
+  assert.equal(none.error.cause.kind, "invalid_request");
+  const unknown = await h.request({ type: "models", sessionId: "nope" });
+  assert.equal(unknown.error.cause.kind, "invalid_request");
+  const failed = await h.request({ type: "models", sessionId: "s" });
+  assert.equal(failed.ok, false);
 });

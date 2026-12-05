@@ -22,6 +22,9 @@ readline.createInterface({input:process.stdin}).on("line", line => {
   const id = msg.id;
   if (msg.method === "initialize") {
     if (scenario === "init-error") return send({id,error:{code:-32002,message:"Unknown session"}});
+    // Kiro 2.32.0's recorded answer (engine-host/test/fixtures/kiro/multi_turn.ndjson): version 2 in version 1's
+    // shape, with list, close, delete and fork offered and Kiro's own `_meta`.
+    if (scenario === "kiro-recorded") return send({id,result:{protocolVersion:2,agentCapabilities:{loadSession:true,promptCapabilities:{image:true,embeddedContext:true},mcpCapabilities:{http:true,sse:true},sessionCapabilities:{list:{},close:{},delete:{},fork:{_meta:{kiro:{messageId:true}}}},_meta:{kiro:{checkpoints:true,sessionList:true,sessionListScopes:["workspace","user"]}}},authMethods:[{id:"aws-builder-id",name:"AWS Builder ID"}]}});
     const sessionCapabilities = scenario === "unsupported" ? {} : {list:{},delete:{},...(["resume","both"].includes(scenario)?{resume:{}}:{})};
     return send({id,result:{protocolVersion:1,agentCapabilities:{loadSession:!["resume","unsupported"].includes(scenario),sessionCapabilities}}});
   }

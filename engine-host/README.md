@@ -251,7 +251,7 @@ list after a resume, model errors with Pi's auto-retry, and a lost process (`run
 Not done, so Planned: any run against a real `pi` or model turn (nothing here has run against one; the meaning of `--approve` in Pi is unobserved,
 which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
 unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
-bridge); `models` and `usage` (Pi's `get_available_models` is used only to resolve a model slug; `usage.ts`, `modelCapabilities.ts`, `status.ts`);
+bridge); `usage` and a host-wide `models` (`models` answers only for an open session, from `get_available_models` and `get_state`; `usage.ts`, `modelCapabilities.ts`, `status.ts`);
 text generation (`textGeneration.ts`); `readHistory` (`get_messages`); `fork` and `open` `operation: "fork"`; attachments and images; slash commands
 and skills discovery (`get_commands`); holding a prompt while Pi compacts on its own (Pi refuses prompts then; the send fails); subagent and async-run
 widgets; rollback targets inside a run (a steered message is a turn of its own after a resume); Windows launchers (`.cmd` under `cmd.exe`) are
