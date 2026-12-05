@@ -192,7 +192,7 @@ async fn an_unreadable_dump_or_a_failed_tool_is_tool_failed_with_no_tool_text() 
 async fn a_hung_dump_is_tool_timeout() {
     let fake = Fake::new();
     fake.set("uiautomator_timeout", 1);
-    let devices = fake.devices_with(fake.all_tools(), Fake::fast_timeouts());
+    let devices = fake.devices_with(fake.all_tools(), Fake::hung_action_timeouts());
     let error = devices.elements(ANDROID).await.unwrap_err();
     assert_eq!(error.code(), "tool_timeout");
     assert_eq!(error.status(), 504);

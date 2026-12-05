@@ -309,6 +309,7 @@ describe("api calls", () => {
     await api.searchMessages("a b");
     await api.usage(7);
     await api.refreshUsage(30);
+    await api.usageScan();
     const result = await api.updateSettings((current) => ({ ...current, b: 2 }) as never);
     expect(result).toEqual({ merged: true });
     expect(sent(fetchMock as never).map(([method, url]) => `${method} ${url}`)).toEqual([
@@ -316,10 +317,11 @@ describe("api calls", () => {
       "GET /api/search/messages?q=a%20b&limit=20",
       "GET /api/usage?days=7",
       "POST /api/usage/refresh?days=30",
+      "GET /api/usage/scan",
       "GET /api/settings",
       "PUT /api/settings",
     ]);
-    expect(JSON.parse(String(calls(fetchMock as never)[5]?.[1].body))).toEqual({ a: 1, b: 2 });
+    expect(JSON.parse(String(calls(fetchMock as never)[6]?.[1].body))).toEqual({ a: 1, b: 2 });
   });
 
   it("forks a thread for a rewind point, before it, or as a side chat", async () => {

@@ -52,6 +52,9 @@ pub enum Turn {
     /// Says something first, as a real engine does, then reports. A background crew's worker must be heard to answer; the other
     /// turns above produce no assistant output at all.
     Say(Value),
+    /// Reports its plan to the engine's event stream as an engine's plan or todo tool does (one `plan` activity each, in
+    /// order), then reports.
+    Plan(Value, Vec<Value>),
 }
 
 /// The worker's work: given the turn number its world hands it and the checkout, do it and say what
@@ -358,6 +361,19 @@ impl EngineDriver for Fake {
                                 message_id: "say".into(),
                             },
                         ] {
+                            let _ = events.send(event.into()).await;
+                        }
+                        send_report(&core, &spec, args, &answers).await;
+                        EngineOutcome::Completed
+                    }
+                    Turn::Plan(args, plans) => {
+                        for content in plans {
+                            let event = orbyn_contracts::AgUiEvent::ActivitySnapshot {
+                                message_id: "plan-1".into(),
+                                activity_type: "plan".into(),
+                                content,
+                                replace: Some(true),
+                            };
                             let _ = events.send(event.into()).await;
                         }
                         send_report(&core, &spec, args, &answers).await;

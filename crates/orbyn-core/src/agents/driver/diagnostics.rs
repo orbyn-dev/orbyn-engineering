@@ -159,6 +159,7 @@ pub fn is_sign_in_failure(text: &str) -> bool {
         "401 unauthorized",
         "token has expired",
         "token expired",
+        "fx needs access to vercel ai gateway",
     ]
     .iter()
     .any(|phrase| lower.contains(phrase))
@@ -293,6 +294,10 @@ mod tests {
             "This engine is not signed in. Run `claude auth login`, then try again."
         );
         assert!(failure_message("401 Unauthorized", None).contains("its own CLI"));
+        assert!(is_sign_in_failure(
+            "fx needs access to Vercel AI Gateway. Run fx login to sign in"
+        ));
+        assert!(!is_sign_in_failure("fx needs access to the project folder"));
         assert_eq!(failure_message("disk full", Some("x login")), "disk full");
     }
 

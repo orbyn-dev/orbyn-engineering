@@ -66,7 +66,8 @@ async function trustRepository(path: string): Promise<RepoRow> {
 }
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
+  // builtUi: false: needs the dev-preview person key, which a production build lacks without a desktop shell (Trust and write actions stay hidden)
+  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, builtUi: false }));
   const parent = dirname(service.dataDir);
   secondRepo = makeRepo(parent, "second-repo");
   thirdRepo = makeRepo(parent, "third-repo");

@@ -14,6 +14,8 @@ describe("routes", () => {
     { name: "pulls" },
     { name: "pulls", project: "p/1 x", number: 42 },
     { name: "pulls", project: "p/1 x", number: 42, run: true },
+    { name: "pulls", project: "p/1 x", number: 42, repo: "r/2 y" },
+    { name: "pulls", project: "p/1 x", number: 42, run: true, repo: "r/2 y" },
     { name: "pulls", project: "p/1 x", branch: "feat/log in x?#" },
     { name: "issues" },
     { name: "issues", tracker: "github", scope: "orbyn-dev/orbyn engineering", key: "ORB 87/#1" },
@@ -143,6 +145,15 @@ describe("routes", () => {
     expect(routeHref({ name: "pulls", project: "p1", number: 42 })).toBe("#/pulls/p1/42");
     // Any other search names no tab: the detail page opens on its first one.
     expect(parseRoute("#/pulls/p1/42?run=0")).toEqual({ name: "pulls", project: "p1", number: 42 });
+  });
+
+  it("names the repository of a project's other repository in the address, and the project's own in none", () => {
+    expect(routeHref({ name: "pulls", project: "p1", number: 7, repo: "r2" })).toBe("#/pulls/p1/7?repo=r2");
+    expect(routeHref({ name: "pulls", project: "p1", number: 7, run: true, repo: "r2" })).toBe("#/pulls/p1/7?run=1&repo=r2");
+    // An older link names no repository, so it opens the project's own.
+    expect(parseRoute("#/pulls/p1/7")).toEqual({ name: "pulls", project: "p1", number: 7 });
+    expect(parseRoute("#/pulls/p1/7?repo=r2")).toEqual({ name: "pulls", project: "p1", number: 7, repo: "r2" });
+    expect(parseRoute("#/pulls/p1/7?repo=")).toEqual({ name: "pulls", project: "p1", number: 7 });
   });
 
   it("reads a branch that has no pull request yet", () => {
