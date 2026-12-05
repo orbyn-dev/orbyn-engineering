@@ -191,6 +191,16 @@ describe("each source becomes one inbox row", () => {
     expect(items[1]).not.toHaveProperty("thread");
   });
 
+  it("a wait the checks could not decide is titled for what it is and keeps the row's service line and Open thread", () => {
+    const sentence = "No check this version can run decided the task, so a person decides.";
+    const [one] = questionItems({ items: [questionItem({ thread_id: "t-lead", reason: sentence, question: sentence, checks_undecided: true })] });
+    expect(one).toMatchObject({ id: "question:task-q", kind: "questions", title: "Needs your decision", cost: sentence, ref: "t-lead" });
+    expect(one!.actions).toEqual([{ key: "open-thread", label: "Open thread", primary: true }]);
+    // Absent or false (an older service, or a real question) keeps the question's title.
+    expect(questionItems({ items: [questionItem({ checks_undecided: false })] })[0]?.title).toBe("Asked you a question");
+    expect(questionItems({ items: [questionItem({})] })[0]?.title).toBe("Asked you a question");
+  });
+
   it("drops the question's project, thread and action when the item names neither", () => {
     const [one] = questionItems({ items: [questionItem({ project_id: null, thread_id: null })] });
     expect(one).not.toHaveProperty("project");

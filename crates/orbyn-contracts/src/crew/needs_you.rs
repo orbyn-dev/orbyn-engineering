@@ -87,6 +87,11 @@ pub struct NeedsYouItem {
     /// so no part of the text is shown.
     #[serde(default)]
     pub question_hidden: bool,
+    /// True for a `task_needs_person` item that is not a question: the checks ran and none of them could decide the task, so
+    /// a person decides. `reason` carries the core's sentence for it. Absent for every other item and from an older service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub checks_undecided: Option<bool>,
     /// The thread a `task_needs_person` item's question is asked in, so a window can open it: the lead thread that leads the
     /// task (crew_runs.lead_thread_id) for a task that waits on a person, and the worker's own thread
     /// (crew_runs.worker_thread_id) for a crew worker's open `AskUserQuestion`, where its card is answered. Absent for every
