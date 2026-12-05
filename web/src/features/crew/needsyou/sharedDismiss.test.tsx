@@ -59,15 +59,4 @@ describe("dismissing a shared needs-you row", () => {
     expect(dismissPosts()).toHaveLength(1);
     expect(window.localStorage.getItem(KEY)).toBeNull();
   });
-
-  it("still hides a row that is not a shared service item locally, with no request", async () => {
-    mock.reset("crew-tripwire");
-    const user = userEvent.setup();
-    render(<NeedsYouInbox />);
-    const item = (await screen.findByText("Stopped · too many denials")).closest("li") as HTMLElement;
-    await user.click(within(item).getByRole("button", { name: /^Dismiss/ }));
-    expect(screen.queryByText("Stopped · too many denials")).toBeNull();
-    expect(dismissPosts()).toHaveLength(0);
-    expect(JSON.parse(window.localStorage.getItem(KEY) ?? "[]")).toHaveLength(1);
-  });
 });

@@ -248,6 +248,20 @@ const workerStoppedTwiceRows = (reason: string | null = "The worker’s engine s
   },
 ];
 
+/** `crew-tripwire` and `crew-injected`: the shared read's own item for the stop the stops ledger also lists, so the Inbox row exists and is dismissed through the field. */
+const tripwireRows = (injected: boolean): NeedsYouItem[] => [
+  {
+    id: "task-client",
+    kind: "tripwire_stop",
+    project_id: "p-app",
+    crew_id: MOCK_CREW,
+    since: "2026-11-07T14:27:00Z",
+    dismissible: true,
+    reason: injected ? "The worker stopped because something it read looked like instructions it should not follow." : "Too many of the worker’s actions were turned down, so it stopped.",
+    question_hidden: false,
+  },
+];
+
 /** The one item of `crew-merge-gate-waiting` (needs-one-source-inbox): a merge the queue holds for the person's release. */
 const mergeGateRows = (): NeedsYouItem[] => [
   {
@@ -417,6 +431,7 @@ export function createNeedsYouMock() {
   function itemsOf(scenario: string): NeedsYouItem[] {
     if (scenario.startsWith("crew-notify-")) return notifyRows(scenario);
     if (scenario === "crew-inbox-question") return inboxQuestionRows();
+    if (scenario === "crew-tripwire" || scenario === "crew-injected") return tripwireRows(scenario === "crew-injected");
     return scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : (scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken") ? mergeWaitRows() : [];
   }
 

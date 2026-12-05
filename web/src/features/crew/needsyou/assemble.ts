@@ -275,7 +275,7 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     }));
 }
 
-/** Tasks Crew stopped on a trip wire, from `GET /api/crew/stops`. The service lists the latest wires; none says it was answered. */
+/** The words of a trip wire stop from the stops ledger (`GET /api/crew/stops`). It lists the latest wires and says nothing of an answer, so it makes no row of its own: `tripwireItems` does. */
 export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; inARun: number }): NeedsItem[] {
   return recent
     .filter((row) => row.kind === "tripwire")
@@ -298,6 +298,42 @@ export function stopItems(recent: AutopilotLogRow[], limits: { inARow: number; i
         hint: STOP_HINT,
         actions: [{ key: "open" as const, label: "Open", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
         ref: row.task_id,
+      };
+    });
+}
+
+/** The service's own sentence for a trip wire stop, when its item carries none. */
+export const TRIPWIRE_STOP = "A trip wire stopped the task.";
+
+/**
+ * A task a trip wire (or its budget) stopped: one row for each `tripwire_stop` item of the needs-you field, which is the only thing
+ * that says a stop waits (a dismissed stop leaves the field, so it leaves the Inbox and the sidebar's count with it). The stops
+ * ledger only words a row: when it lists a trip wire for the same task, the row keeps its title and its count of denials
+ * (`stopItems`); a stop it does not list (a budget stop writes no ledger row, or the ledger could not be read) keeps the field's own
+ * sentence. Dismiss asks the service (`serviceKind`, `serviceId`), never a local hide.
+ */
+export function tripwireItems(read: { items: NeedsYouItem[] }, recent: AutopilotLogRow[] | undefined, limits: { inARow: number; inARun: number }): NeedsItem[] {
+  const worded = recent ? stopItems(recent, limits) : [];
+  return read.items
+    .filter((item) => item.kind === "tripwire_stop")
+    .map((item) => {
+      // The latest ledger row of this task.
+      const row = worded.filter((one) => one.ref === item.id).reduce<NeedsItem | null>((latest, one) => (latest && (latest.since ?? 0) > (one.since ?? 0) ? latest : one), null);
+      const reason = item.reason?.trim() || TRIPWIRE_STOP;
+      return {
+        id: `stop:${item.id}:${item.since}`,
+        kind: "stopped" as const,
+        title: row?.title ?? (/budget/i.test(reason) ? "Stopped · budget" : "Stopped"),
+        risk: null,
+        undo: null,
+        from: `Task ${item.id}`,
+        cost: row?.cost ?? reason,
+        since: time(item.since),
+        hint: STOP_HINT,
+        ...shared(item),
+        actions: [{ key: "open" as const, label: "Open", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
+        ref: item.id,
+        ...(item.project_id ? { project: item.project_id } : {}),
       };
     });
 }
