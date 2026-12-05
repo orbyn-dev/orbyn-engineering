@@ -156,30 +156,7 @@ impl Core {
                 "That is not a valid branch name.".into(),
             ));
         }
-        let project = self.trusted_project(project_id)?;
-        // The repository asked for, else the project's own folder, which is its primary repository.
-        let (repo_id, path, is_git) = match repo_id {
-            Some(id) if id != project.id => {
-                let record = self
-                    .store
-                    .repo(&project.id, id)?
-                    .ok_or_else(|| CoreError::NotFound("repository".into()))?;
-                if !record.trusted {
-                    return Err(CoreError::RepoUntrusted(
-                        "Trust this repository before reading its branches.".into(),
-                    ));
-                }
-                (record.id, PathBuf::from(record.path), record.is_git)
-            }
-            _ => (
-                project.id.clone(),
-                PathBuf::from(&project.path),
-                project.is_git,
-            ),
-        };
-        if !is_git {
-            return Err(CoreError::NotFound("branch".into()));
-        }
+        let (repo_id, path) = self.branch_site(project_id, repo_id)?;
         let cwd = path.as_path();
         let listing = git(
             cwd,
@@ -211,12 +188,54 @@ impl Core {
                     .max_by_key(|pull| (pull.state == "open", pull.number))
             }
         };
+        let tip = if local {
+            format!("refs/heads/{branch}")
+        } else {
+            format!("refs/remotes/origin/{branch}")
+        };
+        let changes = super::branch::branch_changes(cwd, branch, &tip).await;
+        let title = super::branch::drafted_title(cwd, branch, changes.as_ref(), &tip).await;
         Ok(BranchDetail {
             repo_id,
             branch: branch.to_owned(),
             remote_ref,
             pull_request,
+            title,
+            changes,
         })
+    }
+
+    /// The repository of a project a branch is read or written in: the one asked for, else the project's own
+    /// folder, which is its primary repository. It must be trusted and a Git checkout.
+    pub(super) fn branch_site(
+        &self,
+        project_id: &str,
+        repo_id: Option<&str>,
+    ) -> Result<(String, PathBuf)> {
+        let project = self.trusted_project(project_id)?;
+        let (repo_id, path, is_git) = match repo_id {
+            Some(id) if id != project.id => {
+                let record = self
+                    .store
+                    .repo(&project.id, id)?
+                    .ok_or_else(|| CoreError::NotFound("repository".into()))?;
+                if !record.trusted {
+                    return Err(CoreError::RepoUntrusted(
+                        "Trust this repository before reading its branches.".into(),
+                    ));
+                }
+                (record.id, PathBuf::from(record.path), record.is_git)
+            }
+            _ => (
+                project.id.clone(),
+                PathBuf::from(&project.path),
+                project.is_git,
+            ),
+        };
+        if !is_git {
+            return Err(CoreError::NotFound("branch".into()));
+        }
+        Ok((repo_id, path))
     }
 
     /// The project's threads that linked this pull request, most recently changed
@@ -224,7 +243,12 @@ impl Core {
     /// request number belongs to one repository.
     pub fn linked_threads(&self, project_id: &str, number: u64) -> Result<Vec<Thread>> {
         self.store.project(project_id)?;
-        self.store.threads_linked_to_pull(project_id, number)
+        let repo = crate::repos::asked_repo().unwrap_or_else(|| project_id.to_owned());
+        if repo != project_id && self.store.repo(project_id, &repo)?.is_none() {
+            return Err(CoreError::NotFound("repository".into()));
+        }
+        self.store
+            .threads_linked_to_repo_pull(project_id, &repo, number)
     }
 
     pub async fn pull_detail(&self, id: &str, number: u64) -> Result<PullRequestDetail> {
@@ -272,10 +296,7 @@ impl Core {
 
     /// A trusted project's folder and forge.
     pub(super) async fn pull_site(&self, project_id: &str) -> Result<(Project, Forge)> {
-        let project = self.store.project(project_id)?;
-        if !project.trusted {
-            return Err(CoreError::FolderUntrusted);
-        }
+        let project = self.repo_project(project_id)?;
         let forge = forge_of(Path::new(&project.path)).await?;
         self.ensure_host_enabled(forge)?;
         Ok((project, forge))
@@ -290,7 +311,7 @@ impl Core {
         refresh: bool,
     ) -> Result<Vec<PullRequest>> {
         check_state(&filter.state)?;
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         let key = crate::util::swr::key(&[
             &project.id,

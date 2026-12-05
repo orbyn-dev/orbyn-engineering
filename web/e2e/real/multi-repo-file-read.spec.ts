@@ -172,6 +172,39 @@ test("the whole-file editor of another repository shows that repository's file",
   await expect(page.getByRole("textbox", { name: "Edit notes.txt" })).toHaveValue(SECOND_TEXT);
 });
 
+test("the media bar's Open in browser opens another repository's HTML file, sending that repository's repo_id", async ({ page }) => {
+  // The same page name in both checkouts, with different text, so a preview of the wrong repository's file would show.
+  writeFileSync(join(primaryWorktree, "page.html"), "<!doctype html><title>primary page</title><p>primary</p>\n");
+  writeFileSync(join(secondWorktree, "page.html"), "<!doctype html><title>second page</title><p>second</p>\n");
+  const tab = repoFileTabId("page.html", secondRepoId);
+  await page.addInitScript(
+    (prefs: { layoutKey: string; tab: string }) => {
+      localStorage.setItem(
+        "orbyn.prefs.v1",
+        JSON.stringify({
+          panelOpen: true,
+          layoutKey: prefs.layoutKey,
+          panelTab: prefs.tab,
+          panelTabOrder: [prefs.tab],
+          layouts: { [prefs.layoutKey]: { panelTab: prefs.tab, panelTabOrder: [prefs.tab], panelTabsClosed: [], terminalOpen: false, panelMaximized: false, panelWidth: null, sideChat: null } },
+        }),
+      );
+    },
+    { layoutKey: threadId, tab },
+  );
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${service.page}#/threads/${threadId}`);
+  await expect(page.getByRole("tab", { name: `page.html (${secondName})`, exact: true })).toBeVisible({ timeout: 30_000 });
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/previews/file`);
+  const answered = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${threadId}/previews/file`);
+  await page.getByRole("button", { name: "Open in browser", exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({ path: "page.html", repo_id: secondRepoId });
+  const response = await answered;
+  expect(response.status()).toBe(201);
+  // The service opened the second repository's file: its tab's own text names that page, not the primary's.
+  expect(JSON.stringify(await response.json())).not.toContain("primary page");
+});
+
 test("the Changes list opens another repository's changed file as that repository's tab", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${threadId}`);

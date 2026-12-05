@@ -26,7 +26,7 @@ const MANY = 8;
  * sits first, each worker that says the lead started it hangs under the lead with a solid line, each message between members is a
  * dashed line with its own label and delivery, and each worker's subagent report sits beside it. Nothing is drawn while Crew
  * Preview is off (a service with it off answers 404, and so does one with no Crew routes: both read as off). Reads only. The
- * service's own text is drawn as plain text; what a read does not carry (a worker's token count, a branch, a subagent's own row,
+ * service's own text is drawn as plain text; what a read does not carry (a worker's token count, a subagent's own row,
  * a lane level) is a Planned chip naming the missing read, never a value.
  */
 export function MapView() {
@@ -220,10 +220,16 @@ function Card({ node, selected, onPick }: { node: FlowNode; selected: boolean; o
         {quiet ? <span className={"mp-st mp-" + quiet.tone}>{quiet.text}</span> : null}
         <span>
           <GitBranch size={12} aria-hidden />
-          branch
-          <span className="mp-pl crew-pv" title="Planned: no Map route reports a branch">
-            Planned
-          </span>
+          {node.branch ? (
+            <span className="mp-branch" title={node.branch}>{node.branch}</span>
+          ) : (
+            <>
+              branch
+              <span className="mp-pl crew-pv" title="Planned: this worker's run has not published a branch yet">
+                Planned
+              </span>
+            </>
+          )}
         </span>
         <span>
           <Lock size={12} aria-hidden />

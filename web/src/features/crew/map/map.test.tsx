@@ -282,14 +282,19 @@ describe("the wide Map tree from the map route", () => {
     expect(missing).toHaveTextContent("Not an empty tree: not reported.");
   });
 
-  it("keeps per-worker tokens and the branch Planned, naming the reads the map does not carry", async () => {
+  it("draws the branch a worker published and keeps the others and the tokens Planned", async () => {
     await openMap();
-    const card = document.querySelector<HTMLElement>('.mp-node[data-worker] .mp-card')!;
-    const titles = [...card.querySelectorAll(".mp-pl")].map((pl) => pl.getAttribute("title"));
+    const [first, second] = [...document.querySelectorAll<HTMLElement>('.mp-node[data-worker] .mp-card')];
+    // The first worker's run published a branch: the name is drawn, and only the tokens stay Planned.
+    expect(first).toHaveTextContent("crew/redirect-next");
+    const titles = [...first!.querySelectorAll(".mp-pl")].map((pl) => pl.getAttribute("title"));
     expect(titles).toContain("Planned: no Map route reports per-worker tokens yet");
-    expect(titles).toContain("Planned: no Map route reports a branch");
+    expect(titles.some((title) => title?.includes("branch"))).toBe(false);
+    // The second published none: it says so as Planned, never a made-up name.
+    const none = [...second!.querySelectorAll(".mp-pl")].map((pl) => pl.getAttribute("title"));
+    expect(none).toContain("Planned: this worker's run has not published a branch yet");
+    const card = first!;
     expect(card).toHaveTextContent("tokens");
-    expect(card).toHaveTextContent("branch");
     expect(card.textContent).not.toMatch(/\d+k tokens/);
     // The tree draws no lane level: no route reports one.
     expect(document.body.textContent).not.toMatch(/\bL[0-2]\b/);

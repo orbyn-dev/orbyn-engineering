@@ -145,9 +145,9 @@ Read-only readers (`models`, `usage`; fake `fetch` tests only): see the T3 compa
 Not done, so Planned: any run against the real `@cursor/sdk` (the transcripts were recorded by T3, and the error class names,
 the `session_lost` message match and the `CURSOR_API_KEY` handoff are unverified); loading the SDK from disk in the single executable
 (its webpack chunks and native binaries; T3 loads it with `createRequire`); background shells as `background` frames (T3 reads an
-SDK-internal hook, no transcript covers it) and `stopTask`; `readHistory`, `rollback`, `fork`; attachments;
-subagent, todo and plan transcripts (`proposed_plan`'s recorded personal folder was scrubbed to `/home/user`); per-session
-confinement; Windows.
+SDK-internal hook, no transcript covers it) and `stopTask`; `readHistory`, `rollback`, `fork`; attachments; per-session
+confinement; Windows. A real `cursor-agent acp` run needs the binary, which is not installed on the build host.
+The subagent, todo and plan transcripts are replayed (`proposed_plan`'s recorded personal folder was scrubbed to `/home/user`).
 
 ## OpenCode family
 
@@ -183,6 +183,8 @@ exactly once from `session.execution.*`, error kinds. Sessions are created askin
   `kind: "host"` instead of cutting.
 - **`stopTask`**: a shell through `shell.remove`, a subagent through `session.interrupt` on its session (`stopped` is the server's `interrupted`).
 - **`background`**: `session.background` on the run's session; its effect is not documented (see below).
+
+`spawnServer` (the real process launcher) is tested against a stand-in program in `test/opencodeServer.test.mjs`: banner parsing (split, IPv6, colored), env and folder, early exit, missing program, stop.
 
 Real runs (macOS arm64, `opencode` 2.2.5, free model `opencode/beam-free`, empty temp folder, cost 0): a one-word reply completed with usage;
 a file write raised one `permission` frame (tool `edit`), allowed once, the file was written and the run completed. `models`
@@ -231,7 +233,7 @@ One `pi` process per open session. `confinement.argvPrefix` prefixes the command
 (for example `--provider`, `--model`, `--no-extensions`); the host refuses `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`,
 `--approve` and `--api-key` (a key in argv is visible to every process: credentials come in the environment the core allows) and positional
 prompts. `options.model` (`provider/model`, resolved through the pairs Pi reports) and `options.effort` (Pi's thinking level) are applied at
-`open` and on each `send`, and only when Pi's own `get_state` says they differ. `fork` is `unsupported`.
+`open` and on each `send`, and only when Pi's own `get_state` says they differ. `open` with `operation: "fork"` is `unsupported`; the `fork` request copies an open session (below).
 
 **Pi has no approval gate of its own.** T3 Code gets one by injecting an extension of its own (a permission hook over `ctx.ui.confirm`); this
 host injects nothing and invents nothing, so a Pi session runs its tools unattended inside the core's confinement. There are no `permission` or
@@ -245,14 +247,20 @@ message list, which repeats the conversation), the run ending once after `agent_
 compacting, nothing queued), token usage summed from the assistant `message_end` events, the turn id (the run's first user message entry, sent
 in a `session` frame before `runDone`), multi-turn, steer (`prompt` with `streamingBehavior: "steer"`: `queued` when Pi queues it),
 cancel (`clear_queue`, then `abort`), `/compact [instructions]` as its own run (Pi's `compact` command; a refusal such as "Nothing to
-compact" is a failed run), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
-list after a resume, model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
+compact" is a failed run), `models` (with a `sessionId` from that open Pi, else a throwaway `pi --mode rpc --no-session --offline`: `get_state`, then `get_available_models`, thinking levels from each model's `thinkingLevelMap`), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
+list after a resume, `fork` (a throwaway `pi --mode rpc --offline --no-extensions --no-tools --fork <file>` cut before the turn after `atTurn`, as T3's `forkSessionIntoCwd`; tested with the recorded `fork` and `get_state` replies, no recording holds a `--fork` process), `usage` (the last run's total and Pi's `get_session_stats` counters, tested with the recorded replies), attachments (by path: a gif, jpeg, png or webp up to 10 MiB also goes as the prompt's `images`, every attachment is listed by path in the text, as T3 does; the frame is T3's, tested without a recording of it), `readHistory` (Pi's `get_messages`: the active branch's messages unchanged; the reply shape is T3's `readThreadSnapshot`, no recording holds it, so it is tested with the messages T3 recorded), model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
+
+**One extension, hash-checked.** `options.extensionPath` and `options.extensionSha256` (and the same two fields on a `models` request) name the only extension the host loads: it is hashed right before every launch (`open`, `models`, `fork`) and before a `rollback`, Pi gets the resolved path, a missing or changed file is `PiExtensionTampered`, and any other `--extension`/`-e` (foreign, second, relative, symlinked elsewhere, or any with none named) is `PiExtensionRefused`. The bearer goes through `confinement.env` only. A `fork` at a turn removes the uncut copy `pi --fork` leaves (the copy this fork made, in the source's sessions folder, by header id; anything else is kept). Tested on stand-ins; observed once on real Pi 1.8.0 (LOCAL-MODEL: qwen3:0.6b through Ollama, throwaway `PI_CODING_AGENT_DIR`): the allowed file loaded and its tool was called, a foreign and a second `--extension` and a wrong hash were refused, a file changed after open refused the next fork and rollback, and a fork at a turn left one new file where it left two before. Not built: the core writing Orbyn's extension file and sending these options.
+
+Observed once against real `@earendil-works/pi-coding-agent` 1.8.0 (2026-12-05) with a local model (qwen3:0.6b through Ollama), the host unmodified: `models`, open, two turns, `readHistory`, `usage`, `fork`, `rollback`, and an `--extension` tool that sent an environment bearer to a local endpoint. 1.8.0 has `get_entries` and sends `agent_settled`; 0.73.1 (deprecated package) has neither, so the host refuses a Pi without `get_entries` as `PiTooOld` and settles after `agent_end` when no `agent_settled` follows. `get_messages` on 1.8.0 starts with a `system` message (`sections`). Sessions are JSONL under `<PI_CODING_AGENT_DIR>/sessions/--<cwd with / as ->--/<ISO timestamp>_<uuidv7>.jsonl`: a `session` header line (`version` 3, `id`, `timestamp`, `cwd`), then entries with `id` and `parentId` (`model_change`, `thinking_level_change`, `message`). Pi writes the file only after the first assistant message, and `--fork` with a cut leaves a full copy of the source beside the cut one, which the host now removes.
+
+Observed without a credential on 2026-12-05 with the host unmodified (official npm package `@earendil-works/pi-coding-agent`, https://www.npmjs.com/package/@earendil-works/pi-coding-agent, installed with `--ignore-scripts` into a throwaway folder and an isolated `HOME`, both removed afterwards; 0.80.5, 1.0.0 and 1.8.0): `get_state` answers a placeholder model (`unknown`, `reasoning` false, `thinkingLevel` `off`), `get_available_models` answers `{models: []}` (so `models` answers an empty list, host-wide and for an open session), `usage` zero counters, `readHistory` `[]`, and a prompt fails with Pi's text "No API key found for the selected model." plus "Use /login to log into a provider via OAuth or API key." and the paths of its `providers.md` and `models.md`; the host's `send` answers `PiRpcError` and no run starts. 0.80.5, the minimum, has `get_entries` and opens. The recorded 1.0.0 model has `type: "chat"`; the placeholder has none (the host reads neither). `hello.sdk.version` is the constant `1.0.0` whatever Pi is installed. MCP injection stays unbuilt: an extension is a file loaded with `--extension <path>` exporting a default function that takes Pi's extension API, and 1.8.0 also reads MCP servers from `~/.pi/agent/mcp.json` (the project's `.pi/mcp.json` after trust); 0.80.5 has no built-in MCP.
 
 Not done, so Planned: any run against a real `pi` or model turn (nothing here has run against one; the meaning of `--approve` in Pi is unobserved,
 which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
 unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
-bridge); `models` and `usage` (Pi's `get_available_models` is used only to resolve a model slug; `usage.ts`, `modelCapabilities.ts`, `status.ts`);
-text generation (`textGeneration.ts`); `readHistory` (`get_messages`); `fork` and `open` `operation: "fork"`; attachments and images; slash commands
+bridge); the account-wide `usage.ts` reader of Pi's session files (not an RPC; `usage` here is per session); the core reading the `models` result (the host answers it, see the protocol; `textGeneration.ts`, `modelCapabilities.ts` beyond the thinking levels and the `get_commands` skills probe are not ported);
+text generation (`textGeneration.ts`); `open` `operation: "fork"` (the core's contract for it is unsettled) and T3's recovery of a fork target from sibling session files; images on a steer; slash commands
 and skills discovery (`get_commands`); holding a prompt while Pi compacts on its own (Pi refuses prompts then; the send fails); subagent and async-run
 widgets; rollback targets inside a run (a steered message is a turn of its own after a resume); Windows launchers (`.cmd` under `cmd.exe`) are
 unit tested with injected platform checks only, no Windows run.

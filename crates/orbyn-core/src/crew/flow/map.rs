@@ -168,6 +168,7 @@ impl Core {
                 effort: None,
                 state: None,
                 quiet: FlowQuiet::Active,
+                branch: None,
                 working: None,
                 engine_status: engine_status(&engine),
                 subagents: if statuses.get(&engine).is_some_and(|(_, native)| *native) {
@@ -208,6 +209,7 @@ impl Core {
                 effort: route.as_ref().map(|r| wire_name(&r.effort)),
                 state: Some(task.state.clone()),
                 quiet: quiet_of(&task.state, idle),
+                branch: super::artifacts::published_branch(&self.store, &[&task.id], &scrub)?,
                 working: flow_working(working(&task.state, latest_fix.as_deref())),
                 engine_status: engine_status(&engine),
                 subagents: if statuses.get(&engine).is_some_and(|(_, native)| *native) {

@@ -325,6 +325,24 @@ async fn stopped_after_retries(service: &Service, task: &str) -> Value {
     panic!("the crew task did not stop in time: {page}");
 }
 
+/// The repository's lessons once there is one: the core writes a repeated-failure lesson after the
+/// task is stored as stopped, so a read right at the stop can come first.
+async fn lessons_once_written(service: &Service, query: &str) -> Value {
+    let path = format!("/api/crew/lessons?{query}");
+    for _ in 0..2_400 {
+        let lessons = service.json(&path).await;
+        if lessons["lessons"]
+            .as_array()
+            .is_some_and(|list| !list.is_empty())
+        {
+            return lessons;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let lessons = service.json(&path).await;
+    panic!("no lesson was written in time: {lessons}");
+}
+
 /// The worker prompts the fake Claude engine recorded for `task`, in order: every prompt whose
 /// text carries the task's trailer, which only the first prompt does.
 fn first_worker_prompt(service: &Service, task: &str) -> String {
@@ -398,7 +416,7 @@ async fn a_failure_repeated_on_two_crew_tasks_writes_a_lesson_a_third_brief_carr
     stopped_after_retries(&service, &second).await;
     assert_ne!(first, second);
 
-    let lessons = service.json(&format!("/api/crew/lessons?{repo}")).await;
+    let lessons = lessons_once_written(&service, &repo).await;
     let list = lessons["lessons"].as_array().expect("a lessons list");
     assert_eq!(list.len(), 1, "one lesson from the two tasks: {lessons}");
     let lesson = &list[0];

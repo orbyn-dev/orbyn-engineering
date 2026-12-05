@@ -7,6 +7,17 @@
 //! the prompt asks for, calls `crew_report` with the new commit, and answers with the
 //! tool's own reply. Without the directive every engine turn behaves as it did.
 //!
+//! `[crew-worker-call:<tool>]<json args>[/crew-worker-call]` (one or more) is a worker turn
+//! that only calls those tools over its own MCP and answers with what each replied, so a spec
+//! can read what a worker is refused. It writes, commits and reports nothing. The core writes
+//! the brief into the prompt as JSON, so the arguments may arrive with escaped quotes.
+//!
+//! `[crew-approvals:<input> ;; <input> ...]` makes the worker send those Bash commands, in order, to the
+//! approval tool the same way a real engine does, before anything else. The core decides each one (a hard
+//! rule, the injection scan, the denial counts), so a spec can trip `too_many_denials` with refused commands
+//! or `injection_suspected` with a command whose text reads as injected instructions. The marker works
+//! alone or with a `[crew-worker:...]` directive; the worker then goes on to its commit and report.
+//!
 //! A real worker remembers its brief, so the core's retry and change-of-approach prompts
 //! (`retry_prompt`, `change_prompt` in the core's `crew/settle.rs`) carry no brief and no
 //! directive. The fake remembers it the same way: the first turn saves its file, summary and
@@ -22,6 +33,10 @@ use serde_json::{Value, json};
 use crate::shared::{command, mcp_call};
 
 const DIRECTIVE: &str = "[crew-worker:";
+const CALL: &str = "[crew-worker-call:";
+const CALL_END: &str = "[/crew-worker-call]";
+const APPROVALS: &str = "[crew-approvals:";
+const APPROVAL_SEPARATOR: &str = ";;";
 const WORKER_PROMPT: &str = "<crew-brief trust=\"data\">";
 const TRAILER: &str = "Orbyn-Task: ";
 const AUTHOR_NAME: &str = "Orbyn Fake Worker";
@@ -29,11 +44,14 @@ const AUTHOR_EMAIL: &str = "fake-worker@example.invalid";
 const CONTENT: &str = "written by the crew worker\n";
 /// Where the worker's record of its first turn lives, inside the checkout's Git folder.
 const RECORD: &str = "orbyn-fake-crew-worker.json";
-/// The words of the core's two follow-up prompts after a failed check, which name no brief.
+/// How the core's follow-up prompts after a failed check begin (`retry_prompt`, `change_prompt` and
+/// the withheld-details message, all in the core's `crew/settle.rs`). They name no brief.
+/// They are matched at the start, so a lead's `crew_start` arguments that only quote these words
+/// are never taken for one.
 const RETRY_PROMPTS: [&str; 3] = [
     "Verification failed. Fix this and call crew_report again.",
     "Verification failed. The details are withheld; fix your work and call crew_report again.",
-    "Take a different approach, then call crew_report again.",
+    "The same failure happened twice, so repeating the same approach will not help.",
 ];
 
 /// One worker turn: what the first prompt's directive and trailer said, and which round this is.
@@ -44,17 +62,41 @@ struct Turn {
     round: u32,
 }
 
-/// Whether `prompt` is a turn this worker takes: a first prompt with a directive, or the core's
-/// retry or change-of-approach prompt to a worker that already took one.
+/// Whether `prompt` is one of the core's follow-up prompts to a worker after a failed check.
+fn is_retry(prompt: &str) -> bool {
+    let prompt = prompt.trim_start();
+    RETRY_PROMPTS.iter().any(|words| prompt.starts_with(words))
+}
+
+/// Whether `prompt` is a turn this worker takes: a first prompt with a directive, a tool-call or
+/// approval marker, or the core's retry or change-of-approach prompt to a worker that already
+/// took a turn.
 pub(crate) fn applies(prompt: &str) -> bool {
-    prompt.contains(DIRECTIVE) || RETRY_PROMPTS.iter().any(|words| prompt.contains(words))
+    prompt.contains(DIRECTIVE)
+        || prompt.contains(CALL)
+        || prompt.contains(APPROVALS)
+        || is_retry(prompt)
 }
 
 /// Runs the directive in `prompt`, if this is a worker prompt that carries one, and
 /// returns the text `crew_report` answered with. `None` leaves the engine's answer alone.
 pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
     let turn = if prompt.contains(WORKER_PROMPT) {
-        let (file, summary) = directive(prompt)?;
+        let calls = calls(prompt);
+        if !calls.is_empty() {
+            let url = mcp_url.expect("a crew worker directive needs the run's MCP URL");
+            return Some(run_calls(&calls, url));
+        }
+        let requests = approvals(prompt);
+        let asked = if requests.is_empty() {
+            None
+        } else {
+            let url = mcp_url.expect("a crew worker approval list needs the run's MCP URL");
+            Some(send_approvals(url, &requests))
+        };
+        let Some((file, summary)) = directive(prompt) else {
+            return asked;
+        };
         let trailer = trailer(prompt)?;
         let checkout = checkout();
         let turn = Turn {
@@ -65,7 +107,7 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
         };
         save(&checkout, &turn);
         turn
-    } else if RETRY_PROMPTS.iter().any(|words| prompt.contains(words)) {
+    } else if is_retry(prompt) {
         // The core's retry words: the worker's own record says what it was asked to do. A lead
         // prompt that only carries the directive text has neither this wording nor a worker.
         let checkout = checkout();
@@ -172,6 +214,95 @@ fn load(checkout: &str) -> Option<Turn> {
     })
 }
 
+/// Calls each tool in turn and returns one line per call, `<tool>: <reply text>`, which is
+/// the tool's own answer whether it ran or was refused.
+fn run_calls(calls: &[(&str, Value)], url: &str) -> String {
+    let mut lines = Vec::new();
+    for (id, (tool, arguments)) in calls.iter().enumerate() {
+        let (_, reply) = mcp_call(
+            url,
+            id as u64 + 1,
+            "tools/call",
+            json!({ "name": tool, "arguments": arguments }),
+        );
+        let text = reply
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .map_or_else(|| reply.to_string(), str::to_owned);
+        let failed = reply
+            .pointer("/result/isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        lines.push(format!("{tool} error={failed}: {text}"));
+    }
+    lines.join("\n")
+}
+
+/// The inputs in `[crew-approvals:a ;; b]`, in order, trimmed, empty ones dropped.
+pub(crate) fn approvals(prompt: &str) -> Vec<String> {
+    let Some(rest) = prompt.split(APPROVALS).nth(1) else {
+        return Vec::new();
+    };
+    let Some((body, _)) = rest.split_once(']') else {
+        return Vec::new();
+    };
+    body.split(APPROVAL_SEPARATOR)
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Sends each command as a `Bash` approval request, one after the other, and answers with the decisions
+/// the core gave (`allow` or `deny`, and its words), one line per request.
+fn send_approvals(url: &str, requests: &[String]) -> String {
+    let mut lines = Vec::new();
+    for (index, command) in requests.iter().enumerate() {
+        let id = 100 + index as u64;
+        let (_, reply) = mcp_call(
+            url,
+            id,
+            "tools/call",
+            json!({
+                "name": "approve",
+                "arguments": {
+                    "tool_name": "Bash",
+                    "input": { "command": command },
+                    "tool_use_id": format!("toolu_approval_{index}"),
+                },
+            }),
+        );
+        let text = reply
+            .pointer("/result/content/0/text")
+            .and_then(Value::as_str)
+            .unwrap_or("{}");
+        let decision: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        lines.push(format!(
+            "{}: {}",
+            decision["behavior"].as_str().unwrap_or("none"),
+            decision["message"].as_str().unwrap_or("")
+        ));
+    }
+    lines.join("\n")
+}
+
+/// The tool and JSON arguments of every `[crew-worker-call:<tool>]<json>[/crew-worker-call]`.
+/// A call whose arguments are not JSON is left out.
+fn calls(prompt: &str) -> Vec<(&str, Value)> {
+    prompt
+        .split(CALL)
+        .skip(1)
+        .filter_map(|rest| {
+            let (tool, rest) = rest.split_once(']')?;
+            let (arguments, _) = rest.split_once(CALL_END)?;
+            let parsed = serde_json::from_str(arguments)
+                .or_else(|_| serde_json::from_str(&arguments.replace("\\\"", "\"")))
+                .ok()?;
+            Some((tool.trim(), parsed))
+        })
+        .collect()
+}
+
 /// The file and summary in `[crew-worker:<file>:<summary>]`. The file stays a relative
 /// path inside the checkout, and both parts are non-empty.
 fn directive(prompt: &str) -> Option<(&str, &str)> {
@@ -235,6 +366,50 @@ mod tests {
 
         let worker = format!("{WORKER_PROMPT}\nplain worker prompt");
         assert!(run(&worker, Some("http://127.0.0.1:1/mcp/token")).is_none());
+    }
+
+    #[test]
+    fn a_retry_is_the_core_prompt_itself_never_text_a_lead_quotes() {
+        for words in RETRY_PROMPTS {
+            assert!(is_retry(&format!("{words}\n\nwhy it failed")));
+        }
+        let lead = format!(
+            "[mcp-call:crew_start]{{\"brief\":{{\"outcome\":\"{}\"}}}}[/mcp-call]",
+            RETRY_PROMPTS[0]
+        );
+        assert!(!is_retry(&lead));
+    }
+
+    #[test]
+    fn a_call_directive_names_its_tool_and_arguments() {
+        let prompt = format!(
+            "{WORKER_PROMPT}\n{CALL}orbyn_issue_create]{{\"title\":\"x\"}}{CALL_END} {CALL}b]not json{CALL_END}"
+        );
+        assert_eq!(
+            calls(&prompt),
+            vec![("orbyn_issue_create", json!({ "title": "x" }))]
+        );
+        assert!(directive(&prompt).is_none());
+
+        let escaped = format!("{CALL}t]{{\\\"a\\\":1}}{CALL_END}");
+        assert_eq!(calls(&escaped), vec![("t", json!({ "a": 1 }))]);
+    }
+
+    #[test]
+    fn the_approval_list_keeps_its_order_and_drops_empty_items() {
+        let prompt = format!(
+            "{WORKER_PROMPT}\nGo. {APPROVALS}git push origin main ;; ;; echo hi]\nafter ] here"
+        );
+        assert_eq!(approvals(&prompt), ["git push origin main", "echo hi"]);
+        assert!(approvals(&format!("{WORKER_PROMPT}\nno list")).is_empty());
+        assert!(approvals(&format!("{APPROVALS}unterminated")).is_empty());
+    }
+
+    #[test]
+    fn an_approval_list_alone_is_not_a_file_directive() {
+        let prompt = format!("{WORKER_PROMPT}\n{APPROVALS}ls]");
+        assert_eq!(directive(&prompt), None);
+        assert_eq!(approvals(&prompt), ["ls"]);
     }
 
     #[test]

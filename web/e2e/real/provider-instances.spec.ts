@@ -123,6 +123,8 @@ test("instance name conflicts retain the draft until Reload and preserve peers o
 });
 
 test("colour swatches stay inside the dialog on desktop-dark and narrow-light and are keyboard operable", async ({ page }, info) => {
+  // Takes 25 to 35 s on the box, against the 30 s default, so it timed out under full-shard load (issue #2629).
+  test.slow();
   const { service } = await startProject();
   try {
     await seed(service, [local()]); await open(page, service);
