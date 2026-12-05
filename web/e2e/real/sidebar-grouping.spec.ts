@@ -39,6 +39,8 @@ function fixtureFolders(page: Page) {
 }
 
 test("project folders group one repository, split on Separate and honor a checkout override", async ({ page }) => {
+  // Takes 25 to 35 s on the box, against the 30 s default, so it timed out under full-shard load (issue #2629).
+  test.slow();
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${service.page}#/settings/threads`);
   await page.getByRole("switch", { name: "Group threads by project" }).check();
@@ -98,6 +100,8 @@ async function folderMembership(page: Page) {
 }
 
 test("Separate keeps explicit repository overrides and their thread membership after reload", async ({ page }) => {
+  // Takes 25 to 35 s on the box, against the 30 s default, so it timed out under full-shard load (issue #2629).
+  test.slow();
   await page.goto(`${service.page}#/settings/threads`);
   await page.getByRole("switch", { name: "Group threads by project" }).check();
   await page.goto(`${service.page}#/settings/general`);
