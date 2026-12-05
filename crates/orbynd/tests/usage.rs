@@ -3,7 +3,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Options, TempDir, setup, text_of};
+use support::{FAKE, Options, TempDir, setup, text_of};
 
 #[tokio::test]
 async fn claude_subscription_windows_use_control_ipc_without_a_prompt_or_account_data() {
@@ -527,8 +527,52 @@ async fn limits_come_from_the_engine_and_only_where_it_reports_them() {
 #[tokio::test]
 async fn engines_without_an_allowed_limits_route_say_so_and_stay_out_of_the_overview() {
     let dir = TempDir::new();
-    let service = support::Service::start(&dir.path().join("data"), Options::default());
-    for engine in ["antigravity", "opencode", "cursor", "grok"] {
+    // Each engine is only offered when its CLI is on PATH, so a copy of the fake binary stands in
+    // for each one. Without them the checks below could pass because nothing was discovered.
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let engines = [
+        ("antigravity", "agy_acp_server"),
+        ("opencode", "opencode"),
+        ("cursor", "cursor-agent"),
+        ("grok", "grok"),
+    ];
+    for (_, program) in engines {
+        std::fs::copy(
+            FAKE,
+            bin.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .unwrap();
+    }
+    let mut search = vec![bin];
+    search.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let service = support::Service::start(
+        &dir.path().join("data"),
+        Options {
+            env: vec![(
+                "PATH".into(),
+                std::env::join_paths(search)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            )],
+            ..Options::default()
+        },
+    );
+    let listed = service.json("/api/engines").await;
+    for (engine, program) in engines {
+        assert!(
+            listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == engine),
+            "{engine} ({program}) is discovered, so its absence from the overview means something: {listed}"
+        );
+    }
+    for (engine, _) in engines {
         let response = service
             .get(&format!("/api/engines/{engine}/limits"))
             .send()
@@ -540,7 +584,7 @@ async fn engines_without_an_allowed_limits_route_say_so_and_stay_out_of_the_over
         assert!(body.get("windows").is_none(), "{engine}: {body}");
     }
     let overview = service.json("/api/limits").await;
-    for engine in ["antigravity", "opencode", "cursor", "grok"] {
+    for (engine, _) in engines {
         assert!(!overview.to_string().contains(engine), "{overview}");
     }
     service.stop().await;
