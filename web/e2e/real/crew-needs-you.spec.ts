@@ -16,7 +16,7 @@ import { startProject, type Service } from "./service";
  * draws the card with the same sentence; the Inbox lists one row and the sidebar's Crew count says 1; the Review queue read says
  * `waiting_elsewhere` is `could_not_start` 1 and the Review tab draws "1 more waits for you in the Inbox"; the dashboard read
  * carries it in `live.needs_you` and its Right now row draws "A task that could not start" 1. Then one dismissal through
- * `POST /api/crew/needs-you/dismiss` and one reload per screen: the field is empty, the column says nothing waits, the Inbox is
+ * the Inbox row's own Dismiss button (it asks `POST /api/crew/needs-you/dismiss`) and one reload per screen: the field is empty, the column says nothing waits, the Inbox is
  * empty and the sidebar count is gone, the Review line is gone, the dashboard's row reads zero, and the card sits on the Stopped
  * rail with the refusal sentence while the task is still `needs_person` (nothing behind the item was touched).
  *
@@ -196,13 +196,29 @@ test("one dismissal clears every reader on one reload, and touches nothing behin
   test.setTimeout(180_000);
   await page.setViewportSize(WINDOW);
 
-  const answered = await service.api<{ dismissed: boolean }>(
-    "POST",
-    "/api/crew/needs-you/dismiss",
-    { kind: "could_not_start", id: task },
+  // The Inbox's own Dismiss on the row asks the service: the field, the Inbox and the sidebar count clear together.
+  await page.goto(`${service.page}#/crew/inbox`);
+  const row = page
+    .getByRole("list", { name: "Needs you" })
+    .getByRole("listitem");
+  await expect(row).toHaveCount(1, { timeout: PAGE_READY });
+  await expect(crewCount(page)).toHaveAttribute(
+    "aria-label",
+    "1 thing waits for you",
   );
-  expect(answered.dismissed).toBe(true);
+  await row.getByRole("button", { name: /^Dismiss/ }).click();
+  await expect(
+    page.getByText("Nothing needs you", { exact: true }),
+  ).toBeVisible({ timeout: PAGE_READY });
+  await expect(crewCount(page)).toHaveCount(0);
   expect((await needsYou()).items).toEqual([]);
+
+  // The service took it, not this browser: nothing was kept in local storage.
+  expect(
+    await page.evaluate(() =>
+      window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
+    ),
+  ).toBeNull();
 
   // Inbox and sidebar: empty together after one load.
   await page.goto(`${service.page}#/crew/inbox`);

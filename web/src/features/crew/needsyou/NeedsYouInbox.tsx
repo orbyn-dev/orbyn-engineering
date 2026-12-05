@@ -62,12 +62,14 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
         // The question was asked in the task's lead thread; the row only opens it.
         if (action.key === "open-thread" && item.thread) navigate({ name: "thread", id: item.thread });
       }
-      else if (item.kind === "could_not_start") setAsking({ id: item.ref, name: item.from, kind: action.key === "retry" ? "retry" : "dismiss" });
+      else if (item.kind === "could_not_start" && action.key === "dismiss") state.dismiss(item.id);
+      else if (item.kind === "could_not_start") setAsking({ id: item.ref, name: item.from, kind: "retry" });
       else if (item.kind === "could_not_stop") {
         // Stop again is the person's own cancel of the task, as the Board card's Stop again; Open task goes to the task's page.
         if (action.key === "stop-again") void runWrite("cancel", item.ref, "", state.retry);
         else navigate({ name: "crew", tab: "flow", task: item.ref });
       }
+      else if (item.kind === "manual_check") navigate({ name: "crew", tab: "flow", task: item.ref });
       else if (item.kind === "merge" && action.key === "open-review") navigate({ name: "crew", tab: "review" });
       else if (item.kind === "merge") navigate({ name: "crew", tab: "flow", task: item.ref });
       else if (item.kind === "autonomy") {
