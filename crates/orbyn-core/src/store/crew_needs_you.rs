@@ -41,6 +41,20 @@ pub struct CouldNotStopTask {
     pub since: String,
 }
 
+/// One crew worker's engine question that waits for the person: the task it belongs to, the project of its lead thread, the
+/// worker's own thread (where the question is answered) and the question as asked. It is read from the live pending question, so
+/// it ends with the question.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkerQuestionWait {
+    pub task: CrewTask,
+    pub project_id: Option<String>,
+    pub worker_thread_id: String,
+    pub question_id: String,
+    /// When the question was asked, as RFC 3339.
+    pub since: String,
+    pub questions: Vec<orbyn_contracts::Question>,
+}
+
 /// Whether `one` is a later RFC 3339 time than `other`. A pair that does not parse falls back to the stored strings, which are
 /// written in one format.
 fn later(one: &str, other: &str) -> bool {
@@ -50,6 +64,59 @@ fn later(one: &str, other: &str) -> bool {
 }
 
 impl Store {
+    /// Every open engine question of a crew WORKER run, newest first. The link is the worker's own thread
+    /// (`crew_runs.worker_thread_id`): a question on a lead thread or any other thread is not one. The question must still be
+    /// `pending`, its run must still be waiting on it (`awaiting_approval`) and its task not final, so a question whose run was
+    /// cancelled, timed out or ended is never listed, whatever state its row was left in. `crew` and `project` narrow the query.
+    pub fn crew_worker_questions(
+        &self,
+        crew: Option<&str>,
+        project: Option<&str>,
+    ) -> Result<Vec<WorkerQuestionWait>> {
+        let mut sql = String::from(
+            "SELECT t.*, th.project_id AS lead_project, r.worker_thread_id AS worker_thread,
+                    q.id AS question_id, q.created_at AS asked_at, q.questions AS asked
+             FROM question_requests q
+             JOIN crew_runs r ON r.worker_thread_id = q.thread_id
+             JOIN crew_tasks t ON t.id = r.task_id
+             JOIN runs ru ON ru.id = q.run_id AND ru.state = 'awaiting_approval'
+             LEFT JOIN threads th ON th.id = r.lead_thread_id
+             WHERE q.state = 'pending' AND t.state NOT IN ('passed', 'stopped', 'cancelled')",
+        );
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(crew) = crew {
+            sql.push_str(" AND t.crew_id = ?");
+            args.push(rusqlite::types::Value::Text(crew.to_owned()));
+        }
+        if let Some(project) = project {
+            sql.push_str(" AND th.project_id = ?");
+            args.push(rusqlite::types::Value::Text(project.to_owned()));
+        }
+        sql.push_str(" ORDER BY q.created_at DESC, q.id");
+        let conn = self.reader();
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(args.iter()), |row| {
+                let asked: String = row.get("asked")?;
+                Ok(WorkerQuestionWait {
+                    task: super::crew::task_row(row)?,
+                    project_id: row.get("lead_project")?,
+                    worker_thread_id: row.get("worker_thread")?,
+                    question_id: row.get("question_id")?,
+                    since: row.get("asked_at")?,
+                    questions: serde_json::from_str(&asked).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            0,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// Every task in one of `states`, newest first, with the project of its lead thread. `crew` and `project`
     /// narrow the query itself, so a read scoped to one crew or one repository never loads the other records.
     pub fn crew_tasks_in_states(

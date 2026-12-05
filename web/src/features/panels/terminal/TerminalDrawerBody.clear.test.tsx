@@ -86,6 +86,18 @@ async function clearFromMenu(user: User) {
 }
 
 describe("Clear all blocks", () => {
+  it("clears the thread's own shell when the service lists no tab for it", async () => {
+    // The real service keeps blocks for `main` but does not list it as a terminal; its tab is still drawn.
+    mock.terminals.seed("th", []);
+    mock.terminals.setBlocks("th", "main", [finished("b1", "echo one"), finished("b2", "echo two")], outputs([finished("b1", "echo one"), finished("b2", "echo two")]));
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    await openTabMenu(user, /Terminal/);
+    await clearFromMenu(user);
+    await waitFor(() => expect(clears()).toEqual(["/api/threads/th/terminals/main/blocks"]));
+    await waitFor(() => expect(toasts()).toEqual(["Cleared 2 blocks."]));
+  });
+
   it("offers Clear all blocks… after Copy all output, and one press only asks", async () => {
     const user = await show([finished("b1", "npm test")]);
     await openTabMenu(user);
