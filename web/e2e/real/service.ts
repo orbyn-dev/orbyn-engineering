@@ -242,7 +242,12 @@ export interface Service {
 }
 
 export interface ServiceOptions {
-  /** Opt in to the freshly built production UI, served by this real service. */
+  /**
+   * Which UI the real service serves. `true` is the production build, served by the service itself; `false` is a Vite dev
+   * server. Left out, ORBYN_E2E_BUILT_UI=1 picks the build and anything else the dev server. A build is made once per run by
+   * e2e/global-setup.ts when ORBYN_E2E_BUILT_UI=1 (otherwise `npm run build` first). A spec that needs a dev-only behaviour
+   * (the dev-preview person key under `__ORBYN_PREVIEWS__`, modules imported from `/src`) passes `false`.
+   */
   builtUi?: boolean;
   /** Records only protocol-double launches, for controlled ordering assertions. */
   engineLaunchLog?: string;
@@ -376,8 +381,8 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     XDG_RUNTIME_DIR: join(dir, ".run"), APPDATA: join(dir, ".appdata/roaming"), LOCALAPPDATA: join(dir, ".appdata/local"),
   };
   for (const path of Object.values(profile)) mkdirSync(path, { recursive: true, mode: 0o700 });
-  const ui = options.builtUi ? resolve(WEB, "dist") : null;
-  if (ui && !existsSync(join(ui, "index.html"))) throw new Error("Build this checkout's production UI first: npm run build");
+  const ui = (options.builtUi ?? process.env.ORBYN_E2E_BUILT_UI === "1") ? resolve(WEB, "dist") : null;
+  if (ui && !existsSync(join(ui, "index.html"))) throw new Error("Build this checkout's production UI first: npm run build (ORBYN_E2E_BUILT_UI=1 builds it once per run)");
   const service = spawn(BIN, ["serve", "--data-dir", join(dir, "data"), "--workspace-url", makeLibrary(dir), ...(options.parentStdin ? ["--parent-stdin"] : []), ...(ui ? ["--ui-dir", ui] : [])], {
     // A home of its own, so no real engine history or login is read.
     env: { ...inherited, ...profile, ...engines, ...(options.crewPreview ? { ORBYN_CREW_PREVIEW: "1" } : {}), ...(options.backgroundWatchIntervalSecs ? { ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS: String(options.backgroundWatchIntervalSecs) } : {}), ...(options.seedProposals ? { ORBYN_DEV_SEED_PROPOSALS: "1" } : {}), ...(options.seedMerges ? { ORBYN_DEV_SEED_MERGES: "1" } : {}), ...(options.keychainUnavailable ? { ORBYN_E2E_KEYCHAIN_UNAVAILABLE: "1" } : {}), ...(options.issues ? { ORBYN_ISSUES: "1" } : {}), ...(options.multiRepo ? { ORBYN_MULTI_REPO: "1" } : {}), ...(options.engineHost ? { ORBYN_ENGINE_HOST: options.engineHost.program, ...(options.engineHost.claude === false ? { ORBYN_ENGINE_HOST_CLAUDE: "0" } : {}), ...(options.engineHost.acp ? { ORBYN_ENGINE_HOST_ACP: "1" } : {}) } : {}), ...(options.env ?? {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ...(options.enforcePersonKey ? {} : { ORBYN_DEV_DISABLE_PERSON_KEY: "1" }), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
