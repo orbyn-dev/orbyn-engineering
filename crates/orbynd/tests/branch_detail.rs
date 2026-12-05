@@ -262,8 +262,14 @@ async fn a_branch_is_pushed_without_a_thread() {
     let repo = checkout(&dir);
     commit_on_branch(&repo);
     let origin = dir.path().join("origin.git");
-    run_git(dir.path(), &["init", "-q", "--bare", origin.to_str().unwrap()]);
-    run_git(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    run_git(
+        dir.path(),
+        &["init", "-q", "--bare", origin.to_str().unwrap()],
+    );
+    run_git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
     let project = service.project(&repo, true).await;
 
     let (status, body) = service
@@ -276,8 +282,15 @@ async fn a_branch_is_pushed_without_a_thread() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["phases"][0]["name"], "push", "{body}");
     assert_eq!(body["phases"][0]["ok"], true, "{body}");
-    let (_, after) = detail(&service, &project, "feat/login").await;
-    assert_eq!(after["remote_ref"], "origin/feat/login", "{after}");
+    // The remote itself holds the branch (the page's own read would ask a forge, which a bare folder remote has none of).
+    let heads = std::process::Command::new("git")
+        .args(["ls-remote", "--heads", origin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&heads.stdout).contains("refs/heads/feat/login"),
+        "{heads:?}"
+    );
 }
 
 /// A refused push is an answer with the failed phase, not a server error; an unknown branch is 404; a bad name is 400.
@@ -289,13 +302,25 @@ async fn a_branch_action_refuses_what_it_cannot_do() {
     let path = format!("/api/projects/{project}/branches/action");
 
     // No `origin` remote at all.
-    let (status, body) = service.send(&path, serde_json::json!({ "branch": "feat/login", "push": true })).await;
+    let (status, body) = service
+        .send(
+            &path,
+            serde_json::json!({ "branch": "feat/login", "push": true }),
+        )
+        .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["phases"][0]["ok"], false, "{body}");
 
-    let (status, body) = service.send(&path, serde_json::json!({ "branch": "feat/nothing", "push": true })).await;
+    let (status, body) = service
+        .send(
+            &path,
+            serde_json::json!({ "branch": "feat/nothing", "push": true }),
+        )
+        .await;
     assert_eq!(status, 404, "{body}");
 
-    let (status, body) = service.send(&path, serde_json::json!({ "branch": "-x", "push": true })).await;
+    let (status, body) = service
+        .send(&path, serde_json::json!({ "branch": "-x", "push": true }))
+        .await;
     assert_eq!(status, 400, "{body}");
 }

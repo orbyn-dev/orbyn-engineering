@@ -7,9 +7,10 @@ use axum::extract::{MatchedPath, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use orbyn_contracts::{
-    AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull, EditPullComment, GeneratePullGuide,
-    MergePull, PullAction, PullDetailsRequest, ReactPullComment, ResolvePullThread, SetFilesViewed,
-    SetPullPeople, StackAction, SubmitReview, UpdatePull, WorkOnPull,
+    AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull, EditPullComment,
+    GeneratePullGuide, MergePull, PullAction, PullDetailsRequest, ReactPullComment,
+    ResolvePullThread, SetFilesViewed, SetPullPeople, StackAction, SubmitReview, UpdatePull,
+    WorkOnPull,
 };
 use orbyn_core::source_control::forge::PullFilter;
 
@@ -193,7 +194,9 @@ async fn branch_action(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<BranchAction>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.branch_action(&id, &body, LOCAL_USER).await?))
+    Ok(Json(
+        state.core.branch_action(&id, &body, LOCAL_USER).await?,
+    ))
 }
 
 pub async fn detail(

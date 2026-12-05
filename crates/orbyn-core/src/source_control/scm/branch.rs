@@ -18,19 +18,30 @@ use crate::source_control::git::{git, text};
 const BASES: [&str; 4] = ["origin/main", "origin/master", "main", "master"];
 
 async fn resolves(cwd: &Path, name: &str) -> bool {
-    git(cwd, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])
-        .await
-        .is_ok()
+    git(
+        cwd,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ],
+    )
+    .await
+    .is_ok()
 }
 
 /// The branch this one would merge into, as a ref that exists: `origin`'s default branch, else
 /// `main` or `master`. A branch is never its own base, so the default branch itself has none.
 async fn base_of(cwd: &Path, branch: &str) -> Option<String> {
-    let default = git(cwd, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
-        .await
-        .ok()
-        .map(|raw| text(&raw))
-        .filter(|name| !name.is_empty());
+    let default = git(
+        cwd,
+        &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"],
+    )
+    .await
+    .ok()
+    .map(|raw| text(&raw))
+    .filter(|name| !name.is_empty());
     let own = format!("origin/{branch}");
     for name in default.iter().map(String::as_str).chain(BASES) {
         if name != branch && name != own && resolves(cwd, name).await {
@@ -52,8 +63,14 @@ pub(super) async fn branch_changes(cwd: &Path, branch: &str, tip: &str) -> Optio
         let mut parts = line.split('\t');
         files += 1;
         // A binary file counts as a file and shows `-` for its lines.
-        additions += parts.next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-        deletions += parts.next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        additions += parts
+            .next()
+            .and_then(|n| n.parse::<u32>().ok())
+            .unwrap_or(0);
+        deletions += parts
+            .next()
+            .and_then(|n| n.parse::<u32>().ok())
+            .unwrap_or(0);
     }
     Some(BranchChanges {
         base,
@@ -66,7 +83,12 @@ pub(super) async fn branch_changes(cwd: &Path, branch: &str, tip: &str) -> Optio
 /// `fix/login-page` as words: `Fix login page`.
 fn spelled(branch: &str) -> String {
     let words = branch.replace(['/', '-', '_'], " ");
-    let mut chars = words.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect::<Vec<_>>();
+    let mut chars = words
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect::<Vec<_>>();
     if let Some(first) = chars.first_mut() {
         *first = first.to_ascii_uppercase();
     }
@@ -82,7 +104,11 @@ pub(super) async fn drafted_title(
     tip: &str,
 ) -> String {
     if let Some(changes) = changes
-        && let Ok(raw) = git(cwd, &["log", "--format=%s", &format!("{}..{tip}", changes.base)]).await
+        && let Ok(raw) = git(
+            cwd,
+            &["log", "--format=%s", &format!("{}..{tip}", changes.base)],
+        )
+        .await
         && let Some(subject) = text(&raw).lines().rfind(|line| !line.trim().is_empty())
     {
         return subject.trim().to_owned();
@@ -137,7 +163,15 @@ impl Core {
             let outcome = async {
                 let forge = forge_of(cwd).await?;
                 self.ensure_host_enabled(forge)?;
-                create_pull(forge, cwd, branch, &title, &draft.body, draft.base.as_deref()).await
+                create_pull(
+                    forge,
+                    cwd,
+                    branch,
+                    &title,
+                    &draft.body,
+                    draft.base.as_deref(),
+                )
+                .await
             }
             .await
             .map(Some);
