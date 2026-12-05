@@ -426,7 +426,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   `DeviceToolsState.controls` lists (a control a platform lacks is hidden, never disabled): an iPhone has no Reduce motion, Android has
   no Bold text, and Android has no Push. Each press sends one typed `DeviceToolChange` on `PUT /api/devices/{id}/tools` behind a busy
   guard, and the answer's state is what the drawer shows next; a field the service could not read is `null` and reads Unknown. Text is
-  the one 12-step scale, Default at step 3 on Android and at step 4 on iOS (step 4 reads "Large (Default)", step 3 "Medium", and the Default button sets the platform's own step), and iOS step 12 says it is the same as step 11. Location keeps both coordinate fields
+  the one 12-step scale, Default at step 3 on Android and at step 4 on iOS (step 4 reads "Large (Default)", step 3 "Medium", and the Default button sets the platform's own step). Every iOS step is its own category, so no step carries a repeated-size note. Location keeps both coordinate fields
   empty until something is remembered; Android refuses a clear with the service's sentence. Permission rows read `<app> · Unknown`
   with "Orbyn can’t read these back from the device." Push counts the payload against 4,000, lists the installed apps the state reports,
   checks for an `aps` object before sending, and shows only "Sent." or the fixed refusal. A `404` read means an older service: the drawer

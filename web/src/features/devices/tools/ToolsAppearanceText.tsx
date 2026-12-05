@@ -81,9 +81,6 @@ export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProp
           <div className="dt-row-label">
             <b>Text size</b>
             <ValueText value={step === null ? null : textStepLabel(step, platform)} />
-            {platform === "ios" && step === TEXT_STEP_COUNT ? (
-              <small className="dt-value">Same size as step 11 on iOS.</small>
-            ) : null}
           </div>
           {canWrite ? (
             <div className="dt-seg" role="group" aria-label="Text size">

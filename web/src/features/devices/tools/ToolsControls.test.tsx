@@ -98,20 +98,14 @@ it("steps iOS text with Default at step 4, Large (Default)", async () => {
   ]);
 });
 
-it("draws every step name 1 to 12 and the iOS step-12 note", async () => {
+it("draws every iOS step name 1 to 12 with no repeated-size note", async () => {
   for (let step = 1; step <= 12; step += 1) {
     const { view } = renderDrawer("text", "ios", { text: { step, name: "ignored", bold: null } });
     expect(await screen.findByText(`${textStepName(step, "ios")} · step ${step} of 12`)).toBeVisible();
-    if (step === 12) expect(screen.getByText("Same size as step 11 on iOS.")).toBeVisible();
+    expect(screen.queryByText(/Same size as step/)).toBeNull();
     view.unmount();
     setDeviceToolsApi(null);
   }
-});
-
-it("does not draw the iOS step-12 note on Android", async () => {
-  renderDrawer("text", "android", { text: { step: 12, name: "Accessibility 5", bold: null } });
-  expect(await screen.findByText("Accessibility 5 · step 12 of 12")).toBeVisible();
-  expect(screen.queryByText("Same size as step 11 on iOS.")).toBeNull();
 });
 
 it("shows the location empty state with both fields empty and Set disabled", async () => {
