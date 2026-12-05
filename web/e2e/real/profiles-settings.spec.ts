@@ -24,7 +24,7 @@ test("duplicate a built-in, rename the copy and delete it from the profiles list
   const writes: string[] = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
-    if (request.method() !== "GET" && path.startsWith("/api/profiles")) writes.push(`${request.method()} ${path.replace(/[0-9a-f-]{8,}/g, ":id")}`);
+    if (request.method() !== "GET" && path.startsWith("/api/profiles") && !path.endsWith("/check")) writes.push(`${request.method()} ${path.replace(/[0-9a-z]{20,}/g, ":id")}`);
   });
   await page.goto(`${service.page}#/settings/crew`);
   // No saved profile yet: the built-ins are offered as starting points, and the empty state has no list.
