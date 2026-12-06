@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pullsApi } from "./pulls";
+import { pullsApi, pullsIn } from "./pulls";
 
 interface Call {
   method: string | undefined;
@@ -187,6 +187,25 @@ describe("the pull request resources", () => {
       ["POST", "/api/threads/t%201/pulls/4/watch?repo_id=r%2F1"],
       ["DELETE", "/api/threads/t%201/pulls/4/watch"],
       ["DELETE", "/api/threads/t%201/pulls/4/watch?repo_id=r%2F1"],
+    ]);
+  });
+});
+
+describe("the review guide and Work on this of a second repository", () => {
+  it("name the repository on every call and send nothing extra for the project's own", async () => {
+    const seen = stub({});
+    const second = pullsIn("r 2");
+    await second.guide("p 1", 7);
+    await second.writeGuide("p 1", 7, "claude");
+    await second.askAboutStop("p 1", 7, "claude", 2);
+    await second.work("p 1", 7, "claude");
+    await pullsIn().guide("p 1", 7);
+    expect(seen()).toEqual([
+      { method: "GET", url: "/api/projects/p%201/pulls/7/guide?repo_id=r%202", body: undefined },
+      { method: "POST", url: "/api/projects/p%201/pulls/7/guide?repo_id=r%202", body: { engine: "claude" } },
+      { method: "POST", url: "/api/projects/p%201/pulls/7/guide/ask?repo_id=r%202", body: { engine: "claude", stop: 2 } },
+      { method: "POST", url: "/api/projects/p%201/pulls/7/work?repo_id=r%202", body: { engine: "claude" } },
+      { method: "GET", url: "/api/projects/p%201/pulls/7/guide", body: undefined },
     ]);
   });
 });
