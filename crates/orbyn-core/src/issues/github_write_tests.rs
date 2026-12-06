@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 type Calls = Arc<Mutex<Vec<(Vec<String>, Option<String>)>>>;
 /// One scripted `gh` call: its arguments and, when it reads one, the JSON body it sent.
 type GhAnswer = Arc<dyn Fn(Forge, &Path, &[&str], Option<&str>) -> Result<String> + Send + Sync>;
+/// One named failure-or-truncation reply factory for a scripted `gh` write case.
+type ReplyCase = (&'static str, fn() -> Result<String>);
 
 fn calls() -> Calls {
     Arc::new(Mutex::new(Vec::new()))
@@ -179,7 +181,7 @@ async fn a_create_that_gets_no_answer_says_the_issue_was_possibly_created() {
 #[tokio::test]
 async fn a_create_with_a_dropped_connection_or_truncated_reply_stays_possibly_created_and_never_retries()
  {
-    let cases: [(&str, fn() -> Result<String>); 4] = [
+    let cases: [ReplyCase; 4] = [
         ("eof", || {
             Err(CoreError::Git(
                 "Post \"https://api.github.com/repos/acme/app/issues\": unexpected EOF secret-detail"
@@ -1488,7 +1490,7 @@ async fn candidates_say_when_there_were_more_than_the_two_hundred_kept() {
 
 #[tokio::test]
 async fn comment_react_update_and_set_state_timeout_and_drop_without_retrying() {
-    let cases: [(&str, fn() -> Result<String>); 4] = [
+    let cases: [ReplyCase; 4] = [
         ("timeout", || {
             Err(CoreError::Git(
                 "gh did not finish in time. secret-detail".into(),
