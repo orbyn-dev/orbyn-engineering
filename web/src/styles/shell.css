@@ -224,7 +224,9 @@
   z-index: 7;
   inset: 0;
   background: var(--color-backdrop);
+  transition: opacity var(--m-slow) var(--m-out);
 }
+@starting-style { .drawer-scrim { opacity: 0; } }
 .shell[data-layout="small"] > .titlebar {
   z-index: auto;
 }
@@ -310,6 +312,7 @@
   color: var(--color-textSoft);
   font-size: var(--text-small);
   text-decoration: none;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 .nav-row:hover {
   background: var(--color-rowHover);
@@ -778,6 +781,7 @@ li[data-highlight] .thread-row {
   border-radius: 6px;
   color: var(--color-muted);
   opacity: 0;
+  transition: opacity var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 .folder-head:hover > .folder-new,
 .folder-head:has(:focus-visible) > .folder-new {
@@ -884,9 +888,6 @@ li[data-highlight] .thread-row {
 .group + .group {
   margin-top: 3px;
 }
-.group-head {
-  transition: color var(--m-fast);
-}
 [data-panel-motion="on"] .sidebar {
   transition: translate var(--panel-duration) var(--ease-drawer);
 }
@@ -895,6 +896,7 @@ li[data-highlight] .thread-row {
     translate: -32px 0;
   }
 }
+@media (prefers-reduced-motion: reduce) { @starting-style { [data-panel-motion="on"] .sidebar { opacity: 0; translate: none; } } }
 .group-list {
   margin-top: 5px;
 }
@@ -910,6 +912,7 @@ li[data-highlight] .thread-row {
   color: var(--color-muted);
   font-size: var(--text-label);
   cursor: pointer;
+  transition: color var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io);
 }
 .group-head:hover {
   color: var(--color-text);
@@ -1166,6 +1169,7 @@ details[open] > summary > .chev {
   color: var(--color-muted);
   font-size: var(--text-small);
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 .route-tabs button:hover {
   color: var(--color-text);
@@ -1346,6 +1350,9 @@ details[open] > summary > .chev {
   z-index: 40;
   text-align: left;
 }
+.filter-popup, .hero-picker { transition: opacity var(--m-base) var(--m-out), translate var(--m-base) var(--m-out), scale var(--m-base) var(--m-out); }
+@starting-style { .filter-popup, .hero-picker { opacity: 0; translate: 0 -4px; scale: 0.98; } }
+@media (prefers-reduced-motion: reduce) { @starting-style { .filter-popup, .hero-picker { opacity: 0; translate: none; scale: none; } } }
 
 /* Number badges while the jump modifier is held. */
 [data-jump-hint]::after {

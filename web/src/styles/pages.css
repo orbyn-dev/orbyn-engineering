@@ -74,6 +74,9 @@
   color: var(--color-textSoft);
   font-size: var(--text-nav);
   text-decoration: none;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
 }
 .settings-nav .settings-search-result {
   flex-direction: column;
@@ -241,6 +244,10 @@ p.settings-scope {
   color: var(--color-text);
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io),
+    box-shadow var(--m-fast) var(--m-io);
 }
 .layout-card[aria-checked="true"] {
   box-shadow: inset 0 0 0 2px var(--color-primary);
