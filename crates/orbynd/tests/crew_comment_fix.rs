@@ -8,7 +8,7 @@
 //! commits are real); a merge made by a passed crew task is the separate case of #2623. A worker
 //! needs the macOS restriction; elsewhere the core refuses one before it starts.
 
-#![cfg(all(target_os = "macos", debug_assertions))]
+#![cfg(all(any(target_os = "macos", target_os = "linux"), debug_assertions))]
 
 mod support;
 
@@ -23,6 +23,8 @@ fn git(cwd: &Path, args: &[&str]) -> String {
 }
 
 fn options(checkout: &Path) -> Options {
+    let claude = checkout.parent().unwrap().join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
     Options {
         env: vec![
             ("ORBYN_CREW_PREVIEW".to_owned(), "1".to_owned()),
@@ -30,6 +32,10 @@ fn options(checkout: &Path) -> Options {
             (
                 "ORBYN_FAKE_CHECKOUT".to_owned(),
                 checkout.to_string_lossy().into_owned(),
+            ),
+            (
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                claude.to_string_lossy().into_owned(),
             ),
         ],
         ..Options::default()
@@ -82,6 +88,9 @@ async fn passed_task(service: &Service, task: &str) -> Value {
 
 #[tokio::test]
 async fn a_comment_on_a_merge_runs_the_crew_fix_task_to_passed() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     let dir = TempDir::new();
     let checkout = dir.path().join("project");
     std::fs::create_dir_all(&checkout).unwrap();

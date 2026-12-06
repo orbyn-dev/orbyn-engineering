@@ -205,8 +205,10 @@ async fn a_confined_run_the_host_cannot_confine_is_refused_and_never_sent() {
         !log.iter().any(|r| r["type"] == "send"),
         "a refused run was sent: {log:?}"
     );
-    // On macOS the frame was built and the host refused it; elsewhere the core refused first.
-    if cfg!(target_os = "macos") && crate::host::confine::unavailable().is_none() {
+    // On macOS and Linux the frame was built and the host refused it; elsewhere the core refused first.
+    if cfg!(any(target_os = "macos", target_os = "linux"))
+        && crate::host::confine::unavailable().is_none()
+    {
         assert!(
             log.iter()
                 .any(|r| r["type"] == "open" && r["confinement"] == true)

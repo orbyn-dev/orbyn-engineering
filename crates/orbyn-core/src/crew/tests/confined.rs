@@ -7,10 +7,10 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::harness::{Turn, brief, key, world_confined};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use crate::host::confine::UNSUPPORTED_PLATFORM;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn a_worker_run_is_handed_rules_that_deny_the_data_folder_but_not_its_own_run_folder() {
     let w = world_confined(Arc::new(|_, _| Turn::Hang)).await;
@@ -36,7 +36,7 @@ async fn a_worker_run_is_handed_rules_that_deny_the_data_folder_but_not_its_own_
     assert!(rules.allow_write.contains(&repo), "{rules:?}");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn a_codex_home_is_removed_when_its_task_ends() {
     let w = world_confined(Arc::new(|_, _| Turn::Hang)).await;
@@ -54,7 +54,7 @@ async fn a_codex_home_is_removed_when_its_task_ends() {
     assert!(!home.exists(), "the task's private Codex home stayed");
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[tokio::test]
 async fn a_worker_is_refused_where_no_restriction_exists() {
     let w = world_confined(Arc::new(|_, _| Turn::Hang)).await;

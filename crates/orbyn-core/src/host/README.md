@@ -6,7 +6,7 @@ The operating system side: processes, their environment, terminals and the deskt
 | --- | --- |
 | `process` | Child processes as owned resources that die with their owner |
 | `child_env` | What a spawned program inherits, including the login-shell `PATH` |
-| `confine` | The restriction a crew worker's engine process runs under (macOS), and the refusal elsewhere |
+| `confine` | The restriction a crew worker's engine process runs under (macOS `sandbox-exec`; Linux Landlock / `bwrap` — note `bwrap` bind-mounts existing files/dirs and uses an ephemeral `tmpfs` for `fresh` Claude sessions, without phantom-denying nonexistent paths or symlink swaps), and the refusal elsewhere |
 | `presence` | One in-memory record per action of a person's approval given in the desktop app: bound fields, one nonce, 60 seconds, used once |
 | `blocks` | Command blocks: OSC 133/633 marks read from PTY output, bounded redacted text per command, in memory |
 | `terminal` | PTY sessions with bounded scrollback; ConPTY on Windows |

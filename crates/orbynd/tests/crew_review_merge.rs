@@ -4,7 +4,7 @@
 //!
 //! Workers require the macOS restriction; elsewhere the core refuses a worker before it starts.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod support;
 
@@ -222,9 +222,15 @@ fn options(
     gh_state: &Path,
 ) -> Options {
     let path_env = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let claude = checkout.parent().unwrap().join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
     Options {
         env: vec![
             ("ORBYN_CREW_PREVIEW".to_owned(), "1".to_owned()),
+            (
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                claude.to_string_lossy().into_owned(),
+            ),
             (
                 "ORBYN_CREW_REQUIRED_CHECKS".to_owned(),
                 r#"["ci"]"#.to_owned(),
@@ -327,6 +333,9 @@ async fn wait_for_passed(service: &Service, task: &str) -> Value {
 
 #[tokio::test]
 async fn passed_crew_task_merges_and_lands_a_review_queue_row() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     let dir = TempDir::new();
     let (checkout, bare, base_sha) = setup_repos(&dir);
     let (bin, ssh, gh_log, gh_state) = install_forge_stand_ins(&dir, &bare);
