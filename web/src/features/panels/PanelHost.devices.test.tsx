@@ -130,3 +130,27 @@ it("shows no count on the Devices tab when nothing waits", async () => {
   await waitFor(() => expect(tabs()).toContain("Devices"));
   expect(document.querySelector(".ctx-count")).toBeNull();
 });
+
+it("shows the waiting count for several pending requests on the Devices tab and drops it as each is answered", async () => {
+  const first = { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "thread-1" };
+  const second = { id: "req-2", agent: "Claude Code", device: "iPad Pro", thread: "thread-2" };
+  const agent = createAgentDeviceApiMock({ access: true, requests: [first, second] });
+  setAgentApi(agent);
+  setDevicesApi(createDevicesMock());
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  useUi.setState({ panelTab: "devices" });
+  host();
+  const tab = await screen.findByRole("tab", { name: "Devices, 2 requests waiting" });
+  expect(tab).toHaveTextContent("2");
+
+  const user = userEvent.setup();
+  const buttons = await screen.findAllByRole("button", { name: "Allow once" });
+  expect(buttons).toHaveLength(2);
+  await user.click(buttons[0]!);
+  await screen.findByRole("tab", { name: "Devices, 1 request waiting" });
+  expect(document.querySelector(".ctx-count")).toHaveTextContent("1");
+  expect(agent.writes).toEqual([{ type: "answer", id: "req-1", decision: "once" }]);
+
+  await user.click(screen.getByRole("button", { name: "Allow once" }));
+  await waitFor(() => expect(document.querySelector(".ctx-count")).toBeNull());
+});

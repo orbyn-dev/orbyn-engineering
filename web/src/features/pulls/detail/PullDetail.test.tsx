@@ -856,6 +856,71 @@ describe("the Run tab", () => {
     await show(detail());
     expect(screen.queryByText("Crew run")).toBeNull();
   });
+
+  it("proof-pr: renders Proof from Crew on Summary when Crew Preview is on and opens Run tab via Open the full report", async () => {
+    const fetch = vi.fn((input: unknown) => {
+      const url = String(input);
+      if (url.includes("/api/crew/flow/run-link")) {
+        return Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 }));
+      }
+      if (url.endsWith("/api/crew/flow/tasks/task-redirect/run")) {
+        return Promise.resolve(new Response(JSON.stringify({
+          task: "task-redirect",
+          crew: "crew-redirect",
+          state: "passed",
+          finished: true,
+          checks: [{ label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 1000, proves: "Style.", commit: "abc1234" }],
+          not_verified: ["Mobile callers."],
+          commit: "abc1234",
+          pull: { number: 142, branch: "fix/login", commit: "abc1234", head: "abc1234" },
+          truncated: false,
+        }), { status: 200 }));
+      }
+      if (url.endsWith("/api/crew/flow/tasks/task-redirect")) {
+        return Promise.resolve(new Response(JSON.stringify({
+          crew: "crew-redirect",
+          row: {
+            id: "task-redirect", name: "Fix redirect", kind: "implement", engine: "claude", owner: "Lead",
+            state: "passed", could_not_start: false, resumed: false, round: 1,
+            cells: [{ stage: "checks", state: "done", passed: 1, of: 1 }],
+            created_at: "2026-11-07T12:00:00Z", updated_at: "2026-11-07T12:10:00Z",
+          },
+          brief: { purpose: "Fix redirect", files: [], budget_turns: 10, budget_minutes: 10 },
+          lanes: [{ lane: "Correctness", group: "code", task: "l1", round: 1, state: "passed", engine: "codex", findings: 0, confirmed: 0, unconfirmed: 0 }],
+          findings: [],
+          gates: [],
+          rounds: [{ n: 1, task: "task-redirect", state: "passed" }],
+          truncated: false,
+        }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "missing" }), { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    useConnection.setState({ crewPreview: true });
+    await show(detail({ head_sha: "abc1234" }));
+
+    expect(screen.getByRole("heading", { name: "Proof from Crew" })).toBeInTheDocument();
+    expect(screen.getByText("1 of 1 passed on abc1234")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open the full report" }));
+    expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("proof-none: renders nothing when Crew Preview is off, and renders No proof from Crew on Summary when run-link returns 404", async () => {
+    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
+    vi.stubGlobal("fetch", fetch);
+    await show(detail());
+    expect(screen.queryByRole("heading", { name: "Proof from Crew" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "No proof from Crew" })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+
+    cleanup();
+    useConnection.setState({ crewPreview: true });
+    await show(detail());
+    expect(screen.getByRole("heading", { name: "No proof from Crew" })).toBeInTheDocument();
+    expect(
+      screen.getByText("This pull request wasn't made by a crew, so there is nothing to verify here. You can still run Crew's checks on it."),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("one pull request of the project's second repository", () => {

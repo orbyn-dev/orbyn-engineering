@@ -230,6 +230,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/needs-you/answer",
+        "core crew_answer_bus_question: Preview, non-empty bounded reply (1 to 4000 characters), secret-scanned and key-checked (H2/H1), open worker crew_ask question addressed to lead on a live task, stamped as Lead answer with audit row first, wakes any paused crew_ask call directly and otherwise delivers to the worker; no agent tool; local only",
+    ),
+    (
+        "POST",
         "/api/crew/needs-you/dismiss",
         "core crew_needs_you_dismiss: Preview, a dismissible kind only, the id must be a current item of that kind, the audit row first in the same transaction as the device-local dismissal keyed by the item's since; hides only that item and never touches the task, merge or run; local only",
     ),
@@ -257,6 +262,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/tasks/{id}/prove-head",
         "core crew_prove_head: the person's proof of a passed task's checks on its pull request's current head; no body; the task must be passed with a key and a forge intent the forge numbered (422 unsupported), no live verification, re-run or other proof on the device and a 10 second gap per task (409 task_busy); the intent audit row first, then the forge is asked for the pull request through the origin the intent pinned (the same number, source and target, and open: else 409 task_busy), its head is fetched as an object only and checked out detached in a scratch folder of its own, never the person's checkout or the task's; every command of the key screened as a re-run's is, bounded in time, the outcome row after with counts and the head only; the Evidence is stored keyed to that head in its own table and never as the task's Evidence or Gate, and no state changes; the answer has counts, the head and the ids of refused checks, never a command, output or claim; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/tasks/{id}/checks",
+        "core crew_add_task_check: the person saves a new persistent check definition from a closed task's report after a single confirmation dialog; Preview only, task must be final (409 task_busy if active), validates kind, proves, optional does_not_prove and typed params, refuses secrets, screens any command with N1-N10 and the blast-radius guard, enforces at most 50 saved checks per task, writes crew.task.add_check audit row and crew_task_checks row in one transaction; never modifies crew_answer_keys, crew_evidence or crew_gates and never re-runs checks or starts a worker; no agent tool reaches it; local only",
     ),
     (
         "POST",
@@ -395,6 +405,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/tasks/{id}/artifacts/prune",
+        "core prune_crew_task_artifacts: Preview, valid closed task id and closed linked fix tasks only, deletes local PNG/log blobs without following symlinks and records crew_artifact_prunes + audit row; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/lead/{thread_id}/close",
         "core crew_close_lead: Preview; every non-final task the thread leads is cancelled one by one through the audited cancel with a fixed reason, ids only in the answer; one that ended meanwhile is skipped and one that could not be stopped is named and the loop goes on; the thread's own close or archive proceeds either way; no agent tool reaches it; local only",
     ),
@@ -484,8 +499,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_escapes::writes())
         .merge(super::crew_lessons::writes())
         .merge(super::crew_skill_proposals::writes())
+        .merge(super::crew_tasks::writes())
         .route("/api/crew/tasks/{id}/rerun-checks", post(rerun_checks))
         .route("/api/crew/tasks/{id}/prove-head", post(prove_head))
+        .route("/api/crew/tasks/{id}/checks", post(add_task_check))
         .route(
             "/api/crew/flow/runs/{id}/verify",
             post(super::crew_tasks::verify_run),
@@ -499,6 +516,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
             post(retry_elsewhere),
         )
         .route("/api/crew/tasks/{id}/reassign", post(reassign))
+        .route("/api/crew/needs-you/answer", post(needs_you_answer))
         .route("/api/crew/needs-you/dismiss", post(needs_you_dismiss))
         .route("/api/crew/needs-you/notify", post(needs_you_notify))
         .route("/api/crew/autopilot/digest/claim", post(digest_claim))
@@ -1333,6 +1351,19 @@ async fn needs_you(State(state): State<AppState>) -> ApiResult<impl IntoResponse
     Ok(Json(state.core.crew_needs_you()?))
 }
 
+/// A person answers an open `crew_ask` question directly from the Needs you inbox.
+async fn needs_you_answer(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<wire::NeedsYouAnswerBody>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .crew_answer_bus_question(&body.question_id, &body.answer, "user")
+            .await?,
+    ))
+}
+
 /// A person hides one dismissible inbox item on this device. Nothing behind the item changes.
 async fn needs_you_dismiss(
     State(state): State<AppState>,
@@ -1404,6 +1435,23 @@ async fn prove_head(
         return Err(CoreError::NotFound("route".into()).into());
     }
     Ok(Json(state.core.crew_prove_head(&id, "user").await?))
+}
+
+/// Saves a persistent check definition from a closed task's report without re-running the task.
+async fn add_task_check(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    // The flag first: with it off nothing here exists, and the body is not even read.
+    if !state.core.config.crew_preview {
+        return Err(CoreError::NotFound("route".into()).into());
+    }
+    let body: wire::AddTaskCheckBody = serde_json::from_slice(&body)
+        .map_err(|_| CoreError::Invalid("the body must be a valid check definition".into()))?;
+    Ok(Json(
+        state.core.crew_add_task_check(&id, body, "user").await?,
+    ))
 }
 
 /// A person's answer to one `manual` check of a task: `{ "decision": "pass" | "deny", "note": "..." }`, the note optional. The answer

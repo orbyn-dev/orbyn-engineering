@@ -232,7 +232,7 @@ async fn new_checks_and_old_callbacks_cannot_retarget_staged_consent() {
         "app_update_failed",
         json!({"message":"late r1 failure"}),
     );
-    let shown = updates.app_status(&lock(&updates.known), false);
+    let shown = updates.app_status(&lock(&updates.known), false, None);
     assert_eq!(shown.latest.as_deref(), Some("100.0.0"));
     assert_eq!(shown.release_id.as_deref(), Some("r2"));
     assert_eq!(shown.failed_phase, None);
@@ -421,7 +421,7 @@ async fn a_withdrawn_preflight_returns_to_no_update_without_transfer_or_install(
         .unwrap();
     assert_eq!(lines.try_recv().unwrap()["type"], "download_app_update");
     say(updates, "app_update_none", json!({}));
-    let shown = updates.app_status(&lock(&updates.known), false);
+    let shown = updates.app_status(&lock(&updates.known), false, None);
     assert_eq!(shown.phase, AppUpdatePhase::Idle);
     assert!(shown.latest.is_none());
     assert!(shown.release_id.is_none());
@@ -456,7 +456,7 @@ async fn r1_failure_after_r2_check_names_the_attempt_without_retargeting_consent
     );
     assert_eq!(
         updates
-            .app_status(&lock(&updates.known), false)
+            .app_status(&lock(&updates.known), false, None)
             .failed_version
             .as_deref(),
         Some("99.0.0")
@@ -469,7 +469,7 @@ async fn r1_failure_after_r2_check_names_the_attempt_without_retargeting_consent
         "app_update_failed",
         json!({"message":"late r1 transfer failed","retained":false}),
     );
-    let shown = updates.app_status(&lock(&updates.known), false);
+    let shown = updates.app_status(&lock(&updates.known), false, None);
     assert_eq!(shown.latest.as_deref(), Some("100.0.0"));
     assert_eq!(shown.release_id.as_deref(), Some("r2"));
     assert_eq!(shown.failed_phase, None);

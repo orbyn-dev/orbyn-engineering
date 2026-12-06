@@ -1,10 +1,10 @@
 // Settings › Crew › Device notifications (Crew Designs v140, frames `kc10-notify-settings*`). Black-box through the
 // rendered screen: the network is the mock and the browser's Notification global is the only other stand-in.
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { routeHref } from "../../../product/state/route";
-import { useUi } from "../../../product/state/ui";
+import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { CrewSettingsSection } from "../autopilot/approvals/CrewSettings";
 import { DeviceNotifications } from "./DeviceNotifications";
@@ -23,15 +23,36 @@ class ComputerNotification {
 
 let mock: MockApi;
 
+const ALL_TRIGGERS: CrewNotificationTriggers = {
+  questions: true,
+  approvals: true,
+  blockedMerges: true,
+  failingWatch: true,
+  dailyDigest: true,
+};
+
+const TRIGGER_ROWS: readonly { key: keyof CrewNotificationTriggers; label: string; description: string }[] = [
+  { key: "questions", label: "Questions", description: "Worker or task questions waiting for your answer." },
+  { key: "approvals", label: "Approvals", description: "Command and tool approvals waiting for your decision." },
+  { key: "blockedMerges", label: "Blocked merges", description: "Merges and merge gates waiting on you." },
+  { key: "failingWatch", label: "Failing watch", description: "Watches that turned failing or could not run." },
+  { key: "dailyDigest", label: "Daily digest", description: "Once-a-day summary after your scheduled digest time." },
+];
+
 const toggle = () => screen.getByRole("switch", { name: "Device notifications" });
-const setPrefs = (crewNotifications: boolean, threadNotifications: boolean) =>
-  useUi.setState({ crewNotifications, threadNotifications });
+const triggerSwitch = (label: string) => screen.getByRole("switch", { name: label });
+const setPrefs = (
+  crewNotifications: boolean,
+  threadNotifications: boolean,
+  crewNotificationTriggers: CrewNotificationTriggers = ALL_TRIGGERS,
+) => useUi.setState({ crewNotifications, threadNotifications, crewNotificationTriggers: { ...crewNotificationTriggers } });
 
 beforeEach(() => {
+  localStorage.clear();
   mock = installMockFetch();
   window.location.hash = "";
-  // Every test states both prefs, so no test leans on another one's leftovers.
-  setPrefs(true, true);
+  // Every test states all notification prefs, so no test leans on another one's leftovers.
+  setPrefs(true, true, ALL_TRIGGERS);
   ComputerNotification.permission = "granted";
   vi.stubGlobal("Notification", ComputerNotification);
 });
@@ -133,9 +154,75 @@ describe("Settings › Crew › Device notifications", () => {
     mock.reset("crew");
     render(<CrewSettingsSection />);
     const row = toggle().closest(".dn-row");
-    const digest = screen.getByText("Daily digest").closest(".dg-row");
+    const digest = screen.getByRole("region", { name: "Daily digest" }).closest(".dg-row");
     expect(row).not.toBeNull();
     expect(digest).not.toBeNull();
     expect(row!.compareDocumentPosition(digest!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("renders all 5 notification triggers defaulting On with their descriptions", () => {
+    render(<DeviceNotifications />);
+    const list = screen.getByRole("list", { name: "Notification triggers" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    for (const item of TRIGGER_ROWS) {
+      expect(within(list).getByText(item.label)).toBeVisible();
+      expect(within(list).getByText(item.description)).toBeVisible();
+      const sw = within(list).getByRole("switch", { name: item.label });
+      expect(sw).toHaveClass("ap-switch");
+      expect(sw).toHaveAttribute("aria-checked", "true");
+      expect(sw).toHaveTextContent("On");
+      expect(sw).toBeEnabled();
+    }
+  });
+
+  it("toggles each trigger switch and persists the updated map in the store and storage", () => {
+    render(<DeviceNotifications />);
+    for (const item of TRIGGER_ROWS) {
+      const sw = triggerSwitch(item.label);
+      fireEvent.click(sw);
+      expect(useUi.getState().crewNotificationTriggers[item.key]).toBe(false);
+      expect(sw).toHaveAttribute("aria-checked", "false");
+      expect(sw).toHaveTextContent("Off");
+
+      const stored = JSON.parse(localStorage.getItem("orbyn.prefs.v1") ?? "{}") as {
+        crewNotificationTriggers?: Record<string, boolean>;
+      };
+      expect(stored.crewNotificationTriggers?.[item.key]).toBe(false);
+
+      fireEvent.click(sw);
+      expect(useUi.getState().crewNotificationTriggers[item.key]).toBe(true);
+      expect(sw).toHaveAttribute("aria-checked", "true");
+    }
+  });
+
+  it("disables trigger switches when master Device notifications is Off while keeping saved per-trigger prefs", () => {
+    setPrefs(true, true, { ...ALL_TRIGGERS, questions: false, dailyDigest: false });
+    render(<DeviceNotifications />);
+
+    expect(triggerSwitch("Questions")).toHaveAttribute("aria-checked", "false");
+    expect(triggerSwitch("Daily digest")).toHaveAttribute("aria-checked", "false");
+    expect(triggerSwitch("Approvals")).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(toggle());
+    expect(useUi.getState().crewNotifications).toBe(false);
+    expect(useUi.getState().crewNotificationTriggers).toEqual({
+      ...ALL_TRIGGERS,
+      questions: false,
+      dailyDigest: false,
+    });
+
+    for (const item of TRIGGER_ROWS) {
+      expect(triggerSwitch(item.label)).toBeDisabled();
+    }
+    // Clicking a disabled switch does not flip saved state.
+    fireEvent.click(triggerSwitch("Approvals"));
+    expect(useUi.getState().crewNotificationTriggers.approvals).toBe(true);
+
+    // Turning master back On re-enables switches with saved values preserved.
+    fireEvent.click(toggle());
+    expect(triggerSwitch("Questions")).toBeEnabled();
+    expect(triggerSwitch("Questions")).toHaveAttribute("aria-checked", "false");
+    expect(triggerSwitch("Daily digest")).toHaveAttribute("aria-checked", "false");
+    expect(triggerSwitch("Approvals")).toHaveAttribute("aria-checked", "true");
   });
 });

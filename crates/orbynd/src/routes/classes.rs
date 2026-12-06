@@ -125,10 +125,13 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/tasks/{id}/merge"),
     ("POST", "/api/crew/tasks/{id}/rerun-checks"),
     ("POST", "/api/crew/tasks/{id}/prove-head"),
+    ("POST", "/api/crew/tasks/{id}/checks"),
     ("POST", "/api/crew/tasks/{id}/checks/{check}/decide"),
     ("POST", "/api/crew/tasks/{id}/retry-elsewhere"),
     ("POST", "/api/crew/tasks/{id}/reassign"),
+    ("POST", "/api/crew/flow/tasks/{id}/artifacts/prune"),
     ("POST", "/api/crew/lead/{thread_id}/close"),
+    ("POST", "/api/crew/needs-you/answer"),
     // Code Mode: stopping a live script run is the person's own stop button (docs/code-mode.md).
     ("POST", "/api/code-runs/{id}/cancel"),
     // Devices: every action is a Person write, and only the person's click installs agent-device
@@ -290,6 +293,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/library/env-sets"),
     ("PATCH", "/api/library/env-sets/{id}"),
     ("DELETE", "/api/library/env-sets/{id}"),
+    ("POST", "/api/library/env-sets/{id}/apply"),
     ("PUT", "/api/library/env-sets/{id}/keys/{key}"),
     ("DELETE", "/api/library/env-sets/{id}/keys/{key}"),
     ("POST", "/api/library/import"),
@@ -786,6 +790,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/tasks/{id}/artifacts/prune",
+        "Crew write behind local_only: the person prunes local artifact blobs of a closed task while keeping their hashes",
+    ),
+    (
+        "POST",
         "/api/crew/lead/{thread_id}/close",
         "Crew write behind local_only: closing a lead thread stops the live tasks it leads",
     ),
@@ -816,6 +825,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/checks",
+        "Crew write behind local_only: the person saves a new persistent check definition from a closed task's report",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/checks/{check}/decide",
         "Crew write behind local_only: the person passes or denies a manual check that holds the task",
     ),
@@ -828,6 +842,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/tasks/{id}/reassign",
         "Crew write behind local_only: the person's drop of a task that could not start onto an engine chip, which starts it again on that engine",
+    ),
+    (
+        "POST",
+        "/api/crew/needs-you/answer",
+        "Crew write behind local_only: the person answers an open worker crew_ask question directly from Needs you",
     ),
     (
         "POST",
@@ -1423,6 +1442,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/library/env-sets/{id}",
         "the person deletes an environment set and every keychain value in it",
+    ),
+    (
+        "POST",
+        "/api/library/env-sets/{id}/apply",
+        "starts a terminal in the person's shell with the saved values of an environment set",
     ),
     (
         "PUT",

@@ -176,11 +176,12 @@ export function createLibraryMock(init: { fixtures?: ReturnType<typeof libraryFi
       workflows.set(id, next); writes.push(`workflow.update:${next.name}`); return next;
     },
     async deleteWorkflow(id) { await wait(); preflight(); workflows.delete(id); writes.push(`workflow.delete:${id}`); },
-    async runWorkflow(id, values, where, ackGrants = []) {
+    async runWorkflow(id, values, where, ackGrants = [], envSetIds) {
       await wait(); preflight();
       const one = workflows.get(id) ?? refuse("not_found");
       fill(one.command, one.params, values);
-      const attached = one.env_set_ids.flatMap((setId) => { const set = sets.get(setId); return set ? [set] : []; });
+      const effectiveIds = envSetIds ?? one.env_set_ids;
+      const attached = effectiveIds.flatMap((setId) => { const set = sets.get(setId); return set ? [set] : []; });
       const needed: ProfileGrant[] = [...(attached.length > 0 ? ["env_values" as const] : []), ...(one.source !== "local" && one.needs_ack ? ["untrusted_source" as const] : [])];
       // The ack must match exactly what the run needs: a missing code and an extra one are both `confirm_required`.
       if (needed.length !== ackGrants.length || needed.some((grant) => !ackGrants.includes(grant))) {
@@ -189,6 +190,15 @@ export function createLibraryMock(init: { fixtures?: ReturnType<typeof libraryFi
       }
       if (needed.includes("untrusted_source")) workflows.set(id, { ...one, needs_ack: false });
       writes.push(`workflow.run:${id}:${"thread_id" in where ? `thread=${where.thread_id}` : `project=${where.project_id}`}${ackGrants.length > 0 ? `:ack=${[...ackGrants].join("+")}` : ""}`);
+      return { terminal_id: "term-1" };
+    },
+    async applyEnvSet(id, where) {
+      await wait(); preflight();
+      const one = sets.get(id) ?? refuse("not_found");
+      if (init.platform === "planned") refuse("keychain_unavailable");
+      const current = presentOf(one);
+      if (!current.keys.some((key) => key.present)) refuse("invalid_input", "This environment set has no saved values on this computer yet.");
+      writes.push(`env_set.apply:${id}:${"thread_id" in where ? `thread=${where.thread_id}` : `project=${where.project_id}`}`);
       return { terminal_id: "term-1" };
     },
     async createPrompt(draft: PromptDraft) {

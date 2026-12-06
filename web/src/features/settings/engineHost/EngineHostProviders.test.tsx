@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createEngineHostMock } from "../../../../mock/engineHost";
 import type { MockApi } from "../../../../mock/api";
@@ -52,4 +53,20 @@ it("draws the provider-list banner, which is a note rather than a live status", 
   const banner = await screen.findByText(/Orbyn lists an engine when it finds its program/);
   expect(banner.closest("[role=note]")).not.toBeNull();
   expect(banner.closest("[role=status]")).toBeNull();
+});
+
+it("resolves a named engine instance to its family host card and banner, and lets stopped OpenCode serve Start", async () => {
+  const hostMock = createEngineHostMock({
+    hosts: [{ id: "opencode", name: "OpenCode", state: "stopped", can_retry: false }],
+  });
+  setEngineHostApi(hostMock);
+  const instance = { ...engine("opencode"), id: "opencode:work", instance_of: "opencode", name: "OpenCode Work" } as EngineStatus;
+  const withInstance = { ...store, instances: [{ id: "opencode:work" }], raw: [{ id: "opencode:work" }] };
+  render(<ProviderDetail engine={instance} store={withInstance as never} onBack={() => undefined} onEdit={() => undefined} />);
+  const card = await screen.findByRole("group", { name: "Engine host" });
+  const start = within(card).getByRole("button", { name: "Start" });
+  expect(start).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(start);
+  await waitFor(() => expect(hostMock.writes).toEqual(["retry:opencode"]));
 });

@@ -74,6 +74,8 @@ describe("assert-no-previews", () => {
     ["the attention preview route as a regex source", `const r=/^#\\/preview\\/attention$/;`],
     ["the attention mock", `module.createAttentionMock({scenario:"many"})`],
     ["the attention preview page", `.atp-thread{max-width:340px}`],
+    ["the connections preview route", `location.hash="#/preview/connections/conn-defs"`],
+    ["a connections preview frame id", `["conn-compare"]`],
   ])("fails a production bundle holding %s", (_name, text) => {
     const result = run({ "chunk.js": text });
     expect(result.status).toBe(1);

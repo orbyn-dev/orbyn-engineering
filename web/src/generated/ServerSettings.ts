@@ -3,6 +3,7 @@ import type { AutoSettleSettings } from "./AutoSettleSettings";
 import type { ModelAlias } from "./ModelAlias";
 import type { ModelPrice } from "./ModelPrice";
 import type { SnoozePreset } from "./SnoozePreset";
+import type { UpdateTrack } from "./UpdateTrack";
 
 /**
  * Service-wide settings. Fields only ever get added, with defaults.
@@ -19,4 +20,8 @@ model_prices?: Array<ModelPrice>,
 /**
  * Counts one model as another when pricing and grouping.
  */
-model_aliases?: Array<ModelAlias>, };
+model_aliases?: Array<ModelAlias>, 
+/**
+ * Preferred update track (`stable`, `beta`, `nightly`). Absent means `stable`.
+ */
+update_track?: UpdateTrack, };

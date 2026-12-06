@@ -38,9 +38,15 @@ const http: LibraryApi = {
   deleteWorkflow: async (id) => { await request<unknown>("DELETE", `/api/library/workflows/${q(id)}`); },
   // `ack_grants` is exactly what a `409 confirm_required` named (core compares the sets, an extra code is refused too). The generated
   // type lists it as required, so it is always sent; `[]` for a run that needs none.
-  runWorkflow: async (id, values, where, ackGrants = []) => {
-    const answer = await request<unknown>("POST", `/api/library/workflows/${q(id)}/run`, { values, ...where, ack_grants: [...ackGrants] });
+  runWorkflow: async (id, values, where, ackGrants = [], envSetIds) => {
+    const body = { values, ...where, ack_grants: [...ackGrants], ...(envSetIds !== undefined ? { env_set_ids: [...envSetIds] } : {}) };
+    const answer = await request<unknown>("POST", `/api/library/workflows/${q(id)}/run`, body);
     if (!isObject(answer) || typeof answer.terminal_id !== "string") throw new ApiFailure("bad_answer", "The service answered a run in a shape this app does not know.", 502);
+    return { terminal_id: answer.terminal_id } satisfies RunWorkflowAnswer;
+  },
+  applyEnvSet: async (id, where) => {
+    const answer = await request<unknown>("POST", `/api/library/env-sets/${q(id)}/apply`, where);
+    if (!isObject(answer) || typeof answer.terminal_id !== "string") throw new ApiFailure("bad_answer", "The service answered an apply in a shape this app does not know.", 502);
     return { terminal_id: answer.terminal_id } satisfies RunWorkflowAnswer;
   },
   createPrompt: (draft) => request("POST", "/api/library/prompts", draft),

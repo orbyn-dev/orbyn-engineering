@@ -4,7 +4,7 @@
 // the system's own settings sees the line change when they come back. Nothing here asks for the permission.
 import { useEffect, useState } from "react";
 import { navigate } from "../../../product/state/route";
-import { useUi } from "../../../product/state/ui";
+import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
 
 const OFF =
   "Off. Nothing is raised on this computer. Items still show in Needs you and on the board.";
@@ -21,6 +21,20 @@ interface Status {
   muted?: boolean;
 }
 
+interface TriggerSpec {
+  key: keyof CrewNotificationTriggers;
+  label: string;
+  description: string;
+}
+
+const TRIGGERS: readonly TriggerSpec[] = [
+  { key: "questions", label: "Questions", description: "Worker or task questions waiting for your answer." },
+  { key: "approvals", label: "Approvals", description: "Command and tool approvals waiting for your decision." },
+  { key: "blockedMerges", label: "Blocked merges", description: "Merges and merge gates waiting on you." },
+  { key: "failingWatch", label: "Failing watch", description: "Watches that turned failing or could not run." },
+  { key: "dailyDigest", label: "Daily digest", description: "Once-a-day summary after your scheduled digest time." },
+];
+
 /** The one line to draw: the switch first, then General, then the permission; an unasked permission only says where to allow it, and a browser with no Notification shows none. */
 function statusOf(on: boolean, threads: boolean, permission: NotificationPermission | null): Status | null {
   if (!on) return { text: OFF };
@@ -34,6 +48,7 @@ function statusOf(on: boolean, threads: boolean, permission: NotificationPermiss
 export function DeviceNotifications() {
   const on = useUi((state) => state.crewNotifications);
   const threads = useUi((state) => state.threadNotifications);
+  const triggers = useUi((state) => state.crewNotificationTriggers);
   // A focus event bumps this, so the permission is read again when a person comes back from the system's settings.
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -72,6 +87,34 @@ export function DeviceNotifications() {
           ) : null}
         </p>
       ) : null}
+      <ul className="dn-triggers" aria-label="Notification triggers" data-disabled={on ? undefined : "true"}>
+        {TRIGGERS.map((trigger) => {
+          const checked = triggers[trigger.key];
+          return (
+            <li key={trigger.key} className="dn-trigger">
+              <div>
+                <b>{trigger.label}</b>
+                <small>{trigger.description}</small>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checked}
+                aria-label={trigger.label}
+                className="ap-switch"
+                disabled={!on}
+                onClick={() =>
+                  useUi.getState().setPrefs({
+                    crewNotificationTriggers: { ...triggers, [trigger.key]: !checked },
+                  })
+                }
+              >
+                {checked ? "On" : "Off"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

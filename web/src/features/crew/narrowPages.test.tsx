@@ -4,16 +4,19 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
-import type { Project } from "../../api/types";
+import { pullsApi } from "../../api/pulls";
+import type { Project, PullRequestDetail } from "../../api/types";
 import { useConnection } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
+import { PullDetail } from "../pulls/detail/PullDetail";
 import { BoardView } from "./board/BoardView";
 import { LiveCapacity } from "./capacity/live/LiveCapacity";
 import { LiveEscapes } from "./escape/live/LiveEscapes";
 import { LessonCard } from "./lessons/LessonCard";
 import { LiveLessons } from "./lessons/LiveLessons";
 import { NeedsYouInbox } from "./needsyou/NeedsYouInbox";
+import { runPage, taskDetail } from "./runpage/fixture";
 
 /**
  * The narrow Crew pages: kc8-resumed-card-narrow and kc8-resumed-inbox-narrow,
@@ -439,5 +442,129 @@ describe("capacity-paused-board narrow layout", () => {
     expect(screen.getByRole("region", { name: "Queued, 3" })).toBeVisible();
     expect(screen.getAllByText("Waiting for capacity")).toHaveLength(2);
     expectNoInlineWidthPast(container, width);
+  });
+});
+
+describe("pagecheck-narrow-window", () => {
+  it.each([320, 520, 639, 640])("keeps all four page check kinds, a wide detail table inside its card, and PullDetail Run tab inside %i px", async (width) => {
+    setViewportWidth(width);
+    useConnection.setState({ remote: false, crewPreview: true });
+    useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
+
+    try {
+      vi.spyOn(pullsApi, "detail").mockResolvedValue({
+        pull: {
+          number: 142,
+          title: "Use next in the auth redirect",
+          url: "https://github.com/o/r/pull/142",
+          state: "open",
+          head: "crew/task-redirect",
+          base: "main",
+          author: "riley",
+          draft: false,
+          updated_at: null,
+          labels: [],
+          review_state: null,
+          checks_state: "fail",
+          checks: { total: 4, passing: 0, failing: 4, running: 0, failing_names: ["preview"] },
+        },
+        body: "Return people to the page they came from.",
+        checks: [],
+        comments: [],
+        mergeable: "mergeable",
+        reviewers: ["sam"],
+        head_sha: "a41c9e2",
+        base_sha: "def1234",
+        additions: 4,
+        deletions: 3,
+        changed_files: 2,
+        maintainer_can_modify: null,
+        auto_merge: false,
+      } as PullRequestDetail);
+      vi.spyOn(pullsApi, "checks").mockResolvedValue([]);
+      vi.spyOn(pullsApi, "breakdown").mockResolvedValue({ files: 2n, added: 0n, modified: 2n, deleted: 0n, renamed: 0n, additions: 4n, deletions: 3n });
+      vi.spyOn(pullsApi, "linkedThreads").mockResolvedValue([]);
+      vi.spyOn(pullsApi, "files").mockResolvedValue([]);
+      vi.spyOn(pullsApi, "details").mockResolvedValue({ details: [{ project_id: "p-app", number: 142, comment_count: 2 }], paused: [] } as never);
+      vi.spyOn(pullsApi, "forges").mockResolvedValue([]);
+      vi.spyOn(pullsApi, "stack").mockResolvedValue({ layers: [], position: 0 } as never);
+      vi.spyOn(pullsApi, "reviewerCandidates").mockResolvedValue([]);
+      vi.spyOn(pullsApi, "labelCandidates").mockResolvedValue([]);
+      vi.spyOn(pullsApi, "conversation").mockResolvedValue({ comments: [], threads: [] });
+      vi.spyOn(pullsApi, "timeline").mockResolvedValue([]);
+      vi.spyOn(pullsApi, "mergeMethodSetting").mockResolvedValue(null);
+
+      const detailBody = taskDetail({ row: { ...taskDetail().row, state: "failed" } });
+      const runBody = runPage({
+        state: "failed",
+        checks: [
+          { label: "preview: not run by this version. Needs browser engine.", outcome: "skipped", duration_ms: 0, proves: "The login page loads cleanly.", commit: "a41c9e2", kind: "preview", limit: "Needs browser engine." },
+          { label: "preview: The browser could not load the page.", outcome: "error", duration_ms: 1200, proves: "The login page responds.", commit: "a41c9e2", kind: "preview" },
+          { label: "accessibility_audit: login page", outcome: "fail", duration_ms: 2100, proves: "No serious accessibility violations.", commit: "a41c9e2", kind: "accessibility_audit", page: { kind: "accessibility", violations: 3, minor: 0, moderate: 1, serious: 1, critical: 1, rules: ["color-contrast", "image-alt"], truncated: false } },
+          { label: "performance_budget: login page", outcome: "fail", duration_ms: 3400, proves: "LCP stays within budget.", commit: "a41c9e2", kind: "performance_budget", page: { kind: "performance", metric: "largest-contentful-paint", measured: 3180, limit: 2500, unit: "ms", truncated: false } },
+          { label: "visual_compare: login page", outcome: "fail", duration_ms: 1800, proves: "Pixel diff stays within limit.", commit: "a41c9e2", kind: "visual_compare", page: { kind: "visual", differing_pixels: 4200, total_pixels: 1024000, limit_ppm: 1000, truncated: false } },
+        ],
+        not_verified: ["preview: not run by this version. Needs browser engine.", "preview: The browser could not load the page."],
+      });
+      const real = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.startsWith("/api/crew/flow/run-link")) return new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 });
+        if (url === "/api/crew/flow/tasks/task-redirect") return new Response(JSON.stringify(detailBody), { status: 200 });
+        if (url === "/api/crew/flow/tasks/task-redirect/run") return new Response(JSON.stringify(runBody), { status: 200 });
+        if (url === "/api/crew/flow/tasks/task-redirect/artifacts") return new Response(JSON.stringify({ code: "not_found", message: "none" }), { status: 404 });
+        return real(input, init);
+      });
+
+      const { container } = render(<PullDetail layout="page" projectId="p-app" number={142} initialTab="run" />);
+      await screen.findByText("accessibility_audit: login page");
+
+      expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+        "Summary", "Guide", "Conversation · 2", "Files changed · 2", "Checks · 4", "Run",
+      ]);
+      expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+      expect(container.querySelectorAll(".rp-checks .rp-check")).toHaveLength(5);
+      expect(screen.getAllByLabelText("What the page check saw")).toHaveLength(3);
+      expect(screen.getByText("Critical 1 · Serious 1 · Moderate 1")).toBeVisible();
+      expect(screen.getByText("largest-contentful-paint: 3,180 ms against a limit of 2,500 ms.")).toBeVisible();
+      expect(screen.getByText("4,200 of 1,024,000 pixels differ.")).toBeVisible();
+
+      // Mount a wide detail table inside a check card's table wrapper and verify scroll containment.
+      const firstCard = container.querySelector(".rp-checks .rp-check") as HTMLElement;
+      const wrap = document.createElement("div");
+      wrap.className = "rp-table-wrap";
+      const wideTable = document.createElement("table");
+      wideTable.className = "rp-table";
+      wideTable.innerHTML = "<thead><tr><th>Selector</th><th>Violation</th><th>Target</th><th>Impact</th><th>Failure Summary</th></tr></thead><tbody><tr><td>main > section > form > button.primary</td><td>color-contrast</td><td>#login-submit-very-long-selector-name</td><td>critical</td><td>Element has insufficient color contrast of 2.1:1</td></tr></tbody>";
+      wrap.appendChild(wideTable);
+      firstCard.appendChild(wrap);
+      expect(firstCard.querySelector(".rp-table-wrap > .rp-table")).not.toBeNull();
+      expectNoInlineWidthPast(container, width);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("declares the below-640 px minmax(0, 1fr) check card grid, min-width: 0, overflow-x: auto tables, and Run tab wrap in CSS", () => {
+    const runCss = stylesheet("src/features/crew/runpage/runpage.css");
+    expect(runCss).toMatch(/\.rp\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;[^}]*container-type:\s*inline-size;/s);
+    expect(runCss).toMatch(/\.rp-sec\s*\{[^}]*min-width:\s*0;/s);
+    expect(runCss).toMatch(/\.rp\s+\.rp-checks\s*\{[^}]*min-width:\s*0;/s);
+    expect(runCss).toMatch(/\.rp-evidence\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(runCss).toMatch(/\.rp-table-wrap\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
+
+    const mediaNarrow = narrowBlock(runCss, "@media (max-width: 639px)", ".rp .rp-checks");
+    expect(mediaNarrow).toMatch(/\.rp\s+\.rp-checks\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*min-width:\s*0;/s);
+    expect(mediaNarrow).toMatch(/\.rp\s+\.rp-check,\s*\.rp\s+\.rp-checks\s*>\s*li\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s);
+
+    const containerNarrow = narrowBlock(runCss, "@container (max-width: 639px)", ".rp .rp-checks");
+    expect(containerNarrow).toMatch(/\.rp\s+\.rp-checks\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*min-width:\s*0;/s);
+    expect(containerNarrow).toMatch(/\.rp\s+\.rp-check,\s*\.rp\s+\.rp-checks\s*>\s*li\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s);
+
+    const pullsCss = stylesheet("src/features/pulls/pulls.css");
+    expect(pullsCss).toMatch(/\.pull-page-tabs\s*\{[^}]*display:\s*flex;\s*flex-wrap:\s*wrap;[^}]*min-width:\s*0;\s*max-width:\s*100%;/s);
+    const pullsNarrow = narrowBlock(pullsCss, "@media (max-width: 640px)", ".pull-page-tabs");
+    expect(pullsNarrow).toMatch(/\.pull-page-tabs\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
   });
 });

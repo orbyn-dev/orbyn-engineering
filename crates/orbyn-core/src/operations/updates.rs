@@ -197,6 +197,11 @@ impl UpdateCenter {
         }
     }
 
+    /// Invalidates cached update status so subscribers re-read after settings change.
+    pub fn invalidate_status(&self) {
+        self.changed();
+    }
+
     fn changed(&self) {
         self.status_reads.invalidate_all();
         self.status_reads.announce("updates");
@@ -557,10 +562,11 @@ impl UpdateCenter {
     async fn status_given(&self, runs_active: bool) -> UpdateStatus {
         let library = self.library_status(runs_active).await;
         let engines = self.engine_statuses().await;
+        let track = self.store.settings().ok().and_then(|s| s.update_track);
         let known = lock(&self.known);
         UpdateStatus {
             library,
-            app: self.app_status(&known, runs_active),
+            app: self.app_status(&known, runs_active, track),
             engines,
             checked_at: known.checked_at.clone(),
             error: known.error.clone(),
@@ -625,7 +631,12 @@ impl UpdateCenter {
         engines
     }
 
-    fn app_status(&self, known: &Known, runs_active: bool) -> AppUpdateStatus {
+    fn app_status(
+        &self,
+        known: &Known,
+        runs_active: bool,
+        track: Option<orbyn_contracts::UpdateTrack>,
+    ) -> AppUpdateStatus {
         let mode = self.mode();
         let newer = known
             .app_latest
@@ -703,6 +714,8 @@ impl UpdateCenter {
             failed_version: known.failed_version.clone(),
             downloaded: known.downloaded,
             total: known.total,
+            track,
+            available_tracks: None,
         }
     }
 

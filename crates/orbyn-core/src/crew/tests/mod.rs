@@ -4,6 +4,7 @@
 //! `starts` for what a start refuses, `runs` for a task from its first turn to its end.
 
 mod accessibility;
+mod artifact_retention;
 mod audit_edges;
 mod autopilot;
 mod autopilot_areas;
@@ -93,6 +94,7 @@ mod lifecycle;
 mod merging_recovery;
 mod model_ids;
 mod needs_you;
+mod needs_you_crew_ask;
 mod needs_you_worker_question;
 mod overrides;
 mod page_evidence;
@@ -132,6 +134,7 @@ mod scoring;
 mod stamp;
 mod start_from_brief;
 mod starts;
+mod task_checks;
 mod tier_settings;
 mod triggers;
 mod turn_counters;

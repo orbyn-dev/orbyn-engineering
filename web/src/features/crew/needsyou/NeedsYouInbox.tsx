@@ -118,6 +118,19 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
       if (control.closed) return control.closed === "expired" ? HELD.expired : HELD.decided;
       return control.remote ? HELD.remote : null;
     },
+    answer(item, reply) {
+      if (!item.questionId) return Promise.resolve(false);
+      return state.answer(item.questionId, reply);
+    },
+    replyState(item) {
+      if (!item.questionId) return { busy: false, error: null };
+      const current = state.answering[item.questionId];
+      return {
+        busy: current?.busy ?? false,
+        error: current?.error ?? null,
+        disabled: remote ? "Not available from another computer" : null,
+      };
+    },
   };
   const errors = items.flatMap((item) => {
     const message = item.kind === "approval" ? state.hold(item.ref)?.error : null;

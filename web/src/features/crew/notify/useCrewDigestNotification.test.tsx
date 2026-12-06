@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AutopilotDigest } from "../../../generated/AutopilotDigest";
 import type { AutopilotDigestClaim } from "../../../generated/AutopilotDigestClaim";
 import { useConnection } from "../../../product/state/connection";
-import { useUi } from "../../../product/state/ui";
+import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
 import {
   CREW_DIGEST_FIRST_POLL_MS,
   CREW_DIGEST_POLL_MS,
@@ -52,6 +52,14 @@ const claimed = (waited: number, stillOpen: number): AutopilotDigestClaim => ({
 /** One answer the claim route gives; the last answer repeats until the test changes them. */
 type Reply = AutopilotDigestClaim | "fail";
 
+const ALL_TRIGGERS: CrewNotificationTriggers = {
+  questions: true,
+  approvals: true,
+  blockedMerges: true,
+  failingWatch: true,
+  dailyDigest: true,
+};
+
 let sent: SentNotification[] = [];
 let replies: Reply[] = [];
 let claimCalls: RequestInit[] = [];
@@ -62,7 +70,12 @@ beforeEach(() => {
   replies = [];
   claimCalls = [];
   SentNotification.permission = "granted";
-  useUi.setState({ toasts: [], crewNotifications: true, threadNotifications: true });
+  useUi.setState({
+    toasts: [],
+    crewNotifications: true,
+    threadNotifications: true,
+    crewNotificationTriggers: { ...ALL_TRIGGERS },
+  });
   // The app's own info read says Crew Preview is on; the hook adds no preview request of its own.
   useConnection.setState({ crewPreview: true });
   vi.stubGlobal("Notification", SentNotification);
@@ -216,5 +229,24 @@ describe("Crew digest notification", () => {
     await advance(CREW_DIGEST_FIRST_POLL_MS + CREW_DIGEST_POLL_MS * 2);
     expect(claimCalls).toHaveLength(0);
     expect(sent).toHaveLength(0);
+  });
+
+  it("skips POST /api/crew/autopilot/digest/claim while dailyDigest trigger is off, and claims once re-enabled", async () => {
+    useUi.setState({ crewNotificationTriggers: { ...ALL_TRIGGERS, dailyDigest: false } });
+    replies = [claimed(2, 1)];
+    await open();
+    await advance(CREW_DIGEST_FIRST_POLL_MS + CREW_DIGEST_POLL_MS * 2);
+    expect(claimCalls).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+
+    await act(async () => {
+      useUi.setState({ crewNotificationTriggers: { ...ALL_TRIGGERS, dailyDigest: true } });
+    });
+    await flush();
+    await advance(CREW_DIGEST_FIRST_POLL_MS);
+    expect(claimCalls).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.title).toBe("Crew digest");
+    expect(sent[0]?.options?.body).toBe("2 things waited, 1 is still open");
   });
 });

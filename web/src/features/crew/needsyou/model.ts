@@ -92,6 +92,10 @@ export interface NeedsItem {
   thread?: string;
   /** The project the item belongs to, when the source names one (a watch row opens its page on that project). */
   project?: string;
+  /** The `crew_messages.id` of an open `crew_ask` question: when set on a `questions` row, the Inbox renders an inline reply form. */
+  questionId?: string;
+  /** The asking worker's scrubbed role or member label, when the source names one. */
+  workerRole?: string;
   /** True when the refusal is low disk (`disk_low`), styling the row/card amber. */
   lowDisk?: boolean;
   /** Settings › Maintenance link (`#/settings/maintenance`) offered on a low-disk row. */

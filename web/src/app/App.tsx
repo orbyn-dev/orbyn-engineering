@@ -14,6 +14,7 @@ import { CrewPreview, crewPreviewRoute } from "../features/crew";
 import { PreviewScreen, previewScreenRoute } from "../features/platform";
 import { SnapshotPreview, SnapshotRuntime, snapshotPreviewRoute } from "../features/snapshot";
 import { DevicesPreview, devicesPreviewRoute } from "../features/devices";
+import { ConnectionsPreview, connectionsPreviewRoute } from "../features/settings";
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -37,6 +38,14 @@ export function App() {
   const crewScreen = crewPreviewRoute(hash);
   const snapshotScreen = snapshotPreviewRoute(hash);
   const devicesScreen = devicesPreviewRoute(hash);
+  const connectionsScreen = connectionsPreviewRoute(hash);
+  if (connectionsScreen && ConnectionsPreview) {
+    return (
+      <Suspense fallback={null}>
+        <ConnectionsPreview frame={connectionsScreen} />
+      </Suspense>
+    );
+  }
   if (snapshotScreen && SnapshotPreview) {
     return (
       <Suspense fallback={null}>

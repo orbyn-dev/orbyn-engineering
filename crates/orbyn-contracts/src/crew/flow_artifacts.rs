@@ -8,9 +8,17 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+wire_enum! {
+/// Why a local artifact's bytes were pruned while keeping its hash in immutable evidence.
+pub enum FlowArtifactPrunedReason {
+    Retention,
+    Manual,
+}
+}
+
 wire! {
-/// One artifact a check's evidence names. Its bytes are not served: the store keeps the hash only, so a pruned artifact and
-/// one never written look the same here.
+/// One artifact a check's evidence names. Its bytes are not served: the store keeps the hash only, and when its local
+/// bytes have been pruned, `pruned_at` and `pruned_reason` record when and why.
 pub struct FlowArtifact {
     /// `screenshot`, `diff`, `report` or `log`.
     pub kind: crate::ArtifactKind,
@@ -20,6 +28,14 @@ pub struct FlowArtifact {
     pub name: Option<String>,
     /// The content hash of the bytes, which no route serves.
     pub hash: String,
+    /// RFC 3339 timestamp when this artifact's local bytes were pruned; absent while retained.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub pruned_at: Option<String>,
+    /// Why this artifact's local bytes were pruned; absent while retained.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub pruned_reason: Option<FlowArtifactPrunedReason>,
 }
 }
 

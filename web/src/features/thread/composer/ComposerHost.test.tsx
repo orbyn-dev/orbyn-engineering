@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.spyOn(api, "queue").mockResolvedValue([]);
   vi.spyOn(api, "models").mockImplementation(async (id: string) => catalog(id));
 });
-afterEach(() => { setEngineHostApi(null); vi.restoreAllMocks(); });
+afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const setup = (id: string, name: string) => {
   const engine = engineOf(id, name);
@@ -78,4 +78,32 @@ it("for Claude under the SDK path, a restarting host says so with Use Claude (CL
   expect(screen.getByRole("button", { name: "Use Claude (CLI)" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+});
+
+it("enginehost-thread-send-disabled: keeps Restart engine host on the thread composer banner and posts to /restart", async () => {
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/engine-host/acp/restart" && (init?.method ?? "GET") === "POST") {
+      posts.push(url);
+      return new Response(JSON.stringify({ family: "acp", state: "starting", restart_count: 0 }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/engine-host" && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify([{
+        family: "acp",
+        state: "cant_start",
+        restart_count: 5,
+        stops_in_window: 5,
+        last_crash: { at: "2026-11-21T09:41:00Z", error_kind: "closed_output", message: "the engine host closed its output", stderr_tail: "" },
+      }]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+  }));
+  useModelStore.setState({ byEngine: { acp: catalog("acp") }, loading: {}, errors: {} });
+  setup("acp", "ACP");
+  const button = await screen.findByRole("button", { name: "Restart engine host" });
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  await userEvent.click(button);
+  await waitFor(() => expect(posts).toEqual(["/api/engine-host/acp/restart"]));
+  vi.unstubAllGlobals();
 });

@@ -3,6 +3,7 @@
 //! `orbyn-contracts` and their tables in `store`.
 
 mod accessibility;
+mod artifact_retention;
 mod autopilot;
 mod background;
 mod background_daily;
@@ -63,6 +64,7 @@ mod settle;
 mod stamp;
 mod start;
 mod stop;
+mod task_checks;
 mod task_ledger;
 mod tier_settings;
 mod tiers;
@@ -83,7 +85,9 @@ mod tests;
 pub(crate) use workers::worker_refusal;
 
 pub(crate) use autopilot::GateReview;
+pub use artifact_retention::DEFAULT_ARTIFACT_RETENTION_DAYS;
 pub use autopilot::{
+
     APPROVAL_LIFETIME_SECS, Answer, Answering, Approver, Approvers, Autopilot, COMMENT_MAX,
     DIGEST_HOURS_MAX, DiffFacts, Grants, HELD_LIFETIME_SECS, IN_A_ROW, IN_A_RUN, MERGE_TOOLS,
     MergeOperation, MergeOutcome, MergeRequest, MergeTarget, Mode, ModeScope, Need, OFFSET_MAX,

@@ -10,6 +10,7 @@ use crate::account::changes::{normalize, paths_with_prefix, pattern_matches};
 
 /// Every route under `/api/crew` that changes state, as `(method, path)`. A `{id}` segment matches any one segment.
 pub const STATE_CHANGING: &[(&str, &str)] = &[
+    ("POST", "/api/crew/flow/tasks/{id}/artifacts/prune"),
     ("POST", "/api/crew/tasks/{id}/merge"),
     ("POST", "/api/crew/backtest/start"),
     ("POST", "/api/crew/backtest/{id}/stop"),
@@ -44,12 +45,14 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/background/{id}/run-now"),
     ("POST", "/api/crew/background/runs/{id}/acknowledge"),
     ("POST", "/api/crew/tasks"),
+    ("POST", "/api/crew/tasks/{id}/checks"),
     ("POST", "/api/crew/tasks/{id}/rerun-checks"),
     ("POST", "/api/crew/tasks/{id}/prove-head"),
     ("POST", "/api/crew/tasks/{id}/checks/{check}/decide"),
     ("POST", "/api/crew/tasks/{id}/cancel"),
     ("POST", "/api/crew/tasks/{id}/retry-elsewhere"),
     ("POST", "/api/crew/tasks/{id}/reassign"),
+    ("POST", "/api/crew/needs-you/answer"),
     ("POST", "/api/crew/needs-you/dismiss"),
     ("POST", "/api/crew/needs-you/notify"),
     ("POST", "/api/crew/autopilot/digest/claim"),

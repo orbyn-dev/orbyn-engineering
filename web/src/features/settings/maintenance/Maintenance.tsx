@@ -23,10 +23,11 @@ import { FallbackNotice, Library } from "../projects/Projects";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { useEngineHostCrashes } from "../../enginehost";
 import { useHostProcesses } from "../engineHost/HostProcesses";
-import { mergeProblems, problemReport, ProblemLine } from "../engineHost/HostCrashRow";
-import { TelemetryGroup } from "./Telemetry";
-import { problemTime, RecentRequestsGroup } from "./RecentRequests";
+import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
 import { ServiceProcesses } from "./Processes";
+import { problemTime, RecentRequestsGroup } from "./RecentRequests";
+import { TelemetryGroup } from "./Telemetry";
+import { UpdateTrack } from "./UpdateTrack";
 
 /** Past this, the space a repair gets back is worth a mention. */
 const REPAIR_NOTICE_BYTES = 1024 ** 3;
@@ -332,34 +333,14 @@ function DiagnosticsGroup() {
   );
 }
 
-/**
- * Stable is the only track a build can follow until the release feed carries a Nightly one, so it is the one selected
- * and Nightly is drawn dimmed and Planned, with nothing to switch to (update-tracks).
- */
-function UpdateTrack() {
-  return <>
-    <p className="set-grp">Update track</p>
-    <div className="set-tracks" role="radiogroup" aria-label="Update track">
-      <div role="radio" aria-checked="true" tabIndex={0} className="set-track on">
-        <span className="set-radio on" aria-hidden />
-        <div><b>Stable</b><small>Tested releases. Recommended.</small></div>
-        <span className="set-pill good dot">Current</span>
-      </div>
-      <div role="radio" aria-checked="false" aria-disabled="true" className="set-track off">
-        <span className="set-radio" aria-hidden />
-        <div><b>Nightly</b><small>A build every night. Newer, and sometimes broken.</small></div>
-        <span className="set-pill planned dot">Planned</span>
-      </div>
-    </div>
-  </>;
-}
-
 export function MaintenanceSection() {
   const updates = useWorkspace((state) => state.updates.data);
+  const refreshUpdates = useWorkspace((state) => state.refreshUpdates);
   const library = useWorkspace((state) => state.managed.data?.library);
   const unsupported = useWorkspace((state) => state.updatesUnsupported);
   const putUpdates = useWorkspace((state) => state.putUpdates);
   const settings = useAsync("server-settings", (signal) => api.settings(signal), { keep: true });
+  const info = useAsync("maintenance-platform", (signal) => api.info(signal));
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offline = useConnection((state) => state.offline);
@@ -389,10 +370,13 @@ export function MaintenanceSection() {
     } catch (problem) { setActionError(toFailure(problem).message); }
     finally { actionPending.current = false; setUpdating(false); }
   };
-  const versionDescription = ready || installing ? `${app?.current} · ${installing ? `Installing ${app?.latest}…` : `${app?.latest} is downloaded`}`
-    : available ? `${app?.current} · ${app?.latest}${offline && updates?.checked_at ? ` was available at ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : " is available"}`
-    : downloading || preparing ? app?.current
-    : `${app?.current ?? "Unknown"}${checking ? "" : ` · ${updates?.checked_at ? (app?.latest ? `checked ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : "up to date") : "not checked yet"}`}`;
+  const activeTrack = settings.data?.update_track ?? app?.track;
+  const trackTag = activeTrack && activeTrack !== "stable" ? ` ${activeTrack === "nightly" ? "Nightly" : "Beta"}` : "";
+  const currentVersion = `${app?.current ?? "Unknown"}${trackTag}`;
+  const versionDescription = ready || installing ? `${currentVersion} · ${installing ? `Installing ${app?.latest}…` : `${app?.latest} is downloaded`}`
+    : available ? `${currentVersion} · ${app?.latest}${offline && updates?.checked_at ? ` was available at ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : " is available"}`
+    : downloading || preparing ? currentVersion
+    : `${currentVersion}${checking ? "" : ` · ${updates?.checked_at ? (app?.latest ? `checked ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : "up to date") : "not checked yet"}`}`;
 
   const check = async () => {
     setChecking(true);
@@ -442,7 +426,16 @@ export function MaintenanceSection() {
             : checking ? <span className="set-checking" role="status"><i className="set-update-spinner spin" aria-hidden />Checking…</span>
             : <Button small disabled={offline} onClick={() => void check()}>Check for updates</Button>}
         </SettingRow>
-        <UpdateTrack />
+        <UpdateTrack
+          app={app}
+          settings={settings.data ?? undefined}
+          infoChannel={info.data?.channel}
+          offline={offline}
+          checking={checking}
+          onSettingsSaved={settings.setData}
+          onRefreshUpdates={refreshUpdates}
+          onCheckNow={() => void check()}
+        />
         <SettingRow title={settingsLabel("maintenance-background-checks")} description="Look for updates while the app runs">
           <input
             type="checkbox"

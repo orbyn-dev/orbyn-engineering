@@ -15,9 +15,18 @@ import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, runningToo
 import { registerTranscript } from "./transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
+import { isUnmanaged } from "../../product/engines/unmanaged";
+import { engineById, useWorkspace } from "../../product/state/workspace";
+import { UnmanagedFirstAction } from "./UnmanagedFirstAction";
 import { useAnnounce } from "./useAnnounce";
 import { useHeldRows } from "./useHeldRows";
 import { useRowWindow, type Anchor } from "./useRowWindow";
+
+function entryHasTool(entry: TimelineEntry): boolean {
+  if (entry.kind === "work") return entry.items.some((item) => item.kind === "tool");
+  if (entry.kind === "fold") return entry.entries.some(entryHasTool);
+  return false;
+}
 
 /** Farther than this many viewports from the end, a scroll has left it, whatever was last seen. */
 const FAR_FROM_END = 2;
@@ -119,6 +128,8 @@ export function Transcript({
   const stream = useThreadLogs((state) => state.streams[threadId]);
   const prompts = useThreadLogs((state) => state.prompts[threadId]);
   const steerMarks = useSteerMarks((state) => state.marks[threadId]);
+  const thread = useWorkspace((state) => state.threads[threadId]);
+  const engine = useWorkspace((state) => (thread ? engineById(state.engines.data, thread.engine) : null));
   const items = useMemo(
     () => withSteerMarks(withLocalPrompts(log?.items ?? NO_ITEMS, prompts ?? NO_PROMPTS), steerMarks ?? NO_MARKS),
     [log, prompts, steerMarks],
@@ -128,6 +139,12 @@ export function Transcript({
     () => arrangeTimeline(items, log?.runs ?? NO_RUNS, activeRunId ?? null),
     [items, log?.runs, activeRunId],
   );
+  const firstToolEntryKey = useMemo(() => {
+    if (!engine || !isUnmanaged(engine)) return null;
+    // Terminal runs emit their own `unmanaged` notice item; never draw a duplicate note.
+    if (items.some((item) => item.kind === "notice" && item.key.endsWith(":unmanaged"))) return null;
+    return entries.find((entry) => entryHasTool(entry))?.key ?? null;
+  }, [engine, items, entries]);
   const tools = useMemo(() => (active ? runningTools(items) : []), [items, active]);
   const turnPrompts = useMemo(() => cachedTurnPrompts(items), [items]);
 
@@ -310,6 +327,7 @@ export function Transcript({
                     ) : null}
                     <div ref={win.rowRef} className={`item item-${entry.kind}`} data-entry={entry.key}>
                       <Row entry={entry} live={active} tools={tools} />
+                      {entry.key === firstToolEntryKey && engine ? <UnmanagedFirstAction engine={engine} /> : null}
                     </div>
                   </Fragment>
                 );

@@ -10,6 +10,7 @@ import { ActivityPanel } from "./activity/ActivityPanel";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { DiffPanel } from "./diff/DiffPanel";
 import { FileTab } from "./files/FileTab";
+import { GatePanel } from "./gate";
 import { ReviewPanel } from "./review/ReviewPanel";
 
 /** What the open tab shows. The side chat and linked threads are the thread's own and arrive as `content`. */
@@ -23,5 +24,6 @@ export function PanelBody({ tab, thread, content, repoName }: { tab: RightTab; t
   if (tab === "crew") return <CrewPanelTab key={thread.id} />;
   if (tab === "library") return <LibraryPanel key={thread.id} threadId={thread.id} typeIntoTerminal={insertIntoTerminal} />;
   if (tab === "review") return <ReviewPanel key={thread.id} threadId={thread.id} />;
+  if (tab === "gate") return <GatePanel key={thread.id} threadId={thread.id} />;
   return content[tab as "side" | "linked"];
 }

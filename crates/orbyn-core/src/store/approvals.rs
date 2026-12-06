@@ -553,6 +553,20 @@ impl Store {
         Ok(expired)
     }
 
+    /// Every device request waiting for a person in one project, or on this
+    /// computer, oldest first, for the agent-access state read.
+    pub fn pending_device_requests(&self, project_id: Option<&str>) -> Result<Vec<Approval>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT a.* FROM approvals a JOIN threads t ON t.id = a.thread_id
+             WHERE a.kind = 'device' AND a.state = 'pending'
+               AND (?1 IS NULL OR t.project_id = ?1)
+             ORDER BY a.created_at ASC, a.rowid ASC",
+        )?;
+        let rows = statement.query_map([project_id], approval_row)?;
+        rows.map(|row| Ok(row?.0)).collect()
+    }
+
     /// The newest device request waiting for a person in one project, or on
     /// this computer, for the agent-access state read.
     pub fn latest_pending_device_request(

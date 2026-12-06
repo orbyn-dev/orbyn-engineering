@@ -483,6 +483,10 @@ wire! {
 pub struct AgentAccessState {
     pub enabled: bool,
     pub request: Option<AgentDeviceRequest>,
+    /// Every waiting device request, oldest first (Pass 515). Empty when none wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<AgentDeviceRequest>>")]
+    pub requests: Vec<AgentDeviceRequest>,
     pub grant: Option<AgentDeviceGrant>,
     /// A plain sentence the service gives when access could be on but is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1029,6 +1033,7 @@ mod tests {
         let state = AgentAccessState {
             enabled: false,
             request: None,
+            requests: Vec::new(),
             grant: None,
             reason: None,
         };
@@ -1036,6 +1041,45 @@ mod tests {
             serde_json::to_value(state).unwrap(),
             json!({ "enabled": false, "request": null, "grant": null })
         );
+    }
+
+    #[test]
+    fn agent_access_state_serializes_waiting_requests_and_defaults_missing_requests() {
+        let legacy = json!({
+            "enabled": true,
+            "request": { "id": "req-1", "agent": "Claude Code", "device": "iPhone 16", "thread": "t-1" },
+            "grant": null
+        });
+        let decoded: AgentAccessState = serde_json::from_value(legacy).unwrap();
+        assert!(decoded.requests.is_empty());
+        assert_eq!(
+            decoded.request.as_ref().map(|r| r.id.as_str()),
+            Some("req-1")
+        );
+
+        let first = AgentDeviceRequest {
+            id: "req-1".into(),
+            agent: "Claude Code".into(),
+            device: "iPhone 16".into(),
+            thread: Some("t-1".into()),
+        };
+        let second = AgentDeviceRequest {
+            id: "req-2".into(),
+            agent: "Claude Code".into(),
+            device: "iPad Pro".into(),
+            thread: Some("t-2".into()),
+        };
+        let multi = AgentAccessState {
+            enabled: true,
+            request: Some(second.clone()),
+            requests: vec![first, second],
+            grant: None,
+            reason: None,
+        };
+        let encoded = serde_json::to_value(&multi).unwrap();
+        assert_eq!(encoded["request"]["id"], "req-2");
+        assert_eq!(encoded["requests"][0]["id"], "req-1");
+        assert_eq!(encoded["requests"][1]["id"], "req-2");
     }
 
     #[test]

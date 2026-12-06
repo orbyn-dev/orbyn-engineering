@@ -81,6 +81,18 @@ impl Served {
         let text = response.text().await.unwrap();
         (status, serde_json::from_str(&text).unwrap_or(Value::Null))
     }
+
+    pub(super) async fn post_person(&self, path: &str, person_key: Option<&str>) -> (u16, Value) {
+        let url = format!("http://127.0.0.1:{}{path}", self.port);
+        let mut request = reqwest::Client::new().post(url).bearer_auth("token");
+        if let Some(key) = person_key {
+            request = request.header("x-orbyn-person", key);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
 }
 
 impl Drop for Served {
@@ -1220,4 +1232,72 @@ async fn dismiss_finding_route_requires_person_key_is_local_only_and_updates_flo
         .await
         .unwrap();
     assert_eq!(rem.status().as_u16(), 403);
+}
+
+#[tokio::test]
+async fn manual_artifact_prune_enforces_person_key_closed_state_and_updates_artifacts_view() {
+    let key = "0123456789abcdef".repeat(4);
+    let access = Access::new("token", vec![], None).with_person_key(Some(&key));
+    let app = serve_with("prune-route", true, false, access).await;
+    let (task, key_text) = seed_task(&app.core, "prune-route");
+    let run_id = app.core.store.crew_task(&task).unwrap().unwrap().run_id;
+    let hash = format!("sha256:{}", "a".repeat(64));
+    let mut evidence = json!({
+        "v": 0,
+        "type": "evidence",
+        "id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "crew_id": "crew-1",
+        "author": { "role": "core", "engine": "orbyn" },
+        "created_at": "2026-11-12T10:01:00Z",
+        "run_id": run_id,
+        "check": "chk-run",
+        "command": key_text,
+        "outcome": "pass",
+        "duration_ms": 5,
+        "commit": "0000000000000000000000000000000000000000",
+        "log_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "excerpt": "ok",
+        "artifacts": [{ "kind": "log", "hash": hash, "name": "Check output" }],
+        "proves": "It runs.",
+        "does_not_prove": "Nothing."
+    });
+    evidence["id"] = json!(object_id(&evidence).unwrap().as_str());
+    let evidence_id = evidence["id"].as_str().unwrap().to_owned();
+    let parsed = CrewObject::parse(&evidence).unwrap();
+    app.core.store.add_crew_object(&task, &parsed).unwrap();
+
+    let prune_path = format!("/api/crew/flow/tasks/{task}/artifacts/prune");
+
+    // Missing person key is refused with 403 person_required.
+    let (status, body) = app.post_person(&prune_path, None).await;
+    assert_eq!((status, &body["code"]), (403, &json!("person_required")));
+
+    // Open task is refused with 400 invalid_input.
+    let (status, body) = app.post_person(&prune_path, Some(&key)).await;
+    assert_eq!((status, &body["code"]), (400, &json!("invalid_input")));
+
+    // Close the task as passed, then prune with person key.
+    app.core.store.move_crew_task(&task, "routed", None).unwrap();
+    app.core.store.move_crew_task(&task, "running", None).unwrap();
+    app.core.store.move_crew_task(&task, "verifying", None).unwrap();
+    app.core.store.pass_crew_task(&task, &[evidence_id]).unwrap();
+
+    let (status, body) = app.post_person(&prune_path, Some(&key)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["pruned"], 1);
+
+    // Idempotent second call returns pruned: 0.
+    let (status, body) = app.post_person(&prune_path, Some(&key)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["pruned"], 0);
+
+    // GET /artifacts now includes pruned_at and pruned_reason: "manual".
+    let (status, view) = app
+        .get(&format!("/api/crew/flow/tasks/{task}/artifacts"))
+        .await;
+    assert_eq!(status, 200);
+    let art = &view["checks"][0]["artifacts"][0];
+    assert_eq!(art["hash"], hash);
+    assert!(art["pruned_at"].as_str().is_some());
+    assert_eq!(art["pruned_reason"], "manual");
 }

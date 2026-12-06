@@ -33,11 +33,13 @@ import { SecretsSection } from "./secrets/SecretsSection";
 import { ScheduledTasksSection } from "./scheduled-tasks/ScheduledTasks";
 import { ThreadsSection } from "./pages/Threads";
 import { ToolsConnectorsSection } from "./tools-connectors/ToolsConnectors";
+import { ConnectionsSection } from "./connections/ConnectionsSection";
 import "./settingsDesign.css";
 
 export const labels: Record<SettingsSection, string> = {
   general: "General",
   account: "Account",
+  connections: "Connections",
   appearance: "Appearance",
   chat: "Chat",
   diffs: "Diffs & pull requests",
@@ -60,7 +62,7 @@ export const labels: Record<SettingsSection, string> = {
 
 /** The reference product's order. Sections without a backend here stay out. */
 const groups: { label: string | null; sections: SettingsSection[] }[] = [
-  { label: null, sections: ["general", "account", "appearance", "chat", "diffs", "keybindings"] },
+  { label: null, sections: ["general", "account", "connections", "appearance", "chat", "diffs", "keybindings"] },
   { label: "Agents", sections: ["providers", "tools", "threads", "tasks", "crew", "secrets"] },
   { label: "Code", sections: ["projects", "source-control", "worktrees", "browser"] },
   { label: null, sections: ["maintenance", "labs", "about", "archive"] },
@@ -69,6 +71,7 @@ const groups: { label: string | null; sections: SettingsSection[] }[] = [
 const views: Record<SettingsSection, () => React.JSX.Element | null> = {
   general: GeneralSection,
   account: AccountSection,
+  connections: ConnectionsSection,
   appearance: AppearanceSection,
   chat: ChatSection,
   diffs: DiffsSection,

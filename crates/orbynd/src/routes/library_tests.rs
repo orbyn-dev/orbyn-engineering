@@ -193,6 +193,11 @@ async fn a_service_token_alone_is_refused_on_every_write_and_nothing_changes() {
             Value::Null,
         ),
         (
+            "POST",
+            format!("/api/library/env-sets/{eid}/apply"),
+            json!({ "thread_id": s.thread }),
+        ),
+        (
             "PUT",
             format!("/api/library/env-sets/{eid}/keys/K"),
             json!({ "value": SECRET }),
@@ -507,4 +512,41 @@ async fn an_import_over_two_mebibytes_is_refused_and_a_dry_run_writes_nothing() 
     );
     let (_, prompts) = s.call("GET", "/api/library/prompts", None, false).await;
     assert_eq!(prompts, json!([]));
+}
+
+#[tokio::test]
+async fn applying_an_env_set_over_http_opens_a_terminal_and_never_echoes_values() {
+    let s = serve("apply-env-set").await;
+    let set = s
+        .made(
+            "/api/library/env-sets",
+            json!({ "name": "Staging", "keys": ["API_TOKEN"] }),
+        )
+        .await;
+    let eid = set["id"].as_str().unwrap();
+    let (status, _) = s
+        .call(
+            "PUT",
+            &format!("/api/library/env-sets/{eid}/keys/API_TOKEN"),
+            Some(json!({ "value": SECRET })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    let (status, answer) = s
+        .call(
+            "POST",
+            &format!("/api/library/env-sets/{eid}/apply"),
+            Some(json!({ "thread_id": s.thread })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        answer.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["terminal_id"]
+    );
+    assert!(!answer.to_string().contains(SECRET));
+    assert_eq!(s.core.terminals.list(&s.thread).len(), 1);
 }

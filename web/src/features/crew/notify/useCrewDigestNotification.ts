@@ -28,10 +28,11 @@ export function digestBody(waited: number, stillOpen: number): string {
 
 export function useCrewDigestNotification(): void {
   const enabled = useUi((state) => state.crewNotifications);
+  const dailyDigest = useUi((state) => state.crewNotificationTriggers.dailyDigest);
   // The app's own info read carries the flag; a screen of its own would add a preview request to every boot.
   const preview = useConnection((state) => state.crewPreview);
   useEffect(() => {
-    if (!enabled || !preview) return;
+    if (!enabled || !dailyDigest || !preview) return;
     let stopped = false;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();
@@ -75,5 +76,5 @@ export function useCrewDigestNotification(): void {
       abort.abort();
       if (pollTimer !== undefined) clearTimeout(pollTimer);
     };
-  }, [enabled, preview]);
+  }, [enabled, dailyDigest, preview]);
 }

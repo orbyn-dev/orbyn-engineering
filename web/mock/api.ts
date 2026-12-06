@@ -617,6 +617,7 @@ export function createMockApi(options: MockOptions = {}) {
       library: { ...updates.library, dirty, can_apply: libraryReason === null, blocked_reason: libraryReason },
       app: {
         ...updates.app,
+        ...(settings.update_track ? { track: settings.update_track } : {}),
         // The desktop app says it in the service's words (operations/updates.rs); the other modes keep the count.
         blocked_reason: updates.app.mode === "server" ? updates.app.blocked_reason
           : updates.app.mode === "desktop" ? (runs > 0 ? "Finish or stop active runs first." : updates.app.blocked_reason) : runsReason,

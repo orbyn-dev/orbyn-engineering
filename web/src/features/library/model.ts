@@ -1,4 +1,4 @@
-import { LIMITS, type EnvSet, type ImportAnswer, type Param, type ParamKind } from "./contract";
+import { LIMITS, type EnvSet, type ImportAnswer, type Param, type ParamKind, type RepoWorkflow, type WorkflowEntry } from "./contract";
 
 /** Text the service or a file chose: cut so no line can grow a row. React escapes it; it is never markup. */
 export const plain = (text: unknown, max = 80): string => {
@@ -216,3 +216,79 @@ const RUN_GRANT_TEXT = new Map<string, string>([
   ["untrusted_source", "This command came from a file, a repository or a shared link, not from this device. Read it before it runs."],
 ]);
 export const runGrantText = (code: string): string => RUN_GRANT_TEXT.get(code) ?? "Another permission this service asks for. Cancel unless you expect it.";
+
+/** Summary of environment sets and key names that apply to a workflow or terminal session, never holding secret values. */
+export interface AppliedEnvSummary {
+  sets: EnvSet[];
+  missingSetIds: string[];
+  setKeys: string[];
+  missingKeys: string[];
+  hasPlanned: boolean;
+}
+
+/** Summarises which environment sets and key names apply, separating saved keys from keys missing on this device. */
+export function describeAppliedSets(sets: readonly EnvSet[], ids: readonly string[]): AppliedEnvSummary {
+  const chosen: EnvSet[] = [];
+  const missingSetIds: string[] = [];
+  const setKeys: string[] = [];
+  const missingKeys: string[] = [];
+  let hasPlanned = false;
+  for (const id of ids) {
+    const found = sets.find((one) => one.id === id);
+    if (!found) { missingSetIds.push(id); continue; }
+    chosen.push(found);
+    if (found.status === "planned") hasPlanned = true;
+    for (const key of found.keys) {
+      if (found.status === "stored" && key.present) {
+        if (!setKeys.includes(key.name)) setKeys.push(key.name);
+        const drop = missingKeys.indexOf(key.name);
+        if (drop >= 0) missingKeys.splice(drop, 1);
+      } else if (!setKeys.includes(key.name) && !missingKeys.includes(key.name)) {
+        missingKeys.push(key.name);
+      }
+    }
+  }
+  return { sets: chosen, missingSetIds, setKeys, missingKeys, hasPlanned };
+}
+
+/** Whether a workflow cannot be edited or deleted directly, and the plain reason why. */
+export function workflowReadOnlyState(workflow: WorkflowEntry | RepoWorkflow, repo: boolean): { readOnly: boolean; reason: string | null } {
+  if (repo) {
+    return {
+      readOnly: true,
+      reason: "From this repository’s .orbyn/ files — read-only. Copy to Personal to make your own editable copy.",
+    };
+  }
+  const meta = workflow as WorkflowEntry;
+  if (meta.builtin) {
+    return {
+      readOnly: true,
+      reason: meta.read_only_reason || "Built-in workflow — read-only. Duplicate to Personal to customize it.",
+    };
+  }
+  if (meta.managed) {
+    return {
+      readOnly: true,
+      reason: meta.read_only_reason || "Managed workflow — read-only. Duplicate to Personal to customize it.",
+    };
+  }
+  if (meta.readonly || meta.read_only) {
+    return {
+      readOnly: true,
+      reason: meta.read_only_reason || "This workflow is read-only. Duplicate to Personal to edit it.",
+    };
+  }
+  return { readOnly: false, reason: null };
+}
+
+/** Generates a unique Personal workflow name for duplicating a read-only workflow, within LIMITS.name. */
+export function duplicateWorkflowName(name: string, existing: readonly { name: string }[]): string {
+  const taken = new Set(existing.map((one) => one.name.trim().toLowerCase()));
+  const base = name.trim() || "Workflow";
+  for (let n = 1; n <= 99; n += 1) {
+    const suffix = n === 1 ? " (copy)" : ` (copy ${n})`;
+    const candidate = `${base.slice(0, LIMITS.name - suffix.length)}${suffix}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return base.slice(0, LIMITS.name);
+}

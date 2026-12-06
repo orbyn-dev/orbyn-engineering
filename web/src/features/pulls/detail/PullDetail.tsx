@@ -15,7 +15,7 @@ import { Button, IconButton, Pill } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { RunTab } from "../../crew";
+import { ProofFromCrewCard, RunTab } from "../../crew";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
@@ -88,7 +88,7 @@ export function PullDetail({
   const [mergeMenu, setMergeMenu] = useState<{ x: number; y: number } | null>(null);
   const loadedAt = useMemo(() => (detail.data ? Date.now() : null), [detail.data]);
   // The pull request's Crew run: the Run tab and the header's marker are the run link read's one answer.
-  const { tab, setTab, runTask, mark: runMark, runPending } = useRunTab({ projectId, number, page, initialTab });
+  const { tab, setTab, runTask, mark: runMark, runPending, runResolved } = useRunTab({ projectId, number, page, initialTab });
   const [merging, setMerging] = useState(false);
   // The project's merge method is the default; a choice in the merge menu wins for this visit.
   const mergeSetting = useMergeMethodSetting(projectId);
@@ -509,6 +509,7 @@ export function PullDetail({
                 {bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>}
                 {description}
               </div>
+              {page && !repoId ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
               {requested !== null ? <RequestedChangesEntry note={requested} /> : null}
               <ChangeBreakdownCard projectId={projectId} number={number} />
               <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />
