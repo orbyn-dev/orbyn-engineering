@@ -7,6 +7,7 @@ import * as fixtures from "../../mock/fixtures";
 import { ApiFailure, api } from "../api/client";
 import { pullsApi } from "../api/pulls";
 import type { EngineTools, FileDiff, LocalServer, PullRequest, PullRequestDetail, ScheduledTask, Thread } from "../api/types";
+import type { ProjectScript } from "../generated/ProjectScript";
 import { useThreadPulls } from "../features/pulls";
 import * as threadApi from "../features/thread/api";
 import { useExplorer } from "../features/workspace";
@@ -87,11 +88,23 @@ const pull142Detail: PullRequestDetail = {
   auto_merge: false,
 };
 
-const sampleScripts = [
-  { name: "dev", command: "vite --port 5173" },
-  { name: "typecheck", command: "tsc --noEmit" },
-  { name: "lint", command: "eslint ." },
-  { name: "build", command: "vite build" },
+const sampleScript = (name: string, command: string): ProjectScript => ({
+  id: null,
+  name,
+  command,
+  icon: null,
+  run_on_worktree_create: false,
+  async: false,
+  run_on_settle: false,
+  preview_url: null,
+  auto_open_preview: false,
+});
+
+const sampleScripts: ProjectScript[] = [
+  sampleScript("dev", "vite --port 5173"),
+  sampleScript("typecheck", "tsc --noEmit"),
+  sampleScript("lint", "eslint ."),
+  sampleScript("build", "vite build"),
 ];
 
 const hasChevron = (element: Element | null) => Boolean(element?.querySelector("svg:last-child:not(:first-child)"));
