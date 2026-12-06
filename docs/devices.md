@@ -509,7 +509,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   `enable_agent_device_access` is on and the H21 agent-device install is `ready` (files present and Node works); a switch that is on without a working CLI answers
   `enabled: false` with "Install agent-device first.". `request` is the newest waiting request in scope and `grant` the newest thread
   grant, each with its thread when there is one. The setting still refuses `true`, so the state is off today. A debug build started with `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` accepts `true` so the real end-to-end spec can run the agent path; the variable is compiled out of release builds, where the setting stays refused. The web client reads the route on open and on
-  focus/visibility, and a `404` is the older-service Planned note.
+  focus/visibility, and a `404` is the older-service Planned note. The Devices panel draws `request` as a card above its device list (and a lead-answered `grant` as one line), and the Devices tab shows a count while it waits; the state carries one request, so the count is at most 1.
 
 **Planned.** iOS pointer and typing, agent
 driving and its permission (H27), the Devices settings frames, and the latest-tested half of the version check,

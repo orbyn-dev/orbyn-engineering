@@ -126,6 +126,11 @@ pub struct PullDetailsRequest {
 wire! {
 pub struct PullDetailsRef {
     pub project_id: String,
+    /// A repository of a multi-repository project; absent is the project's own folder. A pull
+    /// request number belongs to one repository, so the same number may be asked in two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
     pub number: u64,
     /// The row's `updated_at`, which says whether known details still hold.
     #[serde(default)]
@@ -138,6 +143,10 @@ wire! {
 /// unknown, never zero or partial.
 pub struct PullDetails {
     pub project_id: String,
+    /// The repository the entry asked for; absent for the project's own folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
     pub number: u64,
     /// When the pull request was opened, as the forge writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

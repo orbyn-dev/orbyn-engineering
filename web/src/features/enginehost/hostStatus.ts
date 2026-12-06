@@ -63,8 +63,8 @@ export function toHostRow(status: EngineHostStatus): HostRow | null {
     last_error: crash ? { message: crash.message, causes: [] } : null,
     // The closed set the service ships for the family's last finished run; what the sign-in gap reads. Separate from the crash.
     last_error_kind: status.last_error_kind ?? null,
-    // Only a family that gave up waits for the person; a crashed host is already restarting by itself.
-    can_retry: status.state === "cant_start",
+    // A family that gave up or crashed waits for the person's Try again, which restarts only that host.
+    can_retry: status.state === "cant_start" || status.state === "crashed",
     ...(since ? { since } : {}),
     ...(sdk ? { sdk } : {}),
     ...(capabilities ? { capabilities } : {}),
