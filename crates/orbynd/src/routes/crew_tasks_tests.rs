@@ -247,16 +247,18 @@ async fn a_lane_is_read_by_path_with_full_detail_for_local_and_remote_without_le
     assert_eq!(body["given"]["read_only_checkout"], true);
     assert_eq!(body["given"]["author_transcript_shared"], false);
     assert_eq!(body["findings"], json!([]));
+    assert_eq!(body["worker_thread_id"], secret_thread);
 
     let text = body.to_string();
-    for secret in [
-        key_text.as_str(),
-        key_id.as_str(),
-        secret_thread,
-        secret_worktree,
-    ] {
+    for secret in [key_text.as_str(), key_id.as_str(), secret_worktree] {
         assert!(!text.contains(secret), "H1 leak in lane response: {secret}");
     }
+    let (task_status, task_body) = app.get(&format!("/api/crew/flow/tasks/{task}")).await;
+    assert_eq!(task_status, 200);
+    assert!(
+        !task_body.to_string().contains(secret_thread),
+        "H1 leak of worker_thread_id in task response: {secret_thread}"
+    );
 
     // Remote viewer can read the lane too.
     let remote = serve("lane-by-id-remote", true, true).await;
@@ -928,4 +930,294 @@ async fn verify_run_endpoint_checks_gate_auth_remote_and_proof_states() {
         .await;
     assert_eq!(status, 200);
     assert_eq!(body["status"], "mismatch");
+}
+
+#[tokio::test]
+async fn dismiss_finding_route_requires_person_key_is_local_only_and_updates_flow() {
+    let access = Access::new("token", vec![], None).with_person_key(Some("person-key"));
+    let app = serve_with("dismiss-finding", true, false, access).await;
+    let project = app
+        .core
+        .store
+        .add_project(orbyn_core::store::NewProject {
+            path: "/checkout/dismiss-finding",
+            name: "dismiss-finding",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let lead_thread = app
+        .core
+        .store
+        .create_thread(orbyn_core::store::NewThread {
+            project_id: project.id.clone(),
+            title: "Lead title".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: project.path.clone(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let worker_thread = app
+        .core
+        .store
+        .create_thread(orbyn_core::store::NewThread {
+            project_id: project.id.clone(),
+            title: "Worker title".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: project.path.clone(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let stamper = Stamper {
+        crew_id: wire::CrewId::new(lead_thread.id.clone()).unwrap(),
+        engine: wire::CrewToken::new("claude").unwrap(),
+        member: wire::CrewMember::new("lead-01").unwrap(),
+        now: wire::CrewTimestamp::new("2026-11-12T10:00:00Z").unwrap(),
+    };
+    let work_brief = stamper
+        .brief(&json!({
+            "kind": "implement",
+            "outcome": "Task dismiss-finding.",
+            "inputs": [],
+            "files": [{ "path": "src/**", "mode": "write" }],
+            "allowed_effects": ["read_repo", "write_leased", "run_checks"],
+            "stop_when": ["Done."],
+            "budget": { "turns": 20, "minutes": 30 }
+        }))
+        .unwrap();
+    let work_key = stamper
+        .answer_key(
+            &json!({
+                "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": "true" }, "proves": "It runs." }],
+                "protected_paths": ["tests/**"]
+            }),
+            &work_brief.id,
+        )
+        .unwrap();
+    let row = app
+        .core
+        .store
+        .create_crew_task(&work_brief, &work_key, "run-dismiss-finding")
+        .unwrap();
+    let task = row.id.clone();
+    app.core
+        .store
+        .add_crew_run(&task, &lead_thread.id, "worker-01")
+        .unwrap();
+    app.core
+        .store
+        .set_crew_worker(&task, &worker_thread.id, &project.path, None)
+        .unwrap();
+
+    // Seed a review task and a finding against it.
+    let lane_stamper = Stamper {
+        crew_id: wire::CrewId::new(lead_thread.id.clone()).unwrap(),
+        engine: wire::CrewToken::new("beta").unwrap(),
+        member: wire::CrewMember::new("security-01").unwrap(),
+        now: wire::CrewTimestamp::new("2026-11-12T10:05:00Z").unwrap(),
+    };
+    let lane_brief = lane_stamper
+        .brief(&json!({
+            "kind": "review",
+            "outcome": "Security review.",
+            "inputs": [],
+            "files": [],
+            "allowed_effects": ["read_repo"],
+            "stop_when": ["Done."],
+            "budget": { "turns": 10, "minutes": 10 }
+        }))
+        .unwrap();
+    let lane_key = lane_stamper
+        .answer_key(
+            &json!({
+                "checks": [{ "id": "chk-read-only", "kind": "command", "params": { "run": "true" }, "proves": "Read-only." }],
+                "protected_paths": []
+            }),
+            &lane_brief.id,
+        )
+        .unwrap();
+    let lane_task = app
+        .core
+        .store
+        .create_crew_task(&lane_brief, &lane_key, "run-lane-dismiss")
+        .unwrap();
+    let lane_thread = app
+        .core
+        .store
+        .create_thread(orbyn_core::store::NewThread {
+            project_id: project.id,
+            title: "Security reviewer title".into(),
+            engine: "beta".into(),
+            model: None,
+            cwd: project.path.clone(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let worker_tid = worker_thread.id.clone();
+    let lane_tid = lane_thread.id.clone();
+    app.core
+        .store
+        .add_crew_run(&lane_task.id, &lead_thread.id, "security-01")
+        .unwrap();
+    app.core
+        .store
+        .set_crew_worker(&lane_task.id, &lane_tid, &project.path, None)
+        .unwrap();
+    let commit = "a".repeat(40);
+    app.core
+        .store
+        .add_crew_review(&orbyn_core::store::CrewReview {
+            task_id: lane_task.id.clone(),
+            subject_id: task.clone(),
+            lane: "security".into(),
+            role: "review".into(),
+            round: 1,
+            commit: commit.clone(),
+            check_of: None,
+        })
+        .unwrap();
+    let mut finding = json!({
+        "v": 0, "type": "finding", "id": "",
+        "crew_id": row.crew_id,
+        "author": { "role": "reviewer", "engine": "beta", "member": "security-01" },
+        "created_at": "2026-11-12T10:06:00Z",
+        "run_id": lane_task.run_id,
+        "lane": "security",
+        "commit": commit,
+        "severity": "high",
+        "path": "src/lib.rs",
+        "line": 12,
+        "claim": "Potential issue.",
+        "evidence": "Observed in src/lib.rs."
+    });
+    finding["id"] = json!(object_id(&finding).unwrap());
+    let finding_id = finding["id"].as_str().unwrap().to_owned();
+    let CrewObject::Finding(parsed_finding) = CrewObject::parse(&finding).unwrap() else {
+        unreachable!();
+    };
+    app.core
+        .store
+        .add_crew_finding(&lane_task.id, &parsed_finding, "fp-sec", 10)
+        .unwrap();
+    let mut evidence = json!({
+        "v": 0, "type": "evidence", "id": "",
+        "crew_id": row.crew_id,
+        "author": { "role": "core", "engine": "orbyn" },
+        "created_at": "2026-11-12T10:06:01Z",
+        "run_id": lane_task.run_id,
+        "check": "chk-read-only",
+        "command": "true",
+        "outcome": "pass",
+        "exit_code": 0,
+        "duration_ms": 1,
+        "commit": commit,
+        "log_hash": format!("sha256:{}", "b".repeat(64)),
+        "excerpt": "",
+        "artifacts": [],
+        "proves": "Read-only.",
+        "does_not_prove": "Anything else."
+    });
+    evidence["id"] = json!(object_id(&evidence).unwrap());
+    let evidence_id = evidence["id"].as_str().unwrap().to_owned();
+    app.core
+        .store
+        .add_crew_object(&lane_task.id, &CrewObject::parse(&evidence).unwrap())
+        .unwrap();
+    for to in ["routed", "running", "verifying"] {
+        app.core
+            .store
+            .move_crew_task(&lane_task.id, to, None)
+            .unwrap();
+    }
+    app.core
+        .store
+        .pass_crew_task(&lane_task.id, &[evidence_id])
+        .unwrap();
+
+    let path = format!("/api/crew/flow/findings/{finding_id}/dismiss");
+    let url = format!("http://127.0.0.1:{}{path}", app.port);
+    let body = json!({ "reason": "Reviewed and accepted." });
+
+    // Missing person key -> 403 desktop_required
+    let no_person = reqwest::Client::new()
+        .post(&url)
+        .bearer_auth("token")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(no_person.status().as_u16(), 403);
+
+    // Valid person key -> 200
+    let ok = reqwest::Client::new()
+        .post(&url)
+        .bearer_auth("token")
+        .header("x-orbyn-person", "person-key")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status().as_u16(), 200);
+    let resp: Value = ok.json().await.unwrap();
+    assert_eq!(resp["finding"], finding_id.as_str());
+    assert_eq!(resp["dismissal"]["reason"], "Reviewed and accepted.");
+
+    // Empty body is also accepted (optional reason) and idempotent on the same finding.
+    let empty = reqwest::Client::new()
+        .post(&url)
+        .bearer_auth("token")
+        .header("x-orbyn-person", "person-key")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty.status().as_u16(), 200);
+
+    // Flow reads reflect the dismissal and linked thread metadata.
+    let (status, lane_detail) = app
+        .get(&format!("/api/crew/flow/tasks/{task}/lanes?lane=security"))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(lane_detail["worker_thread_id"], worker_tid.as_str());
+    assert_eq!(lane_detail["worker_thread_title"], "Worker title");
+    assert_eq!(lane_detail["lane_thread_id"], lane_tid.as_str());
+    assert_eq!(lane_detail["lane_thread_title"], "Security reviewer title");
+    assert_eq!(lane_detail["findings"][0]["status"], "dismissed");
+    assert_eq!(
+        lane_detail["findings"][0]["dismissed"]["reason"],
+        "Reviewed and accepted."
+    );
+    assert_eq!(lane_detail["findings"][0]["commit"], commit);
+
+    // Remote viewer -> 403
+    let remote = serve_with(
+        "dismiss-finding-remote",
+        true,
+        true,
+        Access::new("token", vec![], None).with_person_key(Some("person-key")),
+    )
+    .await;
+    let rem = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{}{path}", remote.port))
+        .bearer_auth("token")
+        .header("x-orbyn-person", "person-key")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rem.status().as_u16(), 403);
 }

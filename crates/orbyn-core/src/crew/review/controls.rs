@@ -202,6 +202,81 @@ impl Core {
         )
     }
 
+    /// A person may dismiss a finding as not a problem with an optional one-line reason.
+    /// Never runs a model, never modifies stored findings, and writes the audit row first.
+    pub async fn crew_dismiss_finding(&self, finding_id: &str, body: &Value) -> Result<Value> {
+        self.crew_preview_only()?;
+        let finding = orbyn_contracts::CrewHash::new(finding_id).map_err(CoreError::Invalid)?;
+        let fields = body
+            .as_object()
+            .ok_or_else(|| CoreError::Invalid("an object is required".into()))?;
+        if fields.keys().any(|k| k != "reason") {
+            return Err(CoreError::Invalid("only reason is accepted".into()));
+        }
+        let reason = match fields.get("reason") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) => {
+                if raw.contains('\n') || raw.contains('\r') {
+                    return Err(CoreError::Invalid("reason must be a single line".into()));
+                }
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    None
+                } else if trimmed.chars().count() > 200 {
+                    return Err(CoreError::Invalid(
+                        "reason is at most 200 characters".into(),
+                    ));
+                } else {
+                    Some(trimmed.to_owned())
+                }
+            }
+            Some(_) => return Err(CoreError::Invalid("reason must be a string".into())),
+        };
+        refuse_secret(body).map_err(core_error)?;
+        let _held = self.crew_starts.lock().await;
+        let stored = self
+            .store
+            .crew_finding(finding.as_str())?
+            .ok_or_else(|| CoreError::NotFound("finding".into()))?;
+        if self
+            .store
+            .crew_review(&stored.task_id)?
+            .is_some_and(|r| r.role == "finding_check")
+        {
+            return Err(CoreError::NotFound("finding".into()));
+        }
+        let run = self
+            .store
+            .crew_run(&stored.subject_id)?
+            .ok_or_else(|| CoreError::NotFound("crew run".into()))?;
+        let thread = self.store.thread(&run.lead_thread_id)?;
+        self.review_subject(&thread, &stored.subject_id)
+            .map_err(core_error)?;
+        refuse_leak(
+            body,
+            &self.crew_key_needles(&thread.id).map_err(core_error)?,
+        )
+        .map_err(core_error)?;
+        let dismissal = self.store.dismiss_crew_finding(
+            &stored.subject_id,
+            finding.as_str(),
+            &stored.lane,
+            reason.as_deref(),
+            crate::util::unix_now(),
+        )?;
+        self.snapshot_review_gates(&stored.subject_id)
+            .map_err(core_error)?;
+        Ok(json!({
+            "task": stored.subject_id,
+            "finding": dismissal.finding_id,
+            "lane": dismissal.lane,
+            "dismissal": {
+                "reason": dismissal.reason,
+                "at": dismissal.created_unix,
+            },
+        }))
+    }
+
     /// Before creating a review task, discover the actual candidate using the
     /// same pure router and filters. No refused round is created just to ask.
     pub(super) async fn review_consent_needed(

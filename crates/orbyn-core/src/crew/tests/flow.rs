@@ -74,8 +74,13 @@ pub(super) fn crew_rows(w: &super::harness::World) -> Vec<(String, i64)> {
         .collect()
 }
 
-/// Every Flow read for a task and its crew, as one text, so a leak anywhere shows.
-async fn everything(w: &super::harness::World, crew_id: &str, task: &str) -> String {
+/// Every Flow read for a task and its crew, separated into `(non_lane_text, lane_text)`, so a leak anywhere shows while
+/// allowing `FlowLaneDetail` to carry `worker_thread_*` and `lane_thread_*` for `#/threads/{thread_id}` routing (#2893).
+async fn everything_parts(
+    w: &super::harness::World,
+    crew_id: &str,
+    task: &str,
+) -> (String, String) {
     let list = w
         .core
         .crew_flow_tasks(crew_id, None, None, None, page())
@@ -89,13 +94,21 @@ async fn everything(w: &super::harness::World, crew_id: &str, task: &str) -> Str
             serde_json::to_string(&w.core.crew_flow_lane(task, &lane.lane).await.unwrap()).unwrap(),
         );
     }
-    format!(
-        "{} {} {} {}",
-        serde_json::to_string(&list).unwrap(),
-        serde_json::to_string(&detail).unwrap(),
-        serde_json::to_string(&crews).unwrap(),
-        lanes.join(" ")
+    (
+        format!(
+            "{} {} {}",
+            serde_json::to_string(&list).unwrap(),
+            serde_json::to_string(&detail).unwrap(),
+            serde_json::to_string(&crews).unwrap(),
+        ),
+        lanes.join(" "),
     )
+}
+
+/// Every Flow read for a task and its crew, as one text, so a leak anywhere shows.
+async fn everything(w: &super::harness::World, crew_id: &str, task: &str) -> String {
+    let (non_lane, lane_text) = everything_parts(w, crew_id, task).await;
+    format!("{non_lane} {lane_text}")
 }
 
 #[tokio::test]
@@ -530,7 +543,8 @@ async fn the_answer_key_and_a_checks_text_are_never_in_a_read() {
     for check in &key.checks {
         forbidden.push(check.id.as_str().to_owned());
     }
-    let text = everything(&w, &crew_id, &subject).await;
+    let (non_lane_text, lane_text) = everything_parts(&w, &crew_id, &subject).await;
+    let text = format!("{non_lane_text} {lane_text}");
     for (n, needle) in forbidden.iter().filter(|n| n.len() > 3).enumerate() {
         assert!(
             !text.contains(needle.as_str()),
@@ -538,7 +552,10 @@ async fn the_answer_key_and_a_checks_text_are_never_in_a_read() {
         );
     }
     for field in ["worktree", "thread", "protected", "repro", "answer_key"] {
-        assert!(!text.contains(field), "a read names {field}");
+        assert!(!non_lane_text.contains(field), "a read names {field}");
+    }
+    for field in ["worktree", "protected", "repro", "answer_key"] {
+        assert!(!lane_text.contains(field), "a lane read names {field}");
     }
     let worktree = w.core.store.crew_run(&subject).unwrap().unwrap().worktree;
     if let Some(path) = worktree {
@@ -1083,7 +1100,13 @@ async fn a_lane_read_reports_read_only_checkout_rules_and_keeps_h1_withheld() {
         assert!(!json.contains(worktree), "H1: worktree leaked");
     }
     if let Some(thread) = run.worker_thread_id.as_deref() {
-        assert!(!json.contains(thread), "H1: thread id leaked");
+        assert_eq!(correctness.worker_thread_id.as_deref(), Some(thread));
+        assert_eq!(security.worker_thread_id.as_deref(), Some(thread));
+        let task_detail = serde_json::to_string(&w.core.crew_flow_task(&subject).unwrap()).unwrap();
+        assert!(
+            !task_detail.contains(thread),
+            "H1: thread id leaked into task detail"
+        );
     }
 }
 
@@ -1206,4 +1229,195 @@ async fn task_gates_endpoint_returns_provenance_and_withholds_reason_until_final
         assert!(!open_json.contains(&run.lead_thread_id));
     }
     assert!(!open_json.contains("thread_id"));
+}
+
+#[tokio::test]
+async fn flow_task_and_lane_expose_route_rejections_titles_branch_and_dismissed_findings() {
+    use orbyn_contracts::{PatternKind, PatternScope, RedactionPatternInput, RejectionWhy};
+
+    let w = crew(arc(|n, root| match n {
+        0 => {
+            std::fs::write(root.join("src/lib.txt"), "fn parse_duration() {}\n").unwrap();
+            Turn::Report(json!({
+                "summary": "done",
+                "branch": "crew/work-branch",
+            }))
+        }
+        _ => reviewed(vec![finding(
+            "src/lib.txt",
+            1,
+            "It wraps on a large value.",
+        )]),
+    }))
+    .await;
+    let subject = w.built_work().await;
+    let crew_id = w.task(&subject).crew_id;
+    let lanes = w.review(&subject, &["correctness", "security"]).await;
+    for lane in &lanes {
+        w.until_state(lane, "passed").await;
+    }
+
+    // Add a synthetic task RouteDecision carrying a rejected engine whose reason quotes key text,
+    // so we verify FlowTaskDetail.route.rejected is mapped and scrubbed.
+    let key = w.core.store.crew_answer_key(&subject).unwrap().unwrap();
+    let check_cmd = key
+        .checks
+        .iter()
+        .find_map(|c| c.command())
+        .unwrap()
+        .to_owned();
+    let mut task_route = CrewObject::RouteDecision(
+        w.core
+            .store
+            .crew_route_decisions(&subject)
+            .unwrap()
+            .pop()
+            .unwrap(),
+    )
+    .to_value();
+    task_route["rejected"] = json!([{
+        "engine": "gamma",
+        "why": "disabled",
+        "text": format!("Skipped because {check_cmd} is disabled.")
+    }]);
+    task_route["id"] = json!(object_id(&task_route).unwrap());
+    w.core
+        .store
+        .add_crew_object(&subject, &CrewObject::parse(&task_route).unwrap())
+        .unwrap();
+
+    // Dismiss the security finding with a reason masked by a personal pattern.
+    let security_finding = w
+        .core
+        .store
+        .crew_findings_of(&subject)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.lane == "security")
+        .unwrap();
+    w.core
+        .crew_dismiss_finding(
+            security_finding.finding.id.as_str(),
+            &json!({
+                "reason": "False positive for secret-token-marker."
+            }),
+        )
+        .await
+        .unwrap();
+    w.core
+        .save_redaction_pattern(
+            "local",
+            None,
+            &RedactionPatternInput {
+                name: "Token marker".into(),
+                pattern: "secret-token-marker".into(),
+                kind: PatternKind::Text,
+                applies_to: PatternScope::Anywhere,
+                accept_broad: None,
+            },
+        )
+        .unwrap();
+
+    let detail = w.core.crew_flow_task(&subject).unwrap();
+    let task_flow_route = detail.route.as_ref().expect("task route");
+    assert_eq!(task_flow_route.rejected.len(), 1);
+    assert_eq!(task_flow_route.rejected[0].engine, "gamma");
+    assert_eq!(task_flow_route.rejected[0].why, RejectionWhy::Disabled);
+    assert!(
+        !task_flow_route.rejected[0].reason.contains(&check_cmd),
+        "task route rejection reason must withhold check text: {}",
+        task_flow_route.rejected[0].reason
+    );
+    assert!(
+        task_flow_route.rejected[0].reason.contains("[check]"),
+        "task route rejection reason should mark withheld text: {}",
+        task_flow_route.rejected[0].reason
+    );
+
+    let sec_finding_view = detail
+        .findings
+        .iter()
+        .find(|f| f.id == security_finding.finding.id.as_str())
+        .expect("security finding in task detail");
+    assert_eq!(
+        sec_finding_view.commit.as_deref(),
+        Some(security_finding.finding.commit.as_str())
+    );
+    assert!(!sec_finding_view.blocks);
+    assert_eq!(sec_finding_view.check, "unchecked");
+    assert_eq!(sec_finding_view.status, "dismissed");
+    let dismissed = sec_finding_view
+        .dismissed
+        .as_ref()
+        .expect("dismissed ruling on finding");
+    let dismissed_reason = dismissed.reason.as_deref().expect("dismissal reason");
+    assert!(!dismissed_reason.contains("secret-token-marker"));
+    assert!(dismissed_reason.contains("Token marker"));
+    assert!(dismissed.at > 0);
+
+    let security_lane = w.core.crew_flow_lane(&subject, "security").await.unwrap();
+    assert_eq!(
+        security_lane.worker_branch.as_deref(),
+        Some("crew/work-branch")
+    );
+    let work_run = w.core.store.crew_run(&subject).unwrap().unwrap();
+    let worker_tid = work_run.worker_thread_id.as_deref().unwrap();
+    let expected_worker_title = w.core.store.thread(worker_tid).unwrap().title;
+    let lane_run = w
+        .core
+        .store
+        .crew_run(&security_lane.lane.task)
+        .unwrap()
+        .unwrap();
+    let lane_tid = lane_run.worker_thread_id.as_deref().unwrap();
+    let expected_lane_title = w.core.store.thread(lane_tid).unwrap().title;
+    assert_eq!(security_lane.worker_thread_id.as_deref(), Some(worker_tid));
+    assert_eq!(
+        security_lane.worker_thread_title.as_deref(),
+        Some(expected_worker_title.as_str())
+    );
+    assert_eq!(security_lane.lane_thread_id.as_deref(), Some(lane_tid));
+    assert_eq!(
+        security_lane.lane_thread_title.as_deref(),
+        Some(expected_lane_title.as_str())
+    );
+    let lane_route = security_lane.route.as_ref().expect("lane route");
+    assert_eq!(lane_route.engine, "beta");
+    assert!(
+        lane_route
+            .rejected
+            .iter()
+            .any(|r| r.engine == "alpha" && r.why == RejectionWhy::SameEngineRefused),
+        "lane route must expose rejected author engine: {:?}",
+        lane_route.rejected
+    );
+    let lane_finding = security_lane
+        .findings
+        .iter()
+        .find(|f| f.id == security_finding.finding.id.as_str())
+        .expect("dismissed finding in lane detail");
+    assert_eq!(
+        lane_finding.commit.as_deref(),
+        Some(security_finding.finding.commit.as_str())
+    );
+    assert_eq!(lane_finding.status, "dismissed");
+    assert!(lane_finding.dismissed.is_some());
+
+    // H1 invariant: list/task/crew reads never carry thread/worktree/protected/repro/answer_key or thread ids;
+    // lane detail never carries worktree/protected/repro/answer_key.
+    let (non_lane_text, lane_text) = everything_parts(&w, &crew_id, &subject).await;
+    for field in ["worktree", "thread", "protected", "repro", "answer_key"] {
+        assert!(!non_lane_text.contains(field), "a read names {field}");
+    }
+    for field in ["worktree", "protected", "repro", "answer_key"] {
+        assert!(!lane_text.contains(field), "a lane read names {field}");
+    }
+    assert!(
+        !non_lane_text.contains(worker_tid),
+        "worker thread id leaked outside lane detail"
+    );
+    assert!(
+        !non_lane_text.contains(lane_tid),
+        "lane thread id leaked outside lane detail"
+    );
 }

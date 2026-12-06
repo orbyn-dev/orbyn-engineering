@@ -102,6 +102,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/escapes/{id}/check/retry"),
     ("POST", "/api/crew/escapes/{id}/check/withdraw"),
     ("POST", "/api/crew/escapes/{id}/check/approve"),
+    ("POST", "/api/crew/flow/findings/{id}/dismiss"),
     ("POST", "/api/crew/lessons"),
     ("PATCH", "/api/crew/lessons/{id}"),
     ("DELETE", "/api/crew/lessons/{id}"),
@@ -762,6 +763,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/worker-provider/set",
         "Crew write behind local_only: the person chooses whether a project's workers stay on the lead's provider or may go to any allowed one",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/findings/{id}/dismiss",
+        "Crew write behind local_only: the person dismisses a finding as not a problem with an optional one-line reason",
     ),
     (
         "POST",

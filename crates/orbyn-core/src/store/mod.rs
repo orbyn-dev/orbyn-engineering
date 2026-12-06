@@ -55,6 +55,7 @@ mod crew_escapes_tests;
 mod crew_eval_samples;
 #[cfg(test)]
 mod crew_eval_samples_tests;
+mod crew_finding_dismissals;
 mod crew_flow;
 #[cfg(test)]
 mod crew_formats_tests;
@@ -196,6 +197,7 @@ pub use crew_escapes::{
     EscapeReportData, EscapeReportMerge, EscapeTally,
 };
 pub use crew_eval_samples::CrewEvalSample;
+pub use crew_finding_dismissals::FindingDismissal;
 #[cfg(test)]
 pub(crate) use crew_flow::last_events_sql;
 pub use crew_flow::{
