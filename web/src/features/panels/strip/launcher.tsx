@@ -21,10 +21,10 @@ export function deviceLauncherItem(enabled: boolean, reason: string): MenuItem {
 
 /**
  * Crew views, drawn in the "+" launcher after the tabs and before Open file…. While Crew Preview is off it stays the
- * Planned row the design marks and opens no submenu. With it on, its submenu lists the live views (Background today)
- * and choosing one opens or focuses the one Crew tab.
+ * Planned row the design marks and opens no submenu. With it on, its submenu lists the live views (Background and Merge
+ * queue) and choosing one opens or focuses the one Crew tab on that view.
  */
-export function crewViewsItem(enabled: boolean, onOpen: () => void): MenuItem {
+export function crewViewsItem(enabled: boolean, onOpen: (view: "background" | "merge-queue") => void): MenuItem {
   if (!enabled) {
     return {
       label: "Crew views",
@@ -42,6 +42,9 @@ export function crewViewsItem(enabled: boolean, onOpen: () => void): MenuItem {
   return {
     label: "Crew views",
     icon: <Users size={14} aria-hidden />,
-    children: [{ label: "Background", onSelect: onOpen }],
+    children: [
+      { label: "Background", onSelect: () => onOpen("background") },
+      { label: "Merge queue", onSelect: () => onOpen("merge-queue") },
+    ],
   };
 }

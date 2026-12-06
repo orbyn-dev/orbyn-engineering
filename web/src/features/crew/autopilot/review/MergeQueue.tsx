@@ -1,3 +1,5 @@
+import "../../shared/design.css";
+import "./review.css";
 import { CrewFrame } from "./CrewFrame";
 import { Box, EmptyState, RiskChip, Status, type StatusTone } from "./Parts";
 import type { ForecastData, MergeQueueData, MergeQueueRow, RowState } from "./model";
@@ -22,7 +24,59 @@ function Row({ row }: { row: MergeQueueRow }) {
   );
 }
 
-export function MergeQueueList({ data }: { data: MergeQueueData }) {
+function CompactCard({ row, onOpenInCrew }: { row: MergeQueueRow; onOpenInCrew?(row?: MergeQueueRow): void }) {
+  const className = `crew-mq-card${row.state === "running" ? " crew-mq-run" : ""}${row.state === "removed" ? " crew-mq-out" : ""}`;
+  const content = (
+    <>
+      <span className="crew-panel-line">
+        <span className="crew-n" aria-label={`Position ${row.n}`}>
+          {row.n}
+        </span>
+        <Status tone={TONE[row.state]} working={row.state === "running"}>
+          {row.status}
+        </Status>
+        <RiskChip tier={row.tier} />
+      </span>
+      <b>{row.title}</b>
+      {row.detail ? <small>{row.detail}</small> : null}
+    </>
+  );
+  return (
+    <li>
+      {onOpenInCrew ? (
+        <button type="button" className={className} onClick={() => onOpenInCrew(row)}>
+          {content}
+        </button>
+      ) : (
+        <div className={className}>{content}</div>
+      )}
+    </li>
+  );
+}
+
+export function MergeQueueList({
+  data,
+  compact,
+  onOpenInCrew,
+}: {
+  data: MergeQueueData;
+  compact?: boolean;
+  onOpenInCrew?(row?: MergeQueueRow): void;
+}) {
+  if (compact) {
+    return (
+      <section className="crew-mq-compact" aria-label={data.heading}>
+        <div className="crew-mq-compact-head">
+          <span>{data.summary}</span>
+        </div>
+        <ol className="crew-mq-cards" aria-label={data.heading}>
+          {data.rows.map((row) => (
+            <CompactCard key={row.n} row={row} onOpenInCrew={onOpenInCrew} />
+          ))}
+        </ol>
+      </section>
+    );
+  }
   return (
     <div className="crew-rpg">
       <div className="crew-pm">

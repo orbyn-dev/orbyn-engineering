@@ -29,7 +29,7 @@ import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useAgentWaiting, useDevicesEntry } from "../devices";
 import { useLibraryOffered } from "../library";
-import { useCrewPreview } from "../crew";
+import { useCrewPanelFocus, useCrewPreview } from "../crew";
 import { useGateOffered } from "./gate";
 import { setPageResizing, type PanelDrag } from "./strip/panelDrag";
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
@@ -295,7 +295,10 @@ export function PanelHost({
       const key = LAUNCHER_COMMANDS[id] ? commandShortcut(keymap.data?.rules, LAUNCHER_COMMANDS[id]!) : null;
       return { label, icon: <Icon size={14} aria-hidden />, shortcut: key ? formatShortcut(key) : undefined, disabled: gitless && id === "diff", onSelect: () => reopenTab(id) };
     }).flatMap((item) => item.label === "Review and comments" ? [item, ...devicesItem] : [item]),
-    crewViewsItem(crewPreview, () => reopenTab("crew")),
+    crewViewsItem(crewPreview, (view) => {
+      useCrewPanelFocus.getState().ask(view);
+      reopenTab("crew");
+    }),
     { label: "Open file…", icon: <File size={14} aria-hidden />, separatorBefore: true, shortcut: formatShortcut(commandShortcut(keymap.data?.rules, "filePicker.toggle") ?? ""), onSelect: () => useUi.getState().setPalette("files") },
     ...(orderChanged(order) ? [{ ...reset, separatorBefore: true }] : []),
   ];

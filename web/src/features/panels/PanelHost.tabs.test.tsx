@@ -10,6 +10,7 @@ import { useWorkspace } from "../../product/state/workspace";
 import { useConnection } from "../../product/state/connection";
 import { cleanTabs, fileTabId, useUi, type RightTab } from "../../product/state/ui";
 import { installMockFetch } from "../../test-support";
+import { useCrewPanelFocus } from "../crew";
 import { PanelHost, type PanelMode } from "./PanelHost";
 import { useEditorSessions, type EditorSession } from "./editor/editorSessions";
 
@@ -37,6 +38,7 @@ beforeEach(() => {
     issues: [],
   } as never);
   useConnection.setState({ offline: false, serviceDown: false });
+  useCrewPanelFocus.getState().clear();
   useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE], panelTabsClosed: ["tools", "linked", "review", "devices", "library", "gate"] });
 });
 
@@ -322,6 +324,30 @@ describe("surface tabs", () => {
     } finally {
       useWorkspace.setState({ projects: prevProjects });
     }
+  });
+
+  it("opens Crew views -> Merge queue from the + launcher directly onto Merge queue cards", async () => {
+    mock.reset("crew-review-queue");
+    useUi.setState({
+      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE],
+      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library", "gate"],
+      panelTab: null,
+    });
+    const user = userEvent.setup();
+    panel();
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    const item = await screen.findByRole("menuitem", { name: "Crew views" });
+    await waitFor(() => expect(item).not.toBeDisabled());
+    await user.click(item);
+    await user.click(await screen.findByRole("menuitem", { name: "Merge queue" }));
+    expect(useUi.getState().panelTab).toBe("crew");
+    expect(screen.getByRole("tab", { name: "Crew" })).toHaveAttribute("aria-selected", "true");
+    const region = await screen.findByRole("region", { name: "Crew" });
+    expect(within(region).getByRole("tab", { name: "Merge queue" })).toHaveAttribute("aria-selected", "true");
+    const queue = await within(region).findByRole("region", { name: "Merge queue" });
+    expect(within(queue).getByText("task-keys")).toBeVisible();
+    expect(within(queue).getByText("Re-checking combined")).toBeVisible();
+    expect(useCrewPanelFocus.getState().view).toBeNull();
   });
 
   it("draws the entries shell 1a left out, in the launcher, with the Files tab the explorer replaced gone", async () => {
