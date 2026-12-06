@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 import { applyEvents, emptyLog } from "./projection";
+import { arrangeTimeline } from "./timeline";
 
 const ev = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -395,5 +396,54 @@ describe("background.stopped", () => {
       ev(1, { type: "CUSTOM", name: "background.started", value: { taskId: "s1", taskType: "local_bash" } }),
     ]);
     expect(log.items).toHaveLength(0);
+  });
+});
+
+describe("pi.notify", () => {
+  it("projects Pi extension notifications into the work log and activity timeline without marking the run failed", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, { type: "CUSTOM", name: "pi.notify", value: { message: "MCP unavailable", level: "warning" } }),
+      ev(3, { type: "CUSTOM", name: "pi.notify", value: { title: "Lint", message: "2 issues", level: "error" } }),
+      ev(4, { type: "CUSTOM", name: "pi.notify", value: { message: "Synced", notifyType: "info" } }),
+      ev(5, { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" }),
+      ev(6, { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Done" }),
+      ev(7, { type: "TEXT_MESSAGE_END", messageId: "m1" }),
+      ev(8, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } }),
+    ]);
+
+    expect(log.items.filter((item) => item.kind === "notice")).toEqual([
+      { key: "notice:2", seq: 2, ts: "2026-10-31T10:00:00Z", runId: "r", kind: "notice", tone: "neutral", text: "MCP unavailable", code: null },
+      { key: "notice:3", seq: 3, ts: "2026-10-31T10:00:00Z", runId: "r", kind: "notice", tone: "neutral", text: "Lint: 2 issues", code: null },
+      { key: "notice:4", seq: 4, ts: "2026-10-31T10:00:00Z", runId: "r", kind: "notice", tone: "neutral", text: "Synced", code: null },
+    ]);
+    expect(log.timeline.slice(1, 4)).toEqual([
+      { seq: 2, ts: "2026-10-31T10:00:00Z", label: "Extension warning", detail: "MCP unavailable", tone: "attention" },
+      { seq: 3, ts: "2026-10-31T10:00:00Z", label: "Extension error", detail: "Lint: 2 issues", tone: "error" },
+      { seq: 4, ts: "2026-10-31T10:00:00Z", label: "Extension notice", detail: "Synced", tone: "neutral" },
+    ]);
+
+    // While live, notices sit in the live work log; once finished, they fold into the turn's work log.
+    const live = arrangeTimeline(log.items, { r: { startedAt: "2026-10-31T10:00:00Z", endedAt: null, outcome: null } }, "r");
+    expect(live.some((entry) => entry.kind === "notice" && entry.text === "MCP unavailable")).toBe(true);
+
+    const finished = arrangeTimeline(log.items, log.runs, null);
+    expect(finished.map((entry) => entry.kind)).toEqual(["fold", "message"]);
+    const fold = finished[0];
+    expect(fold?.kind === "fold" ? fold.entries.map((entry) => entry.kind === "notice" ? entry.text : null) : []).toEqual([
+      "MCP unavailable",
+      "Lint: 2 issues",
+      "Synced",
+    ]);
+  });
+
+  it("ignores empty or missing pi.notify messages", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "CUSTOM", name: "pi.notify", value: {} }),
+      ev(2, { type: "CUSTOM", name: "pi.notify", value: { message: "   " } }),
+      ev(3, { type: "CUSTOM", name: "pi.notify", value: null }),
+    ]);
+    expect(log.items).toHaveLength(0);
+    expect(log.timeline).toHaveLength(0);
   });
 });

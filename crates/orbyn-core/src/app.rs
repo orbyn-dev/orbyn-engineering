@@ -127,9 +127,8 @@ pub struct CoreConfig {
     /// none exists). Ships `true`; only tests of crew logic with fake engines turn it off.
     pub crew_confine_workers: bool,
     /// Whether a writing crew worker runs in its own worktree instead of the lead's checkout
-    /// (issue #436). Ships `false`: the worktree, its recorded checkout and the protected-file and
-    /// index-flag baselines a start records from it are built, and turning it on for everyone waits
-    /// for the rest of #436 — the worker's process group, and stopping it when its turn ends.
+    /// (issue #436). Ships `true`: a writing worker gets `<repo>-wt/crew-<member>` on branch
+    /// `crew-<member>` and the protected-file and index-flag baselines are recorded from it.
     pub crew_writer_worktrees: bool,
     /// How often the lifecycle asks whether automatic cleanup is due. Ships one hour; only a
     /// debug build's `ORBYN_AUTO_CLEANUP_CHECK_MS` shortens it, so a real-service test need not wait.
@@ -170,7 +169,7 @@ impl CoreConfig {
             crew_merge_watch_interval: None,
             crew_background_watch_interval: None,
             crew_confine_workers: true,
-            crew_writer_worktrees: false,
+            crew_writer_worktrees: true,
             auto_cleanup_check: Duration::from_secs(60 * 60),
         }
     }

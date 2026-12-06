@@ -76,7 +76,7 @@ async fn stopped_task(service: &Service, task: &str) -> Value {
     for _ in 0..1_200 {
         let page = service.json(&path).await;
         match page["state"].as_str().unwrap_or_default() {
-            "stopped" => return page,
+            "stopped" if page["commit"].is_string() => return page,
             "passed" | "failed" | "needs_person" | "cancelled" => {
                 panic!("the crew task did not stop: {page}")
             }
@@ -268,9 +268,15 @@ async fn a_crew_worker_that_spends_its_turn_budget_is_stopped_for_it() {
     assert_eq!(page["state"], "stopped", "{page}");
     assert_eq!(page["finished"], true, "{page}");
 
-    // The worker reported once and its check failed, which spent the one turn: base plus one worker commit.
-    let count = orbyn_core::crew::fixtures::git(&checkout, &["rev-list", "--count", "HEAD"]);
+    // The worker reported once in its own worktree and its check failed, which spent the one turn:
+    // base plus one worker commit; the lead's checkout stays at base.
+    let commit = page["commit"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the Run page names no commit: {page}"));
+    let count = orbyn_core::crew::fixtures::git(&checkout, &["rev-list", "--count", commit]);
     assert_eq!(count.trim(), "2", "base plus the worker's one turn");
+    let lead_count = orbyn_core::crew::fixtures::git(&checkout, &["rev-list", "--count", "HEAD"]);
+    assert_eq!(lead_count.trim(), "1", "lead checkout stays at base");
 
     let mut samples = service
         .json(&format!("/api/crew/tasks/{task}/samples"))
@@ -313,7 +319,7 @@ async fn stopped_after_retries(service: &Service, task: &str) -> Value {
     for _ in 0..2_400 {
         let page = service.json(&path).await;
         match page["state"].as_str().unwrap_or_default() {
-            "stopped" => return page,
+            "stopped" if page["commit"].is_string() => return page,
             "passed" | "needs_person" | "cancelled" => {
                 panic!("the crew task did not stop: {page}")
             }
@@ -403,14 +409,16 @@ async fn a_failure_repeated_on_two_crew_tasks_writes_a_lesson_a_third_brief_carr
     let lessons = service.json(&format!("/api/crew/lessons?{repo}")).await;
     assert_eq!(lessons["lessons"], json!([]), "{lessons}");
 
-    // The worker reported on the first prompt, the retry and the change of approach: base, the
-    // passing task's commit and three reports of the first failing task.
-    let count = orbyn_core::crew::fixtures::git(&checkout, &["rev-list", "--count", "HEAD"]);
-    assert_eq!(
-        count.trim(),
-        "5",
-        "base, the passing task and three reports"
-    );
+    // The worker reported on the first prompt, the retry and the change of approach in its own
+    // worktree: base plus three reports of the first failing task, while the lead checkout stays
+    // at base.
+    let commit = page["commit"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the Run page names no commit: {page}"));
+    let count = orbyn_core::crew::fixtures::git(&checkout, &["rev-list", "--count", commit]);
+    assert_eq!(count.trim(), "4", "base plus three reports");
+    let lead_count = orbyn_core::crew::fixtures::git(&checkout, &["rev-list", "--count", "HEAD"]);
+    assert_eq!(lead_count.trim(), "1", "lead checkout stays at base");
 
     let second = start_task(&service, &lead_two, &failing, "exit 1", 10).await;
     stopped_after_retries(&service, &second).await;
